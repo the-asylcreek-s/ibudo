@@ -542,8 +542,6 @@ final class SSHOpenSSHFixture {
     ]
   }
 
-  var acceptanceKnownHostsPath: String { knownHostsURL.path }
-
   func replaceWithSymlinkForSafetyTest(
     _ sensitivePath: SensitivePath,
     destination: URL

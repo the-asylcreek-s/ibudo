@@ -32,7 +32,7 @@ struct SSHSessionLauncherSwiftPMTests {
     )
     .write(to: launcher)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: launcher.path)
-    process.waitUntilExit()
+    try await process.exit(within: 30)
     let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     #expect(process.terminationStatus == 0)
     #expect(!text.contains("STALE_LAUNCHER"))

@@ -277,6 +277,10 @@ struct GitRepositoryStoreSwiftPMTests {
     #expect(await store.model(for: "/repo")?.currentSnapshot.branch.currentName == "new")
     #expect(await store.model(for: "/repo")?.freshness.staleResultDiscardedAt == clock.now())
     #expect(try Self.traceEventNames(in: sink).contains("async_service.stale_result_discarded"))
+    let line = try #require(sink.lines.first)
+    let trace = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    let attributes = try #require(trace["attributes"] as? [String: Any])
+    #expect(attributes["task.id"] as? String == oldRequest.requestID.rawValue)
   }
 
   @Test

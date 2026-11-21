@@ -319,68 +319,42 @@ struct ShortcutRouterSwiftPMTests {
     )
   }
 
-  @Test
-  func nativeInputKeepsModifiedTextNavigationShortcuts() throws {
-    let shortcuts = [
-      Shortcut("cmd-left"),
-      Shortcut("cmd-right"),
-      Shortcut("cmd-up"),
-      Shortcut("cmd-down"),
-      Shortcut("option-left"),
-      Shortcut("option-right"),
-      Shortcut("option-up"),
-      Shortcut("option-down"),
-      Shortcut("shift-left"),
-      Shortcut("shift-right"),
-      Shortcut("shift-up"),
-      Shortcut("shift-down"),
-      Shortcut("cmd-shift-left"),
-      Shortcut("cmd-shift-right"),
-      Shortcut("option-shift-left"),
-      Shortcut("option-shift-right"),
-    ]
-    let keymap = IbudoKeymap(
-      bindings: shortcuts.map { shortcut in
-        KeymapBinding(
-          context: .workspace,
-          shortcut: shortcut,
-          value: .action("command_palette.open", payload: [:])
-        )
-      })
-    let router = ShortcutRouter(
-      map: EffectiveShortcutMap.build(
-        keymap: keymap,
-        registry: try ActionRegistry.builtIns()
-      ).map)
-
-    for shortcut in shortcuts {
-      expectEqual(
-        router.route(
-          ShortcutKeyEvent(shortcut: shortcut, isTextInput: false),
-          context: .nativeInputFocused
-        ),
-        .nativeInputPassthrough,
-        shortcut.normalized
-      )
-    }
-  }
-
-  @Test
-  func nativeInputKeepsDeletionShortcuts() throws {
-    let shortcuts = [
-      Shortcut("backspace"),
-      Shortcut("delete"),
-      Shortcut("shift-backspace"),
-      Shortcut("shift-delete"),
-      Shortcut("option-backspace"),
-      Shortcut("option-delete"),
-      Shortcut("option-shift-backspace"),
-      Shortcut("option-shift-delete"),
-      Shortcut("cmd-backspace"),
-      Shortcut("cmd-delete"),
-      Shortcut("cmd-shift-backspace"),
-      Shortcut("cmd-shift-delete"),
-    ]
+  @Test(arguments: [
+    [
+      "cmd-left",
+      "cmd-right",
+      "cmd-up",
+      "cmd-down",
+      "option-left",
+      "option-right",
+      "option-up",
+      "option-down",
+      "shift-left",
+      "shift-right",
+      "shift-up",
+      "shift-down",
+      "cmd-shift-left",
+      "cmd-shift-right",
+      "option-shift-left",
+      "option-shift-right",
+    ],
+    [
+      "backspace",
+      "delete",
+      "shift-backspace",
+      "shift-delete",
+      "option-backspace",
+      "option-delete",
+      "option-shift-backspace",
+      "option-shift-delete",
+      "cmd-backspace",
+      "cmd-delete",
+      "cmd-shift-backspace",
+      "cmd-shift-delete",
+    ],
+  ])
+  func nativeInputKeepsTextNavigationAndDeletionShortcuts(chords: [String]) throws {
+    let shortcuts = chords.map { Shortcut($0) }
     let keymap = IbudoKeymap(
       bindings: shortcuts.map { shortcut in
         KeymapBinding(
@@ -588,13 +562,14 @@ struct ShortcutRouterSwiftPMTests {
     )
   }
 
-  @Test
-  func paletteStatePassesNavigationToFocusedInput() throws {
+  @Test(arguments: [
+    ShortcutKeyEvent(shortcut: Shortcut("down"), isTextInput: false),
+    ShortcutKeyEvent(shortcut: Shortcut("cmd-left"), isTextInput: false),
+    ShortcutKeyEvent(shortcut: Shortcut("a"), isTextInput: true),
+  ])
+  func paletteStatePassesNavigationAndTextKeysToFocusedInput(event: ShortcutKeyEvent) throws {
     expectEqual(
-      try defaultRouter().route(
-        ShortcutKeyEvent(shortcut: Shortcut("down"), isTextInput: false),
-        context: .paletteOpenInputFocused
-      ),
+      try defaultRouter().route(event, context: .paletteOpenInputFocused),
       .nativeInputPassthrough
     )
   }
@@ -622,17 +597,6 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func paletteStatePassesNonPaletteNativeKeysThroughWhenInputIsFocused() throws {
-    expectEqual(
-      try defaultRouter().route(
-        ShortcutKeyEvent(shortcut: Shortcut("cmd-left"), isTextInput: false),
-        context: .paletteOpenInputFocused
-      ),
-      .nativeInputPassthrough
-    )
-  }
-
-  @Test
   func paletteStateConsumesTextInputWhenInputIsNotYetFocused() throws {
     expectEqual(
       try defaultRouter().route(
@@ -640,17 +604,6 @@ struct ShortcutRouterSwiftPMTests {
         context: .paletteOpen
       ),
       .handled(.commandPalette)
-    )
-  }
-
-  @Test
-  func paletteStatePassesTextInputToFocusedInput() throws {
-    expectEqual(
-      try defaultRouter().route(
-        ShortcutKeyEvent(shortcut: Shortcut("a"), isTextInput: true),
-        context: .paletteOpenInputFocused
-      ),
-      .nativeInputPassthrough
     )
   }
 

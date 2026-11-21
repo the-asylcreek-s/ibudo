@@ -814,11 +814,6 @@ extension SSHProfilesRuntimeIntegrationTests {
     XCTAssertNil(intent.request)
   }
 
-  func testSSHPanelAndEditorViewTypesCompileInTheSharedHostModule() {
-    XCTAssertNotNil(SSHProfilesPanelView.self)
-    XCTAssertNotNil(SSHProfileEditorView.self)
-  }
-
   private static func productionSSHPresentationSources() throws -> [(String, String)] {
     let names = [
       "SSHProfilesPanelView",

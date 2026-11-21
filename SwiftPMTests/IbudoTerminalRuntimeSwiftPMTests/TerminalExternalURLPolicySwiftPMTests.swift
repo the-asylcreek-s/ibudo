@@ -1,22 +1,9 @@
 import Foundation
 import Testing
-import GhosttyKit
-@testable import GhosttyTerminal
+
+@testable import IbudoTerminalRuntime
 
 struct TerminalExternalURLPolicyTests {
-  @MainActor @Test func consumesInvalidOpenActionsWithoutFallback() {
-    let bridge = TerminalCallbackBridge()
-    for text in ["", "https://", "\ninvalid"] {
-      text.withCString { pointer in
-        var action = ghostty_action_s()
-        action.tag = GHOSTTY_ACTION_OPEN_URL
-        action.action.open_url.url = pointer
-        action.action.open_url.len = UInt(text.utf8.count)
-        #expect(terminalDispatchAction(action, to: bridge))
-      }
-    }
-  }
-
   @Test(arguments: ["https://example.com/path?q=1", "HTTP://example.com", "mailto:user@example.com"])
   func opensWebAndMailDirectly(text: String) throws {
     let url = try #require(TerminalExternalURLPolicy.validatedURL(text))

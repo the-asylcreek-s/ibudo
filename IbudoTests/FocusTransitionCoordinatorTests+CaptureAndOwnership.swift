@@ -71,58 +71,40 @@ extension FocusTransitionCoordinatorTests {
     XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
   }
 
-  func testCapturingPaneOwnedFieldEditorKeepsPaneOwnership() throws {
-    let window = NSWindow()
-    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
-    let textField = PaneOwnedTestTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
-    textField.stringValue = "https://example.com"
-    contentView.addSubview(textField)
-    window.contentView = contentView
-    XCTAssertTrue(window.makeFirstResponder(textField))
-    XCTAssertNotNil(textField.currentEditor())
-    var presentedPaneIDs: [PaneContentID?] = []
-    let coordinator = FocusTransitionCoordinator(
-      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
-    )
+  func testCapturingOwnedFieldEditorsKeepsPaneOwnership() {
+    let cases: [(String, (NSRect) -> NSTextField)] = [
+      ("Pane-owned field editor", { PaneOwnedTestTextField(frame: $0) }),
+      ("Browser-owned field editor", { BrowserOwnedTestTextField(frame: $0) }),
+    ]
 
-    let snapshot = coordinator.captureCurrentFocus(
-      window: window,
-      actionContext: Self.context(focusedPaneKind: .browser),
-      reason: .commandPaletteOpened
-    )
+    for (label, makeField) in cases {
+      XCTContext.runActivity(named: label) { _ in
+        let window = NSWindow()
+        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+        let textField = makeField(NSRect(x: 20, y: 24, width: 240, height: 24))
+        textField.stringValue = "https://example.com"
+        contentView.addSubview(textField)
+        window.contentView = contentView
+        XCTAssertTrue(window.makeFirstResponder(textField))
+        XCTAssertNotNil(textField.currentEditor())
+        var presentedPaneIDs: [PaneContentID?] = []
+        let coordinator = FocusTransitionCoordinator(
+          focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+        )
 
-    XCTAssertEqual(snapshot.capturedOwner, .pane)
-    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .browser)
-    XCTAssertTrue(snapshot.firstResponderIsTextInput)
-    XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
-    XCTAssertEqual(presentedPaneIDs, ["pane-1"])
-  }
+        let snapshot = coordinator.captureCurrentFocus(
+          window: window,
+          actionContext: Self.context(focusedPaneKind: .browser),
+          reason: .commandPaletteOpened
+        )
 
-  func testCapturingBrowserOwnedFieldEditorKeepsPaneOwnership() throws {
-    let window = NSWindow()
-    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
-    let textField = BrowserOwnedTestTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
-    textField.stringValue = "https://example.com"
-    contentView.addSubview(textField)
-    window.contentView = contentView
-    XCTAssertTrue(window.makeFirstResponder(textField))
-    XCTAssertNotNil(textField.currentEditor())
-    var presentedPaneIDs: [PaneContentID?] = []
-    let coordinator = FocusTransitionCoordinator(
-      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
-    )
-
-    let snapshot = coordinator.captureCurrentFocus(
-      window: window,
-      actionContext: Self.context(focusedPaneKind: .browser),
-      reason: .commandPaletteOpened
-    )
-
-    XCTAssertEqual(snapshot.capturedOwner, .pane)
-    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .browser)
-    XCTAssertTrue(snapshot.firstResponderIsTextInput)
-    XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
-    XCTAssertEqual(presentedPaneIDs, ["pane-1"])
+        XCTAssertEqual(snapshot.capturedOwner, .pane)
+        XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .browser)
+        XCTAssertTrue(snapshot.firstResponderIsTextInput)
+        XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
+        XCTAssertEqual(presentedPaneIDs, ["pane-1"])
+      }
+    }
   }
 
   func testRestoringBrowserOwnedFieldEditorUsesOwningControlBeforePaneFallback() throws {

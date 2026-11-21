@@ -3,34 +3,12 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 
-enum ShellRegionID: String, CaseIterable, Equatable {
-  case workspaceTabStrip
-  case paneCanvas
-  case rightSidebar
-  case composerDrawer
-  case statusBar
-}
-
-struct ShellRegionDescriptor: Equatable {
-  let id: ShellRegionID
-  let label: String
-
-  static let defaultRegions: [ShellRegionDescriptor] = [
-    ShellRegionDescriptor(id: .workspaceTabStrip, label: "Workspace Tabs"),
-    ShellRegionDescriptor(id: .paneCanvas, label: "Pane Canvas"),
-    ShellRegionDescriptor(id: .rightSidebar, label: "Right Sidebar"),
-    ShellRegionDescriptor(id: .composerDrawer, label: "Composer"),
-    ShellRegionDescriptor(id: .statusBar, label: "Status Bar"),
-  ]
-}
-
 typealias RightSidebarModeID = PanelModeID
 
 struct RightSidebarModeDescriptor: Equatable, Identifiable {
   let id: RightSidebarModeID
   let label: String
   let symbolName: String
-  let contextStrategy: PanelContextStrategy
   let unavailableTitle: String
   let unavailableDetail: String
   let minimumWidth: CGFloat
@@ -49,7 +27,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .files,
       label: "Files",
       symbolName: "folder",
-      contextStrategy: .terminalLike,
       unavailableTitle: "No terminal context",
       unavailableDetail: "Focus a terminal or SSH pane to browse files.",
       minimumWidth: 240,
@@ -60,7 +37,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .git,
       label: "Git",
       symbolName: "plusminus",
-      contextStrategy: .terminalLike,
       unavailableTitle: "No repo context",
       unavailableDetail: "Focus a terminal pane inside a Git repository.",
       minimumWidth: 260,
@@ -71,7 +47,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .snippets,
       label: "Snippets",
       symbolName: "ellipsis.curlybraces",
-      contextStrategy: .appGlobal,
       unavailableTitle: "No snippets",
       unavailableDetail: "Create a snippet to paste or copy it from here.",
       minimumWidth: 240,
@@ -82,7 +57,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .ports,
       label: "Ports",
       symbolName: "powerplug.portrait",
-      contextStrategy: .localMachine,
       unavailableTitle: "Port detection pending",
       unavailableDetail: "Local port scanning is implemented in a later task.",
       minimumWidth: 240,
@@ -93,7 +67,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .activity,
       label: "Activity",
       symbolName: "waveform.path.ecg",
-      contextStrategy: .appGlobal,
       unavailableTitle: "Activity diagnostics",
       unavailableDetail: "Read app-wide diagnostic state.",
       minimumWidth: 260,
@@ -104,7 +77,6 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .ssh,
       label: "SSH",
       symbolName: "lock.rectangle.stack",
-      contextStrategy: .appGlobal,
       unavailableTitle: "SSH profiles unavailable",
       unavailableDetail: "Profile data could not be loaded.",
       minimumWidth: 240,

@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 if [ ! -f .root ]; then
-    echo "[*] malformed project structure"
+    echo "[!] repository root not found. Run this script from a libghostty-spm checkout."
     exit 1
 fi
 
@@ -24,17 +24,18 @@ fi
 
 XCFRAMEWORK_COMMAND=()
 FOUND_VARIANTS=0
+FIRST_NOTICES=
 
 verify_headers() {
     local header_dir="$1"
 
-    if [ ! -f "$header_dir/ghostty.h" ]; then
-        echo "[!] missing header: $header_dir/ghostty.h"
+    if [ ! -f "$header_dir/libghostty/ghostty.h" ]; then
+        echo "[!] missing header: $header_dir/libghostty/ghostty.h"
         exit 1
     fi
 
-    if [ ! -f "$header_dir/module.modulemap" ]; then
-        echo "[!] missing module map: $header_dir/module.modulemap"
+    if [ ! -f "$header_dir/libghostty/module.modulemap" ]; then
+        echo "[!] missing module map: $header_dir/libghostty/module.modulemap"
         exit 1
     fi
 }
@@ -55,6 +56,12 @@ add_library() {
     fi
 
     verify_headers "$header_dir"
+    ./Script/stage-source-notices.sh --check "$header_dir/Licenses"
+    if [ -n "$FIRST_NOTICES" ]; then
+        ./Script/stage-source-notices.sh --compare "$FIRST_NOTICES" "$header_dir/Licenses"
+    else
+        FIRST_NOTICES="$header_dir/Licenses"
+    fi
     XCFRAMEWORK_COMMAND+=("-library" "$library_path" "-headers" "$header_dir")
     FOUND_VARIANTS=$((FOUND_VARIANTS + 1))
 }

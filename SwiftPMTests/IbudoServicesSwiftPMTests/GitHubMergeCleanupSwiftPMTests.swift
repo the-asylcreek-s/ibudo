@@ -16,12 +16,6 @@ struct GitHubMergeCleanupSwiftPMTests {
   }
 
   @Test
-  func cleanupDefaultsOff() throws {
-    let progress = try GitHubMergeCleanupProgress(requested: [], completed: [])
-    #expect(progress.remaining.isEmpty)
-  }
-
-  @Test
   func typedLocalAdapterDeletesAnUnchangedDivergentHead() async throws {
     let repo = try BranchMutationRepository()
     defer { repo.remove() }

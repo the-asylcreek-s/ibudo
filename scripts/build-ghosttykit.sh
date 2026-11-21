@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Ghostty 1.3.1 with the vendor patches into vendor/libghostty-spm/BinaryTarget.
+# Builds Ghostty 5ebe501a (the libghostty-spm 2.2.2026111701 pin) with the vendor patches into vendor/libghostty-spm/BinaryTarget.
 #   build-ghosttykit.sh          build (skipped when the artifact matches its inputs)
 #   build-ghosttykit.sh --check  fail unless the local artifact matches its inputs
 set -euo pipefail
@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/.build/ghosttykit"
 SOURCE="$BUILD/ghostty"
 VENDOR="$ROOT/vendor/libghostty-spm"
-REV=332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28
+REV=5ebe501a63425b13d9952e8c54682c046386e5af
 ARTIFACT="$VENDOR/BinaryTarget/GhosttyKit.xcframework"
 STAMP="$VENDOR/BinaryTarget/GhosttyKit.fingerprint"
 MODE="${1:-build}"
@@ -22,7 +22,7 @@ if [[ -d "$ARTIFACT" && "$(cat "$STAMP" 2>/dev/null)" == "$FINGERPRINT" ]]; then
   exit 0
 fi
 if [[ "$MODE" == --check ]]; then
-  echo "The local GhosttyKit (vendor patches 0009 and 0010) is missing or stale. Run just ghosttykit-build." >&2
+  echo "The local GhosttyKit (vendor patches 0023 and 0024) is missing or stale. Run just ghosttykit-build." >&2
   exit 1
 fi
 
@@ -50,18 +50,24 @@ git -C "$SOURCE" clean -fdq
 export ZIG_GLOBAL_CACHE_DIR="$BUILD/cache/zig-global"
 fetch_package() {
   local name="$1" expected="$2" url="$3"
-  [[ ! -d "$ZIG_GLOBAL_CACHE_DIR/p/$expected" ]] || return 0
+  [[ ! -e "$ZIG_GLOBAL_CACHE_DIR/p/$expected.tar.gz" ]] || return 0
   mkdir -p "$BUILD/downloads"
   local archive="$BUILD/downloads/$name"
   # Abort stalled transfers rather than capping total time; harfbuzz is 17 MB.
   curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 60 "$url" -o "$archive"
+  # Zig 0.17.1 caches a fetched archive file with its top-level directory, which
+  # `zig build` then unpacks unstripped and rejects; fetching the extracted
+  # directory caches it the way `zig build` expects.
+  local extracted="$BUILD/downloads/${name%%.*}"
+  rm -rf "$extracted" && mkdir -p "$extracted"
+  tar -xf "$archive" -C "$extracted"
   local actual
-  actual="$("$ZIG" fetch "$archive")"
+  actual="$("$ZIG" fetch "$extracted"/*/)"
+  rm -rf "$extracted"
   [[ "$actual" == "$expected" ]] || { echo "Unexpected package hash for $name" >&2; return 1; }
 }
-fetch_package libxev.tar.gz libxev-0.0.0-86vtcwE9EwB942iWRnaNMXHv3n0BeLAs_tVhrs5cT8cQ https://codeload.github.com/mitchellh/libxev/tar.gz/7e7d2f2ab4700544657f8ec268715c8ef320d839
+fetch_package libxev.tar.gz libxev-0.0.0-86vtc8QQFACz0sVc7U-VDiDIgH-XfBuEY5JpABLjHNpn https://codeload.github.com/mitchellh/libxev/tar.gz/819ffa180ca20e31c7eded74e2e1aceb1eab557f
 fetch_package harfbuzz.tar.xz N-V-__8AAG02ugUcWec-Ndp-i7JTsJ0dgF8nnJRUInkGLG7G https://github.com/harfbuzz/harfbuzz/releases/download/11.0.0/harfbuzz-11.0.0.tar.xz
-fetch_package utfcpp.tar.gz N-V-__8AAHffAgDU0YQmynL8K35WzkcnMUmBVQHQ0jlcKpjH https://codeload.github.com/nemtrif/utfcpp/tar.gz/refs/tags/v4.0.5
 # Zig's TLS client intermittently fails against deps.files.ghostty.org. Fetched
 # packages stay cached, so each attempt resumes where the previous one stopped.
 for attempt in 1 2 3 4 5; do

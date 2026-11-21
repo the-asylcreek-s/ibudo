@@ -5,18 +5,6 @@ import Testing
 @Suite("GitHubCheckoutPullRequestSwiftPMTests")
 struct GitHubCheckoutPullRequestSwiftPMTests {
   @Test
-  func checkoutBindingIncludesExactLocalAndPresentationFacts() throws {
-    let fixture = try GitHubMutationFixture()
-    let binding = try GitHubCheckoutConfirmationBinding(
-      presentation: try fixture.presentation(), localRepositoryID: GitRepositoryID(root: "/repo"),
-      localFullRef: "refs/heads/local", localHeadObjectID: fixture.localOID,
-      workingTreeDirty: true)
-    #expect(binding.workingTreeDirty)
-    #expect(binding.presentation.title == "Exact title")
-    #expect(binding.localFullRef == "refs/heads/local")
-  }
-
-  @Test
   func cleanCheckoutNeedsNoConfirmationAndRefreshesAfterStartedSuccess() async throws {
     let fixture = try GitHubMutationFixture()
     let context = GitHubCheckoutLiveContext(

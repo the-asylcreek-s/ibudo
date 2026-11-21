@@ -101,56 +101,34 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
-  @Test
-  func ignoresUnknownSectionsAndKeys() throws {
-    let url = try writeConfig(
-      """
-      [appearance]
-      theme_source = "ghostty"
-      theme = "gruvbox"
-      background_opacity = 0.5
-      background_glass = "regular"
-      unknown = "ignored"
+  @Test(arguments: [
+    """
+    [appearance]
+    theme_source = "ghostty"
+    theme = "gruvbox"
+    background_opacity = 0.5
+    background_glass = "regular"
+    unknown = "ignored"
 
-      [future]
-      enabled = true
-      """)
+    [future]
+    enabled = true
+    """,
+    """
+    [appearance]
+    theme = "gruvbox"
 
-    let result = IbudoConfigLoader().loadConfig(from: url)
+    [future]
+    items = ["a"]
+    """,
+    """
+    future_flag = true
 
-    #expect(result.state == .loaded)
-    #expect(result.config.appearance.theme == "gruvbox")
-    #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
-  func ignoresUnsupportedValuesOnUnknownKeys() throws {
-    let url = try writeConfig(
-      """
-      [appearance]
-      theme = "gruvbox"
-
-      [future]
-      items = ["a"]
-      """)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(result.config.appearance.theme == "gruvbox")
-    #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
-  func ignoresUnknownTopLevelKeys() throws {
-    let url = try writeConfig(
-      """
-      future_flag = true
-
-      [appearance]
-      theme = "gruvbox"
-      """)
-
+    [appearance]
+    theme = "gruvbox"
+    """,
+  ])
+  func ignoresUnknownConfigSectionsAndKeys(source: String) throws {
+    let url = try writeConfig(source)
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     #expect(result.state == .loaded)

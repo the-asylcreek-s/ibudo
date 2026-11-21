@@ -12,7 +12,9 @@ detaches the viewer; it does not terminate the shell.
   PTY; an existing ID reattaches the same PTY. Startup cwd/environment
   apply only on creation, as does optional `scrollbackLimit`: Ghostty's
   `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
-  10,000,000. Appearance defaults refresh before each attachment
+  10,000,000, and optional `scrollbackLimitLines`: Ghostty's
+  `scrollback-limit-lines`, with no line limit when omitted. Whichever limit is
+  reached first trims history. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.

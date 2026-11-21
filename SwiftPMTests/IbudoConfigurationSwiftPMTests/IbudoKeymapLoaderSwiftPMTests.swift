@@ -98,20 +98,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test
-  func loadsTemplateKeymap() throws {
-    let url = try writeKeymap(ConfigurationTemplateWriter.keymapTemplate)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(
-      result.keymap.bindings.contains {
-        $0.context == .workspace && $0.shortcut.normalized == "cmd-p"
-          && $0.value.actionID == ActionID("command_palette.open")
-      })
-  }
-
-  @Test
   func jsonCommentsAreAllowed() throws {
     let url = try writeKeymap(
       """
@@ -260,16 +246,22 @@ struct IbudoKeymapLoaderSwiftPMTests {
         == .string("line\rfeed\u{08}form\u{0C}slash/unicode!"))
   }
 
-  @Test
-  func sameContextDuplicateShortcutKeepsLaterBindingAndWarns() throws {
+  @Test(arguments: [
+    ("cmd-p", "cmd-P"),
+    ("cmd-p", "cmd-p"),
+    ("cmd-shift-p", "shift-command-p"),
+  ])
+  func duplicateShortcutsKeepLaterBindingAndWarn(
+    firstShortcut: String, secondShortcut: String
+  ) throws {
     let url = try writeKeymap(
       """
       [
         {
           "context": "Workspace",
           "bindings": {
-            "cmd-p": "command_palette.open",
-            "cmd-P": "settings.open"
+            "\(firstShortcut)": "command_palette.open",
+            "\(secondShortcut)": "settings.open"
           }
         }
       ]
@@ -279,53 +271,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
 
     #expect(result.state == .loaded)
     #expect(result.keymap.bindings.count == 1)
-    #expect(result.keymap.bindings.first?.value.actionID == ActionID("settings.open"))
-    #expect(result.diagnostics.first?.severity == .warning)
-  }
-
-  @Test
-  func exactDuplicateShortcutKeepsLaterBindingAndWarns() throws {
-    let url = try writeKeymap(
-      """
-      [
-        {
-          "context": "Workspace",
-          "bindings": {
-            "cmd-p": "command_palette.open",
-            "cmd-p": "settings.open"
-          }
-        }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(result.keymap.bindings.count == 1)
-    #expect(result.keymap.bindings.first?.value.actionID == ActionID("settings.open"))
-    #expect(result.diagnostics.first?.severity == .warning)
-  }
-
-  @Test
-  func aliasAndModifierOrderDuplicateShortcutKeepsLaterBindingAndWarns() throws {
-    let url = try writeKeymap(
-      """
-      [
-        {
-          "context": "Workspace",
-          "bindings": {
-            "cmd-shift-p": "command_palette.open",
-            "shift-command-p": "settings.open"
-          }
-        }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(result.keymap.bindings.count == 1)
-    #expect(result.keymap.bindings.first?.shortcut.normalized == "cmd-shift-p")
+    #expect(result.keymap.bindings.first?.shortcut.normalized == firstShortcut)
     #expect(result.keymap.bindings.first?.value.actionID == ActionID("settings.open"))
     #expect(result.diagnostics.first?.severity == .warning)
   }

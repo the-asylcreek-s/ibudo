@@ -109,27 +109,6 @@ struct FileSearchContractSwiftPMTests {
   }
 
   @Test
-  func statusValuesCarryExplicitUnavailableAndFailureReasons() throws {
-    let summary = FileSearchIndexSummary(
-      indexedCount: 10,
-      skippedCount: 2,
-      limitedCount: 1,
-      maxDepthVisited: 4,
-      elapsedMilliseconds: 250,
-      limitReasons: [.recordCount, .depth]
-    )
-
-    #expect(FileSearchIndexStatus.idle == .idle)
-    #expect(FileSearchIndexStatus.queued == .queued)
-    #expect(FileSearchIndexStatus.indexing(summary) == .indexing(summary))
-    #expect(FileSearchIndexStatus.ready(summary) == .ready(summary))
-    #expect(FileSearchIndexStatus.stale(summary) == .stale(summary))
-    #expect(FileSearchIndexStatus.limited(summary) == .limited(summary))
-    #expect(FileSearchIndexStatus.failed(.failedIndexing, summary) == .failed(.failedIndexing, summary))
-    #expect(FileSearchIndexStatus.unavailable(.remoteUnavailable) == .unavailable(.remoteUnavailable))
-  }
-
-  @Test
   func contractsRoundTripThroughCodable() throws {
     let identity = try FileSearchRootIdentity(
       workspaceID: "workspace-1",

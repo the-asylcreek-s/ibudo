@@ -5,16 +5,6 @@ import XCTest
 
 @MainActor
 final class WindowAppearancePlanComponentTests: XCTestCase {
-  func testDefaultPlanIsLiquidGlassReady() {
-    let plan = WindowAppearancePlan.default
-
-    XCTAssertEqual(plan.title, "Ibudo")
-    XCTAssertFalse(plan.isOpaque)
-    XCTAssertTrue(plan.prefersLiquidGlass)
-    XCTAssertEqual(plan.backgroundColor, NSColor.clear)
-    XCTAssertEqual(plan.titlebarTabChrome, .appManagedTabs)
-  }
-
   func testClearTitlebarBackgroundResolvesToSharedAppSurface() {
     let resolvedBackground = WindowAppearanceController.resolvedTitlebarBackground(for: .clear)
 

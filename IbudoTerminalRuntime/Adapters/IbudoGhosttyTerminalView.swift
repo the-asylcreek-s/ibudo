@@ -292,6 +292,34 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   }
 }
 
+extension GhosttyTerminalDelegate: TerminalSurfaceClipboardConfirmationDelegate,
+  TerminalSurfaceOpenURLHandlingDelegate
+{
+  func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
+    // An OSC 52 read would disclose the clipboard; programs never get it.
+    guard request.kind == .paste else {
+      request.respond(allow: false)
+      return
+    }
+    // Prompt after Ghostty's callback unwinds.
+    DispatchQueue.main.async {
+      request.respond(allow: terminalConfirmUnsafePaste(request.contents))
+    }
+  }
+
+  func terminalShouldHandleOpenURL(_ url: String, kind: TerminalOpenURLKind) -> Bool {
+    // Only text and html files come from Ghostty itself; unknown and OSC 8
+    // links come from terminal output. Link clicks arrive with Ghostty's
+    // renderer lock held, so never prompt inline.
+    let ghosttyFile = kind == .text || kind == .html
+    DispatchQueue.main.async {
+      terminalOpenExternalURL(url, ghosttyFile: ghosttyFile)
+    }
+    // Declined and invalid URLs count as handled so Ghostty's own opener never runs.
+    return true
+  }
+}
+
 extension TerminalKeyInputModifiers {
   var ghosttyModifiers: TerminalInputModifiers {
     var modifiers = TerminalInputModifiers()

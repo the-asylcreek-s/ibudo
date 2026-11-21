@@ -121,55 +121,10 @@ struct GitDiagnosticsSwiftPMTests {
     #expect(result.stderrPreview.contains("output-token") == false)
   }
 
-  @Test
-  func staleRefreshDiscardEmitsAsyncServiceTraceEvent() async throws {
-    let sink = InMemoryTraceLineSink()
-    let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
-      requestIDGenerator: TestRequestIDs(["old", "new"]).next
-    )
-    let oldRequest = await store.beginRefresh(repoRoot: "/repo")
-    let newRequest = await store.beginRefresh(repoRoot: "/repo")
-    _ = await store.completeRefresh(request: newRequest, result: .success(Self.snapshot(root: "/repo", branch: "main")))
-
-    let outcome = await store.completeRefresh(
-      request: oldRequest,
-      result: .success(Self.snapshot(root: "/repo", branch: "old"))
-    )
-
-    #expect(outcome.error?.code == .staleResult)
-    let traceLine = try Self.traceObjects(in: sink).first
-    let attributes = try #require(traceLine?["attributes"] as? [String: Any])
-    #expect(attributes["task.id"] as? String == oldRequest.requestID.rawValue)
-    #expect(try Self.traceEventNames(in: sink).contains("async_service.stale_result_discarded"))
-  }
-
-  private static func snapshot(root: String, branch: String) -> GitRepositorySnapshot {
-    GitRepositorySnapshot(
-      repositoryID: GitRepositoryID(root: root),
-      displayName: "repo",
-      branch: GitBranchSnapshot(currentName: branch),
-      availability: GitRepositoryAvailability(state: .available)
-    )
-  }
-
   private static func attributes(from sink: InMemoryTraceLineSink) throws -> [String: Any] {
     let line = try #require(sink.lines.first)
     let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     return try #require(object["attributes"] as? [String: Any])
-  }
-
-  private static func traceEventNames(in sink: InMemoryTraceLineSink) throws -> [String] {
-    try traceObjects(in: sink).flatMap { object in
-      let events = (object["events"] as? [[String: Any]]) ?? []
-      return events.compactMap { $0["name"] as? String }
-    }
-  }
-
-  private static func traceObjects(in sink: InMemoryTraceLineSink) throws -> [[String: Any]] {
-    try sink.lines.map { line in
-      try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-    }
   }
 }
 
@@ -189,17 +144,5 @@ private final class InMemoryTraceLineSink: @unchecked Sendable {
 
   func enqueue(_ line: String) {
     lines.append(line)
-  }
-}
-
-private final class TestRequestIDs: @unchecked Sendable {
-  private var ids: [GitRequestID]
-
-  init(_ ids: [String]) {
-    self.ids = ids.map(GitRequestID.init)
-  }
-
-  func next() -> GitRequestID {
-    ids.removeFirst()
   }
 }

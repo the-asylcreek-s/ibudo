@@ -51,7 +51,6 @@ final class LocalServerTerminalSession {
   private var cellSize = CellSize()
 
   lazy var memory = InMemoryTerminalSession(
-    ghosttyEncodesNavigationKeys: true,
     write: { [weak self] data in
       Task { @MainActor [weak self] in
         guard let self, receivedSnapshot, !terminating else { return }
@@ -264,6 +263,9 @@ final class LocalServerTerminalSession {
         "cellWidth": cellSize.width, "cellHeight": cellSize.height,
         "scrollbackLimit": hostConfiguration.scrollbackLimit,
       ]
+      if let lines = hostConfiguration.scrollbackLimitLines {
+        request["scrollbackLimitLines"] = lines
+      }
       if let managedResource {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,

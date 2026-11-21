@@ -6,13 +6,7 @@ import IbudoDiagnostics
 import IbudoStorage
 import SwiftUI
 
-enum IbudoCommandMenu: Equatable {
-  case view
-}
-
 enum IbudoCommandMenuDescriptor {
-  static let newTabMenu = IbudoCommandMenu.view
-  static let commandPaletteMenu = IbudoCommandMenu.view
   static let primaryViewCommandPlacement = CommandGroupPlacement.toolbar
 }
 

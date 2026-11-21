@@ -8,16 +8,13 @@ import IbudoStorage
 import XCTest
 
 extension RuntimeLaunchBootstrapNvimTests {
-  func testOpenFileInCurrentWindowInvokesRegisteredRPCWithoutMutatingPanes() throws {
-    try assertAcceptedOpen(mode: .currentWindow)
-  }
-
-  func testOpenFileInVerticalSplitInvokesRegisteredRPCWithoutMutatingPanes() throws {
-    try assertAcceptedOpen(mode: .verticalSplit)
-  }
-
-  func testOpenFileInHorizontalSplitInvokesRegisteredRPCWithoutMutatingPanes() throws {
-    try assertAcceptedOpen(mode: .horizontalSplit)
+  func testOpenFileModesInvokeRegisteredRPCWithoutMutatingPanes() throws {
+    let modes: [NvimOpenFileMode] = [.currentWindow, .verticalSplit, .horizontalSplit]
+    for mode in modes {
+      try XCTContext.runActivity(named: mode.rawValue) { _ in
+        try assertAcceptedOpen(mode: mode)
+      }
+    }
   }
 
   func testOpenFileUsesLastTerminalLikeNvimContextWhenFocusIsPreviewPane() throws {
@@ -324,21 +321,23 @@ extension RuntimeLaunchBootstrapNvimTests {
     XCTAssertEqual(Self.state(runtime), stateBefore)
   }
 
-  func testOpenFileMapsRPCTimeoutWithoutMutatingPanes() throws {
-    try assertRPCFailure(.timeout, expectedResultCode: "nvim_rpc_timeout")
-  }
-
-  func testOpenFileMapsRPCUnavailableWithoutMutatingPanes() throws {
-    try assertRPCFailure(.unavailable, expectedResultCode: "nvim_rpc_unavailable")
-  }
-
-  func testOpenFileMapsRPCRejectionWithoutMutatingPanes() throws {
+  func testOpenFileMapsRPCFailuresWithoutMutatingPanes() throws {
     let rejectionDetail = String(repeating: "r", count: 300)
-    try assertRPCFailure(
-      .rejected(rejectionDetail),
-      expectedResultCode: "nvim_rpc_rejected",
-      expectedFailureMessage: String(rejectionDetail.prefix(256))
-    )
+    let cases: [(failure: NvimRPCOpenFileFailure, code: String, message: String?)] = [
+      (.timeout, "nvim_rpc_timeout", nil),
+      (.unavailable, "nvim_rpc_unavailable", nil),
+      (.rejected(rejectionDetail), "nvim_rpc_rejected", String(rejectionDetail.prefix(256))),
+    ]
+
+    for testCase in cases {
+      try XCTContext.runActivity(named: testCase.code) { _ in
+        try assertRPCFailure(
+          testCase.failure,
+          expectedResultCode: testCase.code,
+          expectedFailureMessage: testCase.message
+        )
+      }
+    }
   }
 
   private func assertAcceptedOpen(mode: NvimOpenFileMode) throws {

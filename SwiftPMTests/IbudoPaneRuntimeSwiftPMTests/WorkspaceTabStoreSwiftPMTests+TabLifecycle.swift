@@ -108,34 +108,27 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.selectedTab?.sidebarState.activeMode, .git)
   }
 
-  @Test func testToggleSidebarModeOpensHiddenSnippetsSidebar() {
-    let tab = restoredTab(sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false))
+  private struct SidebarToggleCase {
+    let initialMode: PanelModeID
+    let initialVisibility: Bool
+    let expectedVisibility: Bool
+  }
+
+  @Test(arguments: [
+    SidebarToggleCase(initialMode: .git, initialVisibility: false, expectedVisibility: true),
+    SidebarToggleCase(initialMode: .git, initialVisibility: true, expectedVisibility: true),
+    SidebarToggleCase(initialMode: .snippets, initialVisibility: true, expectedVisibility: false),
+  ])
+  private func testToggleSidebarModeUpdatesSnippetsVisibility(_ input: SidebarToggleCase) {
+    let tab = restoredTab(
+      sidebarState: RightSidebarTabState(
+        activeMode: input.initialMode, isVisible: input.initialVisibility))
     let store = WorkspaceTabStore(restoredTabs: [tab], selectedTabID: "tab-1")
 
     store.toggleSidebarMode(.snippets, for: "tab-1")
 
     expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
-    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
-  }
-
-  @Test func testToggleSidebarModeSwitchesVisibleSidebarToSnippets() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    store.updateSidebarMode(.git, for: "tab-1")
-
-    store.toggleSidebarMode(.snippets, for: "tab-1")
-
-    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
-    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
-  }
-
-  @Test func testToggleSidebarModeHidesVisibleActiveSnippetsSidebar() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-
-    store.toggleSidebarMode(.snippets, for: "tab-1")
-    store.toggleSidebarMode(.snippets, for: "tab-1")
-
-    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
-    expectEqual(store.selectedTab?.sidebarState.isVisible, false)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, input.expectedVisibility)
   }
 
   @Test func testShowSidebarModeOpensHiddenSnippetsSidebarWithoutToggleSemantics() {

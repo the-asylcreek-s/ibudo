@@ -44,6 +44,7 @@ struct TerminalResolvedHostConfigurationTests {
         cursor-color = #12abef
         cursor-text = cell-background
         scrollback-limit = 123456
+        scrollback-limit-lines = 2000
         """.write(to: imported, atomically: true, encoding: .utf8)
         let controller = TerminalController(
             configSource: .generatedSandwich(
@@ -59,6 +60,7 @@ struct TerminalResolvedHostConfigurationTests {
         #expect(config.cursorColor == "#12abef")
         #expect(config.cursorText == "cell-background")
         #expect(config.scrollbackLimit == 123_456)
+        #expect(config.scrollbackLimitLines == 2000)
         #expect(controller.resolvedAppearance?.colors["cursor-color"] == "#12abef")
 
         #expect(controller.updateConfigSource(.generated("""
@@ -71,11 +73,13 @@ struct TerminalResolvedHostConfigurationTests {
         """)))
         let reloaded = try #require(controller.resolvedHostConfiguration)
         #expect(reloaded.command?.kind == "direct")
-        #expect(reloaded.command?.arguments == ["/bin/echo", "two", "", "spaces"])
+        #expect(reloaded.command?.arguments == ["/bin/echo", "two", "spaces"])
         #expect(reloaded.environment == ["LAST": "literal 'quote' $dollar=equals"])
         #expect(reloaded.cursorColor == "cell-foreground")
         #expect(reloaded.cursorText == "#abcdef")
-        #expect(reloaded.scrollbackLimit == 10_000_000)
+        // Ghostty 1.4 default for scrollback-limit-bytes.
+        #expect(reloaded.scrollbackLimit == 50_000_000)
+        #expect(reloaded.scrollbackLimitLines == nil)
         #expect(controller.resolvedAppearance?.colors["cursor-color"] == "cell-foreground")
     }
 }

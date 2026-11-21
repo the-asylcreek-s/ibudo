@@ -471,11 +471,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       key,
       to: paneContentID,
       sendKeyEvent: { event in
-        handle.view.sendHardwareKey(
-          keyCode: event.keyCode,
-          modifiers: event.modifiers.ghosttyModifiers,
-          text: event.text,
-          unshiftedCodepoint: event.unshiftedCodepoint
+        handle.view.sendKey(
+          appKitKeyCode: event.keyCode,
+          modifiers: event.modifiers.ghosttyModifiers
         )
       }
     )

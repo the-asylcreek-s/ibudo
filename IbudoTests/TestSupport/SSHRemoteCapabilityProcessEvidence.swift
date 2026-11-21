@@ -63,10 +63,6 @@ final class SSHRemoteCapabilityProcessEvidence: @unchecked Sendable {
   func releaseWrites(for role: SSHCapabilityProcessRole) async {
     await writeGate.release(role)
   }
-
-  func writeIsBlocked(for role: SSHCapabilityProcessRole) async -> Bool {
-    await writeGate.isBlocked(role)
-  }
 }
 
 private actor SSHRemoteCapabilityWriteGate {
@@ -74,8 +70,6 @@ private actor SSHRemoteCapabilityWriteGate {
   private var releaseWaiters: [SSHCapabilityProcessRole: [CheckedContinuation<Void, Never>]] = [:]
 
   func block(_ role: SSHCapabilityProcessRole) { blockedRoles.insert(role) }
-
-  func isBlocked(_ role: SSHCapabilityProcessRole) -> Bool { blockedRoles.contains(role) }
 
   func waitIfBlocked(_ role: SSHCapabilityProcessRole) async {
     guard blockedRoles.contains(role) else { return }

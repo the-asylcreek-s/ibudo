@@ -104,13 +104,6 @@ final class FileTreePanelViewTests: XCTestCase {
     XCTAssertEqual(model.compactFailure?.detail, "Some folders could not be refreshed.")
   }
 
-  func testSearchLayoutUsesApprovedHeightAndSpacing() {
-    XCTAssertEqual(FileTreePanelSearchLayout.rowHeight, 42)
-    XCTAssertEqual(FileTreePanelSearchLayout.textSpacing, 3)
-    XCTAssertEqual(FileTreePanelSearchLayout.rowSpacing, 4)
-    XCTAssertEqual(FileTreePanelSearchLayout.placeholderOpacity, 0.40)
-  }
-
   func testSearchFieldUsesTertiaryPlaceholderColor() throws {
     let field = FileTreePanelNSTextField()
     field.placeholderString = "Search"

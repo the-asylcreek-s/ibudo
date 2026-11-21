@@ -24,10 +24,3 @@ public enum PanelModeID: String, CaseIterable, Equatable, Hashable, Sendable, Co
   case activity
   case ssh
 }
-
-public enum PanelContextStrategy: Equatable, Sendable {
-  case terminalLike
-  case appGlobal
-  case localMachine
-  case workspace
-}

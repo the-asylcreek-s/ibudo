@@ -3,77 +3,93 @@
 //  libghostty-spm
 //
 
-#if canImport(UIKit) && !targetEnvironment(macCatalyst)
+#if canImport(UIKit)
     import UIKit
 
-    extension UITerminalView {
-        private static let scaleStepThreshold: CGFloat = 0.1
+    /// Pinch gesture state; behavior lives in +PinchZoom. The font size the
+    /// pinch steps is not kept here: the coordinator tracks it for every
+    /// platform and every path that zooms (`fontSize`).
+    struct FontZoomState {
+        var pinch = TerminalPinchFontZoom()
+    }
 
+    #if targetEnvironment(macCatalyst)
+        /// A pinch of two fingers on a Mac's touch display, and nothing
+        /// else. A trackpad pinch reaches a pinch recognizer as a
+        /// `.transform` event, not as touches; refusing it keeps every Mac
+        /// without a touch display exactly where it was.
+        final class TerminalDirectTouchPinchGestureRecognizer: UIPinchGestureRecognizer {
+            override init(target: Any?, action: Selector?) {
+                super.init(target: target, action: action)
+                allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            }
+
+            override func shouldReceive(_ event: UIEvent) -> Bool {
+                event.type == .touches
+            }
+        }
+    #endif
+
+    extension UITerminalView {
         func setupPinchZoomGesture() {
-            let pinch = UIPinchGestureRecognizer(
-                target: self,
-                action: #selector(handlePinchGesture(_:))
-            )
+            #if targetEnvironment(macCatalyst)
+                let pinch = TerminalDirectTouchPinchGestureRecognizer(
+                    target: self,
+                    action: #selector(handlePinchGesture(_:)),
+                )
+            #else
+                let pinch = UIPinchGestureRecognizer(
+                    target: self,
+                    action: #selector(handlePinchGesture(_:)),
+                )
+            #endif
             addGestureRecognizer(pinch)
         }
 
         @objc func handlePinchGesture(_ gesture: UIPinchGestureRecognizer) {
             switch gesture.state {
             case .began:
-                lastPinchScale = gesture.scale
+                #if !targetEnvironment(macCatalyst)
+                    softwareKeyboard.tapCandidateArmed = false
+                #endif
+                stopMomentumScrolling()
+                dismissTouchSelection()
+                fontZoom.pinch.begin(scale: gesture.scale)
                 TerminalDebugLog.log(
                     .actions,
-                    "pinch began scale=\(String(format: "%.3f", gesture.scale)) fontSize=\(currentFontSize)"
+                    "pinch began scale=\(String(format: "%.3f", gesture.scale)) fontSize=\(fontSizeDescription)",
                 )
 
             case .changed:
-                let delta = gesture.scale - lastPinchScale
-
-                let steps = Int(delta / Self.scaleStepThreshold)
+                let steps = fontZoom.pinch.takeSteps(at: gesture.scale)
                 guard steps != 0 else { return }
-
-                lastPinchScale += CGFloat(steps) * Self.scaleStepThreshold
                 TerminalDebugLog.log(
                     .actions,
-                    "pinch changed scale=\(String(format: "%.3f", gesture.scale)) delta=\(String(format: "%.3f", delta)) steps=\(steps)"
+                    "pinch changed scale=\(String(format: "%.3f", gesture.scale)) steps=\(steps)",
                 )
 
-                var changed = false
-                if steps > 0 {
-                    for _ in 0 ..< steps {
-                        guard currentFontSize < Self.maxFontSize else { break }
-                        surface?.performBindingAction("increase_font_size:1")
-                        currentFontSize += 1
-                        changed = true
-                    }
-                } else {
-                    for _ in 0 ..< abs(steps) {
-                        guard currentFontSize > Self.minFontSize else { break }
-                        surface?.performBindingAction("decrease_font_size:1")
-                        currentFontSize -= 1
-                        changed = true
-                    }
-                }
-
-                if changed {
-                    core.synchronizeMetrics()
+                if core.applyPinchFontZoom(steps: steps) {
                     refreshTextInputGeometry(reason: "pinch-zoom")
                     TerminalDebugLog.log(
                         .actions,
-                        "pinch applied fontSize=\(currentFontSize)"
+                        "pinch applied fontSize=\(fontSizeDescription)",
                     )
                 }
 
             case .ended, .cancelled, .failed:
-                lastPinchScale = 1.0
+                fontZoom.pinch.end()
                 TerminalDebugLog.log(
                     .actions,
-                    "pinch ended state=\(gesture.state.rawValue) fontSize=\(currentFontSize)"
+                    "pinch ended state=\(gesture.state.rawValue) fontSize=\(fontSizeDescription)",
                 )
 
             default:
                 break
             }
+        }
+
+        private var fontSizeDescription: String {
+            fontSize.map { "\($0)" } ?? "nil"
         }
     }
 #endif

@@ -14,22 +14,14 @@ struct TerminalChildExitPresentationTests {
         let bridge = TerminalCallbackBridge(delegate: delegate)
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
         let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
-        let surface = try #require(controller.createSurface(
-            bridge: bridge,
-            configuration: .init(backend: .inMemory(session), hostPresentedChildExitCodes: codes)
-        ) { config in
-            config.platform_tag = GHOSTTY_PLATFORM_MACOS
-            config.platform = ghostty_platform_u(macos: ghostty_platform_macos_s(
-                nsview: Unmanaged.passUnretained(view).toOpaque()
-            ))
-        })
+        let surface = try makeSurface(
+            controller: controller, bridge: bridge, view: view, session: session, codes: codes)
         defer {
             ghostty_surface_free(surface)
             controller.remove(bridge)
+            withExtendedLifetime(session) {}
         }
-        var target = ghostty_target_s()
-        target.tag = GHOSTTY_TARGET_SURFACE
-        target.target.surface = surface
+        let target = surfaceTarget(surface)
         for code: UInt32 in [0, 42, 255, 255] {
             let handled = terminalControllerActionCallback(
                 appPtr: controller.app, target: target, action: childExitAction(code)
@@ -43,12 +35,23 @@ struct TerminalChildExitPresentationTests {
         ))
     }
 
-    @Test func backgroundDispatchReturnsBeforeMainActorDelivery() async {
+    @Test func backgroundCallbackReturnsBeforeMainActorDelivery() async throws {
+        let controller = TerminalController()
         let delegate = ExitPresentationDelegate()
         let bridge = TerminalCallbackBridge(delegate: delegate)
-        bridge.hostPresentedChildExitCodes.setCodes([255])
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
+        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        let surface = try makeSurface(
+            controller: controller, bridge: bridge, view: view, session: session, codes: [255])
+        defer {
+            ghostty_surface_free(surface)
+            controller.remove(bridge)
+            withExtendedLifetime(session) {}
+        }
+        nonisolated(unsafe) let app = controller.app
+        nonisolated(unsafe) let target = surfaceTarget(surface)
         let handled = await Task.detached {
-            terminalDispatchAction(childExitAction(255), to: bridge)
+            terminalControllerActionCallback(appPtr: app, target: target, action: childExitAction(255))
         }.value
         #expect(handled)
         for _ in 0..<20 where delegate.codes.isEmpty {
@@ -62,6 +65,32 @@ struct TerminalChildExitPresentationTests {
             to: .init(hostPresentedChildExitCodes: [255])
         ))
     }
+}
+
+@MainActor
+private func makeSurface(
+    controller: TerminalController,
+    bridge: TerminalCallbackBridge,
+    view: NSView,
+    session: InMemoryTerminalSession,
+    codes: Set<UInt32>
+) throws -> ghostty_surface_t {
+    try try #require(controller.createSurface(
+        bridge: bridge,
+        configuration: .init(backend: .inMemory(session), hostPresentedChildExitCodes: codes)
+    ) { config in
+        config.platform_tag = GHOSTTY_PLATFORM_MACOS
+        config.platform = ghostty_platform_u(macos: ghostty_platform_macos_s(
+            nsview: Unmanaged.passUnretained(view).toOpaque()
+        ))
+    })
+}
+
+private func surfaceTarget(_ surface: ghostty_surface_t) -> ghostty_target_s {
+    var target = ghostty_target_s()
+    target.tag = GHOSTTY_TARGET_SURFACE
+    target.target.surface = surface
+    return target
 }
 
 private func childExitAction(_ code: UInt32) -> ghostty_action_s {

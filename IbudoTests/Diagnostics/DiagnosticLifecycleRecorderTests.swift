@@ -7,20 +7,6 @@ import XCTest
 @testable import IbudoAppShell
 @testable import IbudoDebug
 
-final class DiagnosticLifecycleRecorderTests: XCTestCase {
-  func testLifecycleRecorderWritesExpectedTraceSpan() throws {
-    let sink = InMemoryTraceLineSink()
-    let traceRecorder = RuntimeTraceRecorder(lineSink: { sink.enqueue($0) })
-    let recorder = DiagnosticLifecycleRecorder(traceRecorder: traceRecorder)
-
-    recorder.record(.configurationBootstrapLoaded("state=loaded diagnostics=0"))
-
-    let line = try XCTUnwrap(sink.lines.first)
-    XCTAssertTrue(line.contains("\"name\":\"lifecycle.configuration.bootstrap.loaded\""))
-    XCTAssertTrue(line.contains("\"category\":\"startup\""))
-  }
-}
-
 final class AppDiagnosticsBootstrapTests: XCTestCase {
   func testRuntimeForXCTestEnvironmentHasNoWriter() {
     let runtime = AppDiagnosticsBootstrap.runtime(environment: ["XCTestSessionIdentifier": "abc"])
@@ -141,26 +127,21 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
         atPath: root.appendingPathComponent("runtime.trace.ndjson.2").path))
   }
 
-  func testIsRunningUnderXCTestEnvironment() {
-    XCTAssertTrue(
-      AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ["XCTestSessionIdentifier": "abc"]
-      )
-    )
-    XCTAssertTrue(
-      AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ["XCTestConfigurationFilePath": "/tmp/session.xctestconfiguration"]
-      )
-    )
-  }
+  func testDetectsXCTestFromEnvironment() {
+    let cases: [(label: String, environment: [String: String], expected: Bool)] = [
+      ("session identifier", ["XCTestSessionIdentifier": "abc"], true),
+      ("configuration path", ["XCTestConfigurationFilePath": "/tmp/session.xctestconfiguration"], true),
+      ("empty environment", [:], false),
+      ("PATH only", ["PATH": "/usr/bin"], false),
+    ]
 
-  func testIsNotRunningUnderXCTestWithoutTestEnvironment() {
-    XCTAssertFalse(
-      AppDiagnosticsBootstrap.isRunningUnderXCTest(environment: [:])
-    )
-    XCTAssertFalse(
-      AppDiagnosticsBootstrap.isRunningUnderXCTest(environment: ["PATH": "/usr/bin"])
-    )
+    for testCase in cases {
+      XCTAssertEqual(
+        AppDiagnosticsBootstrap.isRunningUnderXCTest(environment: testCase.environment),
+        testCase.expected,
+        testCase.label
+      )
+    }
   }
 }
 

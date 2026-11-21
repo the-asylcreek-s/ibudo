@@ -228,8 +228,8 @@ struct SnippetActionSwiftPMTests {
     }
   }
 
-  @Test
-  func pasteDispatchesSnippetBodyToFocusedTerminal() throws {
+  @Test(arguments: [PaneKind.terminal, .sshTerminal])
+  func pasteDispatchesSnippetBodyToFocusedTerminalLikePane(kind: PaneKind) throws {
     let recorder = PasteRecorder()
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
@@ -242,7 +242,7 @@ struct SnippetActionSwiftPMTests {
 
     let result = dispatcher.dispatch(
       ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")]),
-      context: Self.context(kind: .terminal)
+      context: Self.context(kind: kind)
     )
 
     expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")))
@@ -296,28 +296,6 @@ struct SnippetActionSwiftPMTests {
     )
     expectEqual(composerRecorder.events.count, 1)
     expectTrue(terminalRecorder.events.isEmpty)
-  }
-
-  @Test
-  func pasteDispatchesSnippetBodyToSSHTerminal() throws {
-    let recorder = PasteRecorder()
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry.builtIns(
-        snippetActions: Self.actions(
-          pasteSnippet: { paneID, body in
-            recorder.events.append((paneID, body))
-            return .succeeded
-          }
-        )))
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")]),
-      context: Self.context(kind: .sshTerminal)
-    )
-
-    expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")))
-    expectEqual(recorder.events.first?.0, "pane-1")
-    expectEqual(recorder.events.first?.1, "echo deploy")
   }
 
   @Test

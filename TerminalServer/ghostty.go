@@ -21,12 +21,13 @@ static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size
     size->cell_height = height / size->rows;
     return true;
 }
-static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback) {
+static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback, size_t max_scrollback_lines) {
     GhosttyTerminal t = NULL;
     if (ghostty_terminal_new(NULL, &t, cols, rows) != GHOSTTY_SUCCESS) return NULL;
     // Bound unfinished escape payloads; never silently emit a corrupt replay.
     size_t continuation_limit = 1024 * 1024;
     if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_scrollback) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &max_scrollback_lines) != GHOSTTY_SUCCESS ||
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &continuation_limit) != GHOSTTY_SUCCESS) {
         ghostty_terminal_free(t);
         return NULL;
@@ -89,10 +90,17 @@ type emulator struct{ terminal C.GhosttyTerminal }
 const defaultScrollbackLimit = 10_000_000
 
 func newEmulator(cols, rows, fd int) (*emulator, error) {
-	return newEmulatorWithScrollback(cols, rows, fd, defaultScrollbackLimit)
+	return newEmulatorWithScrollback(cols, rows, fd, defaultScrollbackLimit, nil)
 }
-func newEmulatorWithScrollback(cols, rows, fd int, scrollbackLimit uint64) (*emulator, error) {
-	t := C.new_terminal(C.int(cols), C.int(rows), C.int(fd), C.size_t(scrollbackLimit))
+
+// newEmulatorWithScrollback applies Ghostty's byte limit and, when set, its
+// line limit; whichever is reached first trims history.
+func newEmulatorWithScrollback(cols, rows, fd int, scrollbackLimit uint64, scrollbackLimitLines *uint64) (*emulator, error) {
+	lines := ^C.size_t(0) // SIZE_MAX: no line limit
+	if scrollbackLimitLines != nil {
+		lines = C.size_t(*scrollbackLimitLines)
+	}
+	t := C.new_terminal(C.int(cols), C.int(rows), C.int(fd), C.size_t(scrollbackLimit), lines)
 	if t == nil {
 		return nil, fmt.Errorf("Ghostty allocation failed")
 	}

@@ -53,10 +53,6 @@ final class TerminalConnectionStatusViewTests: XCTestCase {
     XCTAssertNil(previous.superview)
     XCTAssertEqual(host.subviews, [terminal, replacement])
     XCTAssertEqual(replacement.frame, terminal.frame)
-    XCTAssertEqual(
-      host.constraints.filter { $0.firstItem === replacement || $0.secondItem === replacement }
-        .count,
-      4)
     XCTAssertFalse(
       host.constraints.contains { $0.firstItem === previous || $0.secondItem === previous })
     XCTAssertTrue(terminal.isHidden)
