@@ -55,7 +55,7 @@ func (s *hostStorage) bind(ctx context.Context, binding hostStorageBinding) erro
 	if !s.validBinding(binding) {
 		return errStorageBootstrapRequired
 	}
-	if err := s.withBinding(ctx, binding, func(*sql.DB) error { return nil }); err != nil {
+	if err := s.withBinding(ctx, binding, false, func(*sql.DB) error { return nil }); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -94,12 +94,16 @@ func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) 
 	}
 	binding := *s.binding
 	s.mu.RUnlock()
-	return s.withBinding(ctx, binding, operation)
+	return s.withBinding(ctx, binding, false, operation)
 }
 
-func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBinding, operation func(*sql.DB) error) error {
+func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBinding, readOnly bool, operation func(*sql.DB) error) error {
 	// Do not create a database, lock, or directory before native bootstrap.
-	lock, err := os.OpenFile(binding.DatabasePath+".access-lock", os.O_RDWR, 0)
+	lockMode := os.O_RDWR
+	if readOnly {
+		lockMode = os.O_RDONLY
+	}
+	lock, err := os.OpenFile(binding.DatabasePath+".access-lock", lockMode, 0)
 	if err != nil {
 		return errStorageBootstrapRequired
 	}
@@ -136,15 +140,27 @@ func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBindin
 	if err != nil || string(generation) != binding.DatabaseGeneration {
 		return errStorageBootstrapRequired
 	}
-	// SQLite derives the permissions of new sidecars from the database.
-	// Tightening is best-effort so a chmod failure cannot block storage.
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		_ = os.Chmod(binding.DatabasePath+suffix, 0600)
-	}
 	uri := url.URL{Scheme: "file", Path: binding.DatabasePath}
 	// Deferred transactions fail at once, without the busy wait, when the app
 	// writes between this owner's read and its write.
 	query := url.Values{"mode": {"rw"}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"}, "_txlock": {"immediate"}}
+	if readOnly {
+		query.Set("mode", "ro")
+		query.Set("readonly_shm", "1")
+		// A checkpointed WAL database can have no sidecars. Read the main file
+		// in that case so SQLite does not create a WAL just to check the schema.
+		// Native schema migrations hold the exclusive access lease.
+		_, walErr := os.Stat(binding.DatabasePath + "-wal")
+		_, journalErr := os.Stat(binding.DatabasePath + "-journal")
+		if errors.Is(walErr, os.ErrNotExist) && errors.Is(journalErr, os.ErrNotExist) {
+			query.Set("immutable", "1")
+		}
+	} else {
+		// SQLite derives the permissions of new sidecars from the database.
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			_ = os.Chmod(binding.DatabasePath+suffix, 0600)
+		}
+	}
 	uri.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite3", uri.String())
 	if err != nil {
