@@ -647,7 +647,9 @@ enum ShortcutKeymapEligibility {
     "diagnostics.reset_session_restore",
     "ssh.import_openssh_config.preview",
     "transfer.status",
-    "settings.get"
+    "settings.get",
+    "settings.set",
+    "settings.reset"
   ]
 }
 

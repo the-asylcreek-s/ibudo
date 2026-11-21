@@ -26,6 +26,10 @@ struct KeymapJSONSchemaSwiftPMTests {
     #expect(ids.contains("tool.remote.tmux.select"))
     #expect(ids.contains("tool.remote.nvim.open"))
     #expect(!ids.contains("diagnostics.reset_session_restore"))
+    for id in ["settings.get", "settings.set", "settings.reset"] {
+      #expect(!ids.contains(id))
+      #expect(!ShortcutKeymapEligibility.allows(ActionID(id)))
+    }
     #expect(
       ids
         == Set(
