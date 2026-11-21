@@ -74,20 +74,31 @@ struct CommandPaletteKeyboardHost: NSViewRepresentable {
 
   func makeNSView(context: Context) -> CommandPaletteKeyboardHostView {
     let view = CommandPaletteKeyboardHostView()
-    view.isOpen = { [weak controller] in controller?.isOpen == true }
+    updateNSView(view, context: context)
     return view
   }
 
   func updateNSView(_ view: CommandPaletteKeyboardHostView, context: Context) {
     view.isOpen = { [weak controller] in controller?.isOpen == true }
+    view.dismissFromOutside = { [weak controller] in controller?.dismissFromOutsideClick() }
+    view.close = { [weak controller] in controller?.close() }
   }
 }
 
 final class CommandPaletteKeyboardHostView: NSView {
   var isOpen: () -> Bool = { false }
+  var dismissFromOutside: () -> Void = {}
+  var close: () -> Void = {}
+  private let outsideInteraction = CommandPaletteOutsideInteractionMonitor()
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil { CommandPaletteKeyboardInput.register(self) }
+    guard let window else {
+      outsideInteraction.remove()
+      return
+    }
+    CommandPaletteKeyboardInput.register(self)
+    outsideInteraction.install(window: window, isOpen: { [weak self] in self?.isOpen() == true },
+      dismiss: { [weak self] in self?.dismissFromOutside() }, close: { [weak self] in self?.close() })
   }
 }

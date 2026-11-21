@@ -244,7 +244,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(controller.actionListRenderModel?.capturedRowID, second.id)
   }
 
-  func testOutsideDismissClosesActionListWithoutClosingMainPalette() {
+  func testOutsideClickClosesActionListBeforeMainPalette() {
     let row = actionListSourceRow()
     let controller = CommandPaletteController(
       searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
@@ -254,11 +254,14 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     controller.open(context: ActionContextSnapshot())
     controller.openActionList()
-    controller.dismissActionListFromOverlay()
+    controller.dismissFromOutsideClick()
 
     XCTAssertTrue(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertNil(controller.actionListRenderModel)
+
+    controller.dismissFromOutsideClick()
+    XCTAssertFalse(controller.isOpen)
   }
 
   func testInitialFocusAcceptsContainingWindowAfterPreviousResponderResigns() {
