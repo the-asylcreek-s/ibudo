@@ -47,6 +47,21 @@ extension ChangesPaneRuntimeModel {
         guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
         return try await self.nativeFile(identity, path: path, lane: lane, contextLines: count)
       }
+      provider.imageData = { [weak self] captured, path, lane in
+        guard let self, self.matchesNativeContext(captured, identity: identity), self.ownsPresentation(identity: identity) else {
+          throw CancellationError()
+        }
+        let bundle = try await self.nativeBundle(identity)
+        do {
+          let data = try await bundle.imagePreview.read(self.nativeRequest(identity, lane: lane), path: path)
+          try self.validateNativeBundle(bundle, identity: identity)
+          return data
+        } catch {
+          // A read that failed because the pane moved on is cancelled, so the view keeps its image.
+          try self.validateNativeBundle(bundle, identity: identity)
+          throw error
+        }
+      }
       provider.applyHunk = { [weak self] captured, file, hunk, line in
         guard let self, self.matchesNativeContext(captured, identity: identity) else { return "The hunk selection changed. Refresh and try again." }
         return self.startNativeMutation(.hunk(file, hunk, anchorLine: line), identity: identity)

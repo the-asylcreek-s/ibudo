@@ -257,6 +257,8 @@ final class NativeChangesPaneState: ObservableObject {
         support.provider.commentSession(support.context, file, 3).map { (file.fileID, $0.source) }
       })
       var provider = GitSidebarDiffProvider.unavailable
+      // Keeps an image on screen through a refresh; a stale read is cancelled, not failed.
+      provider.imageData = support.provider.imageData
       provider.commentSession = { _, file, contextLines in
         guard let source = sources[file.fileID] else { return nil }
         let document = source.document

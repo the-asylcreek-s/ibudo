@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public enum DiffFileStatus: String, Sendable, Codable, Equatable, CaseIterable {
   case added
@@ -279,6 +280,19 @@ public struct DiffFile: Sendable, Codable, Equatable {
     self.fallback = fallback
     self.lane = lane
     self.loadState = loadState
+  }
+}
+
+extension DiffFile {
+  /// Tracked binaries come from `git diff`; untracked ones fall back while reading the worktree.
+  public var hasBinaryContent: Bool {
+    isBinary || fallback == .metadataOnly(reason: "binary")
+  }
+
+  public var isBinaryImage: Bool {
+    let pathExtension = (displayPath as NSString).pathExtension
+    guard hasBinaryContent, !pathExtension.isEmpty else { return false }
+    return UTType(filenameExtension: pathExtension)?.conforms(to: .image) == true
   }
 }
 

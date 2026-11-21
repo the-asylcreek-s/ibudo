@@ -289,7 +289,10 @@ struct GitPanelNativeChangesList: View {
           failure: preview.conflictActionFailures[row.path],
           perform: { preview.performConflict($0, path: row.path, provider: provider) })
       } else if let file = preview.files[row.path] {
-        if file.isBinary {
+        if file.isBinaryImage, provider.imageData != nil, let context {
+          GitSidebarImagePreview(file: file, lane: mode, context: context, provider: provider, width: width)
+        } else if file.hasBinaryContent {
+          // The Changes pane can't show non-image binaries either, so there is no full diff to open.
           diffMessage(GitSidebarDiffFallback.binaryMessage)
         } else if let fallback = file.fallback {
           diffMessage(GitSidebarDiffFallback.message(fallback))
