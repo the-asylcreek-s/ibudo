@@ -47,6 +47,54 @@ struct LocalControlActionCatalogSwiftPMTests {
   }
 
   @Test
+  func catalogDescribesPaneArrangementConstraints() throws {
+    let response = LocalControlActionCatalog.response(
+      requestID: nil, registry: try ActionRegistry.builtIns())
+    let data = try #require(response.data?["actions"])
+    guard case .array(let actions) = data else {
+      Issue.record("Expected actions array")
+      return
+    }
+
+    func field(_ id: String, _ name: String) -> LocalControlJSONValue? {
+      for action in actions {
+        guard case .object(let entry) = action, entry["id"] == .string(id),
+          case .object(let schema)? = entry["payload_schema"],
+          case .array(let fields)? = schema["fields"]
+        else { continue }
+        return fields.first { field in
+          guard case .object(let entry) = field else { return false }
+          return entry["field"] == .string(name)
+        }
+      }
+      return nil
+    }
+
+    #expect(
+      field("pane.focus_in_slot", "index")
+        == .object([
+          "field": .string("index"), "type": .string("integer"), "required": .bool(true),
+          "minimum": .number(1), "maximum": .number(9),
+        ]))
+    #expect(
+      field("pane.move_to_slot", "target_index")
+        == .object([
+          "field": .string("target_index"), "type": .string("integer"), "required": .bool(false),
+        ]))
+    #expect(
+      field("pane.reorder_in_slot", "target_index")
+        == .object([
+          "field": .string("target_index"), "type": .string("integer"), "required": .bool(true),
+        ]))
+    #expect(
+      field("pane.split_with_pane", "edge")
+        == .object([
+          "field": .string("edge"), "type": .string("string"), "required": .bool(true),
+          "enum": .array(["left", "right", "up", "down"].map { .string($0) }),
+        ]))
+  }
+
+  @Test
   func catalogIncludesEveryAllowlistedBuiltIn() throws {
     let registry = try ActionRegistry.builtIns()
     let response = LocalControlActionCatalog.response(requestID: nil, registry: registry)

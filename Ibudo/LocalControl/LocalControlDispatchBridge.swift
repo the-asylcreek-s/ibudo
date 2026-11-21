@@ -260,8 +260,7 @@ struct LocalControlDispatchBridge {
         return .failure(
           LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
       }
-      if normalizedRequest.id == "pane.move_to_slot"
-        || normalizedRequest.id == "pane.reorder_in_slot",
+      if PaneActionPayloadConstraints.slotTargetIndexActions.contains(normalizedRequest.id),
         normalizedRequest.payload["target_index"] != nil,
         PaneActionHandlers.payloadInt("target_index", in: normalizedRequest) == nil
       {

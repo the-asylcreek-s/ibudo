@@ -24,3 +24,10 @@ public enum PanelModeID: String, CaseIterable, Equatable, Hashable, Sendable, Co
   case activity
   case ssh
 }
+
+public enum PaneSplitDropEdge: String, CaseIterable, Sendable, Codable, Equatable {
+  case left
+  case right
+  case up
+  case down
+}

@@ -22,12 +22,7 @@ public enum PaneSlotReorderResult: Equatable, Sendable {
   case paneNotFound(PaneContentID)
 }
 
-public enum PaneSplitDropEdge: String, Sendable, Codable, Equatable {
-  case left
-  case right
-  case up
-  case down
-
+extension PaneSplitDropEdge {
   public var splitEdge: PaneSplitEdge {
     switch self {
     case .right, .left:

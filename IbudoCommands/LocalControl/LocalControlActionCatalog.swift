@@ -1,3 +1,5 @@
+import IbudoCore
+
 public enum LocalControlActionCatalog {
   public static func response(requestID: String?, registry: ActionRegistry) -> LocalControlResponse
   {
@@ -23,6 +25,20 @@ public enum LocalControlActionCatalog {
       ]
       if fromAddress {
         metadata["from_address"] = .bool(true)
+      }
+      switch (descriptor.id.rawValue, name) {
+      case (_, "target_index")
+      where PaneActionPayloadConstraints.slotTargetIndexActions.contains(descriptor.id):
+        metadata["type"] = .string("integer")
+      case ("pane.focus_in_slot", "index"):
+        let range = PaneActionPayloadConstraints.focusInSlotIndices
+        metadata["type"] = .string("integer")
+        metadata["minimum"] = .number(Double(range.lowerBound))
+        metadata["maximum"] = .number(Double(range.upperBound))
+      case ("pane.split_with_pane", "edge"):
+        metadata["enum"] = .array(PaneSplitDropEdge.allCases.map { .string($0.rawValue) })
+      default:
+        break
       }
       return .object(metadata)
     }

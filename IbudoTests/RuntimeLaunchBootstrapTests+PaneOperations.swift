@@ -151,19 +151,27 @@ extension RuntimeLaunchBootstrapTests {
     _ = store.selectTab("tab-1")
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
-    func availability(_ actionID: ActionID, slot: String) -> ActionAvailability {
+    func availability(_ actionID: ActionID, slot: String, edge: String = "right")
+      -> ActionAvailability
+    {
       var payload: [String: ActionPayload] = [
         "workspace_tab_id": .string("tab-1"),
         "pane_id": .string("pane-2"),
         "target_slot_id": .string(slot),
       ]
       if actionID == "pane.split_with_pane" {
-        payload["edge"] = .string("right")
+        payload["edge"] = .string(edge)
       }
       return runtime.actionDispatcher.availability(
         ActionRequest(id: actionID, payload: payload), context: context
       )
     }
+
+    guard
+      case .unavailable(let edgeError) =
+        availability("pane.split_with_pane", slot: "slot-1", edge: "invalid")
+    else { return XCTFail("Expected invalid edge to be unavailable") }
+    XCTAssertEqual(edgeError.diagnosticCode, "invalid_pane_split_edge")
 
     let actions: [ActionID] = ["pane.move_to_slot", "pane.split_with_pane"]
     let invalidSlot = ActionAvailability.unavailable(

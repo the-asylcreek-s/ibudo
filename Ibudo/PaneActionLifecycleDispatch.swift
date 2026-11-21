@@ -665,10 +665,8 @@ extension PaneActionHandlers {
       return paneUnavailable(
         reason: "Missing pane target slot.", diagnosticCode: "missing_pane_target_slot")
     }
-    guard let edge = payloadString("edge", in: request).flatMap(PaneSplitDropEdge.init(rawValue:))
-    else {
-      return paneUnavailable(
-        reason: "Missing pane split edge.", diagnosticCode: "invalid_pane_split_edge")
+    guard let edge = splitDropEdge(in: request) else {
+      return .unavailable(invalidPaneSplitEdge)
     }
 
     switch surface.performSplitWithPane(
