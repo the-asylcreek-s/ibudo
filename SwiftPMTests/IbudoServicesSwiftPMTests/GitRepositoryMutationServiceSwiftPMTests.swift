@@ -265,6 +265,48 @@ struct GitRepositoryMutationServiceSwiftPMTests {
   }
 
   @Test
+  func stagingEditsToAStagedRenameStagesOnlyTheNewPath() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.git(["mv", "tracked.txt", "renamed.txt"])
+    try repo.write("renamed.txt", "initial\nedited\n")
+    let row = GitChangedFile(
+      path: "renamed.txt",
+      oldPath: "tracked.txt",
+      status: .modified,
+      stagedState: .renamed,
+      unstagedState: .modified,
+      bucket: .partiallyStaged
+    )
+
+    _ = try await Self.service().stageFile(
+      repoRoot: repo.root.path, file: row, operationID: GitOperationID("stage-renamed-edit"))
+
+    #expect(try repo.statusPorcelain() == "R  tracked.txt -> renamed.txt\n")
+  }
+
+  @Test
+  func unstagingACopyLeavesItsSourceStaged() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("copy.txt", "initial\n")
+    try repo.write("tracked.txt", "initial\nsource edit\n")
+    try repo.git(["add", "tracked.txt", "copy.txt"])
+    let row = GitChangedFile(
+      path: "copy.txt",
+      oldPath: "tracked.txt",
+      status: .copied,
+      stagedState: .copied,
+      bucket: .renamed
+    )
+
+    _ = try await Self.service().unstageFile(
+      repoRoot: repo.root.path, file: row, operationID: GitOperationID("unstage-copy"))
+
+    #expect(try repo.cachedNames() == ["tracked.txt"])
+  }
+
+  @Test
   func literalPathspecsMutateOnlySelectedWildcardAndMagicRows() async throws {
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -442,12 +484,16 @@ struct GitRepositoryMutationServiceSwiftPMTests {
 
     _ = try await service.stageFile(
       repoRoot: repo.root.path,
-      file: GitChangedFile(path: "new.txt", oldPath: "old.txt", status: .renamed, bucket: .renamed),
+      file: GitChangedFile(
+        path: "new.txt", oldPath: "old.txt", status: .renamed, unstagedState: .renamed,
+        bucket: .renamed),
       operationID: GitOperationID("record-stage")
     )
     _ = try await service.unstageFile(
       repoRoot: repo.root.path,
-      file: GitChangedFile(path: "new.txt", oldPath: "old.txt", status: .renamed, bucket: .renamed),
+      file: GitChangedFile(
+        path: "new.txt", oldPath: "old.txt", status: .renamed, stagedState: .renamed,
+        bucket: .renamed),
       operationID: GitOperationID("record-unstage")
     )
     _ = try await service.commit(
