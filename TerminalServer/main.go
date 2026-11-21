@@ -81,7 +81,14 @@ const maxDeferredViewerEvents = 128
 var (
 	resyncCount        atomic.Uint64
 	overflowCloseCount atomic.Uint64
+	// A persistently lagging viewer can resync thousands of times a minute.
+	lastResyncLog atomic.Int64
 )
+
+func shouldLogResync(now time.Time) bool {
+	last := lastResyncLog.Load()
+	return now.UnixNano()-last >= int64(time.Second) && lastResyncLog.CompareAndSwap(last, now.UnixNano())
+}
 
 type viewer struct {
 	conn   net.Conn
@@ -532,9 +539,9 @@ func (s *server) handle(conn net.Conn) {
 						if e.snapshotCause == "attach" {
 							log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
 								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))
-						} else {
+						} else if count := resyncCount.Add(1); shouldLogResync(time.Now()) {
 							log.Printf("viewer resync sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d resync_count=%d",
-								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), resyncCount.Add(1))
+								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), count)
 						}
 					}
 				}

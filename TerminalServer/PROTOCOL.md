@@ -98,7 +98,8 @@ reattach and receive a snapshot.
 
 In `server.log`, successful snapshot writes log their cause and payload size in
 bytes before JSON encoding. The process-wide `resync_count` counts snapshots
-sent to lagging viewers and in response to explicit snapshot requests.
+sent to lagging viewers and in response to explicit snapshot requests; resync
+lines are logged at most once per second, with the running count.
 `overflow_close_count` counts connections closed for queue overflow.
 
 ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
