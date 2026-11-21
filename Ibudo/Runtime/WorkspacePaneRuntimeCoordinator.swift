@@ -1,12 +1,18 @@
 import Bonsplit
+import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 @_spi(WorkspaceLifecycle) import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
+private struct WorkspaceDeletionAttempt {
+  let plan: WorkspaceDeletionPlan
+  let confirmationPrefix = UUID().uuidString + ":"
+}
+
 private enum WorkspaceDeletionPreparation {
-  case ready(WorkspaceDeletionPlan)
+  case ready(WorkspaceDeletionAttempt)
   case result(WorkspaceDeletionRuntimeResult)
 }
 
@@ -22,7 +28,7 @@ final class WorkspacePaneRuntimeCoordinator {
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
-  private var workspaceDeletionPlans: [WorkspaceID: WorkspaceDeletionPlan] = [:]
+  private var workspaceDeletionAttempts: [WorkspaceID: WorkspaceDeletionAttempt] = [:]
 
   init(
     workspaceStore: WorkspaceStore,
@@ -119,7 +125,8 @@ final class WorkspacePaneRuntimeCoordinator {
     if let busy = deletionInProgressResult(id) { return busy }
     switch prepareDeletion(id, confirmation: confirmation) {
     case .result(let result): return result
-    case .ready(let plan):
+    case .ready(let attempt):
+      let plan = attempt.plan
       if let paneID = managedSSHPaneIDs(in: plan).first {
         return unconfirmedManagedClose(plan, paneID: paneID)
       }
@@ -139,11 +146,12 @@ final class WorkspacePaneRuntimeCoordinator {
   ) async -> WorkspaceDeletionRuntimeResult {
     let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
     if let busy = deletionInProgressResult(id) { return busy }
-    let plan: WorkspaceDeletionPlan
+    let attempt: WorkspaceDeletionAttempt
     switch prepareDeletion(id, confirmation: confirmation) {
     case .result(let result): return result
-    case .ready(let prepared): plan = prepared
+    case .ready(let prepared): attempt = prepared
     }
+    let plan = attempt.plan
     let paneIDs = managedSSHPaneIDs(in: plan)
     let targets = Set(plan.paneContentIDs)
     closeState?.begin(.workspace, covering: targets, managedPaneIDs: paneIDs)
@@ -168,7 +176,7 @@ final class WorkspacePaneRuntimeCoordinator {
         resetDeletionState(for: id)
         return .stalePlan(id)
       }
-      switch prepareDeletion(using: plan, confirmation: confirmation) {
+      switch prepareDeletion(using: attempt, confirmation: confirmation) {
       case .result(let result): return result
       case .ready: break
       }
@@ -213,7 +221,7 @@ final class WorkspacePaneRuntimeCoordinator {
   private func prepareDeletion(
     _ id: WorkspaceID, confirmation: ActionDispatchConfirmation
   ) -> WorkspaceDeletionPreparation {
-    let plan: WorkspaceDeletionPlan
+    let attempt: WorkspaceDeletionAttempt
     switch confirmation {
     case .none:
       resetDeletionState(for: id)
@@ -226,23 +234,32 @@ final class WorkspacePaneRuntimeCoordinator {
         for paneID in terminalPaneIDs(in: newPlan) {
           terminalRuntimeRegistry.resetUserClosePreflight(paneID)
         }
-        workspaceDeletionPlans[id] = newPlan
-        plan = newPlan
+        attempt = WorkspaceDeletionAttempt(plan: newPlan)
+        workspaceDeletionAttempts[id] = attempt
       }
     case .confirmed:
-      guard let pendingPlan = workspaceDeletionPlans[id] else {
-        return .result(.stalePlan(id))
-      }
-      plan = pendingPlan
+      guard let pending = workspaceDeletionAttempts[id] else { return .result(.stalePlan(id)) }
+      attempt = pending
     }
 
-    return prepareDeletion(using: plan, confirmation: confirmation)
+    return prepareDeletion(using: attempt, confirmation: confirmation)
   }
 
   private func prepareDeletion(
-    using plan: WorkspaceDeletionPlan,
+    using attempt: WorkspaceDeletionAttempt,
     confirmation: ActionDispatchConfirmation
   ) -> WorkspaceDeletionPreparation {
+    let plan = attempt.plan
+    let terminalConfirmation: ActionDispatchConfirmation
+    switch confirmation {
+    case .none:
+      terminalConfirmation = .none
+    case .confirmed(let id):
+      guard id.hasPrefix(attempt.confirmationPrefix) else {
+        return .result(.stalePlan(plan.workspaceID))
+      }
+      terminalConfirmation = .confirmed(String(id.dropFirst(attempt.confirmationPrefix.count)))
+    }
     guard deletionPlanIsCurrent(plan) else {
       resetDeletionState(for: plan.workspaceID)
       return .result(.stalePlan(plan.workspaceID))
@@ -255,7 +272,7 @@ final class WorkspacePaneRuntimeCoordinator {
 
     for paneID in terminalPaneIDs {
       let closeReason = terminalCloseReason(
-        for: confirmation,
+        for: terminalConfirmation,
         paneID: paneID,
         pendingPrompts: pendingPrompts
       )
@@ -284,10 +301,17 @@ final class WorkspacePaneRuntimeCoordinator {
         for: plan.workspaceID,
         diagnosticCode: "terminal_close_requires_confirmation"
       )
-      return .result(.requiresConfirmation(prompt))
+      return .result(
+        .requiresConfirmation(
+          ActionConfirmationPrompt(
+            id: attempt.confirmationPrefix + prompt.id,
+            title: prompt.title,
+            message: prompt.message,
+            destructive: prompt.destructive
+          )))
     }
 
-    return .ready(plan)
+    return .ready(attempt)
   }
 
   private func commitDeletion(
@@ -407,7 +431,7 @@ final class WorkspacePaneRuntimeCoordinator {
   }
 
   private func resetDeletionState(for workspaceID: WorkspaceID) {
-    if let plan = workspaceDeletionPlans[workspaceID] {
+    if let plan = workspaceDeletionAttempts[workspaceID]?.plan {
       for paneID in terminalPaneIDs(in: plan) {
         terminalRuntimeRegistry.resetUserClosePreflight(paneID)
       }
@@ -417,7 +441,7 @@ final class WorkspacePaneRuntimeCoordinator {
 
   private func clearDeletionState(for workspaceID: WorkspaceID) {
     workspaceDeletionPendingPrompts[workspaceID] = nil
-    workspaceDeletionPlans[workspaceID] = nil
+    workspaceDeletionAttempts[workspaceID] = nil
   }
 
   private func deletionRuntimeResult(

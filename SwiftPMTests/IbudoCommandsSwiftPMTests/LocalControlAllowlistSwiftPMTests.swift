@@ -38,12 +38,29 @@ struct LocalControlAllowlistSwiftPMTests {
   }
 
   @Test
+  func workspaceDeletionRequiresLocalControlConfirmation() throws {
+    let registry = try ActionRegistry.builtIns()
+    #expect(LocalControlActionAllowlist.allows(actionID: "workspace.delete", registry: registry))
+    #expect(
+      LocalControlActionAllowlist.requiresConfirmation(
+        actionID: "workspace.delete", registry: registry))
+    let result = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("test")]),
+      requestID: "delete",
+      dispatcher: ActionDispatcher(registry: registry),
+      context: ActionContextSnapshot()
+    )
+    #expect(result.error?.code == .confirmationRequired)
+  }
+
+  @Test
   func endpointReadIntentsAreAccepted() {
     for intent in [
       LocalControlEndpointIntent.appPing,
       .appIdentify,
       .appCapabilities,
       .contextCurrent,
+      .operationStatus,
       .nvimRegister,
       .nvimUpdate,
       .nvimHeartbeat,
@@ -145,7 +162,6 @@ struct LocalControlAllowlistSwiftPMTests {
       "file_tree.open_externally",
       "file_tree.toggle_dotfiles",
       "file_tree.toggle_noise",
-      "workspace.delete",
       "git.open",
       "git.fetch",
       "git.pull",

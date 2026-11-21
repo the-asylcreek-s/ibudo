@@ -4,6 +4,10 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
+enum WorkspaceDeletionDispatch {
+  @TaskLocal static var reportsInProgress = false
+}
+
 private struct WorkspaceActionRuntimeContext: @unchecked Sendable {
   let runtimeProvider: @MainActor () -> IbudoRuntime?
 
@@ -181,6 +185,8 @@ extension WorkspaceActionHandlers {
     -> ActionDispatchResult
   {
     switch result {
+    case .alreadyClosing where WorkspaceDeletionDispatch.reportsInProgress:
+      return ManagedSSHExplicitClose.inProgress
     case .deleted, .alreadyClosing:
       return succeeded("workspace.delete")
     case .closeInProgress:

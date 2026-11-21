@@ -18,6 +18,8 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
   case invalidPayload = "invalid_payload"
   case actionUnavailable = "action_unavailable"
   case confirmationRequired = "confirmation_required"
+  case invalidConfirmation = "invalid_confirmation"
+  case operationNotFound = "operation_not_found"
   case timeout
   case internalError = "internal_error"
 
@@ -55,6 +57,10 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
       return "The requested action is unavailable."
     case .confirmationRequired:
       return "The requested action requires confirmation."
+    case .invalidConfirmation:
+      return "The confirmation token is invalid."
+    case .operationNotFound:
+      return "The operation is unknown or has been evicted."
     case .timeout:
       return "The control request timed out."
     case .internalError:
