@@ -188,9 +188,9 @@ extension LocalControlResponse {
   private static func actionSuccessBody(
     receipt: ActionDispatchReceipt
   ) -> [String: LocalControlJSONValue] {
-    [
-      "receipt": .object(["action_id": .string(receipt.actionID.rawValue)])
-    ]
+    receipt.details.merging(
+      ["receipt": .object(["action_id": .string(receipt.actionID.rawValue)])]
+    ) { _, canonical in canonical }
   }
 
   private static func controlCode(for failure: ActionDispatchFailure) -> LocalControlErrorCode {

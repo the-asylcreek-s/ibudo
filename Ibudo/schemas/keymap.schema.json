@@ -4068,6 +4068,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "ssh.import_openssh_config.apply"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "preview_token" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "preview_token"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "ssh.open_create_profile_modal"
                           }
                         ],
@@ -5803,6 +5832,10 @@
                         {
                           "const" : "ssh.import_openssh_config",
                           "description" : "Import OpenSSH Config"
+                        },
+                        {
+                          "const" : "ssh.import_openssh_config.apply",
+                          "description" : "Apply OpenSSH Import"
                         },
                         {
                           "const" : "ssh.open_create_profile_modal",

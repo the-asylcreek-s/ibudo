@@ -136,7 +136,7 @@ struct IbudoApp: App {
       let sshImportCoordinator = SSHImportCoordinator(
         state: sshImportPreviewState,
         chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
-        serverSession: ServerSSHImportSession(service: sshService),
+        service: sshService,
         recordDiagnostic: { diagnostic in
           RuntimeLaunchBootstrap.recordSSHImportDiagnostic(
             diagnostic, runtimeTraceRecorder: runtimeTraceRecorder,
@@ -201,6 +201,7 @@ struct IbudoApp: App {
           }
           return sshImportCoordinator.beginImport()
         },
+        sshImportCoordinator: sshImportCoordinator,
         sshProfileSearchRuntime: sshProfileSearchRuntime,
         sshService: sshService,
         sshProfileBackend: sshProfileBackend,

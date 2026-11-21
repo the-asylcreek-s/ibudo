@@ -81,8 +81,11 @@ public struct ActionUnavailable: Equatable, Sendable {
 public struct ActionDispatchReceipt: Equatable, Sendable {
   public let actionID: ActionID
 
-  public init(actionID: ActionID) {
+  public let details: [String: LocalControlJSONValue]
+
+  public init(actionID: ActionID, details: [String: LocalControlJSONValue] = [:]) {
     self.actionID = actionID
+    self.details = details
   }
 }
 

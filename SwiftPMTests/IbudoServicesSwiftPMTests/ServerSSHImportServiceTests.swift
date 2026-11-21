@@ -6,6 +6,20 @@ import Testing
 
 struct ServerSSHImportServiceTests {
   @Test
+  func defaultImportUsesOnlyAcceptedEntriesFromTheRequestedSource() async throws {
+    let transport = try SSHImportTransport(includeAccepted: true)
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let preview = try await session.load(ownerPath: "/isolated/ssh-config")
+    #expect(preview.outcomes.count == 2)
+    let profiles = preview.confirmationProfiles(selection: .defaults)
+    #expect(profiles.map(\.displayName) == ["accepted"])
+    #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
+    #expect(await transport.previewPath == "/isolated/ssh-config")
+    #expect(await transport.commitCount == 1)
+  }
+
+  @Test
   func nativeImportRetryReadsOriginalReceiptWithoutReconfirmation() async throws {
     let transport = try SSHImportTransport(failCommitPage: true)
     let session = ServerSSHImportSession(
@@ -132,18 +146,26 @@ private actor SSHImportTransport: ServerServiceTransport {
   private var failCommitPage: Bool
   private(set) var commitCount = 0
   private(set) var commitPayload: Data?
+  private(set) var previewPath: String?
   var activeCount: Int { entries.count }
 
-  init(redirect: Bool = false, failCommitPage: Bool = false) throws {
+  init(redirect: Bool = false, failCommitPage: Bool = false, includeAccepted: Bool = false) throws {
     self.redirect = redirect
     self.failCommitPage = failCommitPage
     let profile = try SSHProfile(
       displayName: "warned", address: "host",
       supportedOptions: SSHProfileOptions(proxyCommand: "nc %h %p"),
       createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0))
-    preview = try SSHImportPreview(outcomes: [
-      .warned(SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
-    ])
+    var outcomes: [SSHImportOutcome] = [
+      .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
+    ]
+    if includeAccepted {
+      let accepted = try SSHProfile(
+        displayName: "accepted", address: "host",
+        createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0))
+      outcomes.append(.accepted(try SSHImportAcceptedCandidate(profile: accepted)))
+    }
+    preview = try SSHImportPreview(outcomes: outcomes)
   }
 
   func replaceOwner() { owner = "replacement" }
@@ -180,6 +202,8 @@ private actor SSHImportTransport: ServerServiceTransport {
         entry.input.append(try #require(Data(base64Encoded: encoded)))
       case "ssh.exchange.submit":
         if entry.method == "ssh.import.preview" {
+          let fields = try #require(JSONSerialization.jsonObject(with: entry.input) as? [String: Any])
+          previewPath = fields["path"] as? String
           entry.output = try JSONEncoder().encode(preview)
         } else {
           commitCount += 1

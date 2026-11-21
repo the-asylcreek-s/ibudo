@@ -259,7 +259,7 @@ struct LocalControlEndpoint {
           target.canonicalTargetHandles
         )
       }
-    case .gitStatus, .searchQuery, .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+    case .gitStatus, .searchQuery, .sshImportPreview, .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return (
         failure(
           requestID: request.requestID,
@@ -305,8 +305,34 @@ struct LocalControlEndpoint {
       return await readResponse(request: request, intent: intent)
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return await nvimLifecycleResponse(request: request, intent: intent)
+    case .sshImportPreview:
+      return await dispatchEndpointRead(request: request, intent: intent)
     default:
       return endpointResponse(request: request, intent: intent)
+    }
+  }
+
+  private func dispatchEndpointRead(
+    request: LocalControlRequest,
+    intent: LocalControlEndpointIntent
+  ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard LocalControlActionAllowlist.allowsEndpointIntent(intent) else {
+      return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
+    }
+    switch bridge.resolver.resolve(address: request.address, freshness: .none) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let target):
+      let action = ActionRequest(id: ActionID(intent.rawValue), payload: request.endpointPayload)
+      guard case .valid = bridge.dispatcher.registry.validate(action) else {
+        return (.failure(requestID: request.requestID, code: .invalidPayload), [:])
+      }
+      do {
+        let result = try await bridge.dispatcher.dispatchAsync(action, context: target.actionContext)
+        return (.localControlDispatchResponse(requestID: request.requestID, result: result), [:])
+      } catch {
+        return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
+      }
     }
   }
 

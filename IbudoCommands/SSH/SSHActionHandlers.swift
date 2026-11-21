@@ -34,6 +34,8 @@ public struct SSHActionHandlers: Sendable {
   public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
   public let importOpenSSHConfig:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let previewOpenSSHImport: AsyncActionHandler?
+  public let applyOpenSSHImport: AsyncActionHandler?
   public let connectProfileAvailability: ActionAvailabilityEvaluator
   public let prepareConnectProfile:
     @Sendable (ActionRequest) async throws -> SSHProfileConnectionPreparation
@@ -61,6 +63,8 @@ public struct SSHActionHandlers: Sendable {
           ActionUnavailable(
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       },
+    previewOpenSSHImport: AsyncActionHandler? = nil,
+    applyOpenSSHImport: AsyncActionHandler? = nil,
     retryRemoteHelperAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
         ActionUnavailable(
@@ -111,6 +115,8 @@ public struct SSHActionHandlers: Sendable {
       try Task.checkCancellation()
       return SSHProfileConnectionPreparation(outcome)
     }
+    self.previewOpenSSHImport = previewOpenSSHImport
+    self.applyOpenSSHImport = applyOpenSSHImport
     self.importOpenSSHConfigAvailability = importOpenSSHConfigAvailability
     self.importOpenSSHConfig = { request, context in
       guard Thread.isMainThread else {

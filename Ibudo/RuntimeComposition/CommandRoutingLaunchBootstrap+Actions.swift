@@ -94,6 +94,8 @@ extension CommandRoutingLaunchBootstrap {
             ))
       },
       importOpenSSHConfig: importOpenSSHConfig,
+      previewOpenSSHImport: inputs.presentation.sshImportCoordinator?.previewAction,
+      applyOpenSSHImport: inputs.presentation.sshImportCoordinator?.applyAction,
       retryRemoteHelperAvailability: { _, context in
         guard Thread.isMainThread else { return .unavailable(remoteHelperRetryUnavailable) }
         return MainActor.assumeIsolated {

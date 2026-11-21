@@ -39,6 +39,9 @@ final class SSHImportCoordinator {
   private let refreshProfiles: @MainActor @Sendable () -> Void
   private var importTask: Task<Void, Never>?
   private var importStartedAt: ContinuousClock.Instant?
+  private var headlessSession: ServerSSHImportSession?
+  private var headlessPreview: (token: String, profiles: [SSHProfile])?
+  private var headlessBusy = false
   private var serverSession: ServerSSHImportSession?
   private var pendingDiscard: Task<Void, Never>?
   private var unconfirmedImport: (preview: SSHImportPreview, selection: SSHImportSelection)?
@@ -62,10 +65,11 @@ final class SSHImportCoordinator {
   convenience init(
     state: SSHImportPreviewState,
     chooseConfig: @escaping SSHImportConfigChooser,
-    serverSession: ServerSSHImportSession,
+    service: ServerSSHService,
     recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in },
     refreshProfiles: @escaping @MainActor @Sendable () -> Void = {}
   ) {
+    let serverSession = ServerSSHImportSession(service: service)
     self.init(
       state: state, chooseConfig: chooseConfig,
       loadPreview: { url in
@@ -82,20 +86,103 @@ final class SSHImportCoordinator {
               state.acknowledgedExecutableRiskProfileIDs.intersection(state.warnedProfileIDs))
         }
         guard let selection else { return .failure(.confirmationFailed) }
-        do {
-          return .succeeded(
-            importedCount: try await serverSession.confirm(profiles: profiles, selection: selection)
-          )
-        } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_unconfirmed" {
-          return .failure(.unconfirmed)
-        } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost" {
-          return .failure(.outcomeLost)
-        } catch is CancellationError { return .cancelled } catch {
-          return .failure(.confirmationFailed)
-        }
+        return await Self.apply(session: serverSession, profiles: profiles, selection: selection)
       },
       recordDiagnostic: recordDiagnostic, refreshProfiles: refreshProfiles)
     self.serverSession = serverSession
+    headlessSession = ServerSSHImportSession(service: service)
+  }
+
+  var previewAction: AsyncActionHandler {
+    { [self] request, _, _, _ in
+      guard let headlessSession, !headlessBusy else { return Self.importUnavailable() }
+      let path: String?
+      if case .string(let supplied)? = request.payload["path"] {
+        guard supplied.hasPrefix("/") else { return Self.importUnavailable() }
+        path = supplied
+      } else {
+        path = nil
+      }
+      headlessBusy = true
+      headlessPreview = nil
+      defer { headlessBusy = false }
+      let preview: SSHImportPreview
+      do {
+        preview = try await headlessSession.load(ownerPath: path)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        return Self.importUnavailable()
+      }
+      guard preview.rootFailure == nil else { return Self.importUnavailable() }
+      let token = UUID().uuidString
+      headlessPreview = (token, preview.confirmationProfiles(selection: .defaults))
+      let candidates: [LocalControlJSONValue] = preview.outcomes.compactMap { outcome in
+        switch outcome {
+        case .accepted(let candidate):
+          Self.candidateBody(candidate.profile, selected: candidate.selectedByDefault)
+        case .warned(let candidate):
+          Self.candidateBody(candidate.profile, selected: false)
+        case .rejected:
+          nil
+        }
+      }
+      return .succeeded(ActionDispatchReceipt(
+        actionID: request.id, details: ["preview_token": .string(token), "candidates": .array(candidates)]))
+    }
+  }
+
+  var applyAction: AsyncActionHandler {
+    { [self] request, _, _, _ in
+      guard let headlessSession, !headlessBusy, let preview = headlessPreview,
+        case .string(preview.token)? = request.payload["preview_token"], !preview.profiles.isEmpty
+      else { return Self.importUnavailable() }
+      headlessBusy = true
+      defer { headlessBusy = false }
+      switch await Self.apply(session: headlessSession, profiles: preview.profiles, selection: .defaults) {
+      case .succeeded(let count):
+        headlessPreview = nil
+        refreshProfiles()
+        return .succeeded(ActionDispatchReceipt(
+          actionID: request.id, details: ["imported_count": .number(Double(count))]))
+      case .failure(.outcomeLost):
+        headlessPreview = nil
+        refreshProfiles()
+        return Self.importUnavailable()
+      case .failure:
+        return Self.importUnavailable()
+      case .cancelled:
+        throw CancellationError()
+      }
+    }
+  }
+
+  private static func candidateBody(_ profile: SSHProfile, selected: Bool) -> LocalControlJSONValue {
+    .object([
+      "display_name": .string(profile.displayName), "address": .string(profile.address),
+      "selected": .bool(selected),
+    ])
+  }
+
+  private static func importUnavailable() -> ActionDispatchResult {
+    .unavailable(ActionUnavailable(
+      reason: "OpenSSH import could not be completed.", diagnosticCode: "ssh_import_unavailable"))
+  }
+
+  private static func apply(
+    session: ServerSSHImportSession, profiles: [SSHProfile], selection: SSHImportSelection
+  ) async -> SSHImportConfirmationResult {
+    do {
+      return .succeeded(importedCount: try await session.confirm(profiles: profiles, selection: selection))
+    } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_unconfirmed" {
+      return .failure(.unconfirmed)
+    } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost" {
+      return .failure(.outcomeLost)
+    } catch is CancellationError {
+      return .cancelled
+    } catch {
+      return .failure(.confirmationFailed)
+    }
   }
 
   func beginImport() -> ActionDispatchResult {

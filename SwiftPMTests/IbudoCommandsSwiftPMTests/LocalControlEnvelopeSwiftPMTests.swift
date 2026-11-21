@@ -69,6 +69,25 @@ import Testing
   }
 }
 
+@Test func localControlDecodesOpenSSHPreviewPath() throws {
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_import_preview",
+        "source": { "kind": "helper", "tool": "cli" },
+        "intent": {
+          "kind": "ssh.import_openssh_config.preview",
+          "payload": { "path": "/tmp/example-ssh-config" }
+        }
+      }
+      """))
+  #expect(request.intent == .endpoint(.sshImportPreview))
+  #expect(request.endpointPayload == ["path": .string("/tmp/example-ssh-config")])
+}
+
 @Test func localControlDecodesNvimEndpointPayloadsWithoutWideningActionPayloads() throws {
   let request = try LocalControlRequest.decode(
     from: requestData(

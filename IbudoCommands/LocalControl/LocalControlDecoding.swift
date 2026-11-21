@@ -246,6 +246,15 @@ extension LocalControlRequest: Decodable {
       runInBackground = false
       operationID = nil
     }
+    if case .endpoint(.sshImportPreview) = intent {
+      let fields = options
+      try fields.rejectNullPayloadIfPresent()
+      let values = try fields.decodeIfPresent(
+        [String: LocalControlActionPayloadValue].self, forKey: .payload) ?? [:]
+      endpointPayload = try values.actionPayload(actionID: LocalControlEndpointIntent.sshImportPreview.rawValue)
+    } else {
+      endpointPayload = [:]
+    }
     nvimEndpointPayload = try Self.decodeNvimEndpointPayload(
       from: container.superDecoder(forKey: .intent),
       intent: intent
@@ -317,7 +326,7 @@ extension LocalControlRequest: Decodable {
       return .unregister(decoded.tmuxIdentity?.payload)
     case .appPing, .appIdentify, .appCapabilities, .actionsList,
       .contextCurrent, .composerDraftGet, .layoutGet, .sshProfilesList,
-      .operationStatus, .gitStatus, .searchQuery,
+      .operationStatus, .gitStatus, .searchQuery, .sshImportPreview,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
     }
@@ -346,7 +355,7 @@ extension LocalControlRequest: Decodable {
       return .unregister
     case .appPing, .appIdentify, .appCapabilities, .actionsList,
       .contextCurrent, .composerDraftGet, .layoutGet, .sshProfilesList,
-      .operationStatus, .gitStatus, .searchQuery,
+      .operationStatus, .gitStatus, .searchQuery, .sshImportPreview,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil
     }

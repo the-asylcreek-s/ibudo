@@ -175,6 +175,7 @@ enum RuntimeLaunchBootstrap {
             reason: "SSH import runtime is not available.",
             diagnosticCode: "missing_ssh_import_runtime"))
       },
+    sshImportCoordinator: SSHImportCoordinator? = nil,
     sshProfileSearchRuntime: SSHProfileRuntimeStore? = nil,
     sshProfileActions: SSHProfileActionHandlers? = nil,
     sshService: ServerSSHService? = nil,
@@ -361,6 +362,7 @@ enum RuntimeLaunchBootstrap {
         openSnippetEditor: openSnippetEditor,
         openSnippetCreateEditor: openSnippetCreateEditor,
         importOpenSSHConfig: importOpenSSHConfig,
+        sshImportCoordinator: sshImportCoordinator,
         shellActions: shellActions,
         postDispatchObserver: postDispatchObserver,
         workspaceTabMutationObserver: workspaceTabMutationObserver,

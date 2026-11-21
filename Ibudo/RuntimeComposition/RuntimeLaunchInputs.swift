@@ -45,6 +45,7 @@ struct RuntimeLaunchInputs {
     let openSnippetEditor: @MainActor @Sendable (Snippet) -> Void
     let openSnippetCreateEditor: @MainActor @Sendable () -> Void
     let importOpenSSHConfig: @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+    var sshImportCoordinator: SSHImportCoordinator? = nil
     let shellActions: ShellActionHandlers?
     let postDispatchObserver: ActionPostDispatchObserver?
     let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?

@@ -206,6 +206,21 @@ extension BuiltInActions {
         handler: { request, context, _ in actions.importOpenSSHConfig(request, context) }
       ),
       descriptor(
+        id: "ssh.import_openssh_config.preview", title: "Preview OpenSSH Import",
+        category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["path": .init(.string, required: false)]),
+        availability: { _, _ in sshImportAvailability(actions.previewOpenSSHImport) },
+        asyncHandler: actions.previewOpenSSHImport
+      ),
+      descriptor(
+        id: "ssh.import_openssh_config.apply", title: "Apply OpenSSH Import",
+        category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["preview_token": .init(.string)]),
+        sideEffects: [.mutatesExternalState],
+        availability: { _, _ in sshImportAvailability(actions.applyOpenSSHImport) },
+        asyncHandler: actions.applyOpenSSHImport
+      ),
+      descriptor(
         id: "ssh.connect_profile",
         title: "Connect SSH Profile",
         category: .ssh,
@@ -224,4 +239,11 @@ extension BuiltInActions {
       ),
     ]
   }
+  private static func sshImportAvailability(_ handler: AsyncActionHandler?) -> ActionAvailability {
+    handler == nil
+      ? .unavailable(ActionUnavailable(
+        reason: "SSH import is unavailable.", diagnosticCode: "missing_ssh_import_runtime"))
+      : .available
+  }
+
 }
