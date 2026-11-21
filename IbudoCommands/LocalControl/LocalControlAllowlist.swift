@@ -55,7 +55,6 @@ public enum LocalControlActionAllowlist {
     "ssh.connect_profile",
     "composer.set_draft",
     "ssh.import_openssh_config.apply",
-    "transfer.start",
     "transfer.cancel",
     "settings.set",
     "settings.reset",

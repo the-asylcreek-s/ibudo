@@ -102,17 +102,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     let model = makeModel(originWindowID: originWindowID, transport: transport)
     let endpoint = UploadPickerEndpoint.remote(paneID)
     _ = try await transport.home(.destination, endpoint: endpoint)
-    let files = try paths.map { path in
-      let url = URL(fileURLWithPath: path)
-      let values = try url.resourceValues(forKeys: [
-        .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
-      ])
-      guard values.isRegularFile == true, values.isSymbolicLink != true,
-        let size = values.fileSize
-      else { throw SSHFileUploadError.sourceNotRegular }
-      return UploadPickerEntry(
-        path: path, name: url.lastPathComponent, isDirectory: false, size: Int64(size))
-    }
+    let files = try await transport.captureLocalSources(paths)
     try Task.checkCancellation()
     model.target.endpoint = endpoint
     guard let id = model.startTransfer(files: files, destination: destination, policy: policy)

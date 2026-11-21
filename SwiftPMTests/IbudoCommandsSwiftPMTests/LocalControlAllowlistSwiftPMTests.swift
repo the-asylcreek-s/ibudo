@@ -5,6 +5,17 @@ import Testing
 
 struct LocalControlAllowlistSwiftPMTests {
   @Test
+  func transferWritesRequireInAppDispatch() throws {
+    let registry = try ActionRegistry.builtIns()
+    for id: ActionID in ["transfer.start", "transfer.start_replace"] {
+      #expect(LocalControlActionAllowlist.decision(for: id, registry: registry)
+        == .rejected(.notAllowlisted(canonicalID: id)))
+    }
+    #expect(LocalControlActionAllowlist.allows(actionID: "transfer.cancel", registry: registry))
+    #expect(LocalControlActionAllowlist.allowsEndpointIntent(.transferStatus))
+  }
+
+  @Test
   func profileConnectionReplacesManualCreation() throws {
     let registry = try ActionRegistry.builtIns()
     #expect(

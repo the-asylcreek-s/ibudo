@@ -6,12 +6,25 @@ import IbudoTerminalRuntime
 /// Browsing sessions are independent from the immutable captures retained by a copy batch.
 @MainActor
 final class UploadPickerTransport {
+  typealias CopyFile = @MainActor (
+    SSHFileCopySource, SSHFileCopyDestination, UUID, SSHFileUploadCollisionPolicy,
+    @escaping @Sendable (Int64) async -> Void, @escaping @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult
+
   private let registry: TerminalRuntimeRegistry
+  private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
   private var sessions: [UploadPickerSide: SSHCapturedUploadSession] = [:]
   private var sources: [String: SSHFileCopySource] = [:]
   private var destination: SSHFileCopyDestination?
-  init(registry: TerminalRuntimeRegistry) { self.registry = registry }
+  init(registry: TerminalRuntimeRegistry, copyFile: CopyFile? = nil) {
+    self.registry = registry
+    self.copyFile = copyFile ?? registry.copyFile
+  }
+
+  func captureLocalSources(_ paths: [String]) async throws -> [UploadPickerEntry] {
+    try await files.capture(paths)
+  }
 
   func reset() async {
     sources = [:]
@@ -97,10 +110,7 @@ final class UploadPickerTransport {
       throw SSHFileUploadError.sourceUnavailable
     }
     let gate = UploadPickerProgressGate(deliver: progress)
-    return try await registry.copyFile(
-      source, to: destination, operationID: attempt,
-      collisionPolicy: policy,
-      progress: { await gate.update($0) }, finalizing: finalizing)
+    return try await copyFile(source, destination, attempt, policy, { await gate.update($0) }, finalizing)
   }
   private func normalize(_ error: Error) -> SSHFileUploadError {
     error as? SSHFileUploadError ?? (Task.isCancelled ? .cancelled : .sourceUnavailable)
@@ -110,6 +120,17 @@ final class UploadPickerTransport {
 actor UploadPickerLocalFiles {
   private var captured: [String: SSHLocalUploadFile] = [:]
   func reset() { captured = [:] }
+  func capture(_ paths: [String]) throws -> [UploadPickerEntry] {
+    let files = try paths.map { path in
+      try Task.checkCancellation()
+      return try SSHLocalUploadFile.capture(URL(fileURLWithPath: path))
+    }
+    return zip(paths, files).map { path, file in
+      captured[path] = file
+      return UploadPickerEntry(path: path, name: file.basename, isDirectory: false, size: file.size)
+    }
+  }
+
   func list(_ path: String) throws -> [UploadPickerEntry] {
     let urls = try FileManager.default.contentsOfDirectory(
       at: URL(fileURLWithPath: path),
