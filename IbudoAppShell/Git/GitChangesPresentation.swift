@@ -87,7 +87,7 @@ struct GitSidebarFileHeader: View {
       }
       .buttonStyle(GitPanelButtonStyle())
       .disabled(!isEnabled || isReviewBusy || (!isReviewed && !canMarkReviewed))
-      .help(isReviewed ? "Mark as unviewed" : canMarkReviewed ? "Mark as viewed" : "Open a complete text diff to mark it as viewed")
+      .help(isReviewed ? "Mark as unviewed" : canMarkReviewed ? "Mark as viewed" : "Open the diff to mark it as viewed")
       .accessibilityLabel("Mark \(row.path) as \(isReviewed ? "unviewed" : "viewed")")
       if showsRevert {
         Button(action: revert) {

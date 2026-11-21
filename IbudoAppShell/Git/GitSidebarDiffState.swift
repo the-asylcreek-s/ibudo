@@ -266,7 +266,7 @@ final class GitSidebarDiffState {
 
   func canMarkReviewed(_ path: String) -> Bool {
     guard let file = files[path] else { return false }
-    return !file.isBinary && file.fallback == nil && file.hunks?.isEmpty == false
+    return Self.reviewFingerprint(file) != nil
   }
 
   func toggleReviewed(_ path: String) {
@@ -307,8 +307,16 @@ final class GitSidebarDiffState {
     }
   }
 
+  /// Identifies the reviewed content so a later change clears the mark. Files without hunks
+  /// (binaries, oversized or metadata-only diffs) use their fallback: a Git binary patch carries
+  /// both blob IDs, while metadata-only files can only be told apart by status and counts.
   static func reviewFingerprint(_ file: DiffFile) -> String? {
-    guard !file.isBinary, file.fallback == nil, let hunks = file.hunks, !hunks.isEmpty else { return nil }
+    let hunks = file.hunks ?? []
+    switch file.fallback {
+    case nil: guard !hunks.isEmpty else { return nil }
+    case .unavailable: return nil
+    case .metadataOnly, .boundedRawPatch: break
+    }
     var digest = SHA256()
     func append(_ field: String) {
       digest.update(data: Data("\(field.utf8.count):".utf8))
@@ -317,6 +325,15 @@ final class GitSidebarDiffState {
     append(file.displayPath)
     append(file.oldDisplayPath ?? "")
     append(file.status.rawValue)
+    switch file.fallback {
+    case .metadataOnly(let reason):
+      append(reason)
+      append("\(file.stats.additions):\(file.stats.deletions)")
+    case .boundedRawPatch(let content, _, let totalBytes, _):
+      append(content)
+      append(String(totalBytes))
+    case .unavailable, nil: break
+    }
     for hunk in hunks {
       append(hunk.header)
       for line in hunk.lines {
@@ -344,6 +361,8 @@ final class GitSidebarDiffState {
         if self.reviewed[lane]?[path] == fingerprint, Self.reviewFingerprint(file) != fingerprint {
           self.reviewed[lane]?[path] = nil
         }
+        // A later re-mark fingerprints the cached preview, so it must match what was just checked.
+        if lane == self.mode, self.files[path] != nil { self.files[path] = file }
       }
     }
   }
