@@ -58,7 +58,7 @@ func monitorSSHHelperHealthWithTiming(ctx context.Context, primary sshHelperHeal
 				select {
 				case <-pending:
 					pending = nil
-					if fresh {
+					if fresh || probeCtx.Err() != nil {
 						break wait
 					}
 					fresh = true
