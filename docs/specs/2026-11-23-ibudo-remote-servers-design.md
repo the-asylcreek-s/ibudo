@@ -118,6 +118,13 @@ Build in this order. Each is a Kaneo subtask of IBD-5.
 6. **IBD-144: Apply another app's layout changes while running.**
 7. **IBD-145: Make a Mac dependable as a remote server.** Start at login and version messages.
 
+Found while planning:
+
+- **IBD-146: Keep per-app view state out of the shared workspace layout.** Selected workspace and tab, and the window frame, stay with each app. Needed before IBD-142.
+- **IBD-147: Refuse to open a database newer than the app supports.** Related to IBD-83, not required for this goal.
+
+Slice plans live in `docs/plans/2026-11-23-ibd-*.md`. Their "Director amendments" sections override the plan body.
+
 ## Out of scope
 
 - Linux and other non-Mac hosts, and a database created by the server (IBD-6).
