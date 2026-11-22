@@ -21,6 +21,7 @@ These override anything below that disagrees. The aim is the simplest thing that
 7. **Palette.** Add only **Add Server…**. No **Reconnect Server…**.
 8. **Tests.** Cover argv, discovery output parsing, registry file round trip, add/retry/remove and reconnect with a fake transport, and the wire probe against a fake listener. Skip the fake-clock matrix, SIGKILL fixtures and anything that only restates the code.
 9. **Commits.** Commit after each numbered step on the worktree branch, conventional format, no attribution.
+10. **The remote socket path mirrors the local one.** Discovery looks for the local server's own socket path, relative to home, under the remote home. A debug build (`IbudoDebug`) therefore finds the other Mac's debug server and never its production server. If the local socket is not under the local home, use `Library/Application Support/Ibudo/server/server.sock`. This replaces the fixed path in the body and the IBD-145 note about namespaces.
 
 ## 1. Decisions
 
