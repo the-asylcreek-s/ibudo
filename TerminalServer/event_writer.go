@@ -4,8 +4,38 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 )
+
+var snapshotFrameBudget = 60 << 20
+
+var errSnapshotTooLarge = errors.New("Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")
+
+// Requires t.mu. Measure the entire NDJSON frame before allocating replay data.
+func (t *terminal) snapshotEvent(cause string) (event, error) {
+	e := t.event("snapshot", nil)
+	e.snapshotCause = cause
+	metadata, err := json.Marshal(e)
+	if err != nil {
+		return event{}, err
+	}
+	// A base64 quartet represents at most three raw bytes. Include the
+	// data field and the newline in the frame budget.
+	remaining := snapshotFrameBudget - len(metadata) - len(`,"data":""`+"\n")
+	if remaining < 0 {
+		return event{}, errSnapshotTooLarge
+	}
+	e.Data, err = t.emu.snapshotWithLimit(remaining / 4 * 3)
+	return e, err
+}
+
+func snapshotError(err error, code string) event {
+	if errors.Is(err, errSnapshotTooLarge) {
+		code = "snapshot_too_large"
+	}
+	return event{Type: "error", Code: code, Message: err.Error()}
+}
 
 func writeEvent(w io.Writer, e event) error {
 	if len(e.Data) <= 64<<10 {

@@ -22,6 +22,7 @@ type sshFilesystem struct {
 	starting chan struct{}
 	done     chan struct{}
 	closed   bool
+	err      error
 }
 
 func newSSHFilesystem(client *sshclient.Client, start func() (*sshclient.Client, error)) *sshFilesystem {
@@ -30,6 +31,11 @@ func newSSHFilesystem(client *sshclient.Client, start func() (*sshclient.Client,
 	return f
 }
 func (f *sshFilesystem) Done() <-chan struct{} { return f.done }
+func (f *sshFilesystem) Err() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
+}
 func (f *sshFilesystem) watch(client *sshclient.Client) {
 	<-client.Done()
 	f.mu.Lock()
@@ -90,6 +96,8 @@ func (f *sshFilesystem) connection(ctx context.Context) (*sshclient.Client, erro
 		} else if err == nil {
 			f.client = client
 			go f.watch(client)
+		} else {
+			f.err = err
 		}
 		f.starting = nil
 		close(ready)

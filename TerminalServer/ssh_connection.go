@@ -57,6 +57,7 @@ type sshConnection struct {
 	helper                                        *sshHelperSession
 	git                                           *hostGit
 	gitSessionID                                  string
+	retiredGit                                    map[string]*hostGit
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
 }

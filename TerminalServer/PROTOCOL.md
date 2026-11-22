@@ -24,7 +24,8 @@ detaches the viewer; it does not terminate the shell.
   attaching one returns `lost` (with `terminalID`) and spawns nothing, unless
   the request sets `recreate: true`, which starts a fresh shell under that ID.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
-  nothing. Terminating a lost or exited ID forgets it.
+  nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
+  recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY.
 - `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
@@ -52,10 +53,16 @@ detaches the viewer; it does not terminate the shell.
   get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
 - `detach`: close the viewer connection.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
-- `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`,
+- `hello`: no attachment required; returns `protocolVersion` (3), `serverPID`,
   `serverID`, random per server process, and `build`, the fingerprint of the sources
   the server was built from (absent in development builds and servers older than it),
   and `replaced: true` once the executable it started from has been replaced on disk.
+
+Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
+
+A serving process holds an exclusive lock on `owner.lock` in its state directory
+until it exits. A second serving process targeting that directory logs the
+conflict and exits with status 4 before loading the ledger or binding a socket.
 
 The helper starts and updates the server:
 
@@ -63,18 +70,56 @@ The helper starts and updates the server:
   `outdated`, follows when that server reports another `build` than the helper's or
   reports `replaced`; macOS may refuse such a server protected folders such as Documents. A
   server that speaks another protocol is left alone and the helper exits with status 3.
-- `--restart` does the same, but first stops a server that is outdated or speaks
-  another protocol. Stopping a server ends every shell it owns; their IDs stay in the
-  ledger, so the replacement reports them `lost`. Graceful shutdown disconnects
-  clients before ending shells, rather than delivering ordinary `exited` events
-  that would close their panes.
+- `--restart` uses the same output. Before stopping an outdated or incompatible
+  server, the helper runs the bundled executable directly with
+  `--self-check --state-dir <dir>`, after confirming it runs from its application
+  bundle. The check loads Ghostty and reads the state directory, ledger and
+  installation identity. Host storage is not checked, because startup tolerates
+  unavailable storage. It runs without
+  taking the owner lock or opening a socket. A failure or timeout is reported on
+  stderr and leaves the current owner running.
+- Once the check passes, stopping the old owner ends every shell it owns. The
+  replacement reports their IDs as `lost` from the ledger. Graceful shutdown
+  disconnects clients before ending shells, so panes do not receive ordinary
+  `exited` events that would close them.
 
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
 event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
-Errors use `type: "error"` and `message`.
+
+The server may combine consecutive queued `output` events for the same
+terminal into one frame with up to 64 KiB of raw data. The frame carries the
+sequence of the last included chunk, so output sequence numbers can skip values.
+Apply output frames in arrival order.
+
+The most recent `attach` or `resize` sets the shared terminal grid. When its
+columns or rows change, the server also pushes a `status` event with the new
+dimensions to the other attached viewers. The requester gets its usual reply.
+
+Errors use `type: "error"` and `message`. A failed attach leaves the connection
+unattached. An invalid appearance is a plain error. Attach can return
+`code: "attach_retry"` for a snapshot failure that may clear with later output.
+
+Attach, explicit `snapshot` requests and viewer resync reject snapshots whose
+encoded NDJSON frame would exceed 60 MiB, including base64, metadata and the
+newline. They return `code: "snapshot_too_large"`. The client should stop
+automatic reattachment and tell the user to lower `scrollback-limit` for new
+terminals. The server closes a stale viewer after sending this error during
+resync. Attach and explicit snapshot errors leave the connection open.
+
+A viewer that falls behind skips output and receives a fresh snapshot once its
+queue drains. While waiting, the server keeps only the latest deferred status
+and preserves the order of other deferred events. If the deferred queue would
+exceed 128 events, the server closes that viewer's connection so the client can
+reattach and receive a snapshot.
+
+In `server.log`, successful snapshot writes log their cause and payload size in
+bytes before JSON encoding. The process-wide `resync_count` counts snapshots
+sent to lagging viewers and in response to explicit snapshot requests; resync
+lines are logged at most once per second, with the running count.
+`overflow_close_count` counts connections closed for queue overflow.
 
 ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
 after reconstructed state. If that limit is exceeded while a sequence is still

@@ -25,7 +25,7 @@ func (s *retirementStream) Close() error { return nil }
 
 func TestRequestBudgetRejectsBeforeWriteAndRetirementDrainsAcceptedRequest(t *testing.T) {
 	stream := &retirementStream{}
-	c := &Client{stream: stream, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]Channel{}, events: newFrameQueue(), done: make(chan struct{}), requestCount: 4095}
+	c := &Client{stream: stream, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]ignoredRequest{}, events: newFrameQueue(), done: make(chan struct{}), requestCount: 4095}
 	request, err := c.StartRequest(FilesystemChannel, []byte(`{"method":"fs.stat"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func (c retirementReplyContext) Done() <-chan struct{} {
 
 func TestRetirementPreservesReplyQueuedWhileNextStartsWaiting(t *testing.T) {
 	for attempt := 0; attempt < 128; attempt++ {
-		c := &Client{stream: &retirementStream{}, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]Channel{}, events: newFrameQueue(), done: make(chan struct{})}
+		c := &Client{stream: &retirementStream{}, transport: Filesystem, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]ignoredRequest{}, events: newFrameQueue(), done: make(chan struct{})}
 		request, err := c.StartRequest(FilesystemChannel, []byte(`{"method":"fs.stat"}`))
 		if err != nil {
 			t.Fatal(err)

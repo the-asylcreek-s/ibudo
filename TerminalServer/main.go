@@ -17,8 +17,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -64,31 +66,55 @@ type event struct {
 	Sequence        uint64           `json:"sequence"`
 	Cols            int              `json:"cols,omitempty"`
 	Rows            int              `json:"rows,omitempty"`
+	Code            string           `json:"code,omitempty"`
 	Message         string           `json:"message,omitempty"`
 	Busy            bool             `json:"busy"`
 	Exited          bool             `json:"exited"`
 	ExitCode        *int             `json:"exitCode,omitempty"`
 	Terminals       []event          `json:"terminals,omitempty"`
 	Context         *terminalContext `json:"context,omitempty"`
+	snapshotCause   string
 }
+
+const (
+	// Give the writer room to drain bursts of small PTY reads before resyncing.
+	viewerQueueCapacity     = 1024
+	maxDeferredViewerEvents = 128
+)
+
+var (
+	resyncCount        atomic.Uint64
+	overflowCloseCount atomic.Uint64
+	// A persistently lagging viewer can resync thousands of times a minute.
+	lastResyncLog atomic.Int64
+)
+
+func shouldLogResync(now time.Time) bool {
+	last := lastResyncLog.Load()
+	return now.UnixNano()-last >= int64(time.Second) && lastResyncLog.CompareAndSwap(last, now.UnixNano())
+}
+
 type viewer struct {
-	conn     net.Conn
-	out      chan event
-	overflow sync.Once
-	lagged   sync.Once
+	conn   net.Conn
+	out    chan event
+	lagged sync.Once
 
 	// A lagging viewer skips queued output and later receives one canonical
-	// snapshot, so a burst never disconnects it or blocks the PTY reader.
+	// snapshot without blocking the PTY reader.
 	// Lock order: terminal.mu before viewer.mu.
 	mu       sync.Mutex
 	term     *terminal
 	stale    bool
+	overflow bool
 	deferred []event
 }
 
 func (v *viewer) send(e event) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.overflow {
+		return
+	}
 	if !v.stale {
 		select {
 		case v.out <- e:
@@ -97,10 +123,7 @@ func (v *viewer) send(e event) {
 		}
 		// An unattached connection has no terminal state to resync.
 		if v.term == nil {
-			v.overflow.Do(func() {
-				log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
-				v.conn.Close()
-			})
+			v.closeForOverflow(e)
 			return
 		}
 		v.stale = true
@@ -109,9 +132,31 @@ func (v *viewer) send(e event) {
 		})
 	}
 	// The resync snapshot supersedes skipped output; other events still matter.
-	if e.Type != "output" && e.Type != "snapshot" {
-		v.deferred = append(v.deferred, e)
+	if e.Type == "output" || e.Type == "snapshot" {
+		return
 	}
+	if e.Type == "status" {
+		for i, pending := range v.deferred {
+			if pending.Type == "status" {
+				v.deferred = slices.Delete(v.deferred, i, i+1)
+				break
+			}
+		}
+	}
+	if len(v.deferred) == maxDeferredViewerEvents {
+		v.closeForOverflow(e)
+		return
+	}
+	v.deferred = append(v.deferred, e)
+}
+
+// Requires v.mu.
+func (v *viewer) closeForOverflow(e event) {
+	v.overflow = true
+	log.Printf("viewer queue overflow: terminal=%q backend=%s sequence=%d pending=%d deferred=%d overflow_close_count=%d",
+		e.TerminalID, e.Backend, e.Sequence, len(v.out), len(v.deferred), overflowCloseCount.Add(1))
+	v.deferred = nil
+	v.conn.Close()
 }
 
 // resync runs on the writer once the queue drains. While stale, send enqueues
@@ -121,7 +166,7 @@ func (v *viewer) resync() ([]event, error) {
 	t := v.term
 	// Producers stop queueing once stale, so an empty queue here stays empty
 	// and every skipped output precedes the snapshot.
-	ready := v.stale && len(v.out) == 0
+	ready := !v.overflow && v.stale && len(v.out) == 0
 	v.mu.Unlock()
 	if !ready {
 		return nil, nil
@@ -131,11 +176,11 @@ func (v *viewer) resync() ([]event, error) {
 	var events []event
 	// A released terminal has exited, so its deferred events are all that remain.
 	if t.emu != nil {
-		data, err := t.emu.snapshot()
+		snapshot, err := t.snapshotEvent("lagging_viewer")
 		if err != nil {
 			return nil, err
 		}
-		events = append(events, t.event("snapshot", data))
+		events = append(events, snapshot)
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -193,6 +238,7 @@ type server struct {
 	managedLedger  map[string]*sshConnectionSnapshot
 	sshConnections map[string]*sshConnection
 	lost           map[string]bool
+	invalidManaged map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -216,6 +262,9 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 			return nil, err
 		}
 		return t, nil
+	}
+	if s.invalidManaged[id] {
+		return nil, errLost
 	}
 	// Closed managed records are dropped at restart, so the ID prefix is what
 	// still marks them as never recreatable.
@@ -319,24 +368,26 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	s.terminals[id] = t
 	return t, nil
 }
-func (s *server) read(t *terminal) {
-	b := make([]byte, 32768)
-	for {
-		n, err := t.master.Read(b)
-		if n > 0 {
-			t.mu.Lock()
-			t.emu.write(b[:n])
-			t.sequence++
-			e := t.event("output", append([]byte(nil), b[:n]...))
-			for v := range t.viewers {
-				v.send(e)
-			}
-			t.mu.Unlock()
-		}
-		if err != nil {
-			break
-		}
+
+// Requires t.mu and follows the emulator write for these bytes.
+func (t *terminal) sendOutput(b []byte) {
+	t.sequence++
+	if len(t.viewers) == 0 {
+		return
 	}
+	e := t.event("output", slices.Clone(b))
+	for v := range t.viewers {
+		v.send(e)
+	}
+}
+
+func (s *server) read(t *terminal) {
+	readPTYOutput(t.master, func(b []byte) {
+		t.mu.Lock()
+		t.emu.write(b)
+		t.sendOutput(b)
+		t.mu.Unlock()
+	})
 	t.cmd.Wait()
 	t.mu.Lock()
 	t.master.Close()
@@ -412,8 +463,13 @@ func winsize(r request, cols, rows int) *pty.Winsize {
 	}
 }
 
-// resize applies the request's grid to the emulator and the PTY. Requires t.mu.
-func (t *terminal) resize(r request, cols, rows int) {
+// resize applies the request's grid and notifies the other viewers. Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
+	changed := t.cols != cols || t.rows != rows
+	t.cols, t.rows = cols, rows
+	if t.emu == nil {
+		return
+	}
 	cellWidth, cellHeight := cellSize(r)
 	t.emu.resize(cols, rows, cellWidth, cellHeight)
 	if raw, err := t.master.SyscallConn(); err == nil {
@@ -422,11 +478,105 @@ func (t *terminal) resize(r request, cols, rows int) {
 			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
 		})
 	}
+	if changed {
+		status := t.event("status", nil)
+		for viewer := range t.viewers {
+			if viewer != requester {
+				viewer.send(status)
+			}
+		}
+	}
 }
 
 // A handler panic must not take every live shell down with the process.
 // Tests keep panics fatal so they are not hidden.
 var recoverHandlerPanics = !testing.Testing()
+
+const maxOutputFrameBytes = 64 << 10
+
+// Drain only output already queued. Return the first event that cannot join
+// this frame so the writer can send it before reading further or resyncing.
+func coalesceOutput(e event, out <-chan event) (event, *event) {
+	if e.Type != "output" {
+		return e, nil
+	}
+	var data []byte
+	for len(e.Data) < maxOutputFrameBytes {
+		select {
+		case next, ok := <-out:
+			if !ok {
+				return e, nil
+			}
+			if next.Type != "output" || next.TerminalID != e.TerminalID ||
+				len(e.Data)+len(next.Data) > maxOutputFrameBytes {
+				return e, &next
+			}
+			if data == nil {
+				// Queued payloads can be shared with other viewers.
+				data = slices.Clone(e.Data)
+			}
+			data = append(data, next.Data...)
+			e = next
+			e.Data = data
+		default:
+			return e, nil
+		}
+	}
+	return e, nil
+}
+
+func (v *viewer) writeEvents(done <-chan struct{}) {
+	conn := v.conn
+	defer conn.Close()
+	var pending *event
+	for {
+		var e event
+		if pending != nil {
+			e = *pending
+		} else {
+			select {
+			case next, ok := <-v.out:
+				if !ok {
+					return
+				}
+				e = next
+			case <-done:
+				return
+			}
+		}
+		e, pending = coalesceOutput(e, v.out)
+		var resynced []event
+		var err error
+		// The held event is still ahead of the snapshot even if the channel is empty.
+		if pending == nil {
+			resynced, err = v.resync()
+		}
+		if err != nil {
+			log.Printf("viewer resync failed: %v", err)
+			if errors.Is(err, errSnapshotTooLarge) {
+				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				_ = writeEvent(conn, snapshotError(err, ""))
+			}
+			return
+		}
+		events := append([]event{e}, resynced...)
+		for _, e := range events {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if writeEvent(conn, e) != nil {
+				return
+			}
+			if e.Type == "snapshot" {
+				if e.snapshotCause == "attach" {
+					log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
+						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))
+				} else if count := resyncCount.Add(1); shouldLogResync(time.Now()) {
+					log.Printf("viewer resync sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d resync_count=%d",
+						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), count)
+				}
+			}
+		}
+	}
+}
 
 func (s *server) handle(conn net.Conn) {
 	defer func() {
@@ -448,30 +598,9 @@ func (s *server) handle(conn net.Conn) {
 		delete(s.connections, conn)
 		s.mu.Unlock()
 	}()
-	v := &viewer{conn: conn, out: make(chan event, 128)}
+	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity)}
 	done := make(chan struct{})
-	go func() {
-		defer conn.Close()
-		for {
-			select {
-			case e := <-v.out:
-				resynced, err := v.resync()
-				if err != nil {
-					log.Printf("viewer resync failed: %v", err)
-					return
-				}
-				events := append([]event{e}, resynced...)
-				for _, e := range events {
-					conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-					if writeEvent(conn, e) != nil {
-						return
-					}
-				}
-			case <-done:
-				return
-			}
-		}
-	}()
+	go v.writeEvents(done)
 	var t *terminal
 	defer func() {
 		if t != nil {
@@ -546,8 +675,7 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			cols, rows := dimensions(r.Cols, r.Rows)
-			var err error
-			t, err = s.get(r, cols, rows)
+			target, err := s.get(r, cols, rows)
 			if errors.Is(err, errLost) {
 				v.send(event{Type: "lost", TerminalID: r.TerminalID})
 				continue
@@ -561,36 +689,38 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: err.Error()})
 				continue
 			}
-			t.mu.Lock()
-			if t.exited {
-				v.send(t.event("exited", nil))
-				t.mu.Unlock()
+			target.mu.Lock()
+			if target.exited {
+				v.send(target.event("exited", nil))
+				target.mu.Unlock()
 				continue
 			}
 			if r.Appearance != nil {
-				if err := r.Appearance.validate(); err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
-					t.mu.Unlock()
-					continue
+				err = r.Appearance.validate()
+				if err == nil {
+					err = target.emu.applyAppearance(r.Appearance)
 				}
-				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+				// The same request fails the same way, so retrying cannot help.
+				if err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
-					t.mu.Unlock()
+					target.mu.Unlock()
 					continue
 				}
 			}
-			t.cols, t.rows = cols, rows
-			t.resize(r, cols, rows)
-			data, err := t.emu.snapshot()
+			target.resize(r, cols, rows, v)
+			snapshot, err := target.snapshotEvent("attach")
 			if err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
-			} else {
-				v.send(t.event("snapshot", data))
-				v.mu.Lock()
-				v.term = t
-				v.mu.Unlock()
-				t.viewers[v] = true
+				v.send(snapshotError(err, "attach_retry"))
+				target.mu.Unlock()
+				continue
 			}
+
+			t = target
+			v.send(snapshot)
+			v.mu.Lock()
+			v.term = t
+			v.mu.Unlock()
+			t.viewers[v] = true
 			v.send(t.event("status", nil))
 			t.mu.Unlock()
 			continue
@@ -653,10 +783,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "resize":
 			cols, rows := dimensions(r.Cols, r.Rows)
-			t.cols, t.rows = cols, rows
-			if t.emu != nil {
-				t.resize(r, cols, rows)
-			}
+			t.resize(r, cols, rows, v)
 			v.send(t.event("status", nil))
 		case "status":
 			v.send(t.event("status", nil))
@@ -675,11 +802,11 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "snapshot":
 			if t.emu != nil {
-				data, err := t.emu.snapshot()
+				snapshot, err := t.snapshotEvent("snapshot_request")
 				if err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
+					v.send(snapshotError(err, ""))
 				} else {
-					v.send(t.event("snapshot", data))
+					v.send(snapshot)
 				}
 			}
 		case "detach":
@@ -696,9 +823,17 @@ func main() {
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
+	if *selfCheck {
+		if err := checkServerState(*dir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *closeTerminals {
 		var ids []string
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4*1024*1024+1))
@@ -736,7 +871,22 @@ func main() {
 		log.Fatal(err)
 	}
 	*dir = abs
-	for _, p := range []string{*dir, filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
+	if err := os.MkdirAll(*dir, 0700); err != nil {
+		log.Fatal(err)
+	}
+	ownerLock, err := os.OpenFile(filepath.Join(*dir, "owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ownerLock.Close()
+	if err := syscall.Flock(int(ownerLock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			log.Print("state directory already has a running server owner")
+			os.Exit(4)
+		}
+		log.Fatalf("local server owner lock: %v", err)
+	}
+	for _, p := range []string{filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
 		if err := os.MkdirAll(p, 0700); err != nil {
 			log.Fatal(err)
 		}

@@ -28,7 +28,7 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 	s := h.owner
 	s.mu.Lock()
 	c := s.sshConnections[request.ConnectionID]
-	if c == nil || c.snapshot.Resource.Generation != request.Generation || c.gitSessionID != request.SessionID {
+	if c == nil || c.snapshot.Resource.Generation != request.Generation {
 		s.mu.Unlock()
 		return nil, "stale_generation"
 	}
@@ -36,6 +36,13 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 	// Retained receipts stay queryable after helper loss/disconnect. Starting new
 	// work still requires the exact live helper session.
 	readReceipt := method == "ssh.git.command.status" || method == "ssh.git.command.page" || method == "ssh.git.command.ack" || method == "ssh.git.command.cancel" || method == "ssh.git.lease.release"
+	if c.gitSessionID != request.SessionID {
+		git = c.retiredGit[request.SessionID]
+		if !readReceipt || git == nil {
+			s.mu.Unlock()
+			return nil, "stale_generation"
+		}
+	}
 	if git == nil || (!readReceipt && (c.snapshot.State != sshConnected || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready")) {
 		s.mu.Unlock()
 		return nil, "helper_unavailable"

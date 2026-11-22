@@ -24,10 +24,11 @@ func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with c
 // ledgerEntry is one open pane's terminal. ExitCode is set once its shell
 // exits and kept until the app closes the pane.
 type ledgerEntry struct {
-	Lost     bool                   `json:"lost,omitempty"`
-	ID       string                 `json:"id"`
-	ExitCode *int                   `json:"exitCode,omitempty"`
-	Managed  *sshConnectionSnapshot `json:"managed,omitempty"`
+	InvalidManaged bool                   `json:"invalidManaged,omitempty"`
+	Lost           bool                   `json:"lost,omitempty"`
+	ID             string                 `json:"id"`
+	ExitCode       *int                   `json:"exitCode,omitempty"`
+	Managed        *sshConnectionSnapshot `json:"managed,omitempty"`
 }
 
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
@@ -36,33 +37,21 @@ func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.js
 // server instance, so none of them can still be attached.
 func (s *server) loadLedger() error {
 	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
+	s.invalidManaged = make(map[string]bool)
 	s.managedLedger = make(map[string]*sshConnectionSnapshot)
 	s.sshConnections = make(map[string]*sshConnection)
-	data, err := os.ReadFile(s.ledgerPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	entries, parseErr, err := readLedger(s.ledgerPath())
 	if err != nil {
 		return err
 	}
-	var entries []ledgerEntry
-	if err := json.Unmarshal(data, &entries); err != nil {
-		// Ledgers written before exit codes were recorded hold bare IDs.
-		var ids []string
-		if json.Unmarshal(data, &ids) != nil {
-			// An unreadable ledger must not keep the owner from ever starting.
-			// Keep it for inspection; its terminals ended with the previous server.
-			aside := fmt.Sprintf("%s.corrupt-%d", s.ledgerPath(), time.Now().Unix())
-			if renameErr := os.Rename(s.ledgerPath(), aside); renameErr != nil {
-				return fmt.Errorf("terminal ledger unreadable (%v) and could not be moved aside: %w", err, renameErr)
-			}
-			log.Printf("terminal ledger unreadable (%v); moved to %s", err, aside)
-			return nil
+	if parseErr != nil {
+		// Keep the corrupt ledger for inspection. Its terminals ended with the previous owner.
+		aside := fmt.Sprintf("%s.corrupt-%d", s.ledgerPath(), time.Now().Unix())
+		if err := os.Rename(s.ledgerPath(), aside); err != nil {
+			return fmt.Errorf("terminal ledger unreadable (%v) and could not be moved aside: %w", parseErr, err)
 		}
-		entries = nil
-		for _, id := range ids {
-			entries = append(entries, ledgerEntry{ID: id})
-		}
+		log.Printf("terminal ledger unreadable (%v); moved to %s", parseErr, aside)
+		return nil
 	}
 	changed := false
 	for _, entry := range entries {
@@ -75,10 +64,17 @@ func (s *server) loadLedger() error {
 		s.ledger[entry.ID] = entry.ExitCode
 		if entry.Managed != nil {
 			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
-				return err
+				log.Printf("discarding invalid managed ledger record for terminal %q: %v", entry.ID, err)
+				entry.InvalidManaged = true
+				changed = true
 			}
 		}
-		if entry.ExitCode == nil {
+		if entry.InvalidManaged {
+			// Preserve a tombstone without the invalid connection metadata.
+			s.invalidManaged[entry.ID] = true
+			s.ledger[entry.ID] = nil
+		}
+		if s.ledger[entry.ID] == nil {
 			s.lost[entry.ID] = true
 			if !entry.Lost {
 				s.recordTerminalOwnerEvent(entry.ID, "lost", nil, false)
@@ -91,6 +87,29 @@ func (s *server) loadLedger() error {
 		_ = s.saveLedger()
 	}
 	return nil
+}
+
+// readLedger separates recoverable JSON corruption from filesystem errors.
+func readLedger(path string) (entries []ledgerEntry, parseErr, readErr error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(data, &entries); err != nil {
+		// Ledgers written before exit codes were recorded hold bare IDs.
+		var ids []string
+		if json.Unmarshal(data, &ids) != nil {
+			return nil, err, nil
+		}
+		entries = nil
+		for _, id := range ids {
+			entries = append(entries, ledgerEntry{ID: id})
+		}
+	}
+	return entries, nil, nil
 }
 
 // remember, recordExit and forget require s.mu.
@@ -120,6 +139,7 @@ func (s *server) recordExit(id string, code int) {
 
 func (s *server) forget(id string) {
 	delete(s.lost, id)
+	delete(s.invalidManaged, id)
 	if _, ok := s.ledger[id]; ok {
 		delete(s.ledger, id)
 		// A stale entry only makes a closed ID report lost later, never respawn.
@@ -135,7 +155,7 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id]})
+		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)
