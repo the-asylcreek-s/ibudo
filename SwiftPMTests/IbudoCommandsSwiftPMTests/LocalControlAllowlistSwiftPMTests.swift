@@ -5,6 +5,18 @@ import Testing
 
 struct LocalControlAllowlistSwiftPMTests {
   @Test
+  func transferWritesRequireInAppApproval() throws {
+    let registry = try ActionRegistry.builtIns()
+    for id: ActionID in ["transfer.start", "transfer.start_replace"] {
+      #expect(LocalControlActionAllowlist.decision(for: id, registry: registry)
+        == .allowed(canonicalID: id))
+      #expect(LocalControlActionAllowlist.requiresInAppApproval(actionID: id))
+    }
+    #expect(LocalControlActionAllowlist.allows(actionID: "transfer.cancel", registry: registry))
+    #expect(LocalControlActionAllowlist.allowsEndpointIntent(.transferStatus))
+  }
+
+  @Test
   func profileConnectionReplacesManualCreation() throws {
     let registry = try ActionRegistry.builtIns()
     #expect(
@@ -38,12 +50,30 @@ struct LocalControlAllowlistSwiftPMTests {
   }
 
   @Test
+  func workspaceDeletionRequiresLocalControlConfirmation() throws {
+    let registry = try ActionRegistry.builtIns()
+    #expect(LocalControlActionAllowlist.allows(actionID: "workspace.delete", registry: registry))
+    #expect(
+      LocalControlActionAllowlist.requiresConfirmation(
+        actionID: "workspace.delete", registry: registry))
+    let result = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("test")]),
+      requestID: "delete",
+      dispatcher: ActionDispatcher(registry: registry),
+      context: ActionContextSnapshot()
+    )
+    #expect(result.error?.code == .confirmationRequired)
+  }
+
+  @Test
   func endpointReadIntentsAreAccepted() {
     for intent in [
       LocalControlEndpointIntent.appPing,
       .appIdentify,
       .appCapabilities,
+      .actionsList,
       .contextCurrent,
+      .operationStatus,
       .nvimRegister,
       .nvimUpdate,
       .nvimHeartbeat,
@@ -125,9 +155,6 @@ struct LocalControlAllowlistSwiftPMTests {
   func excludedRegisteredActionsAreRejectedBeforeDispatch() throws {
     let executed = ExecutionProbe()
     let excluded: [ActionID] = [
-      "pane.clear_title",
-      "workspace_tab.next",
-      "workspace_tab.previous",
       "file_preview.open",
       "browser.open_url",
       "browser.back",
@@ -145,7 +172,6 @@ struct LocalControlAllowlistSwiftPMTests {
       "file_tree.open_externally",
       "file_tree.toggle_dotfiles",
       "file_tree.toggle_noise",
-      "workspace.delete",
       "git.open",
       "git.fetch",
       "git.pull",
@@ -189,7 +215,7 @@ struct LocalControlAllowlistSwiftPMTests {
   }
 
   @Test
-  func directionalPaneFocusActionsAreNotExposedToLocalControl() throws {
+  func directionalPaneFocusActionsAreExposedToLocalControl() throws {
     let actionIDs: [ActionID] = [
       "pane.focus_left",
       "pane.focus_right",
@@ -201,10 +227,10 @@ struct LocalControlAllowlistSwiftPMTests {
     )
 
     for actionID in actionIDs {
-      expectFalse(LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
+      expectTrue(LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
       expectEqual(
         LocalControlActionAllowlist.decision(for: actionID, registry: registry),
-        .rejected(.notAllowlisted(canonicalID: actionID))
+        .allowed(canonicalID: actionID)
       )
     }
   }

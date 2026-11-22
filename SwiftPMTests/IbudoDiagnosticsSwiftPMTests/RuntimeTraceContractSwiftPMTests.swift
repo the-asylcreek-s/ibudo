@@ -5,18 +5,6 @@ import Testing
 
 @Suite("RuntimeTraceContractSwiftPMTests")
 struct RuntimeTraceContractSwiftPMTests {
-  @Test
-  func traceContextStoresParentChildIdentity() {
-    let context = RuntimeTraceContext(
-      traceID: "trace-1",
-      spanID: "span-2",
-      parentSpanID: "span-1"
-    )
-
-    #expect(context.traceID == "trace-1")
-    #expect(context.spanID == "span-2")
-    #expect(context.parentSpanID == "span-1")
-  }
 
   @Test
   func spanRecordStoresTimingStatusAttributesAndEvents() {

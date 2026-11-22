@@ -262,6 +262,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
   }
 
   func testInstalledRouteAcceptsReplacementMainWindowEvents() throws {
+    _ = NSApplication.shared
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults))
     let recorder = InMemoryLifecycleRecorder()
@@ -350,19 +351,29 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     )
   }
 
-  func testTerminalKeyEquivalentQueryDefersCommandQuitToHost() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(keymap: .defaults)
-    )
-    let event = keyEvent(characters: "q", modifierFlags: [.command], keyCode: 12)
+  func testRuntimeTerminalKeyEquivalentQueryAppliesHostShortcutPolicy() throws {
+    let cases: [(label: String, event: NSEvent, defersToHost: Bool)] = [
+      ("Command-Q", keyEvent(characters: "q", modifierFlags: [.command], keyCode: 12), true),
+      ("Command-comma", keyEvent(characters: ",", modifierFlags: [.command], keyCode: 43), true),
+      ("Control-comma", keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43), false),
+    ]
 
-    XCTAssertTrue(
-      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
-        event: event,
-        runtime: runtime,
-        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
-      )
-    )
+    for testCase in cases {
+      try XCTContext.runActivity(named: testCase.label) { _ in
+        let runtime = try CommandRoutingLaunchBootstrap.runtime(
+          configuration: bootstrapResult(keymap: .defaults)
+        )
+
+        XCTAssertEqual(
+          CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+            event: testCase.event,
+            runtime: runtime,
+            routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
+          ),
+          testCase.defersToHost
+        )
+      }
+    }
   }
 
   func testTerminalKeyEquivalentQueryDefersCommandQuitToHostWithoutRuntime() {
@@ -370,36 +381,6 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
 
     XCTAssertTrue(
       CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(event: event)
-    )
-  }
-
-  func testTerminalKeyEquivalentQueryDefersIbudoCommandCommaToHost() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(keymap: .defaults)
-    )
-    let event = keyEvent(characters: ",", modifierFlags: [.command], keyCode: 43)
-
-    XCTAssertTrue(
-      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
-        event: event,
-        runtime: runtime,
-        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
-      )
-    )
-  }
-
-  func testTerminalKeyEquivalentQueryAllowsControlCommaToTerminal() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(keymap: .defaults)
-    )
-    let event = keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43)
-
-    XCTAssertFalse(
-      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
-        event: event,
-        runtime: runtime,
-        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
-      )
     )
   }
 

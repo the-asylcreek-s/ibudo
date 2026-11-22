@@ -13,6 +13,7 @@ final class NativeChangesMutationActivityTests: XCTestCase {
       XCTAssertEqual(success.status, .succeeded)
       XCTAssertEqual(success.context.paneID, "captured-pane")
       XCTAssertEqual(success.context.paneKind, .changes)
+      XCTAssertEqual(success.context.repoPath, "/repo")
       XCTAssertEqual(success.metadata["command_start_observed"], .bool(true))
       let failure = try XCTUnwrap(draft(mutation, error: CancellationError()))
       XCTAssertEqual(failure.status, .failed)
@@ -65,6 +66,7 @@ final class NativeChangesMutationActivityTests: XCTestCase {
           XCTAssertFalse(String(describing: event.metadata).contains("private-old"))
           if repository.endpoint != .local {
             XCTAssertNil(event.metadata["file.path"])
+            XCTAssertNil(event.context.repoPath)
             XCTAssertFalse(String(describing: trace).contains("private-"))
           } else { XCTAssertEqual(event.metadata["file.path"], .string("private-file")) }
         }

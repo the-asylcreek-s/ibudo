@@ -132,17 +132,45 @@ final class GitRefreshCoordinator {
     )
     reconcileEpoch += 1
     let epoch = reconcileEpoch
+    diagnostics.recordReconcile(
+      phase: .entered,
+      epoch: epoch,
+      currentEpoch: reconcileEpoch,
+      demands: demands,
+      allowsConsumerCatchUp: allowsConsumerCatchUp
+    )
+    func record(
+      _ phase: GitReconcileDiagnosticPhase,
+      _ operation: GitReconcileAwait? = nil,
+      repositoryID: GitRepositoryID
+    ) {
+      diagnostics.recordReconcile(
+        phase: phase,
+        epoch: epoch,
+        currentEpoch: reconcileEpoch,
+        operation: operation,
+        repositoryID: repositoryID
+      )
+    }
     let grouped = Dictionary(grouping: demands) { demand in
       demand.repositoryID
     }
     let removedRepositoryIDs = Set(repositories.keys).subtracting(grouped.keys)
     for repositoryID in removedRepositoryIDs {
+      record(.awaitEntered, .removeRepository, repositoryID: repositoryID)
       await removeRepository(repositoryID, reconcileEpoch: epoch)
-      guard isCurrentReconcile(epoch) else { return }
+      record(.awaitReturned, .removeRepository, repositoryID: repositoryID)
+      guard isCurrentReconcile(epoch) else {
+        record(.superseded, repositoryID: repositoryID)
+        return
+      }
     }
 
     for (repositoryID, repositoryDemands) in grouped {
-      guard isCurrentReconcile(epoch) else { return }
+      guard isCurrentReconcile(epoch) else {
+        record(.superseded, repositoryID: repositoryID)
+        return
+      }
       var runtime = repositories[repositoryID] ?? RepositoryRuntime()
       let updatedDemands = Dictionary(
         uniqueKeysWithValues: repositoryDemands.map { ($0.id, $0) }
@@ -160,31 +188,42 @@ final class GitRefreshCoordinator {
         previousReceipts.subtracting(updatedReceipts)
       )
       invalidatedReceipts[repositoryID]?.subtract(updatedReceipts)
+      // Opting out covers only changes-pane demands, which the caller loads directly;
+      // sidebar demands and slice growth adopted from a superseded reconcile still catch up.
       let needsConsumerCatchUp =
         updatedDemands.contains { id, demand in
-          runtime.demands[id] != demand
+          guard runtime.demands[id] != demand else { return false }
+          if allowsConsumerCatchUp { return true }
+          if case .changesPane = demand.source { return false }
+          return true
         }
         || updatedPresentedSlices.subtracting(runtime.presentedSlices).isEmpty == false
       runtime.demands = updatedDemands
       runtime.presentedSlices = updatedPresentedSlices
       let alreadyWatching = runtime.subscription != nil || runtime.consumer != nil
       repositories[repositoryID] = runtime
-      if alreadyWatching, needsConsumerCatchUp, allowsConsumerCatchUp {
+      if alreadyWatching, needsConsumerCatchUp {
+        record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
         await submitCatchUp(
           repositoryID,
           slices: updatedPresentedSlices,
           reconcileEpoch: epoch
         )
+        record(.awaitReturned, .submitCatchUp, repositoryID: repositoryID)
       } else if alreadyWatching == false {
+        record(.awaitEntered, .installWatchIfNeeded, repositoryID: repositoryID)
         await installWatchIfNeeded(
           repositoryID,
           reconcileEpoch: epoch
         )
+        record(.awaitReturned, .installWatchIfNeeded, repositoryID: repositoryID)
+        record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
         await submitCatchUp(
           repositoryID,
           slices: updatedPresentedSlices,
           reconcileEpoch: epoch
         )
+        record(.awaitReturned, .submitCatchUp, repositoryID: repositoryID)
       }
     }
   }
@@ -212,11 +251,12 @@ final class GitRefreshCoordinator {
   func submitImmediate(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect,
-    originatingReceipt: GitSidebarRefreshReceipt? = nil
+    originatingReceipt: GitSidebarRefreshReceipt? = nil,
+    consumerReceipts explicitReceipts: Set<GitRefreshConsumerReceipt> = []
   ) async {
     guard isStopped == false, effect != .none else { return }
     immediateSubmissionCounts[repositoryID, default: 0] += 1
-    var consumerReceipts = receipts(for: repositoryID)
+    var consumerReceipts = receipts(for: repositoryID).union(explicitReceipts)
     if let originatingReceipt {
       consumerReceipts.insert(.sidebar(originatingReceipt))
     }

@@ -349,6 +349,33 @@ public struct SSHRemoteCWDSnapshot: Sendable, Equatable {
   public let reportSequence: UInt64
   public let location: RemoteLocation
 
+  /// The owning server has already reduced reporter history. A reconnecting viewer
+  /// can observe a current report whose sequence is greater than zero.
+  public init?(
+    ownerReport: ServerSSHHelperSnapshot.CWD, paneContentID: PaneContentID,
+    processGeneration: SSHProcessGeneration,
+    capabilityConnectionGeneration: SSHCapabilityConnectionGeneration,
+    remoteCapabilitySessionID: String, launchIdentity: SSHPaneLaunchIdentity
+  ) {
+    guard ownerReport.method == "shell.cwd.report", ownerReport.invalidCurrent != true,
+      let path = ownerReport.path,
+      let reporter = try? SSHRemoteCWDReporterInstanceID(ownerReport.reporterInstanceID),
+      let shell = SSHRemoteCWDShell(rawValue: ownerReport.shell),
+      SSHRemoteCapabilityProjectionLimits.validatedSessionIdentifier(remoteCapabilitySessionID)
+        != nil
+    else { return nil }
+    let report = SSHRemoteCWDReportInput(
+      reporterInstanceID: reporter, reportSequence: ownerReport.reportSequence, shell: shell,
+      path: path)
+    guard report.validationError == nil else { return nil }
+    self.init(
+      event: SSHRemoteCWDReducerEvent(
+        authentication: .authenticated, report: report, paneContentID: paneContentID,
+        processGeneration: processGeneration,
+        capabilityConnectionGeneration: capabilityConnectionGeneration,
+        remoteCapabilitySessionID: remoteCapabilitySessionID, launchIdentity: launchIdentity))
+  }
+
   fileprivate init(event: SSHRemoteCWDReducerEvent) {
     paneContentID = event.paneContentID
     processGeneration = event.processGeneration

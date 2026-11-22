@@ -22,7 +22,9 @@ public struct FailedActivityDiagnosticsReport: Equatable, Sendable {
         || SSHRemoteCapabilityDiagnostic(rawValue: value) != nil
         || RemoteToolBridgeDiagnosticReason(rawValue: value) != nil
         || NvimTerminalContextDiagnosticCode(rawValue: value) != nil
-      { return value }
+      {
+        return value
+      }
       return nil
     }
   }
@@ -61,4 +63,33 @@ public struct DatabaseDiagnosticsReport: Equatable, Sendable {
     "ssh_profile_set_env", "ssh_profile_provenance_spans", "ssh_credentials",
     "ssh_credential_pending_deletions",
   ]
+}
+
+/// Recording health of the shared owner, separate from the GUI trace writer.
+public struct OwnerActivityRecordingHealth: Equatable, Sendable {
+  public enum FailureCode: String, Sendable {
+    case activityConflict = "activity_conflict"
+    case activityInvalid = "activity_invalid"
+    case recordTooLarge = "activity_record_too_large"
+    case storageBootstrapRequired = "storage_bootstrap_required"
+    case cancelled, timeout
+    case storageUnavailable = "storage_unavailable"
+    case unknown
+  }
+  public let failureCount: UInt64
+  public let lastFailure: FailureCode?
+  public let pendingCount: UInt64
+  public let droppedCount: UInt64
+  public let traceFailureCount: UInt64
+
+  public init(
+    failureCount: UInt64, lastFailure: FailureCode?, pendingCount: UInt64,
+    droppedCount: UInt64, traceFailureCount: UInt64
+  ) {
+    self.failureCount = failureCount
+    self.lastFailure = lastFailure
+    self.pendingCount = pendingCount
+    self.droppedCount = droppedCount
+    self.traceFailureCount = traceFailureCount
+  }
 }

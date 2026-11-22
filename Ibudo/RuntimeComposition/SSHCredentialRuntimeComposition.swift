@@ -1,7 +1,15 @@
 import Foundation
+import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoServices
 
+struct SSHCredentialProductionCompositionInstallation {
+  let runtime: SSHCredentialRuntimeComposition
+  let saveAuthorizationBridge:
+    SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>
+  let startupRepairTask: Task<SSHCredentialCoordinationResult, Never>
+}
 struct SSHCredentialRuntimeComposition: Sendable {
   typealias Save =
     @Sendable (SSHCredentialProfileSaveRequest) async ->
@@ -91,7 +99,7 @@ struct SSHCredentialRuntimeComposition: Sendable {
       refreshProfiles: refreshProfiles)
   }
 
-  private init(
+  init(
     saveWithAuthoritativeProfile: @escaping SaveWithAuthoritativeProfile,
     deletePurpose: @escaping DeletePurpose,
     deleteProfile: @escaping DeleteProfile,

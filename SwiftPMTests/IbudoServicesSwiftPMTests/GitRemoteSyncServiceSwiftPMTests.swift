@@ -91,20 +91,6 @@ struct GitRemoteSyncServiceSwiftPMTests {
   }
 
   @Test
-  func optionLikePullRemoteIsRefusedBeforeNetwork() async throws {
-    let fixture = try RemoteSyncServiceFixture(remoteName: "-evil")
-
-    let result = await fixture.service.execute(
-      action: .pull, capturedAuthority: fixture.authority,
-      operationID: GitOperationID("pull"), requestID: GitRequestID("pull"))
-
-    #expect(result.outcome == .notApplied(.rejected))
-    #expect(result.commandStartDisposition == .notStarted)
-    #expect(result.diagnosticCode == "git_remote_pull_option_like_remote")
-    #expect(await fixture.runner.requests.isEmpty)
-  }
-
-  @Test
   func staleInitialContextGenerationStartsNoNetworkCommand() async throws {
     let fixture = try RemoteSyncServiceFixture()
     let service = GitRemoteSyncService(

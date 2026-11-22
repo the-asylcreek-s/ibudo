@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 func XCTAssertEqual<T: Equatable>(
@@ -23,4 +24,20 @@ func XCTAssertLessThan<T: Comparable>(
   _ expected: T
 ) {
   #expect(actual < expected)
+}
+
+extension Process {
+  /// Use this instead of `waitUntilExit()` in async tests. That call sleeps on
+  /// the current thread's run loop, but the exit wake-up goes to the thread that
+  /// launched the process; after an `await` those can differ and it never returns.
+  func exit(within seconds: Double = 10) async throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + seconds
+    while isRunning {
+      if ProcessInfo.processInfo.systemUptime >= deadline {
+        terminate()
+        try #require(Bool(false), "process did not exit within \(seconds)s")
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+  }
 }

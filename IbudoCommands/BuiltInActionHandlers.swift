@@ -10,6 +10,7 @@ public struct WorkspaceActionHandlers: Sendable {
   public let rename: ActionHandler
   public let deleteAvailability: ActionAvailabilityEvaluator
   public let delete: ActionHandler
+  public let deleteAsync: AsyncActionHandler?
   public let nextAvailability: ActionAvailabilityEvaluator
   public let next: ActionHandler
   public let previousAvailability: ActionAvailabilityEvaluator
@@ -24,6 +25,7 @@ public struct WorkspaceActionHandlers: Sendable {
     rename: @escaping ActionHandler,
     deleteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     delete: @escaping ActionHandler,
+    deleteAsync: AsyncActionHandler? = nil,
     nextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     next: @escaping ActionHandler,
     previousAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
@@ -37,6 +39,7 @@ public struct WorkspaceActionHandlers: Sendable {
     self.rename = rename
     self.deleteAvailability = deleteAvailability
     self.delete = delete
+    self.deleteAsync = deleteAsync
     self.nextAvailability = nextAvailability
     self.next = next
     self.previousAvailability = previousAvailability
@@ -80,6 +83,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let select: ActionHandler
   public let rename: ActionHandler
   public let close: ActionHandler
+  public let closeAsync: AsyncActionHandler?
+  public let reorderAvailability: ActionAvailabilityEvaluator
   public let reorder: ActionHandler
   public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSnippetsSidebar: ActionHandler
@@ -120,6 +125,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     select: @escaping ActionHandler,
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler,
+    closeAsync: AsyncActionHandler? = nil,
+    reorderAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     reorder: @escaping ActionHandler = { _, _, _ in
       .unavailable(
         ActionUnavailable(
@@ -133,16 +140,22 @@ public struct WorkspaceTabActionHandlers: Sendable {
     toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleGitSidebar: @escaping ActionHandler,
     activitySidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
-      .unavailable(ActionUnavailable(reason: "Workspace tab runtime is not available yet.",
-        diagnosticCode: "missing_workspace_tab_runtime"))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"))
     },
     toggleActivitySidebar: @escaping ActionHandler = { _, _, _ in
-      .unavailable(ActionUnavailable(reason: "Workspace tab runtime is not available yet.",
-        diagnosticCode: "missing_workspace_tab_runtime"))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"))
     },
     showActivitySidebar: @escaping ActionHandler = { _, _, _ in
-      .unavailable(ActionUnavailable(reason: "Workspace tab runtime is not available yet.",
-        diagnosticCode: "missing_workspace_tab_runtime"))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"))
     },
     toggleSSHSidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
@@ -181,6 +194,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.select = select
     self.rename = rename
     self.close = close
+    self.closeAsync = closeAsync
+    self.reorderAvailability = reorderAvailability
     self.reorder = reorder
     self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
     self.toggleSnippetsSidebar = toggleSnippetsSidebar

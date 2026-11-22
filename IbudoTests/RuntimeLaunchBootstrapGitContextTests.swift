@@ -252,27 +252,26 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
   }
 
-  func testOpenChangesActionCarriesSelectedFileIntoCapturedChangesPane() async throws {
+  func testOpenChangesActionCarriesSelectedFileAndLaneIntoCapturedChangesPane() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
 
     await runtime.reconcileGitFocusedRepoRuntime()
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md")]),
-      context: runtime.currentActionContext()
-    )
+    func open(_ mode: ChangesPaneDiffMode) throws -> ChangesPaneContext? {
+      let result = runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md"), "mode": .string(mode.rawValue)]),
+        context: runtime.currentActionContext())
+      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.open_changes")))
+      return try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }).changesContext
+    }
 
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
-    )
-    let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
-      })
-    XCTAssertEqual(pane.changesContext?.repoRoot, canonicalPath(repo))
-    XCTAssertEqual(pane.changesContext?.selectedFile, "README.md")
+    let opened = try open(.staged)
+    XCTAssertEqual(opened?.repoRoot, canonicalPath(repo))
+    XCTAssertEqual(opened?.selectedFile, "README.md")
+    XCTAssertEqual(opened?.diffMode, .staged)
+    // Reopening from the other lane reuses the pane and switches it.
+    XCTAssertEqual(try open(.workingTree)?.diffMode, .workingTree)
   }
 
   func testOpenChangesActionSelectsCapturedPaneWithFocusPendingWithoutHost()

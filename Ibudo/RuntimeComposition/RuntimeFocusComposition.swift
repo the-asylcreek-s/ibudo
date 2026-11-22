@@ -362,6 +362,7 @@ enum RuntimeFocusComposition {
           return handle.webView.restoreFocus(to: responder) == .focused
         },
         cancelPendingPaneFocus: {
+          browser.addressFocusRegistry.cancelPendingFocus()
           browser.pendingWebViewFocusRequests.cancelAll()
           terminalRuntimeRegistry.cancelPendingFocus()
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.cancelPendingFocus()

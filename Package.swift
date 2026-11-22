@@ -8,6 +8,7 @@ let package = Package(
     .macOS(.v14)
   ],
   products: [
+    .executable(name: "ibudo-keymap-schema", targets: ["IbudoKeymapSchemaTool"]),
     .library(
       name: "IbudoCore",
       targets: ["IbudoCore"]),
@@ -42,8 +43,13 @@ let package = Package(
   dependencies: [
     .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.0"),
     .package(path: "vendor/libghostty-spm"),
+    .package(path: "vendor/oniguruma"),
   ],
   targets: [
+    .executableTarget(
+      name: "IbudoKeymapSchemaTool",
+      dependencies: ["IbudoCommands", "IbudoCore"],
+      path: "Tools/IbudoKeymapSchemaTool"),
     .target(
       name: "IbudoCore",
       path: "IbudoCore"),
@@ -101,7 +107,10 @@ let package = Package(
       ]),
     .target(
       name: "IbudoDiffRuntime",
-      dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoWebAssets"],
+      dependencies: [
+        "IbudoCore", "IbudoDiagnostics", "IbudoWebAssets",
+        .product(name: "NativeOniguruma", package: "oniguruma"),
+      ],
       path: "IbudoDiffRuntime",
       linkerSettings: [
         .linkedFramework("AppKit"),
@@ -137,7 +146,7 @@ let package = Package(
       path: "SwiftPMTests/IbudoCommandsSwiftPMTests"),
     .testTarget(
       name: "IbudoTerminalRuntimeSwiftPMTests",
-      dependencies: ["IbudoCore", "IbudoTerminalRuntime"],
+      dependencies: ["IbudoCore", "IbudoTerminalRuntime", "IbudoServices"],
       path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests"),
     .testTarget(
       name: "IbudoBrowserRuntimeSwiftPMTests",

@@ -153,6 +153,7 @@ public final class SSHSecretInsertionCoordinator {
 
   public func insertResult(
     target: SSHSecretInsertionTarget,
+    authorizeBeforeRetrieval: @MainActor () async -> Bool = { true },
     deliver: @escaping Delivery
   ) async -> SSHSecretInsertionResult {
     let startedAt = clock()
@@ -166,6 +167,9 @@ public final class SSHSecretInsertionCoordinator {
 
     guard !Task.isCancelled else {
       return finish(.cancelled, startedAt: startedAt)
+    }
+    guard await authorizeBeforeRetrieval(), !Task.isCancelled else {
+      return finish(Task.isCancelled ? .cancelled : .unavailable, startedAt: startedAt)
     }
     let retrieval = await scheduler.run { [retrieve, credentialID = target.credentialID] in
       retrieve(credentialID)

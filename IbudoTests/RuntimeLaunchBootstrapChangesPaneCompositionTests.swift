@@ -9,6 +9,78 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
+  func testVisiblePaneReceivesImmediateRefreshWhileWatchInstallationIsPending() async throws {
+    let recorder = SharedChangesPaneCompositionRecorder()
+    let gate = ChangesPaneWatchInstallationGate()
+    let sessions = ChangesPaneCompositionSessionFactory()
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: WorkspaceStore(),
+      runtimeStore: DiffRendererRuntimeStore { paneID, provider in
+        DiffRendererRuntimeHandle(
+          paneID: paneID, sessionFactory: sessions, documentProvider: provider)
+      },
+      documentProviderFactory: nil,
+      changesRuntimeDependencies: recorder.dependencies)
+    let refreshCoordinator = GitRefreshCoordinator(
+      resolveLayout: { _, _ in
+        await gate.wait()
+        throw CancellationError()
+      },
+      startWatching: { _ in fatalError("Layout resolution is held pending") },
+      submit: { _, effect, receipts in
+        await MainActor.run {
+          recorder.submittedReceipts.append(receipts)
+          XCTAssertEqual(effect.repositorySlices, [.workingTree])
+          guard recorder.publishesSubmissions else { return }
+          recorder.publish(to: coordinator, receipts: receipts.compactMap {
+            guard case .changesPane(let receipt) = $0 else { return nil }
+            return receipt
+          }, effect: effect)
+        }
+      },
+      removeAllDemand: { _ in })
+    recorder.reconcileDemands = { demands, catchUp in
+      await refreshCoordinator.reconcileChangesPaneDemands(demands, catchUp: catchUp)
+    }
+    recorder.submitRefresh = { repositoryID, effect, receipts in
+      await refreshCoordinator.submitImmediate(
+        repositoryID: repositoryID, effect: effect, consumerReceipts: receipts)
+    }
+    defer { Task { gate.open(); await refreshCoordinator.stop() } }
+    let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
+    _ = render(Self.request(paneID: "working", repoRoot: "/repos/one"))
+    try await Self.waitUntil("watch layout pending") { gate.entered }
+    try await Self.waitUntil("initial immediate submission") { recorder.submittedReceipts.count == 1 }
+    let hiddenReceipts = recorder.latestReceipts
+    _ = render(Self.request(paneID: "working", repoRoot: "/repos/one", isVisible: false))
+    _ = render(Self.request(paneID: "working", repoRoot: "/repos/one"))
+    try await Self.waitUntil("revealed pane submission") { recorder.submittedReceipts.count == 2 }
+    XCTAssertNotEqual(recorder.submittedReceipts[0], recorder.submittedReceipts[1])
+    recorder.publish(to: coordinator, receipts: hiddenReceipts)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(recorder.acquisitionRequests.isEmpty, "The hidden acquisition receipt must stay stale after reveal")
+    recorder.publishesSubmissions = true
+    recorder.publish(to: coordinator, receipts: recorder.latestReceipts)
+    try await Self.waitUntil("pane receives status before watch installation") {
+      coordinator.changesPresentationState(for: "working") == .ready
+    }
+    XCTAssertEqual(recorder.submittedReceipts.last, Set(recorder.latestReceipts.map(GitRefreshConsumerReceipt.changesPane)))
+    XCTAssertEqual(recorder.acquisitionRequests.count, 1)
+    let isPending = gate.isPending
+    XCTAssertTrue(isPending)
+
+    let manual = try XCTUnwrap(coordinator.requestSharedRefresh(for: "working", trigger: .manual))
+    await manual.value
+    XCTAssertEqual(recorder.submittedReceipts.count, 3)
+    XCTAssertTrue(gate.isPending)
+    try await Self.waitUntil("manual refresh diff") { recorder.acquisitionRequests.count == 2 }
+    let oldReceipts = recorder.latestReceipts
+    _ = render(Self.request(paneID: "working", repoRoot: "/repos/one", isVisible: false))
+    recorder.publish(to: coordinator, receipts: oldReceipts)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(recorder.acquisitionRequests.count, 2)
+  }
+
   func testChangesPaneUsesLoadingSurfaceOnlyDuringInitialAcquisition() {
     XCTAssertEqual(
       ChangesPaneRuntimeSurface(presentationState: .loading),
@@ -51,7 +123,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertEqual(Set(recorder.acquisitionRequests.map(\.sourceMode)), [.workingTree, .staged])
     XCTAssertEqual(recorder.legacyStatusRefreshCount, 0)
 
-    let staleStagedReceipt = try XCTUnwrap(
+    let acceptedStagedReceipt = try XCTUnwrap(
       initialReceipts.first { $0.paneContentID == PaneContentID("staged") })
     _ = render(
       Self.request(
@@ -68,18 +140,21 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = render(
       Self.request(
         paneID: "staged", repoRoot: "/repos/one", mode: .staged, isVisible: true))
+    // A revealed pane keeps its accepted snapshot and revalidates under the same receipt.
     try await Self.waitUntil("visible pane catch-up demand") {
       recorder.latestDemands.count == 2
-        && recorder.latestReceipts.contains {
-          $0.paneContentID == PaneContentID("staged")
-            && $0.paneAcquisitionGeneration > staleStagedReceipt.paneAcquisitionGeneration
-        }
+        && recorder.latestReceipts.contains(acceptedStagedReceipt)
     }
     recorder.publish(to: coordinator, receipts: recorder.latestReceipts)
     try await Self.waitUntil("visible pane catch-up diff") {
       recorder.acquisitionRequests.count == 5
     }
 
+    let staleStagedReceipt = GitChangesPaneRefreshReceipt(
+      paneContentID: acceptedStagedReceipt.paneContentID,
+      capturedRepositoryID: acceptedStagedReceipt.capturedRepositoryID,
+      paneAcquisitionGeneration: acceptedStagedReceipt.paneAcquisitionGeneration - 1,
+      activeSourceMode: .staged)
     recorder.publish(to: coordinator, receipts: [staleStagedReceipt])
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(recorder.acquisitionRequests.count, 5)
@@ -425,9 +500,10 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
         .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
         identity: identity),
       true)
+    // The fixture's only change is unstaged, so the staged projection is clean.
     try await Self.waitUntil("staged web projection") {
       let projection = sessions.sessions.first?.renderedDocuments.last?.changesPane
-      return projection?.phase == .ready && projection?.sourceMode == .staged
+      return projection?.phase == .clean && projection?.sourceMode == .staged
     }
     let updatedIdentity = try XCTUnwrap(sessions.sessions.first?.renderedIdentities.last)
     XCTAssertEqual(
@@ -620,6 +696,10 @@ private enum ChangesPaneCompositionTestError: Error {
 @MainActor
 private final class SharedChangesPaneCompositionRecorder {
   let bridge = ChangesPaneSharedRefreshBridge()
+  var reconcileDemands: ChangesPaneRuntimeDependencies.ReconcileSharedDemands?
+  var submitRefresh: ChangesPaneRuntimeDependencies.SubmitSharedRefresh?
+  var submittedReceipts: [Set<GitRefreshConsumerReceipt>] = []
+  var publishesSubmissions = false
   private(set) var latestDemands: Set<GitRepositoryDemand> = []
   private(set) var acquisitionRequests: [GitChangesDiffRequest] = []
   private(set) var legacyStatusRefreshCount = 0
@@ -643,10 +723,13 @@ private final class SharedChangesPaneCompositionRecorder {
       },
       mutateFile: { _, _, _ in GitOperationCompletion(refreshDomains: [.status]) },
       sharedRefreshBridge: bridge,
-      reconcileSharedDemands: { [weak self] demands, _ in
+      reconcileSharedDemands: { [weak self] demands, catchUp in
         self?.latestDemands = demands
+        await self?.reconcileDemands?(demands, catchUp)
       },
-      submitSharedRefresh: { _, _ in })
+      submitSharedRefresh: { [weak self] repositoryID, effect, receipts in
+        await self?.submitRefresh?(repositoryID, effect, receipts)
+      })
   }
 
   func publish(
@@ -801,4 +884,25 @@ private final class ChangesPaneCompositionSession: DiffRendererRuntimeSession {
     return .focused
   }
   func release() async { releaseCount += 1 }
+}
+
+@MainActor
+private final class ChangesPaneWatchInstallationGate {
+  private(set) var entered = false
+  private var continuations: [CheckedContinuation<Void, Never>] = []
+  private var isOpen = false
+  var isPending: Bool { !continuations.isEmpty }
+
+  func wait() async {
+    entered = true
+    guard !isOpen else { return }
+    await withCheckedContinuation { continuations.append($0) }
+  }
+
+  func open() {
+    isOpen = true
+    let pending = continuations
+    continuations.removeAll()
+    pending.forEach { $0.resume() }
+  }
 }

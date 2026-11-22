@@ -24,6 +24,35 @@ final class SettingsConfigurationTests: XCTestCase {
     owner = nil
   }
 
+  func testSettingActionsShareEditorAndRejectStaleSource() async throws {
+    let action = owner.settingsAction
+    func perform(_ id: ActionID, _ fields: [String: ActionPayload] = [:]) async throws -> ActionDispatchResult {
+      let payload = fields.merging(["setting": .string(ConfigurationSetting.backgroundOpacity.rawValue)]) {
+        current, _ in current
+      }
+      return try await action(ActionRequest(id: id, payload: payload), ActionContextSnapshot(), .none) {
+        $0()
+      }
+    }
+    guard case .succeeded(let initial) = try await perform("settings.get"),
+      case .string(let revision)? = initial.details["revision"]
+    else { return XCTFail("Expected an initial settings revision.") }
+    guard case .succeeded(let edited) = try await perform(
+      "settings.set", ["expected_revision": .string(revision), "value": .number(0.7)]),
+      case .string(let newRevision)? = edited.details["revision"]
+    else { return XCTFail("Expected a successful save with a new revision.") }
+    XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, 0.7)
+    guard case .unavailable(let stale) = try await perform(
+      "settings.reset", ["expected_revision": .string(revision)])
+    else { return XCTFail("Expected a stale revision to be rejected.") }
+    XCTAssertEqual(stale.diagnosticCode, "settings_stale_revision")
+    guard case .succeeded(let reset) = try await perform(
+      "settings.reset", ["expected_revision": .string(newRevision)])
+    else { return XCTFail("Expected a successful reset.") }
+    XCTAssertEqual(reset.details["explicit"], .bool(false))
+    XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, IbudoConfig.defaults.appearance.backgroundOpacity)
+  }
+
   func testSaveSharesAcceptedStateAndOnlyReloadsTerminalChanges() throws {
     var reloads = 0
     owner.applyTerminals = { _ in
@@ -37,7 +66,7 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(reloads, 1)
     let provider = TerminalConfigReloadConfigurationProvider(
       configuration: owner.startup, owner: owner)
-    XCTAssertEqual(provider.configurationForReload()?.config.terminal.global.fontSize, 18)
+    XCTAssertEqual(try provider.configurationForReload()?.config.terminal.global.fontSize, 18)
     XCTAssertEqual(
       owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue), true)
     XCTAssertTrue(owner.save(.fontSize, value: nil, expected: try owner.source()))

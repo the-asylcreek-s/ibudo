@@ -10,6 +10,7 @@ struct GitStashMutationEvidence {
   let presentationGeneration: Int?
   let originatingReceipt: GitSidebarRefreshReceipt?
   let startedAt: ContinuousClock.Instant
+  var displayName: String? = nil
 }
 
 @MainActor
@@ -201,13 +202,19 @@ extension GitFocusedRepoRuntimeStore {
     error: GitContractError?,
     context: GitFocusedRepoContext
   ) {
+    let operation: String = switch actionID.rawValue {
+    case "git.apply_stash": "Apply stash"
+    case "git.pop_stash": "Pop stash"
+    case "git.drop_stash": "Drop stash"
+    default: "Create stash"
+    }
     recordActivity?(
       ActivityEventDraft(
         category: .git,
         eventType: "\(actionID.rawValue).\(succeeded ? "succeeded" : "failed")",
         severity: succeeded ? .info : .error,
         status: succeeded ? .succeeded : .failed,
-        summary: succeeded ? "Git stash operation completed." : "Git stash operation failed.",
+        summary: "\(operation): \(succeeded ? "completed" : "failed").",
         actionID: actionID,
         diagnosticCode: error?.diagnosticCode,
         recovery: succeeded ? nil : .retryable,
@@ -216,6 +223,8 @@ extension GitFocusedRepoRuntimeStore {
           workspaceID: context.workspaceID,
           workspaceTabID: context.workspaceTabID,
           paneID: context.sourcePaneContentID,
+          paneTitle: context.repositoryID.endpoint == .local ? context.sourcePaneTitle : nil,
+          repoPath: context.repositoryID.endpoint == .local ? context.repoRoot : nil,
           scopeType: .panel,
           scopeID: PanelModeID.git.rawValue
         ),
@@ -227,6 +236,8 @@ extension GitFocusedRepoRuntimeStore {
           "source_kind": .string("stash"),
           "opaque_source_fingerprint": .string(evidence.sourceFingerprint),
           "operation_family": .string(GitOperationFamily.stash.rawValue),
+          "display_name": context.repositoryID.endpoint == .local
+            ? evidence.displayName.map(ActivityMetadataValue.string) ?? .null : .null,
           "operation_id": .string(operationID.rawValue),
           "request_id": .string(evidence.requestID.rawValue),
           "context_generation": .number(Double(context.contextGeneration)),

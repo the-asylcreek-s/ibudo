@@ -210,29 +210,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
   }
 
-  func testActionListLayoutPutsFilterAtBottomAndShowsBorder() {
-    XCTAssertEqual(CommandPaletteActionListLayout.filterPlacement, .bottom)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.borderLineWidth, 0)
-  }
-
-  func testActionListLayoutShowsThreeRowsBeforeScrolling() {
-    XCTAssertEqual(CommandPaletteActionListLayout.visibleActionRowCount, 3)
-    XCTAssertEqual(
-      CommandPaletteActionListLayout.actionsViewportHeight,
-      CommandPaletteActionListLayout.actionRowHeight
-        * CGFloat(CommandPaletteActionListLayout.visibleActionRowCount)
-        + CommandPaletteActionListLayout.actionsVerticalPadding
-    )
-    XCTAssertLessThan(CommandPaletteActionListLayout.actionsViewportHeight, 150)
-  }
-
-  func testActionListLayoutUsesCompactBandsAndInsetSelection() {
-    XCTAssertLessThanOrEqual(CommandPaletteActionListLayout.titleBandHeight, 30)
-    XCTAssertLessThanOrEqual(CommandPaletteActionListLayout.searchFieldHeight, 34)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.rowHighlightHorizontalInset, 0)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.rowHighlightCornerRadius, 0)
-  }
-
   func testActionListUsesCompactRegularSearchFieldAndGlass() {
     XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 14)
     XCTAssertTrue(CommandPaletteActionListLayout.usesGlassEffect)
@@ -267,7 +244,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(controller.actionListRenderModel?.capturedRowID, second.id)
   }
 
-  func testOutsideDismissClosesActionListWithoutClosingMainPalette() {
+  func testOutsideClickClosesActionListBeforeMainPalette() {
     let row = actionListSourceRow()
     let controller = CommandPaletteController(
       searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
@@ -277,11 +254,14 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     controller.open(context: ActionContextSnapshot())
     controller.openActionList()
-    controller.dismissActionListFromOverlay()
+    controller.dismissFromOutsideClick()
 
     XCTAssertTrue(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertNil(controller.actionListRenderModel)
+
+    controller.dismissFromOutsideClick()
+    XCTAssertFalse(controller.isOpen)
   }
 
   func testInitialFocusAcceptsContainingWindowAfterPreviousResponderResigns() {

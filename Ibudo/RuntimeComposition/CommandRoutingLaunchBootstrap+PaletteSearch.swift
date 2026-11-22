@@ -142,17 +142,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       }
       let rows = ready + (searchSources.branches?.candidates ?? []) + github + searchSources.files
       let rankStart = clock.now
-      let rankTask = Task.detached(priority: Task.currentPriority) {
-        try Task.checkCancellation()
-        return RootSearchEngine().search(
-          query, rows: rows, usage: usage, context: context, limit: 50
-        ).sections
-      }
-      let sections = await withTaskCancellationHandler {
-        try? await rankTask.value
-      } onCancel: {
-        rankTask.cancel()
-      }
+      let sections = try? await CommandPaletteRootSearchEvaluator.rank(
+        query, rows: rows, usage: usage, context: context, limit: 50)
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
@@ -219,10 +210,21 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     actionSource.rows(context: searchContext)
       + composerRows(context: searchContext)
       + tmuxSource.rows(context: searchContext)
-      + RemoteToolRootSearchSource().rows(context: searchContext)
+      + remoteToolRows(context: searchContext)
       + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
       + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
         context: searchContext)
+  }
+
+  func remoteToolRows(context: RootSearchContext) -> [RootSearchRow] {
+    let captured = context.capturedActionContext
+    let paneID = RemoteToolPaletteContext.owningPaneID(in: captured)
+    let tab = captured.workspaceTab.flatMap { tabContext in
+      inputs.runtimeReference.runtime?.tabStore(containing: tabContext.id)?.tabs
+        .first { $0.id == tabContext.id }
+    }
+    let identity = tab?.paneContents.first { $0.id == paneID }?.sshTerminalContext?.launchIdentity
+    return RemoteToolRootSearchSource(endpoint: identity.map { .ssh($0) }).rows(context: context)
   }
 
   func composerRows(context: RootSearchContext) -> [RootSearchRow] {

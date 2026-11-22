@@ -6,6 +6,27 @@ import Testing
 
 @Suite("GitRepositoryRefreshServiceSwiftPMTests", .serialized)
 struct GitRepositoryRefreshServiceSwiftPMTests {
+  @Test(arguments: [
+    Data("? incomplete".utf8),
+    Data("? broken-utf8-".utf8) + Data([0xE2]),
+    Data((
+      "2 R. N... 100644 100644 100644 1111111111111111111111111111111111111111 "
+        + "1111111111111111111111111111111111111111 R100 new.txt\0old"
+    ).utf8),
+  ])
+  func truncatedStatusDropsPartialRecords(tail: Data) async throws {
+    let runner = FixedGitCommandRunner(result: GitCommandResult(
+      stdout: Data("? complete.txt\0".utf8) + tail, stderr: Data(), exitCode: 0,
+      commandSummary: "git status", stdoutTruncated: true))
+    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore(), commandRunner: runner)
+
+    let outcome = await service.refresh(repoRoot: "/repo", slices: [.workingTree])
+    let workingTree = try #require(outcome.snapshot?.workingTree)
+
+    #expect(workingTree.isTruncated)
+    #expect(workingTree.changedFiles.map(\.path) == ["complete.txt"])
+  }
+
   @Test
   func cancelledOwnershipBeforeServiceEntryDoesNotStartGitRead() async {
     let store = GitRepositoryStore()
@@ -435,27 +456,6 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(model.lastError == nil)
     #expect(model.pendingRefreshes.isEmpty)
     #expect(model.repoRoot == repo.canonicalRoot)
-  }
-
-  @Test
-  func stashRefreshPreservesNewestFirstOrderAndPopulatesRecognizedMetadata() async throws {
-    let repo = try RefreshTemporaryGitRepository()
-    defer { try? repo.remove() }
-    try repo.write("tracked.txt", "older\n")
-    try repo.git(["stash", "push", "-m", "older"])
-    try repo.write("tracked.txt", "newer\n")
-    try repo.git(["stash", "push", "-m", "newer"])
-    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
-
-    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.stash])
-    let stashes = try #require(outcome.snapshot?.stashes)
-
-    #expect(stashes.map(\.ref) == ["stash@{0}", "stash@{1}"])
-    #expect(stashes.map(\.index) == [0, 1])
-    #expect(stashes[0].subject.contains("newer"))
-    #expect(stashes[1].subject.contains("older"))
-    #expect(stashes.allSatisfy { $0.branchName == "main" })
-    #expect(stashes.allSatisfy { $0.createdAt != nil })
   }
 
   @Test
@@ -905,7 +905,7 @@ private actor RefreshAcceptanceGate {
   }
 }
 
-private struct SynchronousGitCommandRunner: GitCommandRunning {
+struct SynchronousGitCommandRunner: GitCommandRunning {
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

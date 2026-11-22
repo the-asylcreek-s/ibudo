@@ -64,7 +64,7 @@ struct GitHubRepositoryDiscovery: Sendable {
     {
       return true
     }
-    if let scope = GitHubEnvironmentScope.current, scope.repositoryID.endpoint != .local {
+    if let scope = GitHubEnvironmentScope.current, scope.remoteBackend != nil {
       guard let inspection = try? await scope.inspect(host: host) else { return false }
       return host == inspection.configuredHost?.lowercased() || inspection.hasStoredLogin == true
     }
@@ -82,7 +82,7 @@ struct GitHubRepositoryDiscovery: Sendable {
   private func environment(root: String) async throws -> [String: String] {
     do {
       if let scope = GitHubEnvironmentScope.current {
-        if scope.repositoryID.endpoint != .local { return [:] }
+        if scope.remoteBackend != nil { return [:] }
         return try await scope.environment(using: environmentResolver)
       }
       return try await environmentResolver.resolve(root: root)
@@ -95,8 +95,10 @@ struct GitHubRepositoryDiscovery: Sendable {
     let environment = try await environment(root: root)
     let result = await runner.run(
       GitCommandRequest(
-        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments,
-        environmentSnapshot: (GitHubEnvironmentScope.current?.repositoryID.endpoint ?? .local) == .local ? environment : nil,
+        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID,
+        arguments: arguments,
+        environmentSnapshot: GitHubEnvironmentScope.current?.remoteBackend == nil
+          ? environment : nil,
         standardInput: .closed, timeout: 5, requestID: GitRequestID(UUID().uuidString),
         stdoutLimit: 65_536, stderrLimit: 4_096))
     if result.cancelled { throw GitHubServiceError.cancelled }

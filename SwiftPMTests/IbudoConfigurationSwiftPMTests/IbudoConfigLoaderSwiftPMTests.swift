@@ -48,6 +48,22 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func retiredScrollbackSettingDoesNotResetExistingConfig(enabled: Bool) {
+    let result = IbudoConfigLoader().loadConfig(
+      source: """
+        [session]
+        restore_on_startup = "empty"
+        restore_terminal_scrollback = \(enabled)
+        """,
+      sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.state == .loaded)
+    #expect(result.config.session.restoreOnStartup == .empty)
+    #expect(!result.sourcePresence.contains("session.restore_terminal_scrollback"))
+    #expect(result.diagnostics.isEmpty)
+  }
+
   @Test
   func missingKeymapConfigUsesDefaults() throws {
     let url = try writeConfig(
@@ -85,56 +101,34 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
-  @Test
-  func ignoresUnknownSectionsAndKeys() throws {
-    let url = try writeConfig(
-      """
-      [appearance]
-      theme_source = "ghostty"
-      theme = "gruvbox"
-      background_opacity = 0.5
-      background_glass = "regular"
-      unknown = "ignored"
+  @Test(arguments: [
+    """
+    [appearance]
+    theme_source = "ghostty"
+    theme = "gruvbox"
+    background_opacity = 0.5
+    background_glass = "regular"
+    unknown = "ignored"
 
-      [future]
-      enabled = true
-      """)
+    [future]
+    enabled = true
+    """,
+    """
+    [appearance]
+    theme = "gruvbox"
 
-    let result = IbudoConfigLoader().loadConfig(from: url)
+    [future]
+    items = ["a"]
+    """,
+    """
+    future_flag = true
 
-    #expect(result.state == .loaded)
-    #expect(result.config.appearance.theme == "gruvbox")
-    #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
-  func ignoresUnsupportedValuesOnUnknownKeys() throws {
-    let url = try writeConfig(
-      """
-      [appearance]
-      theme = "gruvbox"
-
-      [future]
-      items = ["a"]
-      """)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.state == .loaded)
-    #expect(result.config.appearance.theme == "gruvbox")
-    #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
-  func ignoresUnknownTopLevelKeys() throws {
-    let url = try writeConfig(
-      """
-      future_flag = true
-
-      [appearance]
-      theme = "gruvbox"
-      """)
-
+    [appearance]
+    theme = "gruvbox"
+    """,
+  ])
+  func ignoresUnknownConfigSectionsAndKeys(source: String) throws {
+    let url = try writeConfig(source)
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     #expect(result.state == .loaded)

@@ -262,6 +262,29 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     case .failure(let error):
       return .failure(error)
     }
+    // These reads take no lease, so a checkout can move HEAD between them.
+    // The second pass reads the branch it settled on.
+    for _ in 0..<2 {
+      if let result = await readSettledBranches(
+        repoRoot: repoRoot, requestID: requestID, configuredRemoteNames: configuredRemoteNames)
+      {
+        return result
+      }
+    }
+    return .failure(branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+  }
+
+  /// Nil when HEAD moved while the branches were being read.
+  private func readSettledBranches(
+    repoRoot: String,
+    requestID: GitRequestID,
+    configuredRemoteNames: [GitRemoteName]
+  ) async -> Result<
+    (
+      snapshot: GitBranchSnapshot, entries: [GitBranchEntry], configuredRemoteNames: [GitRemoteName]
+    ),
+    GitContractError
+  >? {
     let initialHead: BranchHeadObservation
     switch await readBranchHeadObservation(repoRoot: repoRoot, requestID: requestID) {
     case .success(let observation):
@@ -303,14 +326,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
           case .success(let validatedFinalName) where validatedFinalName == finalHead.currentName:
             return .success((snapshot, entries, configuredRemoteNames))
           case .success:
-            return .failure(
-              branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+            return nil
           case .failure(let error):
             return .failure(error)
           }
         case .success:
-          return .failure(
-            branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+          return nil
         case .failure(let error):
           return .failure(error)
         }
@@ -552,13 +573,13 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     }
   }
 
-  private func readWorkingTree(
+  public func readWorkingTree(
     repoRoot: String,
     requestID: GitRequestID
   ) async -> Result<
     (branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot), GitContractError
   > {
-    let result = await runRead(
+    let result = await runBoundedRead(
       repoRoot: repoRoot,
       requestID: requestID,
       family: .status,
@@ -568,7 +589,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
     switch result {
     case .success(let output):
-      return GitStatusParser.parseStatus(output, repoRoot: repoRoot)
+      return GitStatusParser.parseStatus(output.data, repoRoot: repoRoot, truncated: output.truncated)
     case .failure(let error):
       return .failure(error)
     }
@@ -648,6 +669,16 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     family: GitOperationFamily,
     arguments: [String]
   ) async -> Result<Data, GitContractError> {
+    await runBoundedRead(repoRoot: repoRoot, requestID: requestID, family: family, arguments: arguments)
+      .map { $0.data }
+  }
+
+  private func runBoundedRead(
+    repoRoot: String,
+    requestID: GitRequestID,
+    family: GitOperationFamily,
+    arguments: [String]
+  ) async -> Result<(data: Data, truncated: Bool), GitContractError> {
     let result = await commandRunner.run(
       GitCommandRequest(
         repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
@@ -658,7 +689,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
     guard result.succeeded else {
       if Self.isEmptyHistoryFailure(result, family: family) {
-        return .success(Data())
+        return .success((Data(), false))
       }
       let error = commandError(result, repoRoot: repoRoot, family: family)
       diagnostics?.recordCommandFailure(error)
@@ -675,7 +706,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         )
       )
     }
-    return .success(result.stdout)
+    return .success((result.stdout, result.stdoutTruncated))
   }
 
   private func runReadAllowingExitOne(

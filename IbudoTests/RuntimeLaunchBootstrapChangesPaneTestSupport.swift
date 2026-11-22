@@ -119,9 +119,9 @@ final class ChangesPaneRuntimeHarness {
           return await MainActor.run { self?.mutationCompletion ?? GitOperationCompletion(refreshDomains: [.status]) }
         },
         sharedRefreshBridge: bridge,
-        submitSharedRefresh: { [weak self] repositoryID, effect in
+        submitSharedRefresh: { [weak self] repositoryID, effect, receipts in
           self?.submittedRefreshEffects.append(effect)
-          await submitSharedRefresh?(repositoryID, effect)
+          await submitSharedRefresh?(repositoryID, effect, receipts)
         },
         copyText: { [weak self] text in
           Task { @MainActor in self?.copiedText.append(text) }

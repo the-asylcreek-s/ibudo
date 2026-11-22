@@ -7,6 +7,9 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   private let entriesByContext: [KeymapContext: [Shortcut: EffectiveShortcutEntry]]
   private let leaderEntriesByContext:
     [KeymapContext: [LeaderSequence: EffectiveLeaderShortcutEntry]]
+  // Menus look up every item's shortcut on each rebuild; sorting per lookup showed up on tab switches.
+  private let sortedBindings: [ResolvedShortcut]
+  private let sortedLeaderBindings: [ResolvedLeaderShortcut]
 
   public init(
     bindings: [ResolvedShortcut] = [],
@@ -16,9 +19,9 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     for binding in bindings {
       entriesByContext[binding.context, default: [:]][binding.shortcut] = .resolved(binding)
     }
-    self.configuredLeader = configuredLeader
-    self.entriesByContext = Self.nonEmptyEntriesByContext(from: entriesByContext)
-    leaderEntriesByContext = [:]
+    self.init(
+      entriesByContext: entriesByContext, leaderEntriesByContext: [:],
+      configuredLeader: configuredLeader)
   }
 
   public static func build(
@@ -232,6 +235,16 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   }
 
   public func allBindings() -> [ResolvedShortcut] {
+    sortedBindings
+  }
+
+  public func allLeaderBindings() -> [ResolvedLeaderShortcut] {
+    sortedLeaderBindings
+  }
+
+  private static func sortedBindings(
+    in entriesByContext: [KeymapContext: [Shortcut: EffectiveShortcutEntry]]
+  ) -> [ResolvedShortcut] {
     KeymapContext.allCases.flatMap { context in
       entriesByContext[context, default: [:]]
         .values
@@ -245,7 +258,9 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     }
   }
 
-  public func allLeaderBindings() -> [ResolvedLeaderShortcut] {
+  private static func sortedLeaderBindings(
+    in leaderEntriesByContext: [KeymapContext: [LeaderSequence: EffectiveLeaderShortcutEntry]]
+  ) -> [ResolvedLeaderShortcut] {
     KeymapContext.allCases.flatMap { context in
       leaderEntriesByContext[context, default: [:]]
         .values
@@ -345,9 +360,7 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   }
 
   private init(entriesByContext: [KeymapContext: [Shortcut: EffectiveShortcutEntry]]) {
-    configuredLeader = nil
-    self.entriesByContext = Self.nonEmptyEntriesByContext(from: entriesByContext)
-    leaderEntriesByContext = [:]
+    self.init(entriesByContext: entriesByContext, leaderEntriesByContext: [:], configuredLeader: nil)
   }
 
   private init(
@@ -359,6 +372,8 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     self.entriesByContext = Self.nonEmptyEntriesByContext(from: entriesByContext)
     self.leaderEntriesByContext = Self.nonEmptyLeaderEntriesByContext(
       from: leaderEntriesByContext)
+    sortedBindings = Self.sortedBindings(in: entriesByContext)
+    sortedLeaderBindings = Self.sortedLeaderBindings(in: leaderEntriesByContext)
   }
 
   private static func nonEmptyEntriesByContext(
@@ -623,13 +638,18 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   }
 }
 
-private enum ShortcutKeymapEligibility {
+enum ShortcutKeymapEligibility {
   static func allows(_ actionID: ActionID) -> Bool {
     !ineligibleActionIDs.contains(actionID)
   }
 
   private static let ineligibleActionIDs: Set<ActionID> = [
-    "diagnostics.reset_session_restore"
+    "diagnostics.reset_session_restore",
+    "ssh.import_openssh_config.preview",
+    "transfer.status",
+    "settings.get",
+    "settings.set",
+    "settings.reset"
   ]
 }
 

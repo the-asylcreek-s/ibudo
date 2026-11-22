@@ -396,6 +396,7 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
   public let listeners: [LocalPortListener]
   public let freshness: LocalPortFreshness?
   public let diagnostics: [LocalPortDiagnostic]
+  public let host: PortHost?
 
   public init(
     requestID: LocalPortRequestID? = nil,
@@ -404,7 +405,8 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
     scannedAt: Date? = nil,
     listeners: [LocalPortListener] = [],
     freshness: LocalPortFreshness? = nil,
-    diagnostics: [LocalPortDiagnostic] = []
+    diagnostics: [LocalPortDiagnostic] = [],
+    host: PortHost? = nil
   ) {
     self.requestID = requestID
     self.generation = generation
@@ -413,6 +415,7 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
     self.listeners = LocalPortContractLimits.bounded(listeners)
     self.freshness = freshness
     self.diagnostics = LocalPortContractLimits.bounded(diagnostics)
+    self.host = host
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -423,6 +426,7 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
     case listeners
     case freshness
     case diagnostics
+    case host
   }
 
   public init(from decoder: Decoder) throws {
@@ -439,7 +443,8 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
       listeners: try container.decodeIfPresent([LocalPortListener].self, forKey: .listeners) ?? [],
       freshness: try container.decodeIfPresent(LocalPortFreshness.self, forKey: .freshness),
       diagnostics: try container.decodeIfPresent([LocalPortDiagnostic].self, forKey: .diagnostics)
-        ?? []
+        ?? [],
+      host: try container.decodeIfPresent(PortHost.self, forKey: .host)
     )
   }
 }

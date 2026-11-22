@@ -1,10 +1,9 @@
 import AppKit
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import XCTest
-
-@testable import IbudoAppShell
 
 @MainActor
 final class CommandPaletteControllerTests: XCTestCase {
@@ -660,7 +659,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(dispatchedContext?.focusedWindowID, "window-1")
   }
 
-  func testRunActionListSelectedRecordsReceiptActionIDAndRestoresFocusOnSuccess() {
+  func testRunActionListSelectedRecordsItemUsageAndRestoresFocusOnSuccess() {
     var recorded: [ActionID] = []
     var restoredContexts: [ActionContextSnapshot] = []
     let row = Self.childActionOnlyRow(actionID: "snippet.edit", title: "Edit")
@@ -677,7 +676,7 @@ final class CommandPaletteControllerTests: XCTestCase {
 
     XCTAssertFalse(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
-    XCTAssertEqual(recorded, ["snippet.edit.canonical"])
+    XCTAssertEqual(recorded, [row.usageID])
     XCTAssertEqual(restoredContexts.map(\.focusedWindowID), ["window-1"])
   }
 
@@ -787,7 +786,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertFalse(controller.isOpen)
     XCTAssertFalse(controller.isActionListOpen)
     XCTAssertEqual(confirmations, [.none, .confirmed("close-pane-1")])
-    XCTAssertEqual(recorded, ["pane.close"])
+    XCTAssertEqual(recorded, [row.usageID])
   }
 
   func testDismissedClosePaneConfirmationLeavesPaletteClosed() {

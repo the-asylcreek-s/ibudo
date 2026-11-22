@@ -163,20 +163,16 @@ final class TerminalConfigReloadConfigurationProvider {
     self.bootstrapper = bootstrapper ?? Self.bootstrapper(for: configuration)
   }
 
-  func configurationForReload() -> ConfigurationBootstrapResult? {
+  func configurationForReload() throws -> ConfigurationBootstrapResult? {
     if let owner {
       owner.reloadFiles()
       return owner.current
     }
     guard let current else { return nil }
 
-    do {
-      let reloaded = try bootstrapper.reload(previousValid: current)
-      self.current = reloaded
-      return reloaded
-    } catch {
-      return current
-    }
+    let reloaded = try bootstrapper.reload(previousValid: current)
+    self.current = reloaded
+    return reloaded
   }
 
   private static func bootstrapper(
@@ -214,6 +210,7 @@ extension TerminalConfigActionHandlers {
     configurationProvider: TerminalConfigReloadConfigurationProvider
   ) -> TerminalConfigActionHandlers {
     TerminalConfigActionHandlers(
+      settings: configurationProvider.owner?.settingsAction,
       reloadConfig: { _ in
         guard Thread.isMainThread else {
           return .failed(
@@ -231,13 +228,51 @@ extension TerminalConfigActionHandlers {
         }
         return MainActor.assumeIsolated {
           if let owner = configurationProvider.owner {
-            owner.reloadFiles(forceTerminalReload: true)
+            guard owner.reloadFiles(forceTerminalReload: true) else {
+              return reloadFailure(
+                owner.reloadFailureMessage ?? "Unable to reload terminal configuration.",
+                code: owner.operationError == nil && owner.terminalApplicationError != nil
+                  ? owner.terminalSummary?.failureDiagnosticCode : nil
+              )
+            }
           } else {
-            _ = coordinator.reload(configuration: configurationProvider.configurationForReload())
+            do {
+              let configuration = try configurationProvider.configurationForReload()
+              let summary = coordinator.reload(configuration: configuration)
+              if let diagnostic = configuration?.diagnostics.first(where: { $0.domain == .config })
+              {
+                return reloadFailure(diagnostic.summary)
+              }
+              if summary.failedCount > 0 {
+                return reloadFailure(
+                  "Could not apply configuration to \(summary.failedCount) terminal(s).",
+                  code: summary.failureDiagnosticCode
+                )
+              }
+            } catch {
+              return reloadFailure(
+                "Unable to reload terminal configuration: \(error.localizedDescription)")
+            }
           }
           return .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config"))
         }
       }
     )
   }
+  private static func reloadFailure(_ message: String, code: String? = nil) -> ActionDispatchResult
+  {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: "terminal.reload_config",
+          domain: .terminal,
+          severity: .error,
+          recovery: .needsUserAction,
+          message: message,
+          diagnosticCode: code ?? "terminal_config_reload_failed"
+        )
+      ))
+  }
+
 }

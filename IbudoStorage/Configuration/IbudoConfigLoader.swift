@@ -169,10 +169,6 @@ public struct IbudoConfigLoader {
         type: IbudoConfig.RestoreOnStartup.self
       )
     },
-    "session.restore_terminal_scrollback": { value, config in
-      config.session.restoreTerminalScrollback = try bool(
-        value, key: "session.restore_terminal_scrollback")
-    },
     "session.restore_composer_draft": { value, config in
       config.session.restoreComposerDraft = try enumValue(
         value,

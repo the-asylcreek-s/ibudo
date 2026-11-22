@@ -122,7 +122,8 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(event.context.paneID, "pane-ssh")
     XCTAssertEqual(event.context.paneKind, .sshTerminal)
     XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
-    XCTAssertTrue(event.metadata.isEmpty)
+    XCTAssertEqual(Set(event.metadata.keys), ["producer_kind", "producer_instance"])
+    XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
   }
 
   func testInvalidRestoredSSHContextDoesNotProduceLocalTerminalLaunchRequest() throws {
@@ -162,7 +163,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertFalse(harness.traceLines.contains("IBUDO_SOCKET_PATH"))
   }
 
-  func testRestoredTerminalLaunchFailureKeepsPaneAndRedactsDiagnostics() throws {
+  func testRestoredTerminalPreparationFailureKeepsPaneAndRedactsDiagnostics() throws {
     let harness = try Self.harness(
       restoreOnStartup: .lastSession,
       failedTerminalPaneIDs: ["pane-c"]
@@ -178,12 +179,12 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
     let event = try XCTUnwrap(try harness.activityEventStore.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.restore.launch.failed")
+    XCTAssertEqual(event.eventType, "terminal.restore.prepare.failed")
     XCTAssertEqual(event.context.paneID, "pane-c")
     XCTAssertNil(event.metadata["environment"])
     XCTAssertNil(event.metadata["SECRET_TOKEN"])
     XCTAssertFalse(harness.traceLines.contains("raw-secret"))
-    XCTAssertTrue(harness.traceLines.contains("terminal.restore.launch_failed"))
+    XCTAssertTrue(harness.traceLines.contains("terminal.restore.prepare_failed"))
   }
 
   func testRecoveredDefaultPlanBuildsRecoveredRuntimeAndPreparesOnlyFreshDefaultTerminals() throws {
@@ -319,4 +320,27 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
 
 private enum SessionRestoreTestError: Error {
   case invalidBrowserPayload
+}
+
+extension RuntimeLaunchBootstrapSessionRestoreTests {
+  func testUUIDPaneContentIDGeneratorNamesPanesAddedAfterRestore() throws {
+    let harness = try Self.harness(restoreOnStartup: .lastSession, paneContentIDGenerator: .uuid())
+    let runtime = harness.runtime
+    let restoredIDs = Set(try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id))
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.split_right"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let paneIDs = Set(try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id))
+    let addedIDs = paneIDs.subtracting(restoredIDs)
+    XCTAssertEqual(addedIDs.count, 1)
+    XCTAssertNotNil(addedIDs.first.flatMap { UUID(uuidString: $0.rawValue) }, "\(addedIDs)")
+  }
 }

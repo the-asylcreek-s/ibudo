@@ -350,7 +350,8 @@ func fileTreePanel(
 func previewCandidate(
   path: String,
   paneID: PaneContentID,
-  rootPath: String = "/workspace"
+  rootPath: String = "/workspace",
+  hasLoadedContent: Bool = false
 ) throws -> FileWatchRefreshCoordinator.PreviewCandidate {
   FileWatchRefreshCoordinator.PreviewCandidate(
     workspaceID: "workspace-1",
@@ -359,7 +360,8 @@ func previewCandidate(
     context: FilePreviewPaneContext(
       location: try LocalFileLocation(path: path, rootPath: rootPath)),
     recoveryRootPath: rootPath,
-    isClosed: false
+    isClosed: false,
+    hasLoadedContent: hasLoadedContent
   )
 }
 
@@ -379,6 +381,7 @@ final class FileWatchCoordinatorHarness {
   let traceRecords = RecordedTraceEvents()
   let activityEvents = RecordedActivityEvents()
   let treeConsumptions = RecordedTreeConsumptions()
+  let treeRefreshResult: MutableFileWatchTestState<Bool>
   let coordinator: FileWatchRefreshCoordinator
 
   init(
@@ -386,6 +389,8 @@ final class FileWatchCoordinatorHarness {
     treeRefreshResult: Bool = true,
     previewRefreshResult: Bool = true
   ) {
+    let treeRefreshResult = MutableFileWatchTestState(treeRefreshResult)
+    self.treeRefreshResult = treeRefreshResult
     coordinator = FileWatchRefreshCoordinator(
       startWatching: { [watcher] scope in
         await watcher.start(scope)
@@ -394,7 +399,7 @@ final class FileWatchCoordinatorHarness {
       scheduler: scheduler,
       treeRefresh: { [events] _, path in
         _ = await events.recordTree(path)
-        return treeRefreshResult
+        return treeRefreshResult.value
       },
       previewRefresh: { [events] paneID in
         _ = await events.recordPreview(paneID)

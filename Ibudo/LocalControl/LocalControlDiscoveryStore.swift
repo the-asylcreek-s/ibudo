@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCommands
+import IbudoCore
 
 final class LocalControlDiscoveryStore {
   enum StartupError: Error, Equatable {
@@ -34,10 +35,11 @@ final class LocalControlDiscoveryStore {
     processIsAlive: @escaping (Int32) -> Bool = { kill($0, 0) == 0 },
     createDirectory: ((URL) throws -> Void)? = nil
   ) {
-    self.candidates = candidates ?? LocalControlDiscoveryStore.defaultCandidates()
+    let defaultCandidates = Self.defaultCandidates(currentUserID: currentUserID)
+    self.candidates = candidates ?? defaultCandidates
     let resolvedDiscoveryRecordURL =
       discoveryRecordURL
-      ?? Self.defaultDiscoveryRecordURL(currentUserID: currentUserID)
+      ?? defaultCandidates[0].appendingPathComponent("endpoint.json")
     self.discoveryRecordURL = resolvedDiscoveryRecordURL
     self.currentUserID = currentUserID
     self.fileManager = fileManager
@@ -53,11 +55,7 @@ final class LocalControlDiscoveryStore {
     self.processIsAlive = processIsAlive
     self.createDirectoryHandler =
       createDirectory ?? { url in
-        try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
-        try fileManager.setAttributes(
-          [.posixPermissions: NSNumber(value: Int16(0o700))],
-          ofItemAtPath: url.path
-        )
+        try LocalControlDiscoverySecurity.prepareDirectory(url, currentUserID: currentUserID)
       }
   }
 
@@ -103,7 +101,12 @@ final class LocalControlDiscoveryStore {
       }
 
       do {
+        let parent = candidate.deletingLastPathComponent()
+        try prepareRuntimeRoot(parent)
         try createDirectoryHandler(candidate)
+        guard LocalControlDiscoverySecurity.isTrustedDirectory(
+          candidate, currentUserID: currentUserID)
+        else { continue }
         try removeStaleSocketIfSafe(atPath: socketPath)
         let record = LocalControlDiscoveryRecord(
           protocolName: LocalControlProtocol.name,
@@ -133,20 +136,58 @@ final class LocalControlDiscoveryStore {
 
   func publish(_ publication: Publication) throws {
     let parent = discoveryRecordURL.deletingLastPathComponent()
-    try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+    do {
+      try prepareRuntimeRoot(parent.deletingLastPathComponent())
+      try LocalControlDiscoverySecurity.prepareDirectory(parent, currentUserID: currentUserID)
+    } catch {
+      NSLog("Skipping local control discovery publication: untrusted directory %@", parent.path)
+      return
+    }
     let temporaryURL = parent.appendingPathComponent(
       ".\(discoveryRecordURL.lastPathComponent).tmp-\(UUID().uuidString)")
     let data = try JSONEncoder.localControl.encode(publication.record)
-    try data.write(to: temporaryURL, options: [.atomic])
-    if fileManager.fileExists(atPath: discoveryRecordURL.path) {
-      _ = try fileManager.replaceItemAt(discoveryRecordURL, withItemAt: temporaryURL)
-    } else {
-      try fileManager.moveItem(at: temporaryURL, to: discoveryRecordURL)
+    let descriptor = open(temporaryURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(.EACCES) }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    defer {
+      try? handle.close()
+      try? fileManager.removeItem(at: temporaryURL)
+    }
+    try handle.write(contentsOf: data)
+    try handle.close()
+    guard rename(temporaryURL.path, discoveryRecordURL.path) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
   }
 
+  /// Rewrites the record with a new boot ID, unless another app has published its own since.
+  func republish(_ publication: Publication, appBootID: String) -> Publication {
+    let record = publication.record
+    let updated = Publication(
+      directoryURL: publication.directoryURL,
+      socketPath: publication.socketPath,
+      record: LocalControlDiscoveryRecord(
+        protocolName: record.protocolName,
+        schemaVersion: record.schemaVersion,
+        appBootID: appBootID,
+        instanceID: record.instanceID,
+        pid: record.pid,
+        bundleID: record.bundleID,
+        socketPath: record.socketPath,
+        startedAt: record.startedAt,
+        capabilities: record.capabilities,
+        actions: record.actions
+      )
+    )
+    if let current = try? readDiscoveryRecord(), current.instanceID == record.instanceID {
+      try? publish(updated)
+    }
+    return updated
+  }
+
   func readDiscoveryRecord() throws -> LocalControlDiscoveryRecord? {
-    guard fileManager.fileExists(atPath: discoveryRecordURL.path) else {
+    guard LocalControlDiscoverySecurity.isTrustedRecord(
+      discoveryRecordURL, currentUserID: currentUserID) else {
       return nil
     }
     return try JSONDecoder.localControl.decode(
@@ -157,6 +198,7 @@ final class LocalControlDiscoveryStore {
 
   func cleanUp(_ publication: Publication) {
     if let record = try? readDiscoveryRecord(),
+      record.pid == getpid(),
       record.instanceID == publication.record.instanceID,
       record.socketPath == publication.record.socketPath
     {
@@ -190,17 +232,21 @@ final class LocalControlDiscoveryStore {
     return path.utf8.count < MemoryLayout.size(ofValue: address.sun_path)
   }
 
+  /// Each app flavour has its own socket directory, so its shells keep a valid
+  /// `IBUDO_SOCKET_PATH` across relaunches whichever flavours are running.
   private static func defaultCandidates(currentUserID: Int = Int(getuid())) -> [URL] {
-    [
+    let namespace = AppStorageNamespace.resolve(from: Bundle.main.infoDictionary)
+    return [
       URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true),
       FileManager.default.temporaryDirectory
         .appendingPathComponent("ibudo-\(currentUserID)", isDirectory: true),
-    ]
+    ].map { $0.appendingPathComponent(namespace, isDirectory: true) }
   }
 
-  private static func defaultDiscoveryRecordURL(currentUserID: Int) -> URL {
-    URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true)
-      .appendingPathComponent("endpoint.json")
+  private func prepareRuntimeRoot(_ root: URL) throws {
+    if root.lastPathComponent == "ibudo-\(currentUserID)" {
+      try LocalControlDiscoverySecurity.prepareDirectory(root, currentUserID: currentUserID)
+    }
   }
 
   private static func defaultMetadata(
@@ -242,7 +288,9 @@ final class LocalControlDiscoveryStore {
     socketPath: String,
     discoveryRecordURL: URL
   ) -> Int32? {
-    guard let data = try? Data(contentsOf: discoveryRecordURL),
+    guard LocalControlDiscoverySecurity.isTrustedRecord(
+      discoveryRecordURL, currentUserID: Int(getuid())),
+      let data = try? Data(contentsOf: discoveryRecordURL),
       let record = try? JSONDecoder.localControl.decode(
         LocalControlDiscoveryRecord.self, from: data),
       record.protocolName == LocalControlProtocol.name,

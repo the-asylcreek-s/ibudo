@@ -1,0 +1,216 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestHostInstallationIdentity(t *testing.T) {
+	dir := t.TempDir()
+	a, err := newHostServices(dir, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := newHostServices(dir, "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.identity.ServerID != b.identity.ServerID || a.identity.Epoch == b.identity.Epoch {
+		t.Fatal("identity lifetime")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "installation-id"), []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newHostServices(dir, "three"); err == nil {
+		t.Fatal("corruption accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "installation-id"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := loadHostIdentity(dir); err != nil || len(id) != 32 {
+		t.Fatal("empty identity not regenerated", id, err)
+	}
+}
+
+func hostExchange(t *testing.T, s *server, req hostRequest) hostResponse {
+	t.Helper()
+	client, peer := net.Pipe()
+	defer client.Close()
+	go s.handle(peer)
+	client.SetDeadline(time.Now().Add(time.Second))
+	if err := json.NewEncoder(client).Encode(request{Op: "service", Service: &req}); err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Type    string
+		Service hostResponse
+	}
+	if err := json.NewDecoder(client).Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Type != "service" {
+		t.Fatalf("unexpected reply: %+v", reply)
+	}
+	var b [1]byte
+	if _, err := client.Read(b[:]); err == nil {
+		t.Fatal("connection remained open")
+	}
+	return reply.Service
+}
+
+func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{host: h}
+	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
+	if info.Error != nil || info.Identity != h.identity || len(s.terminals) != 0 {
+		t.Fatalf("%+v", info)
+	}
+	for i := uint64(0); i < 2; i++ {
+		h.invalidate()
+		payload, _ := json.Marshal(map[string]uint64{"after": i})
+		response := hostExchange(t, s, hostRequest{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: payload})
+		if response.Error != nil || response.Revision != i+1 {
+			t.Fatalf("%+v", response)
+		}
+	}
+	wrong := hostIdentity{h.identity.ServerID, "old"}
+	response := hostExchange(t, s, hostRequest{Version: 1, ID: "stale", Identity: &wrong, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
+	if response.Error == nil || response.Error.Code != "stale_identity" {
+		t.Fatalf("%+v", response)
+	}
+}
+
+func TestHostCancellationAndBounds(t *testing.T) {
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := h.execute(ctx, hostRequest{Version: 1, ID: "cancel", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
+	if r.Error == nil || r.Error.Code != "cancelled" {
+		t.Fatalf("%+v", r)
+	}
+	r = h.execute(context.Background(), hostRequest{Version: 1, ID: "missing", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{}`)})
+	if r.Error == nil || r.Error.Code != "invalid_request" {
+		t.Fatalf("%+v", r)
+	}
+	client, peer := net.Pipe()
+	done := make(chan struct{})
+	go func() { (&server{host: h}).handle(peer); close(done) }()
+	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "cancel", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)}})
+	client.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not cancel")
+	}
+}
+
+func TestHostRejectsOversizedEnvelope(t *testing.T) {
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, peer := net.Pipe()
+	defer client.Close()
+	go func() {
+		defer peer.Close()
+		(&server{host: h}).serveHost(peer, bufio.NewScanner(peer), &hostRequest{Version: 1, ID: "large"}, hostRequestLimit+1)
+	}()
+	var reply struct{ Service hostResponse }
+	if err := json.NewDecoder(client).Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Service.Error == nil || reply.Service.Error.Code != "invalid_request" {
+		t.Fatalf("%+v", reply)
+	}
+}
+
+func TestHostEnvelopeValidation(t *testing.T) {
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := hostIdentity{"another-installation", "epoch"}
+	cases := []struct {
+		req  hostRequest
+		code string
+	}{
+		{hostRequest{Version: 2, ID: "version", Method: "server.info"}, "incompatible"},
+		{hostRequest{Version: 1, ID: "", Method: "server.info"}, "invalid_request"},
+		{hostRequest{Version: 1, ID: "owner", Identity: &foreign, Method: "server.info"}, "stale_identity"},
+		{hostRequest{Version: 1, ID: "missing", Method: "changes.wait"}, "stale_identity"},
+		{hostRequest{Version: 1, ID: "future", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":1}`)}, "stale_cursor"},
+	}
+	for _, test := range cases {
+		r := hostExchange(t, &server{host: h}, test.req)
+		if r.Error == nil || r.Error.Code != test.code || r.ID != test.req.ID {
+			t.Fatalf("%+v", r)
+		}
+	}
+}
+
+func TestHostCannotSwitchExistingTerminalProtocolConnection(t *testing.T) {
+	client, peer := net.Pipe()
+	defer client.Close()
+	s := &server{id: "terminal-epoch"}
+	go s.handle(peer)
+	client.SetDeadline(time.Now().Add(time.Second))
+	encoder, decoder := json.NewEncoder(client), json.NewDecoder(client)
+	if err := encoder.Encode(request{Op: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	var hello event
+	if err := decoder.Decode(&hello); err != nil {
+		t.Fatal(err)
+	}
+	if hello.Type != "hello" || hello.ServerID != s.id || hello.ProtocolVersion != protocolVersion {
+		t.Fatalf("%+v", hello)
+	}
+	if err := encoder.Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "late", Method: "server.info"}}); err != nil {
+		t.Fatal(err)
+	}
+	var reply event
+	if err := decoder.Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Type != "error" || reply.Message != "service requires a fresh connection" {
+		t.Fatalf("%+v", reply)
+	}
+}
+
+func TestHandlerPanicClosesOnlyThatConnection(t *testing.T) {
+	recoverHandlerPanics = true
+	t.Cleanup(func() { recoverHandlerPanics = false })
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{host: h}
+	healthy := h.activity
+	h.activity = nil
+	client, peer := net.Pipe()
+	defer client.Close()
+	done := make(chan struct{})
+	go func() { s.handle(peer); close(done) }()
+	client.SetDeadline(time.Now().Add(time.Second))
+	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "panic", Identity: &h.identity, Method: "activity.health", Payload: json.RawMessage(`{}`)}})
+	if _, err := bufio.NewReader(client).ReadByte(); err == nil {
+		t.Fatal("panicking request replied")
+	}
+	<-done
+	h.activity = healthy
+	if r := hostExchange(t, s, hostRequest{Version: 1, ID: "after", Method: "server.info"}); r.Error != nil {
+		t.Fatalf("%+v", r)
+	}
+}

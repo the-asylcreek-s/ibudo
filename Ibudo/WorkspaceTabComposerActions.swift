@@ -5,17 +5,17 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 
 @MainActor
+@discardableResult
 func updateNativeWorkspaceTabComposerDraft(
   _ bodyText: String,
   tabID: WorkspaceTabID,
   store: WorkspaceTabStore?,
   refresh: () -> Void
-) {
-  guard let store else {
-    return
-  }
-  _ = store.updateComposerDraftBody(bodyText, for: tabID)
-  refresh()
+) -> WorkspaceTabComposerMutationResult {
+  guard let store else { return .tabNotFound(tabID) }
+  let result = store.updateComposerDraftBody(bodyText, for: tabID)
+  if case .updated = result { refresh() }
+  return result
 }
 
 @MainActor

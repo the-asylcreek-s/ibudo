@@ -14,6 +14,7 @@ final class GitRuntimeCoordinator {
     @Sendable (String, String, GitRequestID) async throws -> GitObjectID
 
   private var latestFocusedContext: ActionContextSnapshot?
+  private var repositoryRecheck: (tabID: WorkspaceTabID, task: Task<Void, Never>)?
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
@@ -149,7 +150,8 @@ final class GitRuntimeCoordinator {
       context: context,
       liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     )
-    guard let context = latestFocusedContext, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh else {
+    guard let context = latestFocusedContext, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh
+    else {
       return
     }
     gitFocusedRepoRuntimeStore.executionRuntime?.followRepositoryStatuses(
@@ -175,7 +177,8 @@ final class GitRuntimeCoordinator {
       presentedSlices: presentedSlices
     )
     guard let currentContext = latestFocusedContext else { return }
-    if didResolveNewContext, gitFocusedRepoRuntimeStore.sidebarDemand(context: currentContext) == nil,
+    if didResolveNewContext,
+      gitFocusedRepoRuntimeStore.sidebarDemand(context: currentContext) == nil,
       let oneShot = gitFocusedRepoRuntimeStore.sidebarDemand(
         context: currentContext,
         requiresVisiblePanel: false
@@ -191,7 +194,39 @@ final class GitRuntimeCoordinator {
     }
   }
 
+  /// Nothing reports a folder becoming a repository (`git init` from any app, or in a parent),
+  /// so poll while the visible Git panel shows "No repository".
+  func scheduleRepositoryRecheck(
+    context: ActionContextSnapshot, reconcile: @escaping @MainActor () async -> Void
+  ) {
+    // A nil focused context means the refresh runtime stopped.
+    guard latestFocusedContext != nil, context.activePanelMode == .git,
+      let tabID = context.workspaceTab?.id,
+      gitFocusedRepoRuntimeStore.model(for: tabID)?.showsNotARepository == true
+    else {
+      cancelRepositoryRecheck()
+      return
+    }
+    guard repositoryRecheck?.tabID != tabID else { return }
+    repositoryRecheck?.task.cancel()
+    repositoryRecheck = (tabID, Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard let self, !Task.isCancelled else { return }
+      repositoryRecheck = nil
+      guard gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true
+      else { return }
+      // The reconcile reschedules this check while the folder is still not a repository.
+      await reconcile()
+    })
+  }
+
+  private func cancelRepositoryRecheck() {
+    repositoryRecheck?.task.cancel()
+    repositoryRecheck = nil
+  }
+
   func stopRefreshRuntime() async {
+    cancelRepositoryRecheck()
     latestFocusedContext = nil
     gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: nil)
     await refreshCoordinator.stop()
@@ -220,6 +255,7 @@ final class GitRuntimeCoordinator {
   func openChangesPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
+    diffMode: ChangesPaneDiffMode = .workingTree,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
     focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
     activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
@@ -232,9 +268,9 @@ final class GitRuntimeCoordinator {
       recordChangesPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
-    let unstagedFileCount =
+    let laneFileCount =
       resolvedContext.snapshot?.workingTree.changedFiles.filter {
-        $0.unstagedState != .none || $0.partiallyStaged
+        diffMode == .staged ? $0.stagedState != .none : $0.unstagedState != .none || $0.partiallyStaged
       }.count ?? 0
     let changesContext = ChangesPaneContext(
       repoRoot: resolvedContext.repoRoot,
@@ -243,7 +279,8 @@ final class GitRuntimeCoordinator {
       sourceWorkspaceTabID: resolvedContext.workspaceTabID,
       sourcePaneContentID: resolvedContext.sourcePaneContentID,
       selectedFile: selectedFile,
-      fileRailState: .initial(fileCount: unstagedFileCount)
+      diffMode: diffMode,
+      fileRailState: .initial(fileCount: laneFileCount)
     )
     switch createOrFocusChangesPane(
       context: changesContext,
@@ -328,9 +365,11 @@ final class GitRuntimeCoordinator {
         resolvedStashObjectID = nil
       case .stash(let ref, _):
         if stashObjectIDResolver == nil,
-          let bundle = gitFocusedRepoRuntimeStore.model(for: workspaceTabID)?.executionBundle {
+          let bundle = gitFocusedRepoRuntimeStore.model(for: workspaceTabID)?.executionBundle
+        {
           resolvedStashObjectID = try await bundle.capturedDiff.resolveStashObjectID(
-            repoRoot: initialContext.repoRoot, selector: ref, requestID: GitRequestID(UUID().uuidString))
+            repoRoot: initialContext.repoRoot, selector: ref,
+            requestID: GitRequestID(UUID().uuidString))
         } else {
           resolvedStashObjectID = try await (stashObjectIDResolver ?? resolveStashObjectID)(
             initialContext.repoRoot, ref, GitRequestID(UUID().uuidString))
@@ -800,7 +839,9 @@ final class GitRuntimeCoordinator {
     }
     if let resolvedContext {
       attributes["pane.id"] = .string(resolvedContext.sourcePaneContentID.rawValue)
-      if resolvedContext.repositoryID.endpoint == .local, let providerGeneration = resolvedContext.terminalProviderGeneration {
+      if resolvedContext.repositoryID.endpoint == .local,
+        let providerGeneration = resolvedContext.terminalProviderGeneration
+      {
         attributes["provider.generation"] = .number(Double(providerGeneration))
       }
       attributes["repository.identity"] = .string(

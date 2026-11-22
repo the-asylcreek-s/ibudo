@@ -56,11 +56,25 @@ enum GitPanelVisibleTreeProjection {
     rows: [GitPanelChangeRow], collapsedFolderIDs: Set<String>
   ) -> [GitPanelVisibleTreeRow] {
     let section = GitPanelSection(id: "navigator", title: "", rows: rows,
-      tree: GitPanelModel.treeNodes(rows: rows))
+      tree: compactingFolderChains(GitPanelModel.treeNodes(rows: rows)))
     let expanded = expansionDefaults(sections: [section], expandedNodeIDs: nil)
       .subtracting(collapsedFolderIDs)
     return Array(Self.rows(sections: [section], expandedNodeIDs: expanded,
       checkboxRequest: { _, _ in nil }, openRequest: { _ in nil }).dropFirst())
+  }
+
+  // Shows `src/deep/nested` as one folder row so deep paths don't indent the narrow navigator.
+  private static func compactingFolderChains(_ nodes: [GitPanelTreeNode]) -> [GitPanelTreeNode] {
+    nodes.map { node in
+      guard node.isFolder else { return node }
+      var node = node
+      while node.children.count == 1, let child = node.children.first, child.isFolder {
+        node = GitPanelTreeNode(id: child.id, title: "\(node.title)/\(child.title)", row: nil,
+          children: child.children, checkboxState: child.checkboxState)
+      }
+      return GitPanelTreeNode(id: node.id, title: node.title, row: nil,
+        children: compactingFolderChains(node.children), checkboxState: node.checkboxState)
+    }
   }
 
   static func expansionDefaults(

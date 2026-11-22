@@ -103,7 +103,6 @@ func executeAction(e *entry, r Request) error {
 	default:
 		return errors.New("unsupported_method")
 	}
-	return nil
 }
 func selectTmuxClient(e *entry, r Request) error {
 	executable, err := tmuxExecutable(exec.LookPath)

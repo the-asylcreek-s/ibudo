@@ -118,7 +118,7 @@ extension ChangesPaneRuntimeModel {
           let receipt = prepared.first { $0.paneContentID == paneID }
           ownsMutationPresentation = ownsMutationPresentation && receipt != nil
           outcomeGeneration = receipt?.paneAcquisitionGeneration ?? outcomeGeneration
-          await submit(repositoryID, effect)
+          await submit(repositoryID, effect, [])
         } else if !self.isClosed {
           self.startRefresh(operationID: operationID, trigger: .mutation)
           outcomeGeneration = self.generation

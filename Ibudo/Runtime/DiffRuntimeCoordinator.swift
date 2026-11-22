@@ -352,11 +352,13 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     model.revealComposerComment(comment)
   }
 
-  func activateChangesFile(_ path: String, for paneID: PaneContentID) {
+  func activateChangesFile(_ path: String, for paneID: PaneContentID, mode: ChangesPaneDiffMode? = nil) {
     guard let model = changesModels[paneID] else {
       pendingChangesFileActivations[paneID, default: []].append(path)
       return
     }
+    // A live model persists its own context on activation, so it must take the lane first.
+    if let mode { model.selectMode(mode) }
     model.activateFile(path)
   }
 
@@ -519,6 +521,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       visibleChangesPaneIDs.remove(paneID)
     }
     model.setSharedVisibility(isVisible)
+    if isVisible { submitSharedRefresh(for: model, trigger: .context) }
     scheduleChangesDemandReconcile()
   }
 
@@ -528,20 +531,20 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     }
   }
 
-  private func reconcileChangesDemands(catchUp: Bool = true) async {
+  // Every new pane receipt is loaded directly by its caller, so reconciles skip
+  // changes-pane catch-up; a newly installed watch still catches up.
+  private func reconcileChangesDemands() async {
     guard let reconcileSharedDemands = changesRuntimeDependencies?.reconcileSharedDemands else {
       return
     }
     let demands = Set(
       visibleChangesPaneIDs.compactMap { changesModels[$0]?.sharedRefreshDemand }
     )
-    await reconcileSharedDemands(demands, catchUp)
+    await reconcileSharedDemands(demands, false)
   }
 
   func reconcileSharedChangesDemands() {
-    Task { @MainActor [weak self] in
-      await self?.reconcileChangesDemands(catchUp: false)
-    }
+    scheduleChangesDemandReconcile()
   }
 
   func requestSharedRefresh(
@@ -550,19 +553,29 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   ) -> Task<Void, Never>? {
     guard let model = changesModels[paneID], model.isVisible else { return nil }
     model.prepareSharedAcquisition(trigger: trigger)
-    return Task { @MainActor [weak self] in
-      guard let self else { return }
-      await reconcileChangesDemands(catchUp: false)
-      guard let demand = model.sharedRefreshDemand,
-        let submitSharedRefresh = changesRuntimeDependencies?.submitSharedRefresh
-      else { return }
-      await submitSharedRefresh(
+    scheduleChangesDemandReconcile()
+    return submitSharedRefresh(for: model, trigger: trigger)
+  }
+
+  @discardableResult
+  private func submitSharedRefresh(
+    for model: ChangesPaneRuntimeModel,
+    trigger: GitRepositoryRefreshTrigger
+  ) -> Task<Void, Never>? {
+    guard let demand = model.sharedRefreshDemand,
+      case .changesPane(let receipt) = demand.source,
+      let submit = changesRuntimeDependencies?.submitSharedRefresh
+    else { return nil }
+    // Capture the receipt before suspension; publication rejects a superseded acquisition.
+    return Task { @MainActor in
+      await submit(
         demand.repositoryID,
         GitRepositoryRefreshEffect(
           repositorySlices: [.workingTree],
           invalidatesActiveDiffs: true,
           triggers: [trigger],
-          requestCount: 1)
+          requestCount: 1),
+        [.changesPane(receipt)]
       )
     }
   }
@@ -578,7 +591,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       model.prepareSharedAcquisition(trigger: .mutation)
       if case .changesPane(let receipt) = model.sharedRefreshDemand?.source { preparedRequests.insert(receipt) }
     }
-    await reconcileChangesDemands(catchUp: false)
+    await reconcileChangesDemands()
     return preparedRequests
   }
 

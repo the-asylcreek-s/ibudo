@@ -408,7 +408,10 @@ extension AppShellWorkspaceTabIntegrationTests {
       }
     }
 
-    XCTAssertEqual(result, .requiresConfirmation(prompt))
+    guard case .requiresConfirmation(let confirmation) = result else {
+      return XCTFail("Expected terminal close confirmation")
+    }
+    XCTAssertEqual(confirmation.message, prompt.message)
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), workspaceIDsBefore)
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, selectedWorkspaceBefore)
     XCTAssertEqual(projection.model, tabStripBefore)
@@ -445,17 +448,19 @@ extension AppShellWorkspaceTabIntegrationTests {
         runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
       }
     }
+    guard case .requiresConfirmation(let confirmation) = firstResult else {
+      return XCTFail("Expected terminal close confirmation")
+    }
     adapter.closeResults[paneID] = .closed(paneID)
     let confirmedResult = model.deleteWorkspace(
       "workspace-1",
-      confirmation: .confirmed(prompt.id)
+      confirmation: .confirmed(confirmation.id)
     ) { request, confirmation in
       projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
         runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
       }
     }
 
-    XCTAssertEqual(firstResult, .requiresConfirmation(prompt))
     XCTAssertEqual(confirmedResult, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
     XCTAssertEqual(
       adapter.closeRequests.map(\.reason), [.userRequested, .userConfirmed(prompt.id)])

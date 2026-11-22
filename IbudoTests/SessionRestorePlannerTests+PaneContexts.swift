@@ -321,6 +321,37 @@ extension SessionRestorePlannerTests {
     XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_browser_url" })
   }
 
+  func testPlannerRestoresBrowserContextWithoutURLAsEmptyBrowserPane() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-browser")
+    let row = try rawBrowserPaneRow(
+      id: paneID, tabID: tabID, browserContext: ["profileID": "default"])
+    let payload = try SessionRestoreRowDecoder.makeDecoder().decode(
+      SessionPanePayloadV1.self, from: Data(row.payload.utf8))
+    XCTAssertEqual(payload.browserContext?.droppedCurrentURL, false)
+    var rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-browser"]
+        )
+      ]
+    )
+    rows.paneTabs = [row]
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, .browser)
+    XCTAssertNil(pane.browserContext?.currentURL)
+    XCTAssertNil(pane.browserContext?.lastError)
+    XCTAssertFalse(plan.warnings.contains { $0.code == "invalid_browser_context" })
+  }
+
   func testPlannerNormalizesHostLikeRestoredBrowserURLs() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
@@ -473,6 +504,36 @@ extension SessionRestorePlannerTests {
     XCTAssertNil(pane.browserContext?.currentURL)
     XCTAssertEqual(pane.browserContext?.lastError?.code, "invalid_browser_context")
     XCTAssertTrue(plan.warnings.contains { $0.code == "invalid_browser_context" })
+  }
+
+  func testPlannerRejectsDroppedBrowserCurrentURLAfterRoundTrip() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-browser")
+    var payload = try browserPanePayload(
+      id: paneID, tabID: tabID, browserContext: ["profileID": "default"])
+    let overlongURL = try XCTUnwrap(
+      URL(string: "https://example.com/" + String(repeating: "a", count: 2_048)))
+    payload.browserContext = SessionBrowserPaneContextPayloadV1(
+      currentURL: overlongURL, profileID: "default", title: nil, lastCommittedURL: nil)
+    XCTAssertEqual(payload.browserContext?.droppedCurrentURL, true)
+
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [payload],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID, paneIDs: [paneID], slotIDs: ["slot-browser"])
+      ]
+    )
+    let row = try XCTUnwrap(rows.paneTabs.first)
+    let decoded = try SessionRestoreRowDecoder.makeDecoder().decode(
+      SessionPanePayloadV1.self, from: Data(row.payload.utf8))
+    XCTAssertEqual(decoded.browserContext?.droppedCurrentURL, true)
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.browserContext?.lastError?.code, "invalid_browser_context")
   }
 
   func testPlannerBoundsRestoredFilePreviewMetadata() throws {

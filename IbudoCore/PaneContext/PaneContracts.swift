@@ -25,9 +25,9 @@ public enum PanelModeID: String, CaseIterable, Equatable, Hashable, Sendable, Co
   case ssh
 }
 
-public enum PanelContextStrategy: Equatable, Sendable {
-  case terminalLike
-  case appGlobal
-  case localMachine
-  case workspace
+public enum PaneSplitDropEdge: String, CaseIterable, Sendable, Codable, Equatable {
+  case left
+  case right
+  case up
+  case down
 }

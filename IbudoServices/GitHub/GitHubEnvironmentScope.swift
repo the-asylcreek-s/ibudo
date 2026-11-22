@@ -20,12 +20,27 @@ public enum GitHubEnvironmentScope {
     let scope = Snapshot(
       repositoryID: repository,
       remoteBackend: backend?.repositoryID == repository ? backend : nil)
+    let lease: ServerGitOperationScope?
+    if let server = backend?.server, let binding = backend?.serverBinding,
+      ServerGitOperationScope.current == nil
+    {
+      lease = ServerGitOperationScope(
+        service: server, binding: binding, operationID: UUID().uuidString)
+    } else {
+      lease = nil
+    }
     do {
-      let value = try await $current.withValue(scope, operation: operation)
+      let value = try await ServerGitOperationScope.$current.withValue(
+        lease ?? ServerGitOperationScope.current
+      ) {
+        try await $current.withValue(scope, operation: operation)
+      }
       await scope.end()
+      await lease?.end()
       return value
     } catch {
       await scope.end()
+      await lease?.end()
       throw error
     }
   }
@@ -53,7 +68,7 @@ public enum GitHubEnvironmentScope {
 
     public func remoteContext() async throws -> String {
       try Task.checkCancellation()
-      guard !ended, repositoryID.endpoint != .local, let remoteBackend else {
+      guard !ended, let remoteBackend else {
         throw GitHubHTTPFailure.environmentUnavailable
       }
       let task: Task<String, Error>
@@ -102,7 +117,9 @@ public enum GitHubEnvironmentScope {
       using resolver: any GitHubCredentialResolving
     ) async throws -> String {
       try Task.checkCancellation()
-      guard repositoryID.endpoint == .local else { throw GitHubHTTPFailure.environmentUnavailable }
+      guard repositoryID.endpoint == .local, remoteBackend == nil else {
+        throw GitHubHTTPFailure.environmentUnavailable
+      }
       let task: Task<String, Error>
       if let existing = credentials[host] {
         task = existing
@@ -123,7 +140,9 @@ public enum GitHubEnvironmentScope {
       -> [String: String]
     {
       try Task.checkCancellation()
-      guard repositoryID.endpoint == .local else { throw GitHubHTTPFailure.environmentUnavailable }
+      guard repositoryID.endpoint == .local, remoteBackend == nil else {
+        throw GitHubHTTPFailure.environmentUnavailable
+      }
       let task: Task<[String: String], Error>
       if let resolution {
         task = resolution

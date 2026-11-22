@@ -1,0 +1,184 @@
+import Foundation
+import IbudoCore
+
+/// Reads the shared owner's history without depending on process-local revision notifications.
+public actor ServerActivityService {
+  public let client: ServerServiceClient
+  private let pauseBetweenPolls: @Sendable () async throws -> Void
+  private var owner: ServerIdentity?
+  private var ownerGeneration = 0
+
+  public init(client: ServerServiceClient) {
+    self.client = client
+    pauseBetweenPolls = { try await Task.sleep(for: .seconds(2)) }
+  }
+
+  init(client: ServerServiceClient, pauseBetweenPolls: @escaping @Sendable () async throws -> Void)
+  {
+    self.client = client
+    self.pauseBetweenPolls = pauseBetweenPolls
+  }
+
+  public func recordingHealth() async throws -> ServerServiceResult<OwnerActivityRecordingHealth> {
+    let identity = try await identity()
+    let generation = ownerGeneration
+    let result = try await client.execute(
+      method: "activity.health", payload: HealthRequest(), identity: identity,
+      returning: RecordingHealth.self)
+    try checkOwner(identity, generation: generation)
+    let value = result.value
+    return ServerServiceResult(
+      value: OwnerActivityRecordingHealth(
+        failureCount: value.failures,
+        lastFailure: value.lastCode.map {
+          OwnerActivityRecordingHealth.FailureCode(rawValue: $0) ?? .unknown
+        },
+        pendingCount: value.pending, droppedCount: value.dropped,
+        traceFailureCount: value.traceFailures),
+      cursor: result.cursor)
+  }
+
+  public func history(
+    limit: Int, filter: ActivityEventFilter = ActivityEventFilter(), includingEventID: String? = nil
+  ) async throws -> ServerServiceResult<[ActivityEventRecord]> {
+    let identity = try await identity()
+    let generation = ownerGeneration
+    let limit = max(1, min(10_000, limit))
+    var offset = 0
+    var records: [String: ActivityEventRecord] = [:]
+    var orderedIDs: [String] = []
+    var cursor = ServerChangeCursor(identity: identity, revision: 0)
+    while records.count < limit && offset < 10_000 {
+      let requested = limit - records.count
+      let result = try await client.execute(
+        method: "activity.history",
+        payload: HistoryRequest(limit: requested, offset: offset, filter: Filter(filter)),
+        identity: identity, returning: Page.self)
+      try checkOwner(identity, generation: generation)
+      let page = result.value
+      guard page.events.count <= requested,
+        page.nextOffset == offset + page.events.count,
+        page.nextOffset <= 10_000,
+        !page.hasMore || page.nextOffset > offset
+      else { throw ServerServiceError.invalidResponse }
+      for event in page.events {
+        let record = try event.record()
+        if records[record.draft.id] == nil { orderedIDs.append(record.draft.id) }
+        records[record.draft.id] = record
+      }
+      cursor = result.cursor
+      offset = page.nextOffset
+      if !page.hasMore { break }
+    }
+    // SQLite orders the persisted timestamp strings, including legacy precision differences.
+    var snapshot = orderedIDs.compactMap { records[$0] }
+    if let id = includingEventID, records[id] == nil {
+      let result = try await client.execute(
+        method: "activity.get", payload: GetRequest(id: id), identity: identity,
+        returning: GetReply.self)
+      try checkOwner(identity, generation: generation)
+      if let event = result.value.event {
+        guard event.id == id else { throw ServerServiceError.invalidResponse }
+        snapshot.append(try event.record())
+      }
+      cursor = result.cursor
+    }
+    try checkOwner(identity, generation: generation)
+    return ServerServiceResult(value: snapshot, cursor: cursor)
+  }
+
+  /// The caller owns observation lifetime. Cancellation stops paging, delivery, and polling.
+  public func observeHistory(
+    limit: Int, filter: ActivityEventFilter = ActivityEventFilter(),
+    includingEventID: String? = nil,
+    receive: @Sendable ([ActivityEventRecord]) async -> Void
+  ) async throws {
+    var previous: [ActivityEventRecord]?
+    while true {
+      try Task.checkCancellation()
+      let result: ServerServiceResult<[ActivityEventRecord]>
+      do {
+        result = try await history(limit: limit, filter: filter, includingEventID: includingEventID)
+      } catch ServerServiceError.staleIdentity {
+        // A process replacement can interrupt a page sequence. Restart the complete prefix once;
+        // the pinned installation check still rejects a different owner.
+        result = try await history(limit: limit, filter: filter, includingEventID: includingEventID)
+      }
+      try Task.checkCancellation()
+      if previous != result.value {
+        await receive(result.value)
+        previous = result.value
+      }
+      try Task.checkCancellation()
+      try await pauseBetweenPolls()
+    }
+  }
+
+  private func identity() async throws -> ServerIdentity {
+    try Task.checkCancellation()
+    let identity = try await client.handshake(expectedServerID: owner?.serverID).cursor.identity
+    try Task.checkCancellation()
+    // Another handshake can finish while this actor is suspended.
+    if let owner, owner.serverID != identity.serverID { throw ServerServiceError.staleIdentity }
+    if owner != identity {
+      owner = identity
+      ownerGeneration += 1
+    }
+    return identity
+  }
+
+  private func checkOwner(_ identity: ServerIdentity, generation: Int) throws {
+    try Task.checkCancellation()
+    guard owner == identity, ownerGeneration == generation else {
+      throw ServerServiceError.staleIdentity
+    }
+  }
+
+  private struct HealthRequest: Encodable, Sendable {}
+  private struct RecordingHealth: Decodable, Sendable {
+    let failures: UInt64
+    let lastCode: String?
+    let pending: UInt64
+    let dropped: UInt64
+    let traceFailures: UInt64
+  }
+
+  private struct HistoryRequest: Encodable, Sendable {
+    let limit: Int
+    let offset: Int
+    let filter: Filter
+  }
+  private struct GetRequest: Encodable, Sendable { let id: String }
+  private struct GetReply: Decodable, Sendable { let event: ServerActivityRecord? }
+  private struct Page: Decodable, Sendable {
+    let events: [ServerActivityRecord]
+    let hasMore: Bool
+    let nextOffset: Int
+  }
+
+  private struct Filter: Encodable, Sendable {
+    let category: String?
+    let severity: String?
+    let status: String?
+    let actionID: String?
+    let paneID: String?
+    let repoPath: String?
+    let hostAlias: String?
+    let since: String?
+    let until: String?
+
+    init(_ filter: ActivityEventFilter) {
+      category = filter.category?.rawValue
+      severity = filter.severity?.rawValue
+      status = filter.status?.rawValue
+      actionID = filter.actionID?.rawValue
+      paneID = filter.paneID?.rawValue
+      repoPath = filter.repoPath
+      hostAlias = filter.hostAlias
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      since = filter.since.map(formatter.string(from:))
+      until = filter.until.map(formatter.string(from:))
+    }
+  }
+}

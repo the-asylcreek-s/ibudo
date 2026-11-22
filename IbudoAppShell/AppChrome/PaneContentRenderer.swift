@@ -3,6 +3,13 @@ import IbudoCore
 import IbudoPaneRuntime
 import SwiftUI
 
+extension EnvironmentValues {
+  /// False while the pane is an unselected tab in its slot. Bonsplit keeps those views
+  /// alive at zero opacity, which still holds their layer backing stores; AppKit hosts
+  /// hide themselves so the stores can be released.
+  @Entry public var paneContentIsVisible = true
+}
+
 public struct PaneContentRenderRequest: Equatable, Sendable {
   public var workspaceTabID: WorkspaceTabID
   public var paneContentID: PaneContentID

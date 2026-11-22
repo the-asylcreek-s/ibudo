@@ -92,7 +92,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.createProfile
+        asyncHandler: actions.profileActions.createProfile
       ),
       descriptor(
         id: "ssh.edit_profile",
@@ -102,7 +102,7 @@ extension BuiltInActions {
         payloadSchema: sshProfileIDPayloadSchema,
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.editProfile
+        asyncHandler: actions.profileActions.editProfile
       ),
       descriptor(
         id: "ssh.update_profile",
@@ -113,7 +113,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.updateProfile
+        asyncHandler: actions.profileActions.updateProfile
       ),
       descriptor(
         id: "ssh.recover_profile",
@@ -124,7 +124,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.recoverProfile
+        asyncHandler: actions.profileActions.recoverProfile
       ),
       descriptor(
         id: "ssh.duplicate_profile",
@@ -135,7 +135,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.duplicateProfile
+        asyncHandler: actions.profileActions.duplicateProfile
       ),
       descriptor(
         id: "ssh.delete_profile",
@@ -146,8 +146,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        asyncHandler: actions.profileActions.deleteProfileAsync,
-        handler: actions.profileActions.deleteProfile
+        asyncHandler: actions.profileActions.deleteProfile
       ),
       descriptor(
         id: "ssh.delete_profile_credential",
@@ -158,8 +157,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        asyncHandler: actions.profileActions.deleteCredentialAsync,
-        handler: actions.profileActions.deleteCredential
+        asyncHandler: actions.profileActions.deleteCredential
       ),
       descriptor(
         id: SSHSecretInsertionActionID.loginPassword,
@@ -197,7 +195,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.setProfileFavorite
+        asyncHandler: actions.profileActions.setProfileFavorite
       ),
       descriptor(
         id: "ssh.import_openssh_config",
@@ -206,6 +204,39 @@ extension BuiltInActions {
         context: .workspace,
         availability: actions.importOpenSSHConfigAvailability,
         handler: { request, context, _ in actions.importOpenSSHConfig(request, context) }
+      ),
+      descriptor(
+        id: "ssh.import_openssh_config.preview", title: "Preview OpenSSH Import",
+        category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["path": .init(.string, required: false)]),
+        availability: { _, _ in sshRuntimeAvailability(actions.previewOpenSSHImport) },
+        asyncHandler: actions.previewOpenSSHImport
+      ),
+      descriptor(
+        id: "ssh.import_openssh_config.apply", title: "Apply OpenSSH Import",
+        category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["preview_token": .init(.string)]),
+        sideEffects: [.mutatesExternalState],
+        availability: { _, _ in sshRuntimeAvailability(actions.applyOpenSSHImport) },
+        asyncHandler: actions.applyOpenSSHImport
+      ),
+      transferStartDescriptor(
+        id: "transfer.start", title: "Start File Transfer", replaces: false, handler: actions.startTransfer),
+      transferStartDescriptor(
+        id: "transfer.start_replace", title: "Start File Transfer and Replace Existing Files",
+        replaces: true, handler: actions.startTransfer),
+      descriptor(
+        id: "transfer.cancel", title: "Cancel File Transfer", category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["transfer_id": .init(.string)]),
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in sshRuntimeAvailability(actions.cancelTransfer) },
+        asyncHandler: actions.cancelTransfer
+      ),
+      descriptor(
+        id: "transfer.status", title: "File Transfer Status", category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["transfer_id": .init(.string)]),
+        availability: { _, _ in sshRuntimeAvailability(actions.transferStatus) },
+        asyncHandler: actions.transferStatus
       ),
       descriptor(
         id: "ssh.connect_profile",
@@ -226,4 +257,25 @@ extension BuiltInActions {
       ),
     ]
   }
+  private static func transferStartDescriptor(
+    id: ActionID, title: String, replaces: Bool, handler: AsyncActionHandler?
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id, title: title, category: .ssh, context: .workspaceTab,
+      payloadSchema: ActionPayloadSchema(fields: [
+        "pane_id": .init(.string, required: false), "source_paths": .init(.string),
+        "destination": .init(.string), "collision_policy": .init(.string),
+      ]),
+      sideEffects: [.mutatesExternalState], requiresConfirmation: replaces,
+      availability: { _, _ in sshRuntimeAvailability(handler) }, asyncHandler: handler
+    )
+  }
+
+  private static func sshRuntimeAvailability(_ handler: AsyncActionHandler?) -> ActionAvailability {
+    handler == nil
+      ? .unavailable(ActionUnavailable(
+        reason: "SSH runtime is unavailable.", diagnosticCode: "missing_ssh_runtime"))
+      : .available
+  }
+
 }

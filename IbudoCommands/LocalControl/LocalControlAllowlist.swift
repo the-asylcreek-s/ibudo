@@ -46,23 +46,71 @@ public enum LocalControlActionAllowlist {
     "pane.rename",
     "pane.toggle_maximize",
     "pane.close",
+    "workspace.delete",
     "workspace_tab.create",
     "workspace_tab.select",
     "workspace_tab.rename",
     "workspace_tab.close",
     "workspace_tab.goto",
     "ssh.connect_profile",
+    "composer.set_draft",
+    "ssh.import_openssh_config.apply",
+    "transfer.start",
+    "transfer.start_replace",
+    "transfer.cancel",
+    "settings.set",
+    "settings.reset",
     "diagnostics.copy_action_context",
     "tool.nvim.open_file",
     "tool.nvim.open_file_in_ibudo",
     "tool.nvim.add_comment",
+    "workspace.create",
+    "workspace.next",
+    "workspace.previous",
+    "workspace.rename",
+    "workspace.select",
+    "workspace_tab.next",
+    "workspace_tab.previous",
+    "workspace_tab.reorder",
+    "workspace_tab.toggle_snippets_sidebar",
+    "workspace_tab.toggle_files_sidebar",
+    "workspace_tab.toggle_git_sidebar",
+    "workspace_tab.toggle_activity_sidebar",
+    "workspace_tab.show_activity_sidebar",
+    "workspace_tab.toggle_ssh_sidebar",
+    "workspace_tab.toggle_ports_sidebar",
+    "pane.clear_title",
+    "pane.focus_left",
+    "pane.focus_right",
+    "pane.focus_up",
+    "pane.focus_down",
+    "pane.focus_in_slot",
+    "pane.move_left",
+    "pane.move_right",
+    "pane.move_up",
+    "pane.move_down",
+    "pane.move_to_slot",
+    "pane.reorder_in_slot",
+    "pane.split_with_pane",
+    "terminal.new_pane",
+    "terminal.reload_config",
   ]
 
   public static let allowedEndpointIntents: [LocalControlEndpointIntent] = [
     .appPing,
     .appIdentify,
     .appCapabilities,
+    .actionsList,
     .contextCurrent,
+    .operationStatus,
+    .layoutGet,
+    .sshProfilesList,
+    .gitStatus,
+    .searchQuery,
+    .composerDraftGet,
+    .sshImportPreview,
+    .transferStatus,
+    .settingsGet,
     .nvimRegister,
     .nvimUpdate,
     .nvimHeartbeat,
@@ -108,6 +156,16 @@ public enum LocalControlActionAllowlist {
     return .allowed(canonicalID: canonicalID)
   }
 
+  public static func requiresInAppApproval(actionID: ActionID) -> Bool {
+    actionID == "transfer.start" || actionID == "transfer.start_replace"
+  }
+
+  public static func requiresConfirmation(actionID: ActionID, registry: ActionRegistry) -> Bool {
+    requiresInAppApproval(actionID: registry.canonicalID(for: actionID))
+      || registry.canonicalID(for: actionID) == "workspace.delete"
+      || registry.descriptor(for: actionID)?.requiresConfirmation == true
+  }
+
   public static func dispatch(
     _ request: ActionRequest,
     requestID: String?,
@@ -117,6 +175,10 @@ public enum LocalControlActionAllowlist {
   ) -> LocalControlResponse {
     switch decision(for: request.id, registry: dispatcher.registry) {
     case .allowed:
+      let id = dispatcher.registry.canonicalID(for: request.id)
+      if id == "workspace.delete" || requiresInAppApproval(actionID: id) {
+        return .failure(requestID: requestID, code: .confirmationRequired)
+      }
       return LocalControlResponse.localControlDispatchResponse(
         requestID: requestID,
         result: dispatcher.dispatch(request, context: context, confirmation: .none),

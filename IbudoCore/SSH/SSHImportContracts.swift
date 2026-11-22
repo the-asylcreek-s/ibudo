@@ -98,8 +98,19 @@ public enum SSHImportReasonCode: String, Sendable, Codable, Equatable, Hashable 
   case unsupportedOption = "unsupported_option"
   case localCommandExecution = "local_command_execution"
   case proxyCommandExecution = "proxy_command_execution"
+  case weakenedHostKeyVerification = "weakened_host_key_verification"
   case includeUnavailable = "include_unavailable"
   case resourceLimitExceeded = "resource_limit_exceeded"
+
+  public static func hostKeyWarning(for options: SSHProfileOptions) -> SSHImportReasonCode? {
+    if options.strictHostKeyChecking == .no || options.strictHostKeyChecking == .off
+      || options.userKnownHostsFile == "/dev/null"
+      || options.userKnownHostsFile?.lowercased() == "none"
+    {
+      return .weakenedHostKeyVerification
+    }
+    return nil
+  }
 }
 
 public enum SSHImportRootFailure: String, Sendable, Codable, Equatable {
@@ -151,9 +162,11 @@ public struct SSHImportWarnedCandidate: Sendable, Codable, Equatable {
     let localCommand = profile.supportedOptions.permitLocalCommand == .yes
       && profile.supportedOptions.localCommand != nil
     let proxyCommand = profile.supportedOptions.proxyCommand != nil
-    guard (localCommand || proxyCommand),
+    let weakenedHostKeyVerification = SSHImportReasonCode.hostKeyWarning(for: profile.supportedOptions) != nil
+    guard (localCommand || proxyCommand || weakenedHostKeyVerification),
       (localCommand == reasonCodes.contains(.localCommandExecution)),
       (proxyCommand == reasonCodes.contains(.proxyCommandExecution)),
+      (weakenedHostKeyVerification == reasonCodes.contains(.weakenedHostKeyVerification)),
       !selectedByDefault
     else {
       throw SSHImportContractValidationError.warnedProfileMustEnableLocalCommand

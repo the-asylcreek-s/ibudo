@@ -109,6 +109,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     }
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in }, defaultTerminalCWD: directory.path,

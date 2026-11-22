@@ -2,6 +2,11 @@ import AppKit
 import IbudoCore
 
 extension TerminalRuntimeRegistry {
+  public func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID) {
+    (adapter as? TerminalRenderingVisibilityAdapter)?
+      .setRenderingVisible(visible, for: paneContentID)
+  }
+
   internal func bindAdapterObservedFocusHandler() {
     guard let adapter = adapter as? TerminalObservedFocusReportingAdapter else {
       return

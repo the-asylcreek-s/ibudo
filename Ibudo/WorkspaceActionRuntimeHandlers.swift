@@ -4,6 +4,10 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
+enum WorkspaceDeletionDispatch {
+  @TaskLocal static var reportsInProgress = false
+}
+
 private struct WorkspaceActionRuntimeContext: @unchecked Sendable {
   let runtimeProvider: @MainActor () -> IbudoRuntime?
 
@@ -38,6 +42,7 @@ extension WorkspaceActionHandlers {
       rename: renameHandler(runtime),
       deleteAvailability: deleteAvailability(runtime),
       delete: deleteHandler(runtime),
+      deleteAsync: deleteAsyncHandler(runtime),
       nextAvailability: adjacentAvailability(runtime, offset: 1),
       next: adjacentHandler(runtime, offset: 1, actionID: "workspace.next"),
       previousAvailability: adjacentAvailability(runtime, offset: -1),
@@ -157,29 +162,53 @@ extension WorkspaceActionHandlers {
           return missingWorkspaceID(actionID: "workspace.delete")
         }
 
-        switch runtime.deleteWorkspace(workspaceID, confirmation: confirmation) {
-        case .deleted:
-          return succeeded("workspace.delete")
-        case .protectedDefault:
-          return .unavailable(protectedDefault())
-        case .notFound:
-          return workspaceNotFound()
-        case .stalePlan:
-          return .unavailable(
-            ActionUnavailable(
-              reason: "Workspace deletion could not be completed.",
-              diagnosticCode: "stale_workspace_deletion_plan"
-            ))
-        case .requiresConfirmation(let prompt):
-          return .requiresConfirmation(prompt)
-        case .failed(let terminalFailure):
-          return failure(
-            actionID: "workspace.delete",
-            message: "Terminal close failed.",
-            diagnosticCode: terminalFailure.code.rawValue
-          )
-        }
+        return deletionDispatchResult(
+          runtime.deleteWorkspace(workspaceID, confirmation: confirmation))
       }
+    }
+  }
+
+  private static func deleteAsyncHandler(_ runtime: WorkspaceActionRuntimeContext)
+    -> AsyncActionHandler
+  {
+    { request, _, confirmation, _ in
+      guard let runtime = runtime.runtime() else { return missingRuntime(request) }
+      guard let workspaceID = payloadWorkspaceID(in: request) else {
+        return missingWorkspaceID(actionID: "workspace.delete")
+      }
+      return deletionDispatchResult(
+        await runtime.deleteWorkspaceAcknowledged(workspaceID, confirmation: confirmation))
+    }
+  }
+
+  private static func deletionDispatchResult(_ result: WorkspaceDeletionRuntimeResult)
+    -> ActionDispatchResult
+  {
+    switch result {
+    case .alreadyClosing where WorkspaceDeletionDispatch.reportsInProgress:
+      return ManagedSSHExplicitClose.inProgress
+    case .deleted, .alreadyClosing:
+      return succeeded("workspace.delete")
+    case .closeInProgress:
+      return ManagedSSHExplicitClose.inProgress
+    case .protectedDefault:
+      return .unavailable(protectedDefault())
+    case .notFound:
+      return workspaceNotFound()
+    case .stalePlan:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace deletion could not be completed.",
+          diagnosticCode: "stale_workspace_deletion_plan"
+        ))
+    case .requiresConfirmation(let prompt):
+      return .requiresConfirmation(prompt)
+    case .failed(let terminalFailure):
+      return failure(
+        actionID: "workspace.delete",
+        message: "Terminal close failed.",
+        diagnosticCode: terminalFailure.code.rawValue
+      )
     }
   }
 

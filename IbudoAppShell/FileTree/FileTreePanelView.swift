@@ -291,6 +291,7 @@ private struct FileTreePanelToolbar: View {
             .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
+        .help("Refresh files")
         .accessibilityLabel("Refresh files")
         .pointingHandCursor()
       }
@@ -320,11 +321,13 @@ private struct FileTreePanelToolbar: View {
 
         FileTreePanelFilterButton(
           title: "Dot",
+          tooltip: FileTreePanelFilterButton.dotfilesTooltip,
           isActive: model.state.filters.showHiddenDotfiles,
           action: toggleDotfiles
         )
         FileTreePanelFilterButton(
           title: "Noise",
+          tooltip: FileTreePanelFilterButton.noiseTooltip,
           isActive: model.state.filters.showStaticNoise,
           action: toggleNoise
         )
@@ -489,7 +492,11 @@ private struct FileTreePanelSearchRowView: View {
 }
 
 struct FileTreePanelFilterButton: View {
+  static let dotfilesTooltip = "Show dotfiles"
+  static let noiseTooltip = "Show build and dependency folders"
+
   let title: String
+  let tooltip: String
   let isActive: Bool
   let action: () -> Void
 
@@ -504,6 +511,7 @@ struct FileTreePanelFilterButton: View {
         .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
     }
     .buttonStyle(.plain)
+    .help(tooltip)
     .pointingHandCursor()
   }
 }

@@ -45,6 +45,7 @@ struct RuntimeLaunchInputs {
     let openSnippetEditor: @MainActor @Sendable (Snippet) -> Void
     let openSnippetCreateEditor: @MainActor @Sendable () -> Void
     let importOpenSSHConfig: @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+    var sshImportCoordinator: SSHImportCoordinator? = nil
     let shellActions: ShellActionHandlers?
     let postDispatchObserver: ActionPostDispatchObserver?
     let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
@@ -58,6 +59,7 @@ struct RuntimeLaunchInputs {
     let workspaceTabIDGenerator: WorkspaceTabIDGenerator
     let restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)?
     let workspaceIDGenerator: WorkspaceIDGenerator
+    let paneContentIDGenerator: PaneContentIDGenerator
   }
 
   struct Terminal {
@@ -71,12 +73,15 @@ struct RuntimeLaunchInputs {
   }
 
   struct Files {
+    let services: FilesRuntimeServices
     let localPreviewChooser: LocalFilePreviewChooser
     let localPreviewLoader: LocalFilePreviewRuntimeLoader?
     let localTreeLoader: LocalFileTreeRuntimeLoader?
     let searchRuntimeSearcher: FileSearchRuntimeCachedSearcher?
     let localWatchStarter: LocalFileWatchStarter?
     let snippetLoader: SnippetRuntimeLoader?
+    let localSnippetStore: SnippetStore?
+    let snippetsService: (any ServerSnippetsServing)?
     let treeRevealInFinder: @MainActor @Sendable (URL) -> Bool
     let treeOpenExternally: @MainActor @Sendable (URL) -> Bool
   }
@@ -179,30 +184,37 @@ struct RuntimeLaunchInputs {
   }
 
   struct SSH {
+    let profileActions: SSHProfileActionHandlers?
+    let connectionService: ServerSSHService?
+    let resumePendingMutation:
+      @Sendable (SSHProfileMutationRequest) async throws -> ServerSSHProfileMutationResult?
     let profileSnapshot: @MainActor () -> [SSHProfile]
-    let resolveProfileIdentity: @Sendable (UUID) throws -> SSHPaneLaunchIdentity?
-    let readProfile: @Sendable (UUID) throws -> SSHProfileReadResult?
-    let readRecoveryIntent: @Sendable (UUID) throws -> SSHProfileRecoveryReadOutcome
+    let resolveProfileIdentity: @Sendable (UUID) async throws -> SSHPaneLaunchIdentity?
+    let readProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
+    let readLocalCredentialProfile: @Sendable (UUID) throws -> SSHProfileReadResult?
+    let readRecoveryIntent: @Sendable (UUID) async throws -> SSHProfileRecoveryReadOutcome
     let readInvalidDeletionToken:
-      @Sendable (UUID) throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
+      @Sendable (UUID) async throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
     let createProfile:
-      @Sendable (SSHProfileEditableDraft) throws -> SSHProfileMutationOutcome<SSHProfile>
+      @Sendable (SSHProfileEditableDraft) async throws -> SSHProfileMutationOutcome<SSHProfile>
     let updateProfile:
-      @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) throws ->
+      @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) async throws ->
         SSHProfileMutationOutcome<SSHProfile>
     let recoverProfile:
-      @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) throws ->
+      @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) async throws ->
         SSHProfileMutationOutcome<SSHProfile>
     let duplicateProfile:
-      @Sendable (UUID, SSHProfileRevision) throws -> SSHProfileMutationOutcome<SSHProfile>
+      @Sendable (UUID, SSHProfileRevision) async throws -> SSHProfileMutationOutcome<SSHProfile>
     let deleteProfile:
-      @Sendable (UUID, SSHProfileRevision) throws ->
+      @Sendable (UUID, SSHProfileRevision) async throws ->
         SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
     let deleteInvalidProfile:
-      @Sendable (UUID, SSHInvalidProfileDeletionToken) throws ->
+      @Sendable (UUID, SSHInvalidProfileDeletionToken) async throws ->
         SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
     let setFavorite:
-      @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<SSHProfile>
+      @Sendable (UUID, SSHProfileRevision, Bool) async throws -> SSHProfileMutationOutcome<
+        SSHProfile
+      >
     let coordinateProfileDeletion:
       (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)?
     let coordinateCredentialDeletion:

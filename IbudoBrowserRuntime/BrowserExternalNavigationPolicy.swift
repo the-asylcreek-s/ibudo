@@ -8,7 +8,7 @@ public enum BrowserExternalNavigationDisposition: Equatable, Sendable {
   case systemBrowser
 }
 
-public enum BrowserExternalOpenSource: Equatable, Sendable {
+public enum BrowserExternalOpenSource: Hashable, Sendable {
   case browserPane(PaneContentID)
   case action(ActionID)
 }
@@ -44,36 +44,52 @@ public enum BrowserNavigationDecision: Equatable, Sendable {
 public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
   private let externalOpener: @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
 
+  private let redirectConfirmer: @MainActor (URL, BrowserExternalOpenSource) -> Bool
+
   public static let declining = BrowserExternalNavigationPolicy { _ in .declined }
 
   public init(
     externalOpener: @escaping @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
   ) {
+    self.init(externalOpener: externalOpener, confirmInPlaceRedirect: { _, _ in false })
+  }
+
+  public init(
+    externalOpener: @escaping @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult,
+    confirmInPlaceRedirect: @escaping @MainActor (URL, BrowserExternalOpenSource) -> Bool
+  ) {
     self.externalOpener = externalOpener
+    redirectConfirmer = confirmInPlaceRedirect
+  }
+
+  func confirmInPlaceRedirect(_ url: URL, source: BrowserExternalOpenSource) -> Bool {
+    redirectConfirmer(url, source)
   }
 
   public func decideNavigation(
     url: URL?,
     opensNewWindow: Bool,
     isMainFrame: Bool,
+    isUserActivated: Bool = false,
     source: BrowserExternalOpenSource
   ) -> BrowserNavigationDecision {
-    if !isMainFrame && !opensNewWindow {
-      return .allow
-    }
-
     guard let url else {
       return .deny
-    }
-
-    if opensNewWindow {
-      return decideNewWindow(url: url, source: source)
     }
 
     let result = BrowserURLPolicy.resolve(
       url.absoluteString,
       isEmptyNewPane: url.absoluteString == "about:blank"
     )
+    if opensNewWindow {
+      guard isUserActivated || result.isExternalHandoff else { return .deny }
+      return decideNewWindow(url: url, source: source)
+    }
+    if !isMainFrame {
+      return result.isExternalHandoff
+        ? decideExternalScheme(url: url, source: source) : .allow
+    }
+
     switch result {
     case .embeddedLoad:
       return .allow

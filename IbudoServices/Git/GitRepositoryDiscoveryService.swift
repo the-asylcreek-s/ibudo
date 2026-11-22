@@ -5,6 +5,11 @@ public struct GitRepositoryDiscoveryContext: Sendable, Equatable, Hashable {
   public let endpoint: GitRepositoryEndpoint
   public let path: String
 
+  public init(serverPath: String) {
+    self.endpoint = .local
+    self.path = GitRepositoryPath.lexicalRoot(serverPath)
+  }
+
   public init(path: String, endpoint: GitRepositoryEndpoint = .local) {
     self.endpoint = endpoint
     self.path = GitRepositoryPath.normalizedRoot(path, endpoint: endpoint)
@@ -62,8 +67,8 @@ public protocol GitRepositoryDiscoveryBackend: Sendable {
   func directChildDirectories(in context: GitRepositoryDiscoveryContext) async throws -> [String]
 }
 
-public extension GitRepositoryDiscoveryBackend {
-  func verifiedRepositories(
+extension GitRepositoryDiscoveryBackend {
+  public func verifiedRepositories(
     in context: GitRepositoryDiscoveryContext, requestID: GitRequestID
   ) async throws -> [GitRepositoryID]? { nil }
 }
@@ -81,8 +86,10 @@ public struct GitRepositoryDiscoveryService: Sendable {
     requestID: GitRequestID
   ) async throws -> GitRepositoryDiscoveryResult {
     try Task.checkCancellation()
-    if let repositories = try await backend.verifiedRepositories(in: context, requestID: requestID) {
-      return GitRepositoryDiscoveryResult(context: context, repositories: repositories, selection: selection)
+    if let repositories = try await backend.verifiedRepositories(in: context, requestID: requestID)
+    {
+      return GitRepositoryDiscoveryResult(
+        context: context, repositories: repositories, selection: selection)
     }
     let enclosing = await backend.resolve(
       path: context.path, endpoint: context.endpoint, requestID: requestID)
@@ -90,7 +97,8 @@ public struct GitRepositoryDiscoveryService: Sendable {
       return GitRepositoryDiscoveryResult(context: context, repositories: [repositoryID])
     }
     guard enclosing.error?.code == .notARepository else {
-      return GitRepositoryDiscoveryResult(context: context, repositories: [], error: enclosing.error)
+      return GitRepositoryDiscoveryResult(
+        context: context, repositories: [], error: enclosing.error)
     }
     let children = try await backend.directChildDirectories(in: context)
     var repositories: [GitRepositoryID] = []

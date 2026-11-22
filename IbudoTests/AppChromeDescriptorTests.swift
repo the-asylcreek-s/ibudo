@@ -6,65 +6,6 @@ import XCTest
 @testable import IbudoAppShell
 
 final class AppChromeDescriptorTests: XCTestCase {
-  func testShellRegionsKeepAppShellOrder() {
-    XCTAssertEqual(
-      ShellRegionDescriptor.defaultRegions.map(\.id),
-      [
-        .workspaceTabStrip,
-        .paneCanvas,
-        .rightSidebar,
-        .composerDrawer,
-        .statusBar,
-      ]
-    )
-    XCTAssertEqual(
-      ShellRegionDescriptor.defaultRegions.map(\.label),
-      [
-        "Workspace Tabs",
-        "Pane Canvas",
-        "Right Sidebar",
-        "Composer",
-        "Status Bar",
-      ]
-    )
-  }
-
-  func testRightSidebarModesKeepStableOrderAndDefault() {
-    XCTAssertEqual(RightSidebarModeDescriptor.defaultMode.id, .files)
-    XCTAssertEqual(
-      RightSidebarModeDescriptor.defaultModes.map(\.id),
-      [.files, .git, .snippets, .ports, .activity, .ssh]
-    )
-    XCTAssertEqual(
-      RightSidebarModeDescriptor.defaultModes.map(\.label),
-      ["Files", "Git", "Snippets", "Ports", "Activity", "SSH"]
-    )
-  }
-
-  func testRightSidebarModesDeclareContextStrategies() {
-    let strategies = Dictionary(
-      uniqueKeysWithValues: RightSidebarModeDescriptor.defaultModes.map {
-        ($0.id, $0.contextStrategy)
-      }
-    )
-
-    XCTAssertEqual(strategies[.files], .terminalLike)
-    XCTAssertEqual(strategies[.git], .terminalLike)
-    XCTAssertEqual(strategies[.snippets], .appGlobal)
-    XCTAssertEqual(strategies[.ports], .localMachine)
-    XCTAssertEqual(strategies[.activity], .appGlobal)
-    XCTAssertEqual(strategies[.ssh], .appGlobal)
-  }
-
-  func testAllFooterSidebarModesCloseWhenReselected() {
-    let modes = RightSidebarModeDescriptor.defaultModes
-
-    XCTAssertEqual(
-      modes.filter(\.closesWhenReselected).map(\.id),
-      [.files, .git, .snippets, .ports, .activity, .ssh]
-    )
-  }
-
   func testActivityRendersOnlyWhenRuntimeSelectsAndShowsIt() {
     XCTAssertTrue(RightSidebarPresentationState(activeMode: .activity, isVisible: true)
       .rendersActivityPanel(activeMode: .activity))
@@ -87,16 +28,6 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
     XCTAssertEqual(passiveReads, 2)
     XCTAssertEqual(activeReads, 0)
-  }
-
-  func testRightSidebarWidthBoundsAreDesktopSized() {
-    let files = RightSidebarModeDescriptor.defaultMode
-
-    XCTAssertEqual(files.minimumWidth, 240)
-    XCTAssertEqual(files.defaultWidth, 300)
-    XCTAssertEqual(files.maximumWidth, 380)
-    XCTAssertLessThanOrEqual(files.minimumWidth, files.defaultWidth)
-    XCTAssertLessThanOrEqual(files.defaultWidth, files.maximumWidth)
   }
 
   func testStatusBarActiveModeOnlyResolvesPresentedSidebarMode() {

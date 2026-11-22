@@ -17,7 +17,8 @@ struct RuntimeLaunchPreludeAssembly {
 struct RuntimeLaunchFoundationAssembly {
   let prelude: RuntimeLaunchPreludeAssembly
   let usageStore: CommandUsageStore
-  let snippetStore: SnippetStore
+  let snippetStore: SnippetStore?
+  let serverSnippets: ServerSnippetsRuntime?
   let snippetLoader: SnippetRuntimeLoader
   let initialSnippets: [Snippet]
   let initialSnippetLoadState: SnippetsPanelLoadState
@@ -62,8 +63,28 @@ enum RuntimeLaunchFoundationComposition {
   ) -> RuntimeLaunchFoundationAssembly {
     let traceRecorder = prelude.traceRecorder
     let usageStore = CommandUsageStore(database: inputs.core.database)
-    let snippetStore = SnippetStore(database: inputs.core.database)
-    let snippetLoader = inputs.files.snippetLoader ?? defaultSnippetLoader(from: snippetStore)
+    let snippetStore = inputs.files.localSnippetStore
+    let serverService = ServerSnippetsService(
+      client: ServerServiceClient(
+        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let snippetsService = inputs.files.snippetsService ?? serverService
+    let receiptService =
+      inputs.files.snippetsService == nil
+      ? serverService : inputs.files.snippetsService as? ServerSnippetsService
+    let serverSnippets =
+      snippetStore == nil
+      ? ServerSnippetsRuntime(
+        service: snippetsService,
+        recover: {
+          guard let receiptService else { throw ServerServiceError.unsupported }
+          let result = try await receiptService.mutationResult(operation: $0)
+          return try result.value.deleted || result.value.updatedSnippet() != nil
+        }) : nil
+    let snippetLoader: SnippetRuntimeLoader =
+      inputs.files.snippetLoader ?? {
+        if let snippetStore { return try snippetStore.listSnippets() }
+        return try await snippetsService.listSnippets().value
+      }
     let activityEventStore =
       inputs.core.activityEventStore
       ?? ActivityEventStore(database: inputs.core.database)
@@ -92,6 +113,7 @@ enum RuntimeLaunchFoundationComposition {
       prelude: prelude,
       usageStore: usageStore,
       snippetStore: snippetStore,
+      serverSnippets: serverSnippets,
       snippetLoader: snippetLoader,
       initialSnippets: [],
       initialSnippetLoadState: .loading,
@@ -115,10 +137,6 @@ enum RuntimeLaunchFoundationComposition {
     )
   }
 
-  private static func defaultSnippetLoader(from store: SnippetStore) -> SnippetRuntimeLoader {
-    { try store.listSnippets() }
-  }
-
   private static func usageScoreCache(
     usageStore: CommandUsageStore,
     runtimeTraceRecorder: RuntimeTraceRecorder,
@@ -131,7 +149,10 @@ enum RuntimeLaunchFoundationComposition {
         try runtimeTraceRecorder.withSpan(
           name: "storage.command_usage.record_use",
           category: .storage,
-          attributes: ["action.id": .string(actionID.rawValue)]
+          attributes: [
+            "action.id": .string(
+              actionID.rawValue.hasPrefix("palette-item:") ? "palette-item" : actionID.rawValue)
+          ]
         ) {
           try usageStore.recordUse(actionID: actionID)
         }

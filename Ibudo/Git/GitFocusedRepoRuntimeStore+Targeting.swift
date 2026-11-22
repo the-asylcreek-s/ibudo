@@ -37,6 +37,7 @@ extension GitFocusedRepoRuntimeStore {
     }
 
     let accepted = await model.retargetAndResolve(target)
+    if let resolved = model.state.resolvedContext { didUpdateResolvedContext?(resolved) }
     reprojectRemoteSync(model)
     if let repositoryID = model.state.resolvedContext?.repositoryID,
       let operationID = stashMutationOwnership.operationID(for: repositoryID),
@@ -92,7 +93,7 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func target(
+  func target(
     from context: ActionContextSnapshot,
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID

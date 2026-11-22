@@ -20,6 +20,18 @@ extension GitFocusedRepoRuntimeStore {
     ]
     if let count = event.count { attributes["result.count"] = .number(Double(count)) }
     if let reason = event.reason { attributes["diagnostic.code"] = .string(reason) }
+    if let fetch = event.fetchMilliseconds { attributes["syntax.fetch_ms"] = .number(fetch) }
+    for side in event.syntaxSides {
+      let prefix = "syntax.\(side.name)."
+      attributes[prefix + "lines"] = .number(Double(side.lines))
+      attributes[prefix + "total_ms"] = .number(side.totalMilliseconds)
+      if let timing = side.timing {
+        attributes[prefix + "queue_ms"] = .number(timing.queueMilliseconds)
+        attributes[prefix + "engine_ms"] = .number(timing.engineMilliseconds)
+        attributes[prefix + "cold_language"] = .bool(timing.coldLanguage)
+        attributes[prefix + "cached"] = .bool(timing.cached)
+      }
+    }
     if context.repositoryID.endpoint == .local, let path = event.path {
       attributes["file.path"] = .string(String(path.prefix(160)))
     }
@@ -45,7 +57,9 @@ extension GitFocusedRepoRuntimeStore {
       summary: summary, message: "Refresh the diff and retry.", diagnosticCode: event.reason ?? name,
       recovery: .needsUserAction, attentionState: .unread,
       context: ActivityEventContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-        paneID: context.sourcePaneContentID, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
+        paneID: context.sourcePaneContentID,
+        paneTitle: context.repositoryID.endpoint == .local ? context.sourcePaneTitle : nil,
+        repoPath: context.repositoryID.endpoint == .local ? context.repoRoot : nil, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
       metadata: ["request_id": .string(event.requestID), "diff_mode": .string(event.mode.rawValue)]))
   }
 }

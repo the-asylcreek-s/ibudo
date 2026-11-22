@@ -37,7 +37,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.message, "appearance.background_opacity")
     XCTAssertEqual(draft.diagnosticCode, "config")
     XCTAssertEqual(draft.recovery, .needsUserAction)
-    XCTAssertEqual(draft.metadata, ["source_path": .string("/tmp/config.toml")])
+    XCTAssertEqual(draft.metadata, ["source_path": .string("/tmp/config.toml"),
+      "display_name": .string("/tmp/config.toml")])
   }
 
   func testDispatchFailureDraftPreservesActionDiagnostic() {
@@ -199,6 +200,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.spanID, "storage-span")
     let expectedMetadata: [String: ActivityMetadataValue] = [
       "original_path": .string("/tmp/ibudo.sqlite"),
+      "source_name": .string("/tmp/ibudo.sqlite"),
+      "destination_name": .string(record.movedDatabaseURL.path),
       "moved_path": .string("/tmp/recovered/ibudo.sqlite"),
       "metadata_path": .string("/tmp/recovered/ibudo.meta.json"),
       "reason": .string("schema mismatch"),

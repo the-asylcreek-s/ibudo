@@ -3,7 +3,7 @@ scheme := "Ibudo"
 debug_scheme := "IbudoDebug"
 destination := "platform=macOS,arch=arm64"
 derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
-swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests"
+swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests Tools"
 
 default:
     @just --list
@@ -26,6 +26,48 @@ remote-helper-verify:
 remote-helper-verify-fresh:
     ./scripts/build-ibudo-remote.sh --check
 
+terminal-server-format:
+    cd TerminalServer && go fmt ./...
+
+terminal-server-build:
+    ./scripts/build-terminal-server.sh
+
+terminal-server-lint: terminal-server-build
+    ./scripts/build-terminal-server.sh go vet ./...
+
+terminal-server-test: terminal-server-build
+    ./scripts/build-terminal-server.sh go test -race -count=1 ./...
+
+# Swift exports the native fixtures; the Go server must read them identically.
+terminal-server-interop-test: terminal-server-build
+    #!/usr/bin/env sh
+    set -eu
+    dir="$(pwd)/.build/storage-interop"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/ibudo.sqlite" swift test --no-parallel --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture'
+    IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --no-parallel --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
+    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/ibudo.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^TestSSH' . > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
+    if grep -E 'requires native|not exported' "$dir/go-test.log"; then exit 1; fi
+    grep -cE '^--- PASS' "$dir/go-test.log"
+
+# Standalone public-API checks; binary snapshots are not the native client's wire format.
+terminal-server-vt1-probe: terminal-server-build
+    ./TerminalServer/Experiments/run-vt1-probe.sh
+
+terminal-server-verify-fresh:
+    ./scripts/build-terminal-server.sh --check
+
+terminal-server-verify-startup helper=".build/terminal-server/IbudoTerminalServer.app/Contents/MacOS/terminal-server": terminal-server-build
+    python3 TerminalServer/verify-startup.py "{{helper}}"
+
+# Ghostty 5ebe501a with vendor patches 0023 and 0024, built into vendor/libghostty-spm/BinaryTarget.
+ghosttykit-build:
+    ./scripts/build-ghosttykit.sh
+
+ghosttykit-verify-fresh:
+    ./scripts/build-ghosttykit.sh --check
+
 remote-helper-verify-app-bundles: build build-debug-app
     #!/usr/bin/env sh
     set -eu
@@ -41,7 +83,18 @@ remote-helper-verify-app-bundles: build build-debug-app
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
 
-generate:
+keymap-schema-generate:
+    swift run ibudo-keymap-schema --write Ibudo/schemas/keymap.schema.json
+
+keymap-schema-check:
+    swift run ibudo-keymap-schema --check Ibudo/schemas/keymap.schema.json
+
+keymap-schema-test: keymap-schema-check
+    swift test --filter KeymapJSONSchemaSwiftPMTests
+    nvim --headless -u NONE -i NONE -n -l scripts/verify-keymap-schema.lua Ibudo/schemas/keymap.schema.json
+
+# Every app build embeds the terminal server and links the patched GhosttyKit, so build both first.
+generate: keymap-schema-check ghosttykit-build terminal-server-build
     xcodegen generate --spec project.yml
 
 format:
@@ -56,6 +109,10 @@ lint:
 
 build: generate
     xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+
+# Local Release build retains app_settings personal-team signing and provisioning.
+build-release-app: generate
+    xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
 build-debug-app: generate
     xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
@@ -77,11 +134,11 @@ run-debug-app: build-debug-app
     test -x "$app_executable"
     "$app_executable"
 
-copy-app: build remote-helper-verify-fresh
+copy-app: build-release-app remote-helper-verify-fresh
     #!/usr/bin/env sh
     set -eu
-    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
-    full_product_name="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
+    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -configuration Release -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
+    full_product_name="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -configuration Release -showBuildSettings | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
     if [ -z "$target_build_dir" ] || [ -z "$full_product_name" ]; then
       echo "Unable to resolve built app path" >&2
       exit 1
@@ -266,7 +323,7 @@ check: format-check lint
 install-app-test:
     python3 -B -m unittest discover -s scripts -p 'test_install_app.py'
 
-verify: check swiftpm-test unit-test component-test integration-test remote-helper-lint remote-helper-test remote-helper-verify-fresh install-app-test
+verify: check swiftpm-test unit-test component-test integration-test remote-helper-lint remote-helper-test remote-helper-verify-fresh terminal-server-lint terminal-server-test install-app-test
 
 verify-packaging: remote-helper-verify-fresh remote-helper-verify-app-bundles install-app-test
 
@@ -276,6 +333,3 @@ native-syntax-install:
 
 native-syntax-build:
     cd NativeSyntax && mise exec -- pnpm build
-
-native-syntax-test:
-    cd NativeSyntax && mise exec -- pnpm test

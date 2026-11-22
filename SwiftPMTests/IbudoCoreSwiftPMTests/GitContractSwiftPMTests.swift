@@ -13,8 +13,8 @@ struct GitContractSwiftPMTests {
       ])
     #expect(
       GitOperationFamily.allCases.map(\.rawValue) == [
-        "refresh", "status", "diff", "stage", "unstage", "discard", "commit", "branch", "history",
-        "stash", "remote",
+        "refresh", "status", "diff", "stage", "unstage", "discard", "resolve", "commit", "branch",
+        "history", "stash", "remote",
       ])
     #expect(
       GitAvailabilityReason.allCases.map(\.rawValue) == [

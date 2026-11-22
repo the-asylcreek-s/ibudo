@@ -136,7 +136,9 @@ struct ActivityEventStoreSwiftPMTests {
 
     let record = try store.append(draft)
 
-    #expect(record.draft == draft)
+    #expect(record.draft.id == draft.id)
+    #expect(record.draft.context == draft.context)
+    #expect(record.draft.metadata["producer_kind"] == .string("client"))
     let fetched = try #require(try store.recent(limit: 1).first)
     #expect(fetched == record)
   }
@@ -394,11 +396,16 @@ struct ActivityEventStoreSwiftPMTests {
       }
     )
 
-    #expect(rawMetadata == "{\"a\":\"one\",\"b\":\"two\"}")
+    let metadata =
+      try JSONSerialization.jsonObject(with: Data(rawMetadata.utf8)) as? [String: String]
+    #expect(metadata?["a"] == "one")
+    #expect(metadata?["b"] == "two")
+    #expect(metadata?["producer_kind"] == "client")
+    #expect(rawMetadata.hasPrefix("{\"a\":\"one\",\"b\":\"two\","))
   }
 
   @Test
-  func metadataJSONByteCapStoresEmptyObject() throws {
+  func metadataJSONByteCapPreservesProducer() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = ActivityEventStore(
       database: database,
@@ -433,7 +440,11 @@ struct ActivityEventStoreSwiftPMTests {
       }
     )
 
-    #expect(rawMetadata == "{}")
+    let metadata =
+      try JSONSerialization.jsonObject(with: Data(rawMetadata.utf8)) as? [String: String]
+    #expect(metadata?["producer_kind"] == "client")
+    #expect(metadata?["producer_instance"]?.isEmpty == false)
+    #expect(metadata?["payload"] == nil)
   }
 
   @Test

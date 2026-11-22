@@ -7,6 +7,17 @@ public enum GitActionResult: Equatable, Sendable {
   case failed(ActionDispatchFailure)
 }
 
+/// What `git.open_changes` should show: an optional file, and the lane it was opened from.
+public struct GitOpenChangesTarget: Equatable, Sendable {
+  public let path: String?
+  public let diffMode: ChangesPaneDiffMode?
+
+  public init(path: String? = nil, diffMode: ChangesPaneDiffMode? = nil) {
+    self.path = path
+    self.diffMode = diffMode
+  }
+}
+
 public struct GitActionHandlers: Sendable {
   public let openChangesAvailability: ActionAvailabilityEvaluator
   public let openChanges: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -38,7 +49,7 @@ public struct GitActionHandlers: Sendable {
   public init(
     openChangesAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
     openChanges:
-      @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenChangesTarget, ActionContextSnapshot) ->
       GitActionResult,
     refreshAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
     refresh:
@@ -101,7 +112,7 @@ public struct GitActionHandlers: Sendable {
       }
   ) {
     self.openChangesAvailability = openChangesAvailability
-    self.openChanges = Self.optionalPathAction(openChangesAvailability, openChanges)
+    self.openChanges = Self.openChangesAction(openChangesAvailability, openChanges)
     self.refreshAvailability = refreshAvailability
     self.refresh = Self.repositoryAction(refreshAvailability, refresh)
     self.stageAllAvailability = stageAllAvailability
@@ -210,22 +221,28 @@ public struct GitActionHandlers: Sendable {
     )
   }
 
-  private static func optionalPathAction(
+  private static func openChangesAction(
     _ availability: @escaping ActionAvailabilityEvaluator,
     _ operation:
-      @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenChangesTarget, ActionContextSnapshot) ->
       GitActionResult
   ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
     action(
       availability,
-      payload: { request -> PayloadResolution<String?> in
-        guard request.payload["path"] != nil else {
-          return .valid(nil)
+      payload: { request -> PayloadResolution<GitOpenChangesTarget> in
+        var path: String?
+        if request.payload["path"] != nil {
+          guard let value = stringPayload("path", in: request) else { return .invalid(missingGitPath()) }
+          path = value
         }
-        guard let path = stringPayload("path", in: request) else {
-          return .invalid(missingGitPath())
+        var diffMode: ChangesPaneDiffMode?
+        if request.payload["mode"] != nil {
+          guard let value = stringPayload("mode", in: request).flatMap(ChangesPaneDiffMode.init(rawValue:)) else {
+            return .invalid(invalidChangesMode())
+          }
+          diffMode = value
         }
-        return .valid(path)
+        return .valid(GitOpenChangesTarget(path: path, diffMode: diffMode))
       },
       operation: operation
     )
@@ -536,6 +553,13 @@ public struct GitActionHandlers: Sendable {
     ActionUnavailable(
       reason: "No current native Git row target was provided.",
       diagnosticCode: "missing_git_native_target"
+    )
+  }
+
+  public static func invalidChangesMode() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The Changes mode is not supported.",
+      diagnosticCode: "invalid_git_changes_mode"
     )
   }
 

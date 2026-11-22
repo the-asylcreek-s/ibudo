@@ -314,16 +314,19 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(request.payload["pane_id"], .string("pane-2"))
   }
 
-  func testViewMenuWorkspaceTabRequestHasNoPanePayload() {
+  func testViewMenuWorkspaceTabRequestsHaveNoPayload() {
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
       keyboardOwnerPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     )
 
-    let request = IbudoApp.viewMenuActionRequest(for: "workspace_tab.next", context: context)
+    let actionIDs: [ActionID] = ["workspace_tab.next", "workspace_tab.create"]
+    for actionID in actionIDs {
+      let request = IbudoApp.viewMenuActionRequest(for: actionID, context: context)
 
-    XCTAssertEqual(request.id, "workspace_tab.next")
-    XCTAssertTrue(request.payload.isEmpty)
+      XCTAssertEqual(request.id, actionID, actionID.rawValue)
+      XCTAssertTrue(request.payload.isEmpty, actionID.rawValue)
+    }
   }
 
   func testViewMenuWorkspaceTabGotoItemsCarryPayloads() throws {
@@ -379,21 +382,6 @@ extension CommandRoutingLaunchBootstrapTests {
       ),
       IbudoApp.NativeMenuShortcutDescriptor(key: .character("0"), modifiers: .command)
     )
-  }
-
-  func testNewTabMenuRequestHasNoPayload() {
-    let context = ActionContextSnapshot(
-      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      keyboardOwnerPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
-    )
-
-    let request = IbudoApp.viewMenuActionRequest(
-      for: "workspace_tab.create",
-      context: context
-    )
-
-    XCTAssertEqual(request.id, "workspace_tab.create")
-    XCTAssertTrue(request.payload.isEmpty)
   }
 
   func testViewMenuPaneRenameRequestIncludesSelectedPaneTitleAndCanDispatch() throws {
@@ -528,13 +516,16 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testDisplayLabelOrdersCommandAndOptionModifiers() {
-    XCTAssertEqual(IbudoApp.displayLabel(for: Shortcut("cmd-option-left")), "⌥⌘←")
-  }
+  func testDisplayLabelUsesStableModifierOrder() {
+    let cases = [
+      (Shortcut("cmd-option-left"), "⌥⌘←"),
+      (Shortcut("cmd-shift-left"), "⇧⌘←"),
+      (Shortcut("cmd-p"), "⌘P"),
+    ]
 
-  func testDisplayLabelUsesStableKnownModifierOrder() {
-    XCTAssertEqual(IbudoApp.displayLabel(for: Shortcut("cmd-shift-left")), "⇧⌘←")
-    XCTAssertEqual(IbudoApp.displayLabel(for: Shortcut("cmd-p")), "⌘P")
+    for (shortcut, expectedLabel) in cases {
+      XCTAssertEqual(IbudoApp.displayLabel(for: shortcut), expectedLabel, "Expected \(expectedLabel)")
+    }
   }
 
   func testMenuTitleForCommandPaletteStaysCleanWithDefaultShortcut() throws {
@@ -633,7 +624,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testDisabledShortcutProducesNoNativeMenuShortcutDescriptor() throws {
+  func testDisabledShortcutProducesNoNativeMenuShortcutDescriptorOrSuffix() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(
         keymap: IbudoKeymap(bindings: [
@@ -648,6 +639,13 @@ extension CommandRoutingLaunchBootstrapTests {
 
     XCTAssertNil(
       IbudoApp.nativeMenuShortcutDescriptor(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      )
+    )
+
+    XCTAssertNil(
+      IbudoApp.menuShortcutSuffix(
         for: "pane.move_left",
         shortcutMap: runtime.shortcutMap
       )
@@ -748,27 +746,6 @@ extension CommandRoutingLaunchBootstrapTests {
         )
       ),
       .appKitPassthrough
-    )
-  }
-
-  func testViewMenuShortcutSuffixIsNilWhenActionUnbound() throws {
-    let runtime = try CommandRoutingLaunchBootstrap.runtime(
-      configuration: bootstrapResult(
-        keymap: IbudoKeymap(bindings: [
-          KeymapBinding(
-            context: .terminalPane,
-            shortcut: Shortcut("ctrl-option-left"),
-            value: .disabled
-          )
-        ])
-      )
-    )
-
-    XCTAssertNil(
-      IbudoApp.menuShortcutSuffix(
-        for: "pane.move_left",
-        shortcutMap: runtime.shortcutMap
-      )
     )
   }
 

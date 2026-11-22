@@ -1,6 +1,7 @@
 @testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoStorage
 import XCTest
 
 final class CommandPaletteRootSearchEvaluatorTests: XCTestCase {
@@ -32,10 +33,59 @@ final class CommandPaletteRootSearchEvaluatorTests: XCTestCase {
       ))
     XCTAssertEqual(typed.sections.flatMap(\.rows).map(\.kind), [.file])
   }
+  func testPreviouslyUsedFileBeyondCandidateLimitRanksFirstAndAppearsWithoutQuery() async throws {
+    let root = try FileSearchRootIdentity(
+      workspaceID: "w", workspaceTabID: "t", rootPath: "/repo",
+      sourcePaneContentID: "p")
+    let records = try (0...250).map {
+      try FileSearchRecord(rootPath: "/repo", absolutePath: "/repo/Needle-\($0).swift", kind: .file)
+    }
+    let used = try FileSearchRecord(
+      rootPath: "/repo", absolutePath: "/repo/Needle-Zulu.swift", kind: .file)
+    let missing = try FileSearchRecord(
+      rootPath: "/repo", absolutePath: "/repo/Deleted.swift", kind: .file)
+    let usage = [
+      FileSearchRootSearchSource.usageID(for: used): 120,
+      FileSearchRootSearchSource.usageID(for: missing): 200,
+    ]
+    for query in ["Needle", ""] {
+      let result = try await CommandPaletteRootSearchEvaluator().evaluate(
+        CommandPaletteRootSearchSnapshot(
+          query: RootSearchQuery(query), context: .empty, nonFileRows: [],
+          usage: usage, fileRoot: root, fileRecords: records + [used]))
+      XCTAssertEqual(result.sections.first?.rows.first?.title, "Needle-Zulu.swift")
+      XCTAssertFalse(result.sections.flatMap(\.rows).contains { $0.title == "Deleted.swift" })
+      if query.isEmpty { XCTAssertEqual(result.sections.first?.title, "Recent") }
+    }
+  }
+
 }
 
 @MainActor
 extension CommandPaletteRootSearchEvaluatorTests {
+  func testUsageCacheSerializesWritesAndMatchesPersistedScoresAfterReload() async throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = CommandUsageStore(database: database)
+    let recent = RootSearchRow.itemUsageID("snippet:zulu")
+    try store.recordUse(actionID: "settings.open")
+    let cache = CommandUsageScoreCache(
+      loadScores: { try store.frecencyScores() },
+      recordUse: { try store.recordUse(actionID: $0) })
+    cache.warmIfNeeded()
+    cache.record(recent)
+    cache.record(recent)
+    await cache.waitForPendingLoad()
+    await cache.waitForPendingWrites()
+    XCTAssertEqual(cache.scores, try store.frecencyScores())
+    XCTAssertGreaterThan(cache.scores[recent] ?? 0, cache.scores["settings.open"] ?? 0)
+    let reopened = CommandUsageScoreCache(
+      loadScores: { try store.frecencyScores() },
+      recordUse: { try store.recordUse(actionID: $0) })
+    reopened.warmIfNeeded()
+    await reopened.waitForPendingLoad()
+    XCTAssertEqual(reopened.scores, cache.scores)
+  }
+
   func testFilesPublishWhileGitIsBlocked() async {
     let gate = PaletteSourceGate<GitBranchSearchSnapshot?>()
     let published = expectation(description: "Files published before Git")
@@ -159,15 +209,18 @@ extension CommandPaletteRootSearchEvaluatorTests {
     await files.resolve(.success([]))
   }
 
-  func testQueryRefinementRetainsOnlyMatchingCachedCandidatesWhileEnrichmentIsBlocked() async throws {
+  func testQueryRefinementRetainsOnlyMatchingCachedCandidatesWhileEnrichmentIsBlocked() async throws
+  {
     let sources = CommandPaletteSearchSources()
-    let context = ActionContextSnapshot(repo: RepoActionContext(root: "/repo", contextGeneration: 1))
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/repo", contextGeneration: 1))
     let identity = CommandPaletteSourceIdentity(
       repository: GitRepositoryID(root: "/repo"), fileRootPath: "/repo", filePane: "pane")
     let snapshot = try GitBranchSearchSnapshot(
       repositoryID: GitRepositoryID(root: "/repo"),
       branches: ["branch-topic", "brandy", "release-topic"].map {
-        GitBranchEntry(fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
+        GitBranchEntry(
+          fullRefName: "refs/heads/\($0)", displayName: $0, kind: .local,
           objectID: try GitObjectID(String(repeating: "a", count: 40)))
       }, status: GitBranchSnapshot(currentName: "main"))
     let action = RootSearchRowFixture.action(actionID: "test.file").primaryAction
@@ -195,10 +248,13 @@ extension CommandPaletteRootSearchEvaluatorTests {
       searchRows: { query in
         let sections = RootSearchEngine().search(
           query, rows: sources.retainedCandidates(context: context, identity: identity),
-          usage: [:], context: .empty, limit: 50).sections
+          usage: [:], context: .empty, limit: 50
+        ).sections
         return CommandPaletteGitBranchCache.materialize(
-          sections, snapshot: sources.branches, context: context, availability: { _, _ in .available })
-      }, searchRowsAsync: { _, _, _ in
+          sections, snapshot: sources.branches, context: context,
+          availability: { _, _ in .available })
+      },
+      searchRowsAsync: { _, _, _ in
         _ = sources.begin(context: context, identity: identity)
         started[request].fulfill()
         request += 1

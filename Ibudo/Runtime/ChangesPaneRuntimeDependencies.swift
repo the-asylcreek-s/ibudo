@@ -121,7 +121,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     @MainActor @Sendable (Set<GitRepositoryDemand>, Bool) async -> Void
   typealias SubmitSharedRefresh =
     @MainActor @Sendable (
-      GitRepositoryID, GitRepositoryRefreshEffect
+      GitRepositoryID, GitRepositoryRefreshEffect, Set<GitRefreshConsumerReceipt>
     ) async -> Void
   typealias CopyText = @Sendable (String) -> Bool
   typealias RecordFileActionFailure = @Sendable () -> Void

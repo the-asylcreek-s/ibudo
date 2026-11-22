@@ -85,6 +85,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
       copyToPasteboard: { _ in },
       pasteboardCopyResult: { _ in false },
       sshProfileSearchRuntime: profileRuntime,
+      sshCurrentProfileRead: profileStore.profile(id:),
       sshCredentialReferences: credentialStore.references(profileID:),
       sshCredentialRetrieve: retrieve,
       sshSecretInsertionDiagnostics: diagnostics,
@@ -175,7 +176,8 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     }
     Self.hostedWindows.append(window)
     AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
-    await runtime.applicationWillTerminate().value
+    // A live SSH pane makes quit require confirmation; the default shows a modal NSAlert.
+    _ = await runtime.applicationWillTerminate(confirmQuit: { true }).value
     try? database.close()
   }
 

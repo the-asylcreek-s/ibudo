@@ -134,6 +134,10 @@ struct GitBranchPickerRow: Identifiable, Sendable, Equatable {
   var id: String { branch.fullRefName }
   var trailingLabels: [String] { [] }
   var accessibilityLabel: String { "\(title), \(accessibilityKind)" }
+  var helpText: String? {
+    guard !isCurrent, let path = branch.checkedOutWorktreePath else { return nil }
+    return "Checked out in another worktree: \(path)"
+  }
   var primaryActivation: GitBranchPickerRowPrimaryActivation {
     if isCurrent { return .closePicker }
     guard let primaryRequest else { return .unavailable }
@@ -933,6 +937,7 @@ private struct GitBranchPickerRowView: View {
     .contentShape(Rectangle())
     .onTapGesture(perform: activate)
     .modifier(GitPanelActionCursor())
+    .help(row.helpText ?? "")
     .accessibilityLabel(row.accessibilityLabel)
   }
 

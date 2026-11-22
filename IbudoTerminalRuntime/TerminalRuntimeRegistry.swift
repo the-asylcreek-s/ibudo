@@ -4,6 +4,8 @@ import IbudoCore
 struct PendingFocusIntent {
   let paneContentID: PaneContentID
   let intendedWindowID: String?
+  /// Set for panes focused before preparation, whose host can attach seconds later.
+  var yieldsToTextInput = false
 }
 
 struct PendingSSHRemoteCWDTransition {
@@ -35,7 +37,8 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolPublicationRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
-  internal var remoteCommentHandler: (@MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult)?
+  internal var remoteCommentHandler:
+    (@MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult)?
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
@@ -44,6 +47,16 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
+  internal var managedSSHFilesRequest:
+    (@Sendable (ServerSSHConnectionResource, String, Data) async throws -> RemoteCapabilityFrame)?
+  internal var managedSSHGitTransport:
+    (
+      @MainActor (ServerSSHConnectionResource, String, GitRemoteExecutionReceipt) throws ->
+        any GitRemoteTransporting
+    )?
+  internal var managedSSHTransferRequest:
+    (@Sendable (ServerSSHConnectionResource, String, String, Data) async throws -> Data)?
+  internal let managedSSHRemoteTools = ManagedSSHRemoteToolCoordinator()
   internal var remoteFilesFocusRevision: UInt64 = 0
   internal var focusedPaneContentID: PaneContentID? {
     didSet {
@@ -414,9 +427,10 @@ public final class TerminalRuntimeRegistry {
       entries[request.paneContentID]?.prepareResult = result
       return result
     }
+    let channel = SSHRemoteCWDChannel()
     let binding = SSHRemoteCWDProcessBinding(
       processGeneration: processSnapshot.generation,
-      channel: SSHRemoteCWDChannel(),
+      channel: channel,
       launchIdentity: request.launchIdentity,
       capabilityEnvironment: SSHTerminalLaunchRequest.environmentWithoutRemoteCWDChannel(
         request.environment
@@ -428,7 +442,7 @@ public final class TerminalRuntimeRegistry {
     let generationRequest = SSHTerminalLaunchRequest(
       preparation: request,
       generation: processSnapshot.generation,
-      remoteCWDChannel: binding.channel,
+      remoteCWDChannel: channel,
       ownedConnection: ownedConnection
     )
 
@@ -517,6 +531,15 @@ public final class TerminalRuntimeRegistry {
     recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
     guard isLive(paneContentID) else {
+      // Managed SSH panes are focused before their asynchronous preparation records an entry.
+      // Keep the intent so hostDidAttach can realize it once the terminal host is installed.
+      if entries[paneContentID] == nil, adapter is TerminalFocusRealizingAdapter {
+        pendingFocusIntent = PendingFocusIntent(
+          paneContentID: paneContentID,
+          intendedWindowID: intendedWindowID,
+          yieldsToTextInput: true
+        )
+      }
       return false
     }
 
@@ -586,6 +609,11 @@ public final class TerminalRuntimeRegistry {
       let window = hostView.window,
       matches(window, intendedWindowID: intent.intendedWindowID)
     else {
+      return
+    }
+    // A text field the user moved to while the connection prepared keeps the keyboard.
+    if intent.yieldsToTextInput, window.firstResponder is NSText {
+      pendingFocusIntent = nil
       return
     }
     guard focus(paneContentID, intendedWindowID: intent.intendedWindowID) else {

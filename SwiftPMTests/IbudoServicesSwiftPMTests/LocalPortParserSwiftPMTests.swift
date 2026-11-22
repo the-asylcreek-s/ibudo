@@ -49,23 +49,34 @@ struct LocalPortParserSwiftPMTests {
     ])
   }
 
-  @Test
-  func lsofFixtureIgnoresMalformedRowsAndUnsupportedRecordsWithoutLosingContext() throws {
-    let listeners = try Self.parseLsof(
-      records: [
-        "p201",
-        "cServer",
-        "ftxt",
-        "nnot-an-endpoint",
-        "f10",
-        "n127.0.0.1:8080",
-      ]
-    )
+  @Test(arguments: [
+    (
+      ["p201", "cServer", "ftxt", "nnot-an-endpoint", "f10", "n127.0.0.1:8080"],
+      8080, 201, "Server"
+    ),
+    (
+      [
+        "p401", "cBad", "n127.0.0.1",
+        "n127.0.0.1:0",
+        "n127.0.0.1:-1",
+        "n127.0.0.1:65536",
+        "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME",
+        "node 401 user 10u IPv4 0 TCP localhost:5173 (LISTEN)",
+        "nlocalhost:5173",
+      ],
+      5173, 401, "Bad"
+    ),
+  ])
+  func lsofFixtureIgnoresInvalidRowsWithoutLosingContext(
+    fixture: (records: [String], port: Int, pid: Int, command: String)
+  ) throws {
+    let listeners = try Self.parseLsof(records: fixture.records)
 
     #expect(listeners.count == 1)
-    #expect(listeners[0].port == 8080)
-    #expect(listeners[0].process.pid == 201)
-    #expect(listeners[0].process.lsofCommandName == "Server")
+    let listener = try #require(listeners.first)
+    #expect(listener.port == fixture.port)
+    #expect(listener.process.pid == fixture.pid)
+    #expect(listener.process.lsofCommandName == fixture.command)
   }
 
   @Test
@@ -84,25 +95,6 @@ struct LocalPortParserSwiftPMTests {
       LocalPortEndpoint(bindAddress: "127.0.0.1", addressFamily: .ipv4, scope: .loopback),
       LocalPortEndpoint(bindAddress: "::1", addressFamily: .ipv6, scope: .loopback),
     ])
-  }
-
-  @Test
-  func lsofFixtureRejectsInvalidPortsAndHumanColumnOutput() throws {
-    let listeners = try Self.parseLsof(
-      records: [
-        "p401", "cBad", "n127.0.0.1",
-        "n127.0.0.1:0",
-        "n127.0.0.1:-1",
-        "n127.0.0.1:65536",
-        "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME",
-        "node 401 user 10u IPv4 0 TCP localhost:5173 (LISTEN)",
-        "nlocalhost:5173",
-      ]
-    )
-
-    #expect(listeners.count == 1)
-    #expect(listeners[0].port == 5173)
-    #expect(listeners[0].process.pid == 401)
   }
 
   @Test
@@ -172,9 +164,14 @@ struct LocalPortParserSwiftPMTests {
     #expect(enrichment.diagnostics.isEmpty)
   }
 
-  @Test
-  func psFailureIsPartialMetadataNotListenerFailure() throws {
-    let listeners = try Self.parseLsof(records: ["p601", "cPreview", "nlocalhost:6010"])
+  @Test(arguments: [
+    (["p601", "cPreview", "nlocalhost:6010"], Int?(601), String?("Preview"), LocalPortMetadataQuality.partial),
+    (["n*:6020"], nil, nil, .unavailable),
+  ])
+  func psFailurePreservesListenersAndAvailableProcessContext(
+    fixture: (records: [String], pid: Int?, command: String?, quality: LocalPortMetadataQuality)
+  ) throws {
+    let listeners = try Self.parseLsof(records: fixture.records)
     let enrichment = LocalPortMetadataEnricher.enrich(
       listeners,
       psOutput: nil,
@@ -182,26 +179,10 @@ struct LocalPortParserSwiftPMTests {
     )
 
     #expect(enrichment.listeners.count == 1)
-    #expect(enrichment.listeners[0].process.pid == 601)
-    #expect(enrichment.listeners[0].process.quality == .partial)
-    #expect(enrichment.diagnostics == [
-      LocalPortDiagnostic(code: .portsMetadataPartial, message: "ps exited 1")
-    ])
-  }
-
-  @Test
-  func psFailurePreservesUnavailableMetadataWhenLsofHadNoProcessContext() throws {
-    let listeners = try Self.parseLsof(records: ["n*:6020"])
-    let enrichment = LocalPortMetadataEnricher.enrich(
-      listeners,
-      psOutput: nil,
-      psFailureMessage: "ps exited 1"
-    )
-
-    #expect(enrichment.listeners.count == 1)
-    #expect(enrichment.listeners[0].process.pid == nil)
-    #expect(enrichment.listeners[0].process.lsofCommandName == nil)
-    #expect(enrichment.listeners[0].process.quality == .unavailable)
+    let process = try #require(enrichment.listeners.first).process
+    #expect(process.pid == fixture.pid)
+    #expect(process.lsofCommandName == fixture.command)
+    #expect(process.quality == fixture.quality)
     #expect(enrichment.diagnostics == [
       LocalPortDiagnostic(code: .portsMetadataPartial, message: "ps exited 1")
     ])

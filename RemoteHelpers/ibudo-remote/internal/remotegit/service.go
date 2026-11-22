@@ -11,9 +11,12 @@ import (
 	"sync"
 )
 
+const MaximumBindings = 4096
+
 type Service struct {
 	conflictAfterReplace func() // Test seam for external saves between publication and recapture.
 	Executable           string
+	RestrictReadCommands bool
 	mu                   sync.Mutex
 	repositories         map[string]string
 	conflictRoots        map[string]string
@@ -72,7 +75,7 @@ func (service *Service) discover(ctx context.Context, cwd string) Result {
 		if err != nil {
 			return Result{ExitCode: 1, Code: "invalid_path"}
 		}
-		if len(children) > 4096 {
+		if len(children) > MaximumBindings {
 			return Result{ExitCode: 1, Code: "too_large"}
 		}
 		for _, child := range children {
@@ -121,7 +124,7 @@ func (service *Service) discover(ctx context.Context, cwd string) Result {
 			result.Repositories = append(result.Repositories, Repository{Root: root, Token: existingToken})
 			continue
 		}
-		if len(service.repositories) >= 4096 {
+		if len(service.repositories) >= MaximumBindings {
 			return Result{ExitCode: 1, Code: "too_large"}
 		}
 		var tokenBytes [16]byte
@@ -187,12 +190,17 @@ func validArguments(arguments []string) bool {
 	default:
 		return false
 	}
+	options := true
 	for _, argument := range arguments {
 		if strings.ContainsRune(argument, 0) || len(argument) > 65536 {
 			return false
 		}
-		for _, prefix := range []string{"--exec", "--upload-pack", "--receive-pack", "--ext-diff", "--output=", "--git-dir", "--work-tree", "--config-env", "--exec-path"} {
-			if strings.HasPrefix(argument, prefix) {
+		options = options && argument != "--"
+		// Git accepts any unambiguous abbreviation of a long option.
+		name, _, _ := strings.Cut(argument, "=")
+		abbreviated := options && len(name) > 2 && strings.HasPrefix(name, "--")
+		for _, prefix := range []string{"--exec", "--upload-pack", "--receive-pack", "--ext-diff", "--output", "--git-dir", "--work-tree", "--config-env", "--exec-path"} {
+			if strings.HasPrefix(argument, prefix) || abbreviated && strings.HasPrefix(prefix, name) {
 				return false
 			}
 		}

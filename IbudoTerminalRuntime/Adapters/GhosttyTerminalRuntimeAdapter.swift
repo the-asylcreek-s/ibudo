@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import GhosttyTerminal
 import IbudoCore
@@ -20,9 +21,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
   TerminalClipboardPasteDeliveringAdapter,
-  TerminalKeyInputDeliveringAdapter
+  TerminalKeyInputDeliveringAdapter,
+  TerminalRenderingVisibilityAdapter
 {
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
+  internal var managedSSHReconnectHandler: (@MainActor (PaneContentID) -> Void)?
   public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -40,17 +43,27 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let sshSessionFactory: SSHTerminalSessionFactory
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
+  internal let localServerSocketPath: String
+  internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
+
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   internal var retiredHosts: [PaneContentID: NSView] = [:]
   internal var failedHosts: [PaneContentID: NSView] = [:]
 
+  /// Builds the app-themed view covering a pane while its server terminal is unavailable.
+  public typealias LocalServerStatusViewFactory =
+    @MainActor (_ message: String, _ actionTitle: String?, _ action: (() -> Void)?) -> NSView
+
   public init(
+    localServer: (socketPath: String, makeStatusView: LocalServerStatusViewFactory),
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
       FileManager.default.fileExists(atPath: $0)
     }
   ) {
+    localServerSocketPath = localServer.socketPath
+    makeLocalServerStatusView = localServer.makeStatusView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -59,44 +72,15 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     sshSessionFactory = FoundationSSHTerminalSessionFactory()
   }
 
-  init(sshSessionFactory: SSHTerminalSessionFactory) {
-    surfaceReadinessPolicy = .production
-    closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
-    shellIntegrationResourcesURL = Bundle.main.resourceURL
-    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
-    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
-  }
-
-  init(
-    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool,
-    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
-  ) {
-    surfaceReadinessPolicy = .production
-    self.closeConfirmationPredicate = closeConfirmationPredicate
-    shellIntegrationResourcesURL = Bundle.main.resourceURL
-    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
-    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
-  }
-
   internal init(
-    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
+    localServerSocketPath: String,
+    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy = .production,
+    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool =
+      GhosttyTerminalRuntimeAdapter.ghosttyNeedsCloseConfirmation,
     sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
   ) {
-    self.surfaceReadinessPolicy = surfaceReadinessPolicy
-    self.closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
-    shellIntegrationResourcesURL = Bundle.main.resourceURL
-    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
-    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
-  }
-
-  internal init(
-    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
-    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool,
-    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
-  ) {
+    self.localServerSocketPath = localServerSocketPath
+    makeLocalServerStatusView = nil
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
     shellIntegrationResourcesURL = Bundle.main.resourceURL
@@ -106,11 +90,21 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    prepareServerViewer(request)
+  }
+
+  func prepareServerViewer(
+    _ request: LocalTerminalLaunchRequest,
+    managedResource: ServerSSHConnectionResource? = nil,
+    managedGeneration: SSHProcessGeneration? = nil
+  ) -> TerminalAdapterPrepareResult {
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }
 
-    let shellIntegrationStatus = shellIntegrationStatus(for: request)
+    let shellIntegrationStatus: TerminalShellIntegrationStatus =
+      managedResource == nil
+      ? shellIntegrationStatus(for: request) : .disabled
     let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
     let launchEnvironment =
       shellIntegrationStatus == .injected
@@ -123,11 +117,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         )
       )
       : baseEnvironment
-    let options = TerminalSurfaceOptions(
-      backend: .exec,
-      workingDirectory: request.requestedCWD,
-      context: .split
-    )
     let effectiveConfiguration = launchConfiguration(
       request.effectiveConfiguration,
       baseEnvironment: baseEnvironment,
@@ -136,6 +125,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let viewState = TerminalViewState(
       configSource: configSource(for: effectiveConfiguration),
       theme: TerminalTheme()
+    )
+    // Constructing the controller above initializes Ghostty's process locale.
+    let serverEnvironment = LocalServerLaunchEnvironment.make(
+      inherited: shellIntegrationProcessEnvironment,
+      initializedLanguage: getenv("LANG").map { String(cString: $0) },
+      overrides: launchEnvironment
+    )
+    let localServerSession = LocalServerTerminalSession(
+      socketPath: localServerSocketPath,
+      terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
+      cwd: managedResource == nil ? request.requestedCWD : nil,
+      environment: managedResource == nil ? serverEnvironment : [:],
+      managedResource: managedResource.map {
+        .init(connectionID: $0.connectionID, generation: $0.generation)
+      }
+    )
+    let options = TerminalSurfaceOptions(
+      backend: .inMemory(localServerSession.memory),
+      workingDirectory: request.requestedCWD,
+      context: .split
     )
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,
@@ -169,6 +178,50 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let delegate = GhosttyTerminalDelegate(adapter: self, handle: handle, viewState: viewState)
     handle.delegate = delegate
     terminalView.delegate = delegate
+    handle.localServerSession = localServerSession
+    handle.managedSSHResource = managedResource
+    handle.managedSSHProcessGeneration = managedGeneration
+    if let makeStatusView = makeLocalServerStatusView {
+      localServerSession.onConnectionStatus = { [weak terminalView] message in
+        terminalView?.showConnectionStatus(message.map { makeStatusView($0, nil, nil) })
+      }
+      localServerSession.onRecreateFailed = {
+        [weak terminalView, weak localServerSession] message in
+        terminalView?.showConnectionStatus(
+          makeStatusView(
+            "Couldn't start a new shell after the local server stopped.\n\(message)",
+            "Start New Shell"
+          ) {
+            // The overlay swallows the click that would normally focus this pane.
+            terminalView?.window?.makeFirstResponder(terminalView)
+            localServerSession?.startNewShell()
+          })
+      }
+      localServerSession.onSnapshotTooLarge = { [weak terminalView, weak localServerSession] in
+        terminalView?.showConnectionStatus(
+          makeStatusView(
+            "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.",
+            "Retry"
+          ) {
+            terminalView?.window?.makeFirstResponder(terminalView)
+            localServerSession?.retryAttach()
+          })
+      }
+      localServerSession.onManagedConnectionLost = {
+        [weak self, weak terminalView, paneContentID = request.paneContentID] in
+        terminalView?.showConnectionStatus(
+          makeStatusView("The managed SSH connection is no longer available.", "Reconnect") {
+            self?.managedSSHReconnectHandler?(paneContentID)
+          })
+      }
+    }
+    localServerSession.controller = viewState.controller
+    localServerSession.onExit = { [weak self, weak handle] code in
+      guard let self, let handle, handle.isLive else { return }
+      handle.childExitReport = .statusOnly(
+        code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      self.emitProcessExitIfNeeded(for: handle)
+    }
     handles[request.paneContentID] = handle
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
@@ -306,6 +359,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   func terminalDidChangeWorkingDirectory(_ paneContentID: PaneContentID, path: String) {
+    // Mirror the pane's reported directory, which applies the same policy.
+    if let localServerSession = handles[paneContentID]?.localServerSession,
+      case .accepted(let cwd) = TerminalMetadataPolicy().acceptWorkingDirectory(path)
+    {
+      localServerSession.cwd = cwd
+    }
     workingDirectoryHandler?(paneContentID, path)
     emitMetadata(paneContentID, .workingDirectory(path))
   }
@@ -374,10 +433,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .skipped(paneContentID, reason: "terminal_not_running")
     }
     let reloadConfiguration = configurationWithAdapterEnvironment(configuration, handle: handle)
-    guard handle.effectiveConfiguration.fingerprint != reloadConfiguration.fingerprint else {
-      return .unchanged(paneContentID, fingerprint: reloadConfiguration.fingerprint)
-    }
-
+    // Imported files can change without changing the generated config or its fingerprint.
     let didApply = handle.viewState.controller.updateConfigSource(
       configSource(for: reloadConfiguration))
     guard didApply else {
@@ -390,6 +446,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     handle.effectiveConfiguration = reloadConfiguration
+    handle.localServerSession?.reloadConfiguration()
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
   }
 
@@ -432,11 +489,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       key,
       to: paneContentID,
       sendKeyEvent: { event in
-        handle.view.sendHardwareKey(
-          keyCode: event.keyCode,
-          modifiers: event.modifiers.ghosttyModifiers,
-          text: event.text,
-          unshiftedCodepoint: event.unshiftedCodepoint
+        handle.view.sendKey(
+          appKitKeyCode: event.keyCode,
+          modifiers: event.modifiers.ghosttyModifiers
         )
       }
     )

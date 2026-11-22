@@ -93,13 +93,20 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
     defer { repository.remove() }
     let harness = RemoteSyncLocalHarness(repository: repository)
     let authority = try await harness.authority("pull-option")
+    let commandRunner = RecordingGitCommandRunner(base: GitProcessCommandRunner())
+    let service = GitRemoteSyncService(
+      commandRunner: commandRunner, operationQueue: GitOperationQueue(),
+      authorityAcquirer: harness.authorityService,
+      contextGeneration: { _ in 1 })
 
-    let result = await harness.service.execute(
+    let result = await service.execute(
       action: .pull, capturedAuthority: authority,
       operationID: GitOperationID("pull-option"), requestID: GitRequestID("pull-option"))
 
+    #expect(result.outcome == .notApplied(.rejected))
     #expect(result.commandStartDisposition == .notStarted)
     #expect(result.diagnosticCode == "git_remote_pull_option_like_remote")
+    #expect(await commandRunner.requests.isEmpty)
     #expect(await harness.runner.networkArguments().isEmpty)
   }
 
@@ -267,7 +274,7 @@ private struct RemoteSyncLocalHarness {
 
 private actor RecordingGitCommandRunner: GitCommandRunning {
   private let base: GitCommandRunning
-  private var requests: [GitCommandRequest] = []
+  private(set) var requests: [GitCommandRequest] = []
 
   init(base: GitCommandRunning) { self.base = base }
 

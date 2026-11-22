@@ -23,49 +23,51 @@ public enum SSHProfileCredentialDeletionTarget: Sendable, Equatable {
 public struct SSHProfileActionHandlers: Sendable {
   public let availability: ActionAvailabilityEvaluator
   public let openCreateProfile: ActionHandler
-  public let createProfile: ActionHandler
-  public let editProfile: ActionHandler
-  public let updateProfile: ActionHandler
-  public let recoverProfile: ActionHandler
-  public let duplicateProfile: ActionHandler
-  public let deleteProfile: ActionHandler
-  public let deleteCredential: ActionHandler
-  public let deleteProfileAsync: AsyncActionHandler?
-  public let deleteCredentialAsync: AsyncActionHandler?
-  public let setProfileFavorite: ActionHandler
+  public let createProfile: AsyncActionHandler
+  public let editProfile: AsyncActionHandler
+  public let updateProfile: AsyncActionHandler
+  public let recoverProfile: AsyncActionHandler
+  public let duplicateProfile: AsyncActionHandler
+  public let deleteProfile: AsyncActionHandler
+  public let deleteCredential: AsyncActionHandler
+  public let setProfileFavorite: AsyncActionHandler
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
-    readProfile: @escaping @Sendable (UUID) throws -> SSHProfileReadResult?,
+    resumePendingMutation:
+      @escaping @Sendable (SSHProfileMutationRequest) async throws ->
+      ServerSSHProfileMutationResult? = { _ in nil },
+    readProfile: @escaping @Sendable (UUID) async throws -> SSHProfileReadResult?,
     readRecoveryIntent:
-      @escaping @Sendable (UUID) throws -> SSHProfileRecoveryReadOutcome,
+      @escaping @Sendable (UUID) async throws -> SSHProfileRecoveryReadOutcome,
     readInvalidDeletionToken:
-      @escaping @Sendable (UUID) throws -> SSHProfileMutationOutcome<
+      @escaping @Sendable (UUID) async throws -> SSHProfileMutationOutcome<
         SSHInvalidProfileDeletionIntent
       >,
     createProfile:
-      @escaping @Sendable (SSHProfileEditableDraft) throws -> SSHProfileMutationOutcome<
+      @escaping @Sendable (SSHProfileEditableDraft) async throws -> SSHProfileMutationOutcome<
         SSHProfile
       >,
     updateProfile:
-      @escaping @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) throws ->
+      @escaping @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) async throws ->
       SSHProfileMutationOutcome<SSHProfile>,
     recoverProfile:
-      @escaping @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) throws ->
+      @escaping @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) async throws ->
       SSHProfileMutationOutcome<SSHProfile>,
     duplicateProfile:
-      @escaping @Sendable (UUID, SSHProfileRevision) throws -> SSHProfileMutationOutcome<
+      @escaping @Sendable (UUID, SSHProfileRevision) async throws -> SSHProfileMutationOutcome<
         SSHProfile
       >,
     deleteProfile:
-      @escaping @Sendable (UUID, SSHProfileRevision) throws -> SSHProfileMutationOutcome<
+      @escaping @Sendable (UUID, SSHProfileRevision) async throws -> SSHProfileMutationOutcome<
         SSHProfileMutationAcknowledgement
       >,
     deleteInvalidProfile:
-      @escaping @Sendable (UUID, SSHInvalidProfileDeletionToken) throws ->
+      @escaping @Sendable (UUID, SSHInvalidProfileDeletionToken) async throws ->
       SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>,
     setFavorite:
-      @escaping @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<
+      @escaping @Sendable (UUID, SSHProfileRevision, Bool) async throws ->
+      SSHProfileMutationOutcome<
         SSHProfile
       >,
     requestCredentialDeletion:
@@ -85,6 +87,7 @@ public struct SSHProfileActionHandlers: Sendable {
   ) {
     let promptState = SSHProfileActionPromptState()
     let dependencies = Dependencies(
+      resumePendingMutation: resumePendingMutation,
       readProfile: readProfile,
       readRecoveryIntent: readRecoveryIntent,
       readInvalidDeletionToken: readInvalidDeletionToken,
@@ -106,35 +109,59 @@ public struct SSHProfileActionHandlers: Sendable {
     self.openCreateProfile = { request, _, confirmation in
       Self.openCreate(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.createProfile = { request, _, confirmation in
-      Self.create(request, confirmation: confirmation, dependencies: dependencies)
+    self.createProfile = { request, _, confirmation, _ in
+      if let resumed = await Self.resumePending(
+        request, confirmation: confirmation, dependencies: dependencies)
+      {
+        return resumed
+      }
+      return await Self.create(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.editProfile = { request, _, confirmation in
-      Self.edit(request, confirmation: confirmation, dependencies: dependencies)
+    self.editProfile = { request, _, confirmation, _ in
+      await Self.edit(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.updateProfile = { request, _, confirmation in
-      Self.update(request, confirmation: confirmation, dependencies: dependencies)
+    self.updateProfile = { request, _, confirmation, _ in
+      if let resumed = await Self.resumePending(
+        request, confirmation: confirmation, dependencies: dependencies)
+      {
+        return resumed
+      }
+      return await Self.update(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.recoverProfile = { request, _, confirmation in
-      Self.recover(request, confirmation: confirmation, dependencies: dependencies)
+    self.recoverProfile = { request, _, confirmation, _ in
+      if let resumed = await Self.resumePending(
+        request, confirmation: confirmation, dependencies: dependencies)
+      {
+        return resumed
+      }
+      return await Self.recover(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.duplicateProfile = { request, _, confirmation in
-      Self.duplicate(request, confirmation: confirmation, dependencies: dependencies)
+    self.duplicateProfile = { request, _, confirmation, _ in
+      if let resumed = await Self.resumePending(
+        request, confirmation: confirmation, dependencies: dependencies)
+      {
+        return resumed
+      }
+      return await Self.duplicate(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.deleteProfile = { request, _, confirmation in
-      Self.delete(request, confirmation: confirmation, dependencies: dependencies)
+    self.deleteProfile = { request, _, confirmation, _ in
+      if let resumed = await Self.resumePending(
+        request, confirmation: confirmation, dependencies: dependencies)
+      {
+        return resumed
+      }
+      return await Self.delete(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.deleteCredential = { request, _, confirmation in
-      Self.deleteCredential(request, confirmation: confirmation, dependencies: dependencies)
+    self.deleteCredential = { request, _, confirmation, _ in
+      await Self.deleteCredential(request, confirmation: confirmation, dependencies: dependencies)
     }
-    self.deleteProfileAsync = coordinateProfileDeletion.map {
-      Self.makeDeleteProfileAsync(dependencies: dependencies, coordinate: $0)
-    }
-    self.deleteCredentialAsync = coordinateCredentialDeletion.map {
-      Self.makeDeleteCredentialAsync(dependencies: dependencies, coordinate: $0)
-    }
-    self.setProfileFavorite = { request, _, confirmation in
-      Self.setFavorite(request, confirmation: confirmation, dependencies: dependencies)
+    self.setProfileFavorite = { request, _, confirmation, _ in
+      if let resumed = await Self.resumePending(
+        request, confirmation: confirmation, dependencies: dependencies)
+      {
+        return resumed
+      }
+      return await Self.setFavorite(request, confirmation: confirmation, dependencies: dependencies)
     }
   }
 
@@ -156,57 +183,6 @@ public struct SSHProfileActionHandlers: Sendable {
 }
 
 extension SSHProfileActionHandlers {
-  private static func makeDeleteProfileAsync(
-    dependencies: Dependencies,
-    coordinate:
-      @escaping @Sendable (SSHProfileCredentialDeletionTarget) async ->
-      SSHCredentialCoordinationResult
-  ) -> AsyncActionHandler {
-    { request, _, confirmation, execute in
-      let authorized = execute {
-        delete(request, confirmation: confirmation, dependencies: dependencies)
-      }
-      guard case .succeeded = authorized, case .confirmed = confirmation else {
-        return authorized
-      }
-      let profileID = try actionProfileID(from: request)
-      let coordinationTarget: SSHProfileCredentialDeletionTarget
-      switch try deleteTarget(from: request) {
-      case .valid(let revision):
-        coordinationTarget = .valid(profileID: profileID, expectedRevision: revision)
-      case .invalid(let token):
-        coordinationTarget = .invalid(profileID: profileID, token: token)
-      }
-      let result = await coordinate(coordinationTarget)
-      SSHCredentialCoordinationDispatchCapture.record(result)
-      return coordinationResult(request.id, result)
-    }
-  }
-
-  private static func makeDeleteCredentialAsync(
-    dependencies: Dependencies,
-    coordinate:
-      @escaping @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
-      SSHCredentialCoordinationResult
-  ) -> AsyncActionHandler {
-    { request, _, confirmation, execute in
-      let authorized = execute {
-        deleteCredential(request, confirmation: confirmation, dependencies: dependencies)
-      }
-      guard case .succeeded = authorized, case .confirmed = confirmation else {
-        return authorized
-      }
-      let result = await coordinate(
-        try actionProfileID(from: request),
-        try actionRevision(from: request),
-        try actionCredentialPurpose(from: request))
-      SSHCredentialCoordinationDispatchCapture.record(result)
-      return coordinationResult(request.id, result)
-    }
-  }
-}
-
-extension SSHProfileActionHandlers {
   enum DeleteTarget {
     case valid(SSHProfileRevision)
     case invalid(SSHInvalidProfileDeletionToken)
@@ -225,11 +201,12 @@ extension SSHProfileActionHandlers {
     )
   }
 
+  @MainActor
   fileprivate static func create(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     do {
       let draft = try actionDraft(from: request)
       let expectedConfirmation =
@@ -247,7 +224,8 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      let outcome = try dependencies.createProfile(draft)
+      try Task.checkCancellation()
+      let outcome = try await dependencies.createProfile(draft)
       switch outcome {
       case .succeeded:
         return refreshEffectResult(
@@ -267,17 +245,19 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func edit(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     guard confirmation == .none else { return invalidConfirmation(request.id) }
     do {
       let profileID = try actionProfileID(from: request)
-      guard let result = try dependencies.readProfile(profileID) else {
+      guard let result = try await dependencies.readProfile(profileID) else {
         return missingFailure(request.id)
       }
+      try Task.checkCancellation()
       switch result {
       case .valid(let profile):
         guard profile.id == profileID else { return unavailableMutation() }
@@ -294,7 +274,7 @@ extension SSHProfileActionHandlers {
         )
       case .invalid(let invalid):
         guard invalid.profileID == profileID else { return unavailableMutation() }
-        return try presentInvalidEdit(
+        return try await presentInvalidEdit(
           request.id,
           profileID: profileID,
           dependencies: dependencies
@@ -305,12 +285,15 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func presentInvalidEdit(
     _ actionID: ActionID,
     profileID: UUID,
     dependencies: Dependencies
-  ) throws -> ActionDispatchResult {
-    switch try dependencies.readRecoveryIntent(profileID) {
+  ) async throws -> ActionDispatchResult {
+    let recovery = try await dependencies.readRecoveryIntent(profileID)
+    try Task.checkCancellation()
+    switch recovery {
     case .available(let intent):
       guard intent.profileID == profileID else { return unavailableMutation() }
       return presentationEffectResult(
@@ -319,7 +302,9 @@ extension SSHProfileActionHandlers {
         success: succeeded(actionID)
       )
     case .unavailable:
-      switch try dependencies.readInvalidDeletionToken(profileID) {
+      let deletion = try await dependencies.readInvalidDeletionToken(profileID)
+      try Task.checkCancellation()
+      switch deletion {
       case .succeeded(let intent):
         guard intent.profileID == profileID else { return unavailableMutation() }
         return presentationEffectResult(
@@ -343,11 +328,12 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func update(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     do {
       let profileID = try actionProfileID(from: request)
       let revision = try actionRevision(from: request)
@@ -367,7 +353,7 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      guard let result = try dependencies.readProfile(profileID) else {
+      guard let result = try await dependencies.readProfile(profileID) else {
         return missingCurrentResult(
           request.id,
           confirmation: .pending(confirmation),
@@ -419,7 +405,8 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      let outcome = try dependencies.updateProfile(profileID, revision, draft)
+      try Task.checkCancellation()
+      let outcome = try await dependencies.updateProfile(profileID, revision, draft)
       return mutationResult(
         request.id,
         outcome: outcome,
@@ -433,11 +420,12 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func recover(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     do {
       let profileID = try actionProfileID(from: request)
       let token = try actionRecoveryToken(from: request)
@@ -457,7 +445,7 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      guard let current = try dependencies.readProfile(profileID) else {
+      guard let current = try await dependencies.readProfile(profileID) else {
         return missingCurrentResult(
           request.id,
           confirmation: .pending(confirmation),
@@ -478,7 +466,7 @@ extension SSHProfileActionHandlers {
         return unavailableMutation()
       }
       let intent: SSHProfileRecoveryEditorIntent
-      switch try dependencies.readRecoveryIntent(profileID) {
+      switch try await dependencies.readRecoveryIntent(profileID) {
       case .available(let value):
         intent = value
       case .missing:
@@ -533,7 +521,8 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      let outcome = try dependencies.recoverProfile(profileID, token, draft)
+      try Task.checkCancellation()
+      let outcome = try await dependencies.recoverProfile(profileID, token, draft)
       return mutationResult(
         request.id,
         outcome: outcome,
@@ -547,11 +536,12 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func duplicate(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     do {
       let profileID = try actionProfileID(from: request)
       let revision = try actionRevision(from: request)
@@ -569,7 +559,7 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      guard let result = try dependencies.readProfile(profileID) else {
+      guard let result = try await dependencies.readProfile(profileID) else {
         return missingCurrentResult(
           request.id,
           confirmation: .pending(confirmation),
@@ -622,7 +612,8 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      let outcome = try dependencies.duplicateProfile(profileID, revision)
+      try Task.checkCancellation()
+      let outcome = try await dependencies.duplicateProfile(profileID, revision)
       return mutationResult(
         request.id,
         outcome: outcome,
@@ -636,11 +627,12 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func delete(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     do {
       let profileID = try actionProfileID(from: request)
       let target = try deleteTarget(from: request)
@@ -685,7 +677,7 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      return try deleteConfirmed(
+      return try await deleteConfirmed(
         request.id,
         profileID: profileID,
         target: target,
@@ -698,6 +690,7 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func deleteConfirmed(
     _ actionID: ActionID,
     profileID: UUID,
@@ -705,8 +698,8 @@ extension SSHProfileActionHandlers {
     conflictID: ActionConfirmationID,
     requestKey: String,
     dependencies: Dependencies
-  ) throws -> ActionDispatchResult {
-    guard let current = try dependencies.readProfile(profileID) else {
+  ) async throws -> ActionDispatchResult {
+    guard let current = try await dependencies.readProfile(profileID) else {
       return missingCurrentResult(
         actionID,
         confirmation: .consumed,
@@ -726,13 +719,15 @@ extension SSHProfileActionHandlers {
           state: dependencies.promptState
         )
       }
-      if dependencies.coordinateProfileDeletion != nil {
-        return succeeded(actionID)
+      if let coordinate = dependencies.coordinateProfileDeletion {
+        let result = await coordinate(.valid(profileID: profileID, expectedRevision: revision))
+        SSHCredentialCoordinationDispatchCapture.record(result)
+        return coordinationResult(actionID, result)
       }
-      outcome = try dependencies.deleteProfile(profileID, revision)
+      outcome = try await dependencies.deleteProfile(profileID, revision)
     case (.invalid(let token), .invalid(let invalid)):
       guard invalid.profileID == profileID else { return unavailableMutation() }
-      switch try dependencies.readInvalidDeletionToken(profileID) {
+      switch try await dependencies.readInvalidDeletionToken(profileID) {
       case .succeeded(let intent):
         guard intent.profileID == profileID else { return unavailableMutation() }
         guard intent.token == token else {
@@ -761,10 +756,12 @@ extension SSHProfileActionHandlers {
       case .failed(let code):
         return mutationFailure(actionID, code)
       }
-      if dependencies.coordinateProfileDeletion != nil {
-        return succeeded(actionID)
+      if let coordinate = dependencies.coordinateProfileDeletion {
+        let result = await coordinate(.invalid(profileID: profileID, token: token))
+        SSHCredentialCoordinationDispatchCapture.record(result)
+        return coordinationResult(actionID, result)
       }
-      outcome = try dependencies.deleteInvalidProfile(profileID, token)
+      outcome = try await dependencies.deleteInvalidProfile(profileID, token)
     case (.valid, .invalid(let invalid)):
       guard invalid.profileID == profileID else { return unavailableMutation() }
       return conflictPrompt(
@@ -792,11 +789,12 @@ extension SSHProfileActionHandlers {
     )
   }
 
+  @MainActor
   fileprivate static func deleteCredential(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     do {
       let profileID = try actionProfileID(from: request)
       let revision = try actionRevision(from: request)
@@ -816,11 +814,16 @@ extension SSHProfileActionHandlers {
       ) {
         return result
       }
-      guard case .valid(let profile) = try dependencies.readProfile(profileID),
+      guard case .valid(let profile) = try await dependencies.readProfile(profileID),
         profile.id == profileID,
         profile.profileRevision == revision.rawValue,
         profile.credentialLinks.contains(where: { $0.purpose == purpose })
       else { return conflictFailure(request.id) }
+      if let coordinate = dependencies.coordinateCredentialDeletion {
+        let result = await coordinate(profileID, revision, purpose)
+        SSHCredentialCoordinationDispatchCapture.record(result)
+        return coordinationResult(request.id, result)
+      }
       return presentationEffectResult(
         request.id,
         dependencies.requestCredentialDeletion(profileID, revision, purpose),
@@ -830,17 +833,18 @@ extension SSHProfileActionHandlers {
     }
   }
 
+  @MainActor
   fileprivate static func setFavorite(
     _ request: ActionRequest,
     confirmation: ActionDispatchConfirmation,
     dependencies: Dependencies
-  ) -> ActionDispatchResult {
+  ) async -> ActionDispatchResult {
     guard confirmation == .none else { return invalidConfirmation(request.id) }
     do {
       let profileID = try actionProfileID(from: request)
       let revision = try actionRevision(from: request)
       let isFavorite = try actionFavorite(from: request)
-      guard let result = try dependencies.readProfile(profileID) else {
+      guard let result = try await dependencies.readProfile(profileID) else {
         return refreshEffectResult(
           request.id,
           dependencies.refresh(),
@@ -864,7 +868,8 @@ extension SSHProfileActionHandlers {
           success: conflictFailure(request.id)
         )
       }
-      let outcome = try dependencies.setFavorite(profileID, revision, isFavorite)
+      try Task.checkCancellation()
+      let outcome = try await dependencies.setFavorite(profileID, revision, isFavorite)
       switch outcome {
       case .succeeded:
         return refreshEffectResult(

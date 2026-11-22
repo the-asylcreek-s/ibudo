@@ -10,6 +10,16 @@ enum GitBranchWorkflowTarget: Sendable, Equatable {
   case switchLocal(GitLocalBranchTarget)
   case delete(GitLocalBranchDeleteTarget)
 
+  var activityDisplayName: String {
+    switch self {
+    case .create(let target): target.name
+    case .rename(let target): "\(target.currentFullRefName) → \(target.newName)"
+    case .checkoutRemote(let target): "\(target.remoteFullRefName) → \(target.localName)"
+    case .switchLocal(let target): target.fullRefName
+    case .delete(let target): target.fullRefName
+    }
+  }
+
   var repositoryID: GitRepositoryID {
     switch self {
     case .create(let target): target.repositoryID

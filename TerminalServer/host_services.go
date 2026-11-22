@@ -1,0 +1,246 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+)
+
+const hostProtocolVersion = 1
+const hostPayloadLimit = 2 * 1024 * 1024
+
+type hostRequest struct {
+	Version  int             `json:"version"`
+	ID       string          `json:"id"`
+	Identity *hostIdentity   `json:"identity,omitempty"`
+	Method   string          `json:"method"`
+	Payload  json.RawMessage `json:"payload"`
+}
+
+type hostServiceError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type hostResponse struct {
+	Version  int               `json:"version"`
+	ID       string            `json:"id"`
+	Identity hostIdentity      `json:"identity"`
+	Revision uint64            `json:"revision"`
+	Result   json.RawMessage   `json:"result,omitempty"`
+	Error    *hostServiceError `json:"error,omitempty"`
+}
+
+type hostInfo struct {
+	Hostname       string   `json:"hostname"`
+	Home           string   `json:"home"`
+	OS             string   `json:"os"`
+	Methods        []string `json:"methods"`
+	DirectOwnerGUI bool     `json:"directOwnerGUI"`
+}
+
+type hostServices struct {
+	owner        *server
+	identity     hostIdentity
+	git          *hostGit
+	storage      *hostStorage
+	sshExchanges *sshExchanges
+	snippets     *snippetExchanges
+	activity     *hostActivity
+	trace        *hostTrace
+	mu           sync.Mutex
+	revision     uint64
+	changed      chan struct{}
+}
+
+func newHostServices(dir, epoch string) (*hostServices, error) {
+	id, err := loadHostIdentity(dir)
+	if err != nil {
+		return nil, err
+	}
+	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newSnippetExchanges(), storage: newHostStorage(dir, id)}
+	h.activity = newHostActivity(h.storage, h.identity)
+	h.trace = newHostTrace(dir, h.identity)
+	h.git.recordOwnerEvent = h.recordOwnerEvent
+	_ = h.activity.storageReady(context.Background())
+	return h, nil
+}
+
+func (h *hostServices) currentRevision() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.revision
+}
+
+// Revisions are invalidation cursors, not a history of events. Clients refresh
+// authoritative reads after a change or a new epoch, rather than replaying writes.
+func (h *hostServices) invalidate() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.revision++
+	close(h.changed)
+	h.changed = make(chan struct{})
+}
+
+func (h *hostServices) execute(ctx context.Context, req hostRequest) hostResponse {
+	started := time.Now()
+	response := hostResponse{Version: hostProtocolVersion, ID: req.ID}
+	fail := func(code, message string) hostResponse {
+		if h != nil {
+			h.trace.serviceFailure(req.Method, req.ID, code, time.Since(started))
+		}
+		response.Error = &hostServiceError{code, message}
+		return response
+	}
+	if h == nil {
+		return fail("unavailable", "Host services are unavailable.")
+	}
+	response.Identity, response.Revision = h.identity, h.currentRevision()
+	if req.Version != hostProtocolVersion {
+		return fail("incompatible", "Unsupported host service protocol.")
+	}
+	if req.ID == "" || len(req.ID) > 128 || len(req.Payload) > hostPayloadLimit {
+		return fail("invalid_request", "Invalid host service request.")
+	}
+	if req.Method != "server.info" && (req.Identity == nil || *req.Identity != h.identity) {
+		return fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
+	}
+	if req.Identity != nil && *req.Identity != h.identity {
+		return fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
+	}
+	var result any
+	switch req.Method {
+	case "server.info":
+		hostname, _ := os.Hostname()
+		home, _ := os.UserHomeDir()
+		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "storage.bind", "activity.history", "activity.get", "activity.health", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, directOwnerGUI(ctx)}
+	case "storage.bind":
+		if !directOwnerGUI(ctx) {
+			return fail("local_owner_required", "Storage binding requires the direct owning GUI.")
+		}
+		var binding hostStorageBinding
+		if decodeSSHRequest(req.Payload, &binding) != nil {
+			return fail("invalid_request", "Invalid storage binding.")
+		}
+		if h.storage == nil || h.storage.bind(ctx, binding) != nil {
+			return fail("storage_bootstrap_required", "Native storage bootstrap must complete first.")
+		}
+		_ = h.activity.storageReady(ctx)
+		h.invalidate()
+		response.Revision = h.currentRevision()
+		result = struct{}{}
+
+	case "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch":
+		var code string
+		result, code = h.git.execute(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Git service: "+code)
+		}
+	case "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply":
+		var code string
+		result, code = h.executeSSHTools(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH tools: "+code)
+		}
+	case "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
+		var code string
+		result, code = h.executeSSHUpload(req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH upload: "+code)
+		}
+	case "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release":
+		var code string
+		result, code = h.executeSSHGit(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH Git: "+code)
+		}
+	case "ssh.connections.read", "ssh.connections.operation":
+		var code string
+		result, code = h.executeSSHConnections(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH connection: "+code)
+		}
+	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+		var code string
+		result, code = h.executeSSHProfiles(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH profiles service: "+code)
+		}
+		// Reads retain the entry cursor. A commit after their SQLite snapshot
+		// must still wake changes.wait, even if it races response encoding.
+		if sshProfileMethodMutates(req.Method) {
+			response.Revision = h.currentRevision()
+		}
+	case "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release":
+		var code string
+		result, code = h.executeSSHExchange(req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH exchange: "+code)
+		}
+	case "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release":
+		var code string
+		result, code = h.executeSnippetExchange(req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Snippets service: "+code)
+		}
+	case "activity.history", "activity.get", "activity.health":
+		var code string
+		result, code = h.activity.execute(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Activity service: "+code)
+		}
+		if req.Method == "activity.health" {
+			result = struct {
+				hostActivityHealth
+				TraceFailures uint64 `json:"traceFailures"`
+			}{h.activity.health(), h.trace.failureCount()}
+		}
+	case "ports.scan":
+		result = scanHostPorts(ctx)
+	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":
+		var code string
+		result, code = executeHostFiles(ctx, req.Method, req.Payload, h.identity)
+		if code != "" {
+			return fail(code, "Files service: "+code)
+		}
+	case "changes.wait":
+		var payload struct {
+			After *uint64 `json:"after"`
+		}
+		if json.Unmarshal(req.Payload, &payload) != nil || payload.After == nil {
+			return fail("invalid_request", "A revision cursor is required.")
+		}
+		h.mu.Lock()
+		revision, changed := h.revision, h.changed
+		h.mu.Unlock()
+		if *payload.After > revision {
+			return fail("stale_cursor", "Refresh after an invalid revision cursor.")
+		}
+		if *payload.After == revision {
+			timer := time.NewTimer(25 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return fail("cancelled", "The read was cancelled.")
+			case <-changed:
+			case <-timer.C:
+			}
+		}
+		response.Revision = h.currentRevision()
+		result = struct{}{}
+	default:
+		return fail("unsupported_method", "This server does not support the requested method.")
+	}
+	if ctx.Err() != nil {
+		return fail("cancelled", "The read was cancelled.")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || len(encoded) > hostPayloadLimit {
+		return fail("too_large", "Host service result exceeds its limit.")
+	}
+	response.Result = encoded
+	return response
+}

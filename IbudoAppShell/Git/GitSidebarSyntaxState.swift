@@ -18,8 +18,7 @@ final class GitSidebarSyntaxState {
 
   func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
     let next = GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))
-    if request?.file != file || request?.revision.repositoryID != next.revision.repositoryID
-      || request?.revision.source != next.revision.source || request?.revision.generation != next.revision.generation {
+    if request?.file != file || request?.revision.presentation != next.revision.presentation {
       highlights = nil
       highlightedSource = nil
       hasReportedFailure = false
@@ -32,9 +31,23 @@ final class GitSidebarSyntaxState {
     var diagnostic = GitSidebarDiagnostic(.syntax, mode: file.lane ?? .unstaged, path: file.displayPath)
     diagnostic.retainedStaleData = highlights != nil
     defer { provider.diagnose(context, diagnostic) }
+    func measuredHighlight(_ side: String, _ text: String, _ language: String) async throws -> [NativeSyntaxToken] {
+      let recorder = NativeSyntaxTimingRecorder()
+      let started = ContinuousClock.now
+      defer {
+        diagnostic.syntaxSides.append(.init(
+          name: side, lines: text.utf8.lazy.filter { $0 == UInt8(ascii: "\n") }.count + 1,
+          totalMilliseconds: GitSidebarDiagnostic.milliseconds(since: started), timing: recorder.timing))
+      }
+      return try await NativeSyntaxTimingRecorder.$current.withValue(recorder) {
+        try await highlight(text, language)
+      }
+    }
     do {
       // Fetch context without revealing it. Missing source prefixes must never be guessed by the tokenizer.
+      let fetchStarted = ContinuousClock.now
       let expanded = try await expand(context, path, file.lane ?? .unstaged, 10_000)
+      diagnostic.fetchMilliseconds = GitSidebarDiagnostic.milliseconds(since: fetchStarted)
       try Task.checkCancellation()
       guard generation == current else { diagnostic.outcome = .stale; return }
       let source = try DiffSyntaxSource(visible: file, expanded: expanded)
@@ -48,9 +61,9 @@ final class GitSidebarSyntaxState {
       // Colors are reusable only while the complete source remains unchanged.
       highlights = nil
       highlightedSource = nil
-      let old = try await highlight(source.oldText, language)
+      let old = try await measuredHighlight("old", source.oldText, language)
       try Task.checkCancellation()
-      let new = try await highlight(source.newText, language)
+      let new = try await measuredHighlight("new", source.newText, language)
       try Task.checkCancellation()
       guard generation == current else { diagnostic.outcome = .stale; return }
       highlights = source.highlights(old: old, new: new)

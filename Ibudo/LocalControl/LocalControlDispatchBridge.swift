@@ -14,6 +14,8 @@ struct LocalControlNormalizedAction {
   let request: ActionRequest
   let context: ActionContextSnapshot
   let target: LocalControlResolvedTarget
+  let binding: LocalControlConfirmationBinding
+  let approvedConfirmation: ActionDispatchConfirmation?
 }
 
 typealias LocalControlActionRunner =
@@ -36,6 +38,7 @@ struct LocalControlDispatchBridge {
   let dispatcher: ActionDispatcher
   private let runAction: LocalControlActionRunner
   private let runActionAsync: LocalControlAsyncActionRunner
+  private let executions = LocalControlActionExecutions()
 
   init(
     resolver: LocalControlTargetResolver,
@@ -58,12 +61,32 @@ struct LocalControlDispatchBridge {
   func normalizedAction(
     requestID: String?,
     address: LocalControlAddress?,
-    kind: LocalControlActionIntentKind,
-    request: ActionRequest
+    kind _: LocalControlActionIntentKind,
+    request: ActionRequest,
+    confirmationToken: UUID? = nil
   ) -> LocalControlNormalizedActionResult {
+    let challenge: LocalControlConfirmations.Challenge?
+    if let confirmationToken {
+      if LocalControlActionAllowlist.requiresInAppApproval(
+        actionID: dispatcher.registry.canonicalID(for: request.id))
+      {
+        return .failure(LocalControlRequestError(code: .approvalMismatch))
+      }
+      switch executions.confirmations.take(confirmationToken) {
+      case .success(let candidate): challenge = candidate
+      case .failure(let error): return .failure(error)
+      }
+    } else {
+      challenge = nil
+    }
     switch LocalControlActionAllowlist.decision(for: request.id, registry: dispatcher.registry) {
-    case .allowed:
-      break
+    case .allowed(let canonicalID):
+      if canonicalID == "terminal.new_pane", address?.pane != nil {
+        return .failure(
+          LocalControlRequestError(
+            code: .invalidSelector, diagnosticCode: "pane_not_terminal_creation_target"
+          ))
+      }
     case .rejected(let rejection):
       return .failure(LocalControlRequestError(rejection: rejection))
     }
@@ -74,9 +97,9 @@ struct LocalControlDispatchBridge {
     case .success(let target):
       return normalize(
         requestID: requestID,
-        kind: kind,
         request: request,
-        target: target
+        target: target,
+        challenge: challenge
       )
     }
   }
@@ -102,10 +125,16 @@ struct LocalControlDispatchBridge {
 
   func dispatch(
     normalizedAction action: LocalControlNormalizedAction,
-    kind: LocalControlActionIntentKind
+    kind: LocalControlActionIntentKind,
+    runInBackground: Bool = false
   ) -> LocalControlResponse {
     switch kind {
     case .run:
+      guard !runInBackground else {
+        return .failure(
+          requestID: action.requestID, code: .invalidRequest,
+          diagnosticCode: "background_requires_async_dispatch")
+      }
       return run(action)
     case .availability:
       return LocalControlActionAllowlist.availability(
@@ -119,18 +148,60 @@ struct LocalControlDispatchBridge {
 
   func dispatchAsync(
     normalizedAction action: LocalControlNormalizedAction,
-    kind: LocalControlActionIntentKind
+    kind: LocalControlActionIntentKind,
+    runInBackground: Bool = false,
+    sourceTool: String? = nil
   ) async -> LocalControlResponse {
-    guard kind == .run, dispatcher.requiresAsyncDispatch(action.request) else {
-      return dispatch(normalizedAction: action, kind: kind)
+    if kind == .run,
+      LocalControlActionAllowlist.requiresInAppApproval(actionID: action.request.id)
+    {
+      guard let sourceTool, dispatcher.requiresAsyncDispatch(action.request) else {
+        return .failure(requestID: action.requestID, code: .controlUnavailable)
+      }
+      return executions.start(action) {
+        await LocalControlTransferApproval.$sourceTool.withValue(sourceTool) {
+          // The transfer handler runs the native approval before it starts any copy.
+          await executeAsync(action, confirmation: LocalControlTransferApproval.dispatchConfirmation)
+        }
+      }
     }
+    guard kind == .run, dispatcher.requiresAsyncDispatch(action.request) else {
+      return dispatch(normalizedAction: action, kind: kind, runInBackground: runInBackground)
+    }
+    if let challenge = confirmationRequired(for: action) {
+      return challenge
+    }
+    if runInBackground || action.request.id == "workspace.delete" {
+      let identity = resolver.identity
+      let bootID = identity.appBootID
+      let generation = identity.contextGeneration
+      return executions.start(action) {
+        guard identity.appBootID == bootID, identity.contextGeneration == generation else {
+          return .failure(requestID: action.requestID, code: .staleRequest)
+        }
+        return await executeAsync(action)
+      }
+    }
+    return await executeAsync(action)
+  }
+
+  func operationStatus(requestID: String?, operationID: UUID) -> LocalControlResponse {
+    executions.status(requestID: requestID, operationID: operationID)
+  }
+
+  private func executeAsync(
+    _ action: LocalControlNormalizedAction, confirmation: ActionDispatchConfirmation? = nil
+  ) async -> LocalControlResponse {
     do {
-      let result = try await runActionAsync(action.request, action.context, .none)
-      return LocalControlResponse.localControlDispatchResponse(
-        requestID: action.requestID,
-        result: result,
-        canonicalTargetHandles: action.target.canonicalTargetHandles
-      )
+      let result = try await WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
+        try await runActionAsync(
+          action.request, action.context, confirmation ?? action.approvedConfirmation ?? .none)
+      }
+      return executions.response(for: action, result: result)
+    } catch let error as LocalControlRequestError {
+      return .failure(
+        requestID: action.requestID, code: error.code,
+        diagnosticCode: error.diagnosticCode, detail: error.detail)
     } catch {
       return LocalControlResponse.failure(
         requestID: action.requestID,
@@ -141,62 +212,98 @@ struct LocalControlDispatchBridge {
   }
 
   private func run(_ action: LocalControlNormalizedAction) -> LocalControlResponse {
-    switch LocalControlActionAllowlist.decision(
-      for: action.request.id, registry: dispatcher.registry)
-    {
-    case .allowed:
-      return LocalControlResponse.localControlDispatchResponse(
-        requestID: action.requestID,
-        result: runAction(action.request, action.context, .none),
-        canonicalTargetHandles: action.target.canonicalTargetHandles
-      )
-    case .rejected(let rejection):
-      return LocalControlResponse.failure(
-        requestID: action.requestID,
-        code: rejection.responseCode,
-        diagnosticCode: rejection.diagnosticCode,
-        detail: rejection.detail
+    if LocalControlActionAllowlist.requiresInAppApproval(actionID: action.request.id) {
+      return .failure(requestID: action.requestID, code: .confirmationRequired)
+    }
+    if let challenge = confirmationRequired(for: action) {
+      return challenge
+    }
+    let creation = LocalControlCreationSnapshot(action: action)
+    let result = WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
+      runAction(action.request, action.context, action.approvedConfirmation ?? .none)
+    }
+    return executions.response(
+      for: action, result: result,
+      createdHandles: creation?.createdHandles(in: action.target) ?? [:]
+    )
+  }
+
+  private func confirmationRequired(for action: LocalControlNormalizedAction)
+    -> LocalControlResponse?
+  {
+    guard action.approvedConfirmation == nil,
+      LocalControlActionAllowlist.requiresConfirmation(
+        actionID: action.request.id, registry: dispatcher.registry),
+      let descriptor = dispatcher.registry.descriptor(for: action.request.id)
+    else { return nil }
+
+    let availability = dispatcher.availability(action.request, context: action.context)
+    guard case .available = availability else {
+      return .localControlAvailabilityResponse(
+        requestID: action.requestID, actionID: action.request.id, availability: availability)
+    }
+
+    if action.request.id == "workspace.delete" {
+      // The terminal runtime may independently require confirmation for a running process.
+      return executions.challenge(
+        for: action,
+        prompt: ActionConfirmationPrompt(
+          title: descriptor.title, message: "Delete this workspace?", destructive: true),
+        confirmation: ActionDispatchConfirmation.none
       )
     }
+    return executions.response(
+      for: action,
+      result: dispatcher.dispatch(action.request, context: action.context)
+    )
   }
 
   private func normalize(
     requestID: String?,
-    kind _: LocalControlActionIntentKind,
     request: ActionRequest,
-    target: LocalControlResolvedTarget
+    target: LocalControlResolvedTarget,
+    challenge: LocalControlConfirmations.Challenge?
   ) -> LocalControlNormalizedActionResult {
-    guard let descriptor = dispatcher.registry.descriptor(for: request.id) else {
-      return .success(
-        LocalControlNormalizedAction(
-          requestID: requestID,
-          request: request,
-          context: target.actionContext,
-          target: target
-        ))
+    let canonicalID = dispatcher.registry.canonicalID(for: request.id)
+    let binding = LocalControlConfirmationBinding(
+      request: ActionRequest(id: canonicalID, payload: request.payload),
+      target: target.canonicalTargetHandles,
+      appBootID: resolver.identity.appBootID,
+      generation: resolver.identity.contextGeneration
+    )
+    if let challenge, !challenge.matches(binding) {
+      return .failure(
+        LocalControlRequestError(
+          code: .invalidConfirmation, diagnosticCode: "confirmation_token_mismatch"))
+    }
+    guard let descriptor = dispatcher.registry.descriptor(for: canonicalID) else {
+      return .failure(LocalControlRequestError(code: .unknownAction))
     }
     switch normalizedPayload(request.payload, descriptor: descriptor, target: target) {
     case .failure(let failure):
       return .failure(failure)
     case .success(let payload):
-      let normalizedRequest = ActionRequest(
-        id: dispatcher.registry.canonicalID(for: request.id),
-        payload: payload
-      )
-      switch dispatcher.registry.validate(normalizedRequest) {
-      case .valid:
-        return .success(
-          LocalControlNormalizedAction(
-            requestID: requestID,
-            request: normalizedRequest,
-            context: target.actionContext,
-            target: target
-          ))
-      case .invalid:
+      let normalizedRequest = ActionRequest(id: canonicalID, payload: payload)
+      guard case .valid = dispatcher.registry.validate(normalizedRequest) else {
         return .failure(
-          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload")
-        )
+          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
       }
+      if PaneActionPayloadConstraints.slotTargetIndexActions.contains(normalizedRequest.id),
+        normalizedRequest.payload["target_index"] != nil,
+        PaneActionHandlers.payloadInt("target_index", in: normalizedRequest) == nil
+      {
+        return .failure(
+          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
+      }
+      return .success(
+        LocalControlNormalizedAction(
+          requestID: requestID,
+          request: normalizedRequest,
+          context: target.actionContext,
+          target: target,
+          binding: binding,
+          approvedConfirmation: challenge?.confirmation
+        ))
     }
   }
 
@@ -207,10 +314,11 @@ struct LocalControlDispatchBridge {
   ) -> Result<[String: ActionPayload], LocalControlRequestError> {
     var normalized = payload
     let targetValues: [String: String?] = [
+      "workspace_id": target.workspaceID.rawValue,
       "workspace_tab_id": target.workspaceTabID.rawValue,
       "pane_id": target.paneID?.rawValue,
     ]
-    for key in ["workspace_tab_id", "pane_id"] {
+    for key in LocalControlAddress.payloadFieldNames {
       guard descriptor.payloadSchema.fields[key] != nil else {
         continue
       }
@@ -232,13 +340,39 @@ struct LocalControlDispatchBridge {
     return .success(normalized)
   }
 
+  func replayAddress(
+    for actionID: ActionID, target: LocalControlResolvedTarget, appBootID: String,
+    contextGeneration: Int
+  ) -> [String: LocalControlJSONValue]? {
+    let freshness = freshnessRequirement(for: actionID)
+    var address = target.canonicalTargetHandles.mapValues(LocalControlJSONValue.string)
+    if freshness.defaultsToFocusedPane {
+      guard let paneID = target.paneID ?? target.focusedPaneIDAtResolution else { return nil }
+      address["pane"] = .string("pane:\(paneID.rawValue)")
+    }
+    if freshness != .none {
+      address["app_boot_id"] = .string(appBootID)
+    }
+    if freshness != .none && freshness != .paneTargetCurrentAppBoot {
+      address["context_generation"] = .number(Double(contextGeneration))
+    }
+    return address
+  }
+
   private func freshnessRequirement(for actionID: ActionID) -> LocalControlFreshnessRequirement {
     switch dispatcher.registry.canonicalID(for: actionID).rawValue {
     case "tool.nvim.add_comment":
       .paneTargetCurrentAppBoot
-    case "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
+    case "workspace.delete", "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
       "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
-      "diagnostics.copy_action_context":
+      "diagnostics.copy_action_context", "composer.set_draft",
+      "workspace.create", "workspace.next", "workspace.previous", "workspace.rename",
+      "workspace.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.reorder",
+      "workspace_tab.toggle_snippets_sidebar", "workspace_tab.toggle_files_sidebar",
+      "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_activity_sidebar",
+      "workspace_tab.show_activity_sidebar", "workspace_tab.toggle_ssh_sidebar",
+      "workspace_tab.toggle_ports_sidebar", "terminal.new_pane", "terminal.reload_config",
+      "ssh.import_openssh_config.apply", "transfer.cancel", "settings.set", "settings.reset":
       .workspaceTab
     default:
       .paneTarget

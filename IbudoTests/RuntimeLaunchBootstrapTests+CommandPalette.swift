@@ -120,52 +120,41 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(focusedPaneIDs, [paneID, paneID])
   }
 
-  func testOpenCommandPaletteActionOpensController() throws {
-    let database = try Self.migratedDatabase()
-    let runtimeTraceRecorder = Self.testTraceRecorder()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      copyToPasteboard: { _ in }
-    )
+  func testOpenCommandPaletteActionOpensOrRetargetsPalette() throws {
+    let cases = [
+      (startsOpen: false, requestedWindowID: "window-1"),
+      (startsOpen: true, requestedWindowID: "window-2"),
+    ]
+    for testCase in cases {
+      let label = testCase.startsOpen ? "already open" : "initially closed"
+      let database = try Self.migratedDatabase()
+      let runtimeTraceRecorder = Self.testTraceRecorder()
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        configuration: nil,
+        database: database,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        copyToPasteboard: { _ in }
+      )
 
-    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
-      ActionRequest(id: "command_palette.open"),
-      context: ActionContextSnapshot(focusedWindowID: "window-1")
-    )
+      if testCase.startsOpen {
+        runtime.commandPaletteController.open(
+          context: ActionContextSnapshot(focusedWindowID: "window-1"))
+      }
+      let requestedWindowID = testCase.requestedWindowID
+      let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: ActionContextSnapshot(focusedWindowID: requestedWindowID)
+      )
 
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
-    )
-    XCTAssertTrue(runtime.commandPaletteController.isOpen)
-    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
-  }
-
-  func testOpenCommandPaletteActionDoesNotCloseAlreadyOpenPalette() throws {
-    let database = try Self.migratedDatabase()
-    let runtimeTraceRecorder = Self.testTraceRecorder()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      copyToPasteboard: { _ in }
-    )
-
-    runtime.commandPaletteController.open(
-      context: ActionContextSnapshot(focusedWindowID: "window-1"))
-    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
-      ActionRequest(id: "command_palette.open"),
-      context: ActionContextSnapshot(focusedWindowID: "window-2")
-    )
-
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
-    )
-    XCTAssertTrue(runtime.commandPaletteController.isOpen)
-    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-2")
+      XCTAssertEqual(
+        result,
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")),
+        label
+      )
+      XCTAssertTrue(runtime.commandPaletteController.isOpen, label)
+      XCTAssertEqual(
+        runtime.commandPaletteController.openedContext?.focusedWindowID, requestedWindowID, label)
+    }
   }
 
   func testOpenCommandPaletteActionCanDispatchOffMainActor() async throws {
@@ -319,6 +308,7 @@ extension RuntimeLaunchBootstrapTests {
     try "struct NeedleFile {}".write(to: fileURL, atomically: true, encoding: .utf8)
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
@@ -768,7 +758,8 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
-        loader.load()
+        if loader.loadCount == 0 { return loader.load() }
+        return try CommandUsageStore(database: database).frecencyScores()
       }
     )
 

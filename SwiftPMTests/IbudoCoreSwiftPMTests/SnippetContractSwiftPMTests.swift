@@ -4,10 +4,6 @@ import Testing
 
 @Suite("SnippetContract")
 struct SnippetContractSwiftPMTests {
-  @Test
-  func snippetIdentifierExposesRawValue() {
-    #expect(SnippetID("id-1").rawValue == "id-1")
-  }
 
   @Test
   func snippetsCanShareTitlesWithDifferentIdentifiers() throws {
@@ -43,29 +39,24 @@ struct SnippetContractSwiftPMTests {
     #expect(snippet.title == "Deploy")
   }
 
-  @Test
-  func snippetInitializerRejectsBlankTitle() {
-    let createdAt = Date(timeIntervalSince1970: 1)
-
-    expectSnippetValidationError(.emptyTitle) {
-      try Snippet(
-        id: "snippet-1",
-        title: "  \n\t",
-        body: "echo hi",
-        createdAt: createdAt,
-        updatedAt: createdAt)
-    }
+  private struct InvalidSnippet {
+    let title: String
+    let body: String
+    let expectedError: SnippetValidationError
   }
 
-  @Test
-  func snippetInitializerRejectsWhitespaceOnlyBody() {
+  @Test(arguments: [
+    InvalidSnippet(title: "  \n\t", body: "echo hi", expectedError: .emptyTitle),
+    InvalidSnippet(title: "Deploy", body: "  \n\t", expectedError: .emptyBody),
+  ])
+  private func snippetInitializerRejectsBlankTitleOrBody(_ input: InvalidSnippet) {
     let createdAt = Date(timeIntervalSince1970: 1)
 
-    expectSnippetValidationError(.emptyBody) {
+    expectSnippetValidationError(input.expectedError) {
       try Snippet(
         id: "snippet-1",
-        title: "Deploy",
-        body: "  \n\t",
+        title: input.title,
+        body: input.body,
         createdAt: createdAt,
         updatedAt: createdAt)
     }

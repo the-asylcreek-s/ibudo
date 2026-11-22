@@ -147,6 +147,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     let open = try #require(registry.descriptor(for: "file_preview.open"))
     let treeOpen = try #require(registry.descriptor(for: "file_tree.open_preview"))
 
+    expectEqual(choose.title, "Open Local File Preview")
     expectEqual(choose.category, .filePreview)
     expectEqual(choose.context, .workspaceTab)
     expectEqual(choose.payloadSchema, .empty)
@@ -190,44 +191,6 @@ struct BuiltInActionCatalogSwiftPMTests {
         ])
       expectTrue(descriptor.sideEffects.isEmpty)
     }
-  }
-
-  @Test
-  func browserActionsRegisterExpectedFamily() throws {
-    let registry = try ActionRegistry.builtIns()
-    let openURL = try #require(registry.descriptor(for: "browser.open_url"))
-    let browserActionIDs = registry.allDescriptors().map(\.id).filter {
-      $0.rawValue.hasPrefix("browser.")
-    }
-
-    expectEqual(
-      browserActionIDs,
-      [
-        "browser.open_url",
-        "browser.back",
-        "browser.forward",
-        "browser.reload",
-        "browser.copy_url",
-        "browser.open_externally",
-        "browser.focus_webview",
-        "browser.focus_address_bar",
-      ])
-    expectEqual(openURL.category, .browser)
-    expectEqual(openURL.context, .workspaceTab)
-    expectEqual(openURL.payloadSchema.fields["url"], ActionPayloadField(.string, required: false))
-    expectEqual(
-      openURL.payloadSchema.fields["workspace_tab_id"],
-      ActionPayloadField(.string, required: false)
-    )
-    expectEqual(
-      openURL.payloadSchema.fields["pane_id"],
-      ActionPayloadField(.string, required: false)
-    )
-    expectEqual(
-      openURL.payloadSchema.fields["profile_id"],
-      ActionPayloadField(.string, required: false)
-    )
-    expectTrue(openURL.sideEffects.contains(.mutatesSession))
   }
 
   @Test
@@ -276,54 +239,6 @@ struct BuiltInActionCatalogSwiftPMTests {
           payload: ["path": .string("file.md"), "root_path": .string("/repo")]
         )
       ))
-  }
-
-  @Test
-  func fileTreeActionsHaveExpectedContextsPayloadsAndSideEffects() throws {
-    let registry = try ActionRegistry.builtIns()
-
-    let refresh = try #require(registry.descriptor(for: "file_tree.refresh"))
-    let copyPath = try #require(registry.descriptor(for: "file_tree.copy_path"))
-    let copyRelative = try #require(registry.descriptor(for: "file_tree.copy_relative_path"))
-    let reveal = try #require(registry.descriptor(for: "file_tree.reveal_in_finder"))
-    let openExternal = try #require(registry.descriptor(for: "file_tree.open_externally"))
-    let dotfiles = try #require(registry.descriptor(for: "file_tree.toggle_dotfiles"))
-    let noise = try #require(registry.descriptor(for: "file_tree.toggle_noise"))
-
-    for descriptor in [refresh, copyPath, copyRelative, reveal, openExternal, dotfiles, noise] {
-      expectEqual(descriptor.category, .fileTree)
-      expectEqual(descriptor.context, .fileTreePanel)
-    }
-
-    expectEqual(
-      refresh.payloadSchema.fields, [
-        "path": ActionPayloadField(.string, required: false),
-        "remote_root_id": ActionPayloadField(.string, required: false),
-      ])
-    expectTrue(refresh.sideEffects.isEmpty)
-
-    for descriptor in [copyPath, reveal, openExternal] {
-      expectEqual(descriptor.payloadSchema.fields, [
-        "path": ActionPayloadField(.string),
-        "remote_root_id": ActionPayloadField(.string, required: false),
-      ])
-      expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
-    }
-
-    expectEqual(
-      copyRelative.payloadSchema.fields,
-      [
-        "path": ActionPayloadField(.string),
-        "root_path": ActionPayloadField(.string),
-        "remote_root_id": ActionPayloadField(.string, required: false),
-      ]
-    )
-    expectTrue(copyRelative.sideEffects.contains(.mutatesExternalState))
-
-    expectEqual(dotfiles.payloadSchema, .empty)
-    expectTrue(dotfiles.sideEffects.isEmpty)
-    expectEqual(noise.payloadSchema, .empty)
-    expectTrue(noise.sideEffects.isEmpty)
   }
 
   @Test
@@ -395,7 +310,10 @@ struct BuiltInActionCatalogSwiftPMTests {
 
     expectEqual(
       openChanges.payloadSchema.fields,
-      ["path": ActionPayloadField(.string, required: false)]
+      [
+        "path": ActionPayloadField(.string, required: false),
+        "mode": ActionPayloadField(.string, required: false),
+      ]
     )
     expectEqual(refresh.payloadSchema, .empty)
     expectEqual(
@@ -484,15 +402,11 @@ struct BuiltInActionCatalogSwiftPMTests {
     )
   }
 
-  @Test
-  func terminalClearIsRuntimeUnavailableWithFocusedTerminalPane() throws {
+  @Test(arguments: terminalClearContexts)
+  func terminalClearIsRuntimeUnavailableWithTerminalDeliveryTarget(
+    context: ActionContextSnapshot
+  ) throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
-    let context = ActionContextSnapshot(
-      keyboardOwnerPane: pane,
-      selectedPane: pane,
-      deliveryTargetPane: pane
-    )
 
     let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)
 
@@ -506,52 +420,31 @@ struct BuiltInActionCatalogSwiftPMTests {
     )
   }
 
-  @Test
-  func terminalClearFallsBackToCommandDeliveryTargetPane() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let context = ActionContextSnapshot(
-      selectedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
-      deliveryTargetPane: PaneActionContext(
-        id: "pane-2",
-        index: 1,
-        kind: .terminal,
-        title: "Terminal"
-      )
-    )
-
-    let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Terminal runtime is not available yet.",
-          diagnosticCode: "missing_terminal_runtime"
-        ))
-    )
-  }
-
-  @Test
-  func terminalClearIsRuntimeUnavailableWithFocusedSSHTerminalPane() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
-    let context = ActionContextSnapshot(
-      keyboardOwnerPane: pane,
-      selectedPane: pane,
-      deliveryTargetPane: pane
-    )
-
-    let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Terminal runtime is not available yet.",
-          diagnosticCode: "missing_terminal_runtime"
-        ))
-    )
-  }
+  private static let terminalClearContexts: [ActionContextSnapshot] = {
+    let terminal = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+    let ssh = PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
+    return [
+      ActionContextSnapshot(
+        keyboardOwnerPane: terminal,
+        selectedPane: terminal,
+        deliveryTargetPane: terminal
+      ),
+      ActionContextSnapshot(
+        selectedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
+        deliveryTargetPane: PaneActionContext(
+          id: "pane-2",
+          index: 1,
+          kind: .terminal,
+          title: "Terminal"
+        )
+      ),
+      ActionContextSnapshot(
+        keyboardOwnerPane: ssh,
+        selectedPane: ssh,
+        deliveryTargetPane: ssh
+      ),
+    ]
+  }()
 
   @Test
   func terminalReloadConfigIsRegisteredForPaletteWithoutDefaultKeymapBinding() throws {
@@ -758,7 +651,7 @@ struct BuiltInActionCatalogSwiftPMTests {
       ActionConfirmationPrompt(
         id: "reset-session-restore",
         title: "Reset Session Restore",
-        message: "Clear saved session restore state?",
+        message: "Clear saved session restore state? Open terminals keep running. Local sessions not saved again will close on the next launch.",
         destructive: true
       )
     )

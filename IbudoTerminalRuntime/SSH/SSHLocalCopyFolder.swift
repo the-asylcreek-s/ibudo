@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import IbudoCore
+import OSLog
 
 /// An opened folder pins local publication to the destination selected by the user.
 public final class SSHLocalCopyFolder: @unchecked Sendable {
@@ -119,6 +120,7 @@ final class SSHLocalCopyWriter {
     guard ownsPartial(), SSHFileUploadTransfer.validBasename(name) else {
       throw SSHFileUploadError.invalidDestination
     }
+    try applyQuarantine()
     if policy == .replace {
       var value = stat()
       let status = fstatat(folder.descriptor, name, &value, AT_SYMLINK_NOFOLLOW)
@@ -140,6 +142,22 @@ final class SSHLocalCopyWriter {
       if policy == .skip { return result(name: name, outcome: .skipped) }
     }
     throw SSHFileUploadError.remote("collision_limit")
+  }
+
+  private func applyQuarantine() throws {
+    // Use the open inode so a path swap cannot redirect the metadata write.
+    // Never publish remote bytes without quarantine; the partial is removed on failure.
+    let timestamp = String(Int64(Date().timeIntervalSince1970), radix: 16)
+    let value = Array("0081;\(timestamp);Ibudo;\(UUID().uuidString)".utf8)
+    let status = value.withUnsafeBytes {
+      fsetxattr(descriptor, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0)
+    }
+    if status != 0 {
+      let code = errno
+      Logger(subsystem: "com.ibudo.app", category: "ssh-files")
+        .warning("Could not quarantine SSH download (errno \(code)).")
+      throw SSHFileUploadError.writeFailed
+    }
   }
 
   private func result(name: String, outcome: SSHFileUploadResult.Outcome) -> SSHFileUploadResult {

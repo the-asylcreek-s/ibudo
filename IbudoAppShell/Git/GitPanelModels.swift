@@ -28,6 +28,7 @@ struct GitPanelModel: Equatable, Sendable {
   let cleanStateTitle: String?
   let cleanStateDetail: String?
   let hasRepositorySnapshot: Bool
+  let isWorkingTreeTruncated: Bool
   let latestCommit: GitHistoryEntry?
   let latestCommitTargetID: String?
   let commitDraft: String
@@ -81,6 +82,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
       && lhs.hasRepositorySnapshot == rhs.hasRepositorySnapshot
+      && lhs.isWorkingTreeTruncated == rhs.isWorkingTreeTruncated
       && lhs.latestCommit == rhs.latestCommit
       && lhs.latestCommitTargetID == rhs.latestCommitTargetID
       && lhs.commitDraft == rhs.commitDraft
@@ -130,9 +132,11 @@ struct GitPanelModel: Equatable, Sendable {
     switch state {
     case .resolved(let context), .refreshFailed(let context, _):
       hasRepositorySnapshot = context.snapshot != nil
+      isWorkingTreeTruncated = context.snapshot?.workingTree.isTruncated == true
       latestCommit = context.snapshot?.branch.latestCommit
     case .resolving, .unavailable:
       hasRepositorySnapshot = false
+      isWorkingTreeTruncated = false
       latestCommit = nil
     }
     latestCommitTargetID = transient.latestCommitTargetID
@@ -234,7 +238,8 @@ struct GitPanelModel: Equatable, Sendable {
       pullRequests = (pullRequestsProjection ?? transient.pullRequestsProjection).map {
         GitPanelPullRequestModel(
           projection: $0,
-          isAttached: context.snapshot?.branch.isDetached != true)
+          isAttached: context.snapshot?.branch.isDetached != true,
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -288,7 +293,8 @@ struct GitPanelModel: Equatable, Sendable {
       pullRequests = (pullRequestsProjection ?? transient.pullRequestsProjection).map {
         GitPanelPullRequestModel(
           projection: $0,
-          isAttached: context.snapshot?.branch.isDetached != true)
+          isAttached: context.snapshot?.branch.isDetached != true,
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -474,10 +480,15 @@ struct GitPanelModel: Equatable, Sendable {
     return request(for: row, actionID: actionID)
   }
 
-  func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
+  func request(for row: GitPanelChangeRow, actionID: ActionID, lane: DiffLaneIdentity? = nil) -> ActionRequest? {
     switch actionID {
     case "git.open_changes":
-      return ActionRequest(id: "git.open_changes", payload: ["path": .string(row.path)])
+      var payload: [String: ActionPayload] = ["path": .string(row.path)]
+      if let lane {
+        let mode: ChangesPaneDiffMode = lane == .staged ? .staged : .workingTree
+        payload["mode"] = .string(mode.rawValue)
+      }
+      return ActionRequest(id: "git.open_changes", payload: payload)
     case "git.stage_file", "git.unstage_file":
       guard row.actionIDs.contains(actionID) else {
         return nil
@@ -539,7 +550,7 @@ struct GitPanelModel: Equatable, Sendable {
     let sections =
       sectionCache?.sections(files: files, pending: transient.pendingRowOperations)
       ?? sections(for: files, pending: transient.pendingRowOperations)
-    let cleanStateTitle = workingTree != nil && sections.isEmpty ? "Working tree is clean" : nil
+    let cleanStateTitle = workingTree?.isTruncated == false && sections.isEmpty ? "Working tree is clean" : nil
     let cleanStateDetail: String? = nil
     let hasPendingRowOperations = !transient.pendingRowOperations.isEmpty
     let isCommitEnabled =

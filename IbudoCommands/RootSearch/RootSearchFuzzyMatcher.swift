@@ -26,10 +26,12 @@ public enum RootSearchFuzzy {
     if row.searchableHaystack.contains(query) {
       return RootSearchMatch(score: 700, ranges: titleRanges(query: query, title: title))
     }
-    if isSubsequence(query, of: title) || acronym(title).hasPrefix(query)
-      || isSubsequence(query, of: action)
-    {
+    if isSubsequence(query, of: title) || acronym(title).hasPrefix(query) {
       return RootSearchMatch(score: 500, ranges: titleSubsequenceRanges(query: query, title: title))
+    }
+    // Shared ID prefixes such as `workspace_tab.` make loose subsequences common.
+    if isSubsequence(query, of: action) {
+      return RootSearchMatch(score: 400, ranges: [])
     }
     return nil
   }

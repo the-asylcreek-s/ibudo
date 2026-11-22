@@ -1,0 +1,152 @@
+import AppKit
+import Foundation
+import GhosttyTerminal
+import IbudoCore
+import Testing
+
+@testable import IbudoTerminalRuntime
+
+@MainActor
+struct LocalServerTerminalSessionTests {
+  @Test func recreateUsesThePanesCurrentDirectory() throws {
+    let current = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-recreate-cwd-\(UUID().uuidString)").path
+    try FileManager.default.createDirectory(atPath: current, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: current) }
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }))
+    let paneID = PaneContentID("pane-local-server-cwd")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    #expect(session.cwd == "/")
+
+    adapter.terminalDidChangeWorkingDirectory(paneID, path: current)
+    #expect(session.cwd == current)
+
+    // The pane's reported directory ignores paths that no longer exist, so the session must too.
+    adapter.terminalDidChangeWorkingDirectory(paneID, path: current + "/missing")
+    #expect(session.cwd == current)
+  }
+
+  @Test func lostManagedConnectionOffersReconnectForItsPane() throws {
+    var offered: (title: String?, action: (() -> Void)?)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (
+        unreachableLocalServerSocketPath,
+        { _, title, action in
+          offered = (title, action)
+          return NSView()
+        }
+      ))
+    var reconnected: [PaneContentID] = []
+    adapter.managedSSHReconnectHandler = { reconnected.append($0) }
+    let paneID = PaneContentID("pane-managed-lost")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+
+    session.onManagedConnectionLost?()
+    #expect(offered?.title == "Reconnect")
+    offered?.action?()
+    #expect(reconnected == [paneID])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func oversizedSnapshotStopsReconnectingUntilRetry() async throws {
+    var offered: (title: String?, action: (() -> Void)?)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (
+        unreachableLocalServerSocketPath,
+        { message, title, action in
+          if message.hasPrefix("Scrollback is too large") { offered = (title, action) }
+          return NSView()
+        }
+      ))
+    let paneID = PaneContentID("pane-snapshot-too-large")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    var status: String?
+    let showStatus = session.onConnectionStatus
+    session.onConnectionStatus = {
+      status = $0
+      showStatus?($0)
+    }
+    let grid = TerminalGridMetrics(
+      columns: 80, rows: 24, widthPixels: 0, heightPixels: 0,
+      cellWidthPixels: 0, cellHeightPixels: 0)
+    let unavailable = "Local server unavailable"
+    session.attachSurface()
+    session.resizeRequested(grid)
+    session.acknowledge(columns: 80, rows: 24)
+    try await waitUntil { status?.hasPrefix(unavailable) == true }
+
+    status = nil
+    session.receive(Data(#"{"type":"error","code":"snapshot_too_large"}"#.utf8))
+    #expect(offered?.title == "Retry")
+    // Neither a resize nor showing the pane again starts another attach.
+    session.resizeRequested(grid)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(status == nil)
+    session.detachSurface()
+    session.attachSurface()
+    session.resizeRequested(grid)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(status == nil)
+
+    offered?.action?()
+    try await waitUntil { status?.hasPrefix(unavailable) == true }
+  }
+
+  /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
+  @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle()
+    async throws
+  {
+    let peer = try PrivateSocketPeer()
+    let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
+    let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
+    let session = LocalServerTerminalSession(
+      socketPath: peer.path, terminalID: "t1", cwd: nil, environment: [:])
+    await launchProbe.value
+    try await waitUntil { session.hasStarted && !session.busy }
+
+    session.detachSurface()
+    #expect(session.hasStarted && session.busy)
+    // A probe that fails keeps the conservative state.
+    await Task.detached { serveOneProbe(peer, reply: nil) }.value
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(session.hasStarted && session.busy)
+
+    session.detachSurface()
+    await Task.detached { serveOneProbe(peer, reply: idle) }.value
+    try await waitUntil { !session.busy }
+
+    // A server with no terminals omits the list; the pane's job is gone.
+    session.detachSurface()
+    #expect(session.busy)
+    await Task.detached { serveOneProbe(peer, reply: #"{"type":"list","serverPID":1}"#) }.value
+    try await waitUntil { !session.busy }
+  }
+
+  private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+    for _ in 0..<200 where !condition() {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(condition())
+  }
+}
+
+/// Accepts one `list` probe and answers it with `reply`, or closes without answering when it is nil.
+private func serveOneProbe(_ peer: PrivateSocketPeer, reply: String?) {
+  let client = accept(peer.listener, nil, nil)
+  guard client >= 0 else { return }
+  defer { close(client) }
+  var request = [UInt8](repeating: 0, count: 4096)
+  _ = read(client, &request, request.count)
+  guard let reply else { return }
+  let line = Array((reply + "\n").utf8)
+  _ = write(client, line, line.count)
+}

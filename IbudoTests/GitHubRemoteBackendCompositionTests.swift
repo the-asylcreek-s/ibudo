@@ -2,6 +2,7 @@ import Foundation
 import IbudoCore
 import IbudoServices
 import XCTest
+
 @testable import IbudoAppShell
 
 @MainActor
@@ -14,12 +15,14 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
     await fixture.transport.setSupported(true)
     let backend = await fixture.runtime.githubBackend(for: fixture.repository)
     XCTAssertEqual(backend?.repositoryID, fixture.repository)
-    XCTAssertEqual(backend?.receipt.repositoryRoot, fixture.repository.root)
-    let local = await fixture.runtime.githubBackend(for: GitRepositoryID(root: fixture.repository.root))
+    XCTAssertEqual(backend?.receipt?.repositoryRoot, fixture.repository.root)
+    let local = await fixture.runtime.githubBackend(
+      for: GitRepositoryID(root: fixture.repository.root))
     XCTAssertNil(local)
     let other = try SSHProfileEditableDraft(displayName: "other", address: "other.invalid")
       .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
-    let foreign = GitRepositoryID(root: fixture.repository.root, endpoint: .ssh(try SSHPaneLaunchIdentity(profile: other)))
+    let foreign = GitRepositoryID(
+      root: fixture.repository.root, endpoint: .ssh(try SSHPaneLaunchIdentity(profile: other)))
     let foreignBackend = await fixture.runtime.githubBackend(for: foreign)
     XCTAssertNil(foreignBackend)
   }
@@ -29,18 +32,25 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
       let fixture = try GitHubBackendFixture()
       await fixture.transport.setSupported(supported)
       let repository = fixture.repository
-      let runtime = try makeRuntime(defaultTerminalCWD: "/work/repo",
+      let runtime = try makeRuntime(
+        defaultTerminalCWD: "/work/repo",
         gitFocusedRepoResolver: { path, _ in
-          .resolved(root: repository.root, originalPath: path, pathKind: nil, endpoint: repository.endpoint)
+          .resolved(
+            root: repository.root, originalPath: path, pathKind: nil, endpoint: repository.endpoint)
         })
       runtime.gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
-        repositoryStore: runtime.gitHubRepositoryStore, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
-        operationCoordinator: runtime.gitHubOperationCoordinator, restoration: runtime.gitHubRestoration,
+        repositoryStore: runtime.gitHubRepositoryStore,
+        focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+        operationCoordinator: runtime.gitHubOperationCoordinator,
+        restoration: runtime.gitHubRestoration,
         activityEventStore: runtime.activityEventStore, traceRecorder: runtime.runtimeTraceRecorder,
         backendProvider: { id in await fixture.runtime.githubBackend(for: id) },
         executorReference: runtime.gitHubWorkflowExecutorReference,
-        browserHandoff: { GitHubBrowserHandoff(destination: .systemBrowser,
-          externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in false }) })
+        browserHandoff: {
+          GitHubBrowserHandoff(
+            destination: .systemBrowser,
+            externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in false })
+        })
 
       await runtime.reconcileGitFocusedRepoRuntime()
 
@@ -50,9 +60,11 @@ final class GitHubRemoteBackendCompositionTests: XCTestCase {
       let targetID = try XCTUnwrap(runtime.gitHubWorkflowCoordinator.localTargets[tabID])
       let ready = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
       XCTAssertTrue(ready)
-      XCTAssertEqual(runtime.gitHubWorkflowCoordinator.targets[targetID]?.localRepositoryID, repository)
+      XCTAssertEqual(
+        runtime.gitHubWorkflowCoordinator.targets[targetID]?.localRepositoryID, repository)
       XCTAssertEqual(model.gitHubProjection.remoteAvailable, supported)
-      XCTAssertEqual(nativeGitHubPullRequestsProjection(model).access == .remoteUnavailable, !supported)
+      XCTAssertEqual(
+        nativeGitHubPullRequestsProjection(model).access == .remoteUnavailable, !supported)
       let probes = await fixture.transport.capabilityProbeCount
       XCTAssertGreaterThan(probes, 0)
     }
@@ -74,9 +86,13 @@ private final class GitHubBackendFixture {
   var live = true
   lazy var runtime: GitRepositoryExecutionRuntime = {
     let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { [unowned self] context in
-        let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: repository.endpoint, terminalTarget: context.contextTarget))
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { [unowned self] context in
+        let receipt = try XCTUnwrap(
+          GitRemoteExecutionReceipt(
+            endpoint: repository.endpoint, terminalTarget: context.contextTarget))
         return .init(receipt: receipt, transport: transport, isCurrent: { [unowned self] in live })
       })
     runtime.remoteRecoveryContexts = { [unowned self] endpoint in
@@ -85,13 +101,19 @@ private final class GitHubBackendFixture {
     return runtime
   }()
   init() throws {
-    let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "github-test.invalid")
-      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
-    repository = GitRepositoryID(root: "/work/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
-    context = ResolvedTerminalContextSnapshot(workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",
+    let profile = try SSHProfileEditableDraft(
+      displayName: "fixture", address: "github-test.invalid"
+    )
+    .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    repository = GitRepositoryID(
+      root: "/work/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    context = ResolvedTerminalContextSnapshot(
+      workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",
       paneKind: .sshTerminal, resolvedAt: Date(), remoteConnectionGeneration: .init(),
       remoteCapabilitySessionID: UUID().uuidString,
-      remoteCWD: RemoteLocation(authority: "github-test.invalid", path: "/elsewhere", trust: .reported), cwdSource: .sshRemote)
+      remoteCWD: RemoteLocation(
+        authority: "github-test.invalid", path: "/elsewhere", trust: .reported),
+      cwdSource: .sshRemote)
   }
 }
 
@@ -106,12 +128,18 @@ private actor GitHubBackendTransport: GitRemoteTransporting, GitHubRemoteTranspo
     await probe?()
     return supported
   }
-  func performGitHub(_ request: GitHubRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data) async throws -> GitHubRemoteResponse {
+  func performGitHub(
+    _ request: GitHubRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data
+  ) async throws -> GitHubRemoteResponse {
     throw GitRemoteTransportError.unavailable
   }
-  func performGit(_ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
-    onStart: @escaping @Sendable () -> Void) async throws -> GitRemoteResponse {
-    guard request.method == .discover, request.cwd == "/work/repo" else { throw GitRemoteTransportError.invalidRepository }
+  func performGit(
+    _ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
+    onStart: @escaping @Sendable () -> Void
+  ) async throws -> GitRemoteResponse {
+    guard request.method == .discover, request.cwd == "/work/repo" else {
+      throw GitRemoteTransportError.invalidRepository
+    }
     let json = """
       {"repositories":[{"root":"/work/repo","token":"binding"}],"exitCode":0,"didStart":false,
       "timedOut":false,"cancelled":false,"stdoutTruncated":false,"stderrTruncated":false}

@@ -46,6 +46,7 @@ public struct MainWindowView: View {
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchGitBranchAction: GitBranchPickerDispatch
   private let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch
+  private let dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch?
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction:
@@ -160,6 +161,7 @@ public struct MainWindowView: View {
             reason: "Action dispatch unavailable",
             diagnosticCode: "dispatch_unavailable")))
     },
+    dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch? = nil,
     dispatchSnippetAction:
       @escaping (
         ActionRequest,
@@ -225,7 +227,9 @@ public struct MainWindowView: View {
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
-    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = { ActivityDiagnosticsPanelController() },
+    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = {
+      ActivityDiagnosticsPanelController()
+    },
     makeDiagnosticsControllerForWindow: ((String) -> ActivityDiagnosticsPanelController)? = nil,
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
@@ -262,6 +266,7 @@ public struct MainWindowView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchGitBranchAction = dispatchGitBranchAction
     self.dispatchGitRemoteSyncAction = dispatchGitRemoteSyncAction
+    self.dispatchAsyncSnippetAction = dispatchAsyncSnippetAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
@@ -298,7 +303,9 @@ public struct MainWindowView: View {
         AppShellView(
           currentActionContext: currentActionContext,
           sidebarActionContext: sidebarActionContext,
-          imagePasteProgress: { imagePastePresentation?.progress[imagePasteWindowID] ?? ImagePasteProgress() },
+          imagePasteProgress: {
+            imagePastePresentation?.progress[imagePasteWindowID] ?? ImagePasteProgress()
+          },
           imagePasteActivityEvent: { imagePastePresentation?.activityEvent[imagePasteWindowID] },
           consumeImagePasteActivityEvent: {
             imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
@@ -333,6 +340,7 @@ public struct MainWindowView: View {
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchGitBranchAction: dispatchGitBranchAction,
           dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
+          dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
           dispatchAsyncSSHAction: dispatchAsyncSSHAction,

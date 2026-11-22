@@ -398,54 +398,32 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(result, .unavailable(expected))
   }
 
-  func testWorkspaceTabGotoRejectsIndexAboveNine() throws {
-    let database = try Self.migratedDatabase()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
+  func testWorkspaceTabGotoRejectsOutOfRangeAndNonFiniteIndices() throws {
+    for index in [10.0, .infinity] {
+      let database = try Self.migratedDatabase()
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        configuration: nil,
+        database: database,
+        runtimeTraceRecorder: Self.testTraceRecorder(),
+        copyToPasteboard: { _ in },
+        workspaceTabIDGenerator: .deterministic(prefix: "tab")
+      )
 
-    let availability = runtime.actionDispatcher.availability(
-      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(10)]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
+      let availability = runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(index)]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      )
 
-    XCTAssertEqual(
-      availability,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab index is invalid.",
-          diagnosticCode: "invalid_workspace_tab_index"
-        ))
-    )
-  }
-
-  func testWorkspaceTabGotoRejectsNonFiniteIndex() throws {
-    let database = try Self.migratedDatabase()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: Self.testTraceRecorder(),
-      copyToPasteboard: { _ in },
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-
-    let availability = runtime.actionDispatcher.availability(
-      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(.infinity)]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-
-    XCTAssertEqual(
-      availability,
-      .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab index is invalid.",
-          diagnosticCode: "invalid_workspace_tab_index"
-        ))
-    )
+      XCTAssertEqual(
+        availability,
+        .unavailable(
+          ActionUnavailable(
+            reason: "Workspace tab index is invalid.",
+            diagnosticCode: "invalid_workspace_tab_index"
+          )),
+        "Requested index: \(index)"
+      )
+    }
   }
 
   func testWorkspaceTabGotoEmitsNavigationSpanWithRequestedIndex() throws {

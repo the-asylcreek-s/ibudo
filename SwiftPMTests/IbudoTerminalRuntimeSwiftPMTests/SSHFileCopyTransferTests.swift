@@ -15,6 +15,16 @@ import Testing
       #expect(result.outcome == .uploaded)
       #expect(result.bytes == Int64(bytes.count))
       #expect(try Data(contentsOf: URL(filePath: result.path)) == bytes)
+      var quarantine = [UInt8](repeating: 0, count: 256)
+      let length = quarantine.withUnsafeMutableBytes {
+        getxattr(result.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0)
+      }
+      #expect(length > 0)
+      if length > 0 {
+        let value = String(decoding: quarantine.prefix(length), as: UTF8.self)
+        #expect(value.hasPrefix("0081;"))
+        #expect(value.contains(";Ibudo;"))
+      }
       #expect(await reader.maximumRequested <= 65_536)
       #expect(await reader.validations == 2)
       let attributes = try FileManager.default.attributesOfItem(atPath: result.path)

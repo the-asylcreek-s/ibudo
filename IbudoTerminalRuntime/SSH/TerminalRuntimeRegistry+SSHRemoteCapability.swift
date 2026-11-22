@@ -758,7 +758,7 @@ extension TerminalRuntimeRegistry {
     binding: SSHRemoteCWDProcessBinding
   ) {
     endSSHRemoteCapability(for: paneContentID)
-    guard let runtime = sshRemoteCapabilityRuntime else { return }
+    guard let runtime = sshRemoteCapabilityRuntime, let channel = binding.channel else { return }
     let generation = SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[paneContentID] = generation
     attachSSHStartupCapability(for: paneContentID, generation: generation)
@@ -800,7 +800,7 @@ extension TerminalRuntimeRegistry {
         paneContentID: paneContentID,
         processGeneration: binding.processGeneration,
         generation: generation,
-        remoteCWDChannel: binding.channel,
+        remoteCWDChannel: channel,
         ownedConnection: binding.ownedConnection,
         launchIdentity: binding.launchIdentity,
         environment: binding.capabilityEnvironment,
@@ -930,13 +930,13 @@ extension TerminalRuntimeRegistry {
   ) {
     guard let currentBinding = sshRemoteCWDBindings[paneContentID],
       currentBinding.processGeneration == binding.processGeneration,
-      currentBinding.channel.authenticates(binding.channel),
+      let channel = binding.channel, currentBinding.channel?.authenticates(channel) == true,
       currentBinding.launchIdentity == binding.launchIdentity,
       sshRemoteCapabilityGenerations[paneContentID] == generation,
       transition.paneContentID == paneContentID,
       transition.processGeneration == binding.processGeneration,
       transition.capabilityGeneration == generation,
-      transition.channel.authenticates(binding.channel),
+      transition.channel.authenticates(channel),
       transition.launchIdentity == binding.launchIdentity,
       let capabilitySnapshot = sshRemoteCapabilitySnapshots[paneContentID],
       transition.revision

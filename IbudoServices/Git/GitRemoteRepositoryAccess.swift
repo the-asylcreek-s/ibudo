@@ -16,17 +16,20 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     return repositories.first { $0.root == repositoryID.root }
   }
 
-  public func bindCapturedRepository(_ repositoryID: GitRepositoryID, requestID: GitRequestID) async throws
+  public func bindCapturedRepository(_ repositoryID: GitRepositoryID, requestID: GitRequestID)
+    async throws
     -> GitRemoteRepositoryBinding?
   {
     guard repositoryID.endpoint == receipt.endpoint,
-      let captured = GitRemoteExecutionReceipt(endpoint: receipt.endpoint,
+      let captured = GitRemoteExecutionReceipt(
+        endpoint: receipt.endpoint,
         terminalTarget: receipt.terminalTarget, repositoryRoot: repositoryID.root)
     else { throw GitRemoteTransportError.staleContext }
     var request = GitRemoteRequest(method: .discover)
     request.cwd = repositoryID.root
     request.correlationID = requestID.rawValue
-    let response = try await transport.performGit(request, receipt: captured, input: Data(), onStart: {})
+    let response = try await transport.performGit(
+      request, receipt: captured, input: Data(), onStart: {})
     guard response.result.exitCode == 0 else { throw GitRemoteTransportError.unavailable }
     return response.result.repositories?.first { $0.root == repositoryID.root }
   }
@@ -40,7 +43,8 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     var request = GitRemoteRequest(method: .discover)
     request.cwd = cwd
     request.correlationID = requestID.rawValue
-    let response = try await transport.performGit(request, receipt: receipt, input: Data(), onStart: {})
+    let response = try await transport.performGit(
+      request, receipt: receipt, input: Data(), onStart: {})
     guard response.result.exitCode == 0 else { throw GitRemoteTransportError.unavailable }
     repositories = response.result.repositories ?? []
     return repositories.map { GitRepositoryID(root: $0.root, endpoint: receipt.endpoint) }
@@ -56,7 +60,9 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     return unavailable(.notARepository)
   }
 
-  public func directChildDirectories(in context: GitRepositoryDiscoveryContext) async throws -> [String] {
+  public func directChildDirectories(in context: GitRepositoryDiscoveryContext) async throws
+    -> [String]
+  {
     guard context.endpoint == receipt.endpoint,
       context.path == receipt.terminalTarget.path.map(GitRepositoryPath.lexicalRoot)
     else { throw GitRemoteTransportError.staleContext }
@@ -64,26 +70,35 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
   }
 
   private func unavailable(_ code: GitErrorCode) -> GitRepositoryResolution {
-    .unavailable(error: GitContractError(
-      code: code, diagnosticCode: "remote_git_discovery", retrySuitability: .retryable,
-      message: "Remote repository discovery unavailable."))
+    .unavailable(
+      error: GitContractError(
+        code: code, diagnosticCode: "remote_git_discovery", retrySuitability: .retryable,
+        message: "Remote repository discovery unavailable."))
   }
 }
 
 public struct GitRemoteRepositoryFiles: Sendable {
   public let repositoryID: GitRepositoryID
-  private let receipt: GitRemoteExecutionReceipt
+  private let execute: @Sendable (GitRemoteRequest, Data) async throws -> GitRemoteResponse
   private let binding: GitRemoteRepositoryBinding
-  private let transport: any GitRemoteTransporting
 
   public init(
     receipt: GitRemoteExecutionReceipt, binding: GitRemoteRepositoryBinding,
     transport: any GitRemoteTransporting
   ) {
-    self.receipt = receipt
+    self.execute = { request, input in
+      try await transport.performGit(request, receipt: receipt, input: input, onStart: {})
+    }
     self.binding = binding
     self.repositoryID = GitRepositoryID(root: binding.root, endpoint: receipt.endpoint)
-    self.transport = transport
+  }
+
+  public init(server: ServerGitService, binding: ServerGitRepositoryBinding) {
+    self.binding = binding.repository
+    repositoryID = binding.repositoryID
+    execute = { request, input in
+      try await server.performGit(request, binding: binding, input: input, onStart: {})
+    }
   }
 
   public func stat(path: String) async throws -> GitRemoteResult {
@@ -114,7 +129,7 @@ public struct GitRemoteRepositoryFiles: Sendable {
   }
 
   private func perform(_ request: GitRemoteRequest) async throws -> GitRemoteResult {
-    let response = try await transport.performGit(request, receipt: receipt, input: Data(), onStart: {})
+    let response = try await execute(request, Data())
     guard response.result.exitCode == 0 else { throw GitRemoteTransportError.invalidRepository }
     return response.result
   }
@@ -127,8 +142,10 @@ extension GitRemoteRepositoryFiles: GitConflictFileAccess {
     return try decodeConflictCapture(response.stdout)
   }
 
-  func replace(repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
-    data: Data, contextMatches: @escaping @Sendable () async -> Bool = { true }) async throws -> GitConflictFileCapture {
+  func replace(
+    repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
+    data: Data, contextMatches: @escaping @Sendable () async -> Bool = { true }
+  ) async throws -> GitConflictFileCapture {
     guard repositoryID == self.repositoryID else { throw GitConflictServiceError.contextChanged }
     let input = try JSONEncoder().encode(GitConflictWriteRequest(expected: expected, data: data))
     guard await contextMatches() else { throw GitConflictServiceError.contextChanged }
@@ -136,16 +153,19 @@ extension GitRemoteRepositoryFiles: GitConflictFileAccess {
     do {
       let capture = try decodeConflictCapture(response.stdout)
       guard capture.data == data, capture.indexState == expected.indexState,
-        capture.operationIdentity == expected.operationIdentity, capture.markerWidth == expected.markerWidth else {
+        capture.operationIdentity == expected.operationIdentity,
+        capture.markerWidth == expected.markerWidth
+      else {
         throw GitConflictServiceError.outcomeUncertain
       }
       return capture
-    }
-    catch { throw GitConflictServiceError.outcomeUncertain }
+    } catch { throw GitConflictServiceError.outcomeUncertain }
   }
 
-  func stage(repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
-    contextMatches: @escaping @Sendable () async -> Bool = { true }) async throws {
+  func stage(
+    repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
+    contextMatches: @escaping @Sendable () async -> Bool = { true }
+  ) async throws {
     guard repositoryID == self.repositoryID else { throw GitConflictServiceError.contextChanged }
     let input = try JSONEncoder().encode(GitConflictWriteRequest(expected: expected))
     guard await contextMatches() else { throw GitConflictServiceError.contextChanged }
@@ -154,13 +174,18 @@ extension GitRemoteRepositoryFiles: GitConflictFileAccess {
 
   private func decodeConflictCapture(_ data: Data) throws -> GitConflictFileCapture {
     let capture = try JSONDecoder().decode(GitConflictFileCapture.self, from: data)
-    guard capture.data.count <= GitConflictFileCapture.byteLimit, (1...1024).contains(capture.markerWidth) else {
-      throw GitConflictServiceError.unsupported("The remote conflict exceeds the supported text or marker-size limit.")
+    guard capture.data.count <= GitConflictFileCapture.byteLimit,
+      (1...1024).contains(capture.markerWidth)
+    else {
+      throw GitConflictServiceError.unsupported(
+        "The remote conflict exceeds the supported text or marker-size limit.")
     }
     return capture
   }
 
-  private func conflictRequest(method: GitRemoteMethod, path: String, input: Data = Data()) async throws -> GitRemoteResponse {
+  private func conflictRequest(method: GitRemoteMethod, path: String, input: Data = Data())
+    async throws -> GitRemoteResponse
+  {
     var request = request(method)
     request.path = path
     request.inputBytes = input.count
@@ -170,15 +195,17 @@ extension GitRemoteRepositoryFiles: GitConflictFileAccess {
     let mutating = method != .conflictRead
     let response: GitRemoteResponse
     do {
-      response = try await transport.performGit(request, receipt: receipt, input: input, onStart: {})
+      response = try await execute(request, input)
     } catch GitRemoteTransportError.interrupted(let started, let dispatched) {
       if mutating && (started || dispatched) { throw GitConflictServiceError.outcomeUncertain }
-      throw GitConflictServiceError.unavailable("The remote connection was interrupted. Reconnect and refresh.")
+      throw GitConflictServiceError.unavailable(
+        "The remote connection was interrupted. Reconnect and refresh.")
     } catch GitRemoteTransportError.staleContext {
       throw GitConflictServiceError.contextChanged
     } catch {
       if mutating { throw GitConflictServiceError.outcomeUncertain }
-      throw GitConflictServiceError.unavailable("Remote conflict resolution is unavailable. Reconnect and refresh.")
+      throw GitConflictServiceError.unavailable(
+        "Remote conflict resolution is unavailable. Reconnect and refresh.")
     }
     if response.result.timedOut || response.result.cancelled || response.result.stdoutTruncated {
       if mutating { throw GitConflictServiceError.outcomeUncertain }
@@ -189,10 +216,12 @@ extension GitRemoteRepositoryFiles: GitConflictFileAccess {
       case "conflict_stale": throw GitConflictServiceError.staleSnapshot
       case "conflict_uncertain": throw GitConflictServiceError.outcomeUncertain
       case "conflict_unsupported":
-        throw GitConflictServiceError.unsupported("This conflict type or file metadata is unsupported. Resolve it with Git or an editor.")
+        throw GitConflictServiceError.unsupported(
+          "This conflict type or file metadata is unsupported. Resolve it with Git or an editor.")
       default:
         if mutating && response.result.didStart { throw GitConflictServiceError.outcomeUncertain }
-        throw GitConflictServiceError.unavailable("Remote Git could not safely process this conflict. Refresh and try again.")
+        throw GitConflictServiceError.unavailable(
+          "Remote Git could not safely process this conflict. Refresh and try again.")
       }
     }
     return response

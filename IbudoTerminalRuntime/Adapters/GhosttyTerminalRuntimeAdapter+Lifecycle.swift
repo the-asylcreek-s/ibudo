@@ -4,7 +4,40 @@ import Foundation
 import GhosttyTerminal
 import IbudoCore
 
+/// Long enough that tabs switched between often stay warm; a release costs a snapshot replay on reveal.
+private let hiddenSurfaceReleaseDelay: DispatchTimeInterval = .seconds(300)
+
 extension GhosttyTerminalRuntimeAdapter {
+  public func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive,
+      handle.localServerSession != nil
+    else { return }
+    handle.view.setSurfaceVisible(visible)
+    handle.hiddenSurfaceReleaseWorkItem?.cancel()
+    handle.hiddenSurfaceReleaseWorkItem = nil
+    if visible {
+      guard handle.view.isSurfaceReleased else { return }
+      handle.view.restoreSurface()
+      (handle.view as? IbudoGhosttyTerminalView)?.retrySurfaceCreationFromAdapter()
+      return
+    }
+    // The local server keeps the screen and scrollback, so a long-hidden surface is freed and
+    // rebuilt from the server's snapshot on reveal, like a hidden tab at launch.
+    let workItem = DispatchWorkItem { [weak self, weak handle] in
+      MainActor.assumeIsolated {
+        guard let self, let handle, handle.isLive, self.handles[paneContentID] === handle else { return }
+        handle.hiddenSurfaceReleaseWorkItem = nil
+        handle.view.releaseSurface()
+      }
+    }
+    handle.hiddenSurfaceReleaseWorkItem = workItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + hiddenSurfaceReleaseDelay, execute: workItem)
+  }
+
+  public func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool {
+    handles[paneContentID]?.localServerSession != nil
+  }
+
   public func close(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
@@ -40,9 +73,8 @@ extension GhosttyTerminalRuntimeAdapter {
     let hasLiveSSHSession = handle.sshSession != nil
     let ghosttyNeedsConfirmation =
       handle.state == .running && closeConfirmationPredicate(paneContentID, handle.view)
-    let shouldConfirmClose =
-      handle.state == .running
-      && (hasLiveSSHSession || ghosttyNeedsConfirmation)
+    let shouldConfirmClose = handle.localServerSession.map { $0.hasStarted && $0.busy }
+      ?? (handle.state == .running && (hasLiveSSHSession || ghosttyNeedsConfirmation))
 
     switch reason {
     case .userRequested where shouldConfirmClose:
@@ -64,6 +96,7 @@ extension GhosttyTerminalRuntimeAdapter {
 
     handle.stateBeforeClose = handle.state
     handle.state = .closing
+    handle.localServerSession?.terminate()
     handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
   }
@@ -275,7 +308,7 @@ extension GhosttyTerminalRuntimeAdapter {
   }
 
   func shouldAttemptSurfaceCreation(for paneContentID: PaneContentID) -> Bool {
-    guard let handle = handles[paneContentID], handle.isLive else {
+    guard let handle = handles[paneContentID], handle.isLive, !handle.view.isSurfaceReleased else {
       return false
     }
     return surfaceReadiness(for: handle) == .ready
@@ -291,6 +324,7 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.surfaceCreationRetryWorkItem?.cancel()
     handle.surfaceCreationRetryWorkItem = nil
     handle.surfaceReadiness.recordSurfaceAttached()
+    handle.localServerSession?.attachSurface()
     handle.state = .running
     handle.sshOutputBridge?.flushIfSurfaceAvailable()
     scheduleDeferredResize(for: paneContentID)
@@ -302,6 +336,7 @@ extension GhosttyTerminalRuntimeAdapter {
       return
     }
     handle.surfaceReadiness.recordSurfaceDetached()
+    handle.localServerSession?.detachSurface()
     guard handle.sshSession == nil else {
       return
     }
@@ -315,6 +350,7 @@ extension GhosttyTerminalRuntimeAdapter {
       return
     }
 
+    guard handle.localServerSession == nil else { return }
     handle.state = .closing
     guard !processAlive else {
       return

@@ -22,7 +22,11 @@ struct FilesRuntimeAssembly {
 
 @MainActor
 enum FilesRuntimeComposition {
+  static let serverFiles = ServerFilesService(
+    client: ServerServiceClient(
+      transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
   private struct PreviewTreeInputs {
+    let services: FilesRuntimeServices
     let previewLoader: LocalFilePreviewRuntimeLoader?
     let treeLoader: LocalFileTreeRuntimeLoader?
     let runtimeTraceRecorder: RuntimeTraceRecorder
@@ -34,6 +38,7 @@ enum FilesRuntimeComposition {
   }
 
   struct SearchWatchInputs {
+    let services: FilesRuntimeServices
     let database: AppDatabase
     let runtimeSearcher: FileSearchRuntimeCachedSearcher?
     let localWatchStarter: LocalFileWatchStarter?
@@ -51,6 +56,7 @@ enum FilesRuntimeComposition {
     let runtimeReference = foundation.runtimeReference
     return makePreviewTreeAssembly(
       inputs: PreviewTreeInputs(
+        services: inputs.services,
         previewLoader: inputs.localPreviewLoader,
         treeLoader: inputs.localTreeLoader,
         runtimeTraceRecorder: foundation.traceRecorder,
@@ -94,7 +100,7 @@ enum FilesRuntimeComposition {
         )
       }
       ?? FilePreviewRuntimeStore(
-        service: LocalFilePreviewService(),
+        loader: inputs.services.preview,
         traceRecorder: runtimeTraceRecorder,
         contextUpdateHandler: contextUpdateHandler
       )
@@ -123,10 +129,11 @@ enum FilesRuntimeComposition {
         )
       }
       ?? FileTreeRuntimeStore(
-        service: LocalFileTreeService(),
+        loader: inputs.services.tree,
         traceRecorder: runtimeTraceRecorder,
         listingFailureObserver: listingFailureObserver
       )
+    if treeLoader == nil { treeStore.serverFiles = inputs.services.server }
     return FilesPreviewTreeAssembly(previewStore: previewStore, treeStore: treeStore)
   }
 
@@ -144,6 +151,7 @@ enum FilesRuntimeComposition {
     )
     let fileSearchRuntimeStore = FileSearchRuntimeStore(
       indexStore: indexStore,
+      rebuildIndex: inputs.services.index,
       searchRecords: inputs.runtimeSearcher,
       recordActivity: { [activityEventStore] draft in
         _ = try? activityEventStore.append(draft)
@@ -151,9 +159,7 @@ enum FilesRuntimeComposition {
       traceRecorder: runtimeTraceRecorder
     )
     let localFileWatchStarter =
-      inputs.localWatchStarter ?? { scope in
-        await LocalFileWatchService().startWatching(scope)
-      }
+      inputs.localWatchStarter ?? inputs.services.watch
     let fileTreeRuntimeStore = previewTree.treeStore
     let filePreviewRuntimeStore = previewTree.previewStore
     let fileWatchRefreshCoordinator = FileWatchRefreshCoordinator(
@@ -273,6 +279,7 @@ enum FilesRuntimeComposition {
           workspaceID: WorkspaceID(result.diagnostics.workspaceID),
           workspaceTabID: workspaceTabID,
           paneID: PaneContentID(result.diagnostics.sourcePaneContentID),
+          cwd: LocalFileTreeDiagnostics.displayPath(result.diagnostics.directoryPath),
           scopeType: .panel,
           scopeID: PanelModeID.files.rawValue
         ),

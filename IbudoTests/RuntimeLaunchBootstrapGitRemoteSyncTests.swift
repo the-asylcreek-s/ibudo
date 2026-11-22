@@ -177,6 +177,10 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     let events = try store.recent(limit: 10, filter: ActivityEventFilter(category: .git))
     XCTAssertEqual(events.count, 1)
     XCTAssertEqual(events.first?.draft.status, .succeeded)
+    XCTAssertEqual(events.first?.draft.summary, "Git fetch: completed.")
+    XCTAssertEqual(events.first?.draft.context.repoPath, request.authority.repositoryID.root)
+    XCTAssertEqual(events.first?.draft.context.workspaceTabID, request.workspaceTabID)
+    XCTAssertEqual(events.first?.draft.context.paneID, request.sourcePaneContentID)
     let trace = lines.lines.joined(separator: "\n")
     for phase in [
       "git.remote.requested", "git.remote.preflight_started",

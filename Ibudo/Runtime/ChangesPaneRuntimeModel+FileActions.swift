@@ -90,7 +90,8 @@ extension ChangesPaneRuntimeModel {
           outcomeGeneration = receipt?.paneAcquisitionGeneration ?? outcomeGeneration
           await submitSharedRefresh(
             repositoryID,
-            effect
+            effect,
+            []
           )
         } else if let self, !self.isClosed {
           self.startRefresh(operationID: operationID, trigger: .mutation)

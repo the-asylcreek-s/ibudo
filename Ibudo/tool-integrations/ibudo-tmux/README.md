@@ -25,6 +25,11 @@ its identity synchronized automatically.
 Each accepted heartbeat refreshes active-pane context so shell CWD changes reach
 panels without another user action; the default heartbeat interval remains 10 seconds.
 
+Managed SSH clients use the bundled remote helper to publish active-pane context.
+Remote monitor startup uses standard shell utilities and does not require Ruby.
+It checks the private integration directory and helper ownership/permissions before
+executing the helper, including when the helper is a versioned-file symlink.
+
 For immediate directory updates, the shell inside tmux must emit OSC 7 at its
 prompt, and tmux must forward it to Ibudo. With tmux 3.7c, add these settings to
 your tmux configuration to enable forwarding for all future client attachments:

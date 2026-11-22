@@ -10,6 +10,7 @@ public struct SSHProfilesPanelView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchAsync: SSHProfilesPanelAsyncActionDispatch
   private let refresh: () -> Void
+  @FocusState private var searchFocused: Bool
 
   public init(
     model: SSHProfilesPanelModel,
@@ -46,7 +47,9 @@ public struct SSHProfilesPanelView: View {
         SSHProfilesPanelActionFailure(
           presentation: failure,
           retry: failure.offersRetry
-            ? { state.retryFailure(context: context(), using: dispatch) }
+            ? {
+              Task { try? await state.retryFailureAsync(context: context(), using: dispatchAsync) }
+            }
             : nil,
           dismiss: state.dismissFailure
         )
@@ -56,6 +59,7 @@ public struct SSHProfilesPanelView: View {
       }
       content
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(AppChromeStyle.regionSunkenFill)
   }
 
@@ -84,6 +88,7 @@ public struct SSHProfilesPanelView: View {
         }
 
         TextField("", text: $state.query)
+          .focused($searchFocused)
           .textFieldStyle(.plain)
           .font(AppChromeStyle.bodyFont(size: 12))
           .foregroundStyle(AppChromeStyle.primaryText)
@@ -203,7 +208,12 @@ public struct SSHProfilesPanelView: View {
             row: row,
             selected: state.selectedProfileID == row.profile.id,
             select: { state.selectedProfileID = row.profile.id },
-            connect: performAsync,
+            connect: { request in
+              // A button click keeps the search field editing; the new terminal must get the keyboard.
+              guard !state.mutationPending else { return }
+              searchFocused = false
+              performAsync(request)
+            },
             perform: perform
           )
         }
@@ -232,7 +242,7 @@ public struct SSHProfilesPanelView: View {
   }
 
   private func perform(_ request: ActionRequest) {
-    state.dispatch(request, context: context(), using: dispatch)
+    performAsync(request)
   }
 
   private func performAsync(_ request: ActionRequest) {
@@ -268,6 +278,7 @@ private struct SSHProfilePanelRow: View {
         Button(action: select) {
           Text(row.profile.displayName)
             .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+            .foregroundStyle(AppChromeStyle.primaryText)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -578,7 +589,7 @@ private struct SSHProfileConfirmationDialogModifier: ViewModifier {
         state.confirmationActionTitle,
         role: prompt.destructive ? .destructive : nil
       ) {
-        if let dispatchAsync, !presentsForEditor {
+        if let dispatchAsync {
           guard let captured = state.capturePendingConfirmationForAsyncDispatch() else { return }
           let capturedContext = context()
           Task { @MainActor in

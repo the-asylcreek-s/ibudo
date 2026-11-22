@@ -273,7 +273,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
-  func testRestoreApplicationRecordsApplyAndLaunchDiagnostics() throws {
+  func testRestoreApplicationRecordsApplyAndPreparationDiagnostics() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
     let applyRecord = try XCTUnwrap(
@@ -285,9 +285,9 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertTrue(applyRecord.contains(#""session.pane_count":3"#))
     XCTAssertTrue(applyRecord.contains(#""session.restored_terminal_count":3"#))
 
-    let launchRecords = harness.traceLines.records(named: "terminal.restore.launch")
-    XCTAssertEqual(launchRecords.count, 3)
-    XCTAssertTrue(launchRecords.contains { $0.contains(#""pane_content_id":"pane-c""#) })
+    let preparationRecords = harness.traceLines.records(named: "terminal.restore.prepare")
+    XCTAssertEqual(preparationRecords.count, 3)
+    XCTAssertTrue(preparationRecords.contains { $0.contains(#""pane_content_id":"pane-c""#) })
     XCTAssertFalse(harness.traceLines.contains("raw-secret"))
     XCTAssertFalse(harness.traceLines.contains("SECRET_TOKEN"))
   }
@@ -305,7 +305,8 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(event.context.paneID, "pane-ssh-invalid")
     XCTAssertEqual(event.context.paneKind, .sshTerminal)
     XCTAssertEqual(event.diagnosticCode, "invalid_ssh_terminal_context")
-    XCTAssertTrue(event.metadata.isEmpty)
+    XCTAssertEqual(Set(event.metadata.keys), ["producer_kind", "producer_instance"])
+    XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
     XCTAssertFalse(harness.traceLines.contains("-bad"))
     XCTAssertFalse(harness.traceLines.contains(#""argv""#))
   }

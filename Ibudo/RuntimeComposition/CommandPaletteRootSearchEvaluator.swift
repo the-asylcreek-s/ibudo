@@ -23,6 +23,23 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
   private let fileSearch = FileSearchQueryService()
   private let searchEngine = RootSearchEngine()
 
+  static func rank(
+    _ query: RootSearchQuery, rows: [RootSearchRow], usage: [ActionID: Int],
+    context: RootSearchContext, limit: Int
+  ) async throws -> [RootSearchSection] {
+    let task = Task.detached(priority: Task.currentPriority) {
+      try Task.checkCancellation()
+      return RootSearchEngine().search(
+        query, rows: rows, usage: usage, context: context, limit: limit
+      ).sections
+    }
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
   func evaluate(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> CommandPaletteRootSearchEvaluation {
@@ -55,22 +72,34 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
   func fileRows(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> [RootSearchRow] {
-    guard !snapshot.query.normalized.isEmpty, let root = snapshot.fileRoot else {
-      return []
+    guard let root = snapshot.fileRoot else { return [] }
+    let query = FileSearchQuery(
+      rawText: snapshot.query.rawValue, includeHidden: true, includeStaticNoise: true)
+    // Include used files before truncation, even when alphabetical candidates fill the query limit.
+    var records: [FileSearchRecord] = []
+    for record in snapshot.fileRecords {
+      try Task.checkCancellation()
+      guard record.rootPath == root.rootPath, record.kind == .file,
+        (snapshot.usage[FileSearchRootSearchSource.usageID(for: record)] ?? 0) > 0,
+        snapshot.query.normalized.isEmpty
+          || FileSearchPolicy.score(record: record, query: query) > 0
+      else { continue }
+      records.append(record)
     }
-    let result = try await fileSearch.query(
-      records: snapshot.fileRecords,
-      root: root,
-      query: FileSearchQuery(
-        rawText: snapshot.query.rawValue,
-        includeHidden: true,
-        includeStaticNoise: true
-      ),
-      limit: FileSearchPolicy.defaultQueryLimit
-    )
+    if !snapshot.query.normalized.isEmpty {
+      let result = try await fileSearch.query(
+        records: snapshot.fileRecords, root: root, query: query,
+        limit: FileSearchPolicy.defaultQueryLimit)
+      let used = Set(records.map(\.id))
+      records += result.results.map(\.record).filter { !used.contains($0.id) }
+    }
     try Task.checkCancellation()
-    return FileSearchRootSearchSource(root: root, records: result.results.map(\.record))
+    let rows = FileSearchRootSearchSource(root: root, records: records, limit: records.count)
       .rows(context: snapshot.context)
+    return RootSearchEngine().search(
+      snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,
+      limit: FileSearchPolicy.defaultQueryLimit
+    ).sections.flatMap(\.rows)
   }
 
   private func milliseconds(

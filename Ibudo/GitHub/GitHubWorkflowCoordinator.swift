@@ -6,7 +6,8 @@ import IbudoDiagnostics
 import IbudoServices
 import IbudoStorage
 
-typealias GitHubBackendProvider = @MainActor @Sendable (GitRepositoryID) async -> GitHubRemoteBackend?
+typealias GitHubBackendProvider =
+  @MainActor @Sendable (GitRepositoryID) async -> GitHubRemoteBackend?
 
 @MainActor
 final class GitHubWorkflowCoordinator {
@@ -36,12 +37,14 @@ final class GitHubWorkflowCoordinator {
   var pendingConfirmations: [ActionConfirmationID: PendingConfirmation] = [:]
   var isTerminating = false
   var activeMutationCount = 0
+  var checkoutProgress: [GitRepositoryID: GitHubCheckoutProgress] = [:]
   var activeReads: [UUID: ActiveRead] = [:]
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
-  var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] = [:]
+  var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
+    [:]
   var branchDivergence: [WorkspaceTabID: (ahead: Int, behind: Int)] = [:]
 
   struct ActiveRead {
@@ -122,9 +125,10 @@ final class GitHubWorkflowCoordinator {
     guard case .string(let targetID) = request.payload["target_id"],
       let target = targets[targetID], let repo = context.repo,
       context.workspaceTab?.id == target.workspaceTabID,
-      (target.localRepositoryID.endpoint == .local
-        || focusedRepoStore.model(for: target.workspaceTabID)?.state.resolvedContext?.repositoryID == target.localRepositoryID),
-      GitRepositoryPath.normalizedRoot(repo.root, endpoint: target.localRepositoryID.endpoint) == target.localRepositoryID.root,
+      target.localRepositoryID.endpoint == .local
+        || focusedRepoStore.model(for: target.workspaceTabID)?.state.resolvedContext?.repositoryID
+          == target.localRepositoryID,
+      GitRepositoryPath.lexicalRoot(repo.root) == target.localRepositoryID.root,
       repo.contextGeneration == target.contextGeneration
     else {
       return .unavailable(
@@ -133,8 +137,21 @@ final class GitHubWorkflowCoordinator {
           diagnosticCode: "stale_github_target"))
     }
     if target.localRepositoryID.endpoint != .local,
-      !remoteAvailableRepositories.contains(target.localRepositoryID) {
+      !remoteAvailableRepositories.contains(target.localRepositoryID)
+    {
       return .unavailable(GitHubActionHandlers.remoteUnavailable())
+    }
+    if request.id == "github.cancel_checkout" {
+      return checkoutProgress[target.localRepositoryID] == .running
+        ? .available : .unavailable(Self.staleAuthorityReason())
+    }
+    if Self.mutationActionIDs.contains(request.id),
+      checkoutProgress[target.localRepositoryID] != nil
+    {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "A pull request checkout is already running.",
+          diagnosticCode: "github_checkout_pending"))
     }
     guard readyTargetIDs.contains(targetID) else {
       return .unavailable(Self.staleAuthorityReason())
@@ -160,6 +177,15 @@ final class GitHubWorkflowCoordinator {
       return .unavailable(Self.staleAuthorityReason())
     }
     return .available
+  }
+
+  func cancelCheckout(targetID: String) async -> GitActionResult {
+    guard let target = targets[targetID], checkoutProgress[target.localRepositoryID] == .running
+    else { return .unavailable(Self.staleAuthorityReason()) }
+    checkoutProgress[target.localRepositoryID] = .cancelling
+    executorReference.executor.cancelCheckout(repositoryID: target.localRepositoryID)
+    await reprojectMatchingTargets(for: targetID)
+    return .succeeded
   }
 
   func openPullRequest(
@@ -353,8 +379,11 @@ final class GitHubWorkflowCoordinator {
     summary: GitHubPullRequestSummary
   ) async -> WorkflowAuthority? {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        await self.prepareMergePresentation(targetID: targetID, target: target, authority: authority, summary: summary)
+      return await GitHubEnvironmentScope.withRepository(
+        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)
+      ) {
+        await self.prepareMergePresentation(
+          targetID: targetID, target: target, authority: authority, summary: summary)
       }
     }
     do {
@@ -453,7 +482,8 @@ final class GitHubWorkflowCoordinator {
       if let repositoryID = targets[targetID]?.localRepositoryID, repositoryID.endpoint != .local {
         remoteAvailableRepositories.remove(repositoryID)
         if let backend = await backendProvider(repositoryID), await backend.isAvailable(),
-          targetReadinessTokens[targetID] == token, targets[targetID] != nil {
+          targetReadinessTokens[targetID] == token, targets[targetID] != nil
+        {
           remoteAvailableRepositories.insert(repositoryID)
         }
       }
@@ -623,7 +653,9 @@ final class GitHubWorkflowCoordinator {
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+      return await GitHubEnvironmentScope.withRepository(
+        target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)
+      ) {
         await self.createMutationAuthority(targetID: targetID, formID: formID)
       }
     }
@@ -827,7 +859,7 @@ final class GitHubWorkflowCoordinator {
       repository: repository, repositoryTargetID: targetID,
       currentPullRequestTargetID: nil,
       pullRequestTargetIDs: pullRequestTargetIDs,
-      operationOwnership: ownership,
+      operationOwnership: ownership, checkoutProgress: checkoutProgress[target.localRepositoryID],
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
       accessFailure: accessFailures[target.localRepositoryID],
@@ -847,7 +879,7 @@ final class GitHubWorkflowCoordinator {
     }
     activeMutationCount += 1
     defer { finishActiveMutation() }
-    let operationID = beginActivity(actionID: actionID)
+    let operationID = beginActivity(actionID: actionID, targetID: targetID)
     guard let target = targets[targetID],
       let authority = suppliedAuthority ?? validatedAuthority(for: actionID, target: target)
     else {
@@ -859,6 +891,16 @@ final class GitHubWorkflowCoordinator {
         diagnosticCode: result.diagnosticCode)
       return result
     }
+    if actionID == "github.checkout_pull_request" {
+      guard checkoutProgress[authority.binding.localRepositoryID] == nil else {
+        finishActivity(
+          operationID: operationID, actionID: actionID, outcome: .notApplied,
+          diagnosticCode: "github_checkout_pending")
+        return .init(
+          dispatchResult: .unavailable(Self.staleAuthorityReason()), outcome: .notApplied)
+      }
+      checkoutProgress[authority.binding.localRepositoryID] = .running
+    }
     let result = await hook(
       WorkflowMutationInvocation(
         targetID: targetID, authority: authority, formID: formID,
@@ -868,9 +910,13 @@ final class GitHubWorkflowCoordinator {
         publishOperationState: { [weak self] in
           await self?.reprojectMatchingTargets(for: targetID)
         }))
+    if actionID == "github.checkout_pull_request" {
+      checkoutProgress[authority.binding.localRepositoryID] = nil
+    }
     finishActivity(
       operationID: operationID, actionID: actionID, outcome: result.outcome,
       diagnosticCode: result.diagnosticCode)
+    if actionID == "github.checkout_pull_request" { await reprojectMatchingTargets(for: targetID) }
     return result
   }
 
@@ -919,8 +965,13 @@ final class GitHubWorkflowCoordinator {
     return pending
   }
 
-  func beginActivity(actionID: ActionID) -> String {
-    activityRecorder.begin(actionID: actionID)
+  func beginActivity(actionID: ActionID, targetID: String? = nil) -> String {
+    let target = targetID.flatMap { targets[$0] }
+    return activityRecorder.begin(actionID: actionID,
+      context: ActivityEventContext(workspaceTabID: target?.workspaceTabID,
+        repoPath: target.flatMap { $0.localRepositoryID.endpoint == .local ? $0.localRepositoryID.root : nil },
+        scopeType: .repo),
+      displayName: target?.pullRequest.map { "Pull request #\($0.id.number)" })
   }
 
   func finishActivity(

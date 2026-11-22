@@ -6,6 +6,7 @@ public enum ActivityEventStoreReclassificationError: Error, Equatable, Sendable 
   case missingEvent
   case notGitHubEvent
   case categoryMismatch
+  case foreignProducer
 }
 
 public struct ActivityEventReclassification: Equatable, Sendable {
@@ -68,6 +69,10 @@ public struct GitHubActivityEventReclassification: Equatable, Sendable {
 public struct ActivityEventStore: Sendable {
   private let database: AppDatabase
   private let redactor: ActivityEventRedactor
+  private static let producerInstance = UUID().uuidString
+  private static let producerKeys: Set<String> = [
+    "producer_kind", "producer_instance", "owning_server", "epoch",
+  ]
   private static let insertActivityEventSQL = """
     INSERT INTO activity_events (
       id,
@@ -163,16 +168,24 @@ public struct ActivityEventStore: Sendable {
       guard existing.category == update.expectedCategory else {
         throw ActivityEventStoreReclassificationError.categoryMismatch
       }
+      guard existing.metadata["producer_kind"] != .string("server") else {
+        throw ActivityEventStoreReclassificationError.foreignProducer
+      }
+      var metadata = update.metadata.filter { !Self.producerKeys.contains($0.key) }
+      metadata.merge(existing.metadata.filter { Self.producerKeys.contains($0.key) }) { _, old in
+        old
+      }
       let draft = try redactor.sanitize(
         ActivityEventDraft(
           id: existing.id, occurredAt: existing.occurredAt,
           category: update.expectedCategory,
           eventType: update.eventType, severity: update.severity, status: update.status,
-          summary: update.summary, message: update.message ?? existing.message, actionID: existing.actionID,
+          summary: update.summary, message: update.message ?? existing.message,
+          actionID: existing.actionID,
           diagnosticCode: update.diagnosticCode, recovery: update.recovery ?? existing.recovery,
           durationMS: update.durationMS ?? existing.durationMS,
           attentionState: existing.attentionState,
-          context: existing.context, metadata: update.metadata, traceID: existing.traceID,
+          context: existing.context, metadata: metadata, traceID: existing.traceID,
           spanID: existing.spanID))
       try db.execute(
         sql: """
@@ -183,7 +196,11 @@ public struct ActivityEventStore: Sendable {
           """,
         arguments: [
           draft.eventType, draft.severity.rawValue, draft.status.rawValue, draft.summary,
-          draft.diagnosticCode, serializeMetadata(draft.metadata), draft.message, draft.recovery?.rawValue,
+          draft.diagnosticCode,
+          serializeMetadata(
+            draft.metadata.merging(
+              existing.metadata.filter { Self.producerKeys.contains($0.key) }
+            ) { _, existing in existing }), draft.message, draft.recovery?.rawValue,
           draft.durationMS, draft.id,
           update.expectedCategory.rawValue,
         ])
@@ -192,7 +209,20 @@ public struct ActivityEventStore: Sendable {
   }
 
   private func sanitizeDrafts(_ drafts: [ActivityEventDraft]) throws -> [ActivityEventDraft] {
-    try drafts.map { try redactor.sanitize($0) }
+    try drafts.map { draft in
+      let sanitized = try redactor.sanitize(draft)
+      var metadata = sanitized.metadata.filter { !Self.producerKeys.contains($0.key) }
+      metadata["producer_kind"] = .string("client")
+      metadata["producer_instance"] = .string(Self.producerInstance)
+      return ActivityEventDraft(
+        id: sanitized.id, occurredAt: sanitized.occurredAt, category: sanitized.category,
+        eventType: sanitized.eventType, severity: sanitized.severity, status: sanitized.status,
+        summary: sanitized.summary, message: sanitized.message, actionID: sanitized.actionID,
+        diagnosticCode: sanitized.diagnosticCode, recovery: sanitized.recovery,
+        durationMS: sanitized.durationMS, attentionState: sanitized.attentionState,
+        context: sanitized.context, metadata: metadata,
+        traceID: sanitized.traceID, spanID: sanitized.spanID)
+    }
   }
 
   private func append(drafts: [ActivityEventDraft], into db: Database) throws {
@@ -211,7 +241,7 @@ public struct ActivityEventStore: Sendable {
   private func appendArguments(for draft: ActivityEventDraft) -> StatementArguments {
     [
       draft.id,
-      Self.timestampFormatter().string(from: draft.occurredAt),
+      ISO8601Timestamp.string(from: draft.occurredAt),
       draft.category.rawValue,
       draft.eventType,
       draft.severity.rawValue,
@@ -275,11 +305,14 @@ public struct ActivityEventStore: Sendable {
   }
 
   /// Internal sidebar history. Expanding the prefix keeps live updates and older rows consistent.
-  public func observeHistory(limit: Int, includingEventID: String? = nil) -> AsyncValueObservation<[ActivityEventRecord]> {
+  public func observeHistory(limit: Int, includingEventID: String? = nil) -> AsyncValueObservation<
+    [ActivityEventRecord]
+  > {
     ValueObservation.tracking { db in
       var records = try Self.recent(in: db, limit: max(1, limit), filter: ActivityEventFilter())
       if let id = includingEventID, !records.contains(where: { $0.draft.id == id }),
-        let row = try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
+        let row = try Row.fetchOne(
+          db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
       {
         records.append(try Self.record(from: row))
       }
@@ -340,7 +373,7 @@ public struct ActivityEventStore: Sendable {
 
     try db.execute(
       sql: "DELETE FROM activity_events WHERE occurred_at < ?",
-      arguments: [timestampFormatter().string(from: ageLimit)]
+      arguments: [ISO8601Timestamp.string(from: ageLimit)]
     )
     let prunedByAge = try Int.fetchOne(db, sql: "SELECT changes()") ?? 0
 
@@ -454,8 +487,7 @@ public struct ActivityEventStore: Sendable {
   }
 
   private static func parseTimestamp(_ value: String) throws -> Date {
-    if let occurredAt = timestampFormatterWithFractional().date(from: value)
-      ?? timestampFormatterWithoutFractional().date(from: value)
+    if let occurredAt = ISO8601Timestamp.date(from: value)
     {
       return occurredAt
     }
@@ -504,7 +536,15 @@ public struct ActivityEventStore: Sendable {
         return "\(encodedKey):\(encodedValue)"
       }
       let serialized = "{\(pairs.joined(separator: ","))}"
-      return serialized.utf8.count > redactor.limits.metadataJSONBytes ? "{}" : serialized
+      if serialized.utf8.count <= redactor.limits.metadataJSONBytes { return serialized }
+      // Attribution is required even when a custom cap is smaller than the reserved keys.
+      let reserved = metadata.filter { Self.producerKeys.contains($0.key) }
+      let data = try JSONSerialization.data(
+        withJSONObject: reserved.mapValues { value -> Any in
+          if case .string(let text) = value { return text }
+          return NSNull()
+        }, options: [.sortedKeys])
+      return String(data: data, encoding: .utf8) ?? "{}"
     } catch {
       return "{}"
     }
@@ -537,21 +577,6 @@ public struct ActivityEventStore: Sendable {
     return string
   }
 
-  fileprivate static func timestampFormatter() -> ISO8601DateFormatter {
-    timestampFormatterWithFractional()
-  }
-
-  fileprivate static func timestampFormatterWithFractional() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }
-
-  fileprivate static func timestampFormatterWithoutFractional() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter
-  }
 }
 
 private struct FilterQuery {
@@ -589,10 +614,10 @@ private struct FilterQuery {
       add("host_alias = ?", hostAlias)
     }
     if let since = filter.since {
-      add("occurred_at >= ?", ActivityEventStore.timestampFormatter().string(from: since))
+      add("occurred_at >= ?", ISO8601Timestamp.string(from: since))
     }
     if let until = filter.until {
-      add("occurred_at <= ?", ActivityEventStore.timestampFormatter().string(from: until))
+      add("occurred_at <= ?", ISO8601Timestamp.string(from: until))
     }
 
     whereSQL = clauses.isEmpty ? "" : " WHERE \(clauses.joined(separator: " AND "))"

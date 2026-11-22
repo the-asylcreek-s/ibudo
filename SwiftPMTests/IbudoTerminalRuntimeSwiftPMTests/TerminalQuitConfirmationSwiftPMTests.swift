@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct TerminalQuitConfirmationTests {
+  @Test func persistentSessionSkipsQuitPromptButStillConfirmsDestructivePaneClose() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    _ = registry.prepareLocalTerminal(request)
+    adapter.closeResults["busy"] = .requiresConfirmation(prompt)
+    adapter.sessionsPreservedOnExit.insert("busy")
+
+    #expect(!registry.needsConfirmQuit)
+    #expect(registry.preflightUserClose("busy", reason: .userRequested) == .requiresConfirmation(prompt))
+    #expect(!registry.commitUserClose("busy"))
+    #expect(adapter.destroyedPaneContentIDs.isEmpty)
+
+    _ = registry.prepareLocalTerminal(LocalTerminalLaunchRequest(
+      workspaceTabID: "tab-2", paneContentID: "ordinary", paneIndex: 0, requestedCWD: "/tmp"))
+    adapter.closeResults["ordinary"] = .requiresConfirmation(prompt)
+    #expect(registry.needsConfirmQuit)
+  }
+
   @Test func quitChecksUnfocusedTerminalsAcrossTabsWithoutClosingThem() {
     let adapter = RecordingTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)

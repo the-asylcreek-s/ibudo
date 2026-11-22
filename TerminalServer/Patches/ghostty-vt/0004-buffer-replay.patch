@@ -1,0 +1,19 @@
+Apply the canonical VT replay to sized buffers, including the size query.
+
+--- a/src/terminal/c/formatter.zig
++++ b/src/terminal/c/formatter.zig
+@@ -317,12 +317,12 @@
+         &.{});
+ 
+     switch (wrapper.kind) {
+-        .terminal => |*t| t.format(&writer) catch |err| switch (err) {
++        .terminal => |*t| (if (t.opts.emit == .vt) replayTerminal(t.*, &writer) else t.format(&writer)) catch |err| switch (err) {
+             error.WriteFailed => {
+                 // On write failed we always report how much
+                 // space we actually needed.
+                 var discarding: std.Io.Writer.Discarding = .init(&.{});
+-                t.format(&discarding.writer) catch unreachable;
++                (if (t.opts.emit == .vt) replayTerminal(t.*, &discarding.writer) else t.format(&discarding.writer)) catch unreachable;
+                 out_written.* = @intCast(discarding.count);
+                 return .out_of_space;
+             },

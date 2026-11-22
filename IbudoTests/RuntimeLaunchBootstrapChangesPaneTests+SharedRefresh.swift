@@ -155,8 +155,8 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       repoRoot: "/captured/repo",
       selectedFile: "One.swift",
       sharedRefresh: true,
-      submitSharedRefresh: { repositoryID, effect in
-        await coordinator.submitImmediate(repositoryID: repositoryID, effect: effect)
+      submitSharedRefresh: { repositoryID, effect, receipts in
+        await coordinator.submitImmediate(repositoryID: repositoryID, effect: effect, consumerReceipts: receipts)
       }
     )
 
@@ -228,7 +228,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
         repoRoot: "/captured/repo",
         selectedFile: "One.swift",
         sharedRefresh: true,
-        submitSharedRefresh: { _, _ in
+        submitSharedRefresh: { _, _, _ in
           await withCheckedContinuation { releaseRefresh = $0; refreshSubmitted = true }
         }
       )

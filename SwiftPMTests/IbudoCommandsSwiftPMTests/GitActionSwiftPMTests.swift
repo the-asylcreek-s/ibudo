@@ -203,8 +203,8 @@ struct GitActionSwiftPMTests {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         gitActions: GitActionHandlers(
-          openChanges: { repo, selectedPath, _ in
-            expectEqual(selectedPath, "Sources/App.swift")
+          openChanges: { repo, target, _ in
+            expectEqual(target, GitOpenChangesTarget(path: "Sources/App.swift", diffMode: .staged))
             calls.append(("git.open_changes", repo))
             return .succeeded
           },
@@ -245,7 +245,8 @@ struct GitActionSwiftPMTests {
     let context = ActionContextSnapshot(repo: repo)
 
     for request in [
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("Sources/App.swift")]),
+      ActionRequest(
+        id: "git.open_changes", payload: ["path": .string("Sources/App.swift"), "mode": .string("staged")]),
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
@@ -343,6 +344,11 @@ struct GitActionSwiftPMTests {
           ))
       )
     }
+    expectEqual(
+      dispatcher.dispatch(
+        ActionRequest(id: "git.open_changes", payload: ["path": .string("a"), "mode": .string("index")]),
+        context: context),
+      .unavailable(GitActionHandlers.invalidChangesMode()))
     expectTrue(calls.isEmpty)
   }
 
@@ -354,8 +360,8 @@ struct GitActionSwiftPMTests {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         gitActions: GitActionHandlers(
-          openChanges: { _, selectedPath, _ in
-            openChangesPath = selectedPath
+          openChanges: { _, target, _ in
+            openChangesPath = target.path
             return .succeeded
           },
           stageFile: { _, path, _ in

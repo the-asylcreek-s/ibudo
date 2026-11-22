@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell
@@ -282,5 +283,145 @@ final class FilePreviewLocalServiceTests: XCTestCase {
       base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
     )!
+  }
+}
+
+final class ServerFilePreviewServiceTests: XCTestCase {
+  private struct Transport: ServerServiceTransport {
+    let bytes: Data
+    var statFails = false
+    func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+      let envelope = try JSONSerialization.jsonObject(with: request) as! [String: Any]
+      let service = envelope["service"] as! [String: Any]
+      let payload = service["payload"] as! [String: Any]
+      let value: [String: Any]
+      switch service["method"] as! String {
+      case "server.info":
+        value = ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []]
+      case "files.stat":
+        if statFails { throw ServerServiceError.disconnected }
+        value = ["kind": "file", "size": bytes.count]
+      case "files.read":
+        let offset = payload["offset"] as! Int
+        let count = min(payload["max_bytes"] as! Int, bytes.count - offset)
+        value = [
+          "kind": "file", "size": bytes.count, "offset": offset,
+          "data": bytes.subdata(in: offset..<(offset + count)).base64EncodedString(),
+          "revision": "revision", "hasMore": offset + count < bytes.count,
+        ]
+      default: throw ServerServiceError.unsupported
+      }
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "version": 1, "id": service["id"]!, "identity": ["serverID": "owner", "epoch": "epoch"],
+          "revision": 0, "result": value,
+        ],
+      ])
+    }
+  }
+
+  func testImageUsesLeasedServerBytesWithoutOpeningOriginalPath() async throws {
+    let bytes = Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+    )!
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))))
+    var result: FilePreviewRuntimeLoadResult? = await service.load(
+      try request(path: "/server-only/preview.png"))
+    let cacheURL: URL
+    if case .image(let image) = result?.content {
+      cacheURL = image.url
+      XCTAssertNotEqual(image.url.path, "/server-only/preview.png")
+      XCTAssertNotNil(image.resourceLease)
+      XCTAssertEqual(try Data(contentsOf: image.url), bytes)
+    } else {
+      return XCTFail("Expected cached image")
+    }
+    result = nil
+    XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
+  }
+
+  func testQuickLookDocumentDoesNotInheritImageByteLimit() async throws {
+    var bytes = Data("%PDF-1.7\n".utf8)
+    bytes.append(Data(repeating: 0, count: 32 * 1_024 * 1_024))
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))))
+    let result = await service.load(try request(path: "/server-only/large.pdf"))
+    guard case .nativeDocument(let document) = result.content else {
+      return XCTFail("Expected leased Quick Look document, got \(result.resolution)")
+    }
+    XCTAssertNotNil(document.resourceLease)
+    let attributes = try FileManager.default.attributesOfItem(atPath: document.url.path)
+    XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue, bytes.count)
+  }
+
+  func testQuickLookDocumentOverItsOwnLimitIsNotCopied() async throws {
+    let bytes = Data("%PDF-1.7\n".utf8) + Data(repeating: 0, count: 4_096)
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))),
+      limits: LocalFilePreviewLimits(quickLookByteLimit: 1_024))
+    let result = await service.load(try request(path: "/server-only/large.pdf"))
+    XCTAssertEqual(result.resolution, .oversized(byteCount: bytes.count, limit: 1_024))
+  }
+
+  func testServerTextRetainsByteAndLineTruncation() async throws {
+    let bytes = Data(String(repeating: "line\n", count: 30_000).utf8)
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))),
+      limits: LocalFilePreviewLimits(textReadByteLimit: 70_000, textLineLimit: 20))
+    let result = await service.load(try request(path: "/server-only/large.txt"))
+    guard case .text(let content) = result.content else { return XCTFail("Expected text") }
+    XCTAssertEqual(content.lines.count, 20)
+    XCTAssertEqual(content.loadedByteCount, 70_000)
+    XCTAssertTrue(content.isByteTruncated)
+    XCTAssertTrue(content.isLineTruncated)
+  }
+
+  @MainActor
+  func testRevealReloadsThePreviewWhenTheServerCannotReachTheFile() async throws {
+    let location = try LocalFileLocation(path: "/server-only/gone.txt", rootPath: "/server-only")
+    let reloaded = expectation(description: "preview reloaded")
+    let model = FilePreviewRuntimeModel(
+      workspaceID: "workspace", tabID: "tab", paneID: "pane",
+      context: FilePreviewPaneContext(location: location),
+      loader: { request in
+        reloaded.fulfill()
+        return FilePreviewRuntimeLoadResult(
+          request: request, resolution: .unreadable,
+          metadata: FilePreviewPersistedMetadata(
+            displayName: "gone.txt", detectedType: .unreadable),
+          content: .empty)
+      }, traceRecorder: nil)
+    var revealed = false
+    let actions = FilePreviewExternalActions(
+      modelLookup: { _ in model },
+      serverFiles: ServerFilesService(
+        client: ServerServiceClient(transport: Transport(bytes: Data(), statFails: true))),
+      revealInFinder: { _ in
+        revealed = true
+        return true
+      })
+    _ = actions.reveal(FilePreviewPaneActionTarget(actionID: "file.preview.reveal", paneID: "pane"))
+    await fulfillment(of: [reloaded], timeout: 5)
+    XCTAssertFalse(revealed)
+  }
+
+  private func request(path: String) throws -> FilePreviewRuntimeLoadRequest {
+    FilePreviewRuntimeLoadRequest(
+      requestID: "request",
+      identity: FilePreviewRequestIdentity(
+        workspaceID: "workspace", tabID: "tab", paneID: "pane",
+        location: try LocalFileLocation(path: path, rootPath: "/server-only"), generation: .initial)
+    )
   }
 }

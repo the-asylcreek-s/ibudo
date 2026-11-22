@@ -1,0 +1,194 @@
+# Local terminal server protocol
+
+Private Unix socket, newline-delimited JSON. Byte payloads (`data`) use base64.
+Each viewer connection attaches to one terminal. A dropped connection only
+detaches the viewer; it does not terminate the shell.
+
+- `attach`: `backend: "ghostty"`, required nonempty stable `terminalID`, `cols`, `rows` (missing sizes
+  default to 100×30; larger ones are clamped to 4096×2048), optional `cellWidth` and
+  `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
+  size reports; both are zero without them), optional
+  `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
+  PTY; an existing ID reattaches the same PTY. Startup cwd/environment
+  apply only on creation, as does optional `scrollbackLimit`: Ghostty's
+  `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
+  10,000,000, and optional `scrollbackLimitLines`: Ghostty's
+  `scrollback-limit-lines`, with no line limit when omitted. Whichever limit is
+  reached first trims history. Appearance defaults refresh before each attachment
+  snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
+  as a login shell with that complete environment, preserving shell-integration variables,
+  except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
+  The server records created IDs in `terminals.json` in its state directory
+  until they are terminated, adding `exitCode` once a shell exits. A
+  replacement server treats every recorded ID without an exit code as lost:
+  attaching one returns `lost` (with `terminalID`) and spawns nothing, unless
+  the request sets `recreate: true`, which starts a fresh shell under that ID.
+  Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
+  nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
+  recreated. Terminating a lost or exited ID forgets it.
+- `input`: base64 `data`, delivered to the attached PTY.
+- `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
+- `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
+- `status`: current identity, dimensions, process state, and `busy` (foreground
+  process group differs from shell group). This is an observation, not a lock
+  against a job starting after the response.
+- `context`: attached Ghostty terminal only. Returns a `context` event with the
+  usual identity/sequence and a `context` object containing `text` (active screen
+  only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
+  `screen` (`primary` or `alternate`), zero-based `cursorX`/`cursorY`, and
+  `atPrompt` (OSC 133 prompt/input marker, false if unavailable). These are
+  program-reported values, not verified OS process or filesystem state. It is a
+  read-only observation of one output sequence and emits no keystrokes.
+- `configure`: `appearance` with `colors` (foreground/background/cursor-color
+  RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
+- `terminate`: attached terminal, or an unattached control connection with an
+  existing `terminalID`. The latter never creates a terminal and returns
+  `terminated` when termination was requested, or `missing`. Either way the ID
+  is closed: it leaves `list` and the ledger, and a later attach returns an
+  error instead of creating a closed pane. The app sends `terminate` both when
+  it closes a pane and to acknowledge `exited`.
+  The control client
+  closes after receiving its acknowledgement. `terminated` does not assert that
+  wait/reaping has completed: the shell's and the foreground job's process groups
+  get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
+- `detach`: close the viewer connection.
+- `list`: no attachment required; returns `terminals`, an array of status objects.
+- `hello`: no attachment required; returns `protocolVersion` (3), `serverPID`,
+  `serverID`, random per server process, and `build`, the fingerprint of the sources
+  the server was built from (absent in development builds and servers older than it),
+  and `replaced: true` once the executable it started from has been replaced on disk.
+
+Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
+
+A serving process holds an exclusive lock on `owner.lock` in its state directory
+until it exits. A second serving process targeting that directory logs the
+conflict and exits with status 4 before loading the ledger or binding a socket.
+
+The helper starts and updates the server:
+
+- `--ensure` prints the ID of the server it found or started. A second line,
+  `outdated`, follows when that server reports another `build` than the helper's or
+  reports `replaced`; macOS may refuse such a server protected folders such as Documents. A
+  server that speaks another protocol is left alone and the helper exits with status 3.
+- `--restart` uses the same output. Before stopping an outdated or incompatible
+  server, the helper runs the bundled executable directly with
+  `--self-check --state-dir <dir>`, after confirming it runs from its application
+  bundle. The check loads Ghostty and reads the state directory, ledger and
+  installation identity. Host storage is not checked, because startup tolerates
+  unavailable storage. It runs without
+  taking the owner lock or opening a socket. A failure or timeout is reported on
+  stderr and leaves the current owner running.
+- Once the check passes, stopping the old owner ends every shell it owns. The
+  replacement reports their IDs as `lost` from the ledger. Graceful shutdown
+  disconnects clients before ending shells, so panes do not receive ordinary
+  `exited` events that would close them.
+
+Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
+`pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
+event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a
+tombstone, in memory and in the ledger, until it is terminated, so restoration
+cannot accidentally launch a replacement.
+
+The server may combine consecutive queued `output` events for the same
+terminal into one frame with up to 64 KiB of raw data. The frame carries the
+sequence of the last included chunk, so output sequence numbers can skip values.
+Apply output frames in arrival order.
+
+The most recent `attach` or `resize` sets the shared terminal grid. When its
+columns or rows change, the server also pushes a `status` event with the new
+dimensions to the other attached viewers. The requester gets its usual reply.
+
+Errors use `type: "error"` and `message`. A failed attach leaves the connection
+unattached. An invalid appearance is a plain error. Attach can return
+`code: "attach_retry"` for a snapshot failure that may clear with later output.
+
+Attach, explicit `snapshot` requests and viewer resync reject snapshots whose
+encoded NDJSON frame would exceed 60 MiB, including base64, metadata and the
+newline. They return `code: "snapshot_too_large"`. The client should stop
+automatic reattachment and tell the user to lower `scrollback-limit` for new
+terminals. The server closes a stale viewer after sending this error during
+resync. Attach and explicit snapshot errors leave the connection open.
+
+A viewer that falls behind skips output and receives a fresh snapshot once its
+queue drains. While waiting, the server keeps only the latest deferred status
+and preserves the order of other deferred events. If the deferred queue would
+exceed 128 events, the server closes that viewer's connection so the client can
+reattach and receive a snapshot.
+
+In `server.log`, successful snapshot writes log their cause and payload size in
+bytes before JSON encoding. The process-wide `resync_count` counts snapshots
+sent to lagging viewers and in response to explicit snapshot requests; resync
+lines are logged at most once per second, with the running count.
+`overflow_close_count` counts connections closed for queue overflow.
+
+ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
+after reconstructed state. If that limit is exceeded while a sequence is still
+unfinished, a snapshot returns an error rather than silently losing parser state;
+it can succeed again once output reaches a replayable boundary. Binary snapshots
+are not part of this protocol; their upstream format is not stable across releases.
+
+Ghostty is the only backend. Attachments with another backend or without an
+explicit terminal ID are rejected before creating a terminal.
+
+Image replay uploads canonical stored RGB/RGBA pixels, including decoded PNGs,
+then restores pinned and Unicode-placeholder placements. Placements are emitted
+with their text rows so scrollback carries images with the corresponding content.
+Replay commands use `q=2` and do not advance the cursor. Pending direct image
+chunks are restored before parser continuation. Animation playback and relative
+placements are not covered by this replay path; this is not a binary graphics
+state snapshot. The existing direct-only image transport policy remains in place.
+
+Session reset keeps open terminals running. In the GUI database, reset records
+local terminal IDs in `session_reset_terminals` in the same transaction that
+clears saved layouts. On next launch, before constructing terminal runtimes, the
+app excludes IDs saved again and invokes the packaged helper with
+`--close-terminals --socket PATH`, supplying a JSON array of IDs on stdin. The
+helper uses the existing `hello`/`terminate` protocol and waits for each close
+acknowledgement. An absent server needs no process cleanup and is not started.
+Failures retain the database intent for retry; acknowledged cleanup is idempotent.
+
+## Host services v1
+
+Host services use the same socket but an independent protocol. The first frame
+on a fresh connection selects service mode:
+
+```json
+{"op":"service","service":{"version":1,"id":"opaque-request-id","method":"server.info","payload":{}}}
+```
+
+The server sends one newline-delimited reply, then closes the connection:
+
+```json
+{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"]}}}
+```
+
+The installation ID is a random 128-bit lowercase hex value stored in
+`installation-id` in the state directory. It survives process replacement.
+Missing identity is created at startup; malformed identity fails startup.
+The epoch is the existing terminal `serverID`, which retains its process-local
+meaning. Services never attach, create, or write terminal replay state.
+
+After the handshake, requests include the complete expected `identity`.
+Clients validate version, echoed request ID, installation and epoch before using
+results. Resource references carry the installation ID as their owner.
+Errors replace `result` with `error: {"code":"...", "message":"..."}`.
+Unknown methods return `unsupported_method`; mismatched identity returns
+`stale_identity`. No automatic retry or local host fallback is permitted.
+
+`changes.wait` accepts `payload: {"after": revision}`. It returns the current
+revision immediately when newer, or waits up to 25 seconds. A successful timeout
+returns the unchanged revision. The cursor remains valid across connections in
+the same epoch. A future cursor returns `stale_cursor`; a changed epoch requires
+fresh reads. Revisions are invalidations, not a replayable event history. Domain
+services will increment this revision as they introduce writes and watchers.
+
+Requests are limited to 64 KiB; response envelopes to 2 MiB plus 4 KiB.
+The existing terminal scanner's 4 MiB ceiling also bounds initial parsing.
+Service execution has a 30-second deadline; disconnect or additional input
+cancels the request. Clients use a total deadline covering connect, write and
+read, close on cancellation, and accept fragmented newline framing. Services
+must be the first request; an attached viewer cannot switch modes.
+
+A terminal-only v2 server responds `{"type":"error","message":"attach first",...}`
+to the service request. Clients classify this immediately as unsupported and
+close the connection. They do not restart that server or disturb its terminals.

@@ -89,6 +89,8 @@ final class PaneKeyboardFocusState {
 }
 
 enum WorkspaceDeletionRuntimeResult: Equatable {
+  case alreadyClosing
+  case closeInProgress
   case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
   case protectedDefault(WorkspaceID)
   case notFound(WorkspaceID)
@@ -150,6 +152,7 @@ struct WorkspaceRuntimeAccess {
 @MainActor
 enum RuntimeLaunchBootstrap {
   static func runtime(
+    filesServices: FilesRuntimeServices? = nil,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
@@ -172,8 +175,12 @@ enum RuntimeLaunchBootstrap {
             reason: "SSH import runtime is not available.",
             diagnosticCode: "missing_ssh_import_runtime"))
       },
+    sshImportCoordinator: SSHImportCoordinator? = nil,
     sshProfileSearchRuntime: SSHProfileRuntimeStore? = nil,
-    sshCurrentProfileRead: (@Sendable (UUID) throws -> SSHProfileReadResult?)? = nil,
+    sshProfileActions: SSHProfileActionHandlers? = nil,
+    sshService: ServerSSHService? = nil,
+    sshProfileBackend: ServerSSHProfileActionBackend? = nil,
+    sshCurrentProfileRead: (@Sendable (UUID) async throws -> SSHProfileReadResult?)? = nil,
     sshProfileActionPresentation:
       @escaping @Sendable (SSHProfileActionPresentationRequest) ->
       SSHProfileActionEffectResult = { _ in .unavailable },
@@ -216,12 +223,7 @@ enum RuntimeLaunchBootstrap {
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
     defaultTerminalCWD: String = TerminalDefaultCWDResolver().defaultLocalCWD(),
     terminalRuntimeAdapterFactory: @escaping TerminalRuntimeAdapterFactory = { _, _, _ in
-      if AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ProcessInfo.processInfo.environment
-      ) {
-        return HeadlessTerminalRuntimeAdapter()
-      }
-      return GhosttyTerminalRuntimeAdapter()
+      LocalTerminalServer.makeTerminalRuntimeAdapter()
     },
     sshRemoteCapabilityRuntimeFactory:
       @escaping @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)? = {
@@ -239,6 +241,7 @@ enum RuntimeLaunchBootstrap {
       (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil,
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
@@ -268,6 +271,8 @@ enum RuntimeLaunchBootstrap {
       GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
+    localSnippetStore: SnippetStore? = nil,
+    snippetsService: (any ServerSnippetsServing)? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
       NSWorkspace.shared.activateFileViewerSelecting([url])
       return true
@@ -296,17 +301,25 @@ enum RuntimeLaunchBootstrap {
       semaphore, timeout in
       semaphore.wait(timeout: .now() + timeout) == .success
     },
-    localPortScanner: any LocalPortScanning = LocalPortScanner(),
-    localControlEndpointFactory: @escaping LocalControlEndpointFactory =
-      defaultLocalControlEndpointFactory
+    localPortScanner: (any LocalPortScanning)? = nil,
+    localControlDiscoveryStore: LocalControlDiscoveryStore? = nil,
+    localControlEndpointFactory: LocalControlEndpointFactory? = nil
   ) throws -> IbudoRuntime {
-    let sshProfileStore = SSHProfileStore(database: database)
+    let connectionService = sshService
+    let sshService =
+      sshService
+      ?? ServerSSHService(
+        client: ServerServiceClient(
+          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let sshProfileBackend = sshProfileBackend ?? ServerSSHProfileActionBackend(service: sshService)
+    let sshCredentialProfileStore = SSHProfileStore(database: database)
     let sshCredentialStore = SSHCredentialStore(database: database)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
-      ?? SSHProfileRuntimeStore(loadProfiles: sshProfileStore.listProfiles)
-    let currentProfileRead = sshCurrentProfileRead ?? sshProfileStore.profile(id:)
+      ?? SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
+    let currentProfileRead: @Sendable (UUID) async throws -> SSHProfileReadResult? =
+      sshCurrentProfileRead ?? { try await sshService.profile(id: $0) }
     let recordLaunchAttemptDiagnostic =
       sshLaunchAttemptDiagnosticRecorder ?? { diagnostic in
         guard let runtimeTraceRecorder else { return }
@@ -338,6 +351,10 @@ enum RuntimeLaunchBootstrap {
         recorder: recorder,
         usageScores: usageScores,
         localPortScanner: localPortScanner
+          ?? ServerPortScanner(
+            client: ServerServiceClient(
+              transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)),
+            isLocal: true)
       ),
       presentation: RuntimeLaunchInputs.Presentation(
         copyToPasteboard: copyToPasteboard,
@@ -345,6 +362,7 @@ enum RuntimeLaunchBootstrap {
         openSnippetEditor: openSnippetEditor,
         openSnippetCreateEditor: openSnippetCreateEditor,
         importOpenSSHConfig: importOpenSSHConfig,
+        sshImportCoordinator: sshImportCoordinator,
         shellActions: shellActions,
         postDispatchObserver: postDispatchObserver,
         workspaceTabMutationObserver: workspaceTabMutationObserver,
@@ -356,7 +374,8 @@ enum RuntimeLaunchBootstrap {
         sessionPersistenceScheduler: sessionPersistenceScheduler,
         workspaceTabIDGenerator: workspaceTabIDGenerator,
         restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
-        workspaceIDGenerator: workspaceIDGenerator
+        workspaceIDGenerator: workspaceIDGenerator,
+        paneContentIDGenerator: paneContentIDGenerator
       ),
       terminal: RuntimeLaunchInputs.Terminal(
         defaultCWD: defaultTerminalCWD,
@@ -368,12 +387,15 @@ enum RuntimeLaunchBootstrap {
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync
       ),
       files: RuntimeLaunchInputs.Files(
+        services: filesServices ?? .server(FilesRuntimeComposition.serverFiles),
         localPreviewChooser: localFilePreviewChooser,
         localPreviewLoader: localFilePreviewLoader,
         localTreeLoader: localFileTreeLoader,
         searchRuntimeSearcher: fileSearchRuntimeSearcher,
         localWatchStarter: localFileWatchStarter,
         snippetLoader: snippetLoader,
+        localSnippetStore: localSnippetStore,
+        snippetsService: snippetsService,
         treeRevealInFinder: fileTreeRevealInFinder,
         treeOpenExternally: fileTreeOpenExternally
       ),
@@ -423,19 +445,28 @@ enum RuntimeLaunchBootstrap {
         tmuxNow: tmuxNow,
         tmuxProviderRefreshWait: tmuxProviderRefreshWait,
         localControlEndpointFactory: localControlEndpointFactory
+          ?? localControlDiscoveryStore.map {
+            defaultLocalControlEndpointFactory(
+              discoveryStore: $0, profileSearchRuntime: profileSearchRuntime)
+          }
+          ?? { @MainActor @Sendable _, _, _, _, _, _, _, _ in nil }
       ),
       ssh: RuntimeLaunchInputs.SSH(
+        profileActions: sshProfileActions,
+        connectionService: connectionService,
+        resumePendingMutation: { try await sshProfileBackend.resumePendingMutation($0) },
         profileSnapshot: { profileSearchRuntime.validProfiles },
         resolveProfileIdentity: { profileID in
-          guard case .valid(let profile) = try currentProfileRead(profileID) else {
+          guard case .valid(let profile) = try await currentProfileRead(profileID) else {
             return nil
           }
           return try? SSHPaneLaunchIdentity(profile: profile)
         },
-        readProfile: sshProfileStore.profile(id:),
-        readRecoveryIntent: sshProfileStore.recoveryIntent(id:),
+        readProfile: currentProfileRead,
+        readLocalCredentialProfile: sshCredentialProfileStore.profile(id:),
+        readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
         readInvalidDeletionToken: { profileID in
-          switch try sshProfileStore.invalidDeletionToken(id: profileID) {
+          switch try await sshService.invalidDeletionToken(id: profileID) {
           case .succeeded(let token):
             return .succeeded(
               SSHInvalidProfileDeletionIntent(profileID: profileID, token: token))
@@ -445,13 +476,13 @@ enum RuntimeLaunchBootstrap {
           case .failed(let code): return .failed(code)
           }
         },
-        createProfile: sshProfileStore.createProfile(draft:),
-        updateProfile: sshProfileStore.updateProfile(id:expectedRevision:draft:),
-        recoverProfile: sshProfileStore.recoverProfile(id:token:draft:),
-        duplicateProfile: sshProfileStore.duplicateProfile(sourceID:expectedRevision:),
-        deleteProfile: sshProfileStore.deleteProfile(id:expectedRevision:),
-        deleteInvalidProfile: sshProfileStore.deleteInvalidProfile(id:token:),
-        setFavorite: sshProfileStore.setFavorite(id:expectedRevision:isFavorite:),
+        createProfile: { try await sshProfileBackend.profileMutation(.create($0)) },
+        updateProfile: { try await sshProfileBackend.profileMutation(.update($0, $1, $2)) },
+        recoverProfile: { try await sshProfileBackend.profileMutation(.recover($0, $1, $2)) },
+        duplicateProfile: { try await sshProfileBackend.profileMutation(.duplicate($0, $1)) },
+        deleteProfile: { try await sshProfileBackend.deletion(.delete($0, $1)) },
+        deleteInvalidProfile: { try await sshProfileBackend.deletion(.deleteInvalid($0, $1)) },
+        setFavorite: { try await sshProfileBackend.profileMutation(.favorite($0, $1, $2)) },
         coordinateProfileDeletion: sshCoordinateProfileDeletion,
         coordinateCredentialDeletion: sshCoordinateCredentialDeletion,
         presentProfileAction: sshProfileActionPresentation,
@@ -463,7 +494,9 @@ enum RuntimeLaunchBootstrap {
         publishPaneProjection: profileSearchRuntime.publishPaneProjection,
         launchAttemptClock: sshLaunchAttemptClock,
         launchAttemptScheduler: sshLaunchAttemptScheduler,
-        recordLaunchAttempt: sshRecordLaunchAttempt ?? sshProfileStore.recordLaunchAttempt(id:at:),
+        recordLaunchAttempt: sshRecordLaunchAttempt ?? { _, _ in
+          .succeeded(SSHProfileMutationAcknowledgement())
+        },
         recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
         credentialReferences: sshCredentialReferences ?? sshCredentialStore.references(profileID:),
         retrieveCredential: sshCredentialRetrieve ?? { credentialID in
@@ -479,57 +512,6 @@ enum RuntimeLaunchBootstrap {
 
 @MainActor
 extension RuntimeLaunchBootstrap {
-  private static func defaultLocalControlEndpointFactory(
-    identity: LocalControlRuntimeIdentity,
-    workspaceStore: WorkspaceStore,
-    commandRoutingRuntime: CommandRoutingRuntime,
-    runtimeTraceRecorder: RuntimeTraceRecorder,
-    postDispatchObserver: ActionPostDispatchObserver?,
-    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
-    nvimLifecycle: LocalControlNvimProviderLifecycle,
-    tmuxLifecycle: LocalControlTmuxIdentityLifecycle
-  ) throws -> LocalControlEndpointLifecycle? {
-    let store = LocalControlDiscoveryStore()
-    return try LocalControlEndpointRuntime.start(
-      store: store,
-      identity: identity,
-      workspaceStore: workspaceStore,
-      dispatcher: commandRoutingRuntime.dispatcher,
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      bundleID: Bundle.main.bundleIdentifier ?? "com.ibudo.app",
-      pid: getpid(),
-      capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
-      actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
-      terminalContextProviders: terminalContextProviders,
-      nvimLifecycle: nvimLifecycle,
-      tmuxLifecycle: tmuxLifecycle,
-      contextPreflight: tmuxLifecycle.contextPreflight,
-      runAction: { request, context, _ in
-        CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
-          request,
-          context: context,
-          runtime: commandRoutingRuntime,
-          source: "local_control",
-          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder),
-          confirmAction: { _, _, _ in false },
-          postDispatchObserver: postDispatchObserver
-        )
-      },
-      runActionAsync: { request, context, confirmation in
-        let result = try await dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: commandRoutingRuntime,
-          source: "local_control",
-          confirmation: confirmation,
-          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
-        )
-        postDispatchObserver?(request, result)
-        return result
-      }
-    )
-  }
-
   private static func defaultLocalFilePreviewChooser(
     initialDirectory: URL?
   ) -> LocalFilePreviewChooserResult {
@@ -815,12 +797,14 @@ extension RuntimeLaunchBootstrap {
       }
     }
 
-    let includesRepoPath = !ComposerActionReporting.contains(request.id)
+    let includesRepoPath =
+      !ComposerActionReporting.contains(request.id)
       && request.id != "tool.nvim.add_comment"
       && GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
     if let repoPath = context.repo?.root, includesRepoPath,
       context.repo?.repositoryID.endpoint == .local,
-      !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id) {
+      !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id)
+    {
       attributes["context.repo_path"] = .string(boundedContextPath(repoPath))
     }
 
@@ -947,7 +931,7 @@ extension RuntimeLaunchBootstrap {
   ) -> [String: RuntimeTraceAttributeValue] {
     (ComposerActionReporting.contains(request.id)
       ? ComposerActionReporting.resultAttributes(result) : traceAttributes(for: result)).merging(
-      browserDispatchTraceAttributes(request: request, context: context, result: result),
-      uniquingKeysWith: { _, browserTarget in browserTarget })
+        browserDispatchTraceAttributes(request: request, context: context, result: result),
+        uniquingKeysWith: { _, browserTarget in browserTarget })
   }
 }

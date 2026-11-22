@@ -17,8 +17,24 @@ public struct IbudoKeymapLoader {
       let source = try String(contentsOf: url, encoding: .utf8)
       let json = try JSONCPreprocessor().preprocess(source)
       let root = try JSONSerialization.jsonObject(with: Data(json.utf8))
-      guard let groups = root as? [[String: Any]] else {
-        throw KeymapValidationError(location: nil, summary: "Keymap must be a JSON array")
+      let rawGroups: Any
+      if let document = root as? [String: Any] {
+        if let schema = document["$schema"], !(schema is String) {
+          throw KeymapValidationError(
+            location: "$schema", summary: "Keymap $schema must be a string")
+        }
+        guard let keymap = document["keymap"] else {
+          throw KeymapValidationError(
+            location: "keymap", summary: "Keymap document must include keymap")
+        }
+        rawGroups = keymap
+      } else {
+        rawGroups = root
+      }
+      guard let groups = rawGroups as? [[String: Any]] else {
+        throw KeymapValidationError(
+          location: nil,
+          summary: "Keymap must be an array of groups or an object containing a keymap array")
       }
       let bindingOrders = try OrderedKeymapBindingReader().bindingOrders(from: json)
       let parsed = try parse(groups: groups, bindingOrders: bindingOrders, sourcePath: url.path)
@@ -241,6 +257,32 @@ private struct OrderedJSONParser {
   }
 
   mutating func parseBindingOrders() throws -> [[OrderedKeymapBinding]] {
+    skipWhitespace()
+    guard peek() == "{" else { return try parseGroups() }
+    try consume("{")
+    var orders: [[OrderedKeymapBinding]] = []
+    skipWhitespace()
+    while peek() != "}" {
+      let key = try parseString()
+      skipWhitespace()
+      try consume(":")
+      skipWhitespace()
+      if key == "keymap" {
+        orders = try parseGroups()
+      } else {
+        _ = try parseValue()
+      }
+      skipWhitespace()
+      if peek() == "," {
+        advance()
+        skipWhitespace()
+      }
+    }
+    try consume("}")
+    return orders
+  }
+
+  private mutating func parseGroups() throws -> [[OrderedKeymapBinding]] {
     skipWhitespace()
     try consume("[")
 

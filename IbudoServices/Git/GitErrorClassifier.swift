@@ -2,7 +2,9 @@ import Foundation
 import IbudoCore
 
 public enum GitErrorClassifier {
-  public static func uncertainOutcome(repoRoot: String, family: GitOperationFamily) -> GitContractError {
+  public static func uncertainOutcome(repoRoot: String, family: GitOperationFamily)
+    -> GitContractError
+  {
     GitContractError(
       code: .commandFailed, repoRoot: repoRoot, operationFamily: family,
       diagnosticCode: "git_outcome_uncertain", retrySuitability: .notRetryable,
@@ -87,7 +89,9 @@ public enum GitErrorClassifier {
     endpoint: GitRepositoryEndpoint = .local,
     result: GitCommandResult
   ) -> GitContractError {
-    if readFailurePathIsMissing(repoRoot: repoRoot, stderr: result.stderrPreview, endpoint: endpoint) {
+    if readFailurePathIsMissing(
+      repoRoot: repoRoot, stderr: result.stderrPreview, endpoint: endpoint)
+    {
       return GitContractError(
         code: .pathMissing,
         repoRoot: repoRoot,
@@ -124,7 +128,8 @@ public enum GitErrorClassifier {
       diagnosticCode: "git_repo_unavailable",
       retrySuitability: .retryable,
       message: GitDiagnosticText.domainMessage(
-        result.stderrPreview.isEmpty ? "Git \(operationFamily.rawValue) read failed." : result.stderrPreview
+        result.stderrPreview.isEmpty
+          ? "Git \(operationFamily.rawValue) read failed." : result.stderrPreview
       ),
       redactedCommandSummary: GitDiagnosticText.commandSummary(result.commandSummary)
     )
@@ -240,7 +245,8 @@ public enum GitErrorClassifier {
     }
 
     let stderr = result.stderrPreview.lowercased()
-    if readFailureIsNotRepository(stderr, repoRoot: candidateDirectory, exitCode: result.exitCode, endpoint: .local)
+    if readFailureIsNotRepository(
+      stderr, repoRoot: candidateDirectory, exitCode: result.exitCode, endpoint: .local)
     {
       return GitContractError(
         code: .notARepository,
@@ -286,17 +292,17 @@ public enum GitErrorClassifier {
   }
 
   private static func operationSummary(for request: GitOperationRequest) -> String {
-    let scope = [request.family.rawValue, request.operationID.rawValue, request.requestID?.rawValue]
-      .compactMap { $0 }
-      .joined(separator: " ")
+    let scope = [
+      request.family.rawValue, request.operationID.rawValue, request.requestID?.rawValue,
+    ]
+    .compactMap { $0 }
+    .joined(separator: " ")
     return "git operation \(scope)"
   }
 
-  private static func readFailurePathIsMissing(repoRoot: String, stderr: String, endpoint: GitRepositoryEndpoint) -> Bool {
-    if endpoint == .local, FileManager.default.fileExists(atPath: repoRoot) == false {
-      return true
-    }
-
+  private static func readFailurePathIsMissing(
+    repoRoot: String, stderr: String, endpoint: GitRepositoryEndpoint
+  ) -> Bool {
     let normalized = stderr.lowercased()
     return normalized.contains("cannot change to")
       && (normalized.contains("no such file or directory") || normalized.contains("does not exist"))
@@ -316,9 +322,6 @@ public enum GitErrorClassifier {
       return true
     }
 
-    return endpoint == .local && exitCode == 128
-      && normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && FileManager.default.fileExists(atPath: URL(fileURLWithPath: repoRoot).appendingPathComponent(".git").path)
-        == false
+    return false
   }
 }

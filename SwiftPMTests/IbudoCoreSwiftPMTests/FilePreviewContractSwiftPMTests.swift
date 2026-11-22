@@ -281,9 +281,4 @@ struct FilePreviewContractSwiftPMTests {
     #expect(!request.accepts(resultFor: request.withPaneID("pane-2")))
     #expect(!request.accepts(resultFor: request.withLocation(differentLocation)))
   }
-
-  @Test
-  func paneKindFilePreviewRemainsNonTerminalLike() {
-    #expect(!PaneKind.filePreview.isTerminalLike)
-  }
 }

@@ -48,7 +48,9 @@ func makeRuntime(
     copyToPasteboard: { _ in },
     workspaceTabIDGenerator: workspaceTabIDGenerator,
     defaultTerminalCWD: defaultTerminalCWD,
-    gitFocusedRepoResolver: gitFocusedRepoResolver,
+    gitFocusedRepoResolver: gitFocusedRepoResolver ?? { path, requestID in
+      await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+    },
     gitRepositoryCacheLookup: gitRepositoryCacheLookup,
     gitRepositoryRefresh: gitRepositoryRefresh,
     gitCoordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
@@ -120,7 +122,7 @@ func makeGitRepository() throws -> URL {
   return directory
 }
 
-private func runGit(_ arguments: [String], in directory: URL) throws {
+func runGit(_ arguments: [String], in directory: URL) throws {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   process.arguments = ["git"] + arguments

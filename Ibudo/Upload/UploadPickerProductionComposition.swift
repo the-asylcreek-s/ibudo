@@ -39,10 +39,7 @@ extension IbudoRuntime {
     } else {
       target = nil
     }
-    if uploadPickerCoordinator == nil {
-      uploadPickerCoordinator = UploadPickerCoordinator(registry: terminalRuntimeRegistry)
-      uploadPickerCoordinator?.observation = { [weak self] in self?.uploadActivityOwner?.receive($0) }
-    }
+    let uploadPickerCoordinator = resolveUploadPickerCoordinator()
     let parent = NSApp.keyWindow ?? NSApp.mainWindow
     Task { @MainActor [weak self] in
       await Task.yield()
@@ -56,11 +53,21 @@ extension IbudoRuntime {
       } else {
         completion = nil
       }
-      uploadPickerCoordinator?.present(
+      uploadPickerCoordinator.present(
         context: context, parent: parent, target: target, finishFocus: completion)
     }
     return true
   }
+
+  @MainActor
+  func resolveUploadPickerCoordinator() -> UploadPickerCoordinator {
+    if let uploadPickerCoordinator { return uploadPickerCoordinator }
+    let coordinator = UploadPickerCoordinator(registry: terminalRuntimeRegistry)
+    coordinator.observation = { [weak self] in self?.uploadActivityOwner?.receive($0) }
+    uploadPickerCoordinator = coordinator
+    return coordinator
+  }
+
 }
 
 #if !IBUDO_COMPONENT_TESTS

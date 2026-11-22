@@ -7,47 +7,54 @@ import XCTest
 
 @MainActor
 extension SSHProfilesRuntimeIntegrationTests {
-  func testConfirmedValidDeleteFailureRequiresFreshConfirmationBeforeRetryingStorage() throws {
+  func testConfirmedValidDeleteFailureRequiresFreshConfirmationBeforeRetryingStorage() async throws
+  {
     let profile = try Self.profile(name: "Delete failure")
     let recorder = SSHProfilesFailedConfirmedMutationRecorder(profile: profile)
     let dispatcher = try Self.failedConfirmedMutationDispatcher(recorder: recorder)
     let request = SSHProfilesPanelActionRequests.delete(profile)
     let state = SSHProfilesPanelState()
 
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let firstPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
 
     XCTAssertEqual(recorder.validDeleteCount, 1)
     XCTAssertEqual(state.failedRequest, request)
     XCTAssertEqual(state.failureMessage, "SSH profile operation failed.")
     XCTAssertNil(state.pendingConfirmation)
+    let replayResult1 = try await dispatcher.dispatchAsync(
+      request, context: .init(), confirmation: .confirmed(firstPrompt.id)
+    )
+    .failureCode
     XCTAssertEqual(
-      dispatcher.dispatch(request, context: .init(), confirmation: .confirmed(firstPrompt.id))
-        .failureCode,
+      replayResult1,
       "ssh_invalid_profile_confirmation"
     )
     XCTAssertEqual(recorder.validDeleteCount, 1)
 
-    state.retryFailure(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.retryFailureAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let secondPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     XCTAssertEqual(recorder.validDeleteCount, 1)
     XCTAssertEqual(state.failureMessage, "SSH profile operation failed.")
 
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     XCTAssertEqual(recorder.validDeleteCount, 2)
     XCTAssertEqual(state.failedRequest, request)
+    let replayResult2 = try await dispatcher.dispatchAsync(
+      request, context: .init(), confirmation: .confirmed(secondPrompt.id)
+    )
+    .failureCode
     XCTAssertEqual(
-      dispatcher.dispatch(request, context: .init(), confirmation: .confirmed(secondPrompt.id))
-        .failureCode,
+      replayResult2,
       "ssh_invalid_profile_confirmation"
     )
     XCTAssertEqual(recorder.validDeleteCount, 2)
@@ -57,7 +64,9 @@ extension SSHProfilesRuntimeIntegrationTests {
     XCTAssertNil(state.failedRequest)
   }
 
-  func testConfirmedInvalidDeleteFailureRequiresFreshConfirmationBeforeRetryingStorage() throws {
+  func testConfirmedInvalidDeleteFailureRequiresFreshConfirmationBeforeRetryingStorage()
+    async throws
+  {
     let profileID = UUID()
     let token = try SSHInvalidProfileDeletionToken(encodedValue: "AQID")
     let recorder = try SSHProfilesFailedConfirmedMutationRecorder(
@@ -68,37 +77,43 @@ extension SSHProfilesRuntimeIntegrationTests {
     let request = SSHProfilesPanelActionRequests.deleteInvalid(profileID: profileID, token: token)
     let state = SSHProfilesPanelState()
 
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let firstPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
 
     XCTAssertEqual(recorder.invalidDeleteCount, 1)
     XCTAssertEqual(state.failedRequest, request)
+    let replayResult1 = try await dispatcher.dispatchAsync(
+      request, context: .init(), confirmation: .confirmed(firstPrompt.id)
+    )
+    .failureCode
     XCTAssertEqual(
-      dispatcher.dispatch(request, context: .init(), confirmation: .confirmed(firstPrompt.id))
-        .failureCode,
+      replayResult1,
       "ssh_invalid_profile_confirmation"
     )
     XCTAssertEqual(recorder.invalidDeleteCount, 1)
 
-    state.retryFailure(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.retryFailureAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let secondPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     XCTAssertEqual(recorder.invalidDeleteCount, 1)
 
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     XCTAssertEqual(recorder.invalidDeleteCount, 2)
     XCTAssertEqual(state.failedRequest, request)
+    let replayResult2 = try await dispatcher.dispatchAsync(
+      request, context: .init(), confirmation: .confirmed(secondPrompt.id)
+    )
+    .failureCode
     XCTAssertEqual(
-      dispatcher.dispatch(request, context: .init(), confirmation: .confirmed(secondPrompt.id))
-        .failureCode,
+      replayResult2,
       "ssh_invalid_profile_confirmation"
     )
     XCTAssertEqual(recorder.invalidDeleteCount, 2)
@@ -108,7 +123,9 @@ extension SSHProfilesRuntimeIntegrationTests {
     XCTAssertNil(state.failedRequest)
   }
 
-  func testConfirmedCommandDuplicateFailureRequiresFreshConfirmationBeforeRetryingStorage() throws {
+  func testConfirmedCommandDuplicateFailureRequiresFreshConfirmationBeforeRetryingStorage()
+    async throws
+  {
     let profile = try SSHProfile(
       displayName: "Command duplicate failure",
       address: "duplicate.example.com",
@@ -124,37 +141,43 @@ extension SSHProfilesRuntimeIntegrationTests {
     let request = SSHProfilesPanelActionRequests.duplicate(profile)
     let state = SSHProfilesPanelState()
 
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let firstPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
 
     XCTAssertEqual(recorder.duplicateCount, 1)
     XCTAssertEqual(state.failedRequest, request)
+    let replayResult1 = try await dispatcher.dispatchAsync(
+      request, context: .init(), confirmation: .confirmed(firstPrompt.id)
+    )
+    .failureCode
     XCTAssertEqual(
-      dispatcher.dispatch(request, context: .init(), confirmation: .confirmed(firstPrompt.id))
-        .failureCode,
+      replayResult1,
       "ssh_invalid_profile_confirmation"
     )
     XCTAssertEqual(recorder.duplicateCount, 1)
 
-    state.retryFailure(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.retryFailureAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let secondPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     XCTAssertEqual(recorder.duplicateCount, 1)
 
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     XCTAssertEqual(recorder.duplicateCount, 2)
     XCTAssertEqual(state.failedRequest, request)
+    let replayResult2 = try await dispatcher.dispatchAsync(
+      request, context: .init(), confirmation: .confirmed(secondPrompt.id)
+    )
+    .failureCode
     XCTAssertEqual(
-      dispatcher.dispatch(request, context: .init(), confirmation: .confirmed(secondPrompt.id))
-        .failureCode,
+      replayResult2,
       "ssh_invalid_profile_confirmation"
     )
     XCTAssertEqual(recorder.duplicateCount, 2)

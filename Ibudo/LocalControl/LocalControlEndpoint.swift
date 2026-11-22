@@ -54,6 +54,8 @@ struct LocalControlEndpoint {
   var tmuxLifecycle = LocalControlTmuxIdentityLifecycle()
   var contextPreflight: LocalControlContextReadPreflight?
   var sourcePolicy = LocalControlSourcePolicy()
+  var sshProfilesSnapshot: @MainActor () -> SSHProfilesRuntimeSnapshot = { .initialLoading }
+  var reads = LocalControlReads()
 
   func handle(_ data: Data) -> Data {
     let request: LocalControlRequest
@@ -158,6 +160,11 @@ struct LocalControlEndpoint {
     }
 
     switch intent {
+    case .operationStatus:
+      guard let operationID = request.operationID else {
+        return (.failure(requestID: request.requestID, code: .invalidRequest), [:])
+      }
+      return (bridge.operationStatus(requestID: request.requestID, operationID: operationID), [:])
     case .appPing:
       let targetHandles: [String: String]
       switch endpointTargetHandles(for: request) {
@@ -226,6 +233,18 @@ struct LocalControlEndpoint {
         ),
         targetHandles
       )
+    case .layoutGet:
+      return (layoutResponse(request), [:])
+    case .sshProfilesList:
+      return (sshProfilesResponse(requestID: request.requestID), [:])
+    case .actionsList:
+      return (
+        LocalControlActionCatalog.response(
+          requestID: request.requestID, registry: bridge.dispatcher.registry),
+        [:]
+      )
+    case .composerDraftGet:
+      return composerDraftResponse(request: request)
     case .contextCurrent:
       switch bridge.resolver.resolve(address: request.address, freshness: .none) {
       case .failure(let error):
@@ -240,7 +259,8 @@ struct LocalControlEndpoint {
           target.canonicalTargetHandles
         )
       }
-    case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+    case .gitStatus, .searchQuery, .sshImportPreview, .transferStatus, .settingsGet,
+      .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return (
         failure(
           requestID: request.requestID,
@@ -256,15 +276,67 @@ struct LocalControlEndpoint {
     }
   }
 
+  private func composerDraftResponse(
+    request: LocalControlRequest
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    switch bridge.resolver.resolve(address: request.address, freshness: .workspaceTab) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let target):
+      guard let tab = target.tabStore.tabs.first(where: { $0.id == target.workspaceTabID }) else {
+        return (.failure(requestID: request.requestID, code: .targetNotFound), [:])
+      }
+      return (
+        .success(
+          requestID: request.requestID,
+          data: ["text": .string(tab.composerState.composerDraft.bodyText)],
+          target: target.canonicalTargetHandles
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+  }
+
   private func endpointResponseAsync(
     request: LocalControlRequest,
     intent: LocalControlEndpointIntent
   ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
     switch intent {
+    case .gitStatus, .searchQuery:
+      return await readResponse(request: request, intent: intent)
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return await nvimLifecycleResponse(request: request, intent: intent)
+    case .sshImportPreview, .transferStatus, .settingsGet:
+      return await dispatchEndpointRead(request: request, intent: intent)
     default:
       return endpointResponse(request: request, intent: intent)
+    }
+  }
+
+  private func dispatchEndpointRead(
+    request: LocalControlRequest,
+    intent: LocalControlEndpointIntent
+  ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard LocalControlActionAllowlist.allowsEndpointIntent(intent) else {
+      return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
+    }
+    if intent == .sshImportPreview, request.requestID.utf8.count > 128 {
+      return (.failure(requestID: nil, code: .invalidRequest), [:])
+    }
+    switch bridge.resolver.resolve(address: request.address, freshness: .none) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let target):
+      let action = ActionRequest(id: ActionID(intent.rawValue), payload: request.endpointPayload)
+      guard case .valid = bridge.dispatcher.registry.validate(action) else {
+        return (.failure(requestID: request.requestID, code: .invalidPayload), [:])
+      }
+      do {
+        let result = try await bridge.dispatcher.dispatchAsync(action, context: target.actionContext)
+        return (.localControlDispatchResponse(requestID: request.requestID, result: result), [:])
+      } catch {
+        return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
+      }
     }
   }
 
@@ -325,7 +397,8 @@ struct LocalControlEndpoint {
       requestID: request.requestID,
       address: request.address,
       kind: kind,
-      request: actionRequest
+      request: actionRequest,
+      confirmationToken: request.confirmationToken
     ) {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
@@ -337,7 +410,8 @@ struct LocalControlEndpoint {
         )
       }
       return (
-        bridge.dispatch(normalizedAction: action, kind: kind),
+        bridge.dispatch(
+          normalizedAction: action, kind: kind, runInBackground: request.runInBackground),
         action.target.canonicalTargetHandles
       )
     }
@@ -352,7 +426,8 @@ struct LocalControlEndpoint {
       requestID: request.requestID,
       address: request.address,
       kind: kind,
-      request: actionRequest
+      request: actionRequest,
+      confirmationToken: request.confirmationToken
     ) {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
@@ -364,7 +439,9 @@ struct LocalControlEndpoint {
         )
       }
       return (
-        await bridge.dispatchAsync(normalizedAction: action, kind: kind),
+        await bridge.dispatchAsync(
+          normalizedAction: action, kind: kind, runInBackground: request.runInBackground,
+          sourceTool: request.source.tool),
         action.target.canonicalTargetHandles
       )
     }

@@ -4,19 +4,17 @@ import SwiftUI
 
 public struct SSHStartupProgressView: View {
   private let progress: SSHStartupProgress?
-  private let profileID: UUID
   private let profileLabel: String
-  private let reconnect: @MainActor (UUID) async -> Bool
+  private let reconnect: @MainActor () async -> Bool
   @State private var detailsExpanded = false
   @State private var openingConnection = false
   @State private var reconnectFailed = false
 
   public init(
-    progress: SSHStartupProgress?, profileID: UUID, profileLabel: String,
-    reconnect: @escaping @MainActor (UUID) async -> Bool
+    progress: SSHStartupProgress?, profileLabel: String,
+    reconnect: @escaping @MainActor () async -> Bool
   ) {
     self.progress = progress
-    self.profileID = profileID
     self.profileLabel = profileLabel
     self.reconnect = reconnect
   }
@@ -41,6 +39,7 @@ public struct SSHStartupProgressView: View {
             elapsed(progress, at: progress.settledAt ?? progress.startedAt)
           }
         }
+        if connectionIsOver { reconnectButton }
         Button(detailsExpanded ? "Hide details" : "Details") { detailsExpanded.toggle() }
           .buttonStyle(.plain)
       }
@@ -53,28 +52,19 @@ public struct SSHStartupProgressView: View {
             Label(status.title, systemImage: status.symbol).foregroundStyle(.secondary)
           }
           Text(guidance).fixedSize(horizontal: false, vertical: true)
-          HStack(spacing: 8) {
-            Button(openingConnection ? "Opening…" : "Reconnect") {
-              openingConnection = true
-              reconnectFailed = false
-              Task { @MainActor in
-                reconnectFailed = !(await reconnect(profileID))
-                openingConnection = false
-              }
+          if !connectionIsOver {
+            HStack(spacing: 8) {
+              reconnectButton
+              Text("Replaces this terminal with a fresh connection.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .disabled(openingConnection)
-            .help("Open a fresh connection to this saved profile. This terminal stays open.")
-            Text("Opens a fresh connection; this terminal stays open.")
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          if reconnectFailed {
-            Text(
-              "A new connection couldn’t be opened. Check that this saved profile still exists and is valid."
-            )
-            .fixedSize(horizontal: false, vertical: true)
           }
         }
+      }
+      if reconnectFailed {
+        Text("A new connection couldn’t be opened. Check that this saved profile still exists and is valid.")
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
     .font(.system(size: 11))
@@ -84,6 +74,27 @@ public struct SSHStartupProgressView: View {
     .overlay(alignment: .top) { Divider() }
     .onChange(of: progress?.processGeneration) { _, _ in resetDetails() }
     .onChange(of: progress?.capabilityGeneration) { _, _ in resetDetails() }
+  }
+
+  /// The SSH process itself is gone, so Reconnect is the next step rather than a detail.
+  private var connectionIsOver: Bool {
+    switch progress?.phase {
+    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionCancelled): true
+    default: false
+    }
+  }
+
+  private var reconnectButton: some View {
+    Button(openingConnection ? "Opening…" : "Reconnect") {
+      openingConnection = true
+      reconnectFailed = false
+      Task { @MainActor in
+        reconnectFailed = !(await reconnect())
+        openingConnection = false
+      }
+    }
+    .disabled(openingConnection)
+    .help("Close this terminal and open a fresh connection to this saved profile.")
   }
 
   private var title: String {

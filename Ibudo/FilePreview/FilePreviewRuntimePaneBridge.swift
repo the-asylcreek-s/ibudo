@@ -26,15 +26,11 @@ struct FilePreviewRuntimePaneStateAdapter {
       return .loading
     case .loading:
       if let resolution = model.readyResolutionForPendingRefresh {
-        return readyState(
-          resolution: resolution, content: model.content,
-          displayName: model.context.metadata?.displayName ?? "Remote file")
+        return readyState(resolution: resolution, model: model)
       }
       return .loading
     case .ready(let resolution, _):
-      return readyState(
-        resolution: resolution, content: model.content,
-        displayName: model.context.metadata?.displayName ?? "Remote file")
+      return readyState(resolution: resolution, model: model)
     case .failed(let resolution, _):
       return .failed(
         title: failureTitle(for: resolution),
@@ -44,17 +40,13 @@ struct FilePreviewRuntimePaneStateAdapter {
   }
 
   private func readyState(
-    resolution: FilePreviewResolution,
-    content: LocalFilePreviewContent, displayName: String
+    resolution: FilePreviewResolution, model: FilePreviewRuntimeModel
   ) -> FilePreviewPaneState {
-    switch content {
+    let displayName = model.context.metadata?.displayName ?? "Remote file"
+    switch model.content {
     case .text(let content):
       return .ready(
-        .text(
-          IbudoAppShell.FilePreviewTextContent(
-            text: content.text,
-            availability: textAvailability(for: resolution)
-          )))
+        .text(model.presentedTextContent(content.text, availability: textAvailability(for: resolution))))
     case .image(let content):
       return .ready(
         .image(
@@ -146,7 +138,8 @@ struct FilePreviewRuntimePaneBridge: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
-    FilePreviewPaneView(
+    let model = runtimeStore.model(for: request.paneContentID)
+    return FilePreviewPaneView(
       request: request,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
         .state(
@@ -158,9 +151,17 @@ struct FilePreviewRuntimePaneBridge: View {
       remoteCommentTarget: request.paneContent.filePreviewContext?.location.remote.flatMap {
         runtimeStore.remoteRuntime?.commentTarget(for: $0)
       },
-      previewRequestID: runtimeStore.model(for: request.paneContentID)?.currentRequestID,
+      previewRequestID: model?.currentRequestID,
+      textPresentationMode: model?.textPresentationMode ?? .source,
+      wrapsTextLines: model?.wrapsTextLines ?? false,
       syntaxHighlight: { source, language in
         try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
+      },
+      textContainerCache: runtimeStore.textContainers,
+      onTextPresentationChange: { [runtimeStore, paneID = request.paneContentID] mode, wraps in
+        guard let model = runtimeStore.model(for: paneID) else { return }
+        model.textPresentationMode = mode
+        model.wrapsTextLines = wraps
       },
       dispatch: dispatch
     )

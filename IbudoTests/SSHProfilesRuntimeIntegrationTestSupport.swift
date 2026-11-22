@@ -6,6 +6,45 @@ import IbudoStorage
 
 @testable import IbudoAppShell
 
+#if !IBUDO_COMPONENT_TESTS
+  @testable import IbudoDebug
+#endif
+
+extension SSHProfileActionHandlers {
+  static func storeFixture(
+    storage: SSHProfileStore,
+    runtime: SSHProfileRuntimeStore,
+    present:
+      @escaping @Sendable (SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult
+  ) -> SSHProfileActionHandlers {
+    SSHProfileActionHandlers(
+      readProfile: storage.profile(id:),
+      readRecoveryIntent: storage.recoveryIntent(id:),
+      readInvalidDeletionToken: { id in
+        switch try storage.invalidDeletionToken(id: id) {
+        case .succeeded(let token):
+          return .succeeded(SSHInvalidProfileDeletionIntent(profileID: id, token: token))
+        case .missing: return .missing
+        case .stale: return .stale
+        case .unavailable: return .unavailable
+        case .failed(let code): return .failed(code)
+        }
+      },
+      createProfile: storage.createProfile(draft:),
+      updateProfile: storage.updateProfile(id:expectedRevision:draft:),
+      recoverProfile: storage.recoverProfile(id:token:draft:),
+      duplicateProfile: storage.duplicateProfile(sourceID:expectedRevision:),
+      deleteProfile: storage.deleteProfile(id:expectedRevision:),
+      deleteInvalidProfile: storage.deleteInvalidProfile(id:token:),
+      setFavorite: storage.setFavorite(id:expectedRevision:isFavorite:),
+      refresh: {
+        MainActor.assumeIsolated { runtime.refresh() }
+        return .succeeded
+      },
+      present: present)
+  }
+}
+
 final class SSHProfilesCountingStoreLoader: @unchecked Sendable {
   private let lock = NSLock()
   private let operation: @Sendable () throws -> [SSHProfileReadResult]
@@ -94,7 +133,7 @@ final class SSHProfilesOperationScheduler: @unchecked Sendable {
       operations.removeAll()
       return pending
     }
-    pending.forEach { $0() }
+    for operation in pending { operation() }
   }
 
   var pendingCount: Int {
@@ -175,7 +214,7 @@ final class SSHProfilesOverlappingLoader: @unchecked Sendable {
       defer { firstLoadWaiters.removeAll() }
       return firstLoadWaiters
     }
-    waiters.forEach { $0.resume() }
+    for waiter in waiters { waiter.resume() }
     finishFirst.wait()
     return first
   }

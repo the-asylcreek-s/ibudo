@@ -71,6 +71,12 @@ final class TerminalExitRouter {
       return
     }
 
+    // Explicit close owns layout removal until its owner acknowledgement arrives.
+    if exitContext.closePending {
+      registry.processExited(paneContentID, report: report, retainingSurface: true)
+      return
+    }
+
     if exitContext.isSavedSSHProfile,
       registry.sshProcessSnapshot(for: paneContentID)?.exitDisposition == .exitStatus(255)
     {
@@ -327,6 +333,7 @@ final class TerminalExitRouter {
         paneContentID: paneContentID,
         paneCount: tab.paneContents.count,
         paneKind: pane.kind,
+        closePending: pane.sshTerminalContext?.closePending == true,
         isSavedSSHProfile: {
           if case .profile = pane.sshTerminalContext?.launchIdentity { return true }
           return false
@@ -430,6 +437,7 @@ final class TerminalExitRouter {
     let paneContentID: PaneContentID
     let paneCount: Int
     let paneKind: PaneKind
+    let closePending: Bool
     let isSavedSSHProfile: Bool
     let requestedCWD: String?
     let reportedCWD: String?

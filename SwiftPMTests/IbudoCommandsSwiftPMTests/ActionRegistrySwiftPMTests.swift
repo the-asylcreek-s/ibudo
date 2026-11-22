@@ -37,14 +37,6 @@ struct ActionRegistrySwiftPMTests {
   }
 
   @Test
-  func actionDescriptorContextUsesKeymapContext() {
-    let descriptor = Self.descriptor(id: "test.run")
-    let context: KeymapContext = descriptor.context
-
-    expectEqual(context, .workspace)
-  }
-
-  @Test
   func rejectsAliasThatCollidesWithRegisteredAction() {
     expectThrowsError(
       try ActionRegistry(

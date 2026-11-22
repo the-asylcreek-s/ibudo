@@ -168,4 +168,18 @@ struct ActivityEventRedactorSwiftPMTests {
     #expect(sanitized.message == "")
     #expect(sanitized.metadata["metadata"] == .string(""))
   }
+  @Test
+  func targetContextIsSanitizedBeforePersistence() throws {
+    let draft = ActivityEventDraft(category: .ssh, eventType: "ssh.transfer", severity: .info,
+      status: .succeeded, summary: "Transferred file", context: .init(
+        paneTitle: "password=private", cwd: "/work/ibudo", repoPath: "/work/ibudo",
+        hostAlias: "https://user:private@example.test", remoteContext: "token=private"),
+      metadata: ["display_name": .string("secret=private"), "source_name": .string("notes.txt")])
+    let sanitized = try ActivityEventRedactor().sanitize(draft)
+    #expect(!String(reflecting: sanitized).contains("private"))
+    #expect(sanitized.context.repoPath == "/work/ibudo")
+    #expect(sanitized.context.hostAlias == "https://[redacted]@example.test")
+    #expect(sanitized.metadata["source_name"] == .string("notes.txt"))
+  }
+
 }

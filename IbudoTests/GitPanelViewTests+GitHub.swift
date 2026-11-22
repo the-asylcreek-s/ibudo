@@ -1,11 +1,24 @@
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
 import XCTest
 
-@testable import IbudoAppShell
-
 extension GitPanelViewTests {
+  func testCheckoutProgressHasDistinctRunningAndCancellingFeedback() {
+    for progress in [GitHubCheckoutProgress.running, .cancelling] {
+      let model = GitPanelPullRequestModel(
+        projection: .init(
+          access: .ready, repositoryTargetID: "repo", createEligible: true,
+          checkoutProgress: progress), isAttached: true)
+      XCTAssertEqual(model.checkoutProgress, progress)
+      XCTAssertEqual(
+        model.operationMessage,
+        progress == .running ? "Checking out pull request…" : "Cancelling checkout…")
+      XCTAssertFalse(model.showsCreate)
+    }
+  }
+
   func testCurrentBranchFilterVisibilityFollowsPublishedBranchAvailability() {
     let unavailable = GitPanelPullRequestModel(
       projection: GitPanelPullRequestsProjection(

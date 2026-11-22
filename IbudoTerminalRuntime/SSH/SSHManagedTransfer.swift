@@ -1,0 +1,244 @@
+import CryptoKit
+import Foundation
+import IbudoCore
+
+/// Moves bounded bytes and observes owner receipts; publication stays in the owner.
+struct SSHManagedTransfer: Sendable {
+  let request: @Sendable (String, ServerSSHUploadRequest) async throws -> Data
+  let reference: ServerSSHUploadRequest
+
+  func status(_ method: String, _ request: ServerSSHUploadRequest) async throws
+    -> ServerSSHUploadStatus
+  {
+    let value = try JSONDecoder().decode(
+      ServerSSHUploadStatus.self, from: await self.request(method, request))
+    guard UUID(uuidString: value.id) != nil, value.expectedSize >= 0,
+      value.received >= 0, value.received <= value.expectedSize,
+      request.id == nil || value.id == request.id
+    else { throw SSHFileUploadError.protocolFailure }
+    return value
+  }
+
+  func validateAcceptance(_ value: ServerSSHUploadStatus, expectedSize: Int64) throws {
+    guard UUID(uuidString: value.id) != nil, value.expectedSize == expectedSize,
+      value.received >= 0, value.received <= expectedSize,
+      ["starting", "receiving", "finalizing", "completed", "failed", "cancelled", "unconfirmed"]
+        .contains(value.state)
+    else { throw SSHFileUploadError.unconfirmed }
+  }
+
+  func upload(
+    _ source: SSHFileCopyReader, destination: String, collisionPolicy: SSHFileUploadCollisionPolicy,
+    validate: @escaping @Sendable () async throws -> Void,
+    progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult {
+    guard SSHFileUploadTransfer.validDirectory(destination),
+      SSHFileUploadTransfer.validBasename(source.basename), source.size >= 0
+    else { throw SSHFileUploadError.invalidDestination }
+    try await validate()
+    try await source.validate()
+    try Task.checkCancellation()
+    var begin = reference
+    begin.destination = destination
+    begin.basename = source.basename
+    begin.expectedSize = source.size
+    begin.collisionPolicy = collisionPolicy
+    let accepted = try await status("ssh.upload.begin", begin)
+    var command = reference
+    command.id = accepted.id
+    var committing = false
+    do {
+      var current = accepted
+      let deadline = ContinuousClock.now.advanced(by: .seconds(35))
+      while current.state == "starting" {
+        guard ContinuousClock.now < deadline else { throw SSHFileUploadError.idleTimeout }
+        try await Task.sleep(for: .milliseconds(50))
+        try await validate()
+        current = try await status("ssh.upload.status", command)
+      }
+      try checkFailure(current)
+      guard current.state == "receiving", current.received == 0,
+        current.expectedSize == source.size
+      else { throw SSHFileUploadError.protocolFailure }
+      var hash = SHA256()
+      var sent: Int64 = 0
+      while sent < source.size {
+        try Task.checkCancellation()
+        try await validate()
+        let bytes = try await source.read(offset: sent, maxBytes: 32_768)
+        hash.update(data: bytes)
+        var append = command
+        append.offset = sent
+        append.data = bytes
+        let reply = try await status("ssh.upload.append", append)
+        try checkFailure(reply)
+        sent += Int64(bytes.count)
+        guard reply.state == "receiving", reply.received == sent,
+          reply.expectedSize == source.size
+        else { throw SSHFileUploadError.protocolFailure }
+        await progress(sent)
+      }
+      try await source.validate()
+      try await validate()
+      try Task.checkCancellation()
+      await finalizing()
+      try await source.validate()
+      try await validate()
+      try Task.checkCancellation()
+      command.sha256 = hash.finalize().map { String(format: "%02x", $0) }.joined()
+      // Even a lost commit reply can mean publication. Never start a replacement transfer.
+      committing = true
+      current = try await status("ssh.upload.commit", command)
+      command.sha256 = nil
+      current = try await wait(
+        current, command: command, validate: validate, progress: progress,
+        finalizing: {})
+      let result = try result(
+        current, basename: source.basename, size: source.size,
+        destination: destination, policy: collisionPolicy)
+      await release(command)
+      try await validate()
+      try Task.checkCancellation()
+      return result
+    } catch {
+      if !committing { await cancel(command) }
+      if committing {
+        if case SSHFileUploadError.remote = error { throw error }
+        if case SSHFileUploadError.cancelled = error { throw error }
+        throw SSHFileUploadError.unconfirmed
+      }
+      if Task.isCancelled && !committing { throw SSHFileUploadError.cancelled }
+      throw error
+    }
+  }
+
+  func wait(
+    _ accepted: ServerSSHUploadStatus, command: ServerSSHUploadRequest,
+    validate: @Sendable () async throws -> Void, progress: @Sendable (Int64) async -> Void,
+    finalizing: @Sendable () async -> Void
+  ) async throws -> ServerSSHUploadStatus {
+    var value = accepted
+    let deadline = ContinuousClock.now.advanced(by: .seconds(300))
+    var wasFinalizing = false
+    while ["starting", "receiving", "finalizing"].contains(value.state) {
+      try Task.checkCancellation()
+      try await validate()
+      guard ContinuousClock.now < deadline else { throw SSHFileUploadError.unconfirmed }
+      if value.state == "finalizing", !wasFinalizing {
+        await finalizing()
+        wasFinalizing = true
+      }
+      await progress(value.received)
+      try await Task.sleep(for: .milliseconds(100))
+      value = try await status("ssh.upload.status", command)
+    }
+    try checkFailure(value)
+    if value.state == "completed" {
+      do {
+        try Task.checkCancellation()
+        try await validate()
+      } catch {
+        // Publication may already have happened even when this viewer became stale.
+        throw SSHFileUploadError.unconfirmed
+      }
+    }
+    return value
+  }
+
+  func result(
+    _ status: ServerSSHUploadStatus, basename: String, size: Int64,
+    destination: String, policy: SSHFileUploadCollisionPolicy
+  ) throws -> SSHFileUploadResult {
+    try checkFailure(status)
+    guard status.state == "completed", status.expectedSize == size, status.received == size,
+      let reply = status.result, reply.type == "result", reply.operationID == status.id,
+      reply.bytes == size, let name = reply.basename, SSHFileUploadTransfer.validBasename(name),
+      SSHFileUploadTransfer.validResultName(name, original: basename, policy: policy),
+      let outcome = reply.outcome, outcome != .skipped || policy == .skip,
+      let path = reply.path,
+      path.utf8.elementsEqual(((destination == "/" ? "/" : destination + "/") + name).utf8)
+    else { throw SSHFileUploadError.protocolFailure }
+    return SSHFileUploadResult(outcome: outcome, basename: name, path: path, bytes: size)
+  }
+
+  func checkFailure(_ status: ServerSSHUploadStatus) throws {
+    switch status.state {
+    case "unconfirmed": throw SSHFileUploadError.unconfirmed
+    case "cancelled": throw SSHFileUploadError.cancelled
+    case "failed": throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
+    case "starting", "receiving", "finalizing", "completed": break
+    default: throw SSHFileUploadError.protocolFailure
+    }
+  }
+
+  @discardableResult
+  func cancel(_ command: ServerSSHUploadRequest) async -> ServerSSHUploadStatus? {
+    await Task.detached {
+      let status = try? await self.status("ssh.upload.cancel", command)
+      if let status, ["completed", "failed", "cancelled"].contains(status.state) {
+        await release(command)
+      }
+      return status
+    }.value
+  }
+
+  func release(_ command: ServerSSHUploadRequest) async {
+    await Task.detached { _ = try? await self.request("ssh.upload.release", command) }.value
+  }
+}
+
+extension TerminalRuntimeRegistry {
+  func managedTransferRequest(
+    _ method: String, session: SSHCapturedUploadSession,
+    update: (inout ServerSSHUploadRequest) -> Void = { _ in }
+  ) async throws -> Data {
+    try validateUploadSession(session)
+    guard let resource = session.managedResource, let managedSSHTransferRequest else {
+      throw SSHFileUploadError.helperUnavailable
+    }
+    var request = ServerSSHUploadRequest(resource: resource, sessionID: session.sessionID)
+    update(&request)
+    let result = try await managedSSHTransferRequest(
+      resource, session.sessionID, method, JSONEncoder().encode(request))
+    try validateUploadSession(session)
+    return result
+  }
+
+  func managedTransfer(_ session: SSHCapturedUploadSession) throws -> SSHManagedTransfer {
+    guard let resource = session.managedResource, let managedSSHTransferRequest else {
+      throw SSHFileUploadError.helperUnavailable
+    }
+    return SSHManagedTransfer(
+      request: { method, request in
+        try await managedSSHTransferRequest(
+          resource, session.sessionID, method, JSONEncoder().encode(request))
+      }, reference: ServerSSHUploadRequest(resource: resource, sessionID: session.sessionID))
+  }
+
+  func managedUpload(
+    _ reader: SSHFileCopyReader, destination: String, session: SSHCapturedUploadSession,
+    collisionPolicy: SSHFileUploadCollisionPolicy, progress: @Sendable (Int64) async -> Void,
+    finalizing: @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult {
+    let transfer = try managedTransfer(session)
+    return try await transfer.upload(
+      reader, destination: destination, collisionPolicy: collisionPolicy,
+      validate: { [weak self] in
+        guard let self else { throw SSHFileUploadError.staleSession }
+        try await self.validateUploadSession(session)
+      }, progress: progress, finalizing: finalizing)
+  }
+
+  func managedTransferFiles(_ request: SSHRemoteFilesRequest, session: SSHCapturedUploadSession)
+    async throws -> SSHRemoteFilesResponse
+  {
+    try validateUploadSession(session)
+    guard let resource = session.managedResource, let managedSSHFilesRequest else {
+      throw SSHFileUploadError.helperUnavailable
+    }
+    let frame = try await managedSSHFilesRequest(
+      resource, session.sessionID, JSONEncoder().encode(request))
+    try validateUploadSession(session)
+    return try SSHRemoteFilesResponse.decode(frame: frame, for: request)
+  }
+}

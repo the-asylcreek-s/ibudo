@@ -505,7 +505,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertTrue(staleDiscarded)
     XCTAssertNil(try focusedGitModel(in: runtime).lastInlineFailure)
-    XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
+    let gitActivity = try runtime.activityEventStore.recent(limit: 10).filter {
+      $0.draft.category == .git
+    }
+    XCTAssertTrue(gitActivity.isEmpty)
   }
 }
 

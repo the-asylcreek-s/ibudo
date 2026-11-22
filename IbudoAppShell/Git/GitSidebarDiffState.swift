@@ -24,6 +24,9 @@ public struct GitSidebarDiffProvider: Sendable {
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
 
+  /// Bytes of the lane's version of a changed file, used to preview binary images.
+  public var imageData: (@MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> Data)?
+
   public var contextFile: (@MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity, Int) async throws -> DiffFile)?
 
   public var syntaxHighlight: (@Sendable (String, String) async throws -> [NativeSyntaxToken])?
@@ -54,14 +57,30 @@ public struct GitSidebarDiffProvider: Sendable {
     statistics: { _, _ in throw CancellationError() }, file: { _, _, _ in throw CancellationError() })
 }
 
-struct GitSidebarDiffRevision: Hashable {
+// Loaded pixels belong to a directory; pane generations still own requests and actions.
+struct GitSidebarDiffPresentationIdentity: Hashable {
+  let workspaceID: WorkspaceID
+  let workspaceTabID: WorkspaceTabID
   let repositoryID: GitRepositoryID
+  let cwd: String
+
+  init(_ context: GitFocusedRepoContext) {
+    workspaceID = context.workspaceID
+    workspaceTabID = context.workspaceTabID
+    repositoryID = context.repositoryID
+    cwd = context.localCWD
+  }
+}
+
+struct GitSidebarDiffRevision: Hashable {
+  let presentation: GitSidebarDiffPresentationIdentity
+  var repositoryID: GitRepositoryID { presentation.repositoryID }
   let source: PaneContentID
   let generation: Int
   let updatedAt: Date
 
   init(_ context: GitFocusedRepoContext) {
-    repositoryID = context.repositoryID
+    presentation = GitSidebarDiffPresentationIdentity(context)
     source = context.sourcePaneContentID
     generation = context.contextGeneration
     updatedAt = context.snapshot?.cacheFreshness?.updatedAt ?? context.resolvedAt
@@ -103,9 +122,11 @@ final class GitSidebarDiffState {
     let sameOwner = context?.repositoryID == next?.repositoryID
       && context?.sourcePaneContentID == next?.sourcePaneContentID
       && (preservePresentationAcrossGenerations || context?.contextGeneration == next?.contextGeneration)
+    let samePresentation = context.map(GitSidebarDiffPresentationIdentity.init)
+      == next.map(GitSidebarDiffPresentationIdentity.init)
     let sameMode = self.mode == mode
     #if DEBUG
-      if (!sameOwner || !sameMode), let next {
+      if (!samePresentation || !sameMode), let next {
         var diagnostic = GitSidebarDiagnostic(.contextReset, mode: mode)
         diagnostic.outcome = .succeeded
         diagnostic.count = files.count
@@ -114,8 +135,19 @@ final class GitSidebarDiffState {
       }
     #endif
     self.mode = mode
-    if !sameOwner { reviewed.removeAll() }
-    if !sameOwner || !sameMode { stop() }
+    if !samePresentation { reviewed.removeAll() }
+    if !samePresentation || !sameMode { stop() }
+    if !sameOwner {
+      // Retained previews cannot retain conflict action authority from the previous pane.
+      for path in conflicts.keys { files.removeValue(forKey: path) }
+      conflicts.removeAll()
+      conflictEpochs.removeAll()
+      conflictEligibility.removeAll()
+      conflictQueue.removeAll()
+      activeConflictActionID = nil
+      conflictActionFailures.removeAll()
+      syntaxStates.values.forEach { $0.cancel() }
+    }
     // A refresh supersedes pending reads but keeps completed previews visible.
     epoch = UUID()
     reviewTask?.cancel()
@@ -127,14 +159,14 @@ final class GitSidebarDiffState {
     let previouslyFailed = statisticsFailed
     statisticsFailed = false
     context = next
-    if !sameOwner || !sameMode { expanded.removeAll(); mostRecentPath = nil }
+    if !samePresentation || !sameMode { expanded.removeAll(); mostRecentPath = nil }
     guard let next else { expanded.removeAll(); return }
     provider.reconcileConflictHistory(next)
     let paths = Set(next.snapshot?.workingTree.changedFiles.filter { Self.includes($0, mode: mode) }.map(\.path) ?? [])
     expanded.formIntersection(paths)
     if let selectedPath, paths.contains(selectedPath) {
       expanded.formIntersection([selectedPath])
-      if !sameOwner || !sameMode || mostRecentPath != selectedPath {
+      if !samePresentation || !sameMode || mostRecentPath != selectedPath {
         expanded = [selectedPath]
       }
       mostRecentPath = selectedPath
@@ -234,7 +266,7 @@ final class GitSidebarDiffState {
 
   func canMarkReviewed(_ path: String) -> Bool {
     guard let file = files[path] else { return false }
-    return !file.isBinary && file.fallback == nil && file.hunks?.isEmpty == false
+    return Self.reviewFingerprint(file) != nil
   }
 
   func toggleReviewed(_ path: String) {
@@ -275,8 +307,16 @@ final class GitSidebarDiffState {
     }
   }
 
+  /// Identifies the reviewed content so a later change clears the mark. Files without hunks
+  /// (binaries, oversized or metadata-only diffs) use their fallback: a Git binary patch carries
+  /// both blob IDs, while metadata-only files can only be told apart by status and counts.
   static func reviewFingerprint(_ file: DiffFile) -> String? {
-    guard !file.isBinary, file.fallback == nil, let hunks = file.hunks, !hunks.isEmpty else { return nil }
+    let hunks = file.hunks ?? []
+    switch file.fallback {
+    case nil: guard !hunks.isEmpty else { return nil }
+    case .unavailable: return nil
+    case .metadataOnly, .boundedRawPatch: break
+    }
     var digest = SHA256()
     func append(_ field: String) {
       digest.update(data: Data("\(field.utf8.count):".utf8))
@@ -285,6 +325,15 @@ final class GitSidebarDiffState {
     append(file.displayPath)
     append(file.oldDisplayPath ?? "")
     append(file.status.rawValue)
+    switch file.fallback {
+    case .metadataOnly(let reason):
+      append(reason)
+      append("\(file.stats.additions):\(file.stats.deletions)")
+    case .boundedRawPatch(let content, _, let totalBytes, _):
+      append(content)
+      append(String(totalBytes))
+    case .unavailable, nil: break
+    }
     for hunk in hunks {
       append(hunk.header)
       for line in hunk.lines {
@@ -312,6 +361,8 @@ final class GitSidebarDiffState {
         if self.reviewed[lane]?[path] == fingerprint, Self.reviewFingerprint(file) != fingerprint {
           self.reviewed[lane]?[path] = nil
         }
+        // A later re-mark fingerprints the cached preview, so it must match what was just checked.
+        if lane == self.mode, self.files[path] != nil { self.files[path] = file }
       }
     }
   }

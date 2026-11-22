@@ -1,6 +1,5 @@
 import AppKit
 import IbudoCore
-import ImageIO
 import SwiftUI
 
 public struct GitAuthorAvatarProvider: Sendable {
@@ -64,15 +63,7 @@ struct GitAuthorAvatar: View {
   }
 
   static func decode(_ data: Data) -> NSImage? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let image = CGImageSourceCreateThumbnailAtIndex(
-        source, 0,
-        [
-          kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceThumbnailMaxPixelSize: 64,
-          kCGImageSourceShouldCacheImmediately: true,
-        ] as CFDictionary)
-    else { return nil }
+    guard let image = GitImageThumbnail.decode(data, maxPixelSize: 64) else { return nil }
     return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
   }
 }

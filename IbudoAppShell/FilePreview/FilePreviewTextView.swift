@@ -2,6 +2,21 @@ import AppKit
 import IbudoCore
 import SwiftUI
 
+extension String {
+  /// O(1) for shared storage, otherwise a byte compare; `==` would Unicode-normalize both strings.
+  func hasSameUTF8(as other: String) -> Bool {
+    let count = utf8.count
+    guard count == other.utf8.count else { return false }
+    guard count > 0 else { return true }
+    let contiguous = utf8.withContiguousStorageIfAvailable { lhs in
+      other.utf8.withContiguousStorageIfAvailable { rhs in
+        lhs.baseAddress == rhs.baseAddress || memcmp(lhs.baseAddress!, rhs.baseAddress!, count) == 0
+      }
+    }
+    return (contiguous ?? nil) ?? utf8.elementsEqual(other.utf8)
+  }
+}
+
 public struct FilePreviewTextLine: Equatable {
   public let number: Int
   public let text: String
@@ -41,6 +56,11 @@ public struct FilePreviewTextContent {
     case .truncated(let availableBytes, let totalBytes):
       "Showing \(availableBytes) of \(totalBytes) bytes"
     }
+  }
+
+  /// Byte-exact: `==` equates canonically equivalent text whose UTF-16 layout differs.
+  public func hasText(_ other: String) -> Bool {
+    text.hasSameUTF8(as: other)
   }
 
   public func lineText(number: Int) -> String? {
@@ -176,6 +196,7 @@ public struct FilePreviewTextView: View {
   let sourceCommentOverlay: AnyView?
   let sourceCommentAnchorLine: Int?
   let onSourceCommentViewportInvalidation: (CGFloat?) -> Void
+  let reuse: FilePreviewTextContainerReuse?
 
   public init(
     content: FilePreviewTextContent,
@@ -190,7 +211,8 @@ public struct FilePreviewTextView: View {
     sourceFocusRequestNonce: UInt64 = 0,
     sourceCommentOverlay: AnyView? = nil,
     sourceCommentAnchorLine: Int? = nil,
-    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
+    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in },
+    reuse: FilePreviewTextContainerReuse? = nil
   ) {
     self.content = content
     self.wrapsLines = wrapsLines
@@ -205,6 +227,7 @@ public struct FilePreviewTextView: View {
     self.sourceCommentOverlay = sourceCommentOverlay
     self.sourceCommentAnchorLine = sourceCommentAnchorLine
     self.onSourceCommentViewportInvalidation = onSourceCommentViewportInvalidation
+    self.reuse = reuse
   }
 
   public var body: some View {
@@ -229,7 +252,8 @@ public struct FilePreviewTextView: View {
         onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
         sourceFocusRequestNonce: sourceFocusRequestNonce,
         sourceCommentAnchorLine: sourceCommentAnchorLine,
-        onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
+        onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation,
+        reuse: reuse
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .overlay(alignment: .topLeading) {
@@ -256,6 +280,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public let sourceFocusRequestNonce: UInt64
   public let sourceCommentAnchorLine: Int?
   public let onSourceCommentViewportInvalidation: (CGFloat?) -> Void
+  let reuse: FilePreviewTextContainerReuse?
   private static let textPadding = NSSize(width: 10, height: 10)
 
   public init(
@@ -270,7 +295,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
     sourceFocusRequestNonce: UInt64 = 0,
     sourceCommentAnchorLine: Int? = nil,
-    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
+    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in },
+    reuse: FilePreviewTextContainerReuse? = nil
   ) {
     self.content = content
     self.wrapsLines = wrapsLines
@@ -284,9 +310,25 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     self.sourceFocusRequestNonce = sourceFocusRequestNonce
     self.sourceCommentAnchorLine = sourceCommentAnchorLine
     self.onSourceCommentViewportInvalidation = onSourceCommentViewportInvalidation
+    self.reuse = reuse
   }
 
   public func makeNSView(context: Context) -> FilePreviewTextContainerView {
+    if let reuse, let container = reuse.cache.detachedContainer(for: reuse.paneID) {
+      container.isMounted = true
+      container.resetSourceFocusRequests(to: sourceFocusRequestNonce)
+      updateNSView(container, context: context)
+      return container
+    }
+    let container = makeFreshContainer()
+    container.isMounted = true
+    if let reuse {
+      reuse.cache.retain(container, for: reuse.paneID)
+    }
+    return container
+  }
+
+  private func makeFreshContainer() -> FilePreviewTextContainerView {
     Self.makeContainer(
       content: content,
       wrapsLines: wrapsLines,
@@ -304,6 +346,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 
   public func updateNSView(_ container: FilePreviewTextContainerView, context: Context) {
+    container.isHidden = !context.environment.paneContentIsVisible
     Self.update(
       container,
       content: content,
@@ -322,7 +365,10 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 
   public static func dismantleNSView(_ container: FilePreviewTextContainerView, coordinator: ()) {
-    container.syntax.stop()
+    container.isMounted = false
+    if !container.isRetainedForReuse {
+      container.syntax.stop()
+    }
   }
 
   public static func makeContainer(
@@ -395,12 +441,14 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
     let fileChanged = container.filePath != filePath
     let scrollOrigin = fileChanged ? NSPoint.zero : scrollView.contentView.bounds.origin
+    // Compared against the last applied text, not the text view's bridged string: `!=` normalizes
+    // Unicode across the whole file on every pane update.
+    let textChanged = container.content?.hasText(content.text) != true
     container.filePath = filePath
     scrollView.content = content
     container.content = content
     let wrappingChanged = container.wrapsLines != wrapsLines
     container.wrapsLines = wrapsLines
-    let textChanged = textView.string != content.text
 
     if textChanged {
       textView.string = content.text
@@ -547,6 +595,8 @@ public final class FilePreviewTextContainerView: NSView {
   fileprivate var filePath: String?
   private var sourceFocusRequestNonce: UInt64 = 0
   private var fulfilledSourceFocusRequestNonce: UInt64 = 0
+  fileprivate(set) var isRetainedForReuse = false
+  fileprivate var isMounted = false
 
   public init(gutterView: FilePreviewLineNumberGutterView, scrollView: FilePreviewTextScrollView) {
     self.gutterView = gutterView
@@ -590,6 +640,12 @@ public final class FilePreviewTextContainerView: NSView {
     acquireSourceFocusIfNeeded()
   }
 
+  /// A remounted pane restarts its focus nonces; don't treat the restart as a focus request.
+  fileprivate func resetSourceFocusRequests(to nonce: UInt64) {
+    sourceFocusRequestNonce = nonce
+    fulfilledSourceFocusRequestNonce = nonce
+  }
+
   public func requestSourceFocus(_ nonce: UInt64) {
     sourceFocusRequestNonce = nonce
     acquireSourceFocusIfNeeded()
@@ -619,5 +675,44 @@ public final class FilePreviewTextScrollView: NSScrollView {
     }
 
     FilePreviewTextHost.size(textView, in: self, content: content)
+  }
+}
+
+/// Keeps each preview pane's text view, with its finished layout, across workspace-tab switches.
+/// Rebuilding it re-lays out the whole file, which stalled every switch into a tab with a large preview.
+@MainActor
+public final class FilePreviewTextContainerCache {
+  private var containers: [PaneContentID: FilePreviewTextContainerView] = [:]
+
+  public init() {}
+
+  /// Returns nil while another host still owns the cached view; the caller then builds an unretained one.
+  /// A dismantled host SwiftUI hasn't released yet can still be its superview.
+  fileprivate func detachedContainer(for paneID: PaneContentID) -> FilePreviewTextContainerView? {
+    guard let container = containers[paneID], !container.isMounted else { return nil }
+    container.removeFromSuperview()
+    return container
+  }
+
+  fileprivate func retain(_ container: FilePreviewTextContainerView, for paneID: PaneContentID) {
+    guard containers[paneID] == nil else { return }
+    containers[paneID] = container
+    container.isRetainedForReuse = true
+  }
+
+  public func discard(_ paneID: PaneContentID) {
+    guard let container = containers.removeValue(forKey: paneID) else { return }
+    container.isRetainedForReuse = false
+    container.syntax.stop()
+  }
+}
+
+public struct FilePreviewTextContainerReuse {
+  let cache: FilePreviewTextContainerCache
+  let paneID: PaneContentID
+
+  public init(cache: FilePreviewTextContainerCache, paneID: PaneContentID) {
+    self.cache = cache
+    self.paneID = paneID
   }
 }

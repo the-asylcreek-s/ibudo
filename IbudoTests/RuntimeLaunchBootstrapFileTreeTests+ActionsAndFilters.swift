@@ -20,6 +20,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -69,6 +70,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     )
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -145,6 +147,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -214,6 +217,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let searcher = SuspendedFileSearchCachedSearcher()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -278,6 +282,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let pasteboard = RecordingPasteboard()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -320,6 +325,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     let pasteboard = RecordingPasteboard()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -355,6 +361,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let pasteboard = RecordingPasteboard()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -410,6 +417,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     let external = RecordingFileTreeExternalAdapters(revealResult: false, openResult: true)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -451,6 +459,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -487,6 +496,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -521,6 +531,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -562,6 +573,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -597,6 +609,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -634,6 +647,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -715,6 +729,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let traceLines = TraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),

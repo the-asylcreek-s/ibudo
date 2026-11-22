@@ -1,11 +1,31 @@
 import Foundation
 import IbudoCore
-import Testing
-
 @testable import IbudoStorage
+import Testing
 
 @Suite("ConfigurationTemplateWriter")
 struct ConfigurationTemplateWriterSwiftPMTests {
+  @Test
+  func keymapWrapperUsesSuppliedSchemaURLAndRoundTripsDefaults() throws {
+    let schemaURL = URL(
+      fileURLWithPath: "/Applications/Ibudo Debug.app/Contents/Resources/schemas/keymap.schema.json"
+    )
+    let template = ConfigurationTemplateWriter.keymapTemplate(for: .defaults, schemaURL: schemaURL)
+    let document = try #require(
+      JSONSerialization.jsonObject(with: Data(template.utf8)) as? [String: Any])
+    #expect(document["$schema"] as? String == schemaURL.absoluteString)
+    #expect(document["keymap"] is [[String: Any]])
+    let root = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let url = root.appendingPathComponent("keymap.jsonc")
+    try template.write(to: url, atomically: true, encoding: .utf8)
+    let loaded = IbudoKeymapLoader().loadKeymap(from: url)
+    #expect(loaded.state == .loaded)
+    #expect(loaded.keymap == .defaults)
+    #expect(loaded.diagnostics.isEmpty)
+  }
+
   @Test
   func createsMissingConfigAndKeymapTemplates() throws {
     let root = temporaryDirectory()
@@ -93,6 +113,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("default_search_engine = \"google\""))
     #expect(template.contains("pull_request_open_destination = \"embedded_browser\""))
     #expect(!template.contains("background_blur"))
+    #expect(!template.contains("restore_terminal_scrollback"))
     #expect(!template.contains("[terminal.profile.global]"))
     #expect(template.contains("keep_recent = 321"))
   }

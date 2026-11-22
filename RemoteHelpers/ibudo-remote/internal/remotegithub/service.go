@@ -28,16 +28,25 @@ type workflow struct {
 	cancel           context.CancelFunc
 }
 type Service struct {
-	transport func(map[string]string, string) (*http.Transport, error)
-	git       *remotegit.Service
-	baseline  map[string]string
-	mu        sync.Mutex
-	contexts  map[string]*workflow
-	resolve   func(context.Context, string, map[string]string) (map[string]string, error)
+	transport        func(map[string]string, string) (*http.Transport, error)
+	git              *remotegit.Service
+	baseline         map[string]string
+	baselineProvider func(context.Context) (map[string]string, error)
+	mu               sync.Mutex
+	contexts         map[string]*workflow
+	resolve          func(context.Context, string, map[string]string) (map[string]string, error)
 }
 
 func New(git *remotegit.Service) *Service {
 	return &Service{git: git, baseline: sessionBaseline(), contexts: map[string]*workflow{}, resolve: resolveEnvironment, transport: networkTransport}
+}
+
+// NewWithBaseline resolves session inputs anew for each workflow. The SSH helper
+// keeps New's authenticated-session snapshot.
+func NewWithBaseline(git *remotegit.Service, provider func(context.Context) (map[string]string, error)) *Service {
+	s := New(git)
+	s.baselineProvider = provider
+	return s
 }
 func (s *Service) Close() {
 	s.mu.Lock()
@@ -136,7 +145,15 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
 	defer cancel()
-	env, err := s.resolve(ctx, request.Root, s.baseline)
+	baseline := s.baseline
+	if s.baselineProvider != nil {
+		var err error
+		baseline, err = s.baselineProvider(ctx)
+		if err != nil {
+			return failure("environmentUnavailable")
+		}
+	}
+	env, err := s.resolve(ctx, request.Root, baseline)
 	if err != nil {
 		if ctx.Err() != nil {
 			return failure(contextFailure(ctx))

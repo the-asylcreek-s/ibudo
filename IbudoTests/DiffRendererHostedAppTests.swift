@@ -10,7 +10,7 @@ final class DiffRendererHostedAppTests: XCTestCase {
   func testNativeFocusAndProjectionUpdatePreserveWrappedTextSelectionAndScroll() async throws {
     _ = NSApplication.shared
     let session = NativeChangesPaneSession(paneID: "geometry-pane", intentConsumer: DisabledDiffRendererIntentConsumer())
-    let lines = (1...120).map { index in
+    let lines = (1...120).map { (index: Int) in
       DiffLine(lineID: "line-\(index)", kind: .addition, oldLineNumber: nil, newLineNumber: index,
         content: "let value\(index) = " + String(repeating: "someLongFunction(argument) ", count: 5))
     }

@@ -68,7 +68,7 @@ public struct SSHImportPreviewView: View {
           Task { await state.confirm(using: confirm) }
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(state.isConfirming)
+        .disabled(!state.canConfirm)
       }
     }
     .padding(20)
@@ -103,7 +103,7 @@ public struct SSHImportPreviewView: View {
           profileSummary(candidate.profile)
         }
         Toggle(
-          Self.executableRiskAcknowledgement,
+          riskAcknowledgement(candidate.reasonCodes),
           isOn: Binding(
             get: {
               state.acknowledgedExecutableRiskProfileIDs.contains(candidate.profile.id)
@@ -161,6 +161,21 @@ public struct SSHImportPreviewView: View {
   }
 
   private func reasonSummary(_ reasons: [SSHImportReasonCode]) -> String {
-    String(reasons.map(\.rawValue).joined(separator: ", ").prefix(512))
+    String(reasons.map { reason in
+      reason == .weakenedHostKeyVerification
+        ? "SSH host key settings weaken protection against server impersonation."
+        : reason.rawValue
+    }.joined(separator: ", ").prefix(512))
+  }
+
+  private func riskAcknowledgement(_ reasons: [SSHImportReasonCode]) -> String {
+    guard reasons.contains(.weakenedHostKeyVerification) else {
+      return Self.executableRiskAcknowledgement
+    }
+    let hostKeyAcknowledgement = "I understand that these settings weaken SSH host key verification."
+    if reasons.contains(.proxyCommandExecution) || reasons.contains(.localCommandExecution) {
+      return "\(Self.executableRiskAcknowledgement) \(hostKeyAcknowledgement)"
+    }
+    return hostKeyAcknowledgement
   }
 }

@@ -82,6 +82,11 @@ public struct ActionRegistry: Sendable {
     deprecatedAliases[id] ?? id
   }
 
+  func aliases(for canonicalID: ActionID) -> [ActionID] {
+    deprecatedAliases.keys.filter { deprecatedAliases[$0] == canonicalID }
+      .sorted { $0.rawValue < $1.rawValue }
+  }
+
   public func validate(_ request: ActionRequest) -> ActionRequestValidationResult {
     let canonicalID = canonicalID(for: request.id)
     guard let descriptor = descriptorsByID[canonicalID] else {
@@ -121,7 +126,9 @@ extension ActionPayloadValueType {
     switch (self, value) {
     case (.string, .string), (.number, .number), (.bool, .bool), (.null, .null):
       return true
-    case (.string, _), (.number, _), (.bool, _), (.null, _):
+    case (.scalar, .string), (.scalar, .number), (.scalar, .bool):
+      return true
+    case (.scalar, .null), (.string, _), (.number, _), (.bool, _), (.null, _):
       return false
     }
   }

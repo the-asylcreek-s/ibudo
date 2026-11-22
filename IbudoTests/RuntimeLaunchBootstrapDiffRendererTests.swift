@@ -608,12 +608,18 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       buildIdentity: "/private/build", requestID: "/private/request",
       documentID: "/private/document", failureCode: "/private/failure"
     )
-    let draft = DiffRuntimeActivityDraftFactory.draft(for: failure)
+    let context = ActivityEventContext(paneID: PaneContentID(failure.paneID), paneKind: .changes,
+      paneTitle: "Changes", repoPath: "/workspace/repo", scopeType: .pane, scopeID: failure.paneID)
+    let draft = DiffRuntimeActivityDraftFactory.draft(for: failure, context: context)
     XCTAssertEqual(failure.paneID, "redacted")
     XCTAssertEqual(failure.documentID, "redacted")
     XCTAssertEqual(failure.failureCode, "redacted")
     XCTAssertEqual(failure.durationMilliseconds, 86_400_000)
     XCTAssertEqual(draft?.metadata, [:])
+    XCTAssertEqual(draft?.context.paneID, PaneContentID(failure.paneID))
+    XCTAssertEqual(draft?.context.paneKind, .changes)
+    XCTAssertEqual(draft?.context.paneTitle, "Changes")
+    XCTAssertEqual(draft?.context.repoPath, "/workspace/repo")
     XCTAssertNil(draft?.message)
   }
 

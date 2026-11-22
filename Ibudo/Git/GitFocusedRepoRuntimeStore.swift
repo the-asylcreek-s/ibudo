@@ -12,8 +12,11 @@ typealias GitFocusedRepoCoordinatedMutationBoundary =
 @MainActor
 @Observable
 final class GitFocusedRepoRuntimeStore {
-  @ObservationIgnored var openSidebarFilePreview: (@MainActor (GitFocusedRepoContext, String) -> String?)?
-  @ObservationIgnored var sidebarCommentOwner: ((GitFocusedRepoContext) -> ChangesPaneCommentOwner?)?
+  @ObservationIgnored var openSidebarFilePreview:
+    (@MainActor (GitFocusedRepoContext, String) -> String?)?
+  @ObservationIgnored var sidebarCommentOwner:
+    ((GitFocusedRepoContext) -> ChangesPaneCommentOwner?)?
+  @ObservationIgnored var didUpdateResolvedContext: ((GitFocusedRepoContext) -> Void)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var conflictSession = GitConflictSessionState()
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
@@ -129,8 +132,8 @@ final class GitFocusedRepoRuntimeStore {
         message: request.message,
         operationID: request.operationID,
         requestID: request.requestID,
-            amend: request.amend,
-            expectedHead: request.expectedHead, expectedBranch: request.expectedBranch
+        amend: request.amend,
+        expectedHead: request.expectedHead, expectedBranch: request.expectedBranch
       )
     }
     self.stashMutationService = stashMutationService
@@ -235,6 +238,7 @@ final class GitFocusedRepoRuntimeStore {
         effect: result.request.effect,
         slices: result.request.requestedSlices
       )
+      if let context = model.state.resolvedContext { didUpdateResolvedContext?(context) }
     }
   }
 
@@ -332,7 +336,9 @@ final class GitFocusedRepoRuntimeStore {
     return model.unstageAllFromUserAction()
   }
 
-  func commit(message: String?, context: ActionContextSnapshot, amend: Bool = false) -> GitActionResult {
+  func commit(message: String?, context: ActionContextSnapshot, amend: Bool = false)
+    -> GitActionResult
+  {
     guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
@@ -462,11 +468,15 @@ final class GitFocusedRepoRuntimeStore {
     confirmation: ActionDispatchConfirmation
   ) async -> ActionDispatchResult {
     let confirmedService: GitStashMutationService?
-    if case .confirmed(let id) = confirmation { confirmedService = issuedStashConfirmations[id]?.service }
-    else { confirmedService = nil }
+    if case .confirmed(let id) = confirmation {
+      confirmedService = issuedStashConfirmations[id]?.service
+    } else {
+      confirmedService = nil
+    }
     guard let model = currentActionModel(context: context),
       let resolved = model.state.resolvedContext,
-      let stashMutationService = confirmedService ?? model.executionBundle?.stash ?? stashMutationService
+      let stashMutationService = confirmedService ?? model.executionBundle?.stash
+        ?? stashMutationService
     else {
       if case .confirmed(let id) = confirmation {
         let issued = issuedStashConfirmations.removeValue(forKey: id)
@@ -514,7 +524,8 @@ final class GitFocusedRepoRuntimeStore {
         sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
         presentationGeneration: target.presentationGeneration,
         originatingReceipt: originatingReceipt,
-        startedAt: .now
+        startedAt: .now,
+        displayName: "\(target.entry.ref) · \(target.entry.objectID.rawValue.prefix(8))"
       )
       let confirmationPhase: String
       switch confirmation {
@@ -636,7 +647,8 @@ final class GitFocusedRepoRuntimeStore {
     _ tab: GitFocusedRepoPanelTab,
     context: ActionContextSnapshot
   ) -> GitActionResult {
-    let span = traceRecorder?.startSpan(name: "git.panel.select_tab", category: .action,
+    let span = traceRecorder?.startSpan(
+      name: "git.panel.select_tab", category: .action,
       attributes: ["panel.tab": .string(tab == .history ? "history" : "changes")])
     let result = withCurrentModel(context: context) { $0.selectPanelTab(tab) }
     span?.finish(status: result == .succeeded ? .succeeded : .failed)

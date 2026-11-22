@@ -1,0 +1,61 @@
+import AppKit
+import XCTest
+
+@testable import IbudoTerminalRuntime
+
+@MainActor
+final class TerminalConnectionStatusViewTests: XCTestCase {
+  func testStatusHidesTerminalFrameAndFollowsHostReattachment() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let terminal = IbudoGhosttyTerminalView(frame: .zero, paneContentID: "status", adapter: adapter)
+    let status = NSView()
+    terminal.showConnectionStatus(status)
+    XCTAssertTrue(terminal.isHidden)
+    XCTAssertNil(status.superview)
+
+    let firstHost = NSView()
+    firstHost.addSubview(terminal)
+    XCTAssertTrue(status.superview === firstHost)
+    XCTAssertFalse(status.isHiddenOrHasHiddenAncestor)
+    XCTAssertFalse(status.isDescendant(of: terminal))
+
+    terminal.removeFromSuperview()
+    XCTAssertNil(status.superview)
+    XCTAssertTrue(firstHost.subviews.isEmpty)
+    XCTAssertTrue(firstHost.constraints.isEmpty)
+
+    let nextHost = NSView()
+    nextHost.addSubview(terminal)
+    XCTAssertTrue(status.superview === nextHost)
+    XCTAssertTrue(terminal.isHidden)
+
+    terminal.showConnectionStatus(nil)
+    XCTAssertFalse(terminal.isHidden)
+    XCTAssertNil(status.superview)
+    XCTAssertEqual(nextHost.subviews, [terminal])
+    XCTAssertTrue(nextHost.constraints.isEmpty)
+  }
+
+  func testReplacingStatusRemovesOldViewAndKeepsPaneBounds() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath)
+    let frame = NSRect(x: 20, y: 30, width: 400, height: 300)
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+    let terminal = IbudoGhosttyTerminalView(frame: frame, paneContentID: "status", adapter: adapter)
+    host.addSubview(terminal)
+    let previous = NSView()
+    terminal.showConnectionStatus(previous)
+    let replacement = NSView()
+    terminal.showConnectionStatus(replacement)
+    host.layoutSubtreeIfNeeded()
+
+    XCTAssertNil(previous.superview)
+    XCTAssertEqual(host.subviews, [terminal, replacement])
+    XCTAssertEqual(replacement.frame, terminal.frame)
+    XCTAssertFalse(
+      host.constraints.contains { $0.firstItem === previous || $0.secondItem === previous })
+    XCTAssertTrue(terminal.isHidden)
+    XCTAssertFalse(replacement.isHiddenOrHasHiddenAncestor)
+  }
+}

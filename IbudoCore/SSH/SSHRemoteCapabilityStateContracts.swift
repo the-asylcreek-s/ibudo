@@ -114,6 +114,29 @@ public struct SSHRemoteCapabilitySnapshot: Sendable, Equatable {
     )
   }
 
+  public init(
+    ownerHelper: ServerSSHHelperSnapshot?, paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration
+  ) {
+    let capabilities = Array(
+      Set((ownerHelper?.capabilities ?? []).compactMap(SSHRemoteHelperCapability.init(rawValue:))))
+    let summary = try? SSHRemoteCapabilitySessionSummary(
+      protocolCategory: .version1, helperVersionCategory: .bundledCompatible,
+      capabilities: capabilities.sorted { $0.rawValue < $1.rawValue })
+    let state: SSHRemoteCapabilityState
+    switch ownerHelper?.state {
+    case "ready": state = summary == nil ? .unavailable : .ready
+    case "bootstrapping": state = .bootstrapping
+    case nil: state = .notStarted
+    default: state = .unavailable
+    }
+    self.init(
+      paneContentID: paneContentID, generation: generation,
+      sessionID: ownerHelper?.sessionID, state: state,
+      diagnostic: state == .unavailable ? .preHandshakeUnavailable : nil,
+      summary: state == .ready ? summary : nil)
+  }
+
   fileprivate init(
     paneContentID: PaneContentID,
     generation: SSHCapabilityConnectionGeneration,

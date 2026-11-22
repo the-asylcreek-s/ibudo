@@ -10,7 +10,20 @@ import IbudoDiffRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+private final class SnippetsPresentationState {
+  var snippets: [Snippet]
+  var loadState: SnippetsPanelLoadState
+
+  init(snippets: [Snippet], loadState: SnippetsPanelLoadState) {
+    self.snippets = snippets
+    self.loadState = loadState
+  }
+}
 
 @MainActor
 final class IbudoRuntime {
@@ -43,7 +56,8 @@ final class IbudoRuntime {
   let gitHubOperationCoordinator: GitHubOperationCoordinator
   let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
   let gitOperationQueue: GitOperationQueue
-  lazy var gitAuthorAvatarService = GitAuthorAvatarService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
+  lazy var gitAuthorAvatarService = GitAuthorAvatarService(
+    executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
   let gitHubHTTPExecutor: any GitHubHTTPExecuting
   let gitHubBackendProvider: GitHubBackendProvider
   let gitCommandRunner: any GitCommandRunning
@@ -60,7 +74,8 @@ final class IbudoRuntime {
     traceRecorder: runtimeTraceRecorder,
     backendProvider: gitHubBackendProvider,
     resolveRepository: { [gitHubHTTPExecutor, gitCommandRunner] root in
-      try await GitHubService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner).resolveRepository(at: root)
+      try await GitHubService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
+        .resolveRepository(at: root)
     },
     resolvePublishedHead: { [gitHubHTTPExecutor, gitCommandRunner] localRepositoryID, upstream in
       try await GitHubPublishedHeadResolver(
@@ -136,7 +151,8 @@ final class IbudoRuntime {
   let browserExternalURLOpener: BrowserExternalURLOpener
   let browserPasteboardCopyResult: @Sendable (String) -> Bool
   let diffRendererRuntimeStore: DiffRendererRuntimeStore
-  let snippetStore: SnippetStore
+  let snippetStore: SnippetStore?
+  let serverSnippets: ServerSnippetsRuntime?
   let snippetLoader: SnippetRuntimeLoader
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
@@ -158,8 +174,15 @@ final class IbudoRuntime {
   let sessionLifecycleRuntimeCoordinator: SessionLifecycleRuntimeCoordinator
   private let terminalToolRuntimeReference: TerminalToolRuntimeReference
   let terminalToolRuntimeCoordinator: TerminalToolRuntimeCoordinator
-  private(set) var snippets: [Snippet]
-  private(set) var snippetsLoadState: SnippetsPanelLoadState
+  private let snippetsPresentationState: SnippetsPresentationState
+  private(set) var snippets: [Snippet] {
+    get { snippetsPresentationState.snippets }
+    set { snippetsPresentationState.snippets = newValue }
+  }
+  private(set) var snippetsLoadState: SnippetsPanelLoadState {
+    get { snippetsPresentationState.loadState }
+    set { snippetsPresentationState.loadState = newValue }
+  }
   private var snippetLoadGeneration = 0
   private let refreshSSHProfileSnapshot: @MainActor () -> Void
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
@@ -204,7 +227,8 @@ final class IbudoRuntime {
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
     changesPaneRuntimeDependencies: ChangesPaneRuntimeDependencies,
-    snippetStore: SnippetStore,
+    snippetStore: SnippetStore?,
+    serverSnippets: ServerSnippetsRuntime?,
     snippetLoader: @escaping SnippetRuntimeLoader,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
@@ -268,9 +292,10 @@ final class IbudoRuntime {
     self.browserPasteboardCopyResult = browserPasteboardCopyResult
     self.diffRendererRuntimeStore = diffRendererRuntimeStore
     self.snippetStore = snippetStore
+    self.serverSnippets = serverSnippets
     self.snippetLoader = snippetLoader
-    self.snippets = snippets
-    self.snippetsLoadState = snippetsLoadState
+    self.snippetsPresentationState = SnippetsPresentationState(
+      snippets: snippets, loadState: snippetsLoadState)
     self.refreshSSHProfileSnapshot = refreshSSHProfileSnapshot
     self.refreshSSHProfilePaneSnapshot = refreshSSHProfilePaneSnapshot
     self.actionDispatcher = actionDispatcher
@@ -356,6 +381,10 @@ final class IbudoRuntime {
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
     terminalReference.bind(to: self)
+    gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
+      // Readiness follows accepted context changes, not the polling queue becoming idle.
+      _ = self?.gitHubWorkflowCoordinator.captureLocalContext(context)
+    }
   }
 }
 
@@ -468,7 +497,8 @@ extension IbudoRuntime {
     )
     let context = tabID.flatMap { actionContext(tabID: $0) } ?? currentActionContextSnapshot()
     if let root = presentation.state.rootContext, root.isRemote {
-      presentation.uploadProfileID = terminalRuntimeRegistry.uploadSessionOptions()
+      presentation.uploadProfileID =
+        terminalRuntimeRegistry.uploadSessionOptions()
         .first { $0.id == root.sourcePaneContentID }?.profileID
     }
     presentation.remoteHelperRetryAvailable = actionDispatcher.canDispatch(
@@ -510,10 +540,8 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
-    if let tabID = currentActionContextSnapshot().workspaceTab?.id,
-      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext
-    {
-      _ = gitHubWorkflowCoordinator.captureLocalContext(context)
+    gitRuntimeCoordinator.scheduleRepositoryRecheck(context: currentActionContextSnapshot()) {
+      [weak self] in await self?.reconcileGitFocusedRepoRuntime()
     }
   }
 
@@ -526,7 +554,8 @@ extension IbudoRuntime {
   func selectGitRepository(_ repositoryID: GitRepositoryID, context: ActionContextSnapshot) async {
     guard let tabID = context.workspaceTab?.id,
       let model = gitFocusedRepoRuntimeStore.model(for: tabID),
-      gitFocusedRepoRuntimeStore.actionContext(context, matches: model) else { return }
+      gitFocusedRepoRuntimeStore.actionContext(context, matches: model)
+    else { return }
     await model.selectRepository(repositoryID)
     await reconcileGitFocusedRepoRuntime()
   }
@@ -545,11 +574,14 @@ extension IbudoRuntime {
 
   func openChangesPaneFromFocusedGitContext(
     actionContext: ActionContextSnapshot,
-    selectedFile: String? = nil
+    selectedFile: String? = nil,
+    diffMode: ChangesPaneDiffMode? = nil
   ) -> GitActionResult {
-    gitRuntimeCoordinator.openChangesPaneFromFocusedContext(
+    let diffMode = diffMode ?? .workingTree
+    return gitRuntimeCoordinator.openChangesPaneFromFocusedContext(
       actionContext: actionContext,
       selectedFile: selectedFile,
+      diffMode: diffMode,
       tabStore: { tabID in
         self.tabStore(containing: tabID)
       },
@@ -562,7 +594,7 @@ extension IbudoRuntime {
         )
       },
       activateFile: { paneID, path in
-        diffRuntimeCoordinator.activateChangesFile(path, for: paneID)
+        diffRuntimeCoordinator.activateChangesFile(path, for: paneID, mode: diffMode)
       }
     )
   }
@@ -676,9 +708,20 @@ extension IbudoRuntime {
   }
 
   func refreshSnippets() {
+    if let serverSnippets {
+      serverSnippets.didChange = { [weak self, weak serverSnippets] in
+        guard let self, let serverSnippets else { return }
+        self.snippets = serverSnippets.snippets
+        self.snippetsLoadState = serverSnippets.loadState
+        self.commandPaletteController.refreshResultsIfOpen()
+        self.workspaceProjectionInvalidationObserver?()
+      }
+      serverSnippets.refresh()
+      return
+    }
     snippetLoadGeneration += 1
     do {
-      snippets = try snippetStore.listSnippets()
+      snippets = try snippetStore?.listSnippets() ?? []
       snippetsLoadState = .idle
     } catch {
       snippets = []
@@ -691,7 +734,7 @@ extension IbudoRuntime {
     guard snippetsLoadState == .loading else {
       return
     }
-    scheduleSnippetsLoad()
+    if serverSnippets != nil { refreshSnippets() } else { scheduleSnippetsLoad() }
   }
 
   private func scheduleSnippetsLoad() {

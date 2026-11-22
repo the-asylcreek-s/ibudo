@@ -103,6 +103,7 @@ public struct RootSearchMatchRange: Equatable, Sendable {
 public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let id: String
   public let kind: RootSearchResultKind
+  public let usageID: ActionID
   public let title: String
   public let subtitle: String?
   public let category: String
@@ -132,7 +133,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     secondaryActions: [RootSearchAction],
     score: Int = 0,
     matchedRanges: [RootSearchMatchRange] = [],
-    searchableText: String? = nil
+    searchableText: String? = nil,
+    usageID: ActionID? = nil
   ) {
     let searchableTitle = title.lowercased()
     let searchableSubtitle = subtitle?.lowercased() ?? ""
@@ -161,7 +163,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       matchedRanges: matchedRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
-      searchableHaystack: searchableHaystack
+      searchableHaystack: searchableHaystack,
+      usageID: usageID ?? actionID ?? Self.itemUsageID(id)
     )
   }
 
@@ -181,9 +184,11 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     matchedRanges: [RootSearchMatchRange],
     searchableTitle: String,
     searchableActionID: String,
-    searchableHaystack: String
+    searchableHaystack: String,
+    usageID: ActionID
   ) {
     self.id = id
+    self.usageID = usageID
     self.kind = kind
     self.title = title
     self.subtitle = subtitle
@@ -199,6 +204,22 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.searchableTitle = searchableTitle
     self.searchableActionID = searchableActionID
     self.searchableHaystack = searchableHaystack
+  }
+
+  // Length prefixes keep scope and item components unambiguous.
+  public static func itemUsageID(_ components: String...) -> ActionID {
+    ActionID("palette-item:" + components.map { "\($0.utf8.count):\($0)" }.joined())
+  }
+
+  public static func usageScope(for endpoint: GitRepositoryEndpoint) -> String {
+    switch endpoint {
+    case .local: "local"
+    case .ssh(.profile(let id, _, let snapshot)):
+      itemUsageID(
+        "ssh", id.uuidString, snapshot.address, snapshot.username ?? "",
+        String(snapshot.port ?? 22)
+      ).rawValue
+    }
   }
 
   public func scored(_ score: Int, matchedRanges: [RootSearchMatchRange]) -> RootSearchRow {
@@ -218,7 +239,8 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       matchedRanges: matchedRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
-      searchableHaystack: searchableHaystack
+      searchableHaystack: searchableHaystack,
+      usageID: usageID
     )
   }
 }

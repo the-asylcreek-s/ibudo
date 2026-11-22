@@ -1,9 +1,20 @@
 import Bonsplit
+import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 @_spi(WorkspaceLifecycle) import IbudoPaneRuntime
 import IbudoTerminalRuntime
+
+private struct WorkspaceDeletionAttempt {
+  let plan: WorkspaceDeletionPlan
+  let confirmationPrefix = UUID().uuidString + ":"
+}
+
+private enum WorkspaceDeletionPreparation {
+  case ready(WorkspaceDeletionAttempt)
+  case result(WorkspaceDeletionRuntimeResult)
+}
 
 @MainActor
 final class WorkspacePaneRuntimeCoordinator {
@@ -17,7 +28,7 @@ final class WorkspacePaneRuntimeCoordinator {
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
-  private var workspaceDeletionPlans: [WorkspaceID: WorkspaceDeletionPlan] = [:]
+  private var workspaceDeletionAttempts: [WorkspaceID: WorkspaceDeletionAttempt] = [:]
 
   init(
     workspaceStore: WorkspaceStore,
@@ -111,48 +122,147 @@ final class WorkspacePaneRuntimeCoordinator {
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
-    let plan: WorkspaceDeletionPlan
+    if let busy = deletionInProgressResult(id) { return busy }
+    switch prepareDeletion(id, confirmation: confirmation) {
+    case .result(let result): return result
+    case .ready(let attempt):
+      let plan = attempt.plan
+      if let paneID = managedSSHPaneIDs(in: plan).first {
+        return unconfirmedManagedClose(plan, paneID: paneID)
+      }
+      return commitDeletion(
+        plan, removeTerminalContextProviders: removeTerminalContextProviders,
+        didActivateSelectedWorkspace: didActivateSelectedWorkspace,
+        didDeleteWorkspace: didDeleteWorkspace)
+    }
+  }
+
+  func deleteWorkspaceAcknowledged(
+    _ id: WorkspaceID,
+    confirmation: ActionDispatchConfirmation,
+    removeTerminalContextProviders: @MainActor (PaneContentID) -> Void,
+    didActivateSelectedWorkspace: @MainActor () -> Void,
+    didDeleteWorkspace: @MainActor () -> Void
+  ) async -> WorkspaceDeletionRuntimeResult {
+    let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
+    if let busy = deletionInProgressResult(id) { return busy }
+    let attempt: WorkspaceDeletionAttempt
+    switch prepareDeletion(id, confirmation: confirmation) {
+    case .result(let result): return result
+    case .ready(let prepared): attempt = prepared
+    }
+    let plan = attempt.plan
+    let paneIDs = managedSSHPaneIDs(in: plan)
+    let targets = Set(plan.paneContentIDs)
+    closeState?.begin(.workspace, covering: targets, managedPaneIDs: paneIDs)
+    defer { closeState?.end(.workspace, covering: targets, managedPaneIDs: paneIDs) }
+    if let firstPaneID = paneIDs.first {
+      let selectedWorkspaceID = workspaceStore.selectedWorkspaceID
+      guard let store = workspaceStore.workspaces.first(where: { $0.id == id })?.tabStore else {
+        return .stalePlan(id)
+      }
+      let tabs = store.tabs
+      do {
+        try Task.checkCancellation()
+        try await terminalRuntimeBootstrap.closeManagedSSH(paneIDs: paneIDs)
+        try Task.checkCancellation()
+      } catch {
+        return unconfirmedManagedClose(plan, paneID: firstPaneID, error: error)
+      }
+      guard selectedWorkspaceID == workspaceStore.selectedWorkspaceID,
+        deletionPlanIsCurrent(plan),
+        tabs.allSatisfy({ ManagedSSHExplicitClose.layoutIsCurrent($0, in: store) })
+      else {
+        resetDeletionState(for: id)
+        return .stalePlan(id)
+      }
+      switch prepareDeletion(using: attempt, confirmation: confirmation) {
+      case .result(let result): return result
+      case .ready: break
+      }
+    }
+    return commitDeletion(
+      plan, removeTerminalContextProviders: removeTerminalContextProviders,
+      didActivateSelectedWorkspace: didActivateSelectedWorkspace,
+      didDeleteWorkspace: didDeleteWorkspace)
+  }
+
+  private func deletionInProgressResult(_ id: WorkspaceID) -> WorkspaceDeletionRuntimeResult? {
+    guard let store = workspaceStore.workspaces.first(where: { $0.id == id })?.tabStore else {
+      return nil
+    }
+    let closeState = store.managedSSHCloseState
+    // Tabs or splits made while the earlier deletion runs leave panes it will not delete.
+    let paneIDs = store.tabs.flatMap(\.paneContents).map(\.id)
+    if closeState.covers(.workspace), closeState.coveredPaneIDs.isSuperset(of: paneIDs) {
+      return .alreadyClosing
+    }
+    return closeState.coveredPaneIDs.isEmpty ? nil : .closeInProgress
+  }
+
+  private func managedSSHPaneIDs(in plan: WorkspaceDeletionPlan) -> Set<PaneContentID> {
+    let panes =
+      workspaceStore.workspaces.first { $0.id == plan.workspaceID }?.tabStore.tabs
+      .flatMap(\.paneContents) ?? []
+    return terminalRuntimeBootstrap.managedSSHPaneIDs(in: Set(plan.paneContentIDs))
+      .union(ManagedSSHExplicitClose.persistedPaneIDs(in: panes))
+  }
+
+  private func unconfirmedManagedClose(
+    _ plan: WorkspaceDeletionPlan, paneID: PaneContentID, error: Error? = nil
+  ) -> WorkspaceDeletionRuntimeResult {
+    workspaceStore.recordDeleteBlocked(
+      for: plan.workspaceID,
+      diagnosticCode: (error as? ManagedSSHConnectionRuntime.CloseFailure)?.code
+        ?? "managed_ssh_close_unconfirmed")
+    return .failed(TerminalRuntimeFailure(code: .terminalRuntimeUnavailable, paneContentID: paneID))
+  }
+
+  private func prepareDeletion(
+    _ id: WorkspaceID, confirmation: ActionDispatchConfirmation
+  ) -> WorkspaceDeletionPreparation {
+    let attempt: WorkspaceDeletionAttempt
     switch confirmation {
     case .none:
       resetDeletionState(for: id)
       switch workspaceStore.deletionPlan(for: id) {
       case .protectedDefault(let workspaceID):
-        return .protectedDefault(workspaceID)
+        return .result(.protectedDefault(workspaceID))
       case .notFound(let workspaceID):
-        return .notFound(workspaceID)
+        return .result(.notFound(workspaceID))
       case .planned(let newPlan):
         for paneID in terminalPaneIDs(in: newPlan) {
           terminalRuntimeRegistry.resetUserClosePreflight(paneID)
         }
-        workspaceDeletionPlans[id] = newPlan
-        plan = newPlan
+        attempt = WorkspaceDeletionAttempt(plan: newPlan)
+        workspaceDeletionAttempts[id] = attempt
       }
     case .confirmed:
-      guard let pendingPlan = workspaceDeletionPlans[id] else {
-        return .stalePlan(id)
-      }
-      plan = pendingPlan
+      guard let pending = workspaceDeletionAttempts[id] else { return .result(.stalePlan(id)) }
+      attempt = pending
     }
 
-    return deleteWorkspace(
-      using: plan,
-      confirmation: confirmation,
-      removeTerminalContextProviders: removeTerminalContextProviders,
-      didActivateSelectedWorkspace: didActivateSelectedWorkspace,
-      didDeleteWorkspace: didDeleteWorkspace
-    )
+    return prepareDeletion(using: attempt, confirmation: confirmation)
   }
 
-  private func deleteWorkspace(
-    using plan: WorkspaceDeletionPlan,
-    confirmation: ActionDispatchConfirmation,
-    removeTerminalContextProviders: @MainActor (PaneContentID) -> Void,
-    didActivateSelectedWorkspace: @MainActor () -> Void,
-    didDeleteWorkspace: @MainActor () -> Void
-  ) -> WorkspaceDeletionRuntimeResult {
+  private func prepareDeletion(
+    using attempt: WorkspaceDeletionAttempt,
+    confirmation: ActionDispatchConfirmation
+  ) -> WorkspaceDeletionPreparation {
+    let plan = attempt.plan
+    let terminalConfirmation: ActionDispatchConfirmation
+    switch confirmation {
+    case .none:
+      terminalConfirmation = .none
+    case .confirmed(let id):
+      guard id.hasPrefix(attempt.confirmationPrefix) else {
+        return .result(.stalePlan(plan.workspaceID))
+      }
+      terminalConfirmation = .confirmed(String(id.dropFirst(attempt.confirmationPrefix.count)))
+    }
     guard deletionPlanIsCurrent(plan) else {
       resetDeletionState(for: plan.workspaceID)
-      return .stalePlan(plan.workspaceID)
+      return .result(.stalePlan(plan.workspaceID))
     }
 
     var pendingPrompts = workspaceDeletionPendingPrompts[plan.workspaceID] ?? [:]
@@ -162,7 +272,7 @@ final class WorkspacePaneRuntimeCoordinator {
 
     for paneID in terminalPaneIDs {
       let closeReason = terminalCloseReason(
-        for: confirmation,
+        for: terminalConfirmation,
         paneID: paneID,
         pendingPrompts: pendingPrompts
       )
@@ -184,16 +294,37 @@ final class WorkspacePaneRuntimeCoordinator {
         for: plan.workspaceID,
         diagnosticCode: "terminal_close_failed"
       )
-      return .failed(failure)
+      return .result(.failed(failure))
     }
     if let prompt = firstPrompt {
       workspaceStore.recordDeleteBlocked(
         for: plan.workspaceID,
         diagnosticCode: "terminal_close_requires_confirmation"
       )
-      return .requiresConfirmation(prompt)
+      return .result(
+        .requiresConfirmation(
+          ActionConfirmationPrompt(
+            id: attempt.confirmationPrefix + prompt.id,
+            title: prompt.title,
+            message: prompt.message,
+            destructive: prompt.destructive
+          )))
     }
 
+    return .ready(attempt)
+  }
+
+  private func commitDeletion(
+    _ plan: WorkspaceDeletionPlan,
+    removeTerminalContextProviders: @MainActor (PaneContentID) -> Void,
+    didActivateSelectedWorkspace: @MainActor () -> Void,
+    didDeleteWorkspace: @MainActor () -> Void
+  ) -> WorkspaceDeletionRuntimeResult {
+    guard deletionPlanIsCurrent(plan) else {
+      resetDeletionState(for: plan.workspaceID)
+      return .stalePlan(plan.workspaceID)
+    }
+    let terminalPaneIDs = terminalPaneIDs(in: plan)
     let commitResult = workspaceStore.commitDeletionClosingTabs(plan)
     guard case .deleted = commitResult else {
       resetDeletionState(for: plan.workspaceID)
@@ -300,7 +431,7 @@ final class WorkspacePaneRuntimeCoordinator {
   }
 
   private func resetDeletionState(for workspaceID: WorkspaceID) {
-    if let plan = workspaceDeletionPlans[workspaceID] {
+    if let plan = workspaceDeletionAttempts[workspaceID]?.plan {
       for paneID in terminalPaneIDs(in: plan) {
         terminalRuntimeRegistry.resetUserClosePreflight(paneID)
       }
@@ -310,7 +441,7 @@ final class WorkspacePaneRuntimeCoordinator {
 
   private func clearDeletionState(for workspaceID: WorkspaceID) {
     workspaceDeletionPendingPrompts[workspaceID] = nil
-    workspaceDeletionPlans[workspaceID] = nil
+    workspaceDeletionAttempts[workspaceID] = nil
   }
 
   private func deletionRuntimeResult(
@@ -459,6 +590,33 @@ extension IbudoRuntime {
     confirmation: ActionDispatchConfirmation = .none
   ) -> WorkspaceDeletionRuntimeResult {
     workspacePaneRuntimeCoordinator.deleteWorkspace(
+      id,
+      confirmation: confirmation,
+      removeTerminalContextProviders: { paneID in
+        removeTerminalContextProviders(for: paneID)
+      },
+      didActivateSelectedWorkspace: {
+        scheduleFilePreviewRuntimeReconcile()
+        scheduleFileTreeRuntimeReconcile()
+        scheduleGitFocusedRepoRuntimeReconcile()
+        refreshSSHProfilePaneProjection()
+      },
+      didDeleteWorkspace: {
+        scheduleFilePreviewRuntimeReconcile()
+        scheduleFileTreeRuntimeReconcile()
+        scheduleGitFocusedRepoRuntimeReconcile()
+        scheduleBrowserRuntimeReconcile()
+        scheduleDiffRuntimeReconcile()
+      }
+    )
+  }
+
+  @discardableResult
+  func deleteWorkspaceAcknowledged(
+    _ id: WorkspaceID,
+    confirmation: ActionDispatchConfirmation = .none
+  ) async -> WorkspaceDeletionRuntimeResult {
+    await workspacePaneRuntimeCoordinator.deleteWorkspaceAcknowledged(
       id,
       confirmation: confirmation,
       removeTerminalContextProviders: { paneID in

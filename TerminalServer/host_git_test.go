@@ -1,0 +1,374 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"ibudo-remote/gitrepository"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func gitFixture(t *testing.T) (*hostGit, gitrepository.Repository) {
+	t.Helper()
+	root := t.TempDir()
+	if output, err := exec.Command("git", "init", root).CombinedOutput(); err != nil {
+		t.Fatalf("init: %s %v", output, err)
+	}
+	root, _ = filepath.EvalSymlinks(root)
+	g := newHostGit()
+	t.Cleanup(g.service.Close)
+	result := g.service.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: root}, nil, func(gitrepository.Event) error { return nil })
+	if len(result.Repositories) != 1 {
+		t.Fatalf("discover: %+v", result)
+	}
+	return g, result.Repositories[0]
+}
+func TestLocalGitReadsSkipRepositoryCommands(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Git read sandbox")
+	}
+	host, repo := gitFixture(t)
+	run := func(args ...string) {
+		t.Helper()
+		if output, err := exec.Command("git", append([]string{"-C", repo.Root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git fixture: %v: %s", err, output)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo.Root, path), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tracked.txt", "initial\n")
+	run("add", "tracked.txt")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-m", "fixture")
+	write(".gitattributes", "tracked.txt filter=fixture diff=fixture\n")
+	run("config", "filter.fixture.clean", "/usr/bin/tee .clean-marker")
+	run("config", "filter.fixture.required", "true")
+	run("config", "diff.fixture.textconv", "/usr/bin/touch .textconv-marker")
+	write("tracked.txt", "changed\n")
+
+	for _, read := range []struct {
+		args []string
+		want []byte
+	}{
+		{[]string{"status", "--porcelain=v2"}, []byte("tracked.txt")},
+		{[]string{"diff", "--", "tracked.txt"}, []byte("+changed")},
+	} {
+		var stdout, stderr bytes.Buffer
+		result := host.service.Execute(context.Background(), gitrepository.Request{
+			Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: read.args,
+			TimeoutMS: 5000, StdoutLimit: 16384, StderrLimit: 4096,
+		}, nil, func(event gitrepository.Event) error {
+			switch event.Kind {
+			case "stdout":
+				stdout.Write(event.Data)
+			case "stderr":
+				stderr.Write(event.Data)
+			}
+			return nil
+		})
+		if result.ExitCode != 0 || !bytes.Contains(stdout.Bytes(), read.want) {
+			t.Fatalf("%v: %+v stdout=%q stderr=%q", read.args, result, stdout.String(), stderr.String())
+		}
+	}
+	for _, marker := range []string{".clean-marker", ".textconv-marker"} {
+		if _, err := os.Stat(filepath.Join(repo.Root, marker)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be absent, stat error: %v", marker, err)
+		}
+	}
+}
+
+func gitCall(g *hostGit, method string, r hostGitRequest) (any, string) {
+	data, _ := json.Marshal(r)
+	return g.execute(context.Background(), method, data)
+}
+func gitLease(t *testing.T, g *hostGit, repo gitrepository.Repository, owner string) string {
+	t.Helper()
+	value, code := gitCall(g, "git.lease.acquire", hostGitRequest{Owner: owner, Repository: repo.Token, Root: repo.Root, OperationID: "workflow"})
+	if code != "" {
+		t.Fatal(code)
+	}
+	data, _ := json.Marshal(value)
+	var decoded struct{ Lease string }
+	_ = json.Unmarshal(data, &decoded)
+	return decoded.Lease
+}
+func gitWait(t *testing.T, g *hostGit, r hostGitRequest) hostGitStatus {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		value, code := gitCall(g, "git.command.status", hostGitRequest{Owner: r.Owner, ID: r.ID, Repository: r.Request.Repository, Root: r.Request.Root})
+		if code != "" {
+			t.Fatal(code)
+		}
+		status := value.(hostGitStatus)
+		if status.State == "completed" {
+			return status
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("command did not finish")
+	return hostGitStatus{}
+}
+func TestHostGitLeaseAndLostReply(t *testing.T) {
+	g, repo := gitFixture(t)
+	_ = os.WriteFile(filepath.Join(repo.Root, "file"), []byte("content"), 0600)
+	request := hostGitRequest{Owner: "viewer-a", ID: "stage", Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"add", "--", "file"}, TimeoutMS: 5000, StderrLimit: 1024}}
+	if _, code := gitCall(g, "git.command.start", request); code != "lease_lost" {
+		t.Fatal(code)
+	}
+	request.Lease = gitLease(t, g, repo, request.Owner)
+	if retried := gitLease(t, g, repo, request.Owner); retried != request.Lease {
+		t.Fatal("lost acquire reply was not retryable")
+	}
+	for _, other := range []hostGitRequest{{Owner: "viewer-b", OperationID: "workflow"}, {Owner: request.Owner, OperationID: "other"}} {
+		other.Repository, other.Root = repo.Token, repo.Root
+		if _, code := gitCall(g, "git.lease.acquire", other); code != "busy" {
+			t.Fatal(code)
+		}
+	}
+	if _, code := gitCall(g, "git.command.start", request); code != "" {
+		t.Fatal(code)
+	}
+	status := gitWait(t, g, request)
+	if !status.DidStart || status.Result.ExitCode != 0 {
+		t.Fatalf("%+v", status)
+	}
+	// A lost reply is queried by ID. Reusing it cannot run another command.
+	request.Request.Arguments = []string{"reset", "--", "file"}
+	if _, code := gitCall(g, "git.command.start", request); code != "operation_exists" {
+		t.Fatal(code)
+	}
+	output, err := exec.Command("git", "-C", repo.Root, "diff", "--cached", "--name-only").Output()
+	if err != nil || string(output) != "file\n" {
+		t.Fatalf("index changed: %s %v", output, err)
+	}
+	if _, code := gitCall(g, "git.command.status", hostGitRequest{Owner: "viewer-b", ID: request.ID, Repository: repo.Token, Root: repo.Root}); code != "unknown_operation" {
+		t.Fatal(code)
+	}
+}
+func TestHostGitInputCompletenessAndPages(t *testing.T) {
+	g, repo := gitFixture(t)
+	lease := gitLease(t, g, repo, "viewer")
+	r := hostGitRequest{Owner: "viewer", ID: "hash", Lease: lease, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"hash-object", "--stdin"}, InputBytes: 3, TimeoutMS: 5000, StdoutLimit: 1024}}
+	if _, code := gitCall(g, "git.command.start", r); code != "incomplete_input" {
+		t.Fatal(code)
+	}
+	input := hostGitRequest{Owner: r.Owner, ID: r.ID, Repository: repo.Token, Root: repo.Root, Data: []byte("abc")}
+	if _, code := gitCall(g, "git.command.input", input); code != "" {
+		t.Fatal(code)
+	}
+	if _, code := gitCall(g, "git.command.input", input); code != "invalid_request" {
+		t.Fatal(code)
+	}
+	if _, code := gitCall(g, "git.command.start", r); code != "" {
+		t.Fatal(code)
+	}
+	status := gitWait(t, g, r)
+	if status.Result.ExitCode != 0 || status.StdoutBytes != 41 {
+		t.Fatalf("%+v", status)
+	}
+	input.Stream = "stdout"
+	input.Data = nil
+	first, code := gitCall(g, "git.command.page", input)
+	if code != "" {
+		t.Fatal(code)
+	}
+	again, code := gitCall(g, "git.command.page", input)
+	if code != "" {
+		t.Fatal(code)
+	}
+	a, _ := json.Marshal(first)
+	b, _ := json.Marshal(again)
+	if string(a) != string(b) {
+		t.Fatal("pages are mutable")
+	}
+	input.ID = "oversize"
+	input.Data = make([]byte, gitrepository.ChunkBytes+1)
+	if _, code := gitCall(g, "git.command.input", input); code != "invalid_request" {
+		t.Fatal(code)
+	}
+}
+func TestHostGitRevokedLeaseRetainsActiveExclusion(t *testing.T) {
+	g, repo := gitFixture(t)
+	token := gitLease(t, g, repo, "viewer")
+	g.mu.Lock()
+	lease := g.leases[repo.Root]
+	lease.active = 1
+	lease.touched = time.Now().Add(-gitLeaseIdle - time.Second)
+	g.cleanLocked()
+	g.mu.Unlock()
+	if _, code := gitCall(g, "git.lease.acquire", hostGitRequest{Owner: "other", OperationID: "next", Repository: repo.Token, Root: repo.Root}); code != "busy" {
+		t.Fatal(code)
+	}
+	if _, code := gitCall(g, "git.lease.renew", hostGitRequest{Owner: "viewer", Repository: repo.Token, Root: repo.Root, Lease: token}); code != "lease_lost" {
+		t.Fatal(code)
+	}
+	g.mu.Lock()
+	lease.active = 0
+	g.cleanLocked()
+	g.mu.Unlock()
+	_ = gitLease(t, g, repo, "other")
+}
+func TestHostGitWatchLinkedWorktreeRoots(t *testing.T) {
+	g, repo := gitFixture(t)
+	cmd := exec.Command("git", "-C", repo.Root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %s %v", output, err)
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	if output, err := exec.Command("git", "-C", repo.Root, "worktree", "add", "-b", "linked", linked).CombinedOutput(); err != nil {
+		t.Fatalf("worktree: %s %v", output, err)
+	}
+	discovered := g.service.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: linked}, nil, func(gitrepository.Event) error { return nil })
+	bound := discovered.Repositories[0]
+	roots, code := g.watchRoots(context.Background(), bound.Token, bound.Root)
+	if code != "" || len(roots) != 3 || roots[1] == roots[2] || roots[2] != filepath.Join(repo.Root, ".git") {
+		t.Fatalf("roots: %v %s", roots, code)
+	}
+
+	first, code := g.watch(context.Background(), hostGitRequest{Repository: bound.Token, Root: bound.Root})
+	if code != "" {
+		t.Fatal(code)
+	}
+	if output, err := exec.Command("git", "-C", repo.Root, "branch", "shared-ref-change").CombinedOutput(); err != nil {
+		t.Fatalf("branch: %s %v", output, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	next, code := g.watch(ctx, hostGitRequest{Repository: bound.Token, Root: bound.Root, After: first.(hostGitWatchResult).After})
+	if code != "" || !next.(hostGitWatchResult).Changed {
+		t.Fatalf("shared ref change missed: %v %s", next, code)
+	}
+}
+
+func TestHostGitLeaseTimerAfterCommandTouch(t *testing.T) {
+	g, repo := gitFixture(t)
+	g.leaseIdle = 120 * time.Millisecond
+	token := gitLease(t, g, repo, "viewer")
+	time.Sleep(80 * time.Millisecond)
+	g.mu.Lock()
+	lease := g.leases[repo.Root]
+	g.touchLeaseLocked(repo.Root, lease)
+	g.mu.Unlock()
+	// The original acquire timer must not make a renewed/touched lease immortal.
+	time.Sleep(60 * time.Millisecond)
+	g.mu.Lock()
+	alive := g.leases[repo.Root] == lease
+	g.mu.Unlock()
+	if !alive {
+		t.Fatal("lease expired before refreshed deadline")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		g.mu.Lock()
+		alive = g.leases[repo.Root] == lease
+		g.mu.Unlock()
+		if !alive {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if alive {
+		t.Fatal("lease never expired after command touch")
+	}
+	if _, code := gitCall(g, "git.lease.renew", hostGitRequest{Owner: "viewer", Repository: repo.Token, Root: repo.Root, Lease: token}); code != "lease_lost" {
+		t.Fatal(code)
+	}
+}
+
+func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
+	g, repo := gitFixture(t)
+	for index := 0; index < 150; index++ {
+		r := hostGitRequest{Owner: "viewer", ID: fmt.Sprint(index), Request: gitrepository.Request{Method: "git.stat", Repository: repo.Token, Root: repo.Root, Path: "absent"}}
+		if _, code := gitCall(g, "git.command.start", r); code != "" {
+			t.Fatal(index, code)
+		}
+		before := gitWait(t, g, r)
+		reference := hostGitRequest{Owner: r.Owner, ID: r.ID, Repository: repo.Token, Root: repo.Root}
+		if _, code := gitCall(g, "git.command.ack", reference); code != "" {
+			t.Fatal(code)
+		}
+		value, code := gitCall(g, "git.command.status", reference)
+		if code != "" || value.(hostGitStatus).Result.Kind != before.Result.Kind {
+			t.Fatal("ack changed outcome")
+		}
+		r.Request.Path = "other"
+		if _, code := gitCall(g, "git.command.start", r); code != "operation_exists" {
+			t.Fatal(code)
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, job := range g.jobs {
+		if job.reserved != 0 || len(job.stdout)+len(job.stderr)+len(job.data) != 0 {
+			t.Fatal("ack retained body buffers")
+		}
+	}
+	if g.bytesLocked() == 0 {
+		t.Fatal("acknowledged receipt metadata is missing from capacity accounting")
+	}
+}
+
+func TestHostGitReadShapesAndMutationLeaseBoundary(t *testing.T) {
+	for _, args := range [][]string{{"stash", "list", "-z"}, {"stash", "show", "-p"}, {"symbolic-ref", "--quiet", "--short", "HEAD"}, {"symbolic-ref", "-q", "refs/remotes/origin/HEAD"}, {"hash-object", "-t", "tree", "/dev/null"}} {
+		if gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("read needs lease: %v", args)
+		}
+	}
+	for _, args := range [][]string{{"hash-object", "-w", "--stdin"}, {"stash", "pop"}, {"symbolic-ref", "HEAD", "refs/heads/main"}, {"remote", "add", "origin", "url"}} {
+		if !gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
+			t.Fatalf("mutation missing lease: %v", args)
+		}
+	}
+}
+func TestHostGitIdleLeaseCancelsRunningChild(t *testing.T) {
+	g, repo := gitFixture(t)
+	g.leaseIdle = 150 * time.Millisecond
+	for _, setting := range [][2]string{{"user.name", "Test"}, {"user.email", "test@example.com"}} {
+		if err := exec.Command("git", "-C", repo.Root, "config", setting[0], setting[1]).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo.Root, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\nsleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	token := gitLease(t, g, repo, "viewer")
+	r := hostGitRequest{Owner: "viewer", ID: "slow", Lease: token, Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"commit", "--allow-empty", "-m", "must cancel"}, TimeoutMS: 60000, StderrLimit: 1024}}
+	if _, code := gitCall(g, "git.command.start", r); code != "" {
+		t.Fatal(code)
+	}
+	status := gitWait(t, g, r)
+	if !status.DidStart || !status.Result.Cancelled || status.Result.ExitCode == 0 {
+		t.Fatalf("idle child not cancelled: %+v", status.Result)
+	}
+	_ = gitLease(t, g, repo, "next-viewer")
+}
+
+func TestHostGitStashUntrackedFingerprintNeedsNoMutationLease(t *testing.T) {
+	g, repo := gitFixture(t)
+	if err := os.WriteFile(filepath.Join(repo.Root, "untracked.txt"), []byte("untracked\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := hostGitRequest{Owner: "viewer", ID: "stash-preflight", Request: gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"hash-object", "--no-filters", "--", "untracked.txt"}, TimeoutMS: 5000, StdoutLimit: 4096, StderrLimit: 4096}}
+	if _, code := gitCall(g, "git.command.start", r); code != "" {
+		t.Fatalf("read-only stash preflight refused: %s", code)
+	}
+	status := gitWait(t, g, r)
+	if status.Result.ExitCode != 0 || status.StdoutBytes != 41 {
+		t.Fatalf("fingerprint: %+v", status)
+	}
+	r.ID = "write-object"
+	r.Request.Arguments = []string{"hash-object", "-w", "--no-filters", "--", "untracked.txt"}
+	if _, code := gitCall(g, "git.command.start", r); code != "lease_lost" {
+		t.Fatalf("object write bypassed lease: %s", code)
+	}
+}

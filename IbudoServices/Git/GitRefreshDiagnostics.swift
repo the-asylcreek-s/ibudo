@@ -2,6 +2,19 @@ import Foundation
 import IbudoCore
 import IbudoDiagnostics
 
+public enum GitReconcileDiagnosticPhase: String, Sendable {
+  case entered = "git.refresh.reconcile_entered"
+  case awaitEntered = "git.refresh.reconcile_await_entered"
+  case awaitReturned = "git.refresh.reconcile_await_returned"
+  case superseded = "git.refresh.reconcile_superseded"
+}
+
+public enum GitReconcileAwait: String, Sendable {
+  case removeRepository = "remove_repository"
+  case installWatchIfNeeded = "install_watch_if_needed"
+  case submitCatchUp = "submit_catch_up"
+}
+
 public enum GitWatchDiagnosticPhase: String, Sendable, CaseIterable {
   case subscriptionStarted = "git.watch.subscription_started"
   case subscriptionStopped = "git.watch.subscription_stopped"
@@ -142,6 +155,47 @@ public actor GitRefreshDiagnostics {
   ) {
     self.traceRecorder = traceRecorder
     self.recordActivity = recordActivity
+  }
+
+  // Synchronous tracing preserves the coordinator's epoch checks and demand recording.
+  public nonisolated func recordReconcile(
+    phase: GitReconcileDiagnosticPhase,
+    epoch: Int,
+    currentEpoch: Int,
+    operation: GitReconcileAwait? = nil,
+    repositoryID: GitRepositoryID? = nil,
+    demands: Set<GitRepositoryDemand>? = nil,
+    allowsConsumerCatchUp: Bool? = nil
+  ) {
+    guard let traceRecorder else { return }
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "reconcile.epoch": .number(Double(epoch)),
+      "reconcile.current_epoch": .number(Double(currentEpoch)),
+    ]
+    if let operation {
+      attributes["reconcile.await"] = .string(operation.rawValue)
+    }
+    if let repositoryID {
+      attributes["repository.identity"] = .string(Self.repositoryIdentity(repositoryID))
+    }
+    if let demands {
+      attributes["repository.identities"] = .string(
+        Set(demands.map { Self.repositoryIdentity($0.repositoryID) }).sorted().joined(separator: ",")
+      )
+      let receipts = demands.compactMap { demand -> String? in
+        guard case .changesPane(let receipt) = demand.source else { return nil }
+        return "\(Self.bounded(receipt.paneContentID.rawValue)):\(receipt.paneAcquisitionGeneration)"
+      }
+      attributes["changes_pane.receipts"] = .string(Set(receipts).sorted().joined(separator: ","))
+    }
+    if let allowsConsumerCatchUp {
+      attributes["reconcile.allows_consumer_catch_up"] = .bool(allowsConsumerCatchUp)
+    }
+    traceRecorder.startSpan(
+      name: phase.rawValue,
+      category: .asyncService,
+      attributes: attributes
+    ).finish(status: phase == .superseded ? .cancelled : .succeeded)
   }
 
   public func recordWatch(_ diagnostic: GitWatchDiagnostic) {

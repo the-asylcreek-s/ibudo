@@ -5,6 +5,7 @@ import IbudoCore
 
 @MainActor
 final class IbudoGhosttyTerminalView: TerminalView {
+  private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
 
@@ -21,6 +22,37 @@ final class IbudoGhosttyTerminalView: TerminalView {
   @available(*, unavailable)
   required init?(coder _: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func showConnectionStatus(_ statusView: NSView?) {
+    connectionStatusView?.removeFromSuperview()
+    connectionStatusView = statusView
+    // Hide the stale Metal frame, so the status can share the window's theme
+    // instead of covering terminal text with a solid background.
+    isHidden = statusView != nil
+    installConnectionStatusView()
+  }
+
+  override func viewWillMove(toSuperview newSuperview: NSView?) {
+    connectionStatusView?.removeFromSuperview()
+    super.viewWillMove(toSuperview: newSuperview)
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    installConnectionStatusView()
+  }
+
+  private func installConnectionStatusView() {
+    guard let statusView = connectionStatusView, let superview else { return }
+    statusView.translatesAutoresizingMaskIntoConstraints = false
+    superview.addSubview(statusView, positioned: .above, relativeTo: self)
+    NSLayoutConstraint.activate([
+      statusView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      statusView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      statusView.topAnchor.constraint(equalTo: topAnchor),
+      statusView.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
   }
 
   override func keyDown(with event: NSEvent) {
@@ -41,6 +73,11 @@ final class IbudoGhosttyTerminalView: TerminalView {
   }
 
   override func viewDidMoveToWindow() {
+    // A released surface is skipped on purpose, so this is not a failed creation attempt.
+    guard !isSurfaceReleased else {
+      super.viewDidMoveToWindow()
+      return
+    }
     performSurfaceCreationOperation {
       super.viewDidMoveToWindow()
     }
@@ -163,6 +200,7 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   func terminalDidResize(_ size: TerminalGridMetrics) {
     guard isCurrent else { return }
     viewState?.terminalDidResize(size)
+    handle?.localServerSession?.resizeRequested(size)
   }
 
   func terminalDidChangeFocus(_ focused: Bool) {
@@ -251,6 +289,34 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
 
   private var acceptsTerminalCloseCallback: Bool {
     handle?.acceptsTerminalCloseCallback == true
+  }
+}
+
+extension GhosttyTerminalDelegate: TerminalSurfaceClipboardConfirmationDelegate,
+  TerminalSurfaceOpenURLHandlingDelegate
+{
+  func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
+    // An OSC 52 read would disclose the clipboard; programs never get it.
+    guard request.kind == .paste else {
+      request.respond(allow: false)
+      return
+    }
+    // Prompt after Ghostty's callback unwinds.
+    DispatchQueue.main.async {
+      request.respond(allow: terminalConfirmUnsafePaste(request.contents))
+    }
+  }
+
+  func terminalShouldHandleOpenURL(_ url: String, kind: TerminalOpenURLKind) -> Bool {
+    // Only text and html files come from Ghostty itself; unknown and OSC 8
+    // links come from terminal output. Link clicks arrive with Ghostty's
+    // renderer lock held, so never prompt inline.
+    let ghosttyFile = kind == .text || kind == .html
+    DispatchQueue.main.async {
+      terminalOpenExternalURL(url, ghosttyFile: ghosttyFile)
+    }
+    // Declined and invalid URLs count as handled so Ghostty's own opener never runs.
+    return true
   }
 }
 

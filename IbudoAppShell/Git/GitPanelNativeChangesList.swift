@@ -16,6 +16,11 @@ struct GitPanelNativeChangesList: View {
   @State private var collapsingPinnedHeader = false
   @State private var revertSelection: GitSidebarRevertSelection?
   @State private var revertFailure: String?
+  @State private var fileFilter = ""
+  @State private var fitsFileTree = true
+
+  /// Below this width the tree column truncates every filename, so it stays hidden.
+  private static let fileTreeMinimumWidth: CGFloat = 480
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
@@ -32,29 +37,41 @@ struct GitPanelNativeChangesList: View {
     return model.sections.flatMap(\.rows).filter { paths.contains($0.path) }.sorted { $0.path < $1.path }
   }
 
-  private var displayedRows: [GitPanelChangeRow] {
-    guard rows.count > GitSidebarDiffState.multiFileLimit else { return rows }
+  private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
+
+  private var displayedRows: [GitPanelChangeRow] { displayedRows(in: rows) }
+
+  private func displayedRows(in rows: [GitPanelChangeRow]) -> [GitPanelChangeRow] {
+    guard rows.count > GitSidebarDiffState.multiFileLimit else {
+      // The tree's filter also narrows the diff list, but only while the tree (and its field) is visible.
+      guard displaysFileTree, !fileFilter.isEmpty else { return rows }
+      return rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) }
+    }
     return rows.first(where: { $0.path == model.selectedPath }).map { [$0] }
       ?? Array(rows.prefix(1))
   }
 
   var body: some View {
+    // `rows` filters and sorts every change; derive it once per body pass, not per use.
+    let rows = self.rows
+    let displayedRows = self.displayedRows(in: rows)
     VStack(spacing: 0) {
-      if model.showsCommitControls { toolbar }
-      if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar }
+      if model.showsCommitControls { toolbar(rows: rows, displayedRows: displayedRows) }
+      if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar(rows: rows) }
       HSplitView {
         // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
         GeometryReader { geometry in
-          diffList(width: geometry.size.width)
+          diffList(width: geometry.size.width, rows: rows, displayedRows: displayedRows)
         }.frame(minWidth: 120, maxWidth: .infinity)
-        if showsFileTree {
+        if displaysFileTree {
           GitSidebarFileNavigator(rows: rows,
             selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : model.selectedPath,
             statistics: preview.availableStatistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
-            select: selectFile)
+            select: selectFile, filterBinding: $fileFilter)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
         }
       }
+      .onGeometryChange(for: Bool.self) { $0.size.width >= Self.fileTreeMinimumWidth } action: { fitsFileTree = $0 }
     }
     .task(id: LoadIdentity(revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil,
       mode: mode, isActive: isActive)) {
@@ -133,10 +150,10 @@ struct GitPanelNativeChangesList: View {
     return context.snapshot?.workingTree.hasConflicts == false || preview.allConflictsResolved(in: context)
   }
 
-  private var toolbar: some View {
+  private func toolbar(rows: [GitPanelChangeRow], displayedRows: [GitPanelChangeRow]) -> some View {
     GitSidebarDiffToolbar(mode: $mode,
       unstagedCount: count(for: .unstaged), stagedCount: count(for: .staged),
-      showsFileTree: showsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
+      showsFileTree: displaysFileTree, canShowFileTree: fitsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
       isEnabled: model.hasRepositorySnapshot && !model.isRetargeting,
       canRefresh: model.request(for: "git.refresh") != nil, hasFiles: !rows.isEmpty,
       refresh: {
@@ -162,12 +179,14 @@ struct GitPanelNativeChangesList: View {
       })
   }
 
-  private var largeDiffToolbar: some View {
+  private func largeDiffToolbar(rows: [GitPanelChangeRow]) -> some View {
     GitSidebarLargeDiffToolbar(files: rows, selectedPath: model.selectedPath,
       isEnabled: model.hasRepositorySnapshot && !model.isRetargeting, select: selectFile)
   }
 
-  private func diffList(width: CGFloat) -> some View {
+  private func diffList(
+    width: CGFloat, rows: [GitPanelChangeRow], displayedRows: [GitPanelChangeRow]
+  ) -> some View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(spacing: 0) {
@@ -186,9 +205,11 @@ struct GitPanelNativeChangesList: View {
           }
           if let clean = model.cleanStateTitle {
             Text(clean).font(AppChromeStyle.bodyFont(size: 11)).padding(24)
-          } else if rows.isEmpty, model.hasRepositorySnapshot {
+          } else if rows.isEmpty, model.hasRepositorySnapshot, !model.isWorkingTreeTruncated {
             Text(mode == .staged ? "No staged changes" : "No unstaged changes")
               .font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+          } else if displayedRows.isEmpty, !rows.isEmpty {
+            Text("No matching files").font(AppChromeStyle.bodyFont(size: 11)).padding(24)
           }
           if preview.showsStatisticsFailure {
             Text("Change counts unavailable. Expand a file to retry its diff.")
@@ -268,11 +289,22 @@ struct GitPanelNativeChangesList: View {
           failure: preview.conflictActionFailures[row.path],
           perform: { preview.performConflict($0, path: row.path, provider: provider) })
       } else if let file = preview.files[row.path] {
-        if let fallback = file.fallback {
+        if file.isBinaryImage, provider.imageData != nil, let context {
+          GitSidebarImagePreview(file: file, lane: mode, context: context, provider: provider, width: width)
+        } else if file.hasBinaryContent {
+          // The Changes pane can't show non-image binaries either, so there is no full diff to open.
+          diffMessage(GitSidebarDiffFallback.binaryMessage)
+        } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {
+          Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        } else if let fallback = file.fallback {
           diffMessage(GitSidebarDiffFallback.message(fallback))
-          Button("Open full diff") {
-            if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
-          }.buttonStyle(GitPanelButtonStyle()).padding(.bottom, 12)
+          // Only the sidebar's size limit hides content the Changes pane can still show.
+          if fallback == .metadataOnly(reason: "sidebar_preview_limit") {
+            Button("Open full diff") {
+              if let request = model.request(for: row, actionID: "git.open_changes", lane: mode) { _ = dispatch(request) }
+            }.buttonStyle(GitPanelButtonStyle()).padding(.bottom, 12)
+          }
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {
             GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,

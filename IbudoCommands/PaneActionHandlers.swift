@@ -20,6 +20,7 @@ public struct PaneActionHandlers: Sendable {
   public let splitDown: ActionHandler
   public let closeAvailability: ActionAvailabilityEvaluator
   public let close: ActionHandler
+  public let closeAsync: AsyncActionHandler?
   public let focusAvailability: ActionAvailabilityEvaluator
   public let focus: ActionHandler
   public let focusLeftAvailability: ActionAvailabilityEvaluator
@@ -69,6 +70,7 @@ public struct PaneActionHandlers: Sendable {
     splitDown: @escaping ActionHandler,
     closeAvailability: @escaping ActionAvailabilityEvaluator,
     close: @escaping ActionHandler,
+    closeAsync: AsyncActionHandler? = nil,
     focusAvailability: @escaping ActionAvailabilityEvaluator,
     focus: @escaping ActionHandler,
     focusLeftAvailability: @escaping ActionAvailabilityEvaluator,
@@ -117,6 +119,7 @@ public struct PaneActionHandlers: Sendable {
     self.splitDown = splitDown
     self.closeAvailability = closeAvailability
     self.close = close
+    self.closeAsync = closeAsync
     self.focusAvailability = focusAvailability
     self.focus = focus
     self.focusLeftAvailability = focusLeftAvailability

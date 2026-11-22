@@ -113,7 +113,6 @@ public struct ConfigurationTemplateWriter {
 
     [session]
     restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
-    restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)
     restore_composer_draft = \(tomlString(config.session.restoreComposerDraft.rawValue))
 
     [storage]
@@ -130,7 +129,13 @@ public struct ConfigurationTemplateWriter {
     """
   }
 
-  static func keymapTemplate(for keymap: IbudoKeymap) -> String {
+  static func keymapTemplate(for keymap: IbudoKeymap, schemaURL: URL? = nil) -> String {
+    let schemaURL =
+      schemaURL
+      ?? Bundle.main.url(
+        forResource: "keymap.schema", withExtension: "json", subdirectory: "schemas")
+      ?? URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json")
     var contexts: [(KeymapContext, [KeymapBinding])] = []
 
     for binding in keymap.bindings {
@@ -158,12 +163,18 @@ public struct ConfigurationTemplateWriter {
         """
     }
 
-    return """
+    let array = """
       [
       \(groups.enumerated().map { index, group in
         index == groups.count - 1 ? group : "\(group),"
       }.joined(separator: "\n"))
       ]
+      """
+    return """
+      {
+        "$schema": \(jsonString(schemaURL.absoluteString)),
+        "keymap": \(array.replacingOccurrences(of: "\n", with: "\n  "))
+      }
       """
   }
 

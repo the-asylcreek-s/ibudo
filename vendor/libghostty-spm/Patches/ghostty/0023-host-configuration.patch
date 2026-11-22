@@ -1,0 +1,90 @@
+diff --git a/include/ghostty.h b/include/ghostty.h
+index cc27035..c578550 100644
+--- a/include/ghostty.h
++++ b/include/ghostty.h
+@@ -1213,6 +1213,8 @@ GHOSTTY_API bool ghostty_config_key_is_binding(ghostty_config_t, ghostty_input_k
+ GHOSTTY_API uint32_t ghostty_config_diagnostics_count(ghostty_config_t);
+ GHOSTTY_API ghostty_diagnostic_s ghostty_config_get_diagnostic(ghostty_config_t, uint32_t);
+ GHOSTTY_API ghostty_string_s ghostty_config_open_path(void);
++// Owned JSON from finalized config. Release with ghostty_string_free.
++GHOSTTY_API ghostty_string_s ghostty_config_host_configuration(ghostty_config_t);
+ 
+ GHOSTTY_API ghostty_app_t GHOSTTY_NULLABLE ghostty_app_new(const ghostty_runtime_config_s*,
+                                              ghostty_config_t);
+diff --git a/src/config/CApi.zig b/src/config/CApi.zig
+index f69f48e..db8659d 100644
+--- a/src/config/CApi.zig
++++ b/src/config/CApi.zig
+@@ -141,6 +141,13 @@ export fn ghostty_config_open_path() String {
+     return .fromSlice(path);
+ }
+ 
++/// Returns owned JSON from the finalized config; release with ghostty_string_free.
++export fn ghostty_config_host_configuration(self: *const Config) String {
++    const HostConfiguration = @import("HostConfiguration.zig");
++    const json = std.json.Stringify.valueAlloc(global.alloc(), HostConfiguration{ .config = self }, .{}) catch return .empty;
++    return .fromSlice(json);
++}
++
+ /// Sync with ghostty_diagnostic_s
+ const Diagnostic = extern struct {
+     message: [*:0]const u8 = "",
+diff --git a/src/config/HostConfiguration.zig b/src/config/HostConfiguration.zig
+new file mode 100644
+index 0000000..f3a7c67
+--- /dev/null
++++ b/src/config/HostConfiguration.zig
+@@ -0,0 +1,53 @@
++const std = @import("std");
++const Config = @import("Config.zig");
++
++config: *const Config,
++
++pub fn jsonStringify(self: @This(), stream: *std.json.Stringify) !void {
++    try stream.beginObject();
++    try stream.objectField("command");
++    if (self.config.command) |command| {
++        try stream.beginObject();
++        try stream.objectField("kind");
++        try stream.write(@tagName(command));
++        switch (command) {
++            .shell => |value| {
++                try stream.objectField("value");
++                try stream.write(value);
++            },
++            .direct => |arguments| {
++                try stream.objectField("arguments");
++                try stream.write(arguments);
++            },
++        }
++        try stream.endObject();
++    } else try stream.write(null);
++    try stream.objectField("environment");
++    try stream.beginObject();
++    var env = self.config.env.map.iterator();
++    while (env.next()) |entry| {
++        try stream.objectField(entry.key_ptr.*);
++        try stream.write(entry.value_ptr.*);
++    }
++    try stream.endObject();
++    try stream.objectField("cursorColor");
++    try writeColor(stream, self.config.@"cursor-color");
++    try stream.objectField("cursorText");
++    try writeColor(stream, self.config.@"cursor-text");
++    try stream.objectField("scrollbackLimit");
++    try stream.write(self.config.@"scrollback-limit-bytes".value);
++    try stream.objectField("scrollbackLimitLines");
++    try stream.write(self.config.@"scrollback-limit-lines".optional());
++    try stream.endObject();
++}
++
++fn writeColor(stream: *std.json.Stringify, value: ?Config.TerminalColor) !void {
++    const color = value orelse return stream.write(null);
++    switch (color) {
++        .color => |rgb| {
++            var buffer: [7]u8 = undefined;
++            try stream.write(std.fmt.bufPrint(&buffer, "#{x:0>2}{x:0>2}{x:0>2}", .{ rgb.r, rgb.g, rgb.b }) catch unreachable);
++        },
++        .@"cell-foreground", .@"cell-background" => try stream.write(@tagName(color)),
++    }
++}

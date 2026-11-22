@@ -53,6 +53,11 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(result.outcome, .keychainCleanupFailed)
     XCTAssertFalse(result.profileLinksCommitted)
     XCTAssertEqual(result.cleanupOutcome, .keychainCleanupFailed)
+    let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 10).first {
+      $0.draft.eventType == "ssh.profile.credential_repair"
+    })
+    XCTAssertEqual(activity.draft.status, .failed)
+    XCTAssertEqual(activity.draft.diagnosticCode, "ssh_profile_credential_repair_keychain_cleanup_failed")
     XCTAssertEqual(security.deletedIDs, [failedID] + succeedingIDs)
     XCTAssertEqual(security.deletedIDs.filter { $0 == failedID }.count, 1)
     XCTAssertEqual(try pendingDeletionIDs(database), [failedID])
@@ -97,6 +102,14 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(result.outcome, .keychainCleanupFailed)
     XCTAssertTrue(result.profileLinksCommitted)
     XCTAssertEqual(result.cleanupOutcome, .keychainCleanupFailed)
+    let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 10).first {
+      $0.draft.eventType == "ssh.profile.deleteInvalid"
+    })
+    XCTAssertEqual(activity.draft.status, .succeeded)
+    XCTAssertEqual(activity.draft.severity, .warning)
+    XCTAssertTrue(activity.draft.summary.contains("Credential cleanup needs attention"))
+    XCTAssertEqual(activity.draft.metadata["display_name"], .string("Invalid profile \(invalidProfile.id.uuidString.prefix(8))"))
+    XCTAssertTrue(activity.draft.message?.contains("profile change was saved") == true)
     XCTAssertEqual(refreshes.value, 1)
     XCTAssertEqual(repairScheduler.count, 1)
     XCTAssertEqual(Set(security.deletedIDs), [deletedID, failedID])
@@ -107,6 +120,53 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(try credentialStore.referenceCount(credentialID: sharedID), 1)
     XCTAssertEqual(try pendingDeletionIDs(database), [failedID])
     XCTAssertEqual(security.unexpectedOperationCount, 0)
+  }
+
+  func testLiveCredentialSaveRecordsCreateAndUpdateWithoutSecretPayloads() async throws {
+    let database = try migratedTemporaryDatabase()
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
+    let composition = SSHCredentialRuntimeComposition.live(
+      database: database, keychainStore: keychainStore(security), refreshProfiles: {})
+    let draft = try SSHProfileEditableDraft(displayName: "Activity fixture", address: "fixture.invalid")
+    let credentials = try SSHCredentialCoordinationRequest(mutations: [])
+    let created = await composition.saveWithAuthoritativeProfile(
+      try SSHCredentialProfileSaveRequest(operation: .create(draft), credentials: credentials))
+    let profile = try XCTUnwrap(created.authoritativeProfile)
+    let updated = await composition.saveWithAuthoritativeProfile(
+      try SSHCredentialProfileSaveRequest(operation: .update(profileID: profile.id,
+        expectedRevision: SSHProfileRevision(profile.profileRevision), draft: draft),
+        credentials: credentials))
+    XCTAssertTrue(updated.coordinationResult.profileLinksCommitted)
+    let events = try ActivityEventStore(database: database).recent(limit: 10)
+    XCTAssertEqual(Set(events.map { $0.draft.eventType }), ["ssh.profile.create", "ssh.profile.update"])
+    for event in events {
+      XCTAssertEqual(event.draft.status, .succeeded)
+      XCTAssertEqual(event.draft.context.hostAlias, "Activity fixture")
+      XCTAssertFalse(String(describing: event.draft).contains("fixture.invalid"))
+    }
+    XCTAssertEqual(security.unexpectedOperationCount, 0)
+  }
+
+  func testLiveSaveRetainsCommittedProfileAndReportsFailedCredentialChange() async throws {
+    let database = try migratedTemporaryDatabase()
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
+    let composition = SSHCredentialRuntimeComposition.live(
+      database: database, keychainStore: keychainStore(security), refreshProfiles: {})
+    let draft = try SSHProfileEditableDraft(displayName: "Partial save", address: "fixture.invalid")
+    let credentials = try SSHCredentialCoordinationRequest(mutations: [
+      SSHCredentialFormMutation(purpose: .loginPassword, changeIntent: .create,
+        secret: SSHCredentialSecret(validating: "credential-sentinel"))])
+    // This fake Security client rejects adds; it never contacts the real Keychain.
+    let result = await composition.saveWithAuthoritativeProfile(
+      try SSHCredentialProfileSaveRequest(operation: .create(draft), credentials: credentials))
+    XCTAssertTrue(result.coordinationResult.profileLinksCommitted)
+    let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 1).first)
+    XCTAssertEqual(activity.draft.status, .succeeded)
+    XCTAssertEqual(activity.draft.severity, .warning)
+    XCTAssertEqual(activity.draft.attentionState, .unread)
+    XCTAssertTrue(activity.draft.summary.contains("Some credential changes were not applied"))
+    XCTAssertNotNil(activity.draft.diagnosticCode)
+    XCTAssertFalse(String(describing: activity.draft).contains("credential-sentinel"))
   }
 
   func testCommittedMutationRefreshesExactlyOnceEvenWhenCleanupFails() async throws {

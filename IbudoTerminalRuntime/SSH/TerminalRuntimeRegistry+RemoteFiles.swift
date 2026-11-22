@@ -84,7 +84,8 @@ extension TerminalRuntimeRegistry {
       let snapshot = sshRemoteCapabilitySnapshots[paneID], snapshot.state == .ready,
       snapshot.sessionID == target.remoteCapabilitySessionID
     else { throw SSHRemoteFilesError.staleContext }
-    return .init(target: target, processGeneration: binding.processGeneration,
+    return .init(
+      target: target, processGeneration: binding.processGeneration,
       launchIdentity: binding.launchIdentity, projectionRevision: nil, capturedRoot: root)
   }
 
@@ -133,9 +134,6 @@ extension TerminalRuntimeRegistry {
   ) async throws -> SSHRemoteFilesResponse {
     let started = ContinuousClock.now
     do {
-      guard let runtime = sshRemoteCapabilityRuntime as? any SSHRemoteFilesRuntimeManaging else {
-        throw SSHRemoteFilesError.unavailable
-      }
       guard let binding = sshRemoteCWDBindings[target.paneContentID] else {
         throw SSHRemoteFilesError.staleContext
       }
@@ -150,14 +148,28 @@ extension TerminalRuntimeRegistry {
         selectedSource: selectedSource)
       do {
         let response: SSHRemoteFilesResponse
-        if let root = capturedPreview?.sourceIdentity.capturedRoot {
-          response = try await runtime.readCapturedRemoteFiles(
-            target: target, request: request, root: root, processGeneration: binding.processGeneration,
-            launchIdentity: binding.launchIdentity)
+        if let resource = binding.managedResource {
+          guard let managedSSHFilesRequest, let sessionID = target.remoteCapabilitySessionID else {
+            throw SSHRemoteFilesError.unavailable
+          }
+          let frame = try await managedSSHFilesRequest(
+            resource, sessionID, JSONEncoder().encode(request))
+          response = try SSHRemoteFilesResponse.decode(frame: frame, for: request)
         } else {
-          response = try await runtime.readRemoteFiles(
-            target: target, request: request, processGeneration: binding.processGeneration,
-            launchIdentity: binding.launchIdentity)
+          guard let runtime = sshRemoteCapabilityRuntime as? any SSHRemoteFilesRuntimeManaging
+          else {
+            throw SSHRemoteFilesError.unavailable
+          }
+          if let root = capturedPreview?.sourceIdentity.capturedRoot {
+            response = try await runtime.readCapturedRemoteFiles(
+              target: target, request: request, root: root,
+              processGeneration: binding.processGeneration,
+              launchIdentity: binding.launchIdentity)
+          } else {
+            response = try await runtime.readRemoteFiles(
+              target: target, request: request, processGeneration: binding.processGeneration,
+              launchIdentity: binding.launchIdentity)
+          }
         }
         try validateRemoteFiles(
           target, request: request, binding: binding, focusRevision: focusRevision,
@@ -189,12 +201,13 @@ extension TerminalRuntimeRegistry {
     let paneID = target.paneContentID
     let savedRoot = capturedPreview?.sourceIdentity.capturedRoot
     if let source = capturedPreview?.sourceIdentity ?? selectedSource?.sourceIdentity {
-      let currentProjectionRevision = target.remoteTool == nil
+      let currentProjectionRevision =
+        target.remoteTool == nil
         ? sshRemoteCWDTransitionRevisions[paneID] : remoteToolTransitionRevisions[paneID]
       guard source.target == target,
         source.processGeneration == binding.processGeneration,
         source.launchIdentity == binding.launchIdentity,
-        (savedRoot != nil || source.projectionRevision == currentProjectionRevision)
+        savedRoot != nil || source.projectionRevision == currentProjectionRevision
       else { throw SSHRemoteFilesError.staleContext }
     }
     if let selectedSource {
@@ -216,6 +229,7 @@ extension TerminalRuntimeRegistry {
       let current = sshRemoteCWDBindings[paneID],
       current.processGeneration == binding.processGeneration,
       current.launchIdentity == binding.launchIdentity,
+      current.managedResource == binding.managedResource,
       let process = sshProcessLifecycleStore.snapshot(for: paneID),
       process.generation == binding.processGeneration,
       process.state == .launching || process.state == .running,

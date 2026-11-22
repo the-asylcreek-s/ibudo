@@ -23,29 +23,6 @@ struct LocalFileSearchIndexServiceSwiftPMTests {
   }
 
   @Test
-  func recordCountBudgetReturnsPartialLimitedResult() async throws {
-    let fileSystem = FakeFileSearchFileSystem(rootPath: "/tmp/project")
-    fileSystem.addDirectory("/tmp/project")
-    for index in 0..<5 {
-      fileSystem.addFile("/tmp/project/file-\(index).txt")
-    }
-    let service = LocalFileSearchIndexService(fileSystem: fileSystem)
-
-    let result = await service.rebuild(
-      try Self.request(
-        rootPath: "/tmp/project",
-        budget: FileSearchScannerBudget(maxRecordCount: 3)
-      )
-    )
-
-    #expect(result.records.count == 3)
-    #expect(result.summary.indexedCount == 3)
-    #expect(result.summary.limitedCount == 1)
-    #expect(result.summary.limitReasons == [.recordCount])
-    #expect(result.status == .limited(result.summary))
-  }
-
-  @Test
   func recordCountBudgetStopsStreamingBeforeAllChildNamesAreYielded() async throws {
     let fileSystem = FakeFileSearchFileSystem(rootPath: "/tmp/project")
     fileSystem.addDirectory("/tmp/project")
@@ -62,54 +39,46 @@ struct LocalFileSearchIndexServiceSwiftPMTests {
     )
 
     #expect(result.records.count == 3)
+    #expect(result.summary.indexedCount == 3)
+    #expect(result.summary.limitedCount == 1)
+    #expect(result.summary.limitReasons == [.recordCount])
     #expect(result.status == .limited(result.summary))
     #expect(fileSystem.yieldedChildNameCount(for: "/tmp/project") == 4)
   }
 
-  @Test
-  func depthBudgetStopsBeforeVisitingDescendantsBeyondDepthLimit() async throws {
-    let fileSystem = FakeFileSearchFileSystem(rootPath: "/tmp/project")
-    fileSystem.addDirectory("/tmp/project")
-    var current = "/tmp/project"
-    for index in 1...35 {
+  @Test(arguments: [false, true])
+  func depthBudgetStopsAfterFirstChildNameWithoutVisitingDescendants(useFiles: Bool)
+    async throws
+  {
+    let root = "/tmp/project"
+    let fileSystem = FakeFileSearchFileSystem(rootPath: root)
+    fileSystem.addDirectory(root)
+    let boundaryPath = (1...32).map { "level-\($0)" }.joined(separator: "/")
+    let boundaryDirectory = "\(root)/\(boundaryPath)"
+    var current = root
+    for index in 1...(useFiles ? 32 : 35) {
       current += "/level-\(index)"
       fileSystem.addDirectory(current)
     }
-    let service = LocalFileSearchIndexService(fileSystem: fileSystem)
+    if useFiles {
+      for index in 0..<100 {
+        fileSystem.addFile("\(boundaryDirectory)/too-deep-\(String(format: "%03d", index)).txt")
+      }
+    }
 
-    let result = await service.rebuild(try Self.request(rootPath: "/tmp/project"))
+    let service = LocalFileSearchIndexService(fileSystem: fileSystem)
+    let result = await service.rebuild(try Self.request(rootPath: root))
+    let excludedName = useFiles ? "too-deep" : "level-33"
 
     #expect(result.records.count == 32)
-    #expect(result.records.contains { $0.relativePath == "level-1/level-2/level-3/level-4/level-5/level-6/level-7/level-8/level-9/level-10/level-11/level-12/level-13/level-14/level-15/level-16/level-17/level-18/level-19/level-20/level-21/level-22/level-23/level-24/level-25/level-26/level-27/level-28/level-29/level-30/level-31/level-32" })
-    #expect(result.records.contains { $0.relativePath.contains("level-33") } == false)
-    #expect(fileSystem.visitedDirectories.contains { $0.contains("level-33") } == false)
+    #expect(result.records.contains { $0.relativePath == boundaryPath })
+    #expect(result.records.contains { $0.relativePath.contains(excludedName) } == false)
+    #expect(fileSystem.visitedDirectories.contains { $0.contains(excludedName) } == false)
     #expect(result.summary.limitReasons.contains(.depth))
     #expect(result.summary.maxDepthVisited == 32)
     #expect(result.diagnostics.maxDepthVisited == 32)
     #expect(result.status == .limited(result.summary))
-  }
-
-  @Test
-  func depthBudgetStopsStreamingBeyondLimitAfterFirstChildName() async throws {
-    let fileSystem = FakeFileSearchFileSystem(rootPath: "/tmp/project")
-    fileSystem.addDirectory("/tmp/project")
-    let maxDepthDirectory = "/tmp/project/" + (1...32).map { "level-\($0)" }.joined(separator: "/")
-    var current = "/tmp/project"
-    for index in 1...32 {
-      current += "/level-\(index)"
-      fileSystem.addDirectory(current)
-    }
-    for index in 0..<100 {
-      fileSystem.addFile("\(maxDepthDirectory)/too-deep-\(String(format: "%03d", index)).txt")
-    }
-    let service = LocalFileSearchIndexService(fileSystem: fileSystem)
-
-    let result = await service.rebuild(try Self.request(rootPath: "/tmp/project"))
-
-    #expect(result.records.count == 32)
-    #expect(result.records.contains { $0.relativePath.contains("too-deep") } == false)
-    #expect(result.summary.limitReasons.contains(.depth))
-    #expect(fileSystem.yieldedChildNameCount(for: maxDepthDirectory) == 1)
+    #expect(fileSystem.yieldedChildNameCount(for: boundaryDirectory) == 1)
   }
 
   @Test

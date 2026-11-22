@@ -13,7 +13,8 @@ extension BuiltInActions {
         category: .git,
         context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [
-          "path": ActionPayloadField(.string, required: false)
+          "path": ActionPayloadField(.string, required: false),
+          "mode": ActionPayloadField(.string, required: false),
         ]),
         sideEffects: [.mutatesSession],
         availability: actions.openChangesAvailability,

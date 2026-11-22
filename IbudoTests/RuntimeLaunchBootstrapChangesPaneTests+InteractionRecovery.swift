@@ -79,7 +79,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       let harness = ChangesPaneRuntimeHarness()
       let gate = MutationRefreshGate()
       let model = harness.makeModel(repoRoot: "/captured/repo", sharedRefresh: true,
-        submitSharedRefresh: { _, _ in if !suspendPreparation { await gate.suspend() } })
+        submitSharedRefresh: { _, _, _ in if !suspendPreparation { await gate.suspend() } })
       defer { gate.resume(); model.cancel(); harness.cancelAll() }
       model.startRefresh(operationID: nil, trigger: .automaticRestore)
       await harness.waitForAcquisitionCount(1)

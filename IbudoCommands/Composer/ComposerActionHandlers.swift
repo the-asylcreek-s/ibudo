@@ -65,6 +65,7 @@ public struct ComposerActionHandlers: Sendable {
   public let copy: ActionHandler
   public let clearAvailability: ActionAvailabilityEvaluator
   public let clear: ActionHandler
+  public let setDraft: ActionHandler
 
   public init(
     selectedState: @escaping @Sendable () -> ComposerActionState?,
@@ -108,6 +109,7 @@ public struct ComposerActionHandlers: Sendable {
     updatePresentation:
       @escaping @Sendable (WorkspaceTabID, ComposerPresentationState) ->
       ComposerActionUpdateResult,
+    updateDraft: (@Sendable (WorkspaceTabID, String) -> ComposerActionUpdateResult)? = nil,
     clearDraft: @escaping @Sendable (WorkspaceTabID) -> ComposerActionUpdateResult,
     clearSubmittedDraft:
       @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
@@ -122,6 +124,14 @@ public struct ComposerActionHandlers: Sendable {
       _, _ in
     }
   ) {
+    setDraft = { request, context, _ in
+      guard let tabID = context.workspaceTab?.id,
+        case .string(let text)? = request.payload["text"],
+        request.payload["workspace_tab_id"].map({ $0 == .string(tabID.rawValue) }) ?? true,
+        let updateDraft
+      else { return .unavailable(Self.noWorkspaceTab()) }
+      return Self.dispatchResult(updateDraft(tabID, text), actionID: request.id)
+    }
     toggleAvailability = { _, context in
       selectedStateForContext(context) == nil ? .unavailable(Self.noWorkspaceTab()) : .available
     }
@@ -375,6 +385,7 @@ public struct ComposerActionHandlers: Sendable {
     self.copy = copy
     self.clearAvailability = clearAvailability
     self.clear = clear
+    self.setDraft = Self.unavailableHandler
   }
 
   private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in

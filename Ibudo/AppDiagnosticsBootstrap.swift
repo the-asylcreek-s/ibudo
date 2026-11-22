@@ -186,6 +186,7 @@ enum AppDiagnosticsBootstrap {
     if let root = DebugSettingsEnvironment.root(environment: environment) {
       return .testing(databaseURL: root.appendingPathComponent("ibudo.sqlite"))
     }
+    #if DEBUG
     if environment["IBUDO_SSH_CREDENTIAL_PROTECTED_ADD"] == "1" {
       guard
         let rootPath = environment["IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT"],
@@ -208,6 +209,7 @@ enum AppDiagnosticsBootstrap {
           rootURL
           .appendingPathComponent("ibudo.sqlite", isDirectory: false))
     }
+    #endif
     return .production(storageNamespace: storageNamespace(bundle: bundle))
   }
 

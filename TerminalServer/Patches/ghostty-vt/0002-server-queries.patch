@@ -1,0 +1,37 @@
+Preserve negative XTGETTCAP replies for unconfigured TN and unknown keys.
+All supported capability, DECRQSS and color replies use upstream v1.
+
+--- a/src/terminal/stream_terminal.zig
++++ b/src/terminal/stream_terminal.zig
+@@ -869,12 +869,29 @@
+                 if (self.effects.write_pty == null) return;
+                 const map = comptime terminfo.ghostty.xtgettcapMap();
+                 while (gettcap.next()) |key| {
+                     if (std.mem.eql(u8, key, encoded_tn_key)) {
+-                        self.writeTerminfoName();
++                        if (self.terminfo_name) |name| {
++                            if (name.len > 0 and name.len <= max_terminfo_name_bytes) {
++                                self.writeTerminfoName();
++                                continue;
++                            }
++                        }
++                    } else if (map.get(key)) |response| {
++                        self.writePty(response);
+                         continue;
+                     }
+-                    self.writePty(map.get(key) orelse continue);
++                    // Only reflect bounded hex names, never terminal control bytes.
++                    if (key.len == 0 or key.len > 64 or key.len % 2 != 0) continue;
++                    const valid = for (key) |c| {
++                        if (!((c >= '0' and c <= '9') or (c >= 'A' and c <= 'F'))) break false;
++                    } else true;
++                    if (!valid) continue;
++
++                    // Native viewers suppress queries: do not leave the program waiting.
++                    self.writePty("\x1bP0+r");
++                    self.writePty(key);
++                    self.writePty("\x1b\\");
+                 }
+             },
+
+             .tmux => {},

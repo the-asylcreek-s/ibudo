@@ -385,7 +385,14 @@ private struct Evaluator {
       case "connecttimeout":
         if line.values.count == 1, let value = UInt32(line.values[0]), value <= SSHProfileLimits.maxConnectTimeout { connectTimeout = value } else { reasons.append(.unsupportedOption) }
       case "stricthostkeychecking":
-        if line.values.count == 1 { strictHostKeyChecking = SSHStrictHostKeyChecking(rawValue: line.values[0].lowercased()) }
+        if line.values.count == 1 {
+          let value = line.values[0].lowercased()
+          switch value {
+          case "true": strictHostKeyChecking = .yes
+          case "false": strictHostKeyChecking = .no
+          default: strictHostKeyChecking = SSHStrictHostKeyChecking(rawValue: value)
+          }
+        }
         if strictHostKeyChecking == nil { reasons.append(.unsupportedOption) }
       case "userknownhostsfile":
         userKnownHostsFile = literal(line.values, reason: .unsupportedOption, into: &reasons)
@@ -405,12 +412,13 @@ private struct Evaluator {
       let input = try SSHImportCandidateInput(hostSelector: selector, hostName: hostName, user: user, port: port, identityFilePaths: identities, options: options, provenance: provenance)
       profileOrdinal += 1
       let profile = try input.makeProfile(id: stableID(provenance, ordinal: profileOrdinal), commitTimestamp: Date(timeIntervalSince1970: 0))
-      var executionReasons: [SSHImportReasonCode] = []
-      if command != nil { executionReasons.append(.localCommandExecution) }
-      if proxyCommand != nil { executionReasons.append(.proxyCommandExecution) }
-      outcomes.append(executionReasons.isEmpty
+      var warningReasons: [SSHImportReasonCode] = []
+      if command != nil { warningReasons.append(.localCommandExecution) }
+      if proxyCommand != nil { warningReasons.append(.proxyCommandExecution) }
+      if let warning = SSHImportReasonCode.hostKeyWarning(for: options) { warningReasons.append(warning) }
+      outcomes.append(warningReasons.isEmpty
         ? .accepted(try SSHImportAcceptedCandidate(profile: profile))
-        : .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: executionReasons)))
+        : .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: warningReasons)))
     } catch { try appendRejection(try blockSpan(block), [.unsupportedOption]) }
   }
 
@@ -440,12 +448,18 @@ private struct Evaluator {
 
   private func tokenize(_ raw: String, source: String, line: UInt) throws -> ParsedLine? {
     var tokens: [String] = [], current = "", quoted: Character?, escaped = false
+    var consumedSeparatedEquals = false
     for char in raw {
       if escaped { current.append(char); escaped = false; continue }
       if char == "\\" { escaped = true; continue }
       if let quote = quoted { if char == quote { quoted = nil } else { current.append(char) }; continue }
       if char == "\"" || char == "'" { quoted = char; continue }
       if char == "#" { break }
+      if char == "=", current.isEmpty, tokens.count == 1,
+         !consumedSeparatedEquals, !tokens[0].contains("=") {
+        consumedSeparatedEquals = true
+        continue
+      }
       if char.isWhitespace { if !current.isEmpty { tokens.append(current); current = "" } } else { current.append(char) }
     }
     if quoted != nil {
@@ -474,9 +488,6 @@ private struct Evaluator {
       let attached = String(firstToken[firstToken.index(after: equals)...])
       let remaining = Array(tokens.dropFirst())
       values = attached.isEmpty && !remaining.isEmpty ? remaining : [attached] + remaining
-    } else if tokens.dropFirst().first == "=" {
-      keyword = firstToken
-      values = Array(tokens.dropFirst(2))
     } else {
       keyword = firstToken
       values = Array(tokens.dropFirst())

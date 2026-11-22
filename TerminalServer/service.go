@@ -1,0 +1,274 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Version 3 added the services every panel reads. A version 2 server runs terminals only,
+// so it must read as incompatible, not as an outdated build the user may keep.
+const protocolVersion = 3
+
+// buildID identifies the sources this binary was built from. scripts/build-terminal-server.sh
+// sets it; it is empty in development builds, which never call a running server outdated.
+var buildID string
+
+var errIncompatible = errors.New("incompatible local server; restart it to use this version of Ibudo")
+
+// greet returns the hello of whatever server answers on path, compatible or not.
+func greet(path string) (event, error) {
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		return event{}, err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(time.Second))
+	if err := json.NewEncoder(conn).Encode(request{Op: "hello"}); err != nil {
+		return event{}, err
+	}
+	var response event
+	if err := json.NewDecoder(conn).Decode(&response); err != nil {
+		return event{}, err
+	}
+	if response.Type != "hello" || response.ServerPID <= 1 {
+		return event{}, fmt.Errorf("unexpected reply from local server")
+	}
+	return response, nil
+}
+
+// An answering but incompatible endpoint is never replaced unasked: it may own live terminals.
+func probeServer(path string) (event, error) {
+	response, err := greet(path)
+	if err != nil {
+		return event{}, err
+	}
+	if response.ProtocolVersion != protocolVersion || response.ServerID == "" {
+		return event{}, errIncompatible
+	}
+	return response, nil
+}
+
+// stopServer ends a running server, and with it every shell it owns.
+func stopServer(pid int, deadline time.Time) error {
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("local server (pid %d) did not stop", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
+}
+
+// fileIdentity names the file at path, so a file replaced at the same path reads as another one.
+func fileIdentity(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
+}
+
+// launchedExecutable is the file this process started from, read at startup.
+type launchedExecutable struct{ path, identity string }
+
+func currentExecutable() launchedExecutable {
+	path, err := os.Executable()
+	if err != nil {
+		return launchedExecutable{}
+	}
+	return launchedExecutable{path, fileIdentity(path)}
+}
+
+// Installing Ibudo replaces the running server's executable, and macOS may then refuse
+// that process protected folders such as Documents, so it must be restarted.
+func (e launchedExecutable) replaced() bool {
+	return e.identity != "" && fileIdentity(e.path) != e.identity
+}
+
+func serverOutdated(hello event, build string) bool {
+	return build != "" && (hello.Build != build || hello.Replaced)
+}
+
+func checkServerState(stateDir string) error {
+	if stateDir == "" {
+		return errors.New("--state-dir required")
+	}
+	emulator, err := newEmulator(80, 24, -1)
+	if err != nil {
+		return err
+	}
+	emulator.close()
+	if _, err := os.ReadDir(stateDir); err != nil {
+		return fmt.Errorf("read state directory: %w", err)
+	}
+	// The owner can quarantine malformed JSON at startup. Preflight only reads it.
+	if _, _, err := readLedger(filepath.Join(stateDir, "terminals.json")); err != nil {
+		return fmt.Errorf("read terminal ledger: %w", err)
+	}
+	// Host storage is not checked: startup tolerates unavailable storage.
+	if _, _, err := readHostIdentity(filepath.Join(stateDir, "installation-id")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// serverBundle is the application bundle the server must launch from.
+func serverBundle(executable string) (string, error) {
+	// The server starts as an application of its own. The Dock's Force Quit signals every process
+	// in the app's coalition, however a child detaches, and removes the launchd jobs the app
+	// bootstrapped; an application opened through LaunchServices is neither.
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	if filepath.Ext(bundle) != ".app" {
+		return "", fmt.Errorf("the local server must run from its application bundle: %s", executable)
+	}
+	return bundle, nil
+}
+
+func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), min(3*time.Second, time.Until(deadline)))
+	defer cancel()
+	output, err := exec.CommandContext(ctx, executable, "--self-check", "--state-dir", stateDir).CombinedOutput()
+	if ctx.Err() != nil {
+		return errors.New("replacement server self-check timed out")
+	}
+	if err != nil {
+		if reason := strings.TrimSpace(string(output)); reason != "" {
+			return fmt.Errorf("replacement server self-check failed: %s", reason)
+		}
+		return fmt.Errorf("replacement server self-check failed: %w", err)
+	}
+	return nil
+}
+
+// ensureServer returns the ID of the server it found or started, and whether that
+// server was built from other sources than this helper or its executable was replaced. With restart, a server
+// that is outdated or incompatible is stopped and replaced instead.
+func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
+	return ensureServerWith(socketPath, stateDir, restart, func(dir string, deadline time.Time) error {
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		// A replacement that cannot launch must not stop the running owner.
+		if _, err := serverBundle(executable); err != nil {
+			return err
+		}
+		return runServerSelfCheck(executable, dir, deadline)
+	}, launchServer)
+}
+
+func ensureServerWith(socketPath, stateDir string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
+	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
+		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
+	}
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return "", false, err
+	}
+	lock, err := os.OpenFile(filepath.Join(stateDir, "startup.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return "", false, err
+	}
+	defer lock.Close()
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			return "", false, fmt.Errorf("local server startup lock: %w", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
+	hello, err := probeServer(socketPath)
+	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
+		if running, err := greet(socketPath); err == nil {
+			if err := check(stateDir, deadline); err != nil {
+				return "", false, err
+			}
+			if err = stopServer(running.ServerPID, deadline); err != nil {
+				return "", false, err
+			}
+		}
+		hello, err = probeServer(socketPath)
+	}
+	if err == nil {
+		return hello.ServerID, outdated(hello), nil
+	}
+	if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
+		return "", false, err
+	}
+	// Only a refused socket is stale. Timeouts and malformed responses are not evidence of absence.
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		info, statErr := os.Lstat(socketPath)
+		if statErr != nil {
+			return "", false, statErr
+		}
+		if info.Mode()&os.ModeSocket == 0 {
+			return "", false, fmt.Errorf("refusing to replace non-socket path: %s", socketPath)
+		}
+		if err = os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", false, err
+		}
+	}
+	return launch(socketPath, stateDir, deadline)
+}
+
+func launchServer(socketPath, stateDir string, deadline time.Time) (string, bool, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", false, err
+	}
+	bundle, err := serverBundle(executable)
+	if err != nil {
+		return "", false, err
+	}
+	// open appends to the log; creating it here keeps it private.
+	logPath := filepath.Join(stateDir, "server.log")
+	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", false, err
+	}
+	defer output.Close()
+	// -W keeps open running for as long as the server does, which is how a failed start shows.
+	open := exec.Command("/usr/bin/open", "-W", "-g", "-j", "-n", "--stdout", logPath, "--stderr", logPath, bundle,
+		"--args", "--socket", socketPath, "--state-dir", stateDir)
+	open.Stdout, open.Stderr = output, output
+	if err = open.Start(); err != nil {
+		return "", false, err
+	}
+	defer open.Process.Kill()
+	exited := make(chan error, 1)
+	go func() { exited <- open.Wait() }()
+	for time.Now().Before(deadline) {
+		if hello, err := probeServer(socketPath); err == nil {
+			return hello.ServerID, false, os.WriteFile(filepath.Join(stateDir, "server.pid"), []byte(strconv.Itoa(hello.ServerPID)), 0600)
+		}
+		select {
+		case <-exited:
+			return "", false, fmt.Errorf("local server exited during startup; see server.log")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	// Do not kill a potentially healthy server merely because readiness timed out.
+	return "", false, fmt.Errorf("local server startup timed out; see server.log")
+}

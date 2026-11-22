@@ -435,6 +435,31 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     XCTAssertFalse(view.sourceCommentsAreEligibleForTesting(mode: .renderedMarkdown))
   }
 
+  func testSavedRenderedModeKeepsCommentsWhenMarkdownCanOnlyShowAsSource() throws {
+    let location = try LocalFileLocation(path: "/repo/README.md", rootPath: "/repo")
+    let view = FilePreviewPaneView(
+      request: try previewRequest(location: location),
+      state: .ready(
+        .text(
+          FilePreviewTextContent(
+            text: "# Heading\nbody",
+            availability: .truncated(availableBytes: 15, totalBytes: 10_000)))),
+      composerProjection: WorkspaceTabComposerProjection(
+        workspaceTabID: "tab-1",
+        composerDraft: ComposerDraft(
+          sourceComments: [try sourceComment("note", location: location, start: 1, end: 1)]),
+        presentation: ComposerPresentationState(),
+        targetAvailability: .unavailable(.noTerminalLikeTarget)
+      ),
+      textPresentationMode: .renderedMarkdown,
+      dispatch: { _ in
+        .unavailable(ActionUnavailable(reason: "unused", diagnosticCode: "unused"))
+      }
+    )
+
+    XCTAssertEqual(view.sourceCommentMarkersForTesting.count, 1)
+  }
+
   func testPaneExposesNoSourceCommentsForNonTextPresentation() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift")
     let view = FilePreviewPaneView(

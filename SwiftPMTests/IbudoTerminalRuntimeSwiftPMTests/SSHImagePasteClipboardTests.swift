@@ -124,7 +124,7 @@ final class SSHImagePasteClipboardTests: XCTestCase {
   }
 
   func testViewRoutesMenuAndCommandPasteAndDefersHostKeys() throws {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let view = IbudoGhosttyTerminalView(frame: .zero, paneContentID: "origin", adapter: adapter)
     let original = IbudoGhosttyTerminalView.hostKeyEquivalentPolicy
     defer { IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = original }

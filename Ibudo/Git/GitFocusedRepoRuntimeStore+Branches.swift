@@ -284,7 +284,8 @@ extension GitFocusedRepoRuntimeStore {
       actionID: actionID,
       operationID: operationID,
       model: model,
-      resolved: resolved
+      resolved: resolved,
+      displayName: target.activityDisplayName
     )
     await endCoordinatedMutation?(resolved.repositoryID, operationID)
     return actionResult
@@ -295,7 +296,8 @@ extension GitFocusedRepoRuntimeStore {
     actionID: ActionID,
     operationID: GitOperationID,
     model: GitFocusedRepoRuntimeModel,
-    resolved: GitFocusedRepoContext
+    resolved: GitFocusedRepoContext,
+    displayName: String? = nil
   ) async -> GitActionResult {
     switch result {
     case .refused(let error):
@@ -345,7 +347,8 @@ extension GitFocusedRepoRuntimeStore {
           operationID: operationID,
           context: resolved,
           succeeded: true,
-          diagnosticCode: nil
+          diagnosticCode: nil,
+          displayName: displayName
         )
         recordBranchTrace(
           actionID: actionID,
@@ -370,7 +373,8 @@ extension GitFocusedRepoRuntimeStore {
           operationID: operationID,
           context: resolved,
           succeeded: true,
-          diagnosticCode: nil
+          diagnosticCode: nil,
+          displayName: displayName
         )
         recordBranchTrace(
           actionID: actionID,
@@ -394,7 +398,8 @@ extension GitFocusedRepoRuntimeStore {
           operationID: operationID,
           context: resolved,
           succeeded: false,
-          diagnosticCode: error.diagnosticCode
+          diagnosticCode: error.diagnosticCode,
+          displayName: displayName
         )
         recordBranchTrace(
           actionID: actionID,
@@ -614,9 +619,13 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func rejectedBranchTarget(_ request: ActionRequest, context: ActionContextSnapshot) -> GitBranchWorkflowTarget? {
-    guard case .string(let root) = request.payload["repository_id"], let repositoryID = context.repo?.repositoryID,
-      GitRepositoryID(root: root, endpoint: repositoryID.endpoint) == repositoryID else { return nil }
+  private func rejectedBranchTarget(_ request: ActionRequest, context: ActionContextSnapshot)
+    -> GitBranchWorkflowTarget?
+  {
+    guard case .string(let root) = request.payload["repository_id"],
+      let repositoryID = context.repo?.repositoryID,
+      GitRepositoryPath.lexicalRoot(root) == repositoryID.root
+    else { return nil }
     switch request.id.rawValue {
     case GitBranchActionID.createBranch.rawValue:
       guard case .string(let name) = request.payload["name"] else { return nil }
@@ -765,15 +774,24 @@ extension GitFocusedRepoRuntimeStore {
     operationID: GitOperationID,
     context: GitFocusedRepoContext,
     succeeded: Bool,
-    diagnosticCode: String?
+    diagnosticCode: String?,
+    displayName: String? = nil
   ) {
+    let operation: String = switch actionID.rawValue {
+    case "git.create_branch": "Create branch"
+    case "git.rename_current_branch": "Rename branch"
+    case "git.checkout_remote_branch": "Check out remote branch"
+    case "git.switch_branch": "Switch branch"
+    case "git.delete_branch": "Delete branch"
+    default: "Git branch operation"
+    }
     recordActivity?(
       ActivityEventDraft(
         category: .git,
         eventType: "\(actionID.rawValue).\(succeeded ? "succeeded" : "failed")",
         severity: succeeded ? .info : .error,
         status: succeeded ? .succeeded : .failed,
-        summary: succeeded ? "Git branch mutation completed." : "Git branch mutation failed.",
+        summary: "\(operation): \(succeeded ? "completed" : "failed").",
         actionID: actionID,
         diagnosticCode: diagnosticCode,
         recovery: succeeded ? nil : .retryable,
@@ -782,11 +800,15 @@ extension GitFocusedRepoRuntimeStore {
           workspaceID: context.workspaceID,
           workspaceTabID: context.workspaceTabID,
           paneID: context.sourcePaneContentID,
+          paneTitle: context.repositoryID.endpoint == .local ? context.sourcePaneTitle : nil,
+          repoPath: context.repositoryID.endpoint == .local ? context.repoRoot : nil,
           scopeType: .panel,
           scopeID: PanelModeID.git.rawValue
         ),
         metadata: [
           "operation_id": .string(operationID.rawValue),
+          "display_name": context.repositoryID.endpoint == .local
+            ? displayName.map(ActivityMetadataValue.string) ?? .null : .null,
           "repository_identity": .string(
             ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)
           ),

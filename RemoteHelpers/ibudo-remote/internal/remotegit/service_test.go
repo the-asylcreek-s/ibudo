@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,62 @@ func git(t *testing.T, root string, args ...string) {
 	command := exec.Command("git", append([]string{"-C", root}, args...)...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git fixture: %v: %s", err, output)
+	}
+}
+
+func TestReadCommandForms(t *testing.T) {
+	reads := [][]string{
+		{"remote"}, {"remote", "-v"}, {"remote", "get-url", "origin"},
+		{"remote", "get-url", "--", "origin"}, {"ls-remote", "--get-url", "--", "origin"},
+		{"check-attr", "-z", "conflict-marker-size", "--", "file"},
+		{"stash", "list"}, {"stash", "show", "-p"}, {"--literal-pathspecs", "status"},
+		{"symbolic-ref", "-q", "HEAD"}, {"config", "--get", "remote.origin.gh-resolved"},
+		{"hash-object", "--no-filters", "--", "-w"},
+	}
+	unrestricted := [][]string{
+		{"commit"}, {"--literal-pathspecs", "add", "--", "file"}, {"checkout", "main"},
+		{"fetch"}, {"push"}, {"remote", "add", "origin", "url"}, {"remote", "-v", "add", "origin", "url"},
+		{"remote", "get-url"}, {"remote", "get-url", "origin", "extra"},
+		{"stash", "push"}, {"stash", "pop"}, {"stash", "apply"}, {"stash", "drop"},
+		{"ls-remote", "--", "origin", "HEAD"}, {"symbolic-ref", "HEAD", "refs/heads/main"},
+		{"config", "core.bare", "true"}, {"hash-object", "-w", "--stdin"},
+	}
+	for _, args := range reads {
+		if !readsWithoutTransport(args) {
+			t.Errorf("read was unrestricted: %q", args)
+		}
+	}
+	for _, args := range unrestricted {
+		if readsWithoutTransport(args) {
+			t.Errorf("command was restricted: %q", args)
+		}
+	}
+}
+
+func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Git read sandbox")
+	}
+	root := fixture(t)
+	git(t, root, "init")
+	bin := t.TempDir()
+	if err := os.Symlink("/bin/echo", filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	service := New()
+	service.RestrictReadCommands = true
+	var stdout bytes.Buffer
+	result := service.run(context.Background(), root, Request{
+		Arguments: []string{"rev-parse", "snapshot-executable-marker"},
+		Snapshot:  map[string]string{"PATH": bin}, TimeoutMS: 5000, StdoutLimit: 4096,
+	}, nil, func(event Event) error {
+		if event.Kind == "stdout" {
+			stdout.Write(event.Data)
+		}
+		return nil
+	})
+	if result.ExitCode != 0 || !strings.HasSuffix(stdout.String(), "rev-parse snapshot-executable-marker\n") {
+		t.Fatalf("snapshot executable was not used: %+v stdout=%q", result, stdout.String())
 	}
 }
 
@@ -259,12 +316,21 @@ func TestDiscoveryReusesBindingsAcrossRefreshes(t *testing.T) {
 	git(t, root, "init", ".")
 	service := New()
 	first := service.discover(context.Background(), root)
-	for index := 0; index < 4095; index++ {
+	for index := 0; index < MaximumBindings-1; index++ {
 		service.repositories[string(rune(index+1))] = "/unused"
 	}
 	second := service.discover(context.Background(), root)
-	if len(second.Repositories) != 1 || second.Repositories[0] != first.Repositories[0] || len(service.repositories) != 4096 {
+	if len(second.Repositories) != 1 || second.Repositories[0] != first.Repositories[0] || len(service.repositories) != MaximumBindings {
 		t.Fatal(second, len(service.repositories))
+	}
+	newRoot := t.TempDir()
+	git(t, newRoot, "init", ".")
+	rejected := service.discover(context.Background(), newRoot)
+	if rejected.Code != "too_large" || len(service.repositories) != MaximumBindings {
+		t.Fatalf("discovery at capacity: %+v", rejected)
+	}
+	if !service.ValidateBinding(first.Repositories[0].Token, first.Repositories[0].Root) {
+		t.Fatal("discovery at capacity invalidated an existing binding")
 	}
 }
 
@@ -331,6 +397,19 @@ func TestGitHubCheckoutCommandForms(t *testing.T) {
 	for _, args := range [][]string{{"checkout", "-f", "main", "--"}, {"checkout", "--", "file"}, {"checkout", "-b", "pr", "--force", "--"}, {"checkout", "-B", "main", oid, "--"}} {
 		if validArguments(args) {
 			t.Fatal("unsafe checkout accepted", args)
+		}
+	}
+}
+
+func TestRejectDiffOutputFileArguments(t *testing.T) {
+	for _, args := range [][]string{{"diff", "--output", "victim"}, {"diff", "--output=victim"}, {"diff", "--outp=victim"}, {"fetch", "--upload-pa=touch pwned", "origin"}, {"push", "--rec", "cmd", "origin"}, {"pull", "--ex=cmd"}} {
+		if validArguments(args) {
+			t.Fatalf("write option allowed: %v", args)
+		}
+	}
+	for _, args := range [][]string{{"add", "--", "--upload-pa"}, {"fetch", "--prune", "origin"}, {"diff", "--"}} {
+		if !validArguments(args) {
+			t.Fatalf("safe arguments rejected: %v", args)
 		}
 	}
 }

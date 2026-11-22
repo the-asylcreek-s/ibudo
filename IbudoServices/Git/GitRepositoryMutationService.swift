@@ -274,12 +274,12 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     family: GitOperationFamily
   ) throws -> [String] {
     var pathspecs: [String] = []
-    if file.status == .renamed || file.stagedState == .renamed || file.unstagedState == .renamed
-      || file.oldPath != nil
-    {
-      if let oldPath = file.oldPath {
-        pathspecs.append(try validatedFilePath(oldPath, repoRoot: repoRoot, family: family))
-      }
+    // Only a rename on the side being moved needs its old path; a copy's source is an
+    // unrelated file, and an already staged rename's old path is gone from the index.
+    let movesRename =
+      family == .stage ? file.unstagedState == .renamed : file.stagedState == .renamed
+    if let oldPath = file.oldPath, movesRename {
+      pathspecs.append(try validatedFilePath(oldPath, repoRoot: repoRoot, family: family))
     }
     let currentPath = try validatedFilePath(file.path, repoRoot: repoRoot, family: family)
     if pathspecs.contains(currentPath) == false {

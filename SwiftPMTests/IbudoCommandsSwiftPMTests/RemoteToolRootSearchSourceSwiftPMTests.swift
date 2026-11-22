@@ -19,7 +19,8 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
       ])
     #expect(
       rows.map(\.subtitle) == [
-        "Remote · Current session", "Remote · Window 2", "Remote · Pane 1 in editor", "Remote · Current pane in editor",
+        "Remote · Current session", "Remote · Window 2", "Remote · Pane 1 in editor",
+        "Remote · Current pane in editor",
       ])
     #expect(rows.allSatisfy { $0.primaryAction.title == "Switch" })
     let pane = try #require(rows.first { $0.title.hasSuffix("Shell title") })
@@ -40,7 +41,8 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     ])
     let rows = RemoteToolRootSearchSource().rows(context: context)
     #expect(rows.first?.title == "Switch to tmux pane: Editor")
-    let result = RootSearchEngine().search("remote", rows: rows, usage: [:],
+    let result = RootSearchEngine().search(
+      "remote", rows: rows, usage: [:],
       context: context, limit: 10)
     #expect(result.sections.flatMap(\.rows).map(\.id) == rows.map(\.id))
   }
@@ -55,16 +57,20 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
   }
 
   @Test func nvimRowsUseBasenamesRemoteParentsAndLocalActionNames() throws {
-    let rows = RemoteToolRootSearchSource().rows(context: context(targets: [], files: [
-      "/work/src/one.txt", "/other/one.txt", "/root.txt",
-    ]))
+    let rows = RemoteToolRootSearchSource().rows(
+      context: context(
+        targets: [],
+        files: [
+          "/work/src/one.txt", "/other/one.txt", "/root.txt",
+        ]))
     let source = try #require(rows.first { $0.subtitle == "Remote · /work/src" })
     #expect(source.title == "one.txt")
     #expect(source.primaryAction.title == "Open in nvim - Current Window")
     #expect(source.primaryAction.payload?["remote_path"] == .string("/work/src/one.txt"))
-    #expect(source.secondaryActions.map(\.title) == [
-      "Open in nvim - Vertical Split", "Open in nvim - Horizontal Split",
-    ])
+    #expect(
+      source.secondaryActions.map(\.title) == [
+        "Open in nvim - Vertical Split", "Open in nvim - Horizontal Split",
+      ])
     #expect(rows.contains { $0.title == "one.txt" && $0.subtitle == "Remote · /other" })
     #expect(rows.contains { $0.title == "root.txt" && $0.subtitle == "Remote · /" })
     for term in ["remote", "neovim", "nvim", "/work/src/one.txt"] {
@@ -72,7 +78,29 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     }
   }
 
-  private func context(targets: [RemoteTmuxTarget], files: [String]? = nil) -> RootSearchContext {
+  @Test func bufferUsageSurvivesReconnectAndIsolatesHosts() throws {
+    let profile = try SSHProfile(
+      displayName: "One", address: "one.example", createdAt: Date(), updatedAt: Date())
+    let other = try SSHProfile(
+      displayName: "Two", address: "two.example", createdAt: Date(), updatedAt: Date())
+    let source = RemoteToolRootSearchSource(
+      endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    let initial = source.rows(context: context(targets: [], files: ["/repo/main.swift"]))
+    let reconnected = source.rows(
+      context: context(targets: [], files: ["/repo/main.swift"], registrationID: "new"))
+    let otherHost = RemoteToolRootSearchSource(
+      endpoint: .ssh(try SSHPaneLaunchIdentity(profile: other))
+    )
+    .rows(context: context(targets: [], files: ["/repo/main.swift"]))
+    #expect(initial.first?.id != reconnected.first?.id)
+    #expect(initial.first?.usageID == reconnected.first?.usageID)
+    #expect(initial.first?.usageID != otherHost.first?.usageID)
+  }
+
+  private func context(
+    targets: [RemoteTmuxTarget], files: [String]? = nil,
+    registrationID: String = "opaque-registration"
+  ) -> RootSearchContext {
     let now = Date()
     let address = RemoteToolSessionAddress(
       remoteCapabilitySessionID: "PRIVATE_ENDPOINT_SESSION",
@@ -80,12 +108,14 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     let registration = RemoteToolRegistration(
       address: RemoteToolContextAddress(
         session: address,
-        toolKind: files == nil ? .tmux : .nvim, toolInstanceID: "PRIVATE_ENDPOINT_INSTANCE", toolGeneration: 1),
-      registrationID: "opaque-registration", registrationGeneration: 1,
+        toolKind: files == nil ? .tmux : .nvim, toolInstanceID: "PRIVATE_ENDPOINT_INSTANCE",
+        toolGeneration: 1),
+      registrationID: registrationID, registrationGeneration: 1,
       capabilityID: "PRIVATE_ENDPOINT_CAPABILITY",
-      tmux: files == nil ? RemoteTmuxIdentity(
-        serverID: "PRIVATE_ENDPOINT_SERVER", sessionID: "$1", windowID: "@1", paneID: "%1",
-        targets: targets) : nil,
+      tmux: files == nil
+        ? RemoteTmuxIdentity(
+          serverID: "PRIVATE_ENDPOINT_SERVER", sessionID: "$1", windowID: "@1", paneID: "%1",
+          targets: targets) : nil,
       capabilities: files == nil ? ["tmux.select"] : ["nvim.open"],
       currentFile: files?.first, buffers: files ?? [])
     let snapshot = RemoteToolProviderSnapshot(

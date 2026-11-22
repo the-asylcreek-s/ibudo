@@ -38,6 +38,11 @@ final class GitRepositoryStatusRuntime {
 
   func select(_ id: GitRepositoryID) { selected = id }
 
+  func updateSource(_ target: GitFocusedRepoTarget) {
+    guard self.target?.hasSameRepositorySource(as: target) == true else { return }
+    self.target = target
+  }
+
   func contains(_ id: GitRepositoryID) -> Bool {
     target != nil && candidates.contains(id) && isCurrent()
   }

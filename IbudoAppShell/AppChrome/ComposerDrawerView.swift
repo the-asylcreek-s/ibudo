@@ -348,7 +348,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.allowsUndo = true
     textView.delegate = context.coordinator
     textView.string = text
-    textView.placeholder = "Write anything here. Submit to paste to focused pane"
+    textView.placeholder = "Return to paste into the focused pane · Shift-Return for a new line"
     textView.dispatchAction = dispatchAction
     textView.workspaceTabID = workspaceTabID
     textView.recordFocusTrace = recordFocusTrace
@@ -379,7 +379,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.font = IbudoTheme.uiFont(size: 13)
     textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
     textView.insertionPointColor = IbudoTheme.nsForeground
-    textView.placeholder = "Write anything here. Submit to paste to focused pane"
+    textView.placeholder = "Return to paste into the focused pane · Shift-Return for a new line"
     textView.dispatchAction = dispatchAction
     textView.workspaceTabID = workspaceTabID
     textView.recordFocusTrace = recordFocusTrace
@@ -627,6 +627,8 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
     ) {
     case .send:
       _ = dispatchAction(ActionRequest(id: "composer.send"))
+    case .hide:
+      _ = dispatchAction(ActionRequest(id: "composer.toggle"))
     case .insertNewline:
       insertText("\n", replacementRange: selectedRange())
     case .native:
@@ -725,6 +727,7 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
 
 enum ComposerDraftTextKeyAction: Equatable {
   case send
+  case hide
   case insertNewline
   case native
 }
@@ -735,14 +738,18 @@ enum ComposerDraftTextKeyRouter {
     modifierFlags: NSEvent.ModifierFlags,
     hasMarkedText: Bool
   ) -> ComposerDraftTextKeyAction {
-    guard keyCode == 36, !hasMarkedText else {
-      return .native
-    }
-
     let modifiers =
       modifierFlags
       .intersection(.deviceIndependentFlagsMask)
       .subtracting(.capsLock)
+    // Escape during IME composition cancels the composition instead.
+    if keyCode == 53, !hasMarkedText, modifiers.isEmpty {
+      return .hide
+    }
+    guard keyCode == 36, !hasMarkedText else {
+      return .native
+    }
+
     if modifiers.isEmpty {
       return .send
     }

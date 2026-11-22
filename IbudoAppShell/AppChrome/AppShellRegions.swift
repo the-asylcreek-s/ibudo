@@ -68,6 +68,7 @@ struct WorkspaceTabStripView: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .help("New tab")
       .pointingHandCursor()
     }
     .frame(height: AppChromeStyle.tabStripHeight)
@@ -166,50 +167,30 @@ struct WorkspaceSwitcherView: View {
     .onHover { isHovered = $0 }
     .pointingHandCursor()
     .popover(isPresented: $state.isPopoverPresented, arrowEdge: .bottom) {
-      VStack(spacing: 0) {
-        ForEach(model.items) { item in
-          WorkspaceSwitcherRow(
-            item: item,
-            select: {
-              let result = model.selectWorkspace(item.id) { request in
-                dispatchAction(request, .none)
-              }
-              state.finishSelect(result)
-            },
-            rename: {
-              renameItem = item
-              renameText = item.name
-              state.beginRename(item)
-            },
-            delete: {
-              dispatchDelete(item.id, confirmation: .none)
-            }
-          )
-        }
-
-        Divider()
-
-        Button {
+      WorkspaceSwitcherMenu(
+        items: model.items,
+        select: { item in
+          let result = model.selectWorkspace(item.id) { request in
+            dispatchAction(request, .none)
+          }
+          state.finishSelect(result)
+        },
+        rename: { item in
+          renameItem = item
+          renameText = item.name
+          state.beginRename(item)
+        },
+        delete: { item in
+          dispatchDelete(item.id, confirmation: .none)
+        },
+        create: {
           let result = model.createWorkspace { request in
             dispatchAction(request, .none)
           }
           state.finishCreate(result)
-        } label: {
-          HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            Image(systemName: "plus")
-            Text("Create Workspace")
-            Spacer(minLength: 0)
-          }
-          .frame(height: AppChromeStyle.workspaceSwitcherRowHeight)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 8)
-        .pointingHandCursor()
-      }
-      .padding(.vertical, 6)
-      .frame(width: AppChromeStyle.workspaceSwitcherPopoverWidth)
+        },
+        dismiss: { state.isPopoverPresented = false }
+      )
     }
     .sheet(item: $renameItem) { item in
       VStack(spacing: 12) {
@@ -222,9 +203,11 @@ struct WorkspaceSwitcherView: View {
             state.cancelRename()
             renameItem = nil
           }
+          .keyboardShortcut(.cancelAction)
           Button("Rename") {
             submitRename(item)
           }
+          .keyboardShortcut(.defaultAction)
         }
       }
       .padding(16)
@@ -243,6 +226,7 @@ struct WorkspaceSwitcherView: View {
           Button("Cancel") {
             state.confirmation = nil
           }
+          .keyboardShortcut(.cancelAction)
           Spacer(minLength: 0)
           Button("Delete") {
             dispatchDelete(
@@ -283,8 +267,87 @@ struct WorkspaceSwitcherView: View {
   }
 }
 
+/// Arrow keys and Tab move the highlight, Return activates it; "Create Workspace" is the last entry.
+private struct WorkspaceSwitcherMenu: View {
+  let items: [WorkspaceSwitcherItem]
+  let select: (WorkspaceSwitcherItem) -> Void
+  let rename: (WorkspaceSwitcherItem) -> Void
+  let delete: (WorkspaceSwitcherItem) -> Void
+  let create: () -> Void
+  let dismiss: () -> Void
+  @State private var highlightedIndex = 0
+  @FocusState private var isFocused: Bool
+
+  private var createIndex: Int { items.count }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+        WorkspaceSwitcherRow(
+          item: item,
+          isHighlighted: index == highlightedIndex,
+          select: { select(item) },
+          rename: { rename(item) },
+          delete: { delete(item) }
+        )
+        .onHover { if $0 { highlightedIndex = index } }
+      }
+
+      Divider()
+
+      Button(action: create) {
+        HStack(spacing: 8) {
+          Spacer(minLength: 0)
+          Image(systemName: "plus")
+          Text("Create Workspace")
+          Spacer(minLength: 0)
+        }
+        .frame(height: AppChromeStyle.workspaceSwitcherRowHeight)
+        .background(
+          highlightedIndex == createIndex ? AppChromeStyle.selectedTabFill : Color.clear,
+          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+        )
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .padding(.horizontal, 8)
+      .pointingHandCursor()
+      .onHover { if $0 { highlightedIndex = createIndex } }
+    }
+    .padding(.vertical, 6)
+    .frame(width: AppChromeStyle.workspaceSwitcherPopoverWidth)
+    .focusable()
+    .focusEffectDisabled()
+    .focused($isFocused)
+    .onAppear {
+      highlightedIndex = items.firstIndex(where: \.isSelected) ?? 0
+      isFocused = true
+    }
+    .onKeyPress(keys: [.downArrow, .upArrow, .tab, KeyEquivalent("\u{19}")], phases: .down) { press in
+      let backward = press.key == .upArrow || press.key == KeyEquivalent("\u{19}")
+        || press.modifiers.contains(.shift)
+      let count = items.count + 1
+      highlightedIndex = (highlightedIndex + (backward ? count - 1 : 1)) % count
+      return .handled
+    }
+    .onKeyPress(.return) {
+      if items.indices.contains(highlightedIndex) {
+        select(items[highlightedIndex])
+      } else {
+        create()
+      }
+      return .handled
+    }
+    .onKeyPress(.escape) {
+      dismiss()
+      return .handled
+    }
+  }
+}
+
 private struct WorkspaceSwitcherRow: View {
   let item: WorkspaceSwitcherItem
+  let isHighlighted: Bool
   let select: () -> Void
   let rename: () -> Void
   let delete: () -> Void
@@ -332,7 +395,12 @@ private struct WorkspaceSwitcherRow: View {
     }
     .font(AppChromeStyle.labelFont(size: 12))
     .foregroundStyle(item.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.primaryText)
-    .padding(.horizontal, 8)
+    .padding(.horizontal, 4)
+    .background(
+      isHighlighted ? AppChromeStyle.selectedTabFill : Color.clear,
+      in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+    )
+    .padding(.horizontal, 4)
   }
 }
 
@@ -634,6 +702,7 @@ struct StatusBarView: View {
             .frame(width: 22, height: AppChromeStyle.smallControlHeight)
         }
         .buttonStyle(.plain)
+        .help(mode.label)
         .accessibilityLabel(mode.label)
         .accessibilityIdentifier("status-sidebar-\(mode.id.rawValue)")
         .layoutPriority(1)

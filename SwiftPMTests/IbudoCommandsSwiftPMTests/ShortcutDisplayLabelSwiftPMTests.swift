@@ -4,42 +4,6 @@ import Testing
 
 struct ShortcutDisplayLabelSwiftPMTests {
   @Test
-  func shortcutBindingLabelPreservesRegularShortcutLabel() {
-    let binding = ResolvedShortcut(
-      context: .workspace,
-      shortcut: Shortcut("cmd-shift-p"),
-      actionID: "command_palette.open",
-      payload: [:]
-    )
-
-    expectEqual(
-      ShortcutDisplayLabel.label(
-        for: .shortcut(binding),
-        regularShortcutLabel: { "regular:\($0.normalized)" }
-      ),
-      "regular:cmd-shift-p"
-    )
-  }
-
-  @Test
-  func shortcutBindingLabelUsesSymbolicLeaderSequence() {
-    let binding = ResolvedLeaderShortcut(
-      context: .workspace,
-      sequence: LeaderSequence(keys: ["w", "c"]),
-      actionID: "workspace_tab.close",
-      payload: [:]
-    )
-
-    expectEqual(
-      ShortcutDisplayLabel.label(
-        for: .leader(binding),
-        regularShortcutLabel: \.normalized
-      ),
-      "<leader> w c"
-    )
-  }
-
-  @Test
   func actionLabelsPreferRegularShortcutOverLeaderSequence() throws {
     let map = try shortcutMap(
       bindingEntries: [

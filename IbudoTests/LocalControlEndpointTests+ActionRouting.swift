@@ -7,12 +7,12 @@ import IbudoDiagnostics
 import XCTest
 
 extension LocalControlEndpointTests {
-  func testDirectionalFocusActionsAreRejectedBeforeDispatch() throws {
+  func testDirectionalFocusActionsDispatchOnlyForFreshPaneTargets() throws {
     let fixture = LocalControlEndpointFixture()
-    var didDispatch = false
+    var dispatched: [ActionID] = []
     let endpoint = fixture.endpoint(
       runAction: { request, _, _ in
-        didDispatch = true
+        dispatched.append(request.id)
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }
     )
@@ -23,19 +23,25 @@ extension LocalControlEndpointTests {
       "pane.focus_up",
       "pane.focus_down",
     ] {
+      let intent = ["kind": "action.run", "action_id": actionID]
+      var staleAddress = fixture.validPaneAddress()
+      staleAddress["context_generation"] = fixture.identity.contextGeneration - 1
+      let callCount = dispatched.count
+      let stale = try fixture.response(
+        from: endpoint,
+        request: Self.request(address: staleAddress, intent: intent)
+      )
+      XCTAssertEqual(stale.error?.code, .staleRequest)
+      XCTAssertEqual(stale.error?.diagnosticCode, "context_generation_mismatch")
+      XCTAssertEqual(dispatched.count, callCount)
+
       let response = try fixture.response(
         from: endpoint,
-        request: Self.request(
-          address: fixture.validPaneAddress(),
-          intent: ["kind": "action.run", "action_id": actionID],
-          requestID: "directional-focus-not-exposed"
-        )
+        request: Self.request(address: fixture.validPaneAddress(), intent: intent)
       )
-
-      XCTAssertFalse(response.ok)
-      XCTAssertEqual(response.error?.code, .actionUnavailable)
-      XCTAssertEqual(response.error?.diagnosticCode, "action_not_allowlisted")
-      XCTAssertFalse(didDispatch)
+      XCTAssertTrue(response.ok)
+      XCTAssertEqual(response.target?["pane"], "pane:pane-one-a-1")
+      XCTAssertEqual(dispatched.last, ActionID(actionID))
     }
   }
 
@@ -64,68 +70,79 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(result.request.payload["pane_id"], .string("pane-one-a-1"))
   }
 
-  func testNonAllowlistedEdgeDelegationRejectsBeforeDispatch() {
+  func testSplitWithPaneNormalizesSourceAndPreservesDestinationSlot() throws {
     let fixture = LocalControlEndpointFixture()
-    fixture.identity.recordFocusObservation(
-      paneID: "pane-one-b-1",
-      workspaceTabID: "tab-one-b",
-      workspaceID: "base",
-      at: fixture.now.addingTimeInterval(-1)
-    )
     let bridge = fixture.bridge()
 
-    let result = bridge.normalizedAction(
-      requestID: "request-10",
+    let result = try bridge.normalizedAction(
+      requestID: "split-with-pane",
       address: fixture.address(
-        window: "window:main",
         workspace: "workspace:base",
         workspaceTab: "tab:tab-one-b",
         pane: "pane:pane-one-b-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-b-1",
         appBootID: fixture.identity.appBootID,
         contextGeneration: fixture.identity.contextGeneration
       ),
       kind: .run,
       request: ActionRequest(
         id: "pane.split_with_pane",
-        payload: [
-          "target_slot_id": .string("slot-delegate"),
-          "edge": .string("right"),
-        ]
+        payload: ["target_slot_id": .string("slot-delegate"), "edge": .string("right")]
       )
+    ).get()
+
+    XCTAssertEqual(result.request.payload["workspace_tab_id"], .string("tab-one-b"))
+    XCTAssertEqual(result.request.payload["pane_id"], .string("pane-one-b-1"))
+    XCTAssertEqual(result.request.payload["target_slot_id"], .string("slot-delegate"))
+    XCTAssertEqual(result.request.payload["edge"], .string("right"))
+  }
+
+  func testTerminalCreationRejectsExplicitPaneAddress() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
     )
 
-    XCTAssertEqual(result.failure?.code, .actionUnavailable)
-    XCTAssertEqual(result.failure?.diagnosticCode, "action_not_allowlisted")
-
-    let response = bridge.dispatch(
-      requestID: "request-10",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-b",
-        pane: "pane:pane-one-b-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-b-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(
-        id: "pane.split_with_pane",
-        payload: [
-          "target_slot_id": .string("slot-delegate"),
-          "edge": .string("right"),
-        ]
+    for kind in ["action.run", "action.availability"] {
+      let response = try fixture.response(
+        from: endpoint,
+        request: Self.request(
+          address: fixture.validPaneAddress(),
+          intent: ["kind": kind, "action_id": "terminal.new_pane"]
+        )
       )
+      XCTAssertEqual(response.error?.code, .invalidSelector)
+      XCTAssertEqual(response.error?.diagnosticCode, "pane_not_terminal_creation_target")
+      XCTAssertNil(response.target)
+    }
+  }
+
+  func testSlotArrangementRejectsMalformedWireIndexes() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
     )
 
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, .actionUnavailable)
-    XCTAssertEqual(response.error?.diagnosticCode, "action_not_allowlisted")
+    for actionID in ["pane.move_to_slot", "pane.reorder_in_slot"] {
+      for index in [1e300, 1.5] {
+        var payload: [String: Any] = ["target_index": index]
+        if actionID == "pane.move_to_slot" {
+          payload["target_slot_id"] = "slot-2"
+        }
+        for kind in ["action.run", "action.availability"] {
+          let response = try fixture.response(
+            from: endpoint,
+            request: Self.request(
+              address: fixture.validPaneAddress(),
+              intent: [
+                "kind": kind, "action_id": actionID,
+                "payload": payload,
+              ]
+            )
+          )
+          XCTAssertEqual(response.error?.code, .invalidPayload)
+        }
+      }
+    }
   }
 
   func testPaneRenameStillRequiresTitlePayload() {

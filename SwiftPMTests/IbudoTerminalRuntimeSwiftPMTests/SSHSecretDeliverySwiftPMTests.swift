@@ -183,7 +183,7 @@ struct SSHSecretDeliverySwiftPMTests {
 
   @Test func adapterRejectsMissingClosedAndMismatchedSessions() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("secret-session-state")
 
@@ -228,7 +228,7 @@ struct SSHSecretDeliverySwiftPMTests {
   @Test func reconnectRejectsPriorGenerationAndUsesNoGeneralInputPath() throws {
     let pasteboard = RecordingTerminalPasteboard(initialText: "keep")
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     let paneID = PaneContentID("secret-reconnect")
 

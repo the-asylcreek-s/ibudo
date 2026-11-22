@@ -25,7 +25,6 @@ import Testing
     defer {
       try? input.fileHandleForWriting.close()
       if upload.isRunning { upload.terminate() }
-      upload.waitUntilExit()
     }
     try input.fileHandleForWriting.write(contentsOf: Data("verified bytes".utf8))
 
@@ -57,7 +56,7 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: otherMarker.path))
 
     try input.fileHandleForWriting.close()
-    upload.waitUntilExit()
+    try await upload.exit()
     #expect(upload.terminationStatus == 0)
     #expect(FileManager.default.fileExists(atPath: candidate.path))
   }

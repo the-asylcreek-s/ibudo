@@ -1,4 +1,5 @@
 import Foundation
+@testable import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
@@ -6,8 +7,6 @@ import IbudoDiagnostics
 import IbudoServices
 import IbudoStorage
 import XCTest
-
-@testable import IbudoAppShell
 
 @MainActor
 final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
@@ -29,6 +28,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         "github.open_pull_request",
         "github.copy_pull_request_url",
         "github.checkout_pull_request",
+        "github.cancel_checkout",
         "github.close_pull_request",
         "github.open_merge_pull_request_modal",
         "github.merge_pull_request",
@@ -199,7 +199,10 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertTrue(activity.allSatisfy { $0.draft.status == .succeeded })
     XCTAssertTrue(
       activity.allSatisfy {
-        Set($0.draft.metadata.keys) == ["operation_id", "result"]
+        Set($0.draft.metadata.keys) == [
+          "operation_id", "result", "producer_kind", "producer_instance", "display_name",
+        ]
+          && $0.draft.metadata["producer_kind"] == .string("client")
       })
 
     let closed = try Self.pullRequest(repositoryID: repositoryID, state: .closed)

@@ -85,6 +85,115 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNotEqual(selectedStore.selectedTab?.paneContents.first?.effectiveTitle, "Base renamed")
   }
 
+  func testPaneArrangementRejectsUnrepresentableIndexes() throws {
+    let (runtime, _) = try Self.runtimeWithSplitSurface()
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    for actionID in ["pane.move_to_slot", "pane.reorder_in_slot"] as [ActionID] {
+      for value in [1e300, 1.5] {
+        var payload: [String: ActionPayload] = [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+          "target_index": .number(value),
+        ]
+        if actionID == "pane.move_to_slot" {
+          payload["target_slot_id"] = .string("slot-2")
+        }
+        let result = runtime.actionDispatcher.dispatch(
+          ActionRequest(id: actionID, payload: payload), context: context
+        )
+        guard case .unavailable(let unavailable) = result else {
+          XCTFail("Expected invalid payload for \(actionID) and \(value), got \(result)")
+          continue
+        }
+        XCTAssertEqual(unavailable.diagnosticCode, "invalid_payload")
+        XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: runtime), ["pane-1"])
+        XCTAssertEqual(Self.contentIDs(in: "slot-2", runtime: runtime), ["pane-2"])
+      }
+    }
+  }
+
+  func testPaneArrangementAvailabilityRequiresRegisteredSurface() throws {
+    let runtime = try Self.runtime()
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    let slot = try XCTUnwrap(tab.layoutState.slotRecords.first)
+    let context = runtime.currentActionContext()
+    let actionPayloads: [(ActionID, [String: ActionPayload])] = [
+      ("pane.reorder_in_slot", ["target_index": .number(0)]),
+      ("pane.move_to_slot", ["target_slot_id": .string(slot.id.rawValue)]),
+      (
+        "pane.split_with_pane",
+        ["target_slot_id": .string(slot.id.rawValue), "edge": .string("right")]
+      ),
+    ]
+    for (id, actionPayload) in actionPayloads {
+      var payload = actionPayload
+      payload["workspace_tab_id"] = .string(tab.id.rawValue)
+      payload["pane_id"] = .string(pane.id.rawValue)
+      let result = runtime.actionDispatcher.availability(
+        ActionRequest(id: id, payload: payload), context: context)
+      guard case .unavailable(let unavailable) = result else {
+        XCTFail("Expected missing surface for \(id)")
+        continue
+      }
+      XCTAssertEqual(unavailable.diagnosticCode, "missing_pane_surface")
+    }
+  }
+
+  func testPaneArrangementAvailabilityRequiresDestinationInAddressedTab() throws {
+    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let store = runtime.workspaceTabStore
+    _ = store.createTab()
+    let foreignSlot = try XCTUnwrap(
+      store.tabs.first(where: { $0.id != "tab-1" })?.layoutState.slotRecords.first?.id
+    )
+    _ = store.selectTab("tab-1")
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    func availability(_ actionID: ActionID, slot: String, edge: String = "right")
+      -> ActionAvailability
+    {
+      var payload: [String: ActionPayload] = [
+        "workspace_tab_id": .string("tab-1"),
+        "pane_id": .string("pane-2"),
+        "target_slot_id": .string(slot),
+      ]
+      if actionID == "pane.split_with_pane" {
+        payload["edge"] = .string(edge)
+      }
+      return runtime.actionDispatcher.availability(
+        ActionRequest(id: actionID, payload: payload), context: context
+      )
+    }
+
+    guard
+      case .unavailable(let edgeError) =
+        availability("pane.split_with_pane", slot: "slot-1", edge: "invalid")
+    else { return XCTFail("Expected invalid edge to be unavailable") }
+    XCTAssertEqual(edgeError.diagnosticCode, "invalid_pane_split_edge")
+
+    let actions: [ActionID] = ["pane.move_to_slot", "pane.split_with_pane"]
+    let invalidSlot = ActionAvailability.unavailable(
+      ActionUnavailable(
+        reason: "Destination slot is not in the addressed workspace tab.",
+        diagnosticCode: "pane_target_slot_not_found"
+      ))
+    for actionID in actions {
+      XCTAssertEqual(availability(actionID, slot: "slot-1"), .available)
+      XCTAssertEqual(availability(actionID, slot: foreignSlot.rawValue), invalidSlot)
+    }
+
+    XCTAssertEqual(
+      surface.performMoveToSlot(paneContentID: "pane-1", targetSlotID: "slot-2", targetIndex: nil),
+      .succeeded
+    )
+    XCTAssertNil(Self.slotRecord("slot-1", runtime: runtime))
+    for actionID in actions {
+      XCTAssertEqual(availability(actionID, slot: "slot-1"), invalidSlot)
+    }
+  }
+
   func testRequiredPayloadPaneActionsDispatchThroughSurfaceMethods() throws {
     let (reorderRuntime, reorderSurface, reorderAdapter) =
       try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
@@ -538,7 +647,8 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(event.category, .ssh)
     XCTAssertEqual(event.context.paneKind, .sshTerminal)
     XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
-    XCTAssertTrue(event.metadata.isEmpty)
+    XCTAssertEqual(Set(event.metadata.keys), ["producer_kind", "producer_instance"])
+    XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
   }
 
   func testSSHProfileRuntimeAcceptanceUsesHostManagedSSHSeamAndRoutesExit() async throws {

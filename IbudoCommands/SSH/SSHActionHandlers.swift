@@ -34,6 +34,11 @@ public struct SSHActionHandlers: Sendable {
   public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
   public let importOpenSSHConfig:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let startTransfer: AsyncActionHandler?
+  public let cancelTransfer: AsyncActionHandler?
+  public let transferStatus: AsyncActionHandler?
+  public let previewOpenSSHImport: AsyncActionHandler?
+  public let applyOpenSSHImport: AsyncActionHandler?
   public let connectProfileAvailability: ActionAvailabilityEvaluator
   public let prepareConnectProfile:
     @Sendable (ActionRequest) async throws -> SSHProfileConnectionPreparation
@@ -48,7 +53,7 @@ public struct SSHActionHandlers: Sendable {
 
   public init(
     resolveProfileIdentity:
-      @escaping @Sendable (UUID) throws -> SSHPaneLaunchIdentity? = { _ in nil },
+      @escaping @Sendable (UUID) async throws -> SSHPaneLaunchIdentity? = { _ in nil },
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
@@ -61,6 +66,11 @@ public struct SSHActionHandlers: Sendable {
           ActionUnavailable(
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       },
+    startTransfer: AsyncActionHandler? = nil,
+    cancelTransfer: AsyncActionHandler? = nil,
+    transferStatus: AsyncActionHandler? = nil,
+    previewOpenSSHImport: AsyncActionHandler? = nil,
+    applyOpenSSHImport: AsyncActionHandler? = nil,
     retryRemoteHelperAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
         ActionUnavailable(
@@ -77,7 +87,9 @@ public struct SSHActionHandlers: Sendable {
           reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
     },
     uploadFiles: @escaping ActionHandler = { _, _, _ in
-      .unavailable(ActionUnavailable(reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
     },
     profileActions: SSHProfileActionHandlers = .unavailable,
     secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
@@ -100,18 +112,20 @@ public struct SSHActionHandlers: Sendable {
       guard let profileID = Self.profileID(from: request) else {
         return SSHProfileConnectionPreparation(.invalidProfileID)
       }
-      let outcome = await Task.detached(priority: .userInitiated) {
-        do {
-          return SSHProfileResolutionOutcome.resolved(
-            try resolveProfileIdentity(profileID)
-          )
-        } catch {
-          return SSHProfileResolutionOutcome.failed
-        }
-      }.value
+      let outcome: SSHProfileResolutionOutcome
+      do {
+        outcome = .resolved(try await resolveProfileIdentity(profileID))
+      } catch {
+        outcome = .failed
+      }
       try Task.checkCancellation()
       return SSHProfileConnectionPreparation(outcome)
     }
+    self.startTransfer = startTransfer
+    self.cancelTransfer = cancelTransfer
+    self.transferStatus = transferStatus
+    self.previewOpenSSHImport = previewOpenSSHImport
+    self.applyOpenSSHImport = applyOpenSSHImport
     self.importOpenSSHConfigAvailability = importOpenSSHConfigAvailability
     self.importOpenSSHConfig = { request, context in
       guard Thread.isMainThread else {

@@ -23,6 +23,7 @@ final class FileSearchRuntimeStore {
   init(
     indexStore: FileSearchIndexStore,
     indexService: LocalFileSearchIndexService = LocalFileSearchIndexService(),
+    rebuildIndex: FileSearchRuntimeIndexer? = nil,
     searchRecords overrideSearchRecords: FileSearchRuntimeCachedSearcher? = nil,
     recordActivity: FileSearchRuntimeActivityRecorder? = nil,
     traceRecorder: RuntimeTraceRecorder?
@@ -62,7 +63,7 @@ final class FileSearchRuntimeStore {
       recordReplaceWillEnterGate: { _, _ in },
       rootInvalidationWillEnterGate: { _ in },
       clearRoot: { root in try indexStore.clearRootScope(root: root) },
-      rebuildIndex: { request in await indexService.rebuild(request) },
+      rebuildIndex: rebuildIndex ?? { request in await indexService.rebuild(request) },
       traceRecorder: traceRecorder
     )
     self.markStoredStale = { root, reason in try indexStore.markStale(root: root, reason: reason) }
@@ -793,7 +794,8 @@ final class FileSearchRuntimeStore {
         context: ActivityEventContext(
           workspaceID: context?.workspace?.id ?? root.workspaceID,
           workspaceTabID: context?.workspaceTab?.id ?? root.workspaceTabID,
-          paneID: context?.lastTerminalLikePane?.id,
+          paneID: context?.lastTerminalLikePane?.id ?? root.sourcePaneContentID,
+          cwd: FileSearchDiagnostics.displayPath(root.rootPath),
           scopeType: .panel,
           scopeID: PanelModeID.files.rawValue
         ),

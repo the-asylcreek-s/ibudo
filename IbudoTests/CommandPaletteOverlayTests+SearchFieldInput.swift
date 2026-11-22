@@ -423,94 +423,49 @@ extension CommandPaletteOverlayTests {
     XCTAssertEqual(intents.map(navigationIntentName), [])
   }
 
-  func testSearchFieldHandlesModifiedArrowKeyEquivalents() throws {
-    var intents: [CommandPaletteNavigationIntent] = []
-    let field = CommandPaletteNSTextField()
-    field.onNavigation = { intents.append($0) }
+  func testBothSearchFieldsHandleModifiedArrowKeyEquivalents() throws {
+    let cases: [(String, () -> CommandPaletteFocusableNSTextField)] = [
+      ("Main search", { CommandPaletteNSTextField() }),
+      ("Action-list search", { CommandPaletteActionListNSTextField() }),
+    ]
 
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F700}",
-          modifierFlags: [.function, .numericPad, .option],
-          keyCode: 126)))
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F701}",
-          modifierFlags: [.function, .numericPad, .option],
-          keyCode: 125)))
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F700}",
-          modifierFlags: [.function, .numericPad, .command],
-          keyCode: 126)))
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F701}",
-          modifierFlags: [.function, .numericPad, .command],
-          keyCode: 125)))
+    for (label, makeField) in cases {
+      try XCTContext.runActivity(named: label) { _ in
+        var intents: [CommandPaletteNavigationIntent] = []
+        let field = makeField()
+        field.onNavigation = { intents.append($0) }
 
-    XCTAssertEqual(
-      intents.map(navigationIntentName),
-      ["pageUp", "pageDown", "first", "last"]
-    )
-  }
+        XCTAssertTrue(
+          field.performKeyEquivalent(
+            with: try keyDown(
+              characters: "\u{F700}",
+              modifierFlags: [.function, .numericPad, .option],
+              keyCode: 126)))
+        XCTAssertTrue(
+          field.performKeyEquivalent(
+            with: try keyDown(
+              characters: "\u{F701}",
+              modifierFlags: [.function, .numericPad, .option],
+              keyCode: 125)))
+        XCTAssertTrue(
+          field.performKeyEquivalent(
+            with: try keyDown(
+              characters: "\u{F700}",
+              modifierFlags: [.function, .numericPad, .command],
+              keyCode: 126)))
+        XCTAssertTrue(
+          field.performKeyEquivalent(
+            with: try keyDown(
+              characters: "\u{F701}",
+              modifierFlags: [.function, .numericPad, .command],
+              keyCode: 125)))
 
-  func testActionListSearchFieldHandlesModifiedArrowKeyEquivalents() throws {
-    var intents: [CommandPaletteNavigationIntent] = []
-    let field = CommandPaletteActionListNSTextField()
-    field.onNavigation = { intents.append($0) }
-
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F700}",
-          modifierFlags: [.function, .numericPad, .option],
-          keyCode: 126)))
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F701}",
-          modifierFlags: [.function, .numericPad, .option],
-          keyCode: 125)))
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F700}",
-          modifierFlags: [.function, .numericPad, .command],
-          keyCode: 126)))
-    XCTAssertTrue(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "\u{F701}",
-          modifierFlags: [.function, .numericPad, .command],
-          keyCode: 125)))
-
-    XCTAssertEqual(
-      intents.map(navigationIntentName),
-      ["pageUp", "pageDown", "first", "last"]
-    )
-  }
-
-  func testActionListSearchFieldDoesNotConsumeUnrelatedKeyEquivalents() throws {
-    var intents: [CommandPaletteNavigationIntent] = []
-    let field = CommandPaletteActionListNSTextField()
-    field.onNavigation = { intents.append($0) }
-
-    XCTAssertFalse(
-      field.performKeyEquivalent(
-        with: try keyDown(
-          characters: "k",
-          modifierFlags: [.command],
-          keyCode: 40)))
-    XCTAssertFalse(
-      field.performKeyEquivalent(
-        with: try keyDown(characters: "a", keyCode: 0)))
-
-    XCTAssertEqual(intents.map(navigationIntentName), [])
+        XCTAssertEqual(
+          intents.map(navigationIntentName),
+          ["pageUp", "pageDown", "first", "last"]
+        )
+      }
+    }
   }
 
   func testBothSearchFieldsDoNotConsumeMixedFnOrUnrelatedKeyEquivalents() throws {
@@ -553,8 +508,15 @@ extension CommandPaletteOverlayTests {
     ]
 
     for event in events {
-      XCTAssertFalse(mainField.performKeyEquivalent(with: event))
-      XCTAssertFalse(childField.performKeyEquivalent(with: event))
+      let input = "key code \(event.keyCode), modifier flags \(event.modifierFlags.rawValue)"
+      XCTAssertFalse(mainField.performKeyEquivalent(with: event), "Main search: \(input)")
+      XCTAssertFalse(childField.performKeyEquivalent(with: event), "Action-list search: \(input)")
+    }
+
+    try XCTContext.runActivity(named: "Action-list search Command-K") { _ in
+      XCTAssertFalse(
+        childField.performKeyEquivalent(
+          with: try keyDown(characters: "k", modifierFlags: [.command], keyCode: 40)))
     }
   }
 

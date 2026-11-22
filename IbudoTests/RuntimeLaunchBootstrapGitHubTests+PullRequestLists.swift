@@ -220,69 +220,47 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(refreshed?.current.value, summary)
   }
 
-  func testCurrentPullRequestStillExposesCreateAction() async throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: directory.path,
-      gitFocusedRepoResolver: { path, _ in
-        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
-    await runtime.reconcileGitFocusedRepoRuntime()
-    let context = try resolvedContext(in: runtime)
-    let repositoryID = try GitHubRepositoryID(
-      host: "github.com", nameWithOwner: "owner/repository")
-    let summary = try Self.pullRequest(repositoryID: repositoryID)
-    let prepared = try await prepareAuthority(
-      runtime: runtime, context: context, repositoryID: repositoryID,
-      current: summary)
-    let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(
-      prepared.context)
-    let targetReady = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(
-      targetID)
-    XCTAssertTrue(targetReady)
-    await runtime.gitHubWorkflowCoordinator.reproject(targetID: targetID)
-    let focused = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID))
-    let projection = nativeGitHubPullRequestsProjection(focused)
-    let model = GitPanelPullRequestModel(projection: projection, isAttached: true)
+  func testCreateActionIsExposedWithOrWithoutCurrentPullRequest() async throws {
+    for hasCurrent in [true, false] {
+      let label = hasCurrent ? "current pull request" : "confirmed no current pull request"
+      let directory = try runtimeTemporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let runtime = try makeRuntime(
+        defaultTerminalCWD: directory.path,
+        gitFocusedRepoResolver: { path, _ in
+          .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+        })
+      await runtime.reconcileGitFocusedRepoRuntime()
+      let context = try resolvedContext(in: runtime)
+      let repositoryID = try GitHubRepositoryID(
+        host: "github.com", nameWithOwner: "owner/repository")
+      let summary = hasCurrent ? try Self.pullRequest(repositoryID: repositoryID) : nil
+      let prepared = try await prepareAuthority(
+        runtime: runtime, context: context, repositoryID: repositoryID,
+        current: summary)
+      let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(
+        prepared.context)
+      let targetReady = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(
+        targetID)
+      XCTAssertTrue(targetReady, label)
+      await runtime.gitHubWorkflowCoordinator.reproject(targetID: targetID)
+      let focused = try XCTUnwrap(
+        runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID))
+      let projection = nativeGitHubPullRequestsProjection(focused)
+      let model = GitPanelPullRequestModel(projection: projection, isAttached: true)
 
-    XCTAssertTrue(projection.createEligible)
-    let createRequest = try XCTUnwrap(model.createRequest)
-    XCTAssertEqual(
-      runtime.gitHubWorkflowCoordinator.availability(
-        createRequest, context: Self.actionContext(prepared.context)),
-      .available)
-  }
-
-  func testConfirmedNoCurrentExposesCreateAction() async throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: directory.path,
-      gitFocusedRepoResolver: { path, _ in
-        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
-    await runtime.reconcileGitFocusedRepoRuntime()
-    let context = try resolvedContext(in: runtime)
-    let repositoryID = try GitHubRepositoryID(
-      host: "github.com", nameWithOwner: "owner/repository")
-    let prepared = try await prepareAuthority(
-      runtime: runtime, context: context, repositoryID: repositoryID,
-      current: nil)
-    let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(
-      prepared.context)
-    let targetReady = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(
-      targetID)
-    XCTAssertTrue(targetReady)
-    await runtime.gitHubWorkflowCoordinator.reproject(targetID: targetID)
-    let focused = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID))
-    let projection = nativeGitHubPullRequestsProjection(focused)
-    let model = GitPanelPullRequestModel(projection: projection, isAttached: true)
-
-    XCTAssertTrue(projection.createEligible)
-    XCTAssertNotNil(model.createRequest)
+      XCTAssertTrue(projection.createEligible, label)
+      if hasCurrent {
+        let createRequest = try XCTUnwrap(model.createRequest, label)
+        XCTAssertEqual(
+          runtime.gitHubWorkflowCoordinator.availability(
+            createRequest, context: Self.actionContext(prepared.context)),
+          .available,
+          label)
+      } else {
+        XCTAssertNotNil(model.createRequest, label)
+      }
+    }
   }
 
   func testSyncCapturesCreateRemotesForUnpublishedBranch() async throws {

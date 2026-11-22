@@ -147,7 +147,7 @@ struct SSHCredentialActionSwiftPMTests {
         "expected_revision": .string("7"),
       ])
 
-    let pending = try await profileActions.deleteProfileAsync?(
+    let pending = try await profileActions.deleteProfile(
       request,
       ActionContextSnapshot(),
       .none,
@@ -157,7 +157,7 @@ struct SSHCredentialActionSwiftPMTests {
       return
     }
     let captured = try await SSHCredentialCoordinationDispatchCapture.capture {
-      try await profileActions.deleteProfileAsync?(
+      try await profileActions.deleteProfile(
         request,
         ActionContextSnapshot(),
         .confirmed(prompt.id),

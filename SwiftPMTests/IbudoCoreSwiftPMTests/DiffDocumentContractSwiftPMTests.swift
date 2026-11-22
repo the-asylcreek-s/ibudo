@@ -215,6 +215,26 @@ struct DiffDocumentContractSwiftPMTests {
     #expect(documentResult.document?.files.isEmpty == true)
     #expect(documentResult.failure == nil)
   }
+
+  @Test
+  func onlyBinaryFilesWithImageTypesAreBinaryImages() {
+    func file(_ path: String, isBinary: Bool = false, fallback: DiffFallback? = nil) -> DiffFile {
+      DiffFile(
+        fileID: path, displayPath: path, oldDisplayPath: nil, status: .added,
+        stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: isBinary,
+        isGenerated: false, sizeClass: .unrenderable, sizeReasons: [], hunks: nil, fallback: fallback)
+    }
+    let untrackedBinary = DiffFallback.metadataOnly(reason: "binary")
+
+    #expect(file("docs/desktop.png", isBinary: true).isBinaryImage)
+    #expect(file("photo.JPG", fallback: untrackedBinary).isBinaryImage)
+    #expect(file("shot.webp", isBinary: true).isBinaryImage)
+    #expect(!file("archive.zip", isBinary: true).isBinaryImage)
+    #expect(file("archive.zip", isBinary: true).hasBinaryContent)
+    #expect(!file("icon.svg").isBinaryImage)
+    #expect(!file("large.png", fallback: .metadataOnly(reason: "sidebar_preview_limit")).isBinaryImage)
+    #expect(!file("Makefile", isBinary: true).isBinaryImage)
+  }
 }
 
 private func sortedJSON<Value: Encodable>(_ value: Value) throws -> String {

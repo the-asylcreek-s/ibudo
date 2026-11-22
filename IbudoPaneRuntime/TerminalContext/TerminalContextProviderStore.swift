@@ -129,7 +129,9 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     guard previous != provider else { return }
     remoteToolProviders[paneID] = provider
     let revived = previous.map { old in provider.map { !old.isFresh(at: $0.receivedAt) } ?? false } ?? false
-    if revived { advanceResourceGeneration(for: paneID) }
+    if revived, previous?.carriedResourceIdentity != nil || provider?.carriedResourceIdentity != nil {
+      advanceResourceGeneration(for: paneID)
+    }
     guard revived || previous?.address != provider?.address
       || previous?.registrations != provider?.registrations
     else { return }

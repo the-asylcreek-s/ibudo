@@ -33,6 +33,13 @@ struct NativeChangesFileView: View {
             onSelection: { state.selected(file, selection: $0) })
             .frame(width: max(1, width)).id(hunk.hunkID)
         }
+      } else if file.isBinaryImage, let support = state.presentationSupport, support.provider.imageData != nil {
+        GitSidebarImagePreview(file: file, lane: state.mode, context: support.context, provider: support.provider,
+          width: width, maxHeight: 720, maxPixelSize: 2_048)
+      } else if file.hasBinaryContent {
+        Text(GitSidebarDiffFallback.binaryMessage)
+          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(12)
       } else if let fallback = file.fallback {
         fallbackView(fallback)
       } else {
@@ -82,7 +89,7 @@ struct NativeChangesFileView: View {
     case .boundedRawPatch(let content, let available, let total, let truncated):
       VStack(alignment: .leading, spacing: 8) {
         if truncated { Text("Showing \(available) of \(total) bytes").foregroundStyle(.secondary) }
-        Text(content).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+        Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)
       }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
     }
   }

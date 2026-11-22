@@ -24,6 +24,8 @@ packages:
     path: vendor/bonsplit
   GhosttyKit:
     path: vendor/libghostty-spm
+  NativeOniguruma:
+    path: vendor/oniguruma
 settingGroups:
   app_settings:
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -68,11 +70,15 @@ targetTemplates:
       - path: Ibudo
         excludes:
           - Assets.xcassets
+          - AppIcon.icon
           - Info.plist
           - shell-integration
           - tool-integrations
           - remote-helpers
+          - schemas
       - path: Ibudo/Assets.xcassets
+        buildPhase: resources
+      - path: Ibudo/AppIcon.icon
         buildPhase: resources
       - path: Ibudo/shell-integration
         type: folder
@@ -83,10 +89,35 @@ targetTemplates:
       - path: Ibudo/remote-helpers
         type: folder
         buildPhase: resources
+      - path: Ibudo/schemas
+        type: folder
+        buildPhase: resources
     info:
       path: Ibudo/Info.plist
       properties:
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Previewable File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.text
+              - public.plain-text
+              - public.source-code
+              - public.json
+              - public.png
+              - public.jpeg
+              - com.compuserve.gif
+              - public.heic
+              - public.heif
+              - public.tiff
+              - com.microsoft.bmp
+              - com.adobe.pdf
+          - CFBundleTypeName: Local File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.data
         IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
@@ -107,6 +138,9 @@ targetTemplates:
         Debug:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     dependencies:
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework
@@ -130,6 +164,8 @@ targetTemplates:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
     postBuildScripts:
       - name: Copy native syntax bundle
         script: |
@@ -143,6 +179,9 @@ targetTemplates:
           - $(SRCROOT)/IbudoWebAssets/NativeSyntax
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/NativeSyntax/engine.js
+      - name: Embed local terminal server
+        script: '"$SRCROOT/scripts/embed-terminal-server.sh"'
+        basedOnDependencyAnalysis: false
 targets:
   Ibudo:
     templates:
@@ -275,6 +314,9 @@ targets:
         link: false
       - package: Markdown
         product: Markdown
+      # IbudoDiffRuntime's internal C import is visible to clients of its testable Debug module.
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoTerminalRuntime:
     type: library.static
     platform: macOS
@@ -372,6 +414,8 @@ targets:
       - target: IbudoCore
       - target: IbudoDiagnostics
       - target: IbudoWebAssets
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoUnitTests:
     type: bundle.unit-test
     platform: macOS
@@ -391,6 +435,7 @@ targets:
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
+          - AppShellSSHImportReceiptTests.swift
           - BrowserPaneViewModelTests.swift
           - BrowserNavigationWebKitTests.swift
           - CommandRoutingLaunchBootstrapRouteTests.swift
@@ -425,7 +470,6 @@ targets:
           - SSHCredentialPrivacyAcceptanceSentinels.swift
           - SSHCredentialPrivacyAcceptanceHarness.swift
           - SSHCredentialPrivacyHostedViewEvidence.swift
-          - SSHCredentialPrivacySourceAnalyzer.swift
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
@@ -459,10 +503,13 @@ targets:
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
+          - SSHProtectedOwnerSignedAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
+          - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
+          - GitRepositoryExecutionRuntimeTests+Local.swift
           - GitRepositoryExecutionRecoveryTests.swift
           - GitRepositoryStatusRuntimeTests.swift
           - GitRefreshCoordinatorTests.swift
@@ -506,9 +553,11 @@ targets:
           - GitHubCreatePullRequestKeyboardTests.swift
           - GitFoundationProcessExecutorEnvironmentTests.swift
           - LocalControlSSHProfileDispatchTests.swift
+          - LocalControlTransferApprovalTests.swift
           - LocalControlEndpointTests.swift
           - LocalControlEndpointTests+ActionRouting.swift
           - LocalControlEndpointTests+EndpointContracts.swift
+          - LocalControlEndpointTests+Inventory.swift
           - LocalControlEndpointTests+HelperActionsAndRuntime.swift
           - LocalControlEndpointTests+NvimIdentityValidation.swift
           - LocalControlEndpointTests+NvimLifecycle.swift
@@ -529,6 +578,7 @@ targets:
           - GitBranchInputHostedAppTests.swift
           - GitBranchModalSessionHostedAppTests.swift
           - GitBranchPickerDeferredPresentationHostedAppTests.swift
+          - PaletteFrecencyHostedAppTests.swift
           - GitBranchInputShutdownHostedAppTests.swift
           - GitHubPullRequestModalHostedAppTests.swift
           - GitHubPullRequestModalConfirmationHostedAppTests.swift
@@ -554,6 +604,7 @@ targets:
           - RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
           - RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift
           - RuntimeLaunchBootstrapFileTreeTests+PresentationAndRoot.swift
+          - RuntimeLaunchBootstrapFileTreeTests+RootResolution.swift
           - RuntimeLaunchBootstrapFileTreeTests+RefreshAndFailures.swift
           - RuntimeLaunchBootstrapFileTreeTests+RestorationAndRevalidation.swift
           - RuntimeLaunchBootstrapFileTreeTests+Search.swift
@@ -610,6 +661,8 @@ targets:
           - CommandPaletteGitBranchCacheTests.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
+          - ServerSnippetsRuntimeTests.swift
+          - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -675,6 +728,8 @@ targets:
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+SSHFailure.swift
+          - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
+          - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
           - TerminalRuntimeBootstrapTests.swift
           - TerminalRuntimeBootstrapTestSupport.swift
           - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
@@ -722,6 +777,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoComponentTests:
     type: bundle.unit-test
     platform: macOS
@@ -744,6 +801,7 @@ targets:
       - path: Ibudo
         excludes:
           - Assets.xcassets
+          - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
           - shell-integration
@@ -769,6 +827,7 @@ targets:
       - IbudoTests/AppShellBonsplitVisibilityTests.swift
       - IbudoTests/GhosttyHostResizeOrderingTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
+      - IbudoTests/AppShellSSHImportReceiptTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewSourceCommentTests.swift
       - IbudoTests/FilePreviewSourceCommentTestSupport.swift
@@ -808,9 +867,11 @@ targets:
       - IbudoTests/GitPanelViewTests+GitHub.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlSSHProfileDispatchTests.swift
+      - IbudoTests/LocalControlTransferApprovalTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
       - IbudoTests/LocalControlEndpointTests+EndpointContracts.swift
+      - IbudoTests/LocalControlEndpointTests+Inventory.swift
       - IbudoTests/LocalControlEndpointTests+HelperActionsAndRuntime.swift
       - IbudoTests/LocalControlEndpointTests+NvimIdentityValidation.swift
       - IbudoTests/LocalControlEndpointTests+NvimLifecycle.swift
@@ -833,6 +894,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+PresentationAndRoot.swift
+      - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RootResolution.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RefreshAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RestorationAndRevalidation.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+Search.swift
@@ -965,6 +1027,8 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+SSHFailure.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
       - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
@@ -973,6 +1037,8 @@ targets:
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests+Local.swift
       - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
       - IbudoTests/GitRepositoryStatusRuntimeTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift
@@ -1036,6 +1102,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoEnvironmentTests:
     type: bundle.unit-test
     platform: macOS
@@ -1043,6 +1111,7 @@ targets:
       - path: Ibudo
         excludes:
           - Assets.xcassets
+          - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
           - shell-integration
@@ -1110,6 +1179,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoIntegrationTests:
     type: bundle.unit-test
     platform: macOS
@@ -1131,6 +1202,7 @@ targets:
       - IbudoTests/GitPanelRepositoryPickerHostedTests.swift
       - IbudoTests/GitBranchModalSessionHostedAppTests.swift
       - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
+      - IbudoTests/PaletteFrecencyHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift
@@ -1141,19 +1213,23 @@ targets:
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
+      - IbudoTests/ServerSnippetsRuntimeTests.swift
+      - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
       - IbudoTests/SSHProfilesHostedAppShellPublicationTests.swift
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceHarness.swift
+      - IbudoTests/SSHCredentialPrivacyEvidence.swift
       - IbudoTests/SSHCredentialPrivacyHostedViewEvidence.swift
-      - IbudoTests/SSHCredentialPrivacySourceAnalyzer.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceTests.swift
       - IbudoTests/SSHCredentialProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionPrivacyAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
+      - IbudoTests/SSHProtectedOwnerSignedAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
@@ -1206,6 +1282,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
 schemes:
   Ibudo:
     build:
@@ -1311,6 +1389,9 @@ schemes:
         IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT: "$(IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT)"
         IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM: "$(IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM)"
         IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE: "$(IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE)"
+        IBUDO_SSH_PROTECTED_OWNER_ACCEPTANCE: "$(IBUDO_SSH_PROTECTED_OWNER_ACCEPTANCE)"
+        IBUDO_SSH_PROTECTED_OWNER_RESOURCE_FILE: "$(IBUDO_SSH_PROTECTED_OWNER_RESOURCE_FILE)"
+        IBUDO_SSH_PROTECTED_OWNER_SOCKET_PATH: "$(IBUDO_SSH_PROTECTED_OWNER_SOCKET_PATH)"
       targets:
         - name: IbudoIntegrationTests
           parallelizable: false

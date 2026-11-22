@@ -97,7 +97,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       )
       let unavailable = runtime.currentActionContext(focusedWindowID: "window")
       XCTAssertNil(unavailable.selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
-      XCTAssertEqual(unavailable.selectedPane?.resolvedTerminalContext?.remoteCWD?.trust, .requested)
+      XCTAssertEqual(
+        unavailable.selectedPane?.resolvedTerminalContext?.remoteCWD?.trust, .requested)
       XCTAssertEqual(unavailable.selectedPane?.resolvedTerminalContext?.capabilities, [])
       XCTAssertEqual(unavailable.selectedPane?.title, title)
     }
@@ -161,11 +162,13 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(capabilityRuntime.starts.count, 2)
     XCTAssertFalse(runtime.actionDispatcher.canDispatch(retry, context: capturedContext))
     XCTAssertFalse(runtime.fileTreePanelPresentation(tabID: tab.id).remoteHelperRetryAvailable)
-    XCTAssertNil(runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
+    XCTAssertNil(
+      runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
     let replacement = try XCTUnwrap(capabilityRuntime.starts.last)
     capabilityRuntime.publishCWD(first, path: "/late-first", revision: 2)
     await Task.yield()
-    XCTAssertNil(runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
+    XCTAssertNil(
+      runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
 
     capabilityRuntime.publishReady(replacement)
     capabilityRuntime.publishCWD(replacement, path: "/replacement", revision: 1)
@@ -176,7 +179,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     assertUnavailablePane(runtime, requestedPath: requestedPath, title: title)
 
     runtime.terminalRuntimeRegistry.destroy(pane.id)
-    XCTAssertNil(runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
+    XCTAssertNil(
+      runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
     XCTAssertFalse(runtime.actionDispatcher.canDispatch(retry, context: capturedContext))
     if case .unavailable = runtime.actionDispatcher.dispatch(retry, context: capturedContext) {
     } else {
@@ -185,7 +189,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(capabilityRuntime.starts.count, 2)
     capabilityRuntime.publishCWD(replacement, path: "/late-replacement", revision: 2)
     await Task.yield()
-    XCTAssertNil(runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
+    XCTAssertNil(
+      runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
 
     let secondIdentity = SSHPaneLaunchIdentity.testProfile(address: "second.example")
     let replacementPane = PaneContentRecord(
@@ -220,7 +225,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         )
       )
     )
-    XCTAssertNil(runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
+    XCTAssertNil(
+      runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
     assertUnavailablePane(runtime, requestedPath: requestedPath, title: title)
   }
 
@@ -692,7 +698,7 @@ private struct RemoteCWDAuthorityFixture {
       processGeneration: binding.processGeneration,
       capabilityGeneration: generation,
       remoteCapabilitySessionID: sessionID,
-      channel: binding.channel,
+      channel: binding.channel!,
       launchIdentity: binding.launchIdentity,
       snapshot: snapshot,
       diagnostic: snapshot == nil ? .cleared : .accepted

@@ -14,10 +14,13 @@ public enum GitParseFormat {
 public enum GitStatusParser {
   public static func parseStatus(
     _ data: Data,
-    repoRoot: String?
+    repoRoot: String?,
+    truncated: Bool = false
   ) -> Result<(branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot), GitContractError> {
     do {
-      var state = try GitStatusParseState(data: data)
+      // Trim before decoding in case the bound bisects a UTF-8 character.
+      let records = truncated ? data.lastIndex(of: 0).map { data[...$0] } ?? Data() : data
+      var state = try GitStatusParseState(data: records, truncated: truncated)
       return .success(try state.parse())
     } catch let error as GitContractError {
       return .failure(error)
@@ -213,12 +216,21 @@ public enum GitBranchParser {
 
     var entries: [GitBranchEntry] = []
     for record in records {
+      guard let objectID = try? GitObjectID(record[1]), record[3] == "*" || record[3] == " " else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "Branch record is malformed."))
+      }
+      // Remote configuration can disappear before its tracking refs do. These
+      // refs have no actionable remote identity and must not disable local branches.
+      if record[0].hasPrefix("refs/remotes/"),
+        !record[0].dropFirst("refs/remotes/".count).isEmpty,
+        configuredRemoteNames.allSatisfy({ !record[0].hasPrefix("refs/remotes/\($0)/") })
+      {
+        continue
+      }
       guard let identity = identity(
         for: record[0],
         configuredRemoteNames: configuredRemoteNames
-      ),
-        let objectID = try? GitObjectID(record[1]),
-        record[3] == "*" || record[3] == " "
+      )
       else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "Branch record is malformed."))
       }
@@ -362,6 +374,7 @@ private func containsReservedSeparator(_ fields: [String]) -> Bool {
 
 private struct GitStatusParseState {
   let records: [String]
+  let truncated: Bool
   var branchName: String?
   var branchOID: String?
   var upstreamName: String?
@@ -371,7 +384,8 @@ private struct GitStatusParseState {
   var filesByPath: [String: GitChangedFile] = [:]
   var orderedPaths: [String] = []
 
-  init(data: Data) throws {
+  init(data: Data, truncated: Bool) throws {
+    self.truncated = truncated
     guard let string = String(data: data, encoding: .utf8) else {
       throw GitStatusParseError("Status output is not valid UTF-8.")
     }
@@ -388,6 +402,7 @@ private struct GitStatusParseState {
         try upsert(ordinaryFile(record))
       } else if record.hasPrefix("2 ") {
         guard index + 1 < records.count else {
+          if truncated { break }
           throw GitStatusParseError("Rename record is missing an old path.")
         }
         try upsert(renamedFile(record, oldPath: records[index + 1]))
@@ -417,7 +432,7 @@ private struct GitStatusParseState {
         isDetached: detached,
         detachedHeadOID: detached ? branchOID : nil
       ),
-      GitWorkingTreeSnapshot(statusBuckets: buckets, changedFiles: files)
+      GitWorkingTreeSnapshot(statusBuckets: buckets, changedFiles: files, isTruncated: truncated)
     )
   }
 

@@ -163,7 +163,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     paragraph.paragraphSpacing = 4
     paragraph.lineBreakMode = .byWordWrapping
     let codeAttributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+      .font: IbudoTheme.codeFont(size: 11),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
     func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, startsHunk: Bool) {
@@ -307,30 +307,40 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   func configureHunkAction(_ action: GitSidebarHunkAction?) {
     hunkAction = action
     actionLine = rows.first { $0.kind == .addition || $0.kind == .deletion }?.line
-    guard let action else {
+    guard action != nil else {
       hunkButton?.removeFromSuperview()
       hunkButton = nil
       return
     }
-    let button: NSButton
-    if let existing = hunkButton { button = existing } else {
-      button = GitPanelActionButton(title: action.title, target: self, action: #selector(applyHunk))
-      button.isBordered = false
-      button.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
-      button.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
-      button.wantsLayer = true
-      button.layer?.cornerRadius = 3
-      button.isHidden = true
-      addSubview(button)
-      hunkButton = button
-    }
+    // The button is built on first hover: one per diff file made opening a large diff stall.
+    guard let hunkButton else { return }
+    configure(hunkButton)
+    needsLayout = true
+  }
+
+  private func makeHunkButton() -> NSButton? {
+    guard hunkAction != nil else { return nil }
+    let button = GitPanelActionButton(title: "", target: self, action: #selector(applyHunk))
+    button.isBordered = false
+    button.font = IbudoTheme.uiFont(size: 10, weight: .medium)
+    button.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
+    button.wantsLayer = true
+    button.layer?.cornerRadius = 3
+    button.isHidden = true
+    configure(button)
+    addSubview(button)
+    hunkButton = button
+    return button
+  }
+
+  private func configure(_ button: NSButton) {
+    guard let action = hunkAction else { return }
     button.title = action.title
     button.isEnabled = action.isEnabled
     button.setAccessibilityIdentifier("git.hunk.\(action.id)")
     button.setAccessibilityLabel(action.accessibilityLabel)
     button.toolTip = "Change this block of consecutive added or deleted lines in the staging area, keeping the working file intact"
     button.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
-    needsLayout = true
   }
 
   override func layout() {
@@ -359,13 +369,13 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   }
 
   private func updateHunkHover(at point: NSPoint? = nil, allowReveal: Bool = false) {
-    guard let button = hunkButton, allowReveal || !button.isHidden else { return }
-    guard let window, window.isKeyWindow, measuredSize != nil else { button.isHidden = true; return }
+    guard hunkAction != nil, allowReveal || hunkButton?.isHidden == false else { return }
+    guard let window, window.isKeyWindow, measuredSize != nil else { hunkButton?.isHidden = true; return }
     let point = point ?? convert(window.mouseLocationOutsideOfEventStream, from: nil)
     guard let layoutManager, let textContainer,
       bounds.contains(point), visibleRect.contains(point), let index = commentRow(at: point),
-      rows[index].startsHunk else {
-      button.isHidden = true
+      rows[index].startsHunk, let button = hunkButton ?? makeHunkButton() else {
+      hunkButton?.isHidden = true
       return
     }
     let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: point.y - textContainerOrigin.y),
@@ -629,7 +639,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       let firstLine = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
       let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+        .font: IbudoTheme.uiFont(size: 13, weight: .medium),
         .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.76)]
       let label = "+" as NSString
       let size = label.size(withAttributes: attributes)
@@ -657,7 +667,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     drawCommentGutter(in: rect)
     // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+      .font: IbudoTheme.codeFont(size: 11),
       .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
     ]
     enumerateRows(in: rect) { row, fragment, firstFragment in

@@ -1,6 +1,13 @@
 *.xcuserstate
 xcuserdata/
-Ibudo.xcodeproj/
+Ibudo.xcodeproj/*
+!Ibudo.xcodeproj/project.xcworkspace/
+Ibudo.xcodeproj/project.xcworkspace/*
+!Ibudo.xcodeproj/project.xcworkspace/xcshareddata/
+Ibudo.xcodeproj/project.xcworkspace/xcshareddata/*
+!Ibudo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+Ibudo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!Ibudo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 default.profraw
 AGENTS.md
 .build/

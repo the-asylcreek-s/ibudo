@@ -237,6 +237,17 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
     XCTAssertEqual(Set(restored.map(\.id)).count, restored.count)
   }
 
+  func testNavigatorCompactsSingleChildFolderChains() {
+    let rows = GitPanelVisibleTreeProjection.navigatorRows(rows: [
+      changeRow(path: "src/deep/nested/One.swift"), changeRow(path: "src/deep/nested/Two.swift"),
+    ], collapsedFolderIDs: [])
+    XCTAssertEqual(rows.map(\.id), ["folder:navigator:src/deep/nested",
+      "src/deep/nested/One.swift", "src/deep/nested/Two.swift"])
+    XCTAssertEqual(rows.map(\.depth), [0, 1, 1])
+    guard case .folder(let folder) = rows.first else { return XCTFail("Expected a folder row") }
+    XCTAssertEqual(folder.title, "src/deep/nested")
+  }
+
   private func changeRow(path: String) -> GitPanelChangeRow {
     GitPanelChangeRow(
       id: path,

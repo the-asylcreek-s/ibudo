@@ -33,7 +33,6 @@ struct TerminalCWDResolutionWarning: Equatable {
   let workspaceTabID: WorkspaceTabID
   let paneContentID: PaneContentID
   let diagnosticCode: String
-  let resolvedCWD: String
 }
 
 @MainActor
@@ -127,11 +126,6 @@ struct TerminalRuntimeExitInputs {
   let focusPane: @MainActor @Sendable (PaneContentID, WorkspaceTabID) -> Void
 }
 
-private struct TerminalCWDResolution {
-  let resolvedCWD: String
-  let warning: TerminalCWDResolutionWarning?
-}
-
 @MainActor
 final class TerminalLaunchCWDResolver {
   private let defaultTerminalCWD: String
@@ -161,8 +155,7 @@ final class TerminalLaunchCWDResolver {
       TerminalCWDResolutionWarning(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
-        diagnosticCode: "invalid_inherited_cwd",
-        resolvedCWD: defaultTerminalCWD
+        diagnosticCode: "invalid_inherited_cwd"
       )
     )
     return defaultTerminalCWD
@@ -187,7 +180,9 @@ final class TerminalLaunchCWDResolver {
 @MainActor
 public final class TerminalRuntimeBootstrap {
   let registry: TerminalRuntimeRegistry
-  var reconnectSSHProfile: @MainActor (UUID) async -> Bool = { _ in false }
+  var managedSSHRuntime: ManagedSSHConnectionRuntime?
+  /// Replaces an SSH pane with a fresh connection to its saved profile.
+  var reconnectSSHPane: @MainActor (PaneContentID) async -> Bool = { _ in false }
   private let defaultTerminalCWD: String
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
@@ -198,7 +193,7 @@ public final class TerminalRuntimeBootstrap {
   private let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider?
   private let processEnvironmentProvider: @MainActor () -> [String: String]
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
-  private var recordedRestoredLaunchPaneIDs = Set<PaneContentID>()
+  private var recordedRestoredPreparationPaneIDs = Set<PaneContentID>()
 
   init(
     registry: TerminalRuntimeRegistry,
@@ -327,6 +322,22 @@ public final class TerminalRuntimeBootstrap {
     return TerminalRuntimeExitAssembly(router: terminalExitRouter)
   }
 
+  func managedSSHPaneIDs(in paneIDs: Set<PaneContentID>) -> Set<PaneContentID> {
+    managedSSHRuntime?.managedPaneIDs(in: paneIDs) ?? []
+  }
+
+  func repairPreparedTerminalHost(_ paneID: PaneContentID) {
+    hostRepairCoordinator.repairHost(for: paneID)
+  }
+
+  func closeManagedSSH(paneIDs: Set<PaneContentID>) async throws {
+    guard !paneIDs.isEmpty else { return }
+    guard let managedSSHRuntime else {
+      throw ServerServiceError.unsupported
+    }
+    try await managedSSHRuntime.close(paneIDs: paneIDs)
+  }
+
   func prepareExistingTerminals(
     in store: WorkspaceTabStore,
     launchMode: ExistingTerminalLaunchMode = .freshRuntime
@@ -403,29 +414,27 @@ public final class TerminalRuntimeBootstrap {
     isRestoredLaunch: Bool
   ) {
     let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
-    let cwdResolution = terminalCWD(for: paneContent, in: workspaceTabID)
-    let shouldRecordRestoredLaunch =
-      isRestoredLaunch && recordedRestoredLaunchPaneIDs.insert(paneContent.id).inserted
-    if shouldRecordRestoredLaunch, let warning = cwdResolution.warning {
-      recordRestoreCWDFallback(warning)
-    }
+    let requestedCWD = terminalCWD(for: paneContent, in: workspaceTabID)
+    let shouldRecordRestoredPreparation =
+      isRestoredLaunch && recordedRestoredPreparationPaneIDs.insert(paneContent.id).inserted
     let result = registry.prepareLocalTerminal(
       LocalTerminalLaunchRequest(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
         paneIndex: paneContent.displayIndex,
-        requestedCWD: cwdResolution.resolvedCWD,
+        requestedCWD: requestedCWD,
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
-        effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
+        effectiveConfiguration: configResolver?(
+          paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
-    if shouldRecordRestoredLaunch {
-      recordRestoredLaunch(
+    if shouldRecordRestoredPreparation {
+      recordRestoredPreparation(
         result,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
-        requestedCWD: cwdResolution.resolvedCWD,
+        requestedCWD: requestedCWD,
         paneKind: .terminal
       )
     }
@@ -437,6 +446,12 @@ public final class TerminalRuntimeBootstrap {
     isRestoredLaunch: Bool = false
   ) {
     guard let sshContext = paneContent.sshTerminalContext else {
+      return
+    }
+    if let managedSSHRuntime {
+      managedSSHRuntime.prepare(
+        paneContent, in: workspaceTabID, isRestored: isRestoredLaunch,
+        configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
       return
     }
     guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.launchIdentity)
@@ -456,7 +471,8 @@ public final class TerminalRuntimeBootstrap {
         launchIdentity: sshContext.launchIdentity,
         argv: invocation,
         environment: environment,
-        effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
+        effectiveConfiguration: configResolver?(
+          paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
     if !isRestoredLaunch, result.failureCode != nil {
@@ -467,7 +483,7 @@ public final class TerminalRuntimeBootstrap {
       )
     }
     if isRestoredLaunch {
-      recordRestoredLaunch(
+      recordRestoredPreparation(
         result,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
@@ -520,9 +536,10 @@ public final class TerminalRuntimeBootstrap {
             repairCoordinator: hostRepairCoordinator,
             paneContentID: request.paneContentID,
             isFocused: request.isKeyboardFocused,
+            isVisible: request.isVisible,
             sshContext: request.paneContent.sshTerminalContext,
-            reconnectSSHProfile: { [weak self] profileID in
-              await self?.reconnectSSHProfile(profileID) ?? false
+            reconnectSSHPane: { [weak self] paneContentID in
+              await self?.reconnectSSHPane(paneContentID) ?? false
             }
           ))
       },
@@ -558,26 +575,16 @@ public final class TerminalRuntimeBootstrap {
   private func terminalCWD(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID
-  ) -> TerminalCWDResolution {
+  ) -> String {
     let requestedCWD =
       paneContent.terminalContext?.effectiveCWD
       ?? paneContent.terminalContext?.requestedCWD
       ?? defaultTerminalCWD
-    let resolvedCWD = cwdResolver.resolve(
+    return cwdResolver.resolve(
       requestedCWD: requestedCWD,
       workspaceTabID: workspaceTabID,
       paneContentID: paneContent.id
     )
-    let warning =
-      resolvedCWD == requestedCWD
-      ? nil
-      : TerminalCWDResolutionWarning(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContent.id,
-        diagnosticCode: "invalid_inherited_cwd",
-        resolvedCWD: resolvedCWD
-      )
-    return TerminalCWDResolution(resolvedCWD: resolvedCWD, warning: warning)
   }
 
   private func terminalEnvironment(
@@ -614,25 +621,7 @@ public final class TerminalRuntimeBootstrap {
     return environment
   }
 
-  private func recordRestoreCWDFallback(_ warning: TerminalCWDResolutionWarning) {
-    guard let runtimeTraceRecorder else {
-      return
-    }
-    Self.recordTraceEvent(
-      TerminalRuntimeTraceEvent(
-        name: "terminal.restore.cwd_fallback",
-        workspaceTabID: warning.workspaceTabID,
-        paneContentID: warning.paneContentID,
-        effectiveCWD: warning.resolvedCWD,
-        state: .recorded,
-        metadataAttributes: ["diagnostic.code": warning.diagnosticCode]
-      ),
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore
-    )
-  }
-
-  private func recordRestoredLaunch(
+  private func recordRestoredPreparation(
     _ result: TerminalPrepareResult,
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
@@ -649,9 +638,9 @@ public final class TerminalRuntimeBootstrap {
     case (.sshTerminal, _?):
       name = "ssh.restore.launch_failed"
     case (_, nil):
-      name = "terminal.restore.launch"
+      name = "terminal.restore.prepare"
     case (_, _?):
-      name = "terminal.restore.launch_failed"
+      name = "terminal.restore.prepare_failed"
     }
     Self.recordTraceEvent(
       TerminalRuntimeTraceEvent(

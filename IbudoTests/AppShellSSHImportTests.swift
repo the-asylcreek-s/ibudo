@@ -236,7 +236,11 @@ final class AppShellSSHImportTests: XCTestCase {
         event.draft.metadata["result"] == .string("cancelled")
       })
     XCTAssertEqual(cancelledEvent.draft.status, .blocked)
-    for event in events { XCTAssertEqual(Set(event.draft.metadata.keys), allowed) }
+    for event in events {
+      XCTAssertEqual(
+        Set(event.draft.metadata.keys), allowed.union(["producer_kind", "producer_instance"]))
+      XCTAssertEqual(event.draft.metadata["producer_kind"], .string("client"))
+    }
     for trace in traces {
       let json = try XCTUnwrap(
         JSONSerialization.jsonObject(with: Data(trace.utf8)) as? [String: Any])
@@ -505,6 +509,7 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertEqual(state.selectedProfiles, [accepted])
     XCTAssertFalse(state.setWarnedSelected(warned.id, selected: true))
     state.setExecutableRiskAcknowledged(warned.id, acknowledged: true)
+    XCTAssertEqual(state.selectedProfiles, [accepted])
     XCTAssertTrue(state.setWarnedSelected(warned.id, selected: true))
     XCTAssertEqual(state.selectedProfiles, [accepted, warned])
     state.setAcceptedSelected(accepted.id, selected: false)

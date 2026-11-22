@@ -25,10 +25,6 @@ struct SSHOpenSSHTerminalResult {
 enum SSHOpenSSHTerminalHarness {
   private static let destroyedSurfaceRetainer = SSHOpenSSHDestroyedSurfaceRetainer(capacity: 16)
 
-  static var retentionSnapshot: SSHOpenSSHDestroyedSurfaceRetainer.Snapshot {
-    destroyedSurfaceRetainer.snapshot
-  }
-
   static func run(
     fixture: SSHOpenSSHFixture,
     invocation: SSHInvocation,
@@ -46,7 +42,8 @@ enum SSHOpenSSHTerminalHarness {
     let factory = SSHOpenSSHCapturingSessionFactory(
       cleanupWaitAttempts: cleanupWaitAttempts,
       invocationOverride: useOriginalInvocation ? invocation : nil)
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: "/nonexistent/ibudo-test.sock", sshSessionFactory: factory)
     let traceSink = SSHOpenSSHTraceSink()
     let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: traceSink.append)
     let registry = TerminalRuntimeRegistry(

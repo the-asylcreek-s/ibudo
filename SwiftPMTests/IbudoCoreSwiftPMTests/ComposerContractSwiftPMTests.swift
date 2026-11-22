@@ -3,14 +3,6 @@ import Testing
 
 @Suite("ComposerContractSwiftPMTests")
 struct ComposerContractSwiftPMTests {
-  @Test
-  func draftPreservesRenderableBodyTextAndTrimsOnlyForAuthorContent() {
-    let draft = ComposerDraft(bodyText: "  run tests\n")
-
-    #expect(draft.renderableBodyText == "  run tests\n")
-    #expect(draft.hasAuthorContent)
-    #expect(!ComposerDraft(bodyText: " \n\t ").hasAuthorContent)
-  }
 
   @Test
   func sourceCommentsCountAsAuthorContentWithoutChangingBodyText() throws {
@@ -27,12 +19,6 @@ struct ComposerContractSwiftPMTests {
     #expect(draft.bodyText == " \n")
     #expect(draft.renderableBodyText == " \n")
     #expect(ComposerDraft().sourceComments == [])
-  }
-
-  @Test
-  func presentationStateExposesExplicitDrawerStates() {
-    #expect(ComposerPresentationState(drawerState: .compact).drawerState == .compact)
-    #expect(ComposerPresentationState(drawerState: .expanded).drawerState == .expanded)
   }
 
   @Test
@@ -75,18 +61,6 @@ struct ComposerContractSwiftPMTests {
   }
 
   @Test
-  func capabilityNamesKeepStableRawValues() {
-    #expect(ComposerTargetCapability.acceptsText.rawValue == "acceptsText")
-    #expect(ComposerTargetCapability.acceptsPaste.rawValue == "acceptsPaste")
-    #expect(
-      ComposerTargetCapability.needsTerminalPasteEncoding.rawValue
-        == "needsTerminalPasteEncoding"
-    )
-    #expect(ComposerTargetCapability.canAppendReturn.rawValue == "canAppendReturn")
-    #expect(ComposerTargetCapability.canClearPendingInput.rawValue == "canClearPendingInput")
-  }
-
-  @Test
   func terminalLikePaneKindsShareInitialCapabilityMatrix() {
     let expected = ComposerTargetCapabilities(
       acceptsText: true,
@@ -102,27 +76,6 @@ struct ComposerContractSwiftPMTests {
     #expect(ComposerTargetCapabilities.forPaneKind(.filePreview) == nil)
     #expect(ComposerTargetCapabilities.forPaneKind(.changes) == nil)
     #expect(ComposerTargetCapabilities.forPaneKind(.capturedPanel) == nil)
-  }
-
-  @Test
-  func targetCarriesWorkspaceTabOwnedPaneMetadata() {
-    let target = ComposerTarget(
-      workspaceTabID: WorkspaceTabID("tab-1"),
-      paneContentID: PaneContentID("pane-1"),
-      paneIndex: 2,
-      paneKind: .terminal,
-      displayName: "Terminal",
-      localCWD: "/Users/asyl/project",
-      capabilities: .terminalLike
-    )
-
-    #expect(target.workspaceTabID == WorkspaceTabID("tab-1"))
-    #expect(target.paneContentID == PaneContentID("pane-1"))
-    #expect(target.paneIndex == 2)
-    #expect(target.paneKind == .terminal)
-    #expect(target.displayName == "Terminal")
-    #expect(target.localCWD == "/Users/asyl/project")
-    #expect(target.capabilities == .terminalLike)
   }
 
   @Test

@@ -22,7 +22,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
-    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil
+    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil,
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane")
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
@@ -42,6 +43,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let traceLines = SessionRestoreTraceLineSink()
     let activityEventStore = ActivityEventStore(database: database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: Self.configuration(restoreOnStartup: restoreOnStartup),
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
@@ -53,8 +55,12 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       defaultTerminalCWD: "/Users/example",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
+      paneContentIDGenerator: paneContentIDGenerator,
       localFilePreviewLoader: localFilePreviewLoader,
       localFileTreeLoader: localFileTreeLoader,
+      gitFocusedRepoResolver: { path, requestID in
+        await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+      },
       localFileWatchStarter: localFileWatchStarter
     )
     return SessionRestoreHarness(

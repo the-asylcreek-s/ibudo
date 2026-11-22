@@ -60,9 +60,65 @@ import Testing
       #expect(options.strictHostKeyChecking == .no)
       #expect(options.userKnownHostsFile == "/dev/null")
       #expect(options.logLevel == .error)
-      #expect(warned.reasonCodes == [.proxyCommandExecution])
+      #expect(warned.reasonCodes == [.proxyCommandExecution, .weakenedHostKeyVerification])
       #expect(!warned.selectedByDefault)
       #expect(preview.outcomes.accepted.map(\.displayName) == ["good"])
+    }
+  }
+
+  @Test(arguments: [
+    "StrictHostKeyChecking no",
+    "sTrIcThOsTkEyChEcKiNg=\"OFF\"",
+    "uSeRkNoWnHoStSfIlE = \"/dev/null\"",
+    "UserKnownHostsFile NoNe",
+  ])
+  func warnsForWeakenedHostKeyVerification(_ directive: String) async throws {
+    try await withFixture("""
+      Host weak
+        \(directive)
+      Host good
+        StrictHostKeyChecking accept-new
+        UserKnownHostsFile ~/.ssh/known_hosts
+      """) { url in
+      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
+      let warned = try #require(preview.outcomes.warned.first)
+      #expect(warned.profile.displayName == "weak")
+      #expect(warned.reasonCodes == [.weakenedHostKeyVerification])
+      #expect(!warned.selectedByDefault)
+      #expect(preview.outcomes.accepted.map(\.displayName) == ["good"])
+    }
+  }
+
+  @Test func importsHostKeyBooleanAliasesAndSeparatedEquals() async throws {
+    try await withFixture("""
+      Host strict
+        StrictHostKeyChecking =TrUe
+        Port =2222
+        IdentityFile "=literal"
+      Host permissive
+        StrictHostKeyChecking FaLsE
+      Host discarded
+        UserKnownHostsFile =/dev/null
+      """) { url in
+      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
+      let strict = try #require(preview.outcomes.accepted.first)
+      #expect(strict.displayName == "strict")
+      #expect(strict.supportedOptions.strictHostKeyChecking == .yes)
+      #expect(strict.port == 2222)
+      #expect(strict.identityFileReferences.map(\.path) == ["=literal"])
+
+      let permissive = try #require(preview.outcomes.warned.first)
+      #expect(permissive.profile.displayName == "permissive")
+      #expect(permissive.profile.supportedOptions.strictHostKeyChecking == .no)
+      let discarded = try #require(preview.outcomes.warned.last)
+      #expect(discarded.profile.displayName == "discarded")
+      #expect(discarded.profile.supportedOptions.userKnownHostsFile == "/dev/null")
+      #expect(preview.outcomes.warned.count == 2)
+      for warning in preview.outcomes.warned {
+        #expect(warning.reasonCodes == [.weakenedHostKeyVerification])
+        #expect(!warning.selectedByDefault)
+      }
+      #expect(preview.outcomes.rejected.isEmpty)
     }
   }
 

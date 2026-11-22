@@ -1,0 +1,953 @@
+package main
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/creack/pty"
+)
+
+type request struct {
+	Managed     *managedTerminalReference `json:"managed,omitempty"`
+	Service     *hostRequest              `json:"service,omitempty"`
+	Op          string                    `json:"op"`
+	Backend     string                    `json:"backend"`
+	TerminalID  string                    `json:"terminalID"`
+	Data        []byte                    `json:"data"`
+	Cols        int                       `json:"cols"`
+	Rows        int                       `json:"rows"`
+	CWD         string                    `json:"cwd"`
+	Environment map[string]string         `json:"environment"`
+	Command     *launchCommand            `json:"command"`
+	Appearance  *appearance               `json:"appearance"`
+	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
+	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
+	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
+	// creation; omitted means no line limit.
+	ScrollbackLimitLines *uint64 `json:"scrollbackLimitLines"`
+	Recreate             bool    `json:"recreate,omitempty"`
+	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
+	CellWidth  int `json:"cellWidth"`
+	CellHeight int `json:"cellHeight"`
+}
+type event struct {
+	ProtocolVersion int              `json:"protocolVersion,omitempty"`
+	Type            string           `json:"type"`
+	Data            []byte           `json:"data,omitempty"`
+	TerminalID      string           `json:"terminalID,omitempty"`
+	Backend         string           `json:"backend,omitempty"`
+	PID             int              `json:"pid,omitempty"`
+	ServerPID       int              `json:"serverPID,omitempty"`
+	ServerID        string           `json:"serverID,omitempty"`
+	Build           string           `json:"build,omitempty"`
+	Replaced        bool             `json:"replaced,omitempty"`
+	Sequence        uint64           `json:"sequence"`
+	Cols            int              `json:"cols,omitempty"`
+	Rows            int              `json:"rows,omitempty"`
+	Code            string           `json:"code,omitempty"`
+	Message         string           `json:"message,omitempty"`
+	Busy            bool             `json:"busy"`
+	Exited          bool             `json:"exited"`
+	ExitCode        *int             `json:"exitCode,omitempty"`
+	Terminals       []event          `json:"terminals,omitempty"`
+	Context         *terminalContext `json:"context,omitempty"`
+	snapshotCause   string
+}
+
+const (
+	// Give the writer room to drain bursts of small PTY reads before resyncing.
+	viewerQueueCapacity     = 1024
+	maxDeferredViewerEvents = 128
+)
+
+var (
+	resyncCount        atomic.Uint64
+	overflowCloseCount atomic.Uint64
+	// A persistently lagging viewer can resync thousands of times a minute.
+	lastResyncLog atomic.Int64
+)
+
+func shouldLogResync(now time.Time) bool {
+	last := lastResyncLog.Load()
+	return now.UnixNano()-last >= int64(time.Second) && lastResyncLog.CompareAndSwap(last, now.UnixNano())
+}
+
+type viewer struct {
+	conn   net.Conn
+	out    chan event
+	lagged sync.Once
+
+	// A lagging viewer skips queued output and later receives one canonical
+	// snapshot without blocking the PTY reader.
+	// Lock order: terminal.mu before viewer.mu.
+	mu       sync.Mutex
+	term     *terminal
+	stale    bool
+	overflow bool
+	deferred []event
+}
+
+func (v *viewer) send(e event) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.overflow {
+		return
+	}
+	if !v.stale {
+		select {
+		case v.out <- e:
+			return
+		default:
+		}
+		// An unattached connection has no terminal state to resync.
+		if v.term == nil {
+			v.closeForOverflow(e)
+			return
+		}
+		v.stale = true
+		v.lagged.Do(func() {
+			log.Printf("viewer lagging, will resync: terminal=%s sequence=%d", e.TerminalID, e.Sequence)
+		})
+	}
+	// The resync snapshot supersedes skipped output; other events still matter.
+	if e.Type == "output" || e.Type == "snapshot" {
+		return
+	}
+	if e.Type == "status" {
+		for i, pending := range v.deferred {
+			if pending.Type == "status" {
+				v.deferred = slices.Delete(v.deferred, i, i+1)
+				break
+			}
+		}
+	}
+	if len(v.deferred) == maxDeferredViewerEvents {
+		v.closeForOverflow(e)
+		return
+	}
+	v.deferred = append(v.deferred, e)
+}
+
+// Requires v.mu.
+func (v *viewer) closeForOverflow(e event) {
+	v.overflow = true
+	log.Printf("viewer queue overflow: terminal=%q backend=%s sequence=%d pending=%d deferred=%d overflow_close_count=%d",
+		e.TerminalID, e.Backend, e.Sequence, len(v.out), len(v.deferred), overflowCloseCount.Add(1))
+	v.deferred = nil
+	v.conn.Close()
+}
+
+// resync runs on the writer once the queue drains. While stale, send enqueues
+// nothing, so every later output event follows the snapshot's sequence.
+func (v *viewer) resync() ([]event, error) {
+	v.mu.Lock()
+	t := v.term
+	// Producers stop queueing once stale, so an empty queue here stays empty
+	// and every skipped output precedes the snapshot.
+	ready := !v.overflow && v.stale && len(v.out) == 0
+	v.mu.Unlock()
+	if !ready {
+		return nil, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var events []event
+	// A released terminal has exited, so its deferred events are all that remain.
+	if t.emu != nil {
+		snapshot, err := t.snapshotEvent("lagging_viewer")
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, snapshot)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	events = append(events, v.deferred...)
+	v.stale, v.deferred = false, nil
+	return events, nil
+}
+
+type terminal struct {
+	activityContext hostActivityContext
+	protectedInput  sshProtectedInputGate
+	managed         *managedTerminalReference
+	mu              sync.Mutex
+	id              string
+	exitCode        *int
+	pid, cols, rows int
+	sequence        uint64
+	master          *os.File
+	cmd             *exec.Cmd
+	emu             *emulator
+	viewers         map[*viewer]bool
+	exited          bool
+	// closed means the app closed this terminal's pane, so nothing reattaches.
+	closed bool
+}
+
+// release frees the emulator once the shell has exited and its pane is closed.
+// Requires t.mu.
+func (t *terminal) release() {
+	if t.exited && t.closed && t.emu != nil {
+		t.emu.close()
+		t.emu = nil
+	}
+}
+
+func (t *terminal) event(kind string, data []byte) event {
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+}
+
+type server struct {
+	mu         sync.Mutex
+	host       *hostServices
+	helperRoot string
+	// id is random per server process, so shells can tell this server from a replacement.
+	id           string
+	executable   launchedExecutable
+	dir          string
+	terminals    map[string]*terminal
+	connections  map[net.Conn]bool
+	cancelledIDs map[string]bool
+	// ledger holds every terminal ID created and not yet closed, with its exit
+	// code once the shell exits. It is persisted so a replacement server reports
+	// lost sessions instead of spawning new shells.
+	ledger         map[string]*int
+	managedLedger  map[string]*sshConnectionSnapshot
+	sshConnections map[string]*sshConnection
+	lost           map[string]bool
+	invalidManaged map[string]bool
+}
+
+func (s *server) command(name string, args ...string) *exec.Cmd {
+	c := exec.Command(name, args...)
+	c.Dir = filepath.Join(s.dir, "scratch")
+	c.Env = []string{"HOME=" + filepath.Join(s.dir, "shell-home"), "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "SHELL=/bin/zsh", "PS1=prototype% "}
+	return c
+}
+func (s *server) get(r request, cols, rows int) (*terminal, error) {
+	if r.Backend != "ghostty" {
+		return nil, fmt.Errorf("unsupported backend %q", r.Backend)
+	}
+	id := r.TerminalID
+	if id == "" || len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid terminalID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.terminals[id]; t != nil {
+		if err := validateManagedAttachment(r, t.managed); err != nil {
+			return nil, err
+		}
+		return t, nil
+	}
+	if s.invalidManaged[id] {
+		return nil, errLost
+	}
+	// Closed managed records are dropped at restart, so the ID prefix is what
+	// still marks them as never recreatable.
+	if r.Managed != nil || s.managedLedger[id] != nil || strings.HasPrefix(id, "ssh-") {
+		return nil, errManagedTerminalUnavailable
+	}
+	if s.cancelledIDs[id] {
+		return nil, fmt.Errorf("terminal closed")
+	}
+	if code := s.ledger[id]; code != nil {
+		return nil, exitedError{*code}
+	}
+	if s.lost[id] {
+		if !r.Recreate {
+			return nil, errLost
+		}
+		delete(s.lost, id)
+	}
+	cmd, err := s.launch(r)
+	if err != nil {
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
+		return nil, err
+	}
+	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil)
+	if err != nil {
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
+	}
+	return t, err
+}
+
+// The caller holds s.mu across registration and PTY creation. A managed resource
+// is never briefly visible as an ordinary, recreatable local terminal.
+func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference) (*terminal, error) {
+	id := r.TerminalID
+	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
+	if managed != nil {
+		if connection := s.sshConnections[managed.ConnectionID]; connection != nil {
+			t.activityContext = sshActivityContext(connection)
+		}
+	}
+	if _, exists := s.ledger[id]; managed == nil || !exists {
+		if err := s.remember(id); err != nil {
+			return nil, err
+		}
+	}
+	created := false
+	defer func() {
+		if !created && managed == nil {
+			s.forget(id)
+		}
+	}()
+	var err error
+	config := r.Appearance
+	if config != nil {
+		if err := config.validate(); err != nil {
+			return nil, err
+		}
+	}
+	t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	if err != nil {
+		return nil, err
+	}
+	t.pid = t.cmd.Process.Pid
+	scrollbackLimit := uint64(defaultScrollbackLimit)
+	if r.ScrollbackLimit != nil {
+		scrollbackLimit = *r.ScrollbackLimit
+	}
+	if managed != nil {
+		err = prepareSSHProtectedPTY(t)
+	}
+	if err == nil {
+		var raw syscall.RawConn
+		raw, err = t.master.SyscallConn()
+		if err == nil {
+			controlErr := raw.Control(func(fd uintptr) {
+				t.emu, err = newEmulatorWithScrollback(cols, rows, int(fd), scrollbackLimit, r.ScrollbackLimitLines)
+			})
+			if controlErr != nil {
+				err = controlErr
+			}
+		}
+	}
+	if err == nil {
+		err = t.emu.configureTerminfo(t.cmd.Env)
+	}
+	if err == nil {
+		err = t.emu.applyAppearance(config)
+	}
+	if err != nil {
+		if t.emu != nil {
+			t.emu.close()
+		}
+		t.cmd.Process.Kill()
+		t.master.Close()
+		t.cmd.Wait()
+		return nil, err
+	}
+	created = true
+	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
+	go s.read(t)
+	s.terminals[id] = t
+	return t, nil
+}
+
+// Requires t.mu and follows the emulator write for these bytes.
+func (t *terminal) sendOutput(b []byte) {
+	t.sequence++
+	if len(t.viewers) == 0 {
+		return
+	}
+	e := t.event("output", slices.Clone(b))
+	for v := range t.viewers {
+		v.send(e)
+	}
+}
+
+func (s *server) read(t *terminal) {
+	readPTYOutput(t.master, func(b []byte) {
+		t.mu.Lock()
+		t.emu.write(b)
+		t.sendOutput(b)
+		t.mu.Unlock()
+	})
+	t.cmd.Wait()
+	t.mu.Lock()
+	t.master.Close()
+	code := t.cmd.ProcessState.ExitCode()
+	if status, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		code = -int(status.Signal())
+	}
+	t.exitCode = &code
+	t.exited = true
+	for v := range t.viewers {
+		v.send(t.event("exited", nil))
+	}
+	t.release()
+	t.mu.Unlock()
+	s.mu.Lock()
+	// A pane the app closed exits through SIGHUP; that is not a failure.
+	intentional := s.cancelledIDs[t.id]
+	if t.managed != nil && !intentional {
+		if c := s.sshConnections[t.managed.ConnectionID]; c != nil && c.snapshot.Resource.Generation == t.managed.Generation {
+			intentional = c.snapshot.State == sshDisconnecting || c.snapshot.Closed
+		}
+	}
+	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional, t.activityContext)
+	s.recordExit(t.id, code)
+	s.sshTerminalExitedLocked(t, code)
+	s.mu.Unlock()
+}
+
+// close ends a terminal's record once the app has closed its pane: a late
+// attach must not resurrect it, and its tombstone is no longer needed.
+// Requires s.mu; the caller terminates the process and releases it.
+func (s *server) close(id string) *terminal {
+	t := s.terminals[id]
+	delete(s.terminals, id)
+	if s.cancelledIDs == nil {
+		s.cancelledIDs = make(map[string]bool)
+	}
+	s.cancelledIDs[id] = true
+	s.forget(id)
+	return t
+}
+
+const (
+	maxCols = 4096
+	maxRows = 2048
+)
+
+// A missing size gets the default grid. An oversized one is clamped, so the
+// PTY stays as close as possible to the pane the app drew.
+func dimensions(cols, rows int) (int, int) {
+	if cols < 2 {
+		cols = 100
+	}
+	if rows < 2 {
+		rows = 30
+	}
+	return min(cols, maxCols), min(rows, maxRows)
+}
+
+// maxCellSize bounds a cell's width and height in pixels.
+const maxCellSize = 1024
+
+func cellSize(r request) (int, int) {
+	return min(max(r.CellWidth, 0), maxCellSize), min(max(r.CellHeight, 0), maxCellSize)
+}
+
+// The PTY size carries the grid's size in pixels too: programs read it before asking the terminal.
+func winsize(r request, cols, rows int) *pty.Winsize {
+	cellWidth, cellHeight := cellSize(r)
+	return &pty.Winsize{
+		Cols: uint16(cols), Rows: uint16(rows),
+		X: uint16(min(cols*cellWidth, math.MaxUint16)), Y: uint16(min(rows*cellHeight, math.MaxUint16)),
+	}
+}
+
+// resize applies the request's grid and notifies the other viewers. Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
+	changed := t.cols != cols || t.rows != rows
+	t.cols, t.rows = cols, rows
+	if t.emu == nil {
+		return
+	}
+	cellWidth, cellHeight := cellSize(r)
+	t.emu.resize(cols, rows, cellWidth, cellHeight)
+	if raw, err := t.master.SyscallConn(); err == nil {
+		size := winsize(r, cols, rows)
+		raw.Control(func(fd uintptr) {
+			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
+		})
+	}
+	if changed {
+		status := t.event("status", nil)
+		for viewer := range t.viewers {
+			if viewer != requester {
+				viewer.send(status)
+			}
+		}
+	}
+}
+
+// A handler panic must not take every live shell down with the process.
+// Tests keep panics fatal so they are not hidden.
+var recoverHandlerPanics = !testing.Testing()
+
+const maxOutputFrameBytes = 64 << 10
+
+// Drain only output already queued. Return the first event that cannot join
+// this frame so the writer can send it before reading further or resyncing.
+func coalesceOutput(e event, out <-chan event) (event, *event) {
+	if e.Type != "output" {
+		return e, nil
+	}
+	var data []byte
+	for len(e.Data) < maxOutputFrameBytes {
+		select {
+		case next, ok := <-out:
+			if !ok {
+				return e, nil
+			}
+			if next.Type != "output" || next.TerminalID != e.TerminalID ||
+				len(e.Data)+len(next.Data) > maxOutputFrameBytes {
+				return e, &next
+			}
+			if data == nil {
+				// Queued payloads can be shared with other viewers.
+				data = slices.Clone(e.Data)
+			}
+			data = append(data, next.Data...)
+			e = next
+			e.Data = data
+		default:
+			return e, nil
+		}
+	}
+	return e, nil
+}
+
+func (v *viewer) writeEvents(done <-chan struct{}) {
+	conn := v.conn
+	defer conn.Close()
+	var pending *event
+	for {
+		var e event
+		if pending != nil {
+			e = *pending
+		} else {
+			select {
+			case next, ok := <-v.out:
+				if !ok {
+					return
+				}
+				e = next
+			case <-done:
+				return
+			}
+		}
+		e, pending = coalesceOutput(e, v.out)
+		var resynced []event
+		var err error
+		// The held event is still ahead of the snapshot even if the channel is empty.
+		if pending == nil {
+			resynced, err = v.resync()
+		}
+		if err != nil {
+			log.Printf("viewer resync failed: %v", err)
+			if errors.Is(err, errSnapshotTooLarge) {
+				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				_ = writeEvent(conn, snapshotError(err, ""))
+			}
+			return
+		}
+		events := append([]event{e}, resynced...)
+		for _, e := range events {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if writeEvent(conn, e) != nil {
+				return
+			}
+			if e.Type == "snapshot" {
+				if e.snapshotCause == "attach" {
+					log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
+						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))
+				} else if count := resyncCount.Add(1); shouldLogResync(time.Now()) {
+					log.Printf("viewer resync sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d resync_count=%d",
+						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), count)
+				}
+			}
+		}
+	}
+}
+
+func (s *server) handle(conn net.Conn) {
+	defer func() {
+		if p := recover(); p != nil {
+			if !recoverHandlerPanics {
+				panic(p)
+			}
+			log.Printf("connection handler panic: %v\n%s", p, debug.Stack())
+		}
+	}()
+	s.mu.Lock()
+	if s.connections == nil {
+		s.connections = make(map[net.Conn]bool)
+	}
+	s.connections[conn] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.connections, conn)
+		s.mu.Unlock()
+	}()
+	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity)}
+	done := make(chan struct{})
+	go v.writeEvents(done)
+	var t *terminal
+	defer func() {
+		if t != nil {
+			t.mu.Lock()
+			delete(t.viewers, v)
+			t.mu.Unlock()
+		}
+		close(done)
+		conn.Close()
+	}()
+	scan := bufio.NewScanner(conn)
+	scan.Buffer(make([]byte, 4096), 4*1024*1024)
+	firstRequest := true
+	for scan.Scan() {
+		first := firstRequest
+		firstRequest = false
+		var r request
+		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
+			v.send(event{Type: "error", Message: err.Error()})
+			continue
+		}
+		if r.Op == "service" {
+			if !first || t != nil {
+				v.send(event{Type: "error", Message: "service requires a fresh connection"})
+				continue
+			}
+			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
+			return
+		}
+		if r.Op == "list" {
+			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
+			s.mu.Lock()
+			for _, item := range s.terminals {
+				item.mu.Lock()
+				result.Terminals = append(result.Terminals, item.event("status", nil))
+				item.mu.Unlock()
+			}
+			s.mu.Unlock()
+			v.send(result)
+			continue
+		}
+		if r.Op == "hello" {
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, Replaced: s.executable.replaced()})
+			continue
+		}
+		if r.Op == "terminate" && t == nil {
+			s.mu.Lock()
+			var target *terminal
+			// An explicit close can race an in-flight first attachment. Reserve
+			// cancellation under the same lock as creation, without spawning.
+			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
+				if owned := s.terminals[r.TerminalID]; s.managedLedger[r.TerminalID] == nil && (owned == nil || owned.managed == nil) {
+					target = s.close(r.TerminalID)
+				}
+			}
+			s.mu.Unlock()
+			if target == nil {
+				v.send(event{Type: "missing", TerminalID: r.TerminalID})
+			} else {
+				target.mu.Lock()
+				target.closed = true
+				target.terminate()
+				target.release()
+				v.send(target.event("terminated", nil))
+				target.mu.Unlock()
+			}
+			continue
+		}
+		if r.Op == "attach" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "already attached"})
+				continue
+			}
+			cols, rows := dimensions(r.Cols, r.Rows)
+			target, err := s.get(r, cols, rows)
+			if errors.Is(err, errLost) {
+				v.send(event{Type: "lost", TerminalID: r.TerminalID})
+				continue
+			}
+			var exited exitedError
+			if errors.As(err, &exited) {
+				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code})
+				continue
+			}
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+				continue
+			}
+			target.mu.Lock()
+			if target.exited {
+				v.send(target.event("exited", nil))
+				target.mu.Unlock()
+				continue
+			}
+			if r.Appearance != nil {
+				err = r.Appearance.validate()
+				if err == nil {
+					err = target.emu.applyAppearance(r.Appearance)
+				}
+				// The same request fails the same way, so retrying cannot help.
+				if err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+					target.mu.Unlock()
+					continue
+				}
+			}
+			target.resize(r, cols, rows, v)
+			snapshot, err := target.snapshotEvent("attach")
+			if err != nil {
+				v.send(snapshotError(err, "attach_retry"))
+				target.mu.Unlock()
+				continue
+			}
+
+			t = target
+			v.send(snapshot)
+			v.mu.Lock()
+			v.term = t
+			v.mu.Unlock()
+			t.viewers[v] = true
+			v.send(t.event("status", nil))
+			t.mu.Unlock()
+			continue
+		}
+		if t == nil {
+			v.send(event{Type: "error", Message: "attach first"})
+			continue
+		}
+		if r.TerminalID != "" && r.TerminalID != t.id {
+			v.send(event{Type: "error", Message: "operation terminalID differs from attached terminal"})
+			continue
+		}
+		// PTY writes may block until the child drains input. Keep the state lock
+		// available so the output reader can keep draining the child's output.
+		if r.Op == "input" {
+			var err error
+			if t.master != nil {
+				err = s.writeSSHOrdinaryInput(t, r.Data)
+			}
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			}
+			continue
+		}
+		if r.Op == "terminate" && t.managed != nil {
+			v.send(event{Type: "error", Message: "managed_disconnect_required"})
+			continue
+		}
+		if r.Op == "terminate" {
+			s.mu.Lock()
+			s.close(t.id)
+			s.mu.Unlock()
+		}
+		t.mu.Lock()
+		switch r.Op {
+		case "terminate":
+			if !t.exited {
+				t.terminate()
+			} else {
+				v.send(t.event("exited", nil))
+			}
+			t.closed = true
+			t.release()
+		case "configure":
+			if r.Appearance == nil {
+				v.send(event{Type: "error", Message: "appearance required"})
+			} else if err := r.Appearance.validate(); err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else if t.emu != nil {
+				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					t.sequence++
+					update := t.event("output", t.emu.cursorSequence())
+					for viewer := range t.viewers {
+						viewer.send(update)
+					}
+					v.send(t.event("status", nil))
+				}
+			}
+		case "resize":
+			cols, rows := dimensions(r.Cols, r.Rows)
+			t.resize(r, cols, rows, v)
+			v.send(t.event("status", nil))
+		case "status":
+			v.send(t.event("status", nil))
+		case "context":
+			if t.emu == nil {
+				v.send(event{Type: "error", Message: "terminal closed"})
+				break
+			}
+			context, err := t.emu.context()
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else {
+				response := t.event("context", nil)
+				response.Context = context
+				v.send(response)
+			}
+		case "snapshot":
+			if t.emu != nil {
+				snapshot, err := t.snapshotEvent("snapshot_request")
+				if err != nil {
+					v.send(snapshotError(err, ""))
+				} else {
+					v.send(snapshot)
+				}
+			}
+		case "detach":
+			t.mu.Unlock()
+			return
+		default:
+			v.send(event{Type: "error", Message: "unknown operation"})
+		}
+		t.mu.Unlock()
+	}
+}
+func main() {
+	socket := flag.String("socket", "", "private Unix socket path")
+	dir := flag.String("state-dir", "", "isolated state directory")
+	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
+	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
+	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
+	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
+	flag.Parse()
+	if *selfCheck {
+		if err := checkServerState(*dir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *closeTerminals {
+		var ids []string
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4*1024*1024+1))
+		if err != nil || len(data) > 4*1024*1024 {
+			log.Fatal("invalid reset input")
+		}
+		if err := json.Unmarshal(data, &ids); err != nil {
+			log.Fatal(err)
+		}
+		if err := closeResetTerminals(*socket, ids); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *ensure || *restart {
+		id, outdated, err := ensureServer(*socket, *dir, *restart)
+		if errors.Is(err, errIncompatible) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(id)
+		if outdated {
+			fmt.Println("outdated")
+		}
+		return
+	}
+	if *socket == "" || *dir == "" {
+		log.Fatal("--socket and --state-dir required")
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	*dir = abs
+	if err := os.MkdirAll(*dir, 0700); err != nil {
+		log.Fatal(err)
+	}
+	ownerLock, err := os.OpenFile(filepath.Join(*dir, "owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ownerLock.Close()
+	if err := syscall.Flock(int(ownerLock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			log.Print("state directory already has a running server owner")
+			os.Exit(4)
+		}
+		log.Fatalf("local server owner lock: %v", err)
+	}
+	for _, p := range []string{filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			log.Fatal(err)
+		}
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		log.Fatal(err)
+	}
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
+	s.host, err = newHostServices(*dir, s.id)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.host.owner = s
+	if err := s.loadLedger(); err != nil {
+		log.Fatal(err)
+	}
+	listener, err := net.Listen("unix", *socket)
+	if err != nil {
+		log.Fatal(err)
+	}
+	os.Chmod(*socket, 0600)
+	protectedListener, err := s.listenSSHProtected(*socket + ".protected")
+	if err != nil {
+		log.Printf("protected input unavailable: %v", err)
+	} else {
+		defer protectedListener.Close()
+	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sig
+		if protectedListener != nil {
+			protectedListener.Close()
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// A server stop loses shells; it is not a pane's ordinary process exit.
+		// Include clients whose first attach is still in flight, before killing any shell.
+		for conn := range s.connections {
+			conn.Close()
+		}
+		for _, t := range s.terminals {
+			t.mu.Lock()
+			t.terminate()
+			t.mu.Unlock()
+		}
+		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.
+		// s.mu stays held: these exits are not recorded, so the next server reports the terminals lost.
+		os.Remove(*socket)
+		for deadline := time.Now().Add(hangupGrace + time.Second); s.running() && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		os.Exit(0)
+	}()
+	log.Printf("listening on %s, server pid %d", *socket, os.Getpid())
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go s.handle(conn)
+	}
+}

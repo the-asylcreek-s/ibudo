@@ -109,7 +109,23 @@ enum DiffRuntimeComposition {
       ]
     ).finish(status: event.phase == .failure ? .failed : .succeeded)
 
-    guard let draft = DiffRuntimeActivityDraftFactory.draft(for: event) else { return }
+    let paneID = PaneContentID(event.paneID)
+    let runtime = foundation.runtimeReference.runtime
+    let owner = runtime?.paneOwner(for: paneID)
+    let pane = owner?.tabStore.tabs.first { $0.id == owner?.workspaceTabID }?
+      .paneContents.first { $0.id == paneID }
+    let changes = runtime?.diffRuntimeCoordinator.changesContext(for: paneID) ?? pane?.changesContext
+    let isLocal = changes?.repositoryID.endpoint == .local
+    let hostAlias: String?
+    if case .ssh(let identity) = changes?.repositoryID.endpoint { hostAlias = identity.displayLabel }
+    else { hostAlias = nil }
+    let context = ActivityEventContext(
+      workspaceID: owner?.workspaceID, workspaceTabID: owner?.workspaceTabID,
+      paneID: paneID, paneKind: .changes,
+      paneTitle: isLocal ? pane?.effectiveTitle : nil, repoPath: isLocal ? changes?.repoRoot : nil,
+      hostAlias: hostAlias,
+      scopeType: .pane, scopeID: event.paneID)
+    guard let draft = DiffRuntimeActivityDraftFactory.draft(for: event, context: context) else { return }
     _ = try? foundation.activityEventStore.append(draft)
   }
 }
@@ -128,7 +144,8 @@ private struct RuntimeDiffRendererIntentConsumer: DiffRendererIntentConsuming {
 }
 
 enum DiffRuntimeActivityDraftFactory {
-  static func draft(for event: DiffRendererDiagnosticEvent) -> ActivityEventDraft? {
+  static func draft(for event: DiffRendererDiagnosticEvent,
+    context: ActivityEventContext? = nil) -> ActivityEventDraft? {
     guard event.phase == .failure || event.phase == .recovery else { return nil }
     return ActivityEventDraft(
       category: .git,
@@ -140,7 +157,9 @@ enum DiffRuntimeActivityDraftFactory {
         : "Changes renderer recovered.",
       diagnosticCode: event.failureCode,
       recovery: event.phase == .failure ? .retryable : .autoRecovered,
-      attentionState: event.phase == .failure ? .unread : .none
+      attentionState: event.phase == .failure ? .unread : .none,
+      context: context ?? ActivityEventContext(paneID: PaneContentID(event.paneID), paneKind: .changes,
+        scopeType: .pane, scopeID: event.paneID)
     )
   }
 }

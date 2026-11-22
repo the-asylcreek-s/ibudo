@@ -55,10 +55,14 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     XCTAssertEqual(first.diagnosticCode, "activation_timeout")
     XCTAssertEqual(first.recovery, .retryable)
     XCTAssertEqual(first.durationMS, 31_000)
-    XCTAssertEqual(first.metadata, [
-      "ssh_startup_phase": .string("directory_tracking_inactive"),
-      "ssh_startup_reason": .string("activation_timeout"),
-    ])
+    XCTAssertEqual(
+      first.metadata.filter { $0.key != "producer_instance" },
+      [
+        "ssh_startup_phase": .string("directory_tracking_inactive"),
+        "ssh_startup_reason": .string("activation_timeout"),
+        "producer_kind": .string("client"),
+      ])
+    XCTAssertNotNil(first.metadata["producer_instance"])
     XCTAssertEqual(first.context.workspaceTabID?.rawValue, "workspace")
     XCTAssertEqual(first.context.paneID?.rawValue, "pane")
     XCTAssertEqual(first.context.paneKind, .sshTerminal)
@@ -169,26 +173,50 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     }
   }
 
-  func testReconnectUsesProductionTraceRecorderForSuccessAndFailure() async throws {
+  func testReconnectReplacesSSHPaneInPlaceAndKeepsItWhenProfileIsMissing() async throws {
     let profile = try SSHProfilesRuntimeIntegrationTests.profile()
     let reader = SSHProfilesMutableProfileReader(.valid(profile))
     let sink = RuntimeTraceLineSink()
     let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
       profileRuntime: SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] }),
       profileRead: reader.read,
+      adapter: RecordingRuntimeMetadataTerminalAdapter(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let reconnect = try XCTUnwrap(runtime.terminalRuntimeBootstrap.reconnectSSHProfile)
-    let connected = await reconnect(profile.id)
+    let surface = try XCTUnwrap(
+      WorkspaceTabActionContextProjection(
+        workspaceTabStore: runtime.workspaceTabStore,
+        bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+      ).selectedBonsplitSurface())
+    try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
+    let original = try XCTUnwrap(sshPaneIDs(runtime).first)
+    let reconnect = runtime.terminalRuntimeBootstrap.reconnectSSHPane
+
+    let connected = await reconnect(original)
     XCTAssertTrue(connected)
+    let replacement = try XCTUnwrap(sshPaneIDs(runtime).first)
+    XCTAssertEqual(sshPaneIDs(runtime), [replacement])
+    XCTAssertNotEqual(replacement, original)
+    XCTAssertEqual(surface.focusInSlotTarget(index: 2, from: replacement), .succeeded(replacement))
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, replacement)
+
     reader.result = nil
-    let missing = await reconnect(profile.id)
+    let missing = await reconnect(replacement)
     XCTAssertFalse(missing)
+    XCTAssertEqual(sshPaneIDs(runtime), [replacement])
     let records = try sink.records(named: "action.dispatch").filter {
-      ($0["attributes"] as? [String: Any])?["action.source"] as? String == "ssh_startup_progress"
+      let attributes = $0["attributes"] as? [String: Any]
+      return attributes?["action.source"] as? String == "ssh_reconnect"
+        && attributes?["action.id"] as? String == "ssh.connect_profile"
     }
     XCTAssertEqual(records.count, 2)
     XCTAssertEqual(records.first?["status"] as? String, "succeeded")
     XCTAssertEqual(records.last?["status"] as? String, "failed")
     XCTAssertFalse(String(describing: records).contains(profile.address))
+  }
+
+  private func sshPaneIDs(_ runtime: IbudoRuntime) -> [PaneContentID] {
+    runtime.workspaceTabStore.tabs.flatMap(\.paneContents).filter { $0.kind == .sshTerminal }
+      .map(\.id)
   }
 }

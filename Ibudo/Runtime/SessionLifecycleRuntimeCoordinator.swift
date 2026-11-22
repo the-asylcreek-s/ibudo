@@ -94,6 +94,7 @@ final class SessionLifecycleRuntimeCoordinator {
 
 extension IbudoRuntime {
   func applicationWillTerminate(
+    onShutdownCommitted: @escaping @MainActor () -> Void = {},
     confirmQuit: @escaping @MainActor () -> Bool = ApplicationQuitConfirmation.confirm
   ) -> Task<Bool, Never> {
     return Task { @MainActor in
@@ -130,6 +131,7 @@ extension IbudoRuntime {
         ])
         return false
       }
+      onShutdownCommitted()
       terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
       let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
       await sessionTermination.value

@@ -1,0 +1,209 @@
+diff --git a/src/terminal/formatter.zig b/src/terminal/formatter.zig
+index 3ba5173..eac29a8 100644
+--- a/src/terminal/formatter.zig
++++ b/src/terminal/formatter.zig
+@@ -19,6 +19,7 @@ const Pin = PageList.Pin;
+ const Row = @import("page.zig").Row;
+ const Selection = @import("Selection.zig");
+ const Style = @import("style.zig").Style;
++const ImageReplay = @import("image_replay.zig");
+ 
+ /// Formats available.
+ pub const Format = lib.Enum(lib.target, &.{
+@@ -83,6 +84,7 @@ pub const CodepointMap = struct {
+ 
+ /// Common encoding options regardless of what exact formatter is used.
+ pub const Options = struct {
++    replay_images: bool = false,
+     /// The format to emit.
+     emit: Format,
+ 
+@@ -718,6 +720,10 @@ pub const ScreenFormatter = struct {
+                 // Emit our pagelist contents according to our selection.
+                 var list_formatter: PageListFormatter = .init(&self.screen.pages, self.opts);
+                 list_formatter.pin_map = self.pin_map;
++                if (self.opts.emit == .vt and self.opts.replay_images) {
++                    try ImageReplay.transmit(&self.screen.kitty_images, writer);
++                    list_formatter.images = &self.screen.kitty_images;
++                }
+                 if (selection_) |sel| {
+                     list_formatter.top_left = sel.topLeft(self.screen);
+                     list_formatter.bottom_right = sel.bottomRight(self.screen);
+@@ -907,6 +913,7 @@ pub const ScreenFormatter = struct {
+ 
+ /// PageList formatter formats multiple pages as represented by a PageList.
+ pub const PageListFormatter = struct {
++    images: ?*const ImageReplay.Storage = null,
+     /// The pagelist to format.
+     list: *const PageList,
+ 
+@@ -969,6 +976,7 @@ pub const PageListFormatter = struct {
+             formatter.end_y = chunk.end - 1;
+             formatter.trailing_state = page_state;
+             formatter.rectangle = self.rectangle;
++            if (self.images) |images| formatter.images = .{ .storage = images, .node = chunk.node };
+ 
+             // For rectangle selection, apply start_x and end_x to all chunks
+             if (self.rectangle) {
+@@ -1033,6 +1041,7 @@ pub const PageListFormatter = struct {
+ /// you'll have to emit the sequences for setting up the palette prior to
+ /// this formatting. (TODO: A function to do this)
+ pub const PageFormatter = struct {
++    images: ?ImageReplay.Row = null,
+     /// The page to format.
+     page: *const Page,
+ 
+@@ -1298,7 +1307,8 @@ pub const PageFormatter = struct {
+             // (erased while a background color was set) isn't blank,
+             // since dropping it would lose the color.
+             if (!Cell.hasTextAny(cells_subset) and
+-                !(emit == .vt and hasBackgroundAny(cells_subset)))
++                !(emit == .vt and hasBackgroundAny(cells_subset)) and
++                !(if (self.images) |images| images.contains(y) else false))
+             {
+                 blank_rows += 1;
+                 continue;
+@@ -1703,6 +1713,7 @@ pub const PageFormatter = struct {
+                     },
+                 }
+             }
++            if (self.images) |images| try images.format(y, writer);
+         }
+ 
+         // If the style is non-default, we need to close our style tag.
+--- a/src/terminal/c/formatter.zig
++++ b/src/terminal/c/formatter.zig
+@@ -1028,12 +1028,14 @@
+     var opts = original.opts;
+     opts.trim = false;
+     opts.unwrap = true;
++    opts.replay_images = true;
+     if (original.terminal.screens.active_key == .alternate) {
+         if (original.terminal.screens.get(.primary)) |primary| {
+             var screen = formatterpkg.ScreenFormatter.init(primary, opts);
+             try screen.format(writer);
+             screen.extra = original.extra.screen;
+             try replayCursor(screen, 0, 0, writer);
++            try @import("../image_replay.zig").resumeLoading(&primary.kitty_images, writer);
+         }
+         try writer.writeAll("\x1b[?1049h\x1b[H\x1b[0m\x1b(B\x0f");
+     }
+@@ -1082,6 +1084,7 @@
+         const blink: u8 = if (original.terminal.modes.get(.cursor_blinking)) 1 else 0;
+         try writer.print("\x1b[{d} q", .{shape - blink});
+     }
++    try @import("../image_replay.zig").resumeLoading(&original.terminal.screens.active.kitty_images, writer);
+ }
+ 
+ fn replayCursor(original: formatterpkg.ScreenFormatter, top: u16, left: u16, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+diff --git a/src/terminal/image_replay.zig b/src/terminal/image_replay.zig
+new file mode 100644
+--- /dev/null
++++ b/src/terminal/image_replay.zig
+@@ -0,0 +1,106 @@
++const std = @import("std");
++const PageList = @import("PageList.zig");
++pub const Storage = @import("kitty/graphics_storage.zig").ImageStorage;
++const Writer = std.Io.Writer;
++
++// Upload canonical pixels, never historical commands: deleted/replaced images
++// stay deleted/replaced. Quiet replay cannot generate application replies.
++pub fn transmit(storage: *const Storage, writer: *Writer) Writer.Error!void {
++    var images = storage.images.iterator();
++    while (images.next()) |entry| {
++        const image = entry.value_ptr;
++        const data = image.renderData().bytes() orelse continue;
++        if (data.len == 0) continue;
++        var offset: usize = 0;
++        while (offset < data.len) {
++            const end = @min(offset + 3072, data.len);
++            const more: u8 = if (end < data.len) 1 else 0;
++            if (offset == 0) {
++                try writer.print("\x1b_Ga=t,f={d},s={d},v={d},i={d},I={d},q=2,m={d};", .{
++                    @as(u8, if (image.format == .rgb) 24 else 32), image.width, image.height, image.id, image.number, more,
++                });
++            } else try writer.print("\x1b_Gq=2,m={d};", .{more});
++            var buffer: [4096]u8 = undefined;
++            const encoded = std.base64.standard.Encoder.encode(&buffer, data[offset..end]);
++            try writer.writeAll(encoded);
++            try writer.writeAll("\x1b\\");
++            offset = end;
++        }
++    }
++    var placements = storage.placements.iterator();
++    while (placements.next()) |entry| {
++        if (entry.value_ptr.location == .virtual) try place(entry.key_ptr.*, entry.value_ptr.*, writer);
++    }
++}
++
++fn place(key: Storage.PlacementKey, p: Storage.Placement, writer: *Writer) Writer.Error!void {
++    try writer.print("\x1b_Ga=p,i={d},p={d},q=2,C=1,U={d},x={d},y={d},w={d},h={d},X={d},Y={d},c={d},r={d},z={d}\x1b\\", .{
++        key.image_id, if (key.placement_id.tag == .external) key.placement_id.id else 0,
++        @as(u8, if (p.location == .virtual) 1 else 0), p.source_x, p.source_y,
++        p.source_width, p.source_height, p.x_offset, p.y_offset, p.columns, p.rows, p.z,
++    });
++}
++
++// Place at the row as it is emitted so scrolling moves images with their text.
++// Saving/restoring the cursor also preserves last-column pending wrap.
++pub const Row = struct {
++    storage: *const Storage,
++    node: @FieldType(PageList.Pin, "node"),
++
++    pub fn contains(self: Row, y: u16) bool {
++        var it = self.storage.placements.iterator();
++        while (it.next()) |entry| switch (entry.value_ptr.location) {
++            .pin => |pin| if (pin.node == self.node and pin.y == y) { return true; },
++            else => {},
++        };
++        return false;
++    }
++
++    pub fn format(self: Row, y: u16, writer: *Writer) Writer.Error!void {
++        var it = self.storage.placements.iterator();
++        while (it.next()) |entry| switch (entry.value_ptr.location) {
++            .pin => |pin| if (pin.node == self.node and pin.y == y) {
++                try writer.print("\x1b7\x1b[{d}G", .{pin.x + 1});
++                try place(entry.key_ptr.*, entry.value_ptr.*, writer);
++                try writer.writeAll("\x1b8");
++            },
++            else => {},
++        };
++    }
++};
++
++// A reconnect may land between complete APC chunks. Parser continuation alone
++// does not contain the already-decoded chunks retained by the image loader.
++pub fn resumeLoading(storage: *const Storage, writer: *Writer) Writer.Error!void {
++    const load = storage.loading orelse return;
++    const image = load.image;
++    try writer.print("\x1b_Ga={s},f={d},s={d},v={d},i={d},I={d},q=2,m=1", .{
++        if (load.frame != null) "f" else if (load.display != null) "T" else "t",
++        @as(u8, switch (image.format) { .rgb => 24, .png => 100, else => 32 }),
++        image.width, image.height, image.id, image.number,
++    });
++    if (image.compression == .zlib_deflate) try writer.writeAll(",o=z");
++    if (load.display) |d| try writer.print(",p={d},x={d},y={d},w={d},h={d},X={d},Y={d},c={d},r={d},C={d},U={d},z={d},P={d},Q={d},H={d},V={d}", .{
++        d.placement_id, d.x, d.y, d.width, d.height, d.x_offset, d.y_offset, d.columns, d.rows,
++        @intFromEnum(d.cursor_movement), @intFromBool(d.virtual_placement), d.z,
++        d.parent_id, d.parent_placement_id, d.horizontal_offset, d.vertical_offset,
++    });
++    if (load.frame) |frame| {
++        const f = frame.cmd;
++        try writer.print(",x={d},y={d},c={d},r={d},z={d},X={d},Y={d}", .{
++            f.x, f.y, f.create_frame, f.edit_frame, f.gap_ms,
++            @intFromEnum(f.composition_mode), @as(u32, @bitCast(f.background)),
++        });
++    }
++    try writer.writeByte(';');
++    var offset: usize = 0;
++    while (offset < load.data.items.len) {
++        if (offset != 0) try writer.print("\x1b_Ga={s},q=2,m=1;", .{if (load.frame != null) "f" else "t"});
++        const end = @min(offset + 3072, load.data.items.len);
++        var buffer: [4096]u8 = undefined;
++        try writer.writeAll(std.base64.standard.Encoder.encode(&buffer, load.data.items[offset..end]));
++        try writer.writeAll("\x1b\\");
++        offset = end;
++    }
++    if (load.data.items.len == 0) try writer.writeAll("\x1b\\");
++}

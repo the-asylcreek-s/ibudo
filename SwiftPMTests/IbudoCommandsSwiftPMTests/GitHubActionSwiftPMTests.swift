@@ -12,6 +12,7 @@ struct GitHubActionSwiftPMTests {
     "github.open_pull_request",
     "github.copy_pull_request_url",
     "github.checkout_pull_request",
+    "github.cancel_checkout",
     "github.close_pull_request",
     "github.open_merge_pull_request_modal",
     "github.merge_pull_request",

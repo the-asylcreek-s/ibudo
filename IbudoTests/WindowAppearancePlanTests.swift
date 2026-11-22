@@ -252,37 +252,23 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(workspaceCalls, ["second:workspace.select"])
   }
 
-  func testDefaultPlanPreservesExistingWindowTitleForNativeTabLabel() {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-    window.title = "API"
+  func testDefaultPlanPreservesWindowTitleOrFallsBackToAppTitle() {
+    for (title, expected) in [("API", "API"), ("", "Ibudo")] {
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        backing: .buffered,
+        defer: false
+      )
+      window.title = title
 
-    let resolvedTitle = WindowAppearanceController.resolvedWindowTitle(
-      for: .default,
-      in: window
-    )
+      let resolvedTitle = WindowAppearanceController.resolvedWindowTitle(
+        for: .default,
+        in: window
+      )
 
-    XCTAssertEqual(resolvedTitle, "API")
-  }
-
-  func testDefaultPlanFallsBackToAppTitleWhenWindowTitleIsEmpty() {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-
-    let resolvedTitle = WindowAppearanceController.resolvedWindowTitle(
-      for: .default,
-      in: window
-    )
-
-    XCTAssertEqual(resolvedTitle, "Ibudo")
+      XCTAssertEqual(resolvedTitle, expected, "Window title: \(title.debugDescription)")
+    }
   }
 
   func testNativeTitlebarTabChromeUsesCenteredTitleItem() {

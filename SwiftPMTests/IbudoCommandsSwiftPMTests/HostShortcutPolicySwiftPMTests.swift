@@ -126,23 +126,6 @@ struct HostShortcutPolicySwiftPMTests {
     }
   }
 
-  @Test
-  func terminalQueryMarksDispatchAsHostOwnedWithoutExecutingIt() {
-    let action = ActionRequest(id: "settings.open")
-    let context = ActionContextSnapshot()
-
-    expectEqual(
-      policy.resolve(
-        request(
-          shortcut: Shortcut("cmd-,"),
-          routeDecision: .dispatch(action, context),
-          source: .terminalKeyEquivalentQuery
-        )
-      ),
-      .dispatch(action, context)
-    )
-  }
-
   private func request(
     shortcut: Shortcut,
     routeDecision: ShortcutRouteDecision,

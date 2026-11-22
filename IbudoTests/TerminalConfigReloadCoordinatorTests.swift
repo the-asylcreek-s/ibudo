@@ -69,6 +69,36 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
   }
 
+  func testReloadActionReturnsFailedTerminalApplicationDiagnostic() throws {
+    let root = temporaryDirectory()
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
+      .bootstrap()
+    let code = "terminal_config_reload_unsupported"
+    let harness = try TerminalConfigReloadHarness.make(
+      configuration: configuration,
+      reloadResult: .failed(
+        TerminalConfigReloadFailure(
+          paneContentID: "pane-1", diagnosticCode: code, message: "Unsupported reload"))
+    )
+
+    let owner = AppConfigurationOwner(configuration: configuration)
+    owner.applyTerminals = { harness.coordinator.reload(configuration: $0) }
+    for configurationOwner in [nil, owner] {
+      let actions = TerminalConfigActionHandlers.reloadBacked(
+        harness.coordinator,
+        configurationProvider: TerminalConfigReloadConfigurationProvider(
+          configuration: configuration, owner: configurationOwner)
+      )
+      guard case .failed(let failure) = actions.reloadConfig(ActionContextSnapshot()) else {
+        XCTFail("Expected terminal apply failure")
+        continue
+      }
+      XCTAssertEqual(failure.diagnostic.diagnosticCode, code)
+      XCTAssertFalse(failure.message.isEmpty)
+    }
+  }
+
   func testReloadActionReadsEditedConfigurationFile() throws {
     let root = temporaryDirectory()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -116,7 +146,10 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     [terminal.profile.global]
     font_size =
     """.write(to: paths.configURL, atomically: true, encoding: .utf8)
-    _ = actions.reloadConfig(ActionContextSnapshot())
+    guard case .failed(let failure) = actions.reloadConfig(ActionContextSnapshot()) else {
+      return XCTFail("Expected invalid configuration to fail reload")
+    }
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "terminal_config_reload_failed")
 
     XCTAssertTrue(harness.adapter.lastAcceptedContents?.contains("font-size = 14") == true)
 

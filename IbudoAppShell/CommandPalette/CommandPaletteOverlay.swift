@@ -115,7 +115,8 @@ public struct CommandPaletteIndexedResults: Equatable {
     var indexedSections: [CommandPaletteIndexedSection] = []
     var indexedRows: [CommandPaletteIndexedRow] = []
     var flatRows: [RootSearchRow] = []
-    for section in sections {
+    // Async search phases can publish empty sections; a bare header would flash under "No results".
+    for section in sections where !section.rows.isEmpty {
       let sectionRows = section.rows.map { row in
         let indexedRow = CommandPaletteIndexedRow(index: nextIndex, row: row)
         nextIndex += 1
@@ -204,10 +205,6 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
   public let isSelected: Bool
 }
 
-enum CommandPaletteActionListFilterPlacement: Equatable {
-  case bottom
-}
-
 enum CommandPaletteListLayout {
   static let rowHeight: CGFloat = 42
   static let resultsViewportHeight: CGFloat = 420
@@ -241,7 +238,6 @@ enum CommandPaletteActionListLayout {
   static let rowHighlightHorizontalInset: CGFloat = 10
   static let rowHighlightCornerRadius: CGFloat = 8
   static let usesGlassEffect = true
-  static let filterPlacement = CommandPaletteActionListFilterPlacement.bottom
 
   static var leadingInset: CGFloat {
     paletteWidth - panelWidth - trailingInset
@@ -279,18 +275,14 @@ public struct CommandPaletteOverlay: View {
           Color.clear
             .ignoresSafeArea()
             .contentShape(Rectangle())
-            .onTapGesture {
-              if controller.isActionListOpen {
-                controller.dismissActionListFromOverlay()
-              } else {
-                controller.close()
-              }
-            }
+            .onTapGesture { controller.dismissFromOutsideClick() }
 
           GlassEffectContainer {
             ZStack(alignment: .topTrailing) {
               CommandPalettePanel(controller: controller)
                 .frame(width: CommandPaletteActionListLayout.paletteWidth)
+                // While the action list owns input, the root panel counts as outside it.
+                .background { if !controller.isActionListOpen { CommandPaletteSurface() } }
                 .allowsHitTesting(!controller.isActionListOpen)
 
               if let actionListModel = controller.actionListRenderModel {
@@ -313,6 +305,7 @@ public struct CommandPaletteOverlay: View {
                 )
                 .frame(width: CommandPaletteActionListLayout.panelWidth)
                 .frame(maxHeight: CommandPaletteActionListLayout.panelMaxHeight)
+                .background(CommandPaletteSurface())
                 .padding(.top, CommandPaletteActionListLayout.topInset)
                 .padding(.trailing, CommandPaletteActionListLayout.trailingInset)
                 .zIndex(1)
@@ -498,6 +491,13 @@ private struct CommandPaletteRows: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          if model.flatRows.isEmpty {
+            Text("No results")
+              .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+          }
           ForEach(model.indexedSections, id: \.title) { section in
             Text(section.title)
               .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
@@ -591,9 +591,11 @@ private struct CommandPaletteBottomBar: View {
 
       Spacer()
 
-      Text(model.bottomPrimaryActionTitle)
-        .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-        .lineLimit(1)
+      if model.selectedRow != nil {
+        Text(model.bottomPrimaryActionTitle)
+          .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+          .lineLimit(1)
+      }
 
       if let shortcut = model.bottomShortcutLabel {
         Text(shortcut)

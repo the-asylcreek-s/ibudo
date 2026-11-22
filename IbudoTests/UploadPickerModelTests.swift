@@ -1,12 +1,60 @@
 import AppKit
+@testable import IbudoAppShell
 import IbudoCore
 import IbudoTerminalRuntime
 import XCTest
 
-@testable import IbudoAppShell
-
 @MainActor
 final class UploadPickerModelTests: XCTestCase {
+  func testHeadlessStartAndCancelUseThePickerBatch() async throws {
+    let model = model()
+    model.target.endpoint = .remote(pane)
+    let transferID = try XCTUnwrap(
+      model.startTransfer(files: [entry("/a")], destination: "/remote", policy: .skip))
+    XCTAssertEqual(transferID, model.batchID)
+    XCTAssertTrue(model.running)
+    model.cancel()
+    await model.shutdown()
+    XCTAssertFalse(model.running)
+    XCTAssertEqual(model.results.first?.error, .cancelled)
+  }
+
+  func testRemoteFolderErrorsExplainRecoveryAndPreventCopyUntilValid() async {
+    for (failure, expected) in [
+      (
+        SSHRemoteFilesError.readFailure(.notFound),
+        "This folder does not exist. Choose an existing folder or correct the path and retry."
+      ),
+      (
+        .readFailure(.permissionDenied),
+        "Permission denied. Choose a folder you can access or check its permissions and retry."
+      ),
+      (.unavailable, "The remote connection is unavailable. Reconnect, then reopen the picker."),
+    ] {
+      var copies = 0
+      let model = model(
+        listRemote: { path in
+          if path == "/missing" { throw failure }
+          return []
+        },
+        transfer: { _, _, _, _, _, _ in
+          copies += 1
+          throw SSHFileUploadError.cancelled
+        })
+      model.target.endpoint = .remote(pane)
+      model.selected = ["/source": entry("/source")]
+      model.target.navigate("/missing")
+      for _ in 0..<1000 where model.target.errors["/missing"] == nil { await Task.yield() }
+      XCTAssertEqual(model.target.errors["/missing"], expected)
+      XCTAssertFalse(model.canUpload)
+      XCTAssertEqual(copies, 0)
+      model.target.navigate("/valid")
+      for _ in 0..<1000 where model.target.children["/valid"] == nil { await Task.yield() }
+      XCTAssertTrue(model.canUpload)
+      XCTAssertEqual(copies, 0)
+    }
+  }
+
   private let pane = PaneContentID("upload-session")
   private func entry(_ path: String, directory: Bool = false) -> UploadPickerEntry {
     UploadPickerEntry(
@@ -283,6 +331,7 @@ final class UploadPickerModelTests: XCTestCase {
     await finish(model)
     XCTAssertEqual(calls, 1)
     XCTAssertEqual(model.results.map(\.error), [.unconfirmed, .cancelled])
+    XCTAssertEqual(TransferActionRuntime.batchState(model), "unconfirmed")
     XCTAssertTrue(model.retryable.isEmpty)
     for error in [SSHFileUploadError.sourceUnavailable, .sourceChanged, .sourceNotRegular] {
       let failure = UploadPickerResult(

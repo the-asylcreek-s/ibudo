@@ -206,13 +206,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
       }
     )
     XCTAssertTrue(terminalTrace.contains("\"status\":\"failed\""))
-    for forbidden in [
-      setup.repo.path,
-      target.entry.ref,
-      target.entry.objectID.rawValue,
-      target.entry.subject,
-    ] {
-      XCTAssertFalse((terminalTrace + String(describing: events)).contains(forbidden))
+    XCTAssertEqual(events.first?.draft.context.repoPath, setup.repo.path)
+    XCTAssertNotNil(events.first?.draft.metadata["display_name"])
+    for forbidden in [setup.repo.path, target.entry.ref, target.entry.objectID.rawValue, target.entry.subject] {
+      XCTAssertFalse(terminalTrace.contains(forbidden))
+    }
+    for forbidden in [target.entry.objectID.rawValue, target.entry.subject] {
+      XCTAssertFalse(String(describing: events).contains(forbidden))
     }
     let commandCount = await runner.count
     XCTAssertEqual(commandCount, 0)

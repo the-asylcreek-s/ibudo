@@ -51,6 +51,25 @@ struct RootSearchEngineSwiftPMTests {
   }
 
   @Test
+  func titleSubsequenceBeatsFrequentActionIDOnlySubsequence() {
+    let result = RootSearchEngine().search(
+      RootSearchQuery("splr"),
+      rows: [
+        Self.row(
+          id: "action:workspace_tab.toggle_git_sidebar",
+          title: "Toggle Git Sidebar",
+          actionID: "workspace_tab.toggle_git_sidebar"),
+        Self.row(id: "action:pane.split_right", title: "Split Right", actionID: "pane.split_right"),
+      ],
+      usage: ["workspace_tab.toggle_git_sidebar": 200],
+      context: .empty,
+      limit: 10
+    )
+
+    expectEqual(result.sections.flatMap(\.rows).first?.id, "action:pane.split_right")
+  }
+
+  @Test
   func actionIDPrefixBeatsTitlePrefix() {
     let result = RootSearchEngine().search(
       RootSearchQuery("diag"),

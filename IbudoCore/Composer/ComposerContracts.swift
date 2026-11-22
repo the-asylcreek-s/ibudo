@@ -170,14 +170,6 @@ public struct ComposerTarget: Equatable, Sendable {
   }
 }
 
-public enum ComposerTargetCapability: String, CaseIterable, Equatable, Sendable {
-  case acceptsText
-  case acceptsPaste
-  case needsTerminalPasteEncoding
-  case canAppendReturn
-  case canClearPendingInput
-}
-
 public struct ComposerTargetCapabilities: Equatable, Sendable {
   public var acceptsText: Bool
   public var acceptsPaste: Bool

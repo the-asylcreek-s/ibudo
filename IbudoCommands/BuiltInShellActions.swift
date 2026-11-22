@@ -55,13 +55,16 @@ public struct ShellActionHandlers: Sendable {
 }
 
 public struct TerminalConfigActionHandlers: Sendable {
+  public let settings: AsyncActionHandler?
   public let reloadConfigAvailability: ActionAvailabilityEvaluator
   public let reloadConfig: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
+    settings: AsyncActionHandler? = nil,
     reloadConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     reloadConfig: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   ) {
+    self.settings = settings
     self.reloadConfigAvailability = reloadConfigAvailability
     self.reloadConfig = reloadConfig
   }

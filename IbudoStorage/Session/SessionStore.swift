@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import IbudoCore
 
 public struct SessionStore: Sendable {
   private let database: AppDatabase
@@ -13,10 +14,18 @@ public struct SessionStore: Sendable {
     updatedAt: Date
   ) throws {
     let normalized = snapshot.withUpdatedAt(updatedAt)
-    try database.queue.inTransaction { db in
+    let tabIDs = Set(normalized.workspaceTabs.map(\.id))
+    let removedTabs = try database.queue.write { db in
+      // A new tab can index before its first session save.
+      let removed = try Row.fetchAll(db, sql: "SELECT id, workspace_id FROM session_workspace_tabs")
+        .filter { !tabIDs.contains($0["id"]) }
+        .map { FileSearchSnapshotCleanup.Scope.closedTab(workspace: $0["workspace_id"], tab: $0["id"]) }
       try Self.deleteSessionRows(in: db)
       try Self.insert(normalized, in: db)
-      return .commit
+      return removed
+    }
+    for tab in removedTabs {
+      database.fileSearchCleanupRequests.continuation.yield(tab)
     }
   }
 
@@ -82,7 +91,51 @@ public struct SessionStore: Sendable {
 
   public func resetSessionRestore() throws {
     try database.queue.inTransaction { db in
+      // Commit the cleanup intent with the reset, so a crash cannot lose the IDs.
+      try db.execute(
+        sql: """
+          INSERT OR IGNORE INTO session_reset_terminals (id)
+          SELECT id FROM session_pane_tabs WHERE kind = 'terminal'
+          """)
+      for intent in try Self.managedResetIntents(in: db) {
+        try db.execute(
+          sql: "INSERT OR IGNORE INTO session_reset_terminals (id) VALUES (?)",
+          arguments: [intent.storedKey])
+      }
       try Self.deleteSessionRows(in: db)
+      return .commit
+    }
+  }
+
+  public func pendingResetTerminalIntents() throws -> [SessionResetTerminalIntent] {
+    try database.queue.read { db in try Self.pendingResetIntents(in: db) }
+  }
+
+  /// A later durable save can adopt a terminal again before the app quits.
+  public func pendingResetTerminalIDs() throws -> [String] {
+    try database.queue.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT id FROM session_reset_terminals
+          WHERE id NOT IN (SELECT id FROM session_pane_tabs WHERE kind = 'terminal')
+          ORDER BY id
+          """
+      ).filter { !$0.contains("\n") }
+    }
+  }
+
+  public func acknowledgeResetTerminalCleanup(_ ids: [String]) throws {
+    try database.queue.inTransaction { db in
+      for id in ids {
+        try db.execute(sql: "DELETE FROM session_reset_terminals WHERE id = ?", arguments: [id])
+      }
+      // Re-adoption compares managed connection identity, not just pane IDs.
+      let pending = Set(try Self.pendingResetIntents(in: db).map(\.storedKey))
+      for key in try String.fetchAll(db, sql: "SELECT id FROM session_reset_terminals")
+      where !pending.contains(key) {
+        try db.execute(sql: "DELETE FROM session_reset_terminals WHERE id = ?", arguments: [key])
+      }
       return .commit
     }
   }
@@ -249,24 +302,10 @@ public struct SessionStore: Sendable {
   }
 
   private static func timestamp(_ date: Date) -> String {
-    timestampFormatter().string(from: date)
+    ISO8601Timestamp.string(from: date)
   }
 
   private static func date(from rawTimestamp: String) -> Date {
-    timestampFormatter().date(from: rawTimestamp)
-      ?? timestampFormatterWithoutFractionalSeconds().date(from: rawTimestamp)
-      ?? Date(timeIntervalSince1970: 0)
-  }
-
-  private static func timestampFormatter() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }
-
-  private static func timestampFormatterWithoutFractionalSeconds() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter
+    ISO8601Timestamp.date(from: rawTimestamp) ?? Date(timeIntervalSince1970: 0)
   }
 }
