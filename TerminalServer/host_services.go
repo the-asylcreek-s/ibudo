@@ -54,6 +54,8 @@ type hostServices struct {
 	mu           sync.Mutex
 	revision     uint64
 	changed      chan struct{}
+
+	remoteServers *remoteServers
 }
 
 func newHostServices(dir, epoch string) (*hostServices, error) {
@@ -117,6 +119,20 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
 		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "storage.bind", "activity.history", "activity.get", "activity.health", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, directOwnerGUI(ctx)}
+		if h.remoteServers != nil {
+			info := result.(hostInfo)
+			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove")
+			result = info
+		}
+	case "servers.list", "servers.add", "servers.retry", "servers.remove":
+		var code string
+		result, code = h.executeRemoteServers(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Remote servers: "+code)
+		}
+		if req.Method != "servers.list" {
+			response.Revision = h.currentRevision()
+		}
 	case "storage.bind":
 		if !directOwnerGUI(ctx) {
 			return fail("local_owner_required", "Storage binding requires the direct owning GUI.")
