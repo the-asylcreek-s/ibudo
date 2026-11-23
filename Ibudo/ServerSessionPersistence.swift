@@ -190,7 +190,7 @@ final class ServerSessionPersistence {
     finishing = true
     stopObservingLayout()
     let deadline = ContinuousClock.now.advanced(by: timeout)
-    while worker != nil || resetting {
+    while worker != nil || resetting || settlingForObservation || pending != nil {
       guard ContinuousClock.now < deadline, !Task.isCancelled else {
         fail(ServerServiceError.timeout)
         throw ServerServiceError.timeout
@@ -210,6 +210,7 @@ final class ServerSessionPersistence {
     // Only a mutation already in flight may finish ahead of this explicit reset.
     discardPending(CancellationError())
     await worker?.value
+    stopObservingLayout()
     do {
       try await resetCurrentRows()
     } catch ServerServiceError.remote("session_conflict", _) {
@@ -217,7 +218,6 @@ final class ServerSessionPersistence {
     }
     sharedBaseline = nil
     viewState?.clearAfterReset()
-    stopObservingLayout()
   }
 
   private func resetCurrentRows() async throws {

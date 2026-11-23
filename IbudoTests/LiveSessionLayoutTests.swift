@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
@@ -8,6 +9,89 @@ import XCTest
 
 @MainActor
 final class LiveSessionLayoutTests: XCTestCase {
+  func testExplicitResetRemainsWritableWhenCommitWakesObserverBeforeReceipt() async throws {
+    let fixture = try await Fixture(forwarded: false)
+    try await fixture.waitForWaits([1])
+    await fixture.transport.enqueueReply(
+      .layout("initial", ServerSessionSnapshot(rows: fixture.rows), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("reset"))
+    await fixture.transport.pauseNextPage(for: "reset")
+    let reset = Task { try await fixture.coordinator.resetServerSessionRestore() }
+    try await eventually { await fixture.transport.pausedPageMethod == "reset" }
+
+    let empty = SessionRowSnapshot(
+      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [],
+      updatedAt: fixture.rows.updatedAt)
+    await fixture.transport.publishLayout(
+      .layout("reset", ServerSessionSnapshot(rows: empty), resetCounter: 1))
+    try await eventually {
+      if fixture.writer.failed { return true }
+      return await fixture.transport.didCancelWait
+    }
+    await fixture.transport.resumePage()
+    try await reset.value
+
+    XCTAssertFalse(fixture.writer.failed)
+    let request = ActionRequest(id: "workspace.rename", payload: [
+      "workspace_id": .string("feature"), "name": .string("Edit after reset"),
+    ])
+    await fixture.transport.enqueueReply(.mutation("edited"))
+    let result = fixture.viewer.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
+      request
+    ) {
+      fixture.viewer.actionDispatcher.dispatch(request, context: fixture.viewer.currentActionContext())
+    }
+    fixture.viewer.postDispatchObserver?(request, result)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    try await fixture.stop()
+    let writes = await fixture.transport.submissions.filter { $0.method != "read" }
+    XCTAssertEqual(writes.map(\.method), ["reset", "replace"])
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "reset"])
+  }
+
+  func testQuitWaitsForCaptureQueuedWhileObserverSettles() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let first = try renamedLayout(fixture.rows, "First edit")
+    let service = ServerSessionService(
+      client: .init(transport: fixture.transport), identity: fixture.transport.identity)
+    await fixture.transport.enqueueReply(.layout("first", first, resetCounter: 0))
+    let read = try await service.read().value
+    await fixture.transport.pauseNextPage(for: "replace")
+    await fixture.transport.enqueueReply(.mutation("first"))
+    await fixture.transport.enqueueReply(.mutation("last"))
+
+    let quitFinished = expectation(description: "Quit finished and retired the forwarded graph")
+    XCTAssertTrue(fixture.writer.enqueue(first.storageRows) { result in
+      if case .failure(let error) = result { XCTFail("First write failed: \(error)") }
+      // Queue quit from the receipt callback, before the observer can resume from worker.value.
+      Task(priority: .high) {
+        do { try await fixture.stop() }
+        catch { XCTFail("Quit failed: \(error)") }
+        quitFinished.fulfill()
+      }
+    })
+    try await eventually { await fixture.transport.pausedPageMethod == "replace" }
+
+    let settleStarted = expectation(description: "Observation entered reconciliation")
+    let settling = Task {
+      settleStarted.fulfill()
+      return try await fixture.writer.reconcileObservedLayout(
+        read, previousRevision: "initial", isCurrent: { true },
+        install: { _ in XCTFail("Own write should never be installed") })
+    }
+    await fulfillment(of: [settleStarted], timeout: 5)
+    _ = fixture.store.renameWorkspace("feature", name: "Last edit")
+    fixture.coordinator.flushForAppTermination()
+    await fixture.transport.resumePage()
+    await fulfillment(of: [quitFinished], timeout: 5)
+    _ = await settling.result
+
+    let replaces = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(replaces.map(\.revision), ["initial", "first"])
+    let lastRows = try XCTUnwrap(replaces.last?.snapshot).storageRows
+    XCTAssertTrue(lastRows.workspaces.last?.payload.contains("Last edit") == true)
+  }
+
   func testOwnSaveWakesObserverWithoutInstallingOverNewerViewerEdit() async throws {
     for forwarded in [false, true] {
       let fixture = try await Fixture(forwarded: forwarded)

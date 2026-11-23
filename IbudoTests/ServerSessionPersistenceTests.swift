@@ -551,15 +551,20 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var replacementEpoch: String?
   private(set) var waits: [UInt64] = []
   private var waiter: CheckedContinuation<UInt64, Error>?
-  private var pauseNextRead = false
-  private var readPage: CheckedContinuation<Void, Never>?
+  private var nextPausedPageMethod: String?
+  private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
-  private(set) var readPagePaused = false
+  private(set) var pausedPageMethod: String?
+  private(set) var didCancelWait = false
+  var readPagePaused: Bool { pausedPageMethod == "read" }
 
-  func pauseNextReadPage() { pauseNextRead = true }
-  func resumeReadPage() {
-    readPage?.resume()
-    readPage = nil
+  func pauseNextReadPage() { pauseNextPage(for: "read") }
+  func resumeReadPage() { resumePage() }
+
+  func pauseNextPage(for method: String) { nextPausedPageMethod = method }
+  func resumePage() {
+    pausedPage?.resume()
+    pausedPage = nil
   }
 
   func wakeAfterNextWrite() { publishOwnWrite = true }
@@ -583,6 +588,11 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     waiter?.resume(throwing: ServerServiceError.disconnected)
     waiter = nil
     if let reply { publishLayout(reply) }
+  }
+
+  private func cancelWait() {
+    didCancelWait = true
+    dropConnection()
   }
 
   init(
@@ -624,7 +634,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         try await withTaskCancellationHandler {
           try await withCheckedThrowingContinuation { waiter = $0 }
         } onCancel: {
-          Task { await self.dropConnection() }
+          Task { await self.cancelWait() }
         }
       }
       return try envelopeReply(requestID, result: [:], revision: next)
@@ -672,11 +682,11 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       exchange.state = "completed"
       exchange.revision = revision
     case "session.exchange.page":
-      if exchange.method == "read", pauseNextRead {
-        pauseNextRead = false
-        readPagePaused = true
-        await withCheckedContinuation { readPage = $0 }
-        readPagePaused = false
+      if exchange.method == nextPausedPageMethod {
+        nextPausedPageMethod = nil
+        pausedPageMethod = exchange.method
+        await withCheckedContinuation { pausedPage = $0 }
+        pausedPageMethod = nil
       }
       return try envelopeReply(
         requestID, result: ["id": id, "offset": 0, "size": exchange.output.count,
