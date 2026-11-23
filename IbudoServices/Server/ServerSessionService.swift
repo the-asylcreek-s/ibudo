@@ -9,6 +9,8 @@ public struct ServerSessionService: Sendable {
   private let allowsReset: Bool
 
   public var serverID: String { exchange.identity.serverID }
+  public var client: ServerServiceClient { exchange.client }
+  public var identity: ServerIdentity { exchange.identity }
 
   public init(client: ServerServiceClient, identity: ServerIdentity) {
     self.init(client: client, identity: identity, allowsReset: true)
@@ -28,7 +30,8 @@ public struct ServerSessionService: Sendable {
     guard handshake.info.hostDefaults == true, methods.isSubset(of: handshake.info.methods)
     else { throw ServerServiceError.unsupported }
 
-    let service = ServerSessionService(client: client, identity: identity, allowsReset: false)
+    let bound = try client.bound(to: identity)
+    let service = ServerSessionService(client: bound, identity: identity, allowsReset: false)
     let layout = try await service.read().value
     guard layout.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     return (service, layout)

@@ -76,6 +76,9 @@ public enum ServerConnection: Sendable {
       handshake: ServerHandshake, service: ServerSessionService,
       layout: ServerSessionService.ReadResult
     ) {
+      guard self.expectedEpoch == nil || self.expectedEpoch == expectedEpoch else {
+        throw ServerServiceError.staleIdentity
+      }
       let handshake = try await probe()
       let loaded = try await ServerSessionService.loadForwarded(
         client: client, handshake: handshake, expectedEpoch: expectedEpoch)

@@ -6,6 +6,73 @@ import XCTest
 @testable import IbudoServices
 
 final class ServerServiceTransportTests: XCTestCase {
+  private let pinned = ServerIdentity(serverID: "owner", epoch: "epoch")
+
+  func testBoundClientRejectsWrongPinBeforeSendingDomainFrame() async throws {
+    try await assertBoundClientRejects(
+      peer: ServerIdentity(serverID: "other", epoch: pinned.epoch),
+      caller: pinned, expectedMethods: ["server.info"])
+  }
+
+  func testBoundClientRejectsWrongEpochBeforeSendingDomainFrame() async throws {
+    try await assertBoundClientRejects(
+      peer: ServerIdentity(serverID: pinned.serverID, epoch: "other"),
+      caller: pinned, expectedMethods: ["server.info"])
+  }
+
+  func testBoundClientRejectsCallerIdentityBeforeSendingAnyFrame() async throws {
+    let caller = ServerIdentity(serverID: pinned.serverID, epoch: "old")
+    try await assertBoundClientRejects(peer: pinned, caller: caller, expectedMethods: [])
+    let transport = RecordingPeer(identity: pinned)
+    let client = ServerServiceClient(transport: transport, boundIdentity: pinned)
+    do {
+      _ = try await client.waitForChanges(after: ServerChangeCursor(identity: caller, revision: 1))
+      XCTFail("Accepted a cursor from an old epoch")
+    } catch { XCTAssertEqual(error as? ServerServiceError, .staleIdentity) }
+    let methods = await transport.methods
+    XCTAssertTrue(methods.isEmpty)
+  }
+
+  private func assertBoundClientRejects(
+    peer: ServerIdentity, caller: ServerIdentity, expectedMethods: [String]
+  ) async throws {
+    let transport = RecordingPeer(identity: peer)
+    let client = ServerServiceClient(transport: transport, boundIdentity: pinned)
+    do {
+      _ = try await client.execute(
+        method: "files.list", payload: ["path": "/fixture"], identity: caller,
+        returning: [String: String].self)
+      XCTFail("Accepted the wrong identity")
+    } catch { XCTAssertEqual(error as? ServerServiceError, .staleIdentity) }
+    let methods = await transport.methods
+    XCTAssertEqual(methods, expectedMethods)
+  }
+
+  private actor RecordingPeer: ServerServiceTransport {
+    let identity: ServerIdentity
+    private(set) var methods: [String] = []
+
+    init(identity: ServerIdentity) { self.identity = identity }
+
+    func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+      let message = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+      let frame = try XCTUnwrap(message["service"] as? [String: Any])
+      let method = try XCTUnwrap(frame["method"] as? String)
+      methods.append(method)
+      guard method == "server.info" else { throw ServerServiceError.unsupported }
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "id": try XCTUnwrap(frame["id"]), "version": 1, "revision": 1,
+          "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
+          "result": [
+            "hostname": "peer", "home": "/fixture", "os": "darwin", "methods": ["files.list"],
+          ],
+        ],
+      ])
+    }
+  }
+
   private final class Peer: @unchecked Sendable {
     let path: String
     let fd: Int32
