@@ -22,6 +22,7 @@ These override anything below that disagrees with them. The aim is the smallest 
 6. **A rejected or failed save is surfaced plainly and not retried with a fresh revision.** Show a status-bar notice that the layout is not saved and stop automatic saves until relaunch. Live merging is IBD-144.
 7. **Upgrade path: no SQL fallback and no automatic restart.** When the running helper lacks the session methods, the existing startup screen says this version needs a server restart, which ends running shells, and the user chooses when. Write the message; do not change the restart mechanism.
 8. **Commit after each numbered step** on the worktree branch, using conventional commits with no attribution lines.
+9. **Reset intents are opaque keys computed by the app.** This replaces step 3 and the server-side `cleanupResetTerminals` command. The server stores, returns and deletes `session_reset_terminals` keys without decoding them: `read` returns `resetTerminals`, `reset {expectedSessionRevision, resetTerminals}` clears the layout and queues the keys in one transaction, `acknowledgeReset {resetTerminals}` deletes keys. The app derives the keys from the snapshot it read, filters re-adopted ones at launch with the existing rules, closes terminals through the existing path, then acknowledges. Reason: the SSH identities live inside pane payload JSON, which Go must not parse (amendment 1).
 
 ## 1. Decisions
 
