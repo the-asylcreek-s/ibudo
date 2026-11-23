@@ -108,7 +108,8 @@ final class IbudoAppLaunch {
       try compose(
         rows: loaded.snapshot.storageRows,
         serverSessionPersistence: ServerSessionPersistence(
-          service: service, revision: loaded.sessionRevision, database: storageBootstrap.result.database),
+          localServer: localServer, service: service, revision: loaded.sessionRevision,
+          database: storageBootstrap.result.database),
         appDelegate: appDelegate)
     } catch {
       recordLaunchFailure(error)
@@ -124,6 +125,7 @@ final class IbudoAppLaunch {
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
     appDelegate: AppDelegate
   ) throws {
+    let localServer = serverSessionPersistence?.localServer ?? self.localServer
     let storage = storageBootstrap.result
     let configuration = configurationBootstrap.result
     let diagnosticsRuntime = self.diagnosticsRuntime
@@ -141,10 +143,16 @@ final class IbudoAppLaunch {
     #if DEBUG
       try SSHSecretInsertionUIEvidenceHarness.prepareStorage(database: storage.database)
       let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
-      let sshSecretInsertionEvidenceTerminalAdapter =
-        SSHSecretInsertionUIEvidenceHarness.terminalAdapter()
+      let terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory?
+      if let adapter = SSHSecretInsertionUIEvidenceHarness.terminalAdapter() {
+        let factory: TerminalRuntimeAdapterFactory = { _, _, _ in adapter }
+        terminalRuntimeAdapterFactory = factory
+      } else {
+        terminalRuntimeAdapterFactory = nil
+      }
     #else
       let runtimeConfiguration = configuration
+      let terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory? = nil
     #endif
     let liveSSHCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval = { credentialID in
       Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
@@ -286,14 +294,7 @@ final class IbudoAppLaunch {
       },
       recorder: lifecycleRecorder,
       defaultTerminalCWD: defaultTerminalCWD,
-      terminalRuntimeAdapterFactory: { [localServer] _, _, _ in
-        #if DEBUG
-          if let sshSecretInsertionEvidenceTerminalAdapter {
-            return sshSecretInsertionEvidenceTerminalAdapter
-          }
-        #endif
-        return LocalTerminalServer.makeTerminalRuntimeAdapter(connection: .local(localServer))
-      },
+      terminalRuntimeAdapterFactory: terminalRuntimeAdapterFactory,
       terminalMetadataProjectionInvalidationObserver: {
         workspaceTabActionContextProjection?.refresh()
       },

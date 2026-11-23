@@ -124,7 +124,7 @@ enum RuntimeLaunchFoundationComposition {
       shellActions: shellActions,
       workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
       startupRestoreApplication: startupRestoreApplication,
-      workspaceStoreReference: WorkspaceStoreReference(),
+      workspaceStoreReference: WorkspaceStoreReference(connection: .local(inputs.core.localServer)),
       surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry()
     )
   }

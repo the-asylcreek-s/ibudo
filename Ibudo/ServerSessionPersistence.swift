@@ -2,6 +2,7 @@ import Foundation
 import IbudoCore
 import IbudoServices
 import IbudoStorage
+import IbudoTerminalRuntime
 import Observation
 
 /// Serializes layout replacements and keeps the newest eligible capture while a save is in flight.
@@ -17,6 +18,7 @@ final class ServerSessionPersistence {
     }
   }
 
+  let localServer: LocalServerService
   private let service: ServerSessionService
   private let database: AppDatabase
   private var revision: String
@@ -26,7 +28,11 @@ final class ServerSessionPersistence {
   private var finishing = false
   private(set) var failed = false
 
-  init(service: ServerSessionService, revision: String, database: AppDatabase) {
+  init(
+    localServer: LocalServerService, service: ServerSessionService, revision: String,
+    database: AppDatabase
+  ) {
+    self.localServer = localServer
     self.service = service
     self.revision = revision
     self.database = database

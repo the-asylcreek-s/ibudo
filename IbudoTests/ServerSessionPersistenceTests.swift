@@ -3,10 +3,27 @@ import IbudoCommands
 import IbudoCore
 import IbudoServices
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @MainActor
 final class ServerSessionPersistenceTests: XCTestCase {
+  func testRestoredWorkspacesUseTheLayoutSourceConnection() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let source = try makeWriter(SessionPersistenceTransport(replies: []), database: database)
+    let other = LocalServerService(socketPath: "/nonexistent/other-ibudo-test.sock")
+    let plan = try RuntimeLaunchBootstrapSessionRestoreTests.plannedRestore(
+      restoreOnStartup: .lastSession)
+    let adapter = RecordingSessionRestoreTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: other, filesServices: .localFixture, configuration: nil, database: database,
+      restorePlan: plan, serverSessionPersistence: source,
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter })
+
+    XCTAssertTrue(runtime.localServer === source.localServer)
+    XCTAssertEqual(adapter.prepareRequests.map(\.workspaceTabID), ["tab-a", "tab-a", "tab-b"])
+  }
+
   func testCoalescesPendingCapturesUsingTheLastAcknowledgedRevision() async throws {
     let transport = SessionPersistenceTransport(
       replies: [.mutation("second"), .mutation("third")], pauseFirstSubmit: true)
@@ -127,6 +144,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     -> ServerSessionPersistence
   {
     ServerSessionPersistence(
+      localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
       revision: "first", database: try database ?? StorageTestFixture.migratedDatabase())

@@ -31,7 +31,9 @@ extension TerminalRuntimeBootstrap {
         configuration: inputs.core.configuration,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
-        adapterFactory: inputs.terminal.adapterFactory,
+        adapterFactory: inputs.terminal.adapterFactory ?? { _, _, _ in
+          LocalTerminalServer.makeTerminalRuntimeAdapter(connection: workspaceStoreReference.connection)
+        },
         sshRemoteCapabilityRuntime: inputs.terminal.sshRemoteCapabilityRuntimeFactory()
       )
     )

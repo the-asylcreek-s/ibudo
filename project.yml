@@ -771,6 +771,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoServices
       - target: IbudoBrowserRuntime
       - package: GRDB
         product: GRDB

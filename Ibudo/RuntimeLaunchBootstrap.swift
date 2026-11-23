@@ -307,7 +307,8 @@ enum RuntimeLaunchBootstrap {
     localControlDiscoveryStore: LocalControlDiscoveryStore? = nil,
     localControlEndpointFactory: LocalControlEndpointFactory? = nil
   ) throws -> IbudoRuntime {
-    let localServer = localServer ?? LocalTerminalServer.makeLocalService()
+    let localServer =
+      serverSessionPersistence?.localServer ?? localServer ?? LocalTerminalServer.makeLocalService()
     let connectionService = sshService
     let sshService = sshService ?? ServerSSHService(client: localServer.client)
     let sshProfileBackend = sshProfileBackend ?? ServerSSHProfileActionBackend(service: sshService)
@@ -379,9 +380,7 @@ enum RuntimeLaunchBootstrap {
       ),
       terminal: RuntimeLaunchInputs.Terminal(
         defaultCWD: defaultTerminalCWD,
-        adapterFactory: terminalRuntimeAdapterFactory ?? { _, _, _ in
-          LocalTerminalServer.makeTerminalRuntimeAdapter(connection: .local(localServer))
-        },
+        adapterFactory: terminalRuntimeAdapterFactory,
         sshRemoteCapabilityRuntimeFactory: sshRemoteCapabilityRuntimeFactory,
         metadataScheduler: terminalMetadataScheduler,
         metadataProjectionInvalidationObserver:

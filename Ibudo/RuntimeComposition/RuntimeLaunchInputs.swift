@@ -68,7 +68,7 @@ struct RuntimeLaunchInputs {
 
   struct Terminal {
     let defaultCWD: String
-    let adapterFactory: TerminalRuntimeAdapterFactory
+    let adapterFactory: TerminalRuntimeAdapterFactory?
     let sshRemoteCapabilityRuntimeFactory:
       @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)?
     let metadataScheduler: TerminalMetadataScheduling

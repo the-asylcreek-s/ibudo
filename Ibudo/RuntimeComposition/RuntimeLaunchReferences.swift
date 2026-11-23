@@ -2,10 +2,16 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoTerminalRuntime
 
 @MainActor
 final class WorkspaceStoreReference {
+  let connection: ServerConnection
   var workspaceStore: WorkspaceStore?
+
+  init(connection: ServerConnection) {
+    self.connection = connection
+  }
 
   func resolved() -> WorkspaceStore {
     guard let workspaceStore else {
