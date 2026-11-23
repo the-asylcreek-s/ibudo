@@ -87,7 +87,7 @@ private struct SystemServerLoginService: ServerLoginService {
       return
     }
     service = SMAppService.agent(plistName: plistName)
-    unavailableReason = "macOS could not find the bundled login agent."
+    unavailableReason = ""
   }
 
   var status: ServerLoginStatus {
@@ -95,8 +95,8 @@ private struct SystemServerLoginService: ServerLoginService {
     switch service.status {
     case .enabled: return .enabled
     case .requiresApproval: return .requiresApproval
-    case .notRegistered: return .notRegistered
-    case .notFound: return .unavailable(unavailableReason)
+    // macOS reports notFound until the agent is registered for the first time.
+    case .notRegistered, .notFound: return .notRegistered
     @unknown default: return .unavailable("macOS returned an unknown login agent status.")
     }
   }
