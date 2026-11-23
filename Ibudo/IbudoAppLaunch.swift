@@ -415,7 +415,14 @@ final class IbudoAppLaunch {
     self.gitBranchInputModalCoordinator = gitBranchInputModalCoordinator
     self.sshImportCoordinator = sshImportCoordinator
     self.sshProfileSearchRuntime = sshProfileSearchRuntime
-    localServerStartup?.didBecomeReady = sshProfileSearchRuntime.refresh
+    let remoteServers = initializedRuntime.remoteServers
+    remoteServers.configureWorkspaceLoading(
+      viewStateRoot: storage.databaseURL.deletingLastPathComponent(),
+      configuration: configuration, trace: runtimeTraceRecorder)
+    localServerStartup?.didBecomeReady = {
+      sshProfileSearchRuntime.refresh()
+      remoteServers.startObserving()
+    }
     self.sshCredentialRuntime = sshCredentialRuntime
     self.sshCredentialSaveAuthorizationBridge = sshCredentialSaveAuthorizationBridge
     Self.sshCredentialProductionComposition = SSHCredentialProductionCompositionInstallation(
@@ -442,6 +449,7 @@ final class IbudoAppLaunch {
         if shouldTerminate {
           sshProfileRuntimeViewObservation.cancel()
           gitBranchInputModalCoordinator.shutdown()
+          await remoteServers.finishWorkspaceSaving()
           await initializedRuntime.uploadPickerCoordinator?.shutdown()
           await diagnosticsRuntime.writer?.flush()
         }

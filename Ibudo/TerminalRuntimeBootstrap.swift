@@ -184,6 +184,7 @@ public final class TerminalRuntimeBootstrap {
   /// Replaces an SSH pane with a fresh connection to its saved profile.
   var reconnectSSHPane: @MainActor (PaneContentID) async -> Bool = { _ in false }
   private let defaultTerminalCWD: String
+  private let isForwarded: Bool
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
   var configurationProvider: (() -> ConfigurationBootstrapResult?)?
@@ -204,11 +205,13 @@ public final class TerminalRuntimeBootstrap {
     configuration: ConfigurationBootstrapResult? = nil,
     configResolver: TerminalRuntimeConfigResolver? = nil,
     localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider? = nil,
+    isForwarded: Bool = false,
     processEnvironmentProvider: @escaping @MainActor () -> [String: String] = {
       ProcessInfo.processInfo.environment
     }
   ) {
     self.registry = registry
+    self.isForwarded = isForwarded
     self.defaultTerminalCWD = defaultTerminalCWD
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
@@ -401,7 +404,7 @@ public final class TerminalRuntimeBootstrap {
     switch paneContent.kind {
     case .terminal:
       prepareLocalTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
-    case .sshTerminal:
+    case .sshTerminal where !isForwarded:
       prepareSSHTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
     default:
       return
@@ -413,8 +416,11 @@ public final class TerminalRuntimeBootstrap {
     in workspaceTabID: WorkspaceTabID,
     isRestoredLaunch: Bool
   ) {
-    let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
-    let requestedCWD = terminalCWD(for: paneContent, in: workspaceTabID)
+    let environment = isForwarded ? [:] : terminalEnvironment(for: paneContent, in: workspaceTabID)
+    let requestedCWD = isForwarded
+      ? paneContent.terminalContext?.effectiveCWD ?? defaultTerminalCWD
+      : terminalCWD(for: paneContent, in: workspaceTabID)
+    let remoteCWD = isForwarded && requestedCWD != defaultTerminalCWD ? requestedCWD : nil
     let shouldRecordRestoredPreparation =
       isRestoredLaunch && recordedRestoredPreparationPaneIDs.insert(paneContent.id).inserted
     let result = registry.prepareLocalTerminal(
@@ -426,7 +432,8 @@ public final class TerminalRuntimeBootstrap {
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
         effectiveConfiguration: configResolver?(
-          paneContent, environment, configurationProvider?() ?? configuration)
+          paneContent, environment, configurationProvider?() ?? configuration),
+        remoteCWD: remoteCWD
       )
     )
     if shouldRecordRestoredPreparation {

@@ -1,6 +1,12 @@
 import Foundation
+import IbudoAppShell
+import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @MainActor
@@ -28,6 +34,229 @@ final class RemoteServersRuntimeTests: XCTestCase {
     try await runtime.add(profileID: Stub.profileID)
     let addRequests = await transport.addRequests
     XCTAssertEqual(addRequests, 1)
+  }
+
+  func testOfflineRotationAndConflictReplaceTheGraphWithoutClosingTerminals() async throws {
+    let remoteID = "mini-installation"
+    let old = ServerIdentity(serverID: remoteID, epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let first = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: old)
+    let next = SessionPersistenceTransport(
+      replies: [
+        .unavailable("storage_bootstrap_required"), .layout("after-rotation", rows), .conflict,
+        .layout("after-conflict", rows),
+      ], identity: old)
+    let viewer = SessionPersistenceTransport(replies: [])
+    var reads = 0
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      reads += 1
+      return try await Self.load(reads == 1 ? first : next, epoch: epoch)
+    }
+    var adapters: [RecordingClosePolicyTerminalRuntimeAdapter] = []
+    configure(runtime) { connection in
+      guard case .forwarded = connection else {
+        XCTFail("A remote graph must use a forwarded connection")
+        return RecordingClosePolicyTerminalRuntimeAdapter()
+      }
+      let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+      adapter.onTerminate = { _ in XCTFail("Retiring a graph terminated a shell") }
+      adapters.append(adapter)
+      return adapter
+    }
+    let savedID = UUID()
+    runtime.apply(try listing(savedID, owner: old), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let previous = try XCTUnwrap(runtime.graph(for: remoteID))
+    let surface = try XCTUnwrap(previous.selectedSurface())
+    XCTAssertEqual(adapters[0].prepareRequests.first?.remoteCWD, "/repo")
+    XCTAssertTrue(adapters[0].prepareRequests.allSatisfy { $0.environment.isEmpty })
+
+    runtime.apply(try listing(savedID, owner: old, connected: false), identity: viewer.identity)
+    XCTAssertTrue(runtime.graph(for: remoteID) === previous)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
+    XCTAssertEqual(
+      previous.dispatch(ActionRequest(id: "workspace.create")),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertNotEqual(surface.performSplitRight(targetPaneContentID: "pane-a"), .succeeded)
+    XCTAssertEqual(previous.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, 2)
+    assertSuccess(
+      previous.dispatch(
+        ActionRequest(
+          id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-b")])))
+    let oldCalls = await first.submissions.map(\.method)
+    XCTAssertEqual(oldCalls, ["read"])
+
+    runtime.apply(
+      try listing(savedID, owner: old, socket: "/fixture/rotated.sock"), identity: viewer.identity)
+    let blocked = WorkspaceSwitcherSection.Status.unavailable(
+      reason: "Open Ibudo on Mini to prepare its workspace storage.")
+    try await waitUntil { runtime.workspaceSections.first?.status == blocked }
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
+    try await runtime.retry(serverID: remoteID)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let reconnected = try XCTUnwrap(runtime.graph(for: remoteID))
+    XCTAssertNotEqual(reconnected.id, previous.id)
+    XCTAssertEqual(reconnected.tabStripModel.selectedTabID, "tab-b")
+    XCTAssertEqual(Set(adapters[0].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
+    XCTAssertTrue(adapters[0].closeRequests.isEmpty)
+    XCTAssertNil(runtime.graph(for: viewer.identity.serverID))
+
+    assertSuccess(reconnected.dispatch(ActionRequest(id: "workspace.create")))
+    XCTAssertEqual(adapters[1].prepareRequests.last?.requestedCWD, "/remote-home")
+    XCTAssertNil(adapters[1].prepareRequests.last?.remoteCWD)
+    try await waitUntil {
+      runtime.workspaceSections.first?.status == .connected
+        && runtime.graph(for: remoteID)?.id != reconnected.id
+    }
+    let rebuilt = try XCTUnwrap(runtime.graph(for: remoteID))
+    XCTAssertEqual(rebuilt.workspaceStore.workspaces.count, 1)
+    XCTAssertEqual(rebuilt.tabStripModel.selectedTabID, "tab-b")
+    let newCalls = await next.submissions
+    XCTAssertEqual(newCalls.map(\.method), ["read", "read", "replace", "read"])
+    XCTAssertEqual(newCalls[2].revision, "after-rotation")
+
+    runtime.apply(try listing(nil, owner: old), identity: viewer.identity)
+    XCTAssertNil(runtime.graph(for: remoteID))
+    XCTAssertTrue(runtime.workspaceSections.isEmpty)
+    XCTAssertEqual(Set(adapters[2].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
+    let localCalls = await viewer.submissions
+    XCTAssertTrue(localCalls.isEmpty)
+  }
+
+  func testForwardedDispatchRefusesTheLocalHandlersAndService() async throws {
+    var rows = try SessionRestoreFixture.validTwoTabRows()
+    let terminalRow = try XCTUnwrap(rows.paneTabs.last)
+    var payload = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(terminalRow.payload.utf8)) as? [String: Any])
+    payload["kind"] = PaneKind.browser.rawValue
+    rows.paneTabs[rows.paneTabs.count - 1] = SessionPaneTabRow(
+      id: terminalRow.id, workspaceTabID: terminalRow.workspaceTabID,
+      position: terminalRow.position, kind: PaneKind.browser.rawValue,
+      payload: String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self),
+      updatedAt: terminalRow.updatedAt)
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("renamed"),
+    ])
+    let localTransport = LocalRequestSpy()
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: .init(transport: localTransport)),
+      shellActions: ShellActionHandlers(
+        openCommandPalette: ShellActionHandlers.unavailable.openCommandPalette,
+        copyActionContext: ShellActionHandlers.unavailable.copyActionContext,
+        openSettings: { _ in
+          XCTFail("Forwarded dispatch reached the local Settings handler")
+          return .succeeded(ActionDispatchReceipt(actionID: "settings.open"))
+        }))
+    let localDispatcher = local.commandRoutingRuntime.dispatcher
+    let runtime = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    runtime.apply(
+      try listing(UUID(), owner: transport.identity),
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let remote = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+    let localSidebarBefore = local.workspaceTabStore.selectedTab?.sidebarState
+    let remoteSidebarBefore = remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState
+
+    for id: ActionID in [
+      "settings.open", "workspace_tab.toggle_files_sidebar", "ssh.connect_profile",
+    ] {
+      XCTAssertTrue(localDispatcher.registry.contains(id: id))
+      XCTAssertFalse(remote.actionRegistry.contains(id: id))
+      let result = try await remote.dispatchAsync(
+        ActionRequest(id: id), context: remote.actionContext())
+      XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    }
+    XCTAssertEqual(local.workspaceTabStore.selectedTab?.sidebarState, localSidebarBefore)
+    XCTAssertEqual(
+      remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState, remoteSidebarBefore)
+    let localCalls = await localTransport.requests
+    let remoteCalls = await transport.submissions.map(\.method)
+    XCTAssertEqual(localCalls, 0)
+    XCTAssertEqual(remoteCalls, ["read"])
+
+    assertSuccess(remote.dispatch(ActionRequest(id: "workspace.create")))
+    try await remote.sessionWriter.finishSaving()
+    let saved = await transport.submissions.last?.snapshot
+    let browser = saved?.paneTabs.first(where: { $0.id == terminalRow.id })
+    XCTAssertEqual(browser?.kind, PaneKind.browser.rawValue)
+  }
+
+  private func configure(
+    _ runtime: RemoteServersRuntime,
+    adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter
+  ) {
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    runtime.configureWorkspaceLoading(
+      viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: adapter)
+  }
+
+  private static func load(
+    _ transport: SessionPersistenceTransport, epoch: String
+  ) async throws -> RemoteServersRuntime.LayoutLoad {
+    let info = try JSONDecoder().decode(
+      ServerInfo.self,
+      from: JSONSerialization.data(
+        withJSONObject: [
+          "hostname": "mini", "home": "/remote-home", "os": "darwin",
+          "methods": Array(ServerSessionService.methods), "hostDefaults": true,
+        ]))
+    let handshake = ServerHandshake(
+      info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 1))
+    let loaded = try await ServerSessionService.loadForwarded(
+      client: .init(transport: transport), handshake: handshake, expectedEpoch: epoch)
+    return (handshake, loaded.service, loaded.layout)
+  }
+
+  private func listing(
+    _ id: UUID?, owner: ServerIdentity, connected: Bool = true,
+    socket: String = "/fixture/first.sock"
+  ) throws -> RemoteServersSnapshot {
+    let servers: [[String: Any]] =
+      id.map {
+        [
+          [
+            "id": $0.uuidString, "profileID": Stub.profileID.uuidString, "displayName": "Mini",
+            "installationID": owner.serverID, "status": connected ? "connected" : "offline",
+            "endpoint": ["socketPath": socket, "epoch": owner.epoch],
+          ]
+        ]
+      } ?? []
+    return try JSONDecoder().decode(
+      RemoteServersSnapshot.self,
+      from: JSONSerialization.data(
+        withJSONObject: [
+          "local": ["hostname": "viewer", "protocolVersion": 3], "servers": servers,
+        ]))
+  }
+
+  private func waitUntil(_ predicate: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if predicate() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Expected the graph transition to complete")
+  }
+
+  private func assertSuccess(_ result: ActionDispatchResult) {
+    guard case .succeeded = result else { return XCTFail("Action failed: \(result)") }
+  }
+
+  private actor LocalRequestSpy: ServerServiceTransport {
+    private(set) var requests = 0
+
+    func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+      requests += 1
+      throw ServerServiceError.unsupported
+    }
   }
 
   private actor Stub: ServerServiceTransport {

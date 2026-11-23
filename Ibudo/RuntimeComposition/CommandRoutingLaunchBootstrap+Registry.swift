@@ -855,3 +855,68 @@ extension CommandRoutingLaunchBootstrap {
     }
   }
 }
+
+@MainActor
+extension CommandRoutingLaunchBootstrap {
+  static func makeForwardedRegistry(for graph: ForwardedWorkspaceGraph) throws -> ActionRegistry {
+    let workspaceHandler: ActionHandler = { [weak graph] request, context, confirmation in
+      MainActor.assumeIsolated {
+        graph?.performWorkspaceAction(request, context: context, confirmation: confirmation)
+          ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      }
+    }
+    let store = graph.workspaceStore
+    let selectedStore: @MainActor () -> WorkspaceTabStore = { store.selectedTabStore }
+    let targetStore: WorkspaceTabStoreForActionContextProvider = { context in
+      context.workspaceTab.flatMap { store.workspace(containingTabID: $0.id)?.tabStore }
+    }
+    let bootstrap = graph.terminalBootstrap
+    let registry = graph.terminalRuntimeRegistry
+    let tabActions = WorkspaceTabActionHandlers.storeBacked(
+      storeProvider: selectedStore, storeProviderForContext: targetStore,
+      terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
+      focusPaneKeyboardOwner: { [weak graph] tabID, paneID, _ in
+        graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      })
+    let paneActions = PaneActionHandlers.storeBacked(
+      storeProvider: selectedStore, storeProviderForContext: targetStore,
+      terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
+      claimPaneKeyboardFocus: { [weak graph] tabID, paneID, _, _ in
+        graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      },
+      isPaneKeyboardFocused: { [weak graph] tabID, paneID, _ in
+        graph?.paneHasKeyboardFocus(paneID, in: tabID) == true
+      },
+      surfaceForTab: graph.surfaceRegistry.surface(for:))
+    let descriptors = BuiltInActions.descriptors(
+      shellActions: .unavailable,
+      workspaceActions: WorkspaceActionHandlers(
+        create: workspaceHandler, select: workspaceHandler, rename: workspaceHandler,
+        delete: workspaceHandler, next: workspaceHandler, previous: workspaceHandler),
+      workspaceTabActions: tabActions, paneActions: paneActions)
+    let supported = descriptors.filter {
+      switch $0.category {
+      case .workspace: $0.id.rawValue.hasPrefix("workspace.")
+      case .workspaceTab: !$0.id.rawValue.hasSuffix("_sidebar")
+      case .pane: $0.id.rawValue.hasPrefix("pane.")
+      case .terminal: $0.id == "terminal.new_pane"
+      default: false
+      }
+    }
+    return try ActionRegistry(descriptors: supported.map { descriptor in
+      ActionDescriptor(
+        id: descriptor.id, title: descriptor.title, category: descriptor.category,
+        context: descriptor.context, payloadSchema: descriptor.payloadSchema,
+        sideEffects: descriptor.sideEffects, requiresConfirmation: descriptor.requiresConfirmation,
+        confirmationPrompt: descriptor.confirmationPrompt, recordsActivity: descriptor.recordsActivity,
+        availability: { [weak graph] request, context in
+          MainActor.assumeIsolated {
+            guard let graph else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+            if let refusal = graph.actionRefusal(request.id) { return .unavailable(refusal) }
+            return descriptor.availability(request, context)
+          }
+        },
+        asyncHandler: descriptor.asyncHandler, handler: descriptor.handler)
+    })
+  }
+}

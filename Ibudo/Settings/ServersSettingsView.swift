@@ -27,7 +27,6 @@ struct ServersSettingsView: View {
       }
       Button("Add Server…") { showsAddServer = true }
     }
-    .task { await runtime.observe() }
     .sheet(item: $details) { row in
       RemoteServerDetailsSheet(runtime: runtime, initialRow: row)
     }
@@ -57,7 +56,7 @@ struct ServersSettingsView: View {
         } else {
           Text(row.status.title).foregroundStyle(.secondary)
         }
-        Button("Retry") { change(row) { try await runtime.retry(row.id) } }
+        Button("Retry") { change(row) { try await runtime.retry(serverID: row.installationID) } }
           .disabled(row.status == .connecting || pending.contains(row.id))
         Button("Remove", role: .destructive) { removal = row }
           .disabled(pending.contains(row.id))
