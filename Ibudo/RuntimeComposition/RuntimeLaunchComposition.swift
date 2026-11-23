@@ -290,6 +290,7 @@ enum RuntimeLaunchComposition {
     }
     runtime.scheduleGitFocusedRepoRuntimeReconcile()
     runtime.scheduleDiffRuntimeReconcile()
+    coordinator.seedServerBaselineIfPreservingStartupRows()
     AppShellRestorer.finishStartupPreservation(
       ifRestored: persistence.workspaceLaunchState,
       coordinator: coordinator

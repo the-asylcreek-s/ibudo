@@ -137,7 +137,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
 
   func testConfirmedResetDispatchUsesTheServer() async throws {
     let transport = SessionPersistenceTransport(
-      replies: [.read("current", terminal: "terminal"), .mutation("reset")])
+      replies: [.read("current", terminal: "terminal"), .mutation("reset"), .mutation("new")])
     let database = try StorageTestFixture.migratedDatabase()
     let root = makeViewStateRoot()
     let serverID = transport.identity.serverID
@@ -147,9 +147,14 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(viewState.load(legacy), legacy)
     XCTAssertEqual(otherServer.load(legacy), legacy)
 
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
+    let restorePlan = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
+    let writer = try makeWriter(transport, database: database, viewState: viewState)
+    let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil, database: database,
-      serverSessionPersistence: makeWriter(transport, database: database, viewState: viewState))
+      filesServices: .localFixture, configuration: nil, database: database,
+      restorePlan: restorePlan, serverSessionPersistence: writer,
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter })
     let request = ActionRequest(id: "diagnostics.reset_session_restore")
     let dispatcher = runtime.commandRoutingRuntime.dispatcher
     let context = runtime.currentActionContext(focusedWindowID: "window")
@@ -168,7 +173,10 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(after.map(\.method), ["read", "reset"])
     XCTAssertEqual(after.last?.resetTerminals, ["terminal"])
 
-    let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
+    assertDispatch(ActionRequest(id: "workspace_tab.select", payload: [
+      "workspace_tab_id": .string("tab-b"),
+    ]), to: runtime)
+
     let resetPlan = try planner.plan(
       from: SessionViewStateStore(root: root, serverID: serverID).load(legacy),
       restoreOnStartup: .lastSession)
@@ -178,14 +186,24 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertNil(resetPlan.window?.frame)
     XCTAssertEqual(
       resetPlan.workspaces.first?.tabs.first?.sidebarState, RightSidebarTabState())
-    XCTAssertEqual(otherPlan, try planner.plan(from: legacy, restoreOnStartup: .lastSession))
+    XCTAssertEqual(resetPlan.workspaces.first?.selectedTabID, "tab-a")
+    XCTAssertEqual(otherPlan, restorePlan)
+    let afterSelection = await transport.submissions
+    XCTAssertEqual(afterSelection.map(\.method), ["read", "reset"])
+
+    assertDispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("New")]),
+      to: runtime)
+    try await writer.finishSaving()
+    let afterCreation = await transport.submissions
+    XCTAssertEqual(afterCreation.map(\.method), ["read", "reset", "replace"])
+    XCTAssertEqual(afterCreation.last?.revision, "reset")
   }
 
   func testAppRootsKeepSeparateWorkspaceAndTabSelectionOnTheSameLayout() async throws {
     let root = makeViewStateRoot()
     let firstRoot = root.appendingPathComponent("first")
     let secondRoot = root.appendingPathComponent("second")
-    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
+    let transport = SessionPersistenceTransport(replies: [])
     let serverID = transport.identity.serverID
     let first = SessionViewStateStore(root: firstRoot, serverID: serverID)
     let second = SessionViewStateStore(root: secondRoot, serverID: serverID)
@@ -209,21 +227,176 @@ final class ServerSessionPersistenceTests: XCTestCase {
     _ = store.selectWorkspace(feature)
     let changed = try projection.snapshot(from: store, selectedWindowID: "window", now: Date())
     let writer = try makeWriter(transport, viewState: first)
+    writer.seedSharedBaseline(legacy)
     XCTAssertTrue(writer.enqueue(changed) { _ in })
     try await writer.finishSaving()
     XCTAssertFalse(writer.failed)
+    let submissions = await transport.submissions
+    XCTAssertTrue(submissions.isEmpty)
 
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
     let reopenedFirst = try planner.plan(
-      from: SessionViewStateStore(root: firstRoot, serverID: serverID).load(changed),
+      from: SessionViewStateStore(root: firstRoot, serverID: serverID).load(legacy),
       restoreOnStartup: .lastSession)
     let reopenedSecond = try planner.plan(
-      from: SessionViewStateStore(root: secondRoot, serverID: serverID).load(changed),
+      from: SessionViewStateStore(root: secondRoot, serverID: serverID).load(legacy),
       restoreOnStartup: .lastSession)
     XCTAssertEqual(reopenedFirst.selectedWorkspaceID, feature)
     XCTAssertEqual(reopenedFirst.workspaces.first?.selectedTabID, alternateTab)
     XCTAssertEqual(reopenedSecond.selectedWorkspaceID, .init("base"))
     XCTAssertEqual(reopenedSecond.workspaces.first?.selectedTabID, baseTab)
+  }
+
+  func testViewCapturesStayLocalAndWorkspaceRenameSendsOneStrippedReplacement() async throws {
+    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
+    let root = makeViewStateRoot()
+    let serverID = transport.identity.serverID
+    let viewState = SessionViewStateStore(root: root, serverID: serverID)
+    let database = try StorageTestFixture.migratedDatabase()
+    let writer = try makeWriter(transport, database: database, viewState: viewState)
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
+    var legacy = try SessionRestoreFixture.validTwoTabRows()
+    let feature = try SessionRestoreFixture.rows(
+      workspaceRows: [SessionRestoreFixture.workspaceRow(
+        id: "feature", position: 2, name: "Feature", selectedTabID: "tab-feature")],
+      tabs: [SessionRestoreFixture.tabPayload(id: "tab-feature")],
+      tabWorkspaceIDs: ["feature"],
+      panes: [SessionRestoreFixture.panePayload(id: "pane-feature", tabID: "tab-feature")],
+      layouts: [SessionRestoreFixture.layoutPayload(
+        tabID: "tab-feature", paneIDs: ["pane-feature"], slotIDs: ["slot-feature"])])
+    legacy.workspaces += feature.workspaces
+    legacy.workspaceTabs += feature.workspaceTabs
+    legacy.paneTabs += feature.paneTabs
+    legacy.layoutSnapshots += feature.layoutSnapshots
+    let restorePlan = try planner.plan(from: viewState.load(legacy), restoreOnStartup: .lastSession)
+    var metadata = SessionWindowMetadata()
+    let scheduler = TestSessionPersistenceScheduler()
+    let adapter = RecordingSessionRestoreTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil, database: database,
+      restorePlan: restorePlan, serverSessionPersistence: writer,
+      windowMetadataProvider: {
+        SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID,
+          metadata: metadata)
+      },
+      sessionPersistenceScheduler: scheduler,
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter })
+    let coordinator = try XCTUnwrap(runtime.sessionPersistenceCoordinator)
+
+    let actions: [(ActionID, [String: ActionPayload])] = [
+      ("workspace.select", ["workspace_id": .string("feature")]),
+      ("workspace.select", ["workspace_id": .string("base")]),
+      ("workspace_tab.select", ["workspace_tab_id": .string("tab-b")]),
+      ("workspace_tab.select", ["workspace_tab_id": .string("tab-a")]),
+      ("pane.focus", ["workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b")]),
+    ]
+    for (id, payload) in actions {
+      assertDispatch(ActionRequest(id: id, payload: payload), to: runtime)
+      let saved = await coordinator.writeNowAndWait(reason: id.rawValue)
+      XCTAssertTrue(saved)
+      let submissions = await transport.submissions
+      XCTAssertTrue(submissions.isEmpty, "Unexpected shared replacement for \(id)")
+    }
+
+    let frame = SessionWindowFramePayloadV1(x: 50, y: 60, width: 1000, height: 800)
+    metadata.frame = frame
+    coordinator.scheduleDebouncedWrite(reason: "window.metadata")
+    scheduler.runScheduled()
+    let saved = await coordinator.writeNowAndWait(reason: "window_metadata_barrier")
+    XCTAssertTrue(saved)
+    let beforeRename = await transport.submissions
+    XCTAssertTrue(beforeRename.isEmpty)
+
+    let reopened = try planner.plan(
+      from: SessionViewStateStore(root: root, serverID: serverID).load(legacy),
+      restoreOnStartup: .lastSession)
+    XCTAssertEqual(reopened.window?.frame, CGRect(x: 50, y: 60, width: 1000, height: 800))
+    XCTAssertEqual(
+      reopened.workspaces.first?.tabs.first?.focusState.selectedPaneContentID, "pane-b")
+
+    assertDispatch(ActionRequest(id: "workspace.rename", payload: [
+      "workspace_id": .string("feature"), "name": .string("Renamed"),
+    ]), to: runtime)
+    try await writer.finishSaving()
+    let afterRename = await transport.submissions
+    XCTAssertEqual(afterRename.map(\.method), ["replace"])
+    let shared = try XCTUnwrap(afterRename.first?.snapshot).storageRows
+    let sharedPlan = try planner.plan(from: shared, restoreOnStartup: .lastSession)
+    XCTAssertEqual(sharedPlan.workspaces.last?.name, "Renamed")
+    XCTAssertNil(sharedPlan.window?.frame)
+    let sharedTab = try XCTUnwrap(shared.workspaceTabs.first)
+    XCTAssertFalse(sharedTab.payload.contains("selectedPaneContentID"))
+    XCTAssertFalse(try XCTUnwrap(shared.layoutSnapshots.first).payload.contains("selectedSlotID"))
+  }
+
+  func testQuitFlushSendsRevertAfterInflightSharedChange() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [.mutation("second"), .mutation("third")], pauseFirstSubmit: true)
+    let root = makeViewStateRoot()
+    let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
+    let store = WorkspaceStore(defaultTerminalCWD: "/repo")
+    _ = store.createWorkspace(name: "Original")
+    let feature = store.selectedWorkspaceID
+    let original = try SessionSnapshotProjection().snapshot(
+      from: store, selectedWindowID: "main-window", now: Date())
+    XCTAssertEqual(viewState.load(original), original)
+    let writer = try makeWriter(transport, viewState: viewState)
+    writer.seedSharedBaseline(original)
+    let coordinator = SessionPersistenceCoordinator(
+      sessionStore: nil, serverSessionPersistence: writer,
+      writeSnapshotProvider: { SessionPersistenceWriteSnapshot(workspaceStore: store) },
+      actionRegistry: try ActionRegistry(descriptors: []))
+
+    _ = store.renameWorkspace(feature, name: "Changed")
+    XCTAssertTrue(coordinator.writeNow(reason: "rename"))
+    await transport.waitForFirstSubmit()
+    _ = store.renameWorkspace(feature, name: "Original")
+    coordinator.flushForAppTermination()
+    await transport.resumeFirstSubmit()
+    try await writer.finishSaving()
+
+    let submissions = await transport.submissions
+    XCTAssertEqual(submissions.map(\.revision), ["first", "second"])
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
+    let names = try submissions.map {
+      try planner.plan(
+        from: XCTUnwrap($0.snapshot).storageRows, restoreOnStartup: .lastSession
+      ).workspaces.last?.name
+    }
+    XCTAssertEqual(names, ["Changed", "Original"])
+  }
+
+  func testFailedImportKeepsLegacyRowsInSharedReplacements() async throws {
+    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
+    let root = makeViewStateRoot()
+    try Data("not a directory".utf8).write(to: root)
+    let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
+    let legacy = try SessionRestoreFixture.validTwoTabRows()
+    XCTAssertEqual(viewState.load(legacy), legacy)
+
+    let writer = try makeWriter(transport, viewState: viewState)
+    XCTAssertTrue(writer.enqueue(legacy) { _ in })
+    try await writer.finishSaving()
+
+    let submissions = await transport.submissions
+    XCTAssertEqual(submissions.map(\.method), ["replace"])
+    XCTAssertEqual(submissions.first?.windowPayload, legacy.windows.first?.payload)
+    XCTAssertFalse(writer.failed)
+  }
+
+  private func assertDispatch(
+    _ request: ActionRequest, to runtime: IbudoRuntime,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let context = runtime.currentActionContext()
+    let result = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
+      request
+    ) {
+      runtime.actionDispatcher.dispatch(request, context: context)
+    }
+    runtime.postDispatchObserver?(request, result)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)),
+      file: file, line: line)
   }
 
   private func makeViewStateRoot() -> URL {
@@ -287,7 +460,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     let method: String
     let revision: String?
     let resetTerminals: [String]?
-    let windowPayload: String?
+    let snapshot: ServerSessionSnapshot?
+    var windowPayload: String? { snapshot?.windows.first?.payload }
   }
 
   let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
@@ -337,12 +511,14 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       input.append(try XCTUnwrap(Data(base64Encoded: data)))
     case "session.exchange.submit":
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
-      let layout = body["snapshot"] as? [String: Any]
-      let windows = layout?["windows"] as? [[String: Any]]
+      let snapshot = try body["snapshot"].map {
+        try JSONDecoder().decode(
+          ServerSessionSnapshot.self, from: JSONSerialization.data(withJSONObject: $0))
+      }
       submissions.append(Submission(
         method: method, revision: body["expectedSessionRevision"] as? String,
         resetTerminals: body["resetTerminals"] as? [String],
-        windowPayload: windows?.first?["payload"] as? String))
+        snapshot: snapshot))
       if pauseFirstSubmit && submissions.count == 1 {
         await withCheckedContinuation {
           firstSubmit = $0

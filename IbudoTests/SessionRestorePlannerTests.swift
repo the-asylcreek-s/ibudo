@@ -547,25 +547,39 @@ final class SessionRestorePlannerTests: XCTestCase {
 
   func testViewStateRoundTripsLegacyPlanAndIgnoresRemovedTab() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let preview = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/repo/README.md"),
+      scroll: FilePreviewScrollPosition(line: 7, column: 3, verticalOffset: 98),
+      selection: FilePreviewSelection(start: 20, end: 24))
+    var changesPane = SessionRestoreFixture.panePayload(
+      id: "pane-changes", tabID: "tab-b", kind: .changes, terminalContext: nil)
+    changesPane.changesContext = ChangesPaneContext(
+      repoRoot: "/repo", sourceWorkspaceID: "base", sourceWorkspaceTabID: "tab-b",
+      sourcePaneContentID: "pane-c", selectedFile: "README.md",
+      fileRailState: try ChangesPaneFileRailState(isVisible: true, filterText: "read"),
+      rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "README.md"]))
     let legacy = try SessionRestoreFixture.legacyFlatRows(
       selectedTabID: "tab-b",
       tabs: [
         SessionRestoreFixture.tabPayload(
-          id: "tab-a", focusedPaneID: "pane-a",
+          id: "tab-a", lastProgramTitle: "zsh", focusedPaneID: "pane-a",
           sidebarState: RightSidebarTabState(
             activeMode: .git, isVisible: true, modeWidths: [.git: 320])),
         SessionRestoreFixture.tabPayload(id: "tab-b", focusedPaneID: "pane-c"),
       ],
       panes: [
         SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a"),
-        SessionRestoreFixture.panePayload(id: "pane-b", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(
+          id: "pane-b", tabID: "tab-a", kind: .filePreview, terminalContext: nil,
+          filePreviewContext: preview),
         SessionRestoreFixture.panePayload(id: "pane-c", tabID: "tab-b"),
+        changesPane,
       ],
       layouts: [
         SessionRestoreFixture.layoutPayload(
           tabID: "tab-a", paneIDs: ["pane-a", "pane-b"], slotIDs: ["slot-a", "slot-b"]),
         SessionRestoreFixture.layoutPayload(
-          tabID: "tab-b", paneIDs: ["pane-c"], slotIDs: ["slot-c"]),
+          tabID: "tab-b", paneIDs: ["pane-c", "pane-changes"], slotIDs: ["slot-c", "slot-d"]),
       ])
     let original = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
     let state = SessionViewStateRows.extract(legacy)
@@ -576,6 +590,15 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(neutral.workspaces.first?.selectedTabID, "tab-a")
     XCTAssertNil(neutral.window?.frame)
     XCTAssertEqual(neutral.restoredTerminalPaneIDs, original.restoredTerminalPaneIDs)
+    let neutralPanes = neutral.workspaces.flatMap(\.tabs).flatMap(\.paneContents)
+    XCTAssertEqual(
+      neutralPanes.first { $0.id == "pane-b" }?.filePreviewContext?.location,
+      preview.location)
+    XCTAssertEqual(
+      neutralPanes.first { $0.id == "pane-b" }?.filePreviewContext?.scroll,
+      FilePreviewScrollPosition())
+    XCTAssertNil(neutralPanes.first { $0.id == "pane-changes" }?.changesContext?.selectedFile)
+    XCTAssertFalse(try XCTUnwrap(shared.workspaceTabs.first).payload.contains("lastProgramTitle"))
     XCTAssertEqual(
       neutral.workspaces.first?.tabs.map { $0.layoutState.root },
       original.workspaces.first?.tabs.map { $0.layoutState.root })

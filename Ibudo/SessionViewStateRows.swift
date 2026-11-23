@@ -128,9 +128,19 @@ enum SessionViewStateRows {
     try applying(state, to: rows)
   }
 
-  private static func applying(_ state: SessionViewState?, to rows: SessionRowSnapshot) throws
-    -> SessionRowSnapshot
-  {
+  static func sharedContent(_ rows: SessionRowSnapshot) throws -> SessionRowSnapshot {
+    var result = try applying(nil, to: rows.withUpdatedAt(.distantPast), comparing: true)
+    result.windows.sort { $0.id < $1.id }
+    result.workspaces.sort { $0.id < $1.id }
+    result.workspaceTabs.sort { $0.id < $1.id }
+    result.paneTabs.sort { $0.id < $1.id }
+    result.layoutSnapshots.sort { $0.workspaceTabID < $1.workspaceTabID }
+    return result
+  }
+
+  private static func applying(
+    _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false
+  ) throws -> SessionRowSnapshot {
     var result = rows
     let workspacesByWindow = Dictionary(grouping: rows.workspaces, by: \.windowID)
     let tabsByWindow = Dictionary(grouping: rows.workspaceTabs, by: \.windowID)
@@ -149,7 +159,10 @@ enum SessionViewStateRows {
             ?? (id == "base" && rows.workspaces.isEmpty ? id : nil)
         } ?? neutral
       var patched = false
-      let payload = try patch(row.payload, versions: [1, 2], recovering: state != nil) { json in
+      let payload = try patch(
+        row.payload, versions: [1: SessionWindowPayloadV1.self, 2: SessionWindowPayloadV2.self],
+        recovering: state != nil, comparing: comparing
+      ) { json in
         patched = true
         let legacy = json["version"] as? Int == 1
         json[legacy ? "workspaceID" : "selectedWorkspaceID"] = selected
@@ -169,7 +182,10 @@ enum SessionViewStateRows {
 
     result.workspaces = try rows.workspaces.map { row in
       let view = state?.workspaces[workspaceID(row.id)]
-      let payload = try patch(row.payload, versions: [1], recovering: state != nil) { json in
+      let payload = try patch(
+        row.payload, versions: [1: SessionWorkspacePayloadV1.self],
+        recovering: state != nil, comparing: comparing
+      ) { json in
         json["selectedWorkspaceTabID"] = view.flatMap { view in
           guard view.windowID == row.windowID else { return nil }
           return tabsByWindow[row.windowID]?.contains {
@@ -188,7 +204,11 @@ enum SessionViewStateRows {
       }
       let panes = panesByTab[row.id] ?? []
       let paneIDs = Set(panes.map(\.id))
-      let payload = try patch(row.payload, versions: [1, 2], recovering: state != nil) { json in
+      let payload = try patch(
+        row.payload,
+        versions: [1: SessionWorkspaceTabPayloadV1.self, 2: SessionWorkspaceTabPayloadV2.self],
+        recovering: state != nil, comparing: comparing
+      ) { json in
         json["focusedPaneContentID"] = nil
         json["selectedPaneContentID"] = view?.selectedPaneID.flatMap {
           paneIDs.contains($0) ? $0 : nil
@@ -207,7 +227,10 @@ enum SessionViewStateRows {
     }
 
     result.paneTabs = try rows.paneTabs.map { row in
-      let payload = try patch(row.payload, versions: [1], recovering: state != nil) { json in
+      let payload = try patch(
+        row.payload, versions: [1: SessionPanePayloadV1.self],
+        recovering: state != nil, comparing: comparing
+      ) { json in
         if var preview = json["filePreviewContext"] as? JSON {
           let view = state?.previews[row.id].flatMap {
             $0.tabID == row.workspaceTabID && row.kind == PaneKind.filePreview.rawValue ? $0 : nil
@@ -243,9 +266,12 @@ enum SessionViewStateRows {
         return layout
       }
       let paneIDs = Set((panesByTab[tabID] ?? []).map(\.id))
-      let payload = try patch(row.payload, versions: [1], recovering: state != nil) { json in
+      let payload = try patch(
+        row.payload, versions: [1: SessionLayoutPayloadV1.self],
+        recovering: state != nil, comparing: comparing
+      ) { json in
         guard var layout = json["layoutState"] as? JSON else { return }
-        let leafIDs = Set(leafSlotIDs(layout["root"] as? JSON))
+        let leafIDs = Set(view == nil ? [] : leafSlotIDs(layout["root"] as? JSON))
         layout["selectedSlotID"] = view?.selectedSlotID.flatMap { leafIDs.contains($0) ? $0 : nil }
         layout["lastGeometrySnapshot"] = try view?.geometry.map { geometry in
           try fragment(
@@ -256,6 +282,10 @@ enum SessionViewStateRows {
         if let slots = layout["slotRecords"] as? [JSON] {
           layout["slotRecords"] = slots.map { slot in
             var slot = slot
+            if comparing {
+              slot["createdAt"] = nil
+              slot["updatedAt"] = nil
+            }
             slot["selectedContentID"] = (slot["id"] as? String).flatMap { id in
               guard leafIDs.contains(id), let selected = view?.selectedContentBySlot[id],
                 paneIDs.contains(selected),
@@ -293,15 +323,24 @@ enum SessionViewStateRows {
   }
 
   private static func patch(
-    _ payload: String, versions: Set<Int>, recovering: Bool, edit: (inout JSON) throws -> Void
+    _ payload: String, versions: [Int: any Decodable.Type], recovering: Bool, comparing: Bool,
+    edit: (inout JSON) throws -> Void
   ) throws -> String {
-    guard var json = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? JSON,
-      let version = json["version"] as? Int, versions.contains(version)
+    let data = Data(payload.utf8)
+    guard var json = (try? JSONSerialization.jsonObject(with: data)) as? JSON,
+      let version = json["version"] as? Int, let payloadType = versions[version]
     else {
       if recovering { return payload }
       throw CocoaError(.coderInvalidValue)
     }
+    // Preserve the planner's recovery path for rows whose legacy payload could not decode.
+    if recovering,
+      (try? SessionRestoreRowDecoder.makeDecoder().decode(payloadType, from: data)) == nil
+    {
+      return payload
+    }
     try edit(&json)
+    if comparing { json["updatedAt"] = nil }
     return try String(
       decoding: JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]), as: UTF8.self)
   }

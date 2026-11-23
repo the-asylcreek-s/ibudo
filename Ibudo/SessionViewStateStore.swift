@@ -8,7 +8,14 @@ final class SessionViewStateStore {
   private let fileURL: URL
   private let logger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private var state = SessionViewState()
-  private(set) var hasDurableImport = false
+  private var imported = false
+
+  var hasDurableImport: Bool {
+    var isDirectory: ObjCBool = false
+    return imported
+      && FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDirectory)
+      && !isDirectory.boolValue
+  }
 
   init(root: URL, serverID: String) {
     let key = serverID.utf8.map { String(format: "%02x", $0) }.joined()
@@ -21,14 +28,14 @@ final class SessionViewStateStore {
       && rows.paneTabs.isEmpty && rows.layoutSnapshots.isEmpty
     {
       state = SessionViewState()
-      hasDurableImport = persist()
+      imported = persist()
       return rows
     }
-    if let saved = read() {
+    if let saved = imported ? state : read() {
       do {
         let overlaid = try SessionViewStateRows.overlay(saved, on: rows)
         state = saved
-        hasDurableImport = true
+        imported = true
         return overlaid
       } catch {
         logger.warning("Could not restore local session view state: \(error)")
@@ -36,13 +43,13 @@ final class SessionViewStateStore {
     }
 
     state = SessionViewStateRows.extract(rows)
-    hasDurableImport = persist()
+    imported = persist()
     // The first restore still has the source values and their original recovery diagnostics.
     return rows
   }
 
   func capture(_ rows: SessionRowSnapshot) {
-    guard hasDurableImport else { return }
+    guard imported else { return }
     state = SessionViewStateRows.extract(rows)
     _ = persist()
   }

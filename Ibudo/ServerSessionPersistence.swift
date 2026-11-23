@@ -23,6 +23,7 @@ final class ServerSessionPersistence {
   private let database: AppDatabase
   private let viewState: SessionViewStateStore?
   private var revision: String
+  private var sharedBaseline: SessionRowSnapshot?
   private var pending: Write?
   private var worker: Task<Void, Never>?
   private var resetting = false
@@ -38,6 +39,17 @@ final class ServerSessionPersistence {
     self.revision = revision
     self.database = database
     self.viewState = viewState
+  }
+
+  var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
+
+  func seedSharedBaseline(_ snapshot: SessionRowSnapshot) {
+    sharedBaseline = try? SessionViewStateRows.sharedContent(snapshot)
+  }
+
+  func matchesSharedBaseline(_ snapshot: SessionRowSnapshot) -> Bool {
+    guard let sharedBaseline else { return false }
+    return (try? SessionViewStateRows.sharedContent(snapshot)) == sharedBaseline
   }
 
   @discardableResult
@@ -95,6 +107,7 @@ final class ServerSessionPersistence {
     } catch ServerServiceError.remote("session_conflict", _) {
       try await resetCurrentRows()
     }
+    sharedBaseline = nil
     viewState?.clearAfterReset()
   }
 
@@ -111,9 +124,20 @@ final class ServerSessionPersistence {
     while !failed, let write = pending {
       pending = nil
       do {
+        let comparison =
+          usesLocalViewState
+          ? try SessionViewStateRows.sharedContent(write.snapshot) : nil
+        if let comparison, comparison == sharedBaseline {
+          write.complete(.success(()))
+          continue
+        }
+        let rows =
+          comparison == nil
+          ? write.snapshot : try SessionViewStateRows.stripped(write.snapshot)
         let reply = try await service.replace(
-          ServerSessionSnapshot(rows: write.snapshot), expectedRevision: revision)
+          ServerSessionSnapshot(rows: rows), expectedRevision: revision)
         accept(reply)
+        sharedBaseline = comparison
         write.complete(.success(()))
       } catch {
         fail(error)
