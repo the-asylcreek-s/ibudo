@@ -14,6 +14,7 @@ final class ManagedSSHConnectionRuntime {
   private let didUpdate: (PaneContentRecord, WorkspaceTabID) -> Void
   private let didPrepare: (PaneContentID) -> Void
   private let deliversToolComments: Bool
+  private let supportsClose: Bool
   private var tasks: [PaneContentID: Task<Void, Never>] = [:]
   private var acknowledgedResourceCloses: Set<ServerSSHConnectionResource> = []
   private var acknowledgedPendingCloses: Set<ServerSSHPendingConnection> = []
@@ -23,7 +24,7 @@ final class ManagedSSHConnectionRuntime {
     workspaceStore: @escaping () -> WorkspaceStore, persist: @escaping () async -> Bool,
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
-    deliversToolComments: Bool = true
+    deliversToolComments: Bool = true, supportsClose: Bool = true
   ) {
     self.service = service
     self.registry = registry
@@ -32,6 +33,7 @@ final class ManagedSSHConnectionRuntime {
     self.didUpdate = didUpdate
     self.didPrepare = didPrepare
     self.deliversToolComments = deliversToolComments
+    self.supportsClose = supportsClose
   }
 
   func prepare(
@@ -45,6 +47,7 @@ final class ManagedSSHConnectionRuntime {
       do {
         try Task.checkCancellation()
         if context.closePending {
+          guard supportsClose else { throw CloseFailure.unsupported }
           try await closeConnection(context)
           try Task.checkCancellation()
           registry.clearManagedSSHProjection(for: pane.id, reason: .connectionEnded)
@@ -161,6 +164,7 @@ final class ManagedSSHConnectionRuntime {
 
   /// Explicit pane/tab/workspace close only. App termination leaves owner resources running.
   func close(paneIDs: Set<PaneContentID>) async throws {
+    guard supportsClose else { throw CloseFailure.unsupported }
     do {
       try await recordClosePending(paneIDs)
       for paneID in paneIDs {
@@ -181,10 +185,11 @@ final class ManagedSSHConnectionRuntime {
   }
 
   enum CloseFailure: Error {
-    case persistenceUnavailable, ownerChanged, invalidResponse
+    case unsupported, persistenceUnavailable, ownerChanged, invalidResponse
 
     var code: String {
       switch self {
+      case .unsupported: "managed_ssh_close_unsupported"
       case .persistenceUnavailable: "managed_ssh_close_persistence_failed"
       case .ownerChanged: "managed_ssh_close_owner_changed"
       case .invalidResponse: "managed_ssh_close_invalid_response"
@@ -193,6 +198,7 @@ final class ManagedSSHConnectionRuntime {
 
     var message: String {
       switch self {
+      case .unsupported: "The owning server does not support closing SSH connections. The layout was kept."
       case .persistenceUnavailable: "The SSH close intent could not be saved. The layout was kept."
       case .ownerChanged:
         "The SSH owner could not verify the original session. The layout was kept."

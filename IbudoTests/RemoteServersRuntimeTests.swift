@@ -404,7 +404,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     ])
     let (local, remote, _) = try await localControlFixture(
       localTransport: localTransport, remoteTransport: transport,
-      methods: ForwardedWorkspacePanels.profilesMethods)
+      methods: ForwardedWorkspacePanels.profileListMethods.union(["ssh.profiles.create"]))
     await remote.panels.profiles.waitForPendingLoadForTesting()
     let context = remote.actionContext()
     assertSuccess(local.actionDispatcher.dispatch(
@@ -529,7 +529,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
   private static let snippetMethods = [
     "changes.wait", "snippets.exchange.begin", "snippets.exchange.append",
     "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page",
-    "snippets.exchange.release",
+    "snippets.exchange.release", "snippets.list", "snippets.update",
   ]
 
   func testRefusedRemoteActionLeavesLocalActivityUnchanged() async throws {

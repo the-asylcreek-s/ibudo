@@ -559,9 +559,15 @@ struct IbudoApp: App {
             AnyHashable([$0, AnyHashable(panelGeneration), AnyHashable(panelWorkspace)])
           },
           unavailableWorkspacePanels: usesLocalPanels
-            ? [] : ForwardedWorkspacePanels.unavailableModes(for: forwardedPanels)
-              .union(runtime?.forwardedFiles?.supports(ForwardedFilesRuntime.treeMethods) == true
-                ? [] : [.files]),
+            ? [] : Set(PanelModeID.allCases.filter { mode in
+              guard let graph = runtime?.remoteServers.activeGraph else { return true }
+              return graph.actionRefusal(
+                ActionID("workspace_tab.toggle_\(mode.rawValue)_sidebar")) != nil
+            }),
+          unavailableWorkspacePanelActions: (forwardedPanels?.unavailableActions ?? []).union(
+            !usesLocalPanels
+              && runtime?.remoteServers.activeGraph?.actionRefusal("ssh.connect_profile") != nil
+              ? ["ssh.connect_profile"] : []),
           workspaceActivityController: forwardedPanels?.activity,
           sessionLayoutUnsaved: {
             if let graph = runtime?.remoteServers.activeGraph {

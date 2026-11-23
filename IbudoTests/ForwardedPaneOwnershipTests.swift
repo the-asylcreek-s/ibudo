@@ -425,17 +425,51 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await wait("offline detach") { socket.detaches == 3 }
     restored.retire()
 
+    let closeRequest = ActionRequest(id: "pane.close", payload: [
+      "workspace_tab_id": .string(restored.workspaceStore.selectedTabStore.selectedTabID.rawValue),
+      "pane_id": .string(pane.id.rawValue),
+    ])
+    await owner.omitCloseAndConnect()
+    let readOnly = try makeGraph(
+      (try await ServerServiceClient(transport: owner).handshake(), loaded.service, restoredLayout),
+      adapter: adapter, viewStateRoot: root)
+    defer { readOnly.retire() }
+    readOnly.isDisplayed = true
+    _ = try XCTUnwrap(readOnly.selectedSurface())
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 4)
+    let beforeClose = await owner.methods
+    let refusedClose = try await readOnly.dispatchAsync(closeRequest)
+    if case .failed(let failure) = refusedClose {
+      XCTAssertEqual(failure.diagnostic.diagnosticCode, "managed_ssh_close_unsupported")
+    } else {
+      XCTFail("Expected unsupported owner close, received \(refusedClose)")
+    }
+    let afterClose = await owner.methods
+    XCTAssertEqual(afterClose, beforeClose)
+    XCTAssertNotNil(readOnly.workspaceStore.workspace(containingPaneContentID: pane.id))
+    readOnly.retire()
+    try await wait("read-only detach") { socket.detaches == 4 }
+
+    await owner.advertiseClose()
     let reconnected = try makeGraph(
-      (loaded.handshake, loaded.service, restoredLayout), adapter: adapter, viewStateRoot: root)
+      (try await ServerServiceClient(transport: owner).handshake(), loaded.service, restoredLayout),
+      adapter: adapter, viewStateRoot: root)
     defer { reconnected.retire() }
     reconnected.isDisplayed = true
-    try await attach(pane.id, adapter: adapter, socket: socket, count: 4)
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 5)
+    let beforeConnect = await owner.methods
+    let refusedConnect = try await reconnected.dispatchAsync(profileRequest)
+    guard case .unavailable = refusedConnect else {
+      return XCTFail("Expected connect to be unavailable, received \(refusedConnect)")
+    }
+    let afterConnect = await owner.methods
+    XCTAssertEqual(afterConnect, beforeConnect)
     let surface = try XCTUnwrap(reconnected.selectedSurface())
     XCTAssertSuccess(surface.requestCloseFromBonsplitTabChrome(paneContentID: pane.id))
     try await wait("pane close") {
       reconnected.workspaceStore.workspace(containingPaneContentID: pane.id) == nil
     }
-    try await wait("explicit close detach") { socket.detaches == 4 }
+    try await wait("explicit close detach") { socket.detaches == 5 }
     let closes = await owner.closed
     let connects = await owner.connected
     let localCalls = await localService.methods
@@ -453,7 +487,9 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let viewer = ViewerPaneService()
     let local = try makeLocal(rows, service: viewer)
     let localPanes = local.workspaceTabStore.selectedTab?.paneContents
-    let owner = OwnerPaneService(rows: rows, listsProfiles: true)
+    let oldOwner = OwnerPaneService(
+      rows: rows, listsProfiles: true, omittedMethods: ["ssh.connect", "ssh.profiles.update"])
+    let owner = OwnerPaneService(rows: rows, listsProfiles: true, epoch: "updated-epoch")
     let socket = try TerminalAttachFixture(owner: owner.identity)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .forwarded(
@@ -462,46 +498,79 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
           expectedEpoch: owner.identity.epoch)),
       makeServerStatusView: { _, _, _ in NSView() })
     let loaded = try await load(owner)
-    let servers = RemoteServersRuntime(client: .init(transport: viewer)) { _, _ in loaded }
+    let oldLayout = try await load(oldOwner)
+    let servers = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      epoch == oldOwner.identity.epoch ? oldLayout : loaded
+    }
     local.remoteServers = servers
     servers.configureWorkspaceLoading(
       viewStateRoot: makeViewStateRoot(), configuration: nil, trace: trace,
       adapter: { _ in adapter })
-    let listing = try JSONDecoder().decode(
+    let savedID = UUID()
+    let viewerIdentity = ServerIdentity(serverID: "viewer", epoch: "viewer-epoch")
+    func listing(epoch: String) throws -> RemoteServersSnapshot {
+      try JSONDecoder().decode(
       RemoteServersSnapshot.self,
       from: JSONSerialization.data(withJSONObject: [
         "local": ["hostname": "viewer", "protocolVersion": 3],
         "servers": [
           [
-            "id": UUID().uuidString, "profileID": OwnerPaneService.profileID.uuidString,
+            "id": savedID.uuidString, "profileID": OwnerPaneService.profileID.uuidString,
             "displayName": "Owner", "installationID": owner.identity.serverID,
             "status": "connected",
-            "endpoint": ["socketPath": socket.path, "epoch": owner.identity.epoch],
+            "endpoint": ["socketPath": socket.path, "epoch": epoch],
           ]
         ],
       ]))
-    servers.apply(listing, identity: .init(serverID: "viewer", epoch: "viewer-epoch"))
+    }
+    servers.apply(try listing(epoch: oldOwner.identity.epoch), identity: viewerIdentity)
     try await wait("connected graph") {
       servers.connectedGraph(for: owner.identity.serverID) != nil
     }
-    let graph = try XCTUnwrap(servers.connectedGraph(for: owner.identity.serverID))
-    defer { graph.retire() }
+    let oldGraph = try XCTUnwrap(servers.connectedGraph(for: owner.identity.serverID))
+    defer { servers.activeGraph?.retire() }
     XCTAssertSuccess(
       servers.dispatchSwitcherAction(
         .select(
           .init(
-            serverID: graph.serverID,
-            resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+            serverID: oldGraph.serverID,
+            resourceID: oldGraph.workspaceStore.selectedWorkspaceID.rawValue)),
         confirmation: .none))
-    try await wait("owner profiles") {
-      if case .loaded(let snapshot) = graph.panels.profiles.snapshot {
-        return snapshot.validProfiles.contains { $0.id == OwnerPaneService.profileID }
-      }
-      return false
+    await oldGraph.panels.profiles.waitForPendingLoadForTesting()
+    if case .loaded(let oldProfiles) = oldGraph.panels.profiles.snapshot {
+      XCTAssertTrue(oldProfiles.validProfiles.contains { $0.id == OwnerPaneService.profileID })
+    } else {
+      XCTFail("Profile listing depends on an unrelated profile mutation")
     }
-
+    let before = await oldOwner.methods
+    let request = ActionRequest(id: "ssh.connect_profile", payload: [
+      "profile_id": .string(OwnerPaneService.profileID.uuidString),
+    ])
     let palette = local.commandPaletteController
     defer { if palette.isOpen { palette.close() } }
+    palette.open(context: oldGraph.actionContext())
+    palette.updateQuery("Fixture owner")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertFalse(palette.flatRows.contains {
+      $0.primaryAction.actionID == request.id && $0.primaryAction.enabled
+    })
+    palette.close()
+    let result = try await local.actionDispatcher.dispatchAsync(
+      request, context: oldGraph.actionContext())
+    guard case .unavailable = result else {
+      return XCTFail("Connect accepted without ssh.connect: \(result)")
+    }
+    let after = await oldOwner.methods
+    XCTAssertEqual(after, before)
+    let viewerBefore = await viewer.methods
+    XCTAssertEqual(viewerBefore, [])
+
+    servers.apply(try listing(epoch: owner.identity.epoch), identity: viewerIdentity)
+    try await wait("updated owner") {
+      servers.activeGraph?.handshake.cursor.identity == owner.identity
+    }
+    let graph = try XCTUnwrap(servers.activeGraph)
+    await graph.panels.profiles.waitForPendingLoadForTesting()
     palette.open(context: graph.actionContext())
     palette.updateQuery("Fixture owner")
     await palette.waitForPendingSearchForTesting()
@@ -628,13 +697,15 @@ private actor OwnerPaneService: ServerServiceTransport {
   static let profileID = UUID()
   static let connectionID = UUID().uuidString
   static let generation = UUID().uuidString
-  let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+  let identity: ServerIdentity
+  private(set) var methods: [String] = []
   let layout: SessionPersistenceTransport
   private(set) var connected = 0
   private(set) var closed = 0
   private(set) var connectionReads = 0
   private(set) var profileReads = 0
   private let listsProfiles: Bool
+  private var omittedMethods: Set<String>
 
   private struct Operation {
     let method: String
@@ -650,9 +721,11 @@ private actor OwnerPaneService: ServerServiceTransport {
 
   init(
     rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
-    listsProfiles: Bool = false
+    listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch"
   ) {
+    identity = ServerIdentity(serverID: "remote-owner", epoch: epoch)
     self.listsProfiles = listsProfiles
+    self.omittedMethods = omittedMethods
     self.pauseCloseReply = pauseCloseReply
     self.liveLayout = liveLayout
     let replies =
@@ -660,6 +733,10 @@ private actor OwnerPaneService: ServerServiceTransport {
       + (1...20).map { SessionPersistenceTransport.Reply.mutation("layout-\($0)") }
     layout = SessionPersistenceTransport(replies: replies, identity: identity)
   }
+
+  func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
+
+  func advertiseClose() { omittedMethods.remove("ssh.close") }
 
   func resumeCloseReply() {
     closeReply?.resume()
@@ -675,7 +752,7 @@ private actor OwnerPaneService: ServerServiceTransport {
           "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
           "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
           "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-          "ssh.tools.read",
+          "ssh.tools.read", "ssh.connect", "ssh.close",
         ])),
     ]
   }
@@ -683,6 +760,7 @@ private actor OwnerPaneService: ServerServiceTransport {
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
+    methods.append(method)
     if method.hasPrefix("session.") || method == "changes.wait" {
       return try await layout.exchange(request, timeout: timeout)
     }
@@ -690,11 +768,11 @@ private actor OwnerPaneService: ServerServiceTransport {
     let result: [String: Any]
     if method == "server.info" {
       var info = Self.info(liveLayout: liveLayout)
+      var advertised = Set(info["methods"] as? [String] ?? [])
       if listsProfiles {
-        let methods = Set(info["methods"] as? [String] ?? [])
-        let profileMethods = await ForwardedWorkspacePanels.profilesMethods
-        info["methods"] = Array(methods.union(profileMethods))
+        advertised.formUnion(["ssh.profiles.list", "ssh.profiles.update"])
       }
+      info["methods"] = Array(advertised.subtracting(omittedMethods))
       result = info
     } else {
       XCTAssertEqual(

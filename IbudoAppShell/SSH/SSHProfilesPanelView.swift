@@ -11,6 +11,7 @@ public struct SSHProfilesPanelView: View {
   private let dispatchAsync: SSHProfilesPanelAsyncActionDispatch
   private let refresh: () -> Void
   private let allowsViewerActions: Bool
+  private let unavailableActions: Set<ActionID>
   @FocusState private var searchFocused: Bool
 
   public init(
@@ -32,7 +33,8 @@ public struct SSHProfilesPanelView: View {
       )
     },
     refresh: @escaping () -> Void,
-    allowsViewerActions: Bool = true
+    allowsViewerActions: Bool = true,
+    unavailableActions: Set<ActionID> = []
   ) {
     self.model = model
     self.state = state
@@ -41,6 +43,7 @@ public struct SSHProfilesPanelView: View {
     self.dispatchAsync = dispatchAsync
     self.refresh = refresh
     self.allowsViewerActions = allowsViewerActions
+    self.unavailableActions = unavailableActions
   }
 
   public var body: some View {
@@ -82,6 +85,7 @@ public struct SSHProfilesPanelView: View {
         toolbarButton("plus", label: "Create") {
           perform(ActionRequest(id: "ssh.open_create_profile_modal"))
         }
+        .disabled(unavailableActions.contains("ssh.open_create_profile_modal"))
       }
 
       ZStack(alignment: .leading) {
@@ -195,7 +199,8 @@ public struct SSHProfilesPanelView: View {
       }
     case .empty:
       SSHProfilesPanelEmpty(
-        create: { perform(ActionRequest(id: "ssh.open_create_profile_modal")) },
+        create: unavailableActions.contains("ssh.open_create_profile_modal")
+          ? nil : { perform(ActionRequest(id: "ssh.open_create_profile_modal")) },
         importProfiles: allowsViewerActions
           ? { perform(ActionRequest(id: "ssh.import_openssh_config")) } : nil
       )
@@ -221,7 +226,8 @@ public struct SSHProfilesPanelView: View {
               performAsync(request)
             },
             perform: perform,
-            allowsViewerActions: allowsViewerActions
+            allowsViewerActions: allowsViewerActions,
+            unavailableActions: unavailableActions
           )
         }
 
@@ -268,6 +274,7 @@ private struct SSHProfilePanelRow: View {
   let connect: (ActionRequest) -> Void
   let perform: (ActionRequest) -> Void
   let allowsViewerActions: Bool
+  let unavailableActions: Set<ActionID>
 
   var body: some View {
     let credentialPresentation = SSHCredentialProfileRowPresentation(profile: row.profile)
@@ -284,6 +291,7 @@ private struct SSHProfilePanelRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(row.profile.isFavorite ? "Remove favorite" : "Add favorite")
+        .disabled(unavailableActions.contains("ssh.set_profile_favorite"))
 
         Button(action: select) {
           Text(row.profile.displayName)
@@ -296,7 +304,9 @@ private struct SSHProfilePanelRow: View {
 
         Menu {
           Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
+            .disabled(unavailableActions.contains("ssh.edit_profile"))
           Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
+            .disabled(unavailableActions.contains("ssh.duplicate_profile"))
           if allowsViewerActions {
             ForEach(credentialPresentation.deleteActions, id: \.title) { action in
               Button(action.title, role: .destructive) { perform(action.request) }
@@ -306,7 +316,9 @@ private struct SSHProfilePanelRow: View {
           Button("Delete", role: .destructive) {
             perform(SSHProfilesPanelActionRequests.delete(row.profile))
           }
-          .disabled(!allowsViewerActions && !row.profile.credentialLinks.isEmpty)
+          .disabled(
+            unavailableActions.contains("ssh.delete_profile")
+              || (!allowsViewerActions && !row.profile.credentialLinks.isEmpty))
         } label: {
           Image(systemName: "ellipsis")
         }
@@ -374,7 +386,7 @@ private struct SSHProfilePanelRow: View {
 
       Spacer(minLength: 8)
 
-      if allowsViewerActions {
+      if !unavailableActions.contains("ssh.connect_profile") {
         Button("Connect") {
           connect(SSHProfilesPanelActionRequests.connect(row.profile.id))
         }
@@ -522,14 +534,14 @@ private struct SSHProfilesPanelActionFailure: View {
 }
 
 private struct SSHProfilesPanelEmpty: View {
-  let create: () -> Void
+  let create: (() -> Void)?
   let importProfiles: (() -> Void)?
 
   var body: some View {
     VStack(spacing: 10) {
       Text("No SSH profiles")
       HStack {
-        Button("Create", action: create)
+        if let create { Button("Create", action: create) }
         if let importProfiles { Button("Import", action: importProfiles) }
       }
     }

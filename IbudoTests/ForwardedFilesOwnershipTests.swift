@@ -103,7 +103,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
     let (local, remote) = try await makeRuntime(
-      viewer: viewer, owner: owner, methods: Self.fileMethods)
+      viewer: viewer, owner: owner, methods: Self.fileMethods.subtracting(["files.list", "files.watch"]))
     let palette = local.commandPaletteController
     palette.open(context: remote.actionContext())
     palette.updateQuery("owner-needle")
@@ -128,20 +128,112 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
     let (local, remote) = try await makeRuntime(
       viewer: viewer)
-    let result = local.actionDispatcher.dispatch(
-      ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
-    guard case .succeeded = result else {
-      return XCTFail("Cannot show unavailable panel: \(result)")
-    }
-    XCTAssertEqual(
-      local.fileTreePanelPresentation().state.directoryState,
-      .unavailable(.remoteUnavailable))
     let preview = local.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo/decoy.txt")]),
       context: remote.actionContext())
     XCTAssertEqual(preview, .unavailable(ForwardedFilesRuntime.unavailable))
     let viewerRequests = await viewer.fileRequests.count
     XCTAssertEqual(viewerRequests, 0)
+  }
+
+  func testFilesSidebarRequiresListingAndRecoversIndependentlyOfSearch() async throws {
+    let rows = try Self.workspaceRows()
+    let owner = FilesOwnerFixture(
+      replies: [.layout("old", ServerSessionSnapshot(rows: rows))])
+    let newOwner = FilesOwnerFixture(
+      replies: [.layout("new", ServerSessionSnapshot(rows: rows)), .mutation("files")],
+      identity: .init(serverID: owner.identity.serverID, epoch: "updated-run"),
+      files: ["/repo/only-on-owner.txt": "owner"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"),
+      files: ["/repo/only-on-owner.txt": "viewer"])
+    let (local, remote) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: ["files.list"],
+      reconnect: (newOwner, ["files.list", "files.page", "files.stat"]))
+    let dispatcher = local.actionDispatcher
+    let palette = local.commandPaletteController
+    let request = ActionRequest(id: "workspace_tab.toggle_files_sidebar")
+
+    let context = remote.actionContext()
+    let baseline = await owner.requests
+    XCTAssertEqual(dispatcher.availability(request, context: context),
+                   .unavailable(ForwardedFilesRuntime.unavailable))
+    palette.open(context: context)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertFalse(palette.flatRows.contains { $0.actionID == request.id })
+    palette.close()
+    for panel in ["files", "git", "ports", "activity", "snippets", "ssh"] {
+      let toggle = ActionRequest(id: ActionID("workspace_tab.toggle_\(panel)_sidebar"))
+      if case .unavailable = dispatcher.dispatch(toggle, context: context) {
+        continue
+      }
+      XCTFail("Unsupported panel was offered: \(panel)")
+    }
+    let oldCalls = await owner.requests
+    XCTAssertEqual(oldCalls, baseline)
+    let localCalls = await viewer.requests
+    XCTAssertEqual(localCalls, [])
+
+    let servers = local.remoteServers
+    let listing = try XCTUnwrap(servers.snapshot)
+    let saved = try XCTUnwrap(listing.servers.first)
+    servers.apply(try makeListing(newOwner, id: saved.id), identity: viewer.identity)
+    try await waitForFiles {
+      servers.connectedGraph(for: newOwner.identity.serverID)?.handshake.cursor.identity == newOwner.identity
+    }
+    let updated = try XCTUnwrap(servers.activeGraph)
+    let updatedContext = updated.actionContext()
+    XCTAssertEqual(dispatcher.availability(request, context: updatedContext), .available)
+    palette.open(context: updatedContext)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.contains { $0.actionID == request.id })
+    palette.close()
+    guard case .succeeded = dispatcher.dispatch(request, context: updatedContext) else {
+      return XCTFail("Files toggle requires search on the updated owner")
+    }
+    try await waitForFiles {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows.count == 1
+    }
+    let presentation = local.fileTreePanelPresentation()
+    XCTAssertNil(presentation.searchSnapshot)
+    XCTAssertFalse(presentation.allowsSearch)
+    XCTAssertFalse(presentation.allowsPreview)
+    let model = FileTreePanelModel(presentation: presentation)
+    let row = try XCTUnwrap(model.visibleRows.first)
+    XCTAssertEqual(row.entry.byteSize, "owner".utf8.count)
+    let preview = dispatcher.dispatch(model.openPreviewRequest(for: row), context: updated.actionContext())
+    XCTAssertEqual(preview, .unavailable(ForwardedFilesRuntime.unavailable))
+    let updatedCalls = await newOwner.fileRequests
+    XCTAssertEqual(updatedCalls, ["files.list"])
+    let viewerCalls = await viewer.fileRequests
+    XCTAssertEqual(viewerCalls, [])
+  }
+
+  func testSnippetListRemainsAvailableWithoutUpdateSelector() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"),
+      snippetTitle: "Viewer snippet")
+    let methods: Set<String> = [
+      "changes.wait", "snippets.list", "snippets.read", "snippets.exchange.begin",
+      "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status",
+      "snippets.exchange.page", "snippets.exchange.release",
+    ]
+    let (local, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: methods)
+    try await waitForFiles { local.snippets.map(\.title) == ["Owner snippet"] }
+    let before = await owner.snippetRequests
+    let request = ActionRequest(id: "snippet.update", payload: [
+      "snippet_id": .string("same-snippet"), "title": .string("New title"), "body": .string("body"),
+    ])
+    let result = try await local.actionDispatcher.dispatchAsync(request, context: graph.actionContext())
+    XCTAssertEqual(result, .unavailable(ForwardedWorkspacePanels.unavailable))
+    let ownerCalls = await owner.snippetRequests
+    let viewerCalls = await viewer.snippetRequests
+    XCTAssertEqual(ownerCalls, before)
+    XCTAssertEqual(viewerCalls, [])
+    XCTAssertEqual(local.snippets.map(\.title), ["Owner snippet"])
   }
 
   func testRemoteWorkspaceCannotOpenTheViewerUploadPicker() async throws {
@@ -440,6 +532,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     viewer: FilesOwnerFixture = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
     owner: FilesOwnerFixture? = nil, methods: Set<String> = [],
+    reconnect: (owner: FilesOwnerFixture, methods: Set<String>)? = nil,
     remoteAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false }
@@ -459,6 +552,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       postDispatchObserver: postDispatchObserver,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let runtime = RemoteServersRuntime(client: localClient) { _, epoch in
+      let (owner, methods) = reconnect.flatMap {
+        $0.owner.identity.epoch == epoch ? $0 : nil
+      } ?? (owner, methods)
       let info = try JSONDecoder().decode(
         ServerInfo.self,
         from: JSONSerialization.data(withJSONObject: [
@@ -487,19 +583,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       viewStateRoot: viewStateRoot, configuration: nil,
       trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: { _ in remoteAdapter })
-    let listing = try JSONDecoder().decode(
-      RemoteServersSnapshot.self,
-      from: JSONSerialization.data(withJSONObject: [
-        "local": ["hostname": "viewer", "protocolVersion": 3],
-        "servers": [
-          [
-            "id": UUID().uuidString, "profileID": UUID().uuidString,
-            "displayName": "Owner", "installationID": owner.identity.serverID,
-            "status": "connected",
-            "endpoint": ["socketPath": "/fixture/owner.sock", "epoch": owner.identity.epoch],
-          ]
-        ],
-      ]))
+    let listing = try makeListing(owner, id: UUID())
     runtime.apply(listing, identity: viewer.identity)
     try await waitForFiles { runtime.connectedGraph(for: owner.identity.serverID) != nil }
     let graph = try XCTUnwrap(runtime.connectedGraph(for: owner.identity.serverID))
@@ -510,6 +594,22 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       confirmation: .none)
     guard case .succeeded = selection else { throw ServerServiceError.disconnected }
     return (local, graph)
+  }
+
+  private func makeListing(_ owner: FilesOwnerFixture, id: UUID) throws -> RemoteServersSnapshot {
+    try JSONDecoder().decode(
+      RemoteServersSnapshot.self,
+      from: JSONSerialization.data(withJSONObject: [
+        "local": ["hostname": "viewer", "protocolVersion": 3],
+        "servers": [
+          [
+            "id": id.uuidString, "profileID": UUID().uuidString,
+            "displayName": "Owner", "installationID": owner.identity.serverID,
+            "status": "connected",
+            "endpoint": ["socketPath": "/fixture/owner.sock", "epoch": owner.identity.epoch],
+          ]
+        ],
+      ]))
   }
 
   private func waitForFiles(_ predicate: () -> Bool) async throws {
@@ -573,17 +673,21 @@ private actor FilesOwnerFixture: ServerServiceTransport {
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
-  private(set) var fileRequests: [String] = []
+  private(set) var requests: [String] = []
+  var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
+  var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
   private var watchCancelled = false
   private var failFirstSearch: Bool
 
   init(
     replies: [SessionPersistenceTransport.Reply],
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
-    files: [String: String] = [:], paused: Set<String> = [], failFirstSearch: Bool = false
+    files: [String: String] = [:], paused: Set<String> = [], failFirstSearch: Bool = false,
+    snippetTitle: String? = nil
   ) {
     self.identity = identity
-    self.session = SessionPersistenceTransport(replies: replies, identity: identity)
+    self.session = SessionPersistenceTransport(
+      replies: replies, identity: identity, snippetTitle: snippetTitle)
     self.files = files
     self.paused = paused
     self.failFirstSearch = failFirstSearch
@@ -618,12 +722,12 @@ private actor FilesOwnerFixture: ServerServiceTransport {
     let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
+    requests.append(method)
     guard method.hasPrefix("files.") else {
       return try await session.exchange(request, timeout: timeout)
     }
     let owner = try XCTUnwrap(call["identity"] as? [String: String])
     XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
-    fileRequests.append(method)
     if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
     let root = try XCTUnwrap(payload["root"] as? String)

@@ -9,9 +9,9 @@ import SwiftUI
 
 @MainActor @Observable
 final class ForwardedFilesRuntime {
-  static let treeMethods: Set<String> = [
-    "files.list", "files.page", "files.watch", "files.search", "files.stat",
-  ]
+  static let treeMethods: Set<String> = ["files.list", "files.page"]
+  static let searchMethods: Set<String> = ["files.search", "files.page"]
+  static let watchMethods: Set<String> = ["files.watch"]
   static let treeActionIDs: Set<ActionID> = [
     "file_tree.open_preview", "file_tree.refresh", "file_tree.copy_path",
     "file_tree.copy_relative_path",
@@ -54,8 +54,13 @@ final class ForwardedFilesRuntime {
     if Self.previewActionIDs.contains(id), !supports(Self.previewMethods) {
       return Self.unavailable
     }
-    if Self.treeActionIDs.contains(id), !supports(Self.treeMethods) { return Self.unavailable }
-    return nil
+    switch id {
+    case "file_tree.copy_path", "file_tree.copy_relative_path":
+      return supports(Self.treeMethods) || supports(Self.searchMethods) ? nil : Self.unavailable
+    default:
+      return (id == Self.sidebarAction || Self.treeActionIDs.contains(id))
+        && !supports(Self.treeMethods) ? Self.unavailable : nil
+    }
   }
 
   func reconcile() {
