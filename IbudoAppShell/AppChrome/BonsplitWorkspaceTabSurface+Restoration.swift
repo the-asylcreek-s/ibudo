@@ -39,13 +39,14 @@ extension BonsplitWorkspaceTabSurface {
         cancelPendingInteractionFocus()
         restoreControllerOrderAndSelection(to: layout)
       }
-      installDividerPositions(from: current.root, to: layout.root)
     } else {
       cancelPendingInteractionFocus()
       contentByID = Dictionary(uniqueKeysWithValues: tab.paneContents.map { ($0.id, $0) })
       restoreController(to: layout)
     }
 
+    let currentRoot = sameTopology ? current.root : currentLayoutSnapshot().root
+    installDividerPositions(from: currentRoot, to: layout.root)
     let zoomedPane = tab.maximizedPaneContentID.flatMap(paneID(for:))
     if controller.zoomedPaneId != zoomedPane {
       _ = controller.clearPaneZoom()

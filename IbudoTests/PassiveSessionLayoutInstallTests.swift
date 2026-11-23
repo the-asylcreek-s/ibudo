@@ -4,6 +4,8 @@ import IbudoPaneRuntime
 import IbudoTerminalRuntime
 import XCTest
 
+@testable import IbudoAppShell
+
 @MainActor
 final class PassiveSessionLayoutInstallTests: XCTestCase {
   func testInstallKeepsSurvivingHostAndFocusWhileDetachingRemovedPane() throws {
@@ -223,6 +225,68 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let installedSSH = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
     sshContext.closePending = true
     XCTAssertEqual(installedSSH.sshTerminalContext, sshContext)
+  }
+
+
+  func testSameTopologyInstallKeepsCommittedDividerRatioWithoutSaving() throws {
+    let now = Date(timeIntervalSince1970: 10)
+    let viewer = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
+    let tabs = viewer.selectedTabStore
+    let tabID = tabs.selectedTabID
+    let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
+    let setup = WorkspaceTabActionContextProjection(workspaceTabStore: tabs)
+    let setupSurface = try XCTUnwrap(setup.selectedBonsplitSurface())
+    XCTAssertEqual(setupSurface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+
+    var sharedWrites = 0
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: tabs, onSessionLayoutChanged: { sharedWrites += 1 }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let snapshots = SessionSnapshotProjection()
+    let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
+    let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: initial, restoreOnStartup: .lastSession
+    )
+    let writer = WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
+      selectedWorkspaceID: viewer.selectedWorkspaceID
+    )
+    var layout = try XCTUnwrap(writer.selectedTabStore.selectedTab?.layoutState)
+    guard case .split(var split) = layout.root else { return XCTFail("Expected a split layout") }
+    split.ratio = 0.05
+    layout.root = .split(split)
+    XCTAssertEqual(writer.selectedTabStore.applyBonsplitLayoutSnapshot(layout), .applied(tabID))
+    let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
+
+    _ = try AppShellRestorer.installAuthoritativeLayout(
+      rows, in: viewer, projection: projection,
+      terminalRegistry: TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter()),
+      defaultTerminalCWD: "/repo", isGraphActive: true
+    )
+    XCTAssertTrue(projection.selectedBonsplitSurface() === surface)
+    guard case .split(let installed) = surface.currentLayoutSnapshot().root else {
+      return XCTFail("Expected an installed split layout")
+    }
+    XCTAssertEqual(installed.ratio, 0.05, accuracy: 0.000001)
+    surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
+    XCTAssertEqual(sharedWrites, 0)
+
+    let unmountedProjection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: tabs, onSessionLayoutChanged: { sharedWrites += 1 }
+    )
+    _ = try AppShellRestorer.installAuthoritativeLayout(
+      rows, in: viewer, projection: unmountedProjection,
+      terminalRegistry: TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter()),
+      defaultTerminalCWD: "/repo", isGraphActive: true
+    )
+    let mounted = try XCTUnwrap(unmountedProjection.selectedBonsplitSurface())
+    guard case .split(let mountedSplit) = mounted.currentLayoutSnapshot().root else {
+      return XCTFail("Expected the split layout on first mount")
+    }
+    XCTAssertEqual(mountedSplit.ratio, 0.05, accuracy: 0.000001)
+    mounted.splitTabBar(mounted.controller, didChangeGeometry: mounted.controller.layoutSnapshot())
+    XCTAssertEqual(sharedWrites, 0)
   }
 
 }

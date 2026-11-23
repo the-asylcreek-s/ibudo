@@ -10,7 +10,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   public init() {}
 
   private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
-  private var installedTabIDs: Set<WorkspaceTabID> = []
+  private var installedTabStores: [WorkspaceTabID: WorkspaceTabStore] = [:]
   private var dispatchActionCallback:
     (@MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult)?
   private var refreshViewMenuAvailabilityCallback: (() -> Void)?
@@ -69,7 +69,8 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
 
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {
     surfaces[tabID] = surface
-    if installedTabIDs.contains(tabID) {
+    if let tab = installedTabStores[tabID]?.tabs.first(where: { $0.id == tabID }) {
+      surface.installRestoredTab(tab)
       surface.suppressUnchangedGeometryAfterInstall()
     }
     surface.bindInteractionFocusRealizedHandler(interactionFocusRealizedCallback)
@@ -90,7 +91,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     let tabs = Dictionary(uniqueKeysWithValues: workspaces.flatMap { workspace in
       workspace.tabStore.tabs.map { ($0.id, (tab: $0, store: workspace.tabStore)) }
     })
-    installedTabIDs = Set(tabs.keys)
+    installedTabStores = tabs.mapValues(\.store)
     for (id, surface) in surfaces {
       guard let entry = tabs[id], entry.store === previousTabStores[id] else {
         surface.retireFromLayout()
