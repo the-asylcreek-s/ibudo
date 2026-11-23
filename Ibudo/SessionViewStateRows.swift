@@ -281,6 +281,7 @@ enum SessionViewStateRows {
       ) { json in
         guard var layout = json["layoutState"] as? JSON else { return }
         let leafIDs = Set(view == nil ? [] : leafSlotIDs(layout["root"] as? JSON))
+        if comparing { layout["root"] = withoutBranchIDs(layout["root"]) }
         layout["selectedSlotID"] = view?.selectedSlotID.flatMap { leafIDs.contains($0) ? $0 : nil }
         layout["lastGeometrySnapshot"] = try view?.geometry.map { geometry in
           try fragment(
@@ -315,6 +316,17 @@ enum SessionViewStateRows {
   }
 
   private static func workspaceID(_ id: String) -> String { id == "default" ? "base" : id }
+
+  /// The split view names its branches anew each time it rebuilds a tab, so a branch ID says
+  /// nothing about the layout.
+  private static func withoutBranchIDs(_ node: Any?) -> Any? {
+    guard var node = node as? JSON, var branch = node["branch"] as? JSON else { return node }
+    branch["id"] = nil
+    branch["first"] = withoutBranchIDs(branch["first"])
+    branch["second"] = withoutBranchIDs(branch["second"])
+    node["branch"] = branch
+    return node
+  }
 
   private static func leafSlotIDs(_ root: JSON?) -> [String] {
     guard let root, let data = try? JSONSerialization.data(withJSONObject: root),

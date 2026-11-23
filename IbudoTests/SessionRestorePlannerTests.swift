@@ -619,6 +619,36 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertFalse(reopened.warnings.contains { $0.code == "selected_tab_missing" })
   }
 
+  func testSharedContentIgnoresSplitBranchIDsButNotRatios() throws {
+    let rows = try SessionRestoreFixture.legacyFlatRows(
+      tabs: [SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "pane-a")],
+      panes: [
+        SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(id: "pane-b", tabID: "tab-a"),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a", "pane-b"], slotIDs: ["slot-a", "slot-b"])
+      ])
+    func replacing(_ old: String, with new: String) -> SessionRowSnapshot {
+      var changed = rows
+      changed.layoutSnapshots = rows.layoutSnapshots.map {
+        SessionLayoutSnapshotRow(
+          workspaceTabID: $0.workspaceTabID, layoutVersion: $0.layoutVersion,
+          payload: $0.payload.replacingOccurrences(of: old, with: new), updatedAt: $0.updatedAt)
+      }
+      return changed
+    }
+    let baseline = try SessionViewStateRows.sharedContent(rows)
+
+    let renamed = replacing("branch-slot-b", with: "rebuilt-branch")
+    XCTAssertNotEqual(renamed, rows)
+    XCTAssertEqual(try SessionViewStateRows.sharedContent(renamed), baseline)
+    XCTAssertNotEqual(
+      try SessionViewStateRows.sharedContent(replacing("\"ratio\":0.5", with: "\"ratio\":0.3")),
+      baseline)
+  }
+
   private func windowRow(
     id: String,
     selectedTabID: WorkspaceTabID,
