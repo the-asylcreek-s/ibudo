@@ -6,9 +6,14 @@ import IbudoStorage
 @MainActor
 struct SessionRestoreRowDecoder {
   private var decoder: JSONDecoder
+  private let usesReportedCWDForRelaunch: Bool
 
-  init(decoder: JSONDecoder = SessionRestoreRowDecoder.makeDecoder()) {
+  init(
+    decoder: JSONDecoder = SessionRestoreRowDecoder.makeDecoder(),
+    usesReportedCWDForRelaunch: Bool = true
+  ) {
     self.decoder = decoder
+    self.usesReportedCWDForRelaunch = usesReportedCWDForRelaunch
   }
 
   func decodeRows(_ rows: SessionRowSnapshot) -> DecodedSessionRows {
@@ -270,7 +275,9 @@ extension SessionRestoreRowDecoder {
         )
         return .terminal(nil)
       }
-      context.requestedCWD = context.reportedCWD ?? context.requestedCWD
+      if usesReportedCWDForRelaunch {
+        context.requestedCWD = context.reportedCWD ?? context.requestedCWD
+      }
       context.reportedCWD = nil
       context.shellIntegrationStatus = .requested
       context.environmentOverrides = SessionEnvironmentSanitizer.sanitized(

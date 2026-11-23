@@ -138,4 +138,91 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertEqual(sharedWrites, beforeDrag + 1, "A divider change must save")
   }
 
+
+  func testWorkspaceRenamePreservesViewerTerminalAndSSHState() throws {
+    let now = Date(timeIntervalSince1970: 10)
+    let viewer = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
+    _ = viewer.createWorkspace(name: "Original", now: now)
+    let workspaceID = viewer.selectedWorkspaceID
+    let tabs = viewer.selectedTabStore
+    let tabID = tabs.selectedTabID
+    var terminal = try XCTUnwrap(tabs.selectedTab?.paneContents.first)
+    let terminalCWD = "/repo/viewer-cwd"
+    terminal.terminalContext?.reportedCWD = terminalCWD
+    terminal.terminalContext?.shellIntegrationStatus = .injected
+    _ = tabs.replacePaneContent(terminal.id, with: terminal, in: tabID)
+
+    let profile = try SSHProfile(
+      id: UUID(), displayName: "Test SSH", address: "test.invalid",
+      createdAt: now, updatedAt: now
+    )
+    guard case .created(let sshID) = tabs.createSSHTerminalPane(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), now: now
+    ) else { return XCTFail("Could not create the fixture SSH pane") }
+    var ssh = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
+    var sshContext = try XCTUnwrap(ssh.sshTerminalContext)
+    let connectionID = UUID().uuidString
+    sshContext.serverResource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "server", epoch: "epoch"),
+      connectionID: connectionID, generation: UUID().uuidString,
+      terminalID: "ssh-\(connectionID)", profileID: profile.id.uuidString,
+      profileRevision: profile.profileRevision
+    )
+    sshContext.reportedRemoteCWD = RemoteLocation(
+      authority: profile.address, path: "/viewer/ssh", trust: .reported
+    )
+    let generation = SSHCapabilityConnectionGeneration()
+    sshContext.remoteConnectionGeneration = generation
+    sshContext.updateRemoteCapabilitySessionID("viewer-helper")
+    sshContext.remoteCapabilityState = .ready
+    sshContext.remoteCapabilityDiagnostic = .deadline
+    sshContext.remoteCapabilitySummary = try SSHRemoteCapabilitySessionSummary(
+      protocolCategory: .version1, helperVersionCategory: .bundledCompatible,
+      capabilities: [.control, .filesystemTransport]
+    )
+    sshContext.processState = .running
+    sshContext.startupProgress = SSHStartupProgress(
+      paneContentID: sshID, processGeneration: SSHProcessGeneration(),
+      capabilityGeneration: generation, startedAt: now
+    )
+    ssh.sshTerminalContext = sshContext
+    _ = tabs.replacePaneContent(sshID, with: ssh, in: tabID)
+
+    let snapshots = SessionSnapshotProjection()
+    let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
+    let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: initial, restoreOnStartup: .lastSession
+    )
+    let writer = WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
+      selectedWorkspaceID: workspaceID
+    )
+    _ = writer.renameWorkspace(workspaceID, name: "Renamed", now: now)
+    var writerTerminal = try XCTUnwrap(
+      writer.selectedTabStore.selectedTab?.paneContents.first { $0.id == terminal.id })
+    writerTerminal.terminalContext?.requestedCWD = "/repo/committed"
+    writerTerminal.terminalContext?.reportedCWD = "/repo/writer-cwd"
+    _ = writer.selectedTabStore.replacePaneContent(terminal.id, with: writerTerminal, in: tabID)
+    var writerSSH = try XCTUnwrap(
+      writer.selectedTabStore.selectedTab?.paneContents.first { $0.id == sshID })
+    writerSSH.sshTerminalContext?.closePending = true
+    _ = writer.selectedTabStore.replacePaneContent(sshID, with: writerSSH, in: tabID)
+    let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
+
+    _ = try AppShellRestorer.installAuthoritativeLayout(
+      rows, in: viewer, projection: WorkspaceTabActionContextProjection(workspaceTabStore: tabs),
+      terminalRegistry: TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter()),
+      defaultTerminalCWD: "/repo", isGraphActive: true
+    )
+
+    XCTAssertEqual(viewer.selectedWorkspace?.name, "Renamed")
+    let installedTerminal = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == terminal.id })
+    XCTAssertEqual(installedTerminal.terminalContext?.requestedCWD, "/repo/committed")
+    XCTAssertEqual(installedTerminal.terminalContext?.reportedCWD, terminalCWD)
+    XCTAssertEqual(installedTerminal.terminalContext?.shellIntegrationStatus, .injected)
+    let installedSSH = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
+    sshContext.closePending = true
+    XCTAssertEqual(installedSSH.sshTerminalContext, sshContext)
+  }
+
 }

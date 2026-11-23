@@ -172,10 +172,9 @@ public final class WorkspaceTabStore {
     tab.userTitleOverride = record.userTitleOverride ?? previous.userTitleOverride
     let previousPanes = Dictionary(uniqueKeysWithValues: previous.paneContents.map { ($0.id, $0) })
     let survivingIDs = Set(tab.paneContents.filter { previousPanes[$0.id]?.kind == $0.kind }.map(\.id))
-    for index in tab.paneContents.indices where tab.paneContents[index].titleOverride == nil {
-      let id = tab.paneContents[index].id
-      if survivingIDs.contains(id) {
-        tab.paneContents[index].titleOverride = previousPanes[id]?.titleOverride
+    for index in tab.paneContents.indices {
+      if let previousPane = previousPanes[tab.paneContents[index].id] {
+        tab.paneContents[index].preserveViewerState(from: previousPane)
       }
     }
     tab.maximizedPaneContentID = previous.maximizedPaneContentID.flatMap {

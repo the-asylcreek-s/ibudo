@@ -58,8 +58,9 @@ enum AppShellRestorer {
     defaultTerminalCWD: String,
     isGraphActive: Bool
   ) throws -> InstalledSessionLayout {
-    let plan = try SessionRestorePlanner(defaultTerminalCWD: defaultTerminalCWD)
-      .plan(from: rows, restoreOnStartup: .lastSession)
+    let plan = try SessionRestorePlanner(
+      defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false
+    ).plan(from: rows, restoreOnStartup: .lastSession)
     let records: [RestoredWorkspaceRecord]
     switch plan.mode {
     case .emptyDefault where rows.windows.isEmpty && rows.workspaces.isEmpty
