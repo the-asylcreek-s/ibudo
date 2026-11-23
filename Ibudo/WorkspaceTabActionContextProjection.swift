@@ -78,6 +78,25 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     surfaces = surfaces.filter { activeTabIDs.contains($0.key) }
   }
 
+  func installRestoredTabs(
+    in workspaces: [WorkspaceRecord],
+    previousTabStores: [WorkspaceTabID: WorkspaceTabStore],
+    activeTabID: WorkspaceTabID?
+  ) {
+    let tabs = Dictionary(uniqueKeysWithValues: workspaces.flatMap { workspace in
+      workspace.tabStore.tabs.map { ($0.id, (tab: $0, store: workspace.tabStore)) }
+    })
+    for (id, surface) in surfaces {
+      guard let entry = tabs[id], entry.store === previousTabStores[id] else {
+        surface.retireFromLayout()
+        surfaces[id] = nil
+        continue
+      }
+      surface.setActive(id == activeTabID)
+      surface.installRestoredTab(entry.tab)
+    }
+  }
+
   func unregisterMissing(activeTabIDs: Set<WorkspaceTabID>) {
     for (tabID, surface) in surfaces where !activeTabIDs.contains(tabID) {
       surface.setActive(false)
@@ -628,12 +647,31 @@ public final class WorkspaceTabActionContextProjection {
     surface.setKeyboardFocusedPaneContentID(paneKeyboardOwner(tabID))
   }
 
+  func refreshAfterLayoutInstall(
+    in workspaceStore: WorkspaceStore,
+    previousTabStores: [WorkspaceTabID: WorkspaceTabStore],
+    isGraphActive: Bool
+  ) {
+    let tabStore = workspaceStore.selectedTabStore
+    bonsplitSurfaceRegistry.installRestoredTabs(
+      in: workspaceStore.workspaces,
+      previousTabStores: previousTabStores,
+      activeTabID: isGraphActive ? tabStore.selectedTabID : nil
+    )
+    refreshModels(from: tabStore)
+    refreshViewMenuAvailability()
+  }
+
   public func refresh() {
-    composerProjectionRevision &+= 1
     let workspaceTabStore = selectedTabStore()
     let selectedTabID = workspaceTabStore.selectedTabID
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
     bonsplitSurfaceRegistry.transitionSelection(to: selectedTabID, activeTabIDs: activeTabIDs)
+    refreshModels(from: workspaceTabStore)
+  }
+
+  private func refreshModels(from workspaceTabStore: WorkspaceTabStore) {
+    composerProjectionRevision &+= 1
     model = workspaceTabStore.workspaceTabStripModel()
     selectedComposerProjection = composerProjection(for: workspaceTabStore.selectedTabID)
     workspaceSwitcherModel = workspaceSwitcherModelProvider()
