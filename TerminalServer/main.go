@@ -248,12 +248,17 @@ func (s *server) command(name string, args ...string) *exec.Cmd {
 	c.Env = []string{"HOME=" + filepath.Join(s.dir, "shell-home"), "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "SHELL=/bin/zsh", "PS1=prototype% "}
 	return c
 }
+
+func validTerminalID(id string) bool {
+	return id != "" && len(id) <= 256 && !strings.ContainsAny(id, "\x00\r\n")
+}
+
 func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if r.Backend != "ghostty" {
 		return nil, fmt.Errorf("unsupported backend %q", r.Backend)
 	}
 	id := r.TerminalID
-	if id == "" || len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
+	if !validTerminalID(id) {
 		return nil, fmt.Errorf("invalid terminalID")
 	}
 	s.mu.Lock()
@@ -417,8 +422,7 @@ func (s *server) read(t *terminal) {
 	s.mu.Unlock()
 }
 
-// close ends a terminal's record once the app has closed its pane: a late
-// attach must not resurrect it, and its tombstone is no longer needed.
+// close forgets the ledger entry and fences late attaches for this epoch.
 // Requires s.mu; the caller terminates the process and releases it.
 func (s *server) close(id string) *terminal {
 	t := s.terminals[id]
@@ -429,6 +433,21 @@ func (s *server) close(id string) *terminal {
 	s.cancelledIDs[id] = true
 	s.forget(id)
 	return t
+}
+
+// Requires s.mu.
+func (s *server) isManagedTerminalLocked(id string) bool {
+	t := s.terminals[id]
+	return s.managedLedger[id] != nil || (t != nil && t.managed != nil)
+}
+
+// Requires t.mu.
+func (t *terminal) terminateClosedLocked() {
+	if !t.closed {
+		t.closed = true
+		t.terminate()
+		t.release()
+	}
 }
 
 const (
@@ -652,19 +671,15 @@ func (s *server) handle(conn net.Conn) {
 			var target *terminal
 			// An explicit close can race an in-flight first attachment. Reserve
 			// cancellation under the same lock as creation, without spawning.
-			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
-				if owned := s.terminals[r.TerminalID]; s.managedLedger[r.TerminalID] == nil && (owned == nil || owned.managed == nil) {
-					target = s.close(r.TerminalID)
-				}
+			if validTerminalID(r.TerminalID) && !s.isManagedTerminalLocked(r.TerminalID) {
+				target = s.close(r.TerminalID)
 			}
 			s.mu.Unlock()
 			if target == nil {
 				v.send(event{Type: "missing", TerminalID: r.TerminalID})
 			} else {
 				target.mu.Lock()
-				target.closed = true
-				target.terminate()
-				target.release()
+				target.terminateClosedLocked()
 				v.send(target.event("terminated", nil))
 				target.mu.Unlock()
 			}
@@ -762,13 +777,10 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Lock()
 		switch r.Op {
 		case "terminate":
-			if !t.exited {
-				t.terminate()
-			} else {
+			if t.exited {
 				v.send(t.event("exited", nil))
 			}
-			t.closed = true
-			t.release()
+			t.terminateClosedLocked()
 		case "configure":
 			if r.Appearance == nil {
 				v.send(event{Type: "error", Message: "appearance required"})

@@ -6,13 +6,55 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 var errSessionConflict = errors.New("session_conflict")
+var errSessionRemovalMismatch = errors.New("session_removal_mismatch")
 
 type sessionReplaceRequest struct {
 	ExpectedSessionRevision string          `json:"expectedSessionRevision"`
 	Snapshot                sessionSnapshot `json:"snapshot"`
+	RemovedTerminalIDs      json.RawMessage `json:"removedTerminalIDs,omitempty"`
+}
+
+func (r sessionReplaceRequest) expectedRemovals() (map[string]bool, bool) {
+	if r.RemovedTerminalIDs == nil {
+		return nil, true
+	}
+	var ids []string
+	if err := json.Unmarshal(r.RemovedTerminalIDs, &ids); err != nil || ids == nil {
+		return nil, false
+	}
+	removed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !validTerminalID(id) || removed[id] {
+			return nil, false
+		}
+		removed[id] = true
+	}
+	return removed, true
+}
+
+// Requires owner.mu, so managed ownership cannot change between validation and fencing.
+func (s *server) matchesSessionRemovals(previous, next sessionSnapshot, expected map[string]bool) bool {
+	retained := make(map[string]bool, len(next.PaneTabs))
+	for _, row := range next.PaneTabs {
+		retained[row.ID] = true
+	}
+	count := 0
+	for _, row := range previous.PaneTabs {
+		id := row.ID
+		if row.Kind != "terminal" || retained[id] || strings.HasPrefix(id, "ssh-") ||
+			s.invalidManaged[id] || s.isManagedTerminalLocked(id) {
+			continue
+		}
+		if !expected[id] {
+			return false
+		}
+		count++
+	}
+	return count == len(expected)
 }
 
 type sessionRemovedTab struct {

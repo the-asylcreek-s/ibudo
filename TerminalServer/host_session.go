@@ -129,6 +129,16 @@ type sessionReadResult struct {
 	SessionRevision string          `json:"sessionRevision"`
 	Snapshot        sessionSnapshot `json:"snapshot"`
 	ResetTerminals  []string        `json:"resetTerminals"`
+	Lineage         *sessionLineage `json:"lineage,omitempty"`
+}
+
+type sessionLineage struct {
+	DatabaseGeneration string `json:"databaseGeneration"`
+	ResetCounter       uint64 `json:"resetCounter"`
+}
+
+type sessionReadRequest struct {
+	IncludeLineage bool `json:"includeLineage"`
 }
 
 func decodeSessionRequest[T any](input io.Reader) *T {
@@ -142,17 +152,25 @@ func decodeSessionRequest[T any](input io.Reader) *T {
 }
 
 func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
+	var read *sessionReadRequest
 	var replacement *sessionReplaceRequest
+	var removedIDs map[string]bool
 	var reset *sessionResetRequest
 	var acknowledgement *sessionResetKeys
 	switch method {
 	case "read":
-		if decodeSessionRequest[struct{}](input) == nil {
+		read = decodeSessionRequest[sessionReadRequest](input)
+		if read == nil {
 			return 0, "invalid_request"
 		}
 	case "replace":
 		replacement = decodeSessionRequest[sessionReplaceRequest](input)
 		if replacement == nil || replacement.ExpectedSessionRevision == "" || !replacement.Snapshot.valid() {
+			return 0, "invalid_request"
+		}
+		var valid bool
+		removedIDs, valid = replacement.expectedRemovals()
+		if !valid || (removedIDs != nil && h.owner == nil) {
 			return 0, "invalid_request"
 		}
 	case "reset":
@@ -173,7 +191,14 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	defer h.sessionMu.Unlock()
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
+	var closed []*terminal
 	err := h.storage.withBoundDatabase(ctx, func(db *sql.DB, binding hostStorageBinding) error {
+		if removedIDs != nil {
+			// Terminal creation can write activity to this database. Take the
+			// creation lock before SQLite's write lock and hold it through fencing.
+			h.owner.mu.Lock()
+			defer h.owner.mu.Unlock()
+		}
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: method == "read"})
 		if err != nil {
 			return err
@@ -200,10 +225,17 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			if err != nil {
 				return err
 			}
-			return json.NewEncoder(output).Encode(sessionReadResult{token, snapshot, keys})
+			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
+			if read.IncludeLineage {
+				result.Lineage = &sessionLineage{binding.DatabaseGeneration, h.sessionResets}
+			}
+			return json.NewEncoder(output).Encode(result)
 		case "replace":
 			if token != replacement.ExpectedSessionRevision {
 				return errSessionConflict
+			}
+			if removedIDs != nil && !h.owner.matchesSessionRemovals(snapshot, replacement.Snapshot, removedIDs) {
+				return errSessionRemovalMismatch
 			}
 			if err := h.replaceSessionSnapshot(ctx, tx, binding, snapshot, replacement.Snapshot, output); err != nil {
 				return err
@@ -216,10 +248,26 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 				return err
 			}
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		for id := range removedIDs {
+			if t := h.owner.close(id); t != nil {
+				closed = append(closed, t)
+			}
+		}
+		return nil
 	})
 	switch {
 	case err == nil:
+		for _, t := range closed {
+			t.mu.Lock()
+			t.terminateClosedLocked()
+			t.mu.Unlock()
+		}
+		if reset != nil {
+			h.sessionResets++
+		}
 		if replacement != nil || reset != nil {
 			h.sessionCounter++
 			revision = h.invalidate()
@@ -227,6 +275,8 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		return revision, ""
 	case errors.Is(err, errSessionConflict):
 		return revision, "session_conflict"
+	case errors.Is(err, errSessionRemovalMismatch):
+		return revision, "session_removal_mismatch"
 	case errors.Is(err, errStorageBootstrapRequired):
 		return revision, "storage_bootstrap_required"
 	default:

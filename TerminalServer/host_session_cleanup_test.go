@@ -1,0 +1,212 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func sessionCleanupFixture(t *testing.T) (*server, sessionReadResult, sessionSnapshot) {
+	t.Helper()
+	s := testServer(t)
+	s.host = sessionFixture(t)
+	s.host.owner = s
+	sessionSQL(t, s.host, `
+INSERT INTO session_windows VALUES ('window','base','{}','now');
+INSERT INTO session_workspaces VALUES ('base','window',0,'{}','now');
+INSERT INTO session_workspace_tabs VALUES ('tab','window','base',0,'{}','now');
+INSERT INTO session_pane_tabs VALUES ('kept','tab',0,'terminal','{}','now');
+INSERT INTO session_pane_tabs VALUES ('managed','tab',1,'terminal','{}','now');
+INSERT INTO session_pane_tabs VALUES ('removed','tab',2,'terminal','{}','now');
+INSERT INTO session_pane_tabs VALUES ('ssh-pane','tab',3,'sshTerminal','{}','now');`)
+	before := sessionRead(t, s.host)
+	next := before.Snapshot
+	next.PaneTabs = next.PaneTabs[:1]
+	return s, before, next
+}
+
+func sessionCleanupRequest(id string) request {
+	return request{Backend: "ghostty", TerminalID: id, Command: &launchCommand{
+		Kind: "direct", Arguments: []string{"/bin/sleep", "60"},
+	}}
+}
+
+func startSessionCleanupTerminal(t *testing.T, s *server, id string) *terminal {
+	t.Helper()
+	term, err := s.get(sessionCleanupRequest(id), 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return term
+}
+
+func sessionCleanupInput(t *testing.T, token string, snapshot sessionSnapshot, removals string) []byte {
+	t.Helper()
+	input, err := json.Marshal(sessionReplaceRequest{
+		ExpectedSessionRevision: token, Snapshot: snapshot, RemovedTerminalIDs: json.RawMessage(removals),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
+func TestSessionCleanupRefusalLeavesTerminalRunning(t *testing.T) {
+	s, before, next := sessionCleanupFixture(t)
+	term := startSessionCleanupTerminal(t, s, "removed")
+	for _, tc := range []struct {
+		name, token, removals, code string
+		out                         io.Writer
+	}{
+		{"stale", "stale", `["removed","managed"]`, "session_conflict", io.Discard},
+		{"missing", before.SessionRevision, `["removed"]`, "session_removal_mismatch", io.Discard},
+		{"extra", before.SessionRevision, `["removed","managed","kept"]`, "session_removal_mismatch", io.Discard},
+		{"null", before.SessionRevision, `null`, "invalid_request", io.Discard},
+		{"duplicate", before.SessionRevision, `["removed","removed"]`, "invalid_request", io.Discard},
+		{"staging failure", before.SessionRevision, `["removed","managed"]`, "storage_unavailable", failingSessionOutput{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := sessionCleanupInput(t, tc.token, next, tc.removals)
+			if _, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), tc.out, ""); code != tc.code {
+				t.Fatalf("got %q, want %q", code, tc.code)
+			}
+			if got := startSessionCleanupTerminal(t, s, "removed"); got != term || syscall.Kill(term.pid, 0) != nil || s.host.currentRevision() != 0 ||
+				sessionRead(t, s.host).SessionRevision != before.SessionRevision {
+				t.Fatal("refusal changed the terminal or committed layout")
+			}
+		})
+	}
+	if _, _, code := sessionReplace(t, s.host, before.SessionRevision, next); code != "" {
+		t.Fatal(code)
+	}
+	if got := startSessionCleanupTerminal(t, s, "removed"); got != term || syscall.Kill(term.pid, 0) != nil {
+		t.Fatal("legacy replace closed the removed terminal")
+	}
+}
+
+func TestSessionCleanupLostReplyRecoversCommittedRemoval(t *testing.T) {
+	s, before, next := sessionCleanupFixture(t)
+	removed := startSessionCleanupTerminal(t, s, "removed")
+	kept := startSessionCleanupTerminal(t, s, "kept")
+	managed := startSessionCleanupTerminal(t, s, "managed")
+	// Exercise the runtime managed exclusion even if the persisted kind is wrong.
+	s.mu.Lock()
+	s.managedLedger = map[string]*sshConnectionSnapshot{"managed": {}}
+	s.mu.Unlock()
+
+	info := hostExchange(t, s, hostRequest{Version: 1, ID: "info", Method: "server.info"})
+	var capabilities hostInfo
+	if err := json.Unmarshal(info.Result, &capabilities); err != nil || !capabilities.SessionCleanup {
+		t.Fatalf("server.info did not advertise sessionLayoutCleanup: %s", info.Result)
+	}
+	input := sessionCleanupInput(t, before.SessionRevision, next, `["removed"]`)
+	exchange := func(op string, body hostExchangeRequest) hostRequest {
+		wire, _ := json.Marshal(body)
+		return hostRequest{Version: 1, ID: op, Identity: &s.host.identity, Method: "session.exchange." + op, Payload: wire}
+	}
+	call := func(op string, body hostExchangeRequest) hostExchangeReceipt {
+		reply := hostExchange(t, s, exchange(op, body))
+		var receipt hostExchangeReceipt
+		if err := json.Unmarshal(reply.Result, &receipt); reply.Error != nil || err != nil {
+			t.Fatalf("%s: %v (%v)", op, reply.Error, err)
+		}
+		return receipt
+	}
+	digest := sha256.Sum256(input)
+	start := call("begin", hostExchangeRequest{Method: "replace", Size: int64(len(input)), Digest: hex.EncodeToString(digest[:])})
+	handle := hostExchangeRequest{ID: start.ID}
+	defer call("release", handle)
+	call("append", hostExchangeRequest{ID: handle.ID, Data: input})
+	client := connectTest(t, s)
+	submit := exchange("submit", handle)
+	client.send(t, request{Op: "service", Service: &submit})
+	client.conn.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	receipt := call("status", handle)
+	for receipt.State != "completed" {
+		if time.Now().After(deadline) {
+			t.Fatal(receipt)
+		}
+		time.Sleep(time.Millisecond)
+		receipt = call("status", handle)
+	}
+	if receipt.Error != "" || receipt.Revision != 1 || call("submit", handle) != receipt || s.host.currentRevision() != 1 {
+		t.Fatalf("unexpected commit or replay: %+v", receipt)
+	}
+	assertSessionCleanupFenced(t, s, "removed")
+	for syscall.Kill(removed.pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("removed terminal process did not exit")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, term := range []*terminal{kept, managed} {
+		if s.terminals[term.id] != term || s.cancelledIDs[term.id] || syscall.Kill(term.pid, 0) != nil {
+			t.Fatalf("unaffected terminal %s was closed", term.id)
+		}
+	}
+}
+
+func assertSessionCleanupFenced(t *testing.T, s *server, id string) {
+	t.Helper()
+	req := sessionCleanupRequest(id)
+	req.Recreate = true
+	if _, err := s.get(req, 80, 24); err == nil || err.Error() != "terminal closed" {
+		t.Fatalf("closed ID accepted attach: %v", err)
+	}
+}
+
+type sessionCleanupCommitGate struct {
+	staged, proceed chan struct{}
+}
+
+func (g sessionCleanupCommitGate) Write(data []byte) (int, error) {
+	close(g.staged)
+	<-g.proceed
+	return len(data), nil
+}
+
+func TestSessionCleanupFencesFirstAttachDuringCommit(t *testing.T) {
+	s, before, next := sessionCleanupFixture(t)
+	input := sessionCleanupInput(t, before.SessionRevision, next, `["removed","managed"]`)
+	gate := sessionCleanupCommitGate{make(chan struct{}), make(chan struct{})}
+	committed := make(chan string, 1)
+	go func() {
+		_, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), gate, "")
+		committed <- code
+	}()
+	select {
+	case <-gate.staged:
+	case code := <-committed:
+		t.Fatalf("replace finished before staging: %q", code)
+	case <-time.After(5 * time.Second):
+		close(gate.proceed)
+		t.Fatal("replace did not stage")
+	}
+	if s.mu.TryLock() {
+		s.mu.Unlock()
+		close(gate.proceed)
+		t.Fatal("attach is not locked out during commit")
+	}
+	attached := make(chan error, 1)
+	go func() {
+		_, err := s.get(sessionCleanupRequest("removed"), 80, 24)
+		attached <- err
+	}()
+	close(gate.proceed)
+	if code := <-committed; code != "" {
+		t.Fatal(code)
+	}
+	if err := <-attached; err == nil || err.Error() != "terminal closed" {
+		t.Fatalf("racing attach was not fenced: %v", err)
+	}
+}
