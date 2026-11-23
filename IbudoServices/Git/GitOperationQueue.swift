@@ -190,10 +190,6 @@ public actor GitOperationQueue {
 
   public func close() {
     isClosed = true
-    cancelAll()
-  }
-
-  public func cancelAll() {
     for execution in executions.values { execution.cancel() }
   }
 

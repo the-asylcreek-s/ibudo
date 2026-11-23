@@ -5,8 +5,14 @@ import XCTest
 
 actor GitOwnerFixture: ServerServiceTransport {
   private let identity: ServerIdentity
-  private let file: String
+  private var file: String
+  private var staged = false
+  private var watchRevision = 1
+  private var pauseStage = false
+  private var suspendedStage: CheckedContinuation<Void, Never>?
+  private(set) var commandCancels = 0
   private let session: SessionPersistenceTransport?
+  private let advertisesGit: Bool
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
   private var suspendedStatus: CheckedContinuation<Void, Never>?
@@ -21,10 +27,31 @@ actor GitOwnerFixture: ServerServiceTransport {
   private let root = "/repo"
   private let oid = String(repeating: "a", count: 40)
 
-  init(identity: ServerIdentity, file: String, session: SessionPersistenceTransport? = nil) {
+  init(
+    identity: ServerIdentity, file: String, session: SessionPersistenceTransport? = nil,
+    advertisesGit: Bool = true
+  ) {
     self.identity = identity
     self.file = file
     self.session = session
+    self.advertisesGit = advertisesGit
+  }
+
+  func changeFile(to file: String) {
+    self.file = file
+    staged = false
+    watchRevision += 1
+  }
+
+  func pauseNextStage() { pauseStage = true }
+
+  func waitForPausedStage() async throws {
+    try await wait { suspendedStage != nil }
+  }
+
+  func resumeStage() {
+    suspendedStage?.resume()
+    suspendedStage = nil
   }
 
   func pauseNextStatus() { pauseStatus = true }
@@ -81,11 +108,11 @@ actor GitOwnerFixture: ServerServiceTransport {
     case "server.info":
       result = [
         "hostname": identity.serverID, "home": "/fixture/home", "os": "darwin",
-        "methods": Array(ServerSessionService.methods) + [
+        "methods": Array(ServerSessionService.methods) + (advertisesGit ? [
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ],
+        ] : []),
         "hostDefaults": true,
       ]
     case "git.command.start":
@@ -102,6 +129,7 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(payload["root"] as? String, root)
       result = ["lease": identity.serverID + "-lease"]
     case "git.command.cancel":
+      commandCancels += 1
       if payload["id"] as? String == delayedStatusID { acknowledgedStatus = true }
       result = [:]
     case "git.lease.release":
@@ -109,16 +137,21 @@ actor GitOwnerFixture: ServerServiceTransport {
       leaseReleases += 1
       result = [:]
     case "git.watch":
-      if (payload["after"] as? [Int])?.isEmpty == false {
+      let after = (payload["after"] as? [Int])?.first
+      if let after, after == watchRevision {
         waitingWatch = true
         do {
-          try await Task.sleep(for: .seconds(30))
+          let deadline = ContinuousClock.now + .seconds(30)
+          while watchRevision == after && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+          }
         } catch {
           cancelledWatch = true
           throw error
         }
       }
-      result = ["after": [1], "changed": false, "droppedDetail": false]
+      result = ["after": [watchRevision], "changed": after.map { $0 < watchRevision } ?? false,
+                "droppedDetail": false]
     default:
       throw ServerServiceError.unsupported
     }
@@ -150,7 +183,7 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(request["repository"] as? String, identity.serverID + "-repo")
       switch verb {
       case "status":
-        let xy = stagedPaths.isEmpty ? ".M" : "M."
+        let xy = staged ? "M." : ".M"
         output = "# branch.oid \(oid)\0# branch.head main\0"
           + "1 \(xy) N... 100644 100644 100644 \(oid) \(oid) \(file)\0"
         if pauseStatus {
@@ -161,7 +194,14 @@ actor GitOwnerFixture: ServerServiceTransport {
       case "add":
         XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
         stagedPaths.append(try XCTUnwrap(args.last))
+        if pauseStage {
+          pauseStage = false
+          await withCheckedContinuation { suspendedStage = $0 }
+        }
+        staged = true
+        watchRevision += 1
       case "diff":
+        if args.contains("--diff-filter=U") { break }
         if args.contains("--numstat") {
           output = "1\t1\t\(file)\0"
         } else {

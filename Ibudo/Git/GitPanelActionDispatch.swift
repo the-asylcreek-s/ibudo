@@ -7,6 +7,7 @@ func dispatchCapturedGitPanelAction(
   context: ActionContextSnapshot,
   runtime: IbudoRuntime,
   tracing: ActionDispatchTraceContext,
+  localPresentationIsCurrent: (@MainActor @Sendable () -> Bool)? = nil,
   refresh: @escaping @MainActor () -> Void = {},
   completion: @escaping @MainActor @Sendable (ActionDispatchResult) -> Void
 ) {
@@ -15,6 +16,7 @@ func dispatchCapturedGitPanelAction(
     context: context,
     runtime: runtime,
     tracing: tracing,
+    localPresentationIsCurrent: localPresentationIsCurrent,
     refresh: refresh,
     completion: { result in
       completion(
@@ -30,17 +32,22 @@ func dispatchCapturedGitPanelAction(
   ) != nil {
     return
   }
-  let result = runtime.commandRoutingRuntime
-    .dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime.commandRoutingRuntime,
-        source: "git_panel",
-        tracing: tracing
-      )
-    }
-  if runtime.workspaceServices.isLocal { runtime.postDispatchObserver?(request, result) }
+  let isCurrent = localPresentationIsCurrent ?? runtime.workspaceGitPresentationIsCurrent
+  guard isCurrent() else { return }
+  let target = gitPanelActionTarget(runtime, useLocalPresentation: localPresentationIsCurrent != nil)
+  let result = RemoteServersRuntime.$actionTarget.withValue(target) {
+    return runtime.commandRoutingRuntime
+      .dispatchSuppressingActionMediatedObservations(request) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: context,
+          runtime: runtime.commandRoutingRuntime,
+          source: "git_panel",
+          tracing: tracing
+        )
+      }
+  }
+  if target?.isLocal == true { runtime.postDispatchObserver?(request, result) }
   refresh()
   completion(result)
 }
@@ -51,6 +58,7 @@ func dispatchGitPanelActionIfAsync(
   context: ActionContextSnapshot,
   runtime: IbudoRuntime,
   tracing: ActionDispatchTraceContext,
+  localPresentationIsCurrent: (@MainActor @Sendable () -> Bool)? = nil,
   confirmAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = {
     RuntimeLaunchBootstrap.confirmAction($0)
   },
@@ -65,9 +73,9 @@ func dispatchGitPanelActionIfAsync(
     return nil
   }
 
-  let isCurrent = runtime.workspaceGitPresentationIsCurrent
-  let target = RemoteServersRuntime.actionTarget ?? runtime.commandRoutingRuntime.captureWorkspaceActionTarget()
-  let store = runtime.workspaceGitStore
+  let isCurrent = localPresentationIsCurrent ?? runtime.workspaceGitPresentationIsCurrent
+  let target = gitPanelActionTarget(runtime, useLocalPresentation: localPresentationIsCurrent != nil)
+  let store = target?.isLocal == true ? runtime.gitFocusedRepoRuntimeStore : runtime.workspaceGitStore
   Task { @MainActor in
     guard isCurrent() else { return }
     await RemoteServersRuntime.$actionTarget.withValue(target) {
@@ -100,7 +108,7 @@ func dispatchGitPanelActionIfAsync(
         result = initialResult
       }
       guard isCurrent() else { return }
-      if let result, runtime.workspaceServices.isLocal {
+      if let result, target?.isLocal == true {
         runtime.postDispatchObserver?(request, result)
       }
       refresh()
@@ -108,4 +116,12 @@ func dispatchGitPanelActionIfAsync(
     }
   }
   return .succeeded(ActionDispatchReceipt(actionID: request.id))
+}
+
+@MainActor
+private func gitPanelActionTarget(
+  _ runtime: IbudoRuntime, useLocalPresentation: Bool
+) -> RemoteServersRuntime.ActionTarget? {
+  if useLocalPresentation { return .local }
+  return RemoteServersRuntime.actionTarget ?? runtime.commandRoutingRuntime.captureWorkspaceActionTarget()
 }

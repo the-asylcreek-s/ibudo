@@ -227,7 +227,6 @@ final class ForwardedWorkspaceGraph {
   }
 
   private func ownerReportedDirectory(_ report: String) -> String? {
-    if report.hasPrefix("/") && !report.utf8.contains(0) { return report }
     guard let uri = URLComponents(string: report),
       uri.scheme == "file" || uri.scheme == "kitty-shell-cwd",
       let host = uri.host?.lowercased(),

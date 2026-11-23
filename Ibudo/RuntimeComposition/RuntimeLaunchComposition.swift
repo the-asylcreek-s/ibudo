@@ -82,16 +82,6 @@ enum RuntimeLaunchComposition {
           persistence: persistence,
           commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
           focus: focus, controller: controller, coordinator: coordinator))
-      runtime.remoteServers.localGitVisibilityChanged = { [weak runtime] visible in
-        guard let runtime else { return }
-        runtime.gitRuntimeCoordinator.setWorkspaceDisplayed(visible)
-        if visible {
-          runtime.diffRuntimeCoordinator.reconcileSharedChangesDemands()
-          runtime.scheduleGitFocusedRepoRuntimeReconcile()
-        } else {
-          Task { await runtime.gitOperationQueue.cancelAll() }
-        }
-      }
       if let endpoint = localControlEndpoint as? LocalControlEndpointRuntime {
         endpoint.reads.gitStore = runtime.gitFocusedRepoRuntimeStore
       }

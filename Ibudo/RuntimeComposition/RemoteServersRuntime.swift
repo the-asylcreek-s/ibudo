@@ -115,7 +115,6 @@ final class RemoteServersRuntime {
   @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
     didSet { updateDisplayedFlag() }
   }
-  @ObservationIgnored var localGitVisibilityChanged: (@MainActor (Bool) -> Void)?
   private(set) var workspaceSelectionRevision = UUID()
   private(set) var activeServerID: String? {
     didSet {
@@ -124,9 +123,6 @@ final class RemoteServersRuntime {
       updateDisplayedFlag()
       if let oldValue { graph(for: oldValue)?.isDisplayed = false }
       activeGraph?.isDisplayed = true
-      if (oldValue == nil) != (activeServerID == nil) {
-        localGitVisibilityChanged?(activeServerID == nil)
-      }
     }
   }
   private func updateDisplayedFlag() {

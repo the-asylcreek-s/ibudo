@@ -378,7 +378,16 @@ func nativeWorkspaceTabDispatchAction(
     tabRuntimeContext: tabRuntimeContext,
     fallbackContext: fallbackContext
   )
-  let result = dispatch(actionRequest, context)
+  let result: ActionDispatchResult
+  if actionRequest.id.rawValue.hasPrefix("git.") || actionRequest.id.rawValue.hasPrefix("github.")
+    || actionRequest.id == "workspace_tab.toggle_git_sidebar"
+  {
+    result = RemoteServersRuntime.$actionTarget.withValue(.local) {
+      dispatch(actionRequest, context)
+    }
+  } else {
+    result = dispatch(actionRequest, context)
+  }
 
   if actionRequest.id.rawValue.hasPrefix("workspace_tab.")
     || actionRequest.id.rawValue.hasPrefix("workspace.")
@@ -450,6 +459,11 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       refresh: { request.workspaceTabActionContextProjection?.refresh() }
     )
   }
+  let localGitPresentationIsCurrent: @MainActor @Sendable () -> Bool = { [weak child] in
+    guard let child else { return false }
+    return request.nativeWindowCoordinator.tabID(for: child) == request.workspaceTabID
+      && request.runtime.tabStore(containing: request.workspaceTabID) != nil
+  }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     [weak child] actionRequest in
     guard let child else {
@@ -481,6 +495,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       tracing: ActionDispatchTraceContext(
         runtimeTraceRecorder: request.runtime.runtimeTraceRecorder
       ),
+      localPresentationIsCurrent: localGitPresentationIsCurrent,
       refresh: { request.workspaceTabActionContextProjection?.refresh() }
     ) {
       return result
@@ -520,6 +535,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       tracing: ActionDispatchTraceContext(
         runtimeTraceRecorder: request.runtime.runtimeTraceRecorder
       ),
+      localPresentationIsCurrent: localGitPresentationIsCurrent,
       refresh: { request.workspaceTabActionContextProjection?.refresh() },
       completion: completion
     )
@@ -531,6 +547,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       context: actionContext,
       runtime: request.runtime,
       tracing: nativeWorkspaceTabGitRemoteSyncTraceContext(runtime: request.runtime),
+      localPresentationIsCurrent: localGitPresentationIsCurrent,
       refresh: { request.workspaceTabActionContextProjection?.refresh() },
       completion: completion
     )

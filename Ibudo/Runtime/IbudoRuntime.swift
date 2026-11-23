@@ -41,8 +41,6 @@ final class IbudoRuntime {
   var remoteServers: RemoteServersRuntime {
     didSet {
       guard oldValue !== remoteServers else { return }
-      remoteServers.localGitVisibilityChanged = oldValue.localGitVisibilityChanged
-      oldValue.localGitVisibilityChanged = nil
       remoteServers.displayedFlag = oldValue.displayedFlag
       oldValue.displayedFlag = nil
     }
@@ -607,10 +605,8 @@ extension IbudoRuntime {
   }
 
   func reconcileGitFocusedRepoRuntime() async {
-    guard workspaceServices.isLocal else { return }
     diffRuntimeCoordinator.reconcileCommentSources()
     await terminalToolRuntimeCoordinator.preparePanelContext()
-    guard workspaceServices.isLocal else { return }
     diffRuntimeCoordinator.reconcileCommentSources()
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()

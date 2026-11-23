@@ -225,15 +225,6 @@ final class GitRuntimeCoordinator {
     repositoryRecheck = nil
   }
 
-  func setWorkspaceDisplayed(_ visible: Bool) {
-    if !visible {
-      cancelRepositoryRecheck()
-      latestFocusedContext = nil
-      gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: nil)
-    }
-    refreshCoordinator.setWorkspaceDisplayed(visible)
-  }
-
   func stopRefreshRuntime() async {
     cancelRepositoryRecheck()
     latestFocusedContext = nil
