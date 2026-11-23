@@ -727,7 +727,10 @@ struct IbudoApp: App {
           sshProfilesPanelState: usesLocalPanels ? sshProfilesPanelState
             : forwardedPanels?.profileState ?? SSHProfilesPanelState(),
           dispatchWorkspaceTabAction: { request in
-            if ForwardedFilesRuntime.treeActionIDs.contains(request.id), !isCurrentFilesOwner() {
+            // Files search rows open previews with "file_preview.open"; they need the same check.
+            if ForwardedFilesRuntime.treeActionIDs.contains(request.id)
+              || request.id == "file_preview.open", !isCurrentFilesOwner()
+            {
               return .unavailable(ForwardedFilesRuntime.unavailable)
             }
             return dispatchWorkspaceTabAction(request)
