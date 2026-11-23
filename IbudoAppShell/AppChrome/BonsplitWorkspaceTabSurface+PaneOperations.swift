@@ -398,7 +398,7 @@ extension BonsplitWorkspaceTabSurface {
       uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
   }
 
-  private func restoreControllerSelection(to layoutState: WorkspaceTabLayoutState) {
+  func restoreControllerSelection(to layoutState: WorkspaceTabLayoutState) {
     for slotRecord in layoutState.slotRecords {
       guard
         let selectedContentID = slotRecord.selectedContentID,

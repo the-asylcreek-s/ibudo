@@ -91,7 +91,10 @@ final class IbudoRuntime {
       graph == nil ? focusTransitionCoordinator : nil
     if let graph {
       focusTransitionCoordinator.invalidatePendingFocus()
-      if let window { graph.terminalRuntimeRegistry.bindMainWindow(window) }
+      if let window {
+        graph.terminalRuntimeRegistry.bindMainWindow(window)
+        graph.browserCoordinator.bindMainWindow(window)
+      }
       graph.focusSelectedPane()
     } else if workspaceServices.isLocal,
       let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
@@ -243,11 +246,18 @@ final class IbudoRuntime {
   let terminalToolRuntimeCoordinator: TerminalToolRuntimeCoordinator
   private let snippetsPresentationState: SnippetsPresentationState
   private(set) var snippets: [Snippet] {
-    get { snippetsPresentationState.snippets }
+    get {
+      workspaceServices.isLocal ? snippetsPresentationState.snippets : forwardedPanels?.snippets.snippets ?? []
+    }
     set { snippetsPresentationState.snippets = newValue }
   }
   private(set) var snippetsLoadState: SnippetsPanelLoadState {
-    get { snippetsPresentationState.loadState }
+    get {
+      guard !workspaceServices.isLocal else { return snippetsPresentationState.loadState }
+      guard let panels = forwardedPanels, panels.supports(ForwardedWorkspacePanels.snippetsMethods)
+      else { return .failed(ForwardedWorkspacePanels.unavailable.reason) }
+      return panels.snippets.loadState
+    }
     set { snippetsPresentationState.loadState = newValue }
   }
   private var snippetLoadGeneration = 0

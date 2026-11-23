@@ -349,7 +349,8 @@ public final class TerminalRuntimeBootstrap {
       return
     }
     for tab in store.tabs {
-      for paneContent in tab.paneContents where paneContent.kind.isTerminalLike {
+      for paneContent in tab.paneContents
+      where paneContent.kind.isTerminalLike && (!isForwarded || paneContent.kind == .terminal) {
         prepare(paneContent, in: tab.id)
       }
     }
@@ -364,6 +365,14 @@ public final class TerminalRuntimeBootstrap {
       restoredLocalTerminalPaneIDs: restoredTerminalPaneIDs,
       restoredSSHTerminalPaneIDs: []
     )
+  }
+
+  func prepareRestoredManagedSSH(in store: WorkspaceTabStore) {
+    for tab in store.tabs {
+      for pane in tab.paneContents where pane.kind == .sshTerminal {
+        prepare(pane, in: tab.id, isRestoredLaunch: true)
+      }
+    }
   }
 
   func prepareRestoredTerminals(
@@ -404,7 +413,7 @@ public final class TerminalRuntimeBootstrap {
     switch paneContent.kind {
     case .terminal:
       prepareLocalTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
-    case .sshTerminal where !isForwarded:
+    case .sshTerminal where !isForwarded || managedSSHRuntime != nil:
       prepareSSHTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
     default:
       return
@@ -461,6 +470,7 @@ public final class TerminalRuntimeBootstrap {
         configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
       return
     }
+    guard !isForwarded else { return }
     guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.launchIdentity)
     else {
       return
@@ -545,6 +555,7 @@ public final class TerminalRuntimeBootstrap {
             isFocused: request.isKeyboardFocused,
             isVisible: request.isVisible,
             sshContext: request.paneContent.sshTerminalContext,
+            allowsSSHReplacement: self?.isForwarded == false,
             reconnectSSHPane: { [weak self] paneContentID in
               await self?.reconnectSSHPane(paneContentID) ?? false
             }

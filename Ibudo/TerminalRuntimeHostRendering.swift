@@ -12,6 +12,7 @@ func terminalHostView(
   isFocused: Bool,
   isVisible: Bool = true,
   sshContext: SSHTerminalPaneContext? = nil,
+  allowsSSHReplacement: Bool = true,
   reconnectSSHPane: @escaping @MainActor (PaneContentID) async -> Bool = { _ in false }
 ) -> some View {
   VStack(spacing: 0) {
@@ -21,9 +22,10 @@ func terminalHostView(
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
       LocalServerPaneStatusView(
-        message:
-          "This SSH connection is unavailable. Reconnect to replace it with a fresh connection to \(sshContext.resolvedDisplayLabel).",
-        actionTitle: "Reconnect",
+        message: allowsSSHReplacement
+          ? "This SSH connection is unavailable. Reconnect to replace it with a fresh connection to \(sshContext.resolvedDisplayLabel)."
+          : "This SSH connection is unavailable on the workspace server.",
+        actionTitle: allowsSSHReplacement ? "Reconnect" : nil,
         action: {
           Task { @MainActor in _ = await reconnectSSHPane(paneContentID) }
         })

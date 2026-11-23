@@ -181,7 +181,7 @@ extension WorkspaceActionHandlers {
     }
   }
 
-  private static func deletionDispatchResult(_ result: WorkspaceDeletionRuntimeResult)
+  static func deletionDispatchResult(_ result: WorkspaceDeletionRuntimeResult)
     -> ActionDispatchResult
   {
     switch result {

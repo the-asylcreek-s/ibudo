@@ -17,7 +17,7 @@ final class RemoteServersRuntime {
     case forwarded(ForwardedWorkspaceGraph)
     case unavailable(serverID: String)
 
-    var isLocal: Bool {
+    nonisolated var isLocal: Bool {
       if case .local = self { return true }
       return false
     }
@@ -26,7 +26,7 @@ final class RemoteServersRuntime {
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
-  static let appWideActionIDs: Set<ActionID> = [
+  nonisolated static let appWideActionIDs: Set<ActionID> = [
     "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
     "servers.add",
   ]
@@ -89,7 +89,7 @@ final class RemoteServersRuntime {
 
   typealias LayoutLoad = (
     handshake: ServerHandshake, service: ServerSessionService,
-    layout: ServerSessionService.ReadResult
+    layout: ServerServiceResult<ServerSessionService.ReadResult>
   )
   typealias LayoutLoader =
     @MainActor (ServerConnection.Forwarded, String) async throws -> LayoutLoad
@@ -209,7 +209,10 @@ final class RemoteServersRuntime {
   }
 
   func dispatchSwitcherAction(
-    _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation
+    _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation,
+    reportDeleteFailure: @escaping @MainActor (String) async -> Void = {
+      await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
+    }
   ) -> ActionDispatchResult {
     let serverID: String
     let request: ActionRequest
@@ -266,11 +269,50 @@ final class RemoteServersRuntime {
     else {
       return .unavailable(ForwardedWorkspaceGraph.offlineAction)
     }
+    if case .delete(let target, _) = action, case .confirmed = confirmation,
+      graph.workspaceRequiresAcknowledgedDeletion(WorkspaceID(target.resourceID))
+    {
+      Task {
+        await finishManagedWorkspaceDeletion(
+          request, on: graph, confirmation: confirmation, reportFailure: reportDeleteFailure)
+      }
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
     let result = graph.dispatch(request, confirmation: confirmation)
     if activates, case .succeeded = result, activeServerID != serverID {
       activeServerID = serverID
     }
     return result
+  }
+
+  private func finishManagedWorkspaceDeletion(
+    _ request: ActionRequest, on graph: ForwardedWorkspaceGraph,
+    confirmation: ActionDispatchConfirmation, reportFailure: @MainActor (String) async -> Void
+  ) async {
+    var confirmation = confirmation
+    while isCurrent(graph) {
+      let result = try? await Self.$actionTarget.withValue(.forwarded(graph)) {
+        try await graph.dispatchAsync(request, confirmation: confirmation)
+      }
+      guard isCurrent(graph) else { break }
+      switch result {
+      case .succeeded:
+        return
+      case .requiresConfirmation(let prompt):
+        guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+        confirmation = .confirmed(prompt.id)
+      case .unavailable(let reason):
+        await reportFailure(reason.reason)
+        return
+      case .failed(let failure):
+        await reportFailure(failure.message)
+        return
+      case nil:
+        await reportFailure("The close could not be confirmed. Try again.")
+        return
+      }
+    }
+    await reportFailure(ForwardedWorkspaceGraph.offlineAction.reason)
   }
 
   func switcherModel(local: WorkspaceSwitcherModel) -> WorkspaceSwitcherModel {
@@ -424,7 +466,7 @@ final class RemoteServersRuntime {
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
         let graph = try ForwardedWorkspaceGraph(
-          handshake: loaded.handshake, service: loaded.service, layout: loaded.layout,
+          handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
           viewStateRoot: config.viewStateRoot, configuration: config.configuration,
           trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
           onWriteFailure: { [weak self] error in
@@ -453,6 +495,12 @@ final class RemoteServersRuntime {
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
         graph.isDisplayed = activeServerID == row.installationID
+        graph.observeLayout(loaded: loaded.layout, isCurrent: { [weak self, weak graph] in
+          guard let self, let graph else { return false }
+          return !isQuitting && entries[row.id]?.generation == generation && isCurrent(graph)
+        }, reload: { [weak self] _ in
+          self?.load(row, at: endpoint)
+        })
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         let reason: String

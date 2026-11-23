@@ -105,7 +105,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     managedGeneration: SSHProcessGeneration? = nil
   ) -> TerminalAdapterPrepareResult {
     let local = serverConnection.isLocal
-    guard local || managedResource == nil else {
+    if case .forwarded(let endpoint) = serverConnection, let managedResource,
+      !endpoint.matches(managedResource.owner)
+    {
       return .failed(
         TerminalRuntimeFailure(
           code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
@@ -229,8 +231,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       }
       localServerSession.onManagedConnectionLost = {
         [weak self, weak terminalView, paneContentID = request.paneContentID] in
+        let actionTitle = local || self?.managedSSHReconnectHandler != nil ? "Reconnect" : nil
         terminalView?.showConnectionStatus(
-          makeStatusView("The managed SSH connection is no longer available.", "Reconnect") {
+          makeStatusView("The managed SSH connection is no longer available.", actionTitle) {
             self?.managedSSHReconnectHandler?(paneContentID)
           })
       }

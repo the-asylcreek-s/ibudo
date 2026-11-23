@@ -80,6 +80,7 @@ extension BonsplitWorkspaceTabSurface {
   func reconcile(
     appendingPaneContent paneContent: PaneContentRecord?
   ) -> ApplyBonsplitLayoutSnapshotResult {
+    guard !isRetiredFromLayout else { return .tabNotFound(workspaceTabID) }
     let snapshot = currentLayoutSnapshot()
     layoutLifecycleRecorder?.recordReconcile(
       tabID: workspaceTabID,

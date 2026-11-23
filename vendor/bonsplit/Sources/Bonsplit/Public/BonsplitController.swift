@@ -936,7 +936,7 @@ public final class BonsplitController {
 
   /// Set divider position for a split node (0.0-1.0)
   /// - Parameters:
-  ///   - position: The new divider position (clamped to 0.1-0.9)
+  ///   - position: The new divider position (0-1 for external updates, 0.1-0.9 otherwise)
   ///   - splitId: The UUID of the split to update
   ///   - fromExternal: Set to true to suppress outgoing notifications (prevents loops)
   /// - Returns: true if the split was found and updated
@@ -950,9 +950,8 @@ public final class BonsplitController {
       internalController.isExternalUpdateInProgress = true
     }
 
-    // Clamp position to valid range
-    let clampedPosition = min(max(position, 0.1), 0.9)
-    split.dividerPosition = clampedPosition
+    let bounds: ClosedRange<CGFloat> = fromExternal ? 0...1 : 0.1...0.9
+    split.dividerPosition = min(max(position, bounds.lowerBound), bounds.upperBound)
 
     if fromExternal {
       // Use a slight delay to allow the UI to update before re-enabling notifications

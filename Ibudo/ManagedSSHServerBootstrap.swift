@@ -26,19 +26,20 @@ final class ManagedSSHServerBootstrap {
     _ = try await sessionHandshake()
   }
 
-  private func sessionHandshake() async throws -> ServerIdentity {
+  private func sessionHandshake() async throws -> ServerHandshake {
     let handshake = try await localServer.client.handshake()
     guard ServerSessionService.methods.isSubset(of: handshake.info.methods) else {
       throw SessionMethodsMissing()
     }
-    return handshake.cursor.identity
+    return handshake
   }
 
   func bindStorage() async throws -> ServerSessionService {
     localOwnerIdentity = nil
     do {
       let client = localServer.client
-      let identity = try await sessionHandshake()
+      let handshake = try await sessionHandshake()
+      let identity = handshake.cursor.identity
       let readiness = DatabaseServerReadiness(
         databasePath: storage.databaseURL.path, installationID: identity.serverID,
         schemaVersion: storage.schemaVersion, databaseGeneration: storage.databaseGeneration)
@@ -46,7 +47,9 @@ final class ManagedSSHServerBootstrap {
       let _: ServerServiceResult<BindingReply> = try await client.execute(
         method: "storage.bind", payload: published, identity: identity)
       localOwnerIdentity = identity
-      return ServerSessionService(client: client, identity: identity)
+      return ServerSessionService(
+        client: client, identity: identity,
+        supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
     } catch {
       recorder.record(.warning("server.storage_binding.failed"))
       throw error

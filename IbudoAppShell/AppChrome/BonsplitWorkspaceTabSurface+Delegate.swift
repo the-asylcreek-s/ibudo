@@ -17,6 +17,10 @@ extension BonsplitWorkspaceTabSurface {
       }
       suppressProgrammaticSplitGeometryUntil = nil
     }
+    if let installedGeometryRoot {
+      guard currentLayoutSnapshot().root != installedGeometryRoot else { return }
+      self.installedGeometryRoot = nil
+    }
     _ = reconcile()
   }
 

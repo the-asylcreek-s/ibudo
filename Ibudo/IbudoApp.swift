@@ -177,6 +177,14 @@ struct IbudoApp: App {
               request, context: context, runtime: runtime,
               tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
             ) { return result }
+            if request.id == "workspace_tab.close",
+              let result = dispatchCloseActionIfAsync(
+                request, context: context, runtime: runtime, source: "workspace_tab_strip",
+                tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+                refresh: {})
+            {
+              return result
+            }
             return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
               request, context: context, runtime: runtime.commandRoutingRuntime,
               source: "workspace_tab_strip",
@@ -309,18 +317,32 @@ struct IbudoApp: App {
           recordWorkspaceTabComposerFocusTrace(
             runtime: runtime, attributes: attributes, status: status)
         }
+      let usesLocalPanels = runtime?.workspaceServices.isLocal != false
+      let forwardedPanels = runtime?.forwardedPanels
+      let panelOwner = runtime?.workspaceServicesIdentity
+      let panelGeneration = forwardedPanels?.generation
+      let panelTarget = runtime?.remoteServers.routedActionTarget
+      let panelWorkspace = runtime?.remoteServers.activeGraph.map { graph in
+        _ = graph.switcherModel
+        return graph.workspaceStore.selectedWorkspaceID
+      }
+      let isCurrentPanelOwner: @MainActor @Sendable () -> Bool = {
+        runtime?.workspaceServicesIdentity == panelOwner
+          && runtime?.forwardedPanels?.generation == panelGeneration
+          && runtime?.remoteServers.activeGraph?.workspaceStore.selectedWorkspaceID == panelWorkspace
+      }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
-        if let runtime, !runtime.workspaceServices.isLocal {
-          let graph = runtime.remoteServers.activeGraph
-          return RightSidebarPresentationState(
-            activeMode: .git, isVisible: graph?.gitSidebarVisible ?? true)
-        }
-        guard let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState else {
-          return RightSidebarPresentationState()
+        let tab = usesLocalPanels
+          ? runtime?.selectedWorkspaceTabStore.selectedTab
+          : runtime?.remoteServers.activeGraph?.workspaceStore.selectedTabStore.selectedTab
+        guard let sidebarState = tab?.sidebarState else {
+          return usesLocalPanels ? RightSidebarPresentationState()
+            : RightSidebarPresentationState(activeMode: .git, isVisible: true)
         }
         return RightSidebarPresentationState(
           activeMode: sidebarState.activeMode,
           isVisible: sidebarState.isVisible
+            && (usesLocalPanels || sidebarState.activeMode != .files)
         )
       }
       let dispatchAsyncSnippetAction = makeAsyncSnippetPanelDispatcher(
@@ -341,15 +363,21 @@ struct IbudoApp: App {
               )
             )
           }
-          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: runtime.commandRoutingRuntime,
-            source: "ssh_ui",
-            confirmation: confirmation,
-            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-          )
-          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+          guard isCurrentPanelOwner() else {
+            return .unavailable(ForwardedWorkspacePanels.unavailable)
+          }
+          let result = RemoteServersRuntime.$actionTarget.withValue(panelTarget) {
+            RuntimeLaunchBootstrap.dispatchWithTrace(
+              request,
+              context: context,
+              runtime: runtime.commandRoutingRuntime,
+              source: "ssh_ui",
+              confirmation: confirmation,
+              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder))
+          }
+          if usesLocalPanels {
+            observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+          }
           return result
         }
       let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch = {
@@ -362,15 +390,20 @@ struct IbudoApp: App {
             )
           )
         }
-        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: runtime.commandRoutingRuntime,
-          source: "ssh_ui",
-          confirmation: confirmation,
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-        )
-        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        guard isCurrentPanelOwner() else { throw CancellationError() }
+        let result = try await RemoteServersRuntime.$actionTarget.withValue(panelTarget) {
+          try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "ssh_ui",
+            confirmation: confirmation,
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder))
+        }
+        guard isCurrentPanelOwner() else { throw CancellationError() }
+        if usesLocalPanels {
+          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        }
         return result
       }
       let onWindowResolved: (NSWindow) -> Void = { window in
@@ -400,7 +433,14 @@ struct IbudoApp: App {
               default: break
               }
             }
-            return runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+            let result = runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+            if case .delete = action, result == .unavailable(ForwardedWorkspaceGraph.offlineAction) {
+              Task {
+                await ImagePasteNotificationService.shared.notifyCloseFailure(
+                  message: ForwardedWorkspaceGraph.offlineAction.reason)
+              }
+            }
+            return result
           },
           onWorkspaceTabDragCancelled: { workspaceID, event in
             guard let runtime else { return }
@@ -511,8 +551,13 @@ struct IbudoApp: App {
           imagePastePresentation: runtime?.workspaceServices.isLocal != false
             ? runtime?.imagePasteOwner?.presentation : nil,
           workspaceGraphID: runtime?.activeGraphID,
-          workspaceActionsAvailable: runtime?.workspaceServices.isLocal != false,
-          remoteGitPanelAvailable: runtime?.workspaceServices.isLocal == false,
+          workspaceActionsAvailable: usesLocalPanels,
+          workspacePanelOwner: panelOwner.map {
+            AnyHashable([$0, AnyHashable(panelGeneration), AnyHashable(panelWorkspace)])
+          },
+          unavailableWorkspacePanels: usesLocalPanels
+            ? [] : ForwardedWorkspacePanels.unavailableModes(for: forwardedPanels),
+          workspaceActivityController: forwardedPanels?.activity,
           sessionLayoutUnsaved: {
             if let graph = runtime?.remoteServers.activeGraph {
               return graph.sessionPersistenceCoordinator.layoutUnsaved
@@ -657,10 +702,17 @@ struct IbudoApp: App {
           },
           snippets: { runtime?.snippets ?? [] },
           snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
-          sshProfilesSnapshot: { sshProfileSearchRuntime?.snapshot ?? .initialLoading },
-          sshProfilesProjection: { sshProfileSearchRuntime?.panelProjection },
-          sshProfilesInvalidationState: sshProfilesInvalidationState,
-          sshProfilesPanelState: sshProfilesPanelState,
+          sshProfilesSnapshot: {
+            (usesLocalPanels ? sshProfileSearchRuntime : forwardedPanels?.profiles)?.snapshot
+              ?? .initialLoading
+          },
+          sshProfilesProjection: {
+            (usesLocalPanels ? sshProfileSearchRuntime : forwardedPanels?.profiles)?.panelProjection
+          },
+          sshProfilesInvalidationState: usesLocalPanels ? sshProfilesInvalidationState
+            : forwardedPanels?.profileInvalidation ?? SSHProfilesRuntimeInvalidationState(),
+          sshProfilesPanelState: usesLocalPanels ? sshProfilesPanelState
+            : forwardedPanels?.profileState ?? SSHProfilesPanelState(),
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchGitBranchAction: dispatchGitBranchAction,
           dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
@@ -669,18 +721,21 @@ struct IbudoApp: App {
           dispatchSSHAction: dispatchSSHAction,
           dispatchAsyncSSHAction: dispatchAsyncSSHAction,
           authorizeSSHCredentialSave: { request, currentDraft in
-            guard let sshCredentialSaveAuthorizationBridge else { return .rejected }
+            guard usesLocalPanels, isCurrentPanelOwner(), let sshCredentialSaveAuthorizationBridge else {
+              return .rejected
+            }
             return sshCredentialSaveAuthorizationBridge.begin(
               request: request,
               currentDraft: currentDraft)
           },
           confirmSSHCredentialSave: { snapshot, confirmationID in
-            sshCredentialSaveAuthorizationBridge?.confirm(
+            guard usesLocalPanels, isCurrentPanelOwner() else { return nil }
+            return sshCredentialSaveAuthorizationBridge?.confirm(
               snapshot: snapshot,
               confirmationID: confirmationID)
           },
           coordinateSSHCredentialSave: { request in
-            guard let sshCredentialRuntime else {
+            guard usesLocalPanels, isCurrentPanelOwner(), let sshCredentialRuntime else {
               return SSHProfileEditorCredentialSaveResult(
                 coordinationResult: failedSSHCredentialResult(),
                 authoritativeProfile: nil)
@@ -701,21 +756,32 @@ struct IbudoApp: App {
             sshCredentialSaveAuthorizationBridge?.invalidate()
           },
           loadConfiguredSSHCredentials: { profileID in
-            try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
+            guard usesLocalPanels, isCurrentPanelOwner() else { return [:] }
+            return try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
           },
           focusTransitionCoordinator: runtime?.workspaceServices.isLocal != false
             ? runtime?.focusTransitionCoordinator : nil,
-          snippetEditIntentState: snippetEditIntentState,
-          sshProfileActionPresentationState: sshProfileActionPresentationState,
-          sshImportPreviewState: sshImportPreviewState,
+          snippetEditIntentState: usesLocalPanels ? snippetEditIntentState : forwardedPanels?.snippetEditor,
+          sshProfileActionPresentationState: usesLocalPanels ? sshProfileActionPresentationState : nil,
+          sshImportPreviewState: usesLocalPanels ? sshImportPreviewState : SSHImportPreviewState(),
           cancelSSHImport: { sshImportCoordinator?.cancel() },
           confirmSSHImport: { profiles in
-            guard let sshImportCoordinator else { return .failure(.confirmationFailed) }
+            guard usesLocalPanels, isCurrentPanelOwner(), let sshImportCoordinator else {
+              return .failure(.confirmationFailed)
+            }
             return await sshImportCoordinator.confirm(profiles)
           },
-          refreshSnippets: { runtime?.refreshSnippets() },
-          refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
-          portsPanelController: runtime?.portsPanelController ?? PortsPanelController(),
+          refreshSnippets: {
+            guard isCurrentPanelOwner() else { return }
+            if usesLocalPanels { runtime?.refreshSnippets() }
+          },
+          refreshSSHProfiles: {
+            guard isCurrentPanelOwner() else { return }
+            if usesLocalPanels { sshProfileSearchRuntime?.refresh() }
+            else { forwardedPanels?.refreshProfiles() }
+          },
+          portsPanelController: (usesLocalPanels ? runtime?.portsPanelController : forwardedPanels?.ports)
+            ?? PortsPanelController(allowsListenerURLs: usesLocalPanels),
           makeDiagnosticsControllerForWindow: {
             runtime?.imagePasteActivityPanel(windowID: $0) ?? ActivityDiagnosticsPanelController()
           },
@@ -734,6 +800,11 @@ struct IbudoApp: App {
           windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
         }
         .onChange(of: runtime?.workspaceServicesIdentity) {
+          if !usesLocalPanels {
+            sshProfilesPanelState.invalidatePresentation()
+            sshImportPreviewState.dismiss()
+            snippetEditIntentState.clear()
+          }
           guard let palette = runtime?.commandPaletteController, palette.isOpen else { return }
           palette.close()
         }

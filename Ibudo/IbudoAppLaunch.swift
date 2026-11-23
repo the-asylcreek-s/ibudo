@@ -111,12 +111,12 @@ final class IbudoAppLaunch {
       let viewState = SessionViewStateStore(
         root: databaseURL.deletingLastPathComponent(), serverID: service.serverID)
       try compose(
-        rows: viewState.load(loaded.snapshot.storageRows),
+        rows: viewState.load(loaded.value.snapshot.storageRows),
         serverSessionPersistence: ServerSessionPersistence(
-          service: service, revision: loaded.sessionRevision,
+          service: service, revision: loaded.value.sessionRevision,
           owner: .local(removedTabCleanup: storageBootstrap.result.database.requestFileSearchCleanup),
           viewState: viewState),
-        appDelegate: appDelegate)
+        appDelegate: appDelegate, loadedLayout: loaded)
     } catch {
       recordLaunchFailure(error)
       throw error
@@ -129,7 +129,8 @@ final class IbudoAppLaunch {
 
   private func compose(
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
-    appDelegate: AppDelegate
+    appDelegate: AppDelegate,
+    loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil
   ) throws {
     let localServer = self.localServer
     let storage = storageBootstrap.result
@@ -424,6 +425,14 @@ final class IbudoAppLaunch {
     self.sshImportCoordinator = sshImportCoordinator
     self.sshProfileSearchRuntime = sshProfileSearchRuntime
     let remoteServers = initializedRuntime.remoteServers
+    if let loadedLayout, let projection = workspaceTabActionContextProjection {
+      initializedRuntime.observeLocalSessionLayout(
+        loadedLayout, projection: projection, defaultTerminalCWD: defaultTerminalCWD
+      ) { [weak self, weak initializedRuntime] in
+        guard let initializedRuntime else { return false }
+        return self?.runtime === initializedRuntime
+      }
+    }
     remoteServers.configureWorkspaceLoading(
       viewStateRoot: storage.databaseURL.deletingLastPathComponent(),
       configuration: configuration, trace: runtimeTraceRecorder)
@@ -451,6 +460,7 @@ final class IbudoAppLaunch {
     appDelegate.onApplicationShouldTerminate = {
       let termination = initializedRuntime.applicationWillTerminate(onShutdownCommitted: {
         fileSearchCleanupTask?.cancel()
+        serverSessionPersistence?.stopObservingLayout()
       })
       return Task { @MainActor in
         let shouldTerminate = await termination.value

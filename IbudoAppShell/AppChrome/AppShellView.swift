@@ -7,11 +7,13 @@ import SwiftUI
 struct AppShellView: View {
   private let workspaceGraphID: UUID?
   private let workspaceActionsAvailable: Bool
-  private let remoteGitPanelAvailable: Bool
+  private let workspacePanelOwner: AnyHashable?
+  private let unavailableWorkspacePanels: Set<PanelModeID>
+  private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private var sidebarModes: [RightSidebarModeDescriptor] {
-    if workspaceActionsAvailable { return RightSidebarModeDescriptor.defaultModes }
-    return remoteGitPanelAvailable
-      ? RightSidebarModeDescriptor.defaultModes.filter { $0.id == .git } : []
+    RightSidebarModeDescriptor.defaultModes.filter {
+      workspaceActionsAvailable || $0.id != .files
+    }
   }
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
@@ -116,7 +118,9 @@ struct AppShellView: View {
     self.currentBonsplitSurface = { nil }
     self.workspaceGraphID = nil
     self.workspaceActionsAvailable = true
-    self.remoteGitPanelAvailable = false
+    self.workspacePanelOwner = nil
+    self.unavailableWorkspacePanels = []
+    self.workspaceActivityController = nil
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelPresentation = { .unavailable }
@@ -237,7 +241,9 @@ struct AppShellView: View {
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     workspaceGraphID: UUID? = nil,
     workspaceActionsAvailable: Bool = true,
-    remoteGitPanelAvailable: Bool = false,
+    workspacePanelOwner: AnyHashable? = nil,
+    unavailableWorkspacePanels: Set<PanelModeID> = [],
+    workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
@@ -377,7 +383,9 @@ struct AppShellView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceGraphID = workspaceGraphID
     self.workspaceActionsAvailable = workspaceActionsAvailable
-    self.remoteGitPanelAvailable = remoteGitPanelAvailable
+    self.workspacePanelOwner = workspacePanelOwner
+    self.unavailableWorkspacePanels = unavailableWorkspacePanels
+    self.workspaceActivityController = workspaceActivityController
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -511,6 +519,15 @@ struct AppShellView: View {
       AppShellRouteContextProvider.currentActionContext = shellActionContext
       syncRightSidebarPresentationForSelectedTab()
     }
+    .onChange(of: workspacePanelOwner) { _, _ in
+      snippetsPanelState = SnippetsPanelState()
+    }
+    .onChange(of: currentActionContext().workspace?.id) { _, _ in
+      if !workspaceActionsAvailable {
+        snippetsPanelState = SnippetsPanelState()
+        sshProfilesPanelState.invalidatePresentation()
+      }
+    }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
     }
@@ -619,8 +636,12 @@ struct AppShellView: View {
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles,
       portsPanelController: portsPanelController,
-      makeDiagnosticsController: makeDiagnosticsController
+      makeDiagnosticsController: makeDiagnosticsController,
+      unavailable: unavailableWorkspacePanels.contains(presentedSidebarMode.id),
+      allowsViewerActions: workspaceActionsAvailable,
+      workspaceActivityController: workspaceActivityController
     )
+    .id(workspacePanelOwner)
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {
@@ -682,19 +703,7 @@ struct AppShellView: View {
     if let editor = sshProfilesPanelState.editor {
       SSHProfileEditorView(
         editor: editor,
-        save: { request in
-          if let credentialRequest = try? editor.credentialSaveRequest() {
-            beginSSHCredentialSave(
-              credentialRequest,
-              currentDraft: editor.authorizationCurrentDraft,
-              submission: editor.submission)
-            return
-          }
-          Task { @MainActor in
-            try? await sshProfilesPanelState.dispatchAsync(
-              request, context: currentActionContext(), using: dispatchAsyncSSHAction)
-          }
-        },
+        save: { request in _ = saveSSHProfile(request, editor: editor) },
         cancel: {
           sshProfilesPanelState.cancelEditor()
         },
@@ -723,6 +732,21 @@ struct AppShellView: View {
       )
     }
   }
+  func saveSSHProfile(
+    _ request: ActionRequest, editor: SSHProfileEditorState
+  ) -> Task<Void, Never>? {
+    if let credentialRequest = try? editor.credentialSaveRequest() {
+      beginSSHCredentialSave(
+        credentialRequest, currentDraft: editor.authorizationCurrentDraft,
+        submission: editor.submission)
+      return nil
+    }
+    return Task { @MainActor in
+      try? await sshProfilesPanelState.dispatchAsync(
+        request, context: currentActionContext(), using: dispatchAsyncSSHAction)
+    }
+  }
+
   private var sshCredentialSaveConfirmationPresented: Binding<Bool> {
     Binding {
       sshProfilesPanelState.pendingCredentialSaveConfirmation != nil
