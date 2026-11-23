@@ -321,11 +321,18 @@ reason codes can appear in a saved row where applicable.
 | `key_login_required` | OpenSSH reported failed noninteractive authentication. |
 | `ssh_failed` | Connection, discovery, forwarding, or the initial handshake failed without a more specific diagnosis. |
 | `server_not_running` | Discovery found no socket, or OpenSSH reported a refused or missing remote Unix socket. |
-| `version_mismatch` | The remote hello reports a different terminal protocol version. |
+| `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
+| `remote_version_lower` | The remote has the lower version in the first failed comparison. |
+| `version_mismatch` | Legacy viewer helpers report an undirected terminal protocol mismatch. |
 | `identity_mismatch` | A saved server's endpoint answered with a different installation ID. Retry keeps the original pin. |
 | `duplicate_server` | A new profile reached this Mac's installation or one already saved. |
 | `connection_lost` | An established forward exited, its health probe failed without a specific diagnosis, or its remote epoch changed. |
 | `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
+
+The probe requires exact equality, checking the terminal version in `hello` first
+and then the host envelope version in a framed `server.info` reply with the
+matching request ID. Retry and live monitoring use the same comparison. A
+saved row retains a known mismatch while a new connection attempt is in progress.
 
 Invalid payloads use `invalid_request`. Mutation requests from other peers
 use `local_owner_required`. Standard envelope errors still apply. Errors and

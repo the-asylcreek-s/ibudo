@@ -209,6 +209,23 @@ func (cache *hostGUIValidationCache) expected(bundle string, validate func(strin
 
 var ownerGUICache hostGUIValidationCache
 
+// Return zero if the kernel cannot identify the peer.
+func localPeerPID(conn *net.UnixConn) int {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var pid int
+	if err := raw.Control(func(fd uintptr) {
+		if peerPID, err := syscall.GetsockoptInt(int(fd), C.SOL_LOCAL, C.LOCAL_PEERPID); err == nil {
+			pid = peerPID
+		}
+	}); err != nil {
+		return 0
+	}
+	return pid
+}
+
 // LOCAL_PEERTOKEN identifies the socket owner, not each message sender. Evaluate
 // after the complete bounded request; native clients use private, non-inherited
 // sockets. This does not claim to resist code injected into the authorized GUI.

@@ -76,9 +76,38 @@ struct PerServerConnectionTests {
     defer { close(fd) }
     try await peer.answerHello(
       fd, epoch: changeEpoch ? "replacement" : nil, version: changeEpoch ? 3 : 4)
-    let error: ServerServiceError = changeEpoch ? .staleIdentity : .unsupported
+    let error: ServerServiceError = changeEpoch ? .staleIdentity : .versionMismatch(.viewerLower)
     await #expect(throws: error) { try await attempt.value }
     #expect(try await readFrame(fd) == nil)
+  }
+
+  @Test(arguments: [true, false], [true, false])
+  func versionMismatchClosesStreamsBeforeAttachOrLayoutRead(
+    terminalMismatch: Bool, viewerLower: Bool
+  ) async throws {
+    let peer = try ForwardedPeer()
+    let mismatch: ServerWireVersionMismatch = viewerLower ? .viewerLower : .remoteLower
+    let terminalVersion = terminalMismatch ? (viewerLower ? 4 : 2) : 3
+    // In the terminal cases, make the host mismatch point in the opposite direction.
+    let hostVersion = terminalMismatch == viewerLower ? 0 : 2
+    for checkLayout in [false, true] {
+      let attempt = Task {
+        if checkLayout {
+          _ = try await peer.endpoint.loadSession(expectedEpoch: peer.epoch)
+        } else {
+          let stream = try await ServerConnection.forwarded(peer.endpoint).openTerminalStream()
+          stream.send(["op": "attach", "terminalID": "terminal"])
+          stream.stop()
+        }
+      }
+      try await peer.answerInfo(version: hostVersion)
+      let fd = try await peer.accept()
+      defer { close(fd) }
+      try await peer.answerHello(fd, version: terminalVersion)
+      await #expect(throws: ServerServiceError.versionMismatch(mismatch)) { try await attempt.value }
+      #expect(try await readFrame(fd) == nil)
+      #expect(await peer.socket.acceptConnection(timeoutMilliseconds: 100) == -1)
+    }
   }
 
   @Test(arguments: [true, false])
@@ -370,7 +399,7 @@ private struct ForwardedPeer {
     #expect(try await readFrame(fd) == nil)
   }
 
-  func answerInfo(hostDefaults: Bool? = true) async throws {
+  func answerInfo(hostDefaults: Bool? = true, version: Int = 1) async throws {
     let fd = try await accept()
     defer { close(fd) }
     let request = try #require(try await readFrame(fd))
@@ -386,7 +415,7 @@ private struct ForwardedPeer {
       [
         "type": "service",
         "service": [
-          "version": 1, "id": service.id, "revision": 0,
+          "version": version, "id": service.id, "revision": 0,
           "identity": ["serverID": installation, "epoch": epoch],
           "result": info,
         ] as [String: Any],

@@ -188,7 +188,7 @@ func forwardRemoteSSH(ctx context.Context, executable string, profile sshProfile
 			process.stderr.reset()
 			info, code := probeRemoteServer(ctx, socket)
 			switch code {
-			case "", "version_mismatch":
+			case "", remoteViewerVersionLower, remoteServerVersionLower:
 			case remoteProbeUnavailable:
 				code = remoteSSHFailure(process.stderr.text(), "connection_lost")
 			default:

@@ -51,8 +51,19 @@ public struct ServerHandshake: Sendable {
   }
 }
 
+public enum ServerWireVersionMismatch: String, Equatable, Sendable {
+  case viewerLower = "viewer_version_lower"
+  case remoteLower = "remote_version_lower"
+
+  public init?(viewer: Int, remote: Int) {
+    guard viewer != remote else { return nil }
+    self = viewer < remote ? .viewerLower : .remoteLower
+  }
+}
+
 public enum ServerServiceError: Error, Equatable, Sendable {
   case unsupported
+  case versionMismatch(ServerWireVersionMismatch)
   case invalidResponse
   case staleIdentity
   case requestMismatch

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -14,11 +15,24 @@ import (
 )
 
 const (
-	remoteProbeDeadline     = 5 * time.Second
-	remoteProbeFrameLimit   = 64 * 1024
-	remoteProbeUnavailable  = "probe_unavailable"
-	remoteProbeEpochChanged = "probe_epoch_changed"
+	remoteProbeDeadline      = 5 * time.Second
+	remoteProbeFrameLimit    = 64 * 1024
+	remoteProbeUnavailable   = "probe_unavailable"
+	remoteProbeEpochChanged  = "probe_epoch_changed"
+	remoteViewerVersionLower = "viewer_version_lower"
+	remoteServerVersionLower = "remote_version_lower"
 )
+
+func remoteVersionMismatch(viewer, remote int) string {
+	switch {
+	case viewer < remote:
+		return remoteViewerVersionLower
+	case remote < viewer:
+		return remoteServerVersionLower
+	default:
+		return ""
+	}
+}
 
 func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, string) {
 	ctx, cancel := context.WithTimeout(ctx, remoteProbeDeadline)
@@ -38,21 +52,36 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 		!validRemoteText(hello.Build, 128) {
 		return remoteServerProbe{}, "ssh_failed"
 	}
-	if *hello.ProtocolVersion != protocolVersion {
-		return remoteServerProbe{}, "version_mismatch"
+	if code := remoteVersionMismatch(protocolVersion, *hello.ProtocolVersion); code != "" {
+		return remoteServerProbe{}, code
 	}
 
+	const requestID = "remote-probe"
 	var reply struct {
 		Type    string
-		Service hostResponse
+		Service json.RawMessage
 	}
-	code = remoteServerExchange(ctx, socket, "{\"op\":\"service\",\"service\":{\"version\":1,\"id\":\"remote-probe\",\"method\":\"server.info\",\"payload\":{}}}\n", &reply)
+	request := fmt.Sprintf(
+		`{"op":"service","service":{"version":%d,"id":%q,"method":"server.info","payload":{}}}`+"\n",
+		hostProtocolVersion, requestID)
+	code = remoteServerExchange(ctx, socket, request, &reply)
 	if code != "" {
 		return remoteServerProbe{}, code
 	}
-	response := reply.Service
-	if reply.Type != "service" || response.Version != hostProtocolVersion || response.ID != "remote-probe" ||
-		response.Error != nil || !validRemoteServerIdentity(response.Identity.ServerID) || !validRemoteServerIdentity(response.Identity.Epoch) {
+	var header struct {
+		Version *int
+		ID      string
+	}
+	if reply.Type != "service" || json.Unmarshal(reply.Service, &header) != nil ||
+		header.ID != requestID || header.Version == nil {
+		return remoteServerProbe{}, "ssh_failed"
+	}
+	if code := remoteVersionMismatch(hostProtocolVersion, *header.Version); code != "" {
+		return remoteServerProbe{}, code
+	}
+	var response hostResponse
+	if json.Unmarshal(reply.Service, &response) != nil || response.Error != nil ||
+		!validRemoteServerIdentity(response.Identity.ServerID) || !validRemoteServerIdentity(response.Identity.Epoch) {
 		return remoteServerProbe{}, "ssh_failed"
 	}
 	var info struct {

@@ -27,11 +27,27 @@ var errIncompatible = errors.New("incompatible local server; restart it to use t
 
 // greet returns the hello of whatever server answers on path, compatible or not.
 func greet(path string) (event, error) {
+	response, conn, err := connectServer(path)
+	if err == nil {
+		conn.Close()
+	}
+	return response, err
+}
+
+func connectServer(path string) (event, *net.UnixConn, error) {
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
-		return event{}, err
+		return event{}, nil, err
 	}
-	defer conn.Close()
+	response, err := readServerHello(conn)
+	if err != nil {
+		conn.Close()
+		return event{}, nil, err
+	}
+	return response, conn.(*net.UnixConn), nil
+}
+
+func readServerHello(conn net.Conn) (event, error) {
 	conn.SetDeadline(time.Now().Add(time.Second))
 	if err := json.NewEncoder(conn).Encode(request{Op: "hello"}); err != nil {
 		return event{}, err
@@ -201,9 +217,13 @@ func ensureServerWith(socketPath, stateDir string, restart bool, check func(stri
 	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
 	hello, err := probeServer(socketPath)
 	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
-		if running, err := greet(socketPath); err == nil {
+		if running, conn, err := connectServer(socketPath); err == nil {
+			defer conn.Close()
 			if err := check(stateDir, deadline); err != nil {
 				return "", false, err
+			}
+			if localPeerPID(conn) != running.ServerPID {
+				return "", false, errors.New("refusing to restart: server PID does not match the local socket peer")
 			}
 			if err = stopServer(running.ServerPID, deadline); err != nil {
 				return "", false, err

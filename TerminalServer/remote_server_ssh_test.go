@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,7 +91,8 @@ func TestRemoteDiscovery(t *testing.T) {
 	}
 }
 
-func TestRemoteSSHForwardLifecycle(t *testing.T) {
+func fakeRemoteSSH(t *testing.T) (executablePath, inactiveFile, versionsFile string) {
+	t.Helper()
 	dir := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
@@ -98,6 +100,7 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	}
 	fake := filepath.Join(dir, "ssh")
 	inactive := filepath.Join(dir, "remote-stopped")
+	versions := filepath.Join(dir, "versions")
 	script := `#!/bin/sh
 set -eu
 if [ "$1" = -nT ]; then
@@ -108,11 +111,17 @@ while [ "$1" != "-L" ]; do shift; done
 socket="${2%%:*}"
 export IBUDO_FAKE_SSH_SOCKET="$socket"
 export IBUDO_FAKE_SSH_INACTIVE=` + sshShellQuote(inactive) + `
+export IBUDO_FAKE_SSH_VERSIONS=` + sshShellQuote(versions) + `
 exec ` + sshShellQuote(executable) + ` -test.run='^TestRemoteSSHListenerFixture$'
 `
 	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	return fake, inactive, versions
+}
+
+func TestRemoteSSHForwardLifecycle(t *testing.T) {
+	fake, inactive, versions := fakeRemoteSSH(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshProfile{Address: "fake"})
@@ -122,6 +131,14 @@ exec ` + sshShellQuote(executable) + ` -test.run='^TestRemoteSSHListenerFixture$
 	t.Cleanup(link.close)
 	if link.info.InstallationID != testRemoteInstallation {
 		t.Fatalf("unexpected pin: %+v", link.info)
+	}
+	for _, fixture := range remoteVersionFixtures {
+		if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", fixture.terminal, fixture.host), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if code := checkRemoteServer(ctx, link); code != fixture.code {
+			t.Fatalf("live probe %s returned %q, want %q", fixture.name, code, fixture.code)
+		}
 	}
 	if err := os.WriteFile(inactive, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -150,10 +167,18 @@ func TestRemoteSSHListenerFixture(t *testing.T) {
 	if socket == "" {
 		t.Skip("subprocess fixture only")
 	}
-	serveFakeRemoteProbe(t, socket, func() bool {
-		_, err := os.Stat(os.Getenv("IBUDO_FAKE_SSH_INACTIVE"))
-		return os.IsNotExist(err)
-	}, goodRemoteProbeFrames())
+	serveFakeRemoteProbe(t, socket, func() remoteProbeFrames {
+		if _, err := os.Stat(os.Getenv("IBUDO_FAKE_SSH_INACTIVE")); err == nil {
+			return remoteProbeFrames{}
+		}
+		if data, err := os.ReadFile(os.Getenv("IBUDO_FAKE_SSH_VERSIONS")); err == nil {
+			var terminal, host int
+			if _, err := fmt.Sscanf(string(data), "%d %d", &terminal, &host); err == nil {
+				return versionedRemoteProbeFrames(terminal, host)
+			}
+		}
+		return goodRemoteProbeFrames()
+	})
 	<-make(chan struct{})
 }
 

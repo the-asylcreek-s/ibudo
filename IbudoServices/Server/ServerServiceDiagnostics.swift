@@ -18,6 +18,7 @@ public struct ServerServiceFailure: Sendable {
     switch error {
     case is CancellationError: code = "cancelled"
     case ServerServiceError.unsupported: code = "unsupported"
+    case ServerServiceError.versionMismatch(let mismatch): code = mismatch.rawValue
     case ServerServiceError.invalidResponse: code = "invalid_response"
     case ServerServiceError.staleIdentity: code = "stale_identity"
     case ServerServiceError.requestMismatch: code = "request_mismatch"
@@ -42,6 +43,7 @@ public struct ServerServiceFailure: Sendable {
     "profile_missing", "host_key", "key_login_required", "ssh_failed", "server_not_running",
     "version_mismatch", "identity_mismatch", "duplicate_server", "connection_lost",
     "registry_unavailable",
+    ServerWireVersionMismatch.viewerLower.rawValue, ServerWireVersionMismatch.remoteLower.rawValue,
   ]
 
   private static let methods: Set<String> = {

@@ -85,9 +85,16 @@ public enum ServerConnection: Sendable {
     fileprivate func openVerifiedStream() async throws
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {
-      let handshake = try await client.handshake(expectedServerID: pinnedServerID)
-      guard expectedEpoch == nil || handshake.cursor.identity.epoch == expectedEpoch else {
-        throw ServerServiceError.staleIdentity
+      let hostCheck: Result<ServerHandshake, ServerServiceError>
+      do {
+        let handshake = try await client.handshake(expectedServerID: pinnedServerID)
+        guard expectedEpoch == nil || handshake.cursor.identity.epoch == expectedEpoch else {
+          throw ServerServiceError.staleIdentity
+        }
+        hostCheck = .success(handshake)
+      } catch ServerServiceError.versionMismatch(let mismatch) {
+        // When both versions differ, report the terminal version first, as the Go probe does.
+        hostCheck = .failure(.versionMismatch(mismatch))
       }
       try Task.checkCancellation()
       let stream = try LocalServerConnection(path: socketPath, nonblockingConnect: true)
@@ -96,8 +103,12 @@ public enum ServerConnection: Sendable {
           let frame = try await stream.readHello()
           try Task.checkCancellation()
           guard let hello = try? JSONDecoder().decode(Hello.self, from: frame),
-            hello.type == "hello" else { throw ServerServiceError.invalidResponse }
-          guard hello.protocolVersion == 3 else { throw ServerServiceError.unsupported }
+            hello.type == "hello"
+          else { throw ServerServiceError.invalidResponse }
+          if let mismatch = ServerWireVersionMismatch(viewer: 3, remote: hello.protocolVersion) {
+            throw ServerServiceError.versionMismatch(mismatch)
+          }
+          let handshake = try hostCheck.get()
           guard hello.serverID == handshake.cursor.identity.epoch else {
             throw ServerServiceError.staleIdentity
           }

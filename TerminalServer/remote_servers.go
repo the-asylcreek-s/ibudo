@@ -373,6 +373,12 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 				return
 			}
 			row.Status = "connecting"
+			switch code {
+			case remoteViewerVersionLower, remoteServerVersionLower:
+				// Keep the mismatch visible until the new attempt publishes its result.
+			default:
+				row.Reason = nil
+			}
 			r.publish(ctx, entry, row)
 		}
 	}

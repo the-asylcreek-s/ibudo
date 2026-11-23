@@ -50,8 +50,8 @@ struct ServersSettingsView: View {
   private func serverRow(_ row: RemoteServerRow) -> some View {
     LabeledContent {
       HStack {
-        if row.status == .offline {
-          Button("Offline") { details = row }
+        if row.status == .offline || runtime.explanation(for: row) != nil {
+          Button(row.status == .connected ? "Unavailable" : row.status.title) { details = row }
             .accessibilityHint("Show connection details")
         } else {
           Text(row.status.title).foregroundStyle(.secondary)
