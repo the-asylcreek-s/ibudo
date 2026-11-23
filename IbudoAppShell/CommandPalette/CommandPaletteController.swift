@@ -443,17 +443,16 @@ public final class CommandPaletteController {
     pendingDispatchCount += 1
     let focusCoordinator = focusCoordinator
     pendingDispatchTask = Task { @MainActor [weak self] in
-      let cancelFocusClaim = {
+      guard let self else {
         if let preservedFocusRestorationHandle {
           focusCoordinator?.cancelRestorableFocusClaim(
             preservedFocusRestorationHandle,
             reason: .commandPaletteActionCompleted
           )
         }
+        return
       }
-      guard let self else { return cancelFocusClaim() }
       defer { dispatchDidFinish() }
-      guard searchState.workspaceIsCurrent else { return cancelFocusClaim() }
       let context = await dispatchContextPreflight(request, context)
       do {
         try Task.checkCancellation()
