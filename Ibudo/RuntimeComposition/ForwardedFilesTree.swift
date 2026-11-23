@@ -240,6 +240,8 @@ final class ForwardedFilesTree {
   func index(
     for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
   ) async -> LocalFileSearchIndexResult? {
+    // A refresh queued behind its pause means the cached scan is already known to be stale.
+    if indexTask == nil { await watchSearchRefreshTask?.value }
     guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
       let target, target.workspaceTabID == tabID
     else { return nil }

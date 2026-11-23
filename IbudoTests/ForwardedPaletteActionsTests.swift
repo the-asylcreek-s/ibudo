@@ -186,6 +186,38 @@ extension ForwardedFilesOwnershipTests {
       restoredSurface.controller.selectedTab(inPane: restoredSlot)?.kind, "filePreview")
   }
 
+  func testPaletteIndexLookupAfterWatchChangeWaitsForTheRescan() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/first.txt": "owner"])
+    await owner.notifyFileChange()
+    let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    defer { local.remoteServers.activateLocal() }
+    let shown = graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
+
+    func count(_ method: String) async -> Int { await owner.fileRequests.filter { $0 == method }.count }
+    func waitForListings(_ expected: Int) async throws {
+      for _ in 0..<200 {
+        if await count("files.list") >= expected { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+    }
+    try await waitForListings(2)
+    let tabID = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    let first = await graph.files.tree.index(for: tabID)
+    let firstRecords = try XCTUnwrap(first?.records.count)
+
+    await owner.addFile("/repo/second.txt")
+    await owner.notifyFileChange()
+    try await waitForListings(3)
+    // Asked inside the pause that follows the change: the cached scan must not be served.
+    let second = await graph.files.tree.index(for: tabID)
+    XCTAssertEqual(second?.records.count, firstRecords + 1)
+    let scans = await count("files.search")
+    XCTAssertEqual(scans, 2)
+  }
+
   func testRemotePaletteRefreshesAndFiltersTheOwnerFilesPanel() async throws {
     let owner = FilesOwnerFixture(
       replies: [
