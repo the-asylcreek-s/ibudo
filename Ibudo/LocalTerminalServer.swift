@@ -8,20 +8,23 @@ import IbudoTerminalRuntime
 /// Local terminal panes run on the bundled server, which keeps its state beside the app's database.
 @MainActor
 enum LocalTerminalServer {
-  static var socketPath: String {
+  static func makeLocalService() -> LocalServerService {
     // Unhosted tests resolve the installed app's namespace. A test without a fake
     // service must find no server there, never the one holding real data.
     let namespace =
       isRunningUnderXCTest
       ? "IbudoXCTest" : AppStorageNamespace.resolve(from: Bundle.main.infoDictionary)
-    return URL.applicationSupportDirectory
+    let socketPath = URL.applicationSupportDirectory
       .appendingPathComponent(namespace, isDirectory: true)
       .appendingPathComponent("server/server.sock")
       .path
+    return LocalServerService(socketPath: socketPath)
   }
 
   /// Run before constructing terminal runtimes, which can start new panes.
-  static func readSession(afterCleaningUp service: ServerSessionService) async throws
+  static func readSession(
+    afterCleaningUp service: ServerSessionService, on localServer: LocalServerService
+  ) async throws
     -> ServerSessionService.ReadResult
   {
     let loaded = try await service.read().value
@@ -30,10 +33,9 @@ enum LocalTerminalServer {
     let pending = try SessionResetTerminalIntent.pending(
       in: loaded.snapshot.storageRows.paneTabs, keys: keys)
     if !pending.isEmpty {
-      let path = socketPath
       let ids = pending.map(\.storedKey)
       try await Task.detached {
-        try LocalServerService.closeResetTerminals(ids, socketPath: path)
+        try localServer.closeResetTerminals(ids)
       }.value
     }
     // Once every close has succeeded, the original list contains only closed or obsolete keys.
@@ -46,11 +48,11 @@ enum LocalTerminalServer {
     AppDiagnosticsBootstrap.isRunningUnderXCTest(environment: ProcessInfo.processInfo.environment)
   }
 
-  static func makeTerminalRuntimeAdapter() -> TerminalRuntimeAdapter {
+  static func makeTerminalRuntimeAdapter(connection: ServerConnection) -> TerminalRuntimeAdapter {
     if isRunningUnderXCTest {
       return HeadlessTerminalRuntimeAdapter()
     }
     return GhosttyTerminalRuntimeAdapter(
-      localServer: (socketPath, LocalServerPaneStatusView.hostingView))
+      serverConnection: connection, makeServerStatusView: LocalServerPaneStatusView.hostingView)
   }
 }

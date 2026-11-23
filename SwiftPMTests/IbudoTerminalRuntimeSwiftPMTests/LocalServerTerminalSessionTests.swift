@@ -14,7 +14,8 @@ struct LocalServerTerminalSessionTests {
     try FileManager.default.createDirectory(atPath: current, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: current) }
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }))
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() })
     let paneID = PaneContentID("pane-local-server-cwd")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -33,13 +34,11 @@ struct LocalServerTerminalSessionTests {
   @Test func lostManagedConnectionOffersReconnectForItsPane() throws {
     var offered: (title: String?, action: (() -> Void)?)?
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (
-        unreachableLocalServerSocketPath,
-        { _, title, action in
-          offered = (title, action)
-          return NSView()
-        }
-      ))
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, title, action in
+        offered = (title, action)
+        return NSView()
+      })
     var reconnected: [PaneContentID] = []
     adapter.managedSSHReconnectHandler = { reconnected.append($0) }
     let paneID = PaneContentID("pane-managed-lost")
@@ -57,13 +56,11 @@ struct LocalServerTerminalSessionTests {
   @Test(.timeLimit(.minutes(1))) func oversizedSnapshotStopsReconnectingUntilRetry() async throws {
     var offered: (title: String?, action: (() -> Void)?)?
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (
-        unreachableLocalServerSocketPath,
-        { message, title, action in
-          if message.hasPrefix("Scrollback is too large") { offered = (title, action) }
-          return NSView()
-        }
-      ))
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { message, title, action in
+        if message.hasPrefix("Scrollback is too large") { offered = (title, action) }
+        return NSView()
+      })
     let paneID = PaneContentID("pane-snapshot-too-large")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -109,7 +106,8 @@ struct LocalServerTerminalSessionTests {
     let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
     let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
     let session = LocalServerTerminalSession(
-      socketPath: peer.path, terminalID: "t1", cwd: nil, environment: [:])
+      serverConnection: .local(LocalServerService(socketPath: peer.path)),
+      terminalID: "t1", cwd: nil, environment: [:])
     await launchProbe.value
     try await waitUntil { session.hasStarted && !session.busy }
 

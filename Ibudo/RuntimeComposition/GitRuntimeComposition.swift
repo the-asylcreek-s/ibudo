@@ -22,6 +22,7 @@ struct GitRuntimeAssembly {
 @MainActor
 enum GitRuntimeComposition {
   static func makeAssembly(
+    core: RuntimeLaunchInputs.Core,
     inputs: RuntimeLaunchInputs.Git,
     presentation: RuntimeLaunchInputs.Presentation,
     foundation: RuntimeLaunchFoundationAssembly,
@@ -37,13 +38,9 @@ enum GitRuntimeComposition {
     let repositoryStore = GitRepositoryStore(
       traceRecorder: AsyncServiceTraceRecorder(traceRecorder: foundation.traceRecorder)
     )
-    let server =
-      usesBoundExecution
-      ? ServerGitService(
-        client: ServerServiceClient(
-          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath))) : nil
-    if let server, !LocalTerminalServer.isRunningUnderXCTest {
-      LocalServerStartup.shared.didRestart.append { [weak server] in server?.forgetServer() }
+    let server = usesBoundExecution ? ServerGitService(client: core.localServer.client) : nil
+    if let server {
+      core.localServerStartup?.didRestart.append { [weak server] in server?.forgetServer() }
     }
     let gitCommandRunner: any GitCommandRunning =
       server.map { ServerGitCommandRunner(server: $0) }

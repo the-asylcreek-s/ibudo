@@ -64,9 +64,7 @@ enum RuntimeLaunchFoundationComposition {
     let traceRecorder = prelude.traceRecorder
     let usageStore = CommandUsageStore(database: inputs.core.database)
     let snippetStore = inputs.files.localSnippetStore
-    let serverService = ServerSnippetsService(
-      client: ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let serverService = ServerSnippetsService(client: inputs.core.localServer.client)
     let snippetsService = inputs.files.snippetsService ?? serverService
     let receiptService =
       inputs.files.snippetsService == nil
@@ -126,7 +124,7 @@ enum RuntimeLaunchFoundationComposition {
       shellActions: shellActions,
       workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
       startupRestoreApplication: startupRestoreApplication,
-      workspaceStoreReference: WorkspaceStoreReference(),
+      workspaceStoreReference: WorkspaceStoreReference(connection: .local(inputs.core.localServer)),
       surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry()
     )
   }

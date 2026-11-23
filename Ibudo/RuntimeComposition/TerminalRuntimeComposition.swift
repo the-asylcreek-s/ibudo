@@ -31,7 +31,9 @@ extension TerminalRuntimeBootstrap {
         configuration: inputs.core.configuration,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
-        adapterFactory: inputs.terminal.adapterFactory,
+        adapterFactory: inputs.terminal.adapterFactory ?? { _, _, _ in
+          LocalTerminalServer.makeTerminalRuntimeAdapter(connection: workspaceStoreReference.connection)
+        },
         sshRemoteCapabilityRuntime: inputs.terminal.sshRemoteCapabilityRuntimeFactory()
       )
     )
@@ -40,7 +42,7 @@ extension TerminalRuntimeBootstrap {
     let endpointReference = localControlEndpointReference
     let identity = localControlRuntimeIdentity
     let workspaceReference = workspaceStoreReference
-    LocalServerService.serverReady = { [endpointReference, identity] serverID in
+    inputs.core.localServer.serverReady = { [endpointReference, identity] serverID in
       guard serverID != identity.appBootID else { return }
       identity.adoptServerID(serverID)
       (endpointReference.endpoint as? LocalControlEndpointRuntime)?.republish(appBootID: serverID)
@@ -78,7 +80,11 @@ extension TerminalRuntimeBootstrap {
         }
       )
     )
-    if let service = inputs.ssh.connectionService {
+    // This Mac's SSH service must not serve another server's panes.
+    // Without it the registry refuses them.
+    if let service = inputs.ssh.connectionService,
+      case .local = workspaceStoreReference.connection
+    {
       launchAssembly.registryAssembly.registry.bindManagedSSHFilesRequest {
         resource, sessionID, payload in
         try await service.filesRequest(payload, resource: resource, sessionID: sessionID)

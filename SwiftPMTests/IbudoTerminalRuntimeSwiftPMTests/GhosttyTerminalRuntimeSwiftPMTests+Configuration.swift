@@ -409,7 +409,8 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterAddsShellIntegrationEnvironmentToEffectiveConfiguration() {
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -448,7 +449,8 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsInjectedShellIntegrationDuringPrepare() {
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -481,7 +483,8 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsUnavailableShellIntegrationWhenBootstrapIsMissing() {
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -507,7 +510,8 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsDisabledShellIntegrationAndDoesNotInjectEnvironment() {
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -543,7 +547,8 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterDoesNotFollowImportedConfigForShellIntegrationStatus() {
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() },
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],

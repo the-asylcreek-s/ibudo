@@ -43,7 +43,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let sshSessionFactory: SSHTerminalSessionFactory
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
-  internal let localServerSocketPath: String
+  internal let serverConnection: ServerConnection
   internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
 
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
@@ -55,15 +55,16 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     @MainActor (_ message: String, _ actionTitle: String?, _ action: (() -> Void)?) -> NSView
 
   public init(
-    localServer: (socketPath: String, makeStatusView: LocalServerStatusViewFactory),
+    serverConnection: ServerConnection,
+    makeServerStatusView: @escaping LocalServerStatusViewFactory,
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
       FileManager.default.fileExists(atPath: $0)
     }
   ) {
-    localServerSocketPath = localServer.socketPath
-    makeLocalServerStatusView = localServer.makeStatusView
+    self.serverConnection = serverConnection
+    makeLocalServerStatusView = makeServerStatusView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -79,7 +80,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       GhosttyTerminalRuntimeAdapter.ghosttyNeedsCloseConfirmation,
     sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
   ) {
-    self.localServerSocketPath = localServerSocketPath
+    serverConnection = .local(LocalServerService(socketPath: localServerSocketPath))
     makeLocalServerStatusView = nil
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
@@ -133,7 +134,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       overrides: launchEnvironment
     )
     let localServerSession = LocalServerTerminalSession(
-      socketPath: localServerSocketPath,
+      serverConnection: serverConnection,
       terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
       cwd: managedResource == nil ? request.requestedCWD : nil,
       environment: managedResource == nil ? serverEnvironment : [:],
@@ -233,6 +234,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   public func prepareSSHTerminal(
     _ request: SSHTerminalLaunchRequest
   ) -> TerminalAdapterPrepareResult {
+    guard serverConnection.isLocal else {
+      return .failed(TerminalRuntimeFailure(
+        code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
+    }
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }

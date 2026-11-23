@@ -428,8 +428,8 @@ struct IbudoApp: App {
           }
         }
       }
-      LocalServerStartupView(prepareWorkspace: { service in
-        try await launch.loadWorkspace(service: service, appDelegate: appDelegate)
+      LocalServerStartupView(startup: launch.localServerStartup, prepareWorkspace: {
+        try await launch.loadWorkspace(appDelegate: appDelegate)
       }) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,

@@ -21,7 +21,8 @@ enum RuntimeLaunchComposition {
       RemoteFilesRuntimeComposition.configure(
         filesPreviewTree, registry: terminal.registryAssembly.registry, foundation: foundation)
       let git = GitRuntimeComposition.makeAssembly(
-        inputs: inputs.git, presentation: inputs.presentation, foundation: foundation,
+        core: inputs.core, inputs: inputs.git, presentation: inputs.presentation,
+        foundation: foundation,
         terminalRegistry: terminal.registryAssembly.registry)
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
         inputs: FilesRuntimeComposition.SearchWatchInputs(
@@ -180,6 +181,7 @@ enum RuntimeLaunchComposition {
     let coordinator = dependencies.coordinator
     let gitHubWorkflowExecutorReference = GitHubWorkflowExecutorReference()
     let runtime = IbudoRuntime(
+      localServer: inputs.core.localServer,
       configuration: inputs.core.configuration,
       database: inputs.core.database,
       activityEventStore: foundation.activityEventStore,

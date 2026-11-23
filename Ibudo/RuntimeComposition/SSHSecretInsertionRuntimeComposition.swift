@@ -339,6 +339,7 @@ extension SSHSecretInsertionRuntimeComposition {
   ) -> SSHSecretInsertionRuntimeComposition {
     let runtimeReference = foundation.runtimeReference
     let registry = terminal.registryAssembly.registry
+    let localBinding = inputs.core.localBinding
     return SSHSecretInsertionRuntimeComposition(
       dependencies: Dependencies(
         resolveWindow: { liveWindowState() },
@@ -365,7 +366,7 @@ extension SSHSecretInsertionRuntimeComposition {
           }
           guard let context = pane.sshTerminalContext else { return .localTerminal }
           if let resource = context.serverResource,
-            resource.owner != ManagedSSHServerBootstrap.localOwnerIdentity
+            resource.owner != localBinding?.localOwnerIdentity
           {
             return nil
           }
@@ -404,7 +405,7 @@ extension SSHSecretInsertionRuntimeComposition {
         },
         supportsDelivery: { paneID, generation in
           if let resource = registry.managedSSHResource(for: paneID) {
-            return resource.owner == ManagedSSHServerBootstrap.localOwnerIdentity
+            return resource.owner == localBinding?.localOwnerIdentity
               && registry.managedSSHSecretResource(to: paneID, expectedGeneration: generation)
                 == resource
           }
@@ -421,7 +422,9 @@ extension SSHSecretInsertionRuntimeComposition {
         },
         prepareDelivery: { paneID, generation, purpose in
           if registry.managedSSHResource(for: paneID) != nil {
+            guard let localBinding else { return nil }
             return await SSHSecretInsertionPreparedDelivery.managed(
+              binding: localBinding,
               registry: registry, paneID: paneID, generation: generation, purpose: purpose)
           }
           return SSHSecretInsertionPreparedDelivery(

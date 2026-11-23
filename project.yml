@@ -335,6 +335,7 @@ targets:
       - sdk: AppKit.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
+      - target: IbudoServices
       - package: GhosttyKit
         product: GhosttyTerminal
         link: false
@@ -770,6 +771,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoServices
       - target: IbudoBrowserRuntime
       - package: GRDB
         product: GRDB

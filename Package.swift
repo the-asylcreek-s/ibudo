@@ -76,6 +76,7 @@ let package = Package(
       name: "IbudoTerminalRuntime",
       dependencies: [
         "IbudoCore",
+        "IbudoServices",
         .product(name: "GhosttyTerminal", package: "libghostty-spm"),
       ],
       path: "IbudoTerminalRuntime"),

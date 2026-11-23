@@ -30,6 +30,9 @@ struct RuntimeLaunchInputs {
   let ssh: SSH
 
   struct Core {
+    let localServer: LocalServerService
+    let localServerStartup: LocalServerStartup?
+    let localBinding: ManagedSSHServerBootstrap?
     let configuration: ConfigurationBootstrapResult?
     let database: AppDatabase
     let runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -65,7 +68,7 @@ struct RuntimeLaunchInputs {
 
   struct Terminal {
     let defaultCWD: String
-    let adapterFactory: TerminalRuntimeAdapterFactory
+    let adapterFactory: TerminalRuntimeAdapterFactory?
     let sshRemoteCapabilityRuntimeFactory:
       @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)?
     let metadataScheduler: TerminalMetadataScheduling
