@@ -154,6 +154,8 @@ extension ForwardedFilesOwnershipTests {
     let terminalID = PaneContentID("files-terminal")
     for (target, paneID) in [
       (terminalTab, terminalID), (previewTab, preview.id), (terminalTab, terminalID),
+      // Ends on the preview: a restore without the viewer's own selection picks the terminal.
+      (previewTab, preview.id),
     ] {
       XCTAssertFalse(select(target, slot))
       XCTAssertEqual(graph.actionContext().selectedPane?.id, paneID)
@@ -167,6 +169,9 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(replacements.count, 1)
     let saved = try XCTUnwrap(replacements.last?.snapshot)
     XCTAssertEqual(Set(saved.paneTabs.map(\.id)), [terminalID.rawValue, preview.id.rawValue])
+    // The owner's rows carry membership only, so the restore below can only come from the viewer.
+    XCTAssertFalse(
+      try XCTUnwrap(saved.workspaceTabs.first).payload.contains("\"selectedPaneContentID\""))
     await reconnected.session.enqueueReply(.layout("preview", saved, resetCounter: 0))
 
     let runtime = local.remoteServers
@@ -174,10 +179,11 @@ extension ForwardedFilesOwnershipTests {
     runtime.apply(try makeListing(reconnected, id: server.id), identity: viewer.identity)
     try await waitForFiles { runtime.activeGraph?.handshake.cursor.identity == reconnected.identity }
     let restored = try XCTUnwrap(runtime.activeGraph)
-    XCTAssertEqual(restored.actionContext().selectedPane?.id, terminalID)
+    XCTAssertEqual(restored.actionContext().selectedPane?.id, preview.id)
     let restoredSurface = try XCTUnwrap(restored.selectedSurface())
     let restoredSlot = try XCTUnwrap(restoredSurface.controller.focusedPaneId)
-    XCTAssertEqual(restoredSurface.controller.selectedTab(inPane: restoredSlot)?.kind, "terminal")
+    XCTAssertEqual(
+      restoredSurface.controller.selectedTab(inPane: restoredSlot)?.kind, "filePreview")
   }
 
   func testRemotePaletteRefreshesAndFiltersTheOwnerFilesPanel() async throws {
