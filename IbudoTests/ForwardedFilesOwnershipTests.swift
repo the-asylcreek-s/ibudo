@@ -6,12 +6,12 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
-import IbudoTerminalRuntime
 import Observation
 import os
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
 
 @MainActor
 final class ForwardedFilesOwnershipTests: XCTestCase {
@@ -143,33 +143,104 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertTrue(viewerRequests.isEmpty)
   }
 
-  func testRemotePaletteFindsAndOpensTheOwnerFile() async throws {
+  func testRemotePaletteOpensOwnerFileFromTerminalPane() async throws {
+    try await checkRemotePaletteOpensOwnerFile(from: .terminal)
+  }
+
+  func testRemotePaletteOpensOwnerFileFromPreviewPane() async throws {
+    try await checkRemotePaletteOpensOwnerFile(from: .filePreview)
+  }
+
+  private func checkRemotePaletteOpensOwnerFile(from paneKind: PaneKind) async throws {
     let rows = try Self.workspaceRows()
+    let path = "/repo/owner-needle.txt"
+    let initialPath = "/repo/other.txt"
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("preview")],
-      files: ["/repo/owner-needle.txt": "owner"])
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("preview")]
+        + (paneKind == .filePreview ? [.mutation("second-preview")] : []),
+      files: [path: "owner bytes", initialPath: "first preview"])
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
     let (local, remote) = try await makeRuntime(
       viewer: viewer, owner: owner, methods: Self.fileMethods.subtracting(["files.list", "files.watch"]))
     _ = try XCTUnwrap(remote.selectedSurface())
-    let palette = local.commandPaletteController
-    palette.open(context: remote.actionContext())
-    palette.updateQuery("owner-needle")
-    await palette.waitForPendingSearchForTesting()
-    let row = try XCTUnwrap(palette.flatRows.first { $0.kind == .file })
-    XCTAssertEqual(row.primaryAction.payload?["path"], .string("/repo/owner-needle.txt"))
+    if paneKind == .filePreview {
+      let initialOpen = remote.dispatch(
+        ActionRequest(id: "file_preview.open", payload: ["path": .string(initialPath)]))
+      XCTAssertEqual(initialOpen, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    }
+    XCTAssertEqual(remote.actionContext().selectedPane?.kind, paneKind)
+    let row = try await openOwnerFilePalette(local)
+    XCTAssertEqual(row.primaryAction.payload?["path"], .string(path))
     XCTAssertEqual(
       Set(row.secondaryActions.compactMap(\.actionID)),
       ["file_tree.copy_path", "file_tree.copy_relative_path"])
-    palette.runSelected()
+    let palette = local.commandPaletteController
+    if paneKind == .filePreview {
+      palette.runSelected()
+    } else {
+      palette.openActionList()
+      XCTAssertTrue(palette.isActionListOpen)
+      palette.updateActionListQuery("Open Preview")
+      palette.runActionListSelected()
+    }
+    guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
+    XCTAssertFalse(palette.isOpen)
     await local.waitForPendingCommandUsageWrites()
     XCTAssertNil(try local.commandUsageStore.usageEntry(actionID: row.usageID))
-    XCTAssertEqual(
-      remote.workspaceStore.selectedTabStore.selectedTab?.paneContents
-        .compactMap { $0.filePreviewContext?.location.path }, ["/repo/owner-needle.txt"])
-    let viewerRequests = await viewer.fileRequests.count
-    XCTAssertEqual(viewerRequests, 0)
+    let tab = try XCTUnwrap(remote.workspaceStore.selectedTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
+    XCTAssertEqual(tab.focusState.selectedPaneContentID, pane.id)
+    try await waitForFiles {
+      guard case .text = remote.files.previews.model(for: pane.id)?.content else { return false }
+      return true
+    }
+    guard case .text(let content) = remote.files.previews.model(for: pane.id)?.content else {
+      return XCTFail("Preview did not display owner bytes")
+    }
+    XCTAssertEqual(content.text, "owner bytes")
+    let viewerRequests = await viewer.fileRequests
+    XCTAssertTrue(viewerRequests.isEmpty)
+  }
+
+  func testRemotePaletteCopiesOwnerPaths() async throws {
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/nested/owner-needle.txt": "owner bytes"])
+    let (local, _) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    let palette = local.commandPaletteController
+    for (action, path) in [
+      ("Copy Path", "/repo/nested/owner-needle.txt"),
+      ("Copy Relative Path", "nested/owner-needle.txt"),
+    ] {
+      _ = try await openOwnerFilePalette(local)
+      palette.openActionList()
+      XCTAssertTrue(palette.isActionListOpen)
+      palette.updateActionListQuery(action)
+      palette.runActionListSelected()
+      if let feedback = palette.feedback {
+        XCTFail("\(action) refused: \(feedback)")
+        palette.close()
+        continue
+      }
+      XCTAssertFalse(palette.isOpen)
+      XCTAssertEqual(NSPasteboard.general.string(forType: .string), path)
+    }
+  }
+
+  private func openOwnerFilePalette(_ local: IbudoRuntime) async throws -> RootSearchRow {
+    let palette = local.commandPaletteController
+    let open = local.actionDispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: local.activeActionContext(focusedWindowID: "main-window"))
+    XCTAssertEqual(open, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    XCTAssertTrue(palette.isOpen)
+    palette.updateQuery("owner-needle")
+    await palette.waitForPendingSearchForTesting()
+    return try XCTUnwrap(palette.flatRows.first { $0.kind == .file })
   }
 
   func testOldOwnerCannotOpenFilesOrPreviews() async throws {
