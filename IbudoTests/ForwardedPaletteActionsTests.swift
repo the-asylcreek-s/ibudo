@@ -232,6 +232,62 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(store.selectedTab?.paneContents.count, 3)
   }
 
+  func testRemotePaletteRefusesConfirmedCloseAfterTargetPaneExits() async throws {
+    try await checkRemotePaletteRefusesConfirmedClose(browserSurvivor: false)
+  }
+
+  func testRemotePaletteRefusesConfirmedCloseOfANewlySelectedBrowser() async throws {
+    try await checkRemotePaletteRefusesConfirmedClose(browserSurvivor: true)
+  }
+
+  private func checkRemotePaletteRefusesConfirmedClose(browserSurvivor: Bool) async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())),
+      .mutation("exit"), .mutation("close"),
+    ])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let prompt = ActionConfirmationPrompt(
+      title: "Close terminal?", message: "A job is running.", destructive: true)
+    adapter.closeResults["pane-a"] = .requiresConfirmation(prompt)
+    var onConfirm: (() -> Void)?
+    var prompts: [ActionConfirmationPrompt] = []
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, remoteAdapter: adapter,
+      confirmPaletteAction: { received in
+        prompts.append(received)
+        onConfirm?()
+        return true
+      })
+    let tabStore = graph.workspaceStore.selectedTabStore
+    let survivor: PaneContentID
+    if browserSurvivor {
+      let url = try XCTUnwrap(URL(string: "about:blank"))
+      guard case .created(let browser) = tabStore.createBrowserPane(
+        context: BrowserPaneContext(currentURL: url, profileID: .default))
+      else { return XCTFail("Could not seed the forwarded browser pane") }
+      _ = graph.claimFocus(browser, in: "tab-a", realizeFocus: false)
+      survivor = browser
+    } else {
+      survivor = "pane-b"
+    }
+    _ = try XCTUnwrap(graph.selectedSurface())
+    _ = graph.claimFocus("pane-a", in: "tab-a")
+    XCTAssertEqual(graph.actionContext().selectedPane?.id, "pane-a")
+    let palette = await openForwardedPalette(viewer, query: "Close Pane", reopen: true)
+    XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
+    let identity = viewer.paletteWorkspaceIdentity
+    onConfirm = { [weak viewer, weak graph] in
+      adapter.emitProcessExit("pane-a", status: .exited(code: 0))
+      XCTAssertEqual(graph?.actionContext().selectedPane?.id, survivor)
+      XCTAssertEqual(viewer?.paletteWorkspaceIdentity, identity)
+    }
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertEqual(prompts.map(\.id), [prompt.id])
+    XCTAssertTrue(tabStore.selectedTab?.paneContents.contains { $0.id == survivor } == true)
+    XCTAssertEqual(palette.feedback, "Pane was not found.")
+  }
+
   func testRemotePaletteCopiesSelectedBrowserURL() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),

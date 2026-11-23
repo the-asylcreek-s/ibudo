@@ -90,6 +90,8 @@ public final class CommandPaletteController {
 
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
+  @ObservationIgnored public var prepareDispatchRequest:
+    @MainActor (ActionRequest) -> ActionRequest = { $0 }
   @ObservationIgnored private let dispatch:
     @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
       ActionDispatchResult
@@ -429,7 +431,7 @@ public final class CommandPaletteController {
 
     guard needsDispatchContextPreflight(request, context) else {
       dispatchAction(
-        request,
+        prepareDispatchRequest(request),
         context: context,
         focusRestorationHandle: preservedFocusRestorationHandle,
         preservedQuery: preservedQuery,
@@ -461,6 +463,7 @@ public final class CommandPaletteController {
             dispatchSessionGeneration,
             canceling: preservedFocusRestorationHandle)
         else { return }
+        let request = prepareDispatchRequest(request)
         let focusResult = restoreFocusBeforeAsyncDispatch(
           request, context, preservedFocusRestorationHandle)
         let restoredFocusBeforeDispatch: Bool
@@ -526,11 +529,6 @@ public final class CommandPaletteController {
         return
       }
     }
-  }
-
-  func waitForPendingDispatchForTesting() async {
-    guard pendingDispatchCount > 0 else { return }
-    await withCheckedContinuation { pendingDispatchWaiters.append($0) }
   }
 
   private func dispatchAction(
