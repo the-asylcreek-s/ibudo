@@ -128,10 +128,10 @@ public final class GitRepositoryWatchLayoutResolver: @unchecked Sendable {
     }
 
     if output.hasPrefix("/") == false {
-      output =
-        URL(fileURLWithPath: root, isDirectory: true)
-        .appendingPathComponent(output)
-        .standardizedFileURL.path
+      output = commandRunner.usesServerRepositoryPaths
+        ? root + "/" + output
+        : URL(fileURLWithPath: root, isDirectory: true)
+          .appendingPathComponent(output).standardizedFileURL.path
     }
     guard output.hasPrefix("/") else {
       throw GitRepositoryWatchLayoutResolverError.invalidResolvedPath(output)

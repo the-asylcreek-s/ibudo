@@ -115,9 +115,11 @@ final class RemoteServersRuntime {
   @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
     didSet { updateDisplayedFlag() }
   }
+  private(set) var workspaceSelectionRevision = UUID()
   private(set) var activeServerID: String? {
     didSet {
       guard oldValue != activeServerID else { return }
+      workspaceSelectionRevision = UUID()
       updateDisplayedFlag()
       if let oldValue { graph(for: oldValue)?.isDisplayed = false }
       activeGraph?.isDisplayed = true
@@ -486,9 +488,13 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           })
         entries[row.id]?.graph?.retire()
-        graph.isDisplayed = activeServerID == row.installationID
+        graph.ownsDisplayedGit = { [weak self, weak graph] in
+          guard let self, let graph else { return false }
+          return activeGraph === graph && isCurrent(graph)
+        }
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
+        graph.isDisplayed = activeServerID == row.installationID
         graph.observeLayout(loaded: loaded.layout, isCurrent: { [weak self, weak graph] in
           guard let self, let graph else { return false }
           return !isQuitting && entries[row.id]?.generation == generation && isCurrent(graph)

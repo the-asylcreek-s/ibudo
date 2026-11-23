@@ -21,6 +21,21 @@ struct GitRepositoryIdentitySwiftPMTests {
   }
 
   @Test
+  func owningInstallationSeparatesEqualRootsIncludingNestedSSH() throws {
+    let root = "/home/coder/project"
+    let repositories = [
+      GitRepositoryID(serverCanonicalRoot: root),
+      GitRepositoryID(root: root, endpoint: try endpoint()),
+    ]
+    for repository in repositories {
+      let keys = ["viewer", "owner"].map {
+        GitRepositoryKey(installationID: $0, repositoryID: repository)
+      }
+      #expect(Set(keys).count == 2)
+    }
+  }
+
+  @Test
   func immutableLaunchDestinationSurvivesProfileEdits() throws {
     let profileID = UUID()
     let first = try endpoint(address: "one.invalid", profileID: profileID)
@@ -35,6 +50,7 @@ struct GitRepositoryIdentitySwiftPMTests {
     let identity = try JSONDecoder().decode(
       GitRepositoryID.self, from: Data(#"{"root":"/workspace/project"}"#.utf8))
     #expect(identity.endpoint == .local)
+    #expect(identity.root == "/workspace/project")
     let request = GitRefreshRequest(
       repoRoot: identity.root, requestID: GitRequestID("legacy"), refreshGeneration: 1)
     let data = try JSONEncoder().encode(request)

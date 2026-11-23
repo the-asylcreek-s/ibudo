@@ -42,6 +42,7 @@ extension ChangesPaneRuntimeDependencies {
     if context.repositoryID.endpoint == .local { failureRecorder = recordFileActionFailure }
     else { failureRecorder = {} }
     return Self(
+      allowsViewerFiles: allowsViewerFiles,
       fileOperationBoundary: fileOperationBoundary, recordRemoteFileMutation: recordRemoteFileMutation,
       recordNativeMutationOutcome: recordNativeMutationOutcome,
       commentTarget: { commentSource.bundle?.receipt?.terminalTarget },

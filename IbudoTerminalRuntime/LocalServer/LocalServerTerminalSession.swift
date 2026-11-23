@@ -16,6 +16,7 @@ final class LocalServerTerminalSession {
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  var onForwardedWorkingDirectory: ((String) -> Void)?
   var onForwardedStatus: ((ForwardedTerminalStatus?) -> Void)?
   private(set) var forwardedStatus: ForwardedTerminalStatus? {
     didSet {
@@ -548,7 +549,7 @@ final class LocalServerTerminalSession {
     }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
-    feed(queryFilter.receive(data))
+    feed(queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory))
     if type == "snapshot" {
       if !receivedSnapshot, !serverConnection.isLocal {
         forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout

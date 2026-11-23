@@ -1,0 +1,223 @@
+import AppKit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoDiffRuntime
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoTerminalRuntime
+import SwiftUI
+
+@MainActor
+final class ForwardedGitRuntime {
+  static let requiredMethods: Set<String> = [
+    "git.command.start", "git.command.status", "git.command.input", "git.command.page",
+    "git.command.cancel", "git.command.ack",
+    "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch",
+  ]
+
+  private weak var graph: ForwardedWorkspaceGraph?
+  private let workspaceStore: WorkspaceStore
+  private let terminalRegistry: TerminalRuntimeRegistry
+  private let surfaces: BonsplitWorkspaceTabSurfaceRegistry
+  private let persistence: SessionPersistenceCoordinator
+  private let trace: RuntimeTraceRecorder
+  private let server: ServerGitService
+  private var reconcileTask: Task<Void, Never>?
+  private var needsReconcile = false
+  private var active = true
+  private var isCurrent: Bool { active && graph?.ownsDisplayedGit() == true }
+
+  private lazy var assembly = GitRuntimeComposition.makeWorkspaceAssembly(
+    server: server, gitCommandRunner: ServerGitCommandRunner(server: server),
+    workspaceStore: { [workspaceStore] in workspaceStore },
+    traceRecorder: trace, terminalRegistry: terminalRegistry,
+    currentTerminalContext: { [weak self] paneID, _ in
+      let terminal = self?.graph?.actionContext().lastTerminalLikePane
+      return terminal?.id == paneID ? terminal?.resolvedTerminalContext : nil
+    },
+    isCurrent: { [weak self] in self?.isCurrent == true },
+    allowsViewerFiles: false,
+    copyText: { text in
+      NSPasteboard.general.clearContents()
+      return NSPasteboard.general.setString(text, forType: .string)
+    })
+
+  var store: GitFocusedRepoRuntimeStore { assembly.runtimeStore }
+
+  lazy var coordinator = GitRuntimeCoordinator(
+    workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: store,
+    refreshCoordinator: assembly.refreshCoordinator,
+    bonsplitWorkspaceTabSurfaceRegistry: surfaces,
+    runtimeTraceRecorder: trace, activityEventStore: nil,
+    remoteSyncWorkflowCoordinator: assembly.remoteSyncWorkflowCoordinator,
+    acquireRemoteSyncAuthority: assembly.remoteSyncAuthority,
+    resolveStashObjectID: { [runner = assembly.commandRunner] root, selector, requestID in
+      try await GitCapturedDiffService(commandRunner: runner).resolveStashObjectID(
+        repoRoot: root, selector: selector, requestID: requestID)
+    })
+
+  lazy var diff: DiffRuntimeCoordinator = {
+    let sessions = NativeChangesPaneSessionFactory(
+      intentConsumer: IntentConsumer(runtime: self),
+      supportProvider: { [weak self] identity in
+        guard let self, isCurrent else { return nil }
+        return diff.nativeChangesSupport(identity: identity)
+      },
+      connectionProvider: { [weak self] paneID in self?.diff.nativeChangesConnection(paneID: paneID) })
+    let handles = DiffRendererRuntimeStore { paneID, provider in
+      DiffRendererRuntimeHandle(paneID: paneID, sessionFactory: sessions, documentProvider: provider)
+    }
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: workspaceStore, runtimeStore: handles, documentProviderFactory: nil,
+      changesRuntimeDependencies: assembly.changesRuntimeDependencies,
+      sessionPersistenceCoordinator: persistence,
+      bonsplitWorkspaceTabSurfaceRegistry: surfaces, supportsComposerComments: false,
+      refreshWorkspaceProjection: { [weak graph] in graph?.refreshGitProjection() })
+    coordinator.nativeConflictStore = store
+    return coordinator
+  }()
+
+  private lazy var branchModal = GitBranchInputModalCoordinator(
+    dispatch: { [weak self] request, context in
+      guard let self, isCurrent, let graph else {
+        return .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+      }
+      let result = try? await graph.dispatchAsync(request, context: context)
+      return isCurrent ? result ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        : .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+    },
+    restoreFocus: { _ in },
+    isValid: { [weak self] request in
+      guard let self, isCurrent, let tab = request.context.workspaceTab?.id,
+        let model = store.model(for: tab), request.context.repo?.root == request.repositoryID.root
+      else { return false }
+      return store.actionContext(request.context, matches: model)
+    })
+
+  init(graph: ForwardedWorkspaceGraph, trace: RuntimeTraceRecorder) {
+    self.graph = graph
+    workspaceStore = graph.workspaceStore
+    terminalRegistry = graph.terminalRuntimeRegistry
+    surfaces = graph.surfaceRegistry
+    persistence = graph.sessionPersistenceCoordinator
+    self.trace = trace
+    server = ServerGitService(client: graph.serviceClient)
+    store.branchPresentationHandler = { [weak self] presentation in
+      guard let self, isCurrent else { return }
+      scheduleGitBranchInputModalPresentation(
+        presentation, coordinator: branchModal,
+        cancelPresentation: { [weak self] in
+          guard let tab = presentation.capturedContext.workspaceTab?.id else { return }
+          self?.store.model(for: tab)?.cancelBranchPresentation()
+        })
+    }
+  }
+
+  func selectRepository(_ repository: GitRepositoryID, context: ActionContextSnapshot) async {
+    guard isCurrent, let tab = context.workspaceTab?.id, let model = store.model(for: tab),
+      store.actionContext(context, matches: model)
+    else { return }
+    await model.selectRepository(repository)
+    await reconcile()
+  }
+
+  func selectPanelTab(_ tab: GitPanelTab, context: ActionContextSnapshot) {
+    if store.selectPanelTab(tab == .history ? .history : .changes, context: context) == .succeeded {
+      scheduleReconcile()
+    }
+  }
+
+  func scheduleReconcile() {
+    needsReconcile = true
+    guard reconcileTask == nil else { return }
+    reconcileTask = Task { [weak self] in
+      guard let self else { return }
+      while active && needsReconcile {
+        needsReconcile = false
+        await reconcile()
+      }
+      reconcileTask = nil
+    }
+  }
+
+  private func reconcile() async {
+    guard let graph, isCurrent, !Task.isCancelled else { return }
+    let context = graph.actionContext()
+    await coordinator.reconcileFocusedRepoRuntime(context: context)
+    guard isCurrent, !Task.isCancelled else { return }
+    coordinator.scheduleRepositoryRecheck(context: graph.actionContext()) { [weak self] in
+      await self?.reconcile()
+    }
+  }
+
+  func invalidate() {
+    active = false
+    reconcileTask?.cancel()
+    coordinator.beginTermination()
+    diff.beginTermination()
+    branchModal.invalidateIfNeeded()
+    Task {
+      await assembly.operationQueue.close()
+      await coordinator.stopRefreshRuntime()
+      await diff.releaseAll()
+      await coordinator.finishTermination()
+      store.executionRuntime = nil
+    }
+  }
+
+  func renderChanges(_ request: PaneContentRenderRequest) -> AnyView {
+    diff.paneContentRenderer { [weak graph] paneID in
+      guard let graph else { return false }
+      if case .succeeded = graph.claimFocus(paneID, in: request.workspaceTabID) { return true }
+      return false
+    }(request)
+  }
+
+  func openChanges(_ context: ActionContextSnapshot, target: GitOpenChangesTarget)
+    -> GitActionResult
+  {
+    guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
+    _ = graph.selectedSurface()
+    let mode = target.diffMode ?? .workingTree
+    return coordinator.openChangesPaneFromFocusedContext(
+      actionContext: context, selectedFile: target.path, diffMode: mode,
+      tabStore: graph.tabStoreForGit,
+      focusPane: { paneID, tabID, _ in _ = graph.claimFocus(paneID, in: tabID) },
+      activateFile: { paneID, path in diff.activateChangesFile(path, for: paneID, mode: mode) })
+  }
+
+  func openNativeDiff(_ context: ActionContextSnapshot, targetID: String, stash: Bool)
+    async -> GitActionResult
+  {
+    guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
+    _ = graph.selectedSurface()
+    let current = { @MainActor in self.isCurrent ? graph.actionContext() : ActionContextSnapshot() }
+    let focus = { @MainActor (paneID: PaneContentID, tabID: WorkspaceTabID, _: ActionContextSnapshot) in
+      _ = graph.claimFocus(paneID, in: tabID)
+    }
+    let register = { @MainActor (paneID: PaneContentID, intent: CapturedChangesUserReadIntent) in
+      self.diff.registerCapturedUserReadIntent(intent, for: paneID)
+    }
+    if stash {
+      return await coordinator.openNativeStashDiff(
+        actionContext: context, targetID: targetID, currentActionContext: current,
+        tabStore: graph.tabStoreForGit, focusPane: focus, registerUserReadIntent: register)
+    }
+    return await coordinator.openNativeCommitDiff(
+      actionContext: context, targetID: targetID, currentActionContext: current,
+      tabStore: graph.tabStoreForGit, focusPane: focus, registerUserReadIntent: register)
+  }
+
+  private struct IntentConsumer: DiffRendererIntentConsuming {
+    weak var runtime: ForwardedGitRuntime?
+
+    func consume(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) async {
+      await MainActor.run {
+        guard let runtime, runtime.isCurrent else { return }
+        _ = runtime.diff.consumeRendererIntent(intent, identity: identity)
+      }
+    }
+  }
+}

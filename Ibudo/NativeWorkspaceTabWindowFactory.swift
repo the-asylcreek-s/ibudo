@@ -101,11 +101,23 @@ func nativeWorkspaceTabGitPanelTransientState(
   tabID: WorkspaceTabID,
   runtime: IbudoRuntime
 ) -> GitPanelTransientState {
-  guard let model = runtime.gitFocusedRepoRuntimeStore.model(for: tabID) else {
+  nativeWorkspaceTabGitPanelTransientState(
+    tabID: tabID, store: runtime.gitFocusedRepoRuntimeStore,
+    coordinator: runtime.gitRuntimeCoordinator)
+}
+
+@MainActor
+func nativeWorkspaceTabGitPanelTransientState(
+  tabID: WorkspaceTabID,
+  store: GitFocusedRepoRuntimeStore,
+  coordinator: GitRuntimeCoordinator,
+  installationID: String? = nil
+) -> GitPanelTransientState {
+  guard let model = store.model(for: tabID) else {
     return GitPanelTransientState()
   }
   let repositoryModel = model.repositoryModel
-  let pullRequestsProjection = nativeGitHubPullRequestsProjection(model)
+  let pullRequestsProjection = installationID == nil ? nativeGitHubPullRequestsProjection(model) : nil
   let workingTree = model.state.resolvedContext?.snapshot?.workingTree
   let stashCreateTargetAvailability = Dictionary(
     uniqueKeysWithValues: GitStashCreateTarget.allCases.map { target in
@@ -138,6 +150,11 @@ func nativeWorkspaceTabGitPanelTransientState(
         message: $0.message,
         recovery: $0.recovery
       )
+    },
+    ownerRepositoryKey: installationID.flatMap { installationID in
+      model.state.resolvedContext.map {
+        GitRepositoryKey(installationID: installationID, repositoryID: $0.repositoryID)
+      }
     },
     repositoryKey: model.state.resolvedContext?.repoRoot,
     stashPickerOwnerID: model.state.resolvedContext.map {
@@ -183,9 +200,9 @@ func nativeWorkspaceTabGitPanelTransientState(
     },
     pullRequestsProjection: pullRequestsProjection,
     remoteSyncProjection: model.remoteSyncProjection,
-    remoteSyncAvailability: runtime.gitRuntimeCoordinator.remoteSyncAvailability(for: model),
+    remoteSyncAvailability: coordinator.remoteSyncAvailability(for: model),
     remoteSyncHasTrackingAuthority:
-      runtime.gitRuntimeCoordinator.remoteSyncHasTrackingAuthority(for: model)
+      coordinator.remoteSyncHasTrackingAuthority(for: model)
   )
 }
 

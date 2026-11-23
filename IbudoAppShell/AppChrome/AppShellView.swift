@@ -10,11 +10,7 @@ struct AppShellView: View {
   private let workspacePanelOwner: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
-  private var sidebarModes: [RightSidebarModeDescriptor] {
-    RightSidebarModeDescriptor.defaultModes.filter {
-      workspaceActionsAvailable || $0.id != .git
-    }
-  }
+  private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
   private let removeComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
