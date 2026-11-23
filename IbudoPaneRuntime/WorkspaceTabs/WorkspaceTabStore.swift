@@ -137,6 +137,84 @@ public final class WorkspaceTabStore {
     self.selectedTabID = validSelectedTabID
   }
 
+  internal func installRestoredTabs(_ records: [WorkspaceTabRecord]) {
+    precondition(!records.isEmpty)
+    let incomingIDs = Set(records.map(\.id))
+    if !incomingIDs.contains(selectedTabID) {
+      let preceding = tabs.prefix { $0.id != selectedTabID }
+      let following = tabs.dropFirst(preceding.count)
+      selectedTabID = (preceding.last { incomingIDs.contains($0.id) }
+        ?? following.first { incomingIDs.contains($0.id) } ?? records[0]).id
+    }
+
+    let existing = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+    tabs = records.map { record in
+      guard let previous = existing[record.id] else { return record }
+      return preservingPresentation(of: previous, in: record)
+    }
+    let sshIDs = Set(tabs.flatMap(\.paneContents).filter { $0.kind == .sshTerminal }.map(\.id))
+    sshRemoteCapabilityGenerations = sshRemoteCapabilityGenerations.filter { sshIDs.contains($0.key) }
+    nextPaneSlotIndex = max(
+      nextPaneSlotIndex,
+      Self.nextNumericSuffix(
+        after: records.flatMap { $0.layoutState.slotRecords.map(\.id.rawValue) }, prefix: "slot-")
+    )
+  }
+
+  private func preservingPresentation(
+    of previous: WorkspaceTabRecord, in record: WorkspaceTabRecord
+  ) -> WorkspaceTabRecord {
+    var tab = record
+    tab.composerState = previous.composerState
+    tab.sidebarState = previous.sidebarState
+
+    // The current session payload omits manual title overrides.
+    tab.userTitleOverride = record.userTitleOverride ?? previous.userTitleOverride
+    let previousPanes = Dictionary(uniqueKeysWithValues: previous.paneContents.map { ($0.id, $0) })
+    let survivingIDs = Set(tab.paneContents.filter { previousPanes[$0.id]?.kind == $0.kind }.map(\.id))
+    for index in tab.paneContents.indices {
+      if let previousPane = previousPanes[tab.paneContents[index].id] {
+        tab.paneContents[index].preserveViewerState(from: previousPane)
+      }
+    }
+    tab.maximizedPaneContentID = previous.maximizedPaneContentID.flatMap {
+      survivingIDs.contains($0) ? $0 : nil
+    }
+
+    let oldSlots = previous.layoutState.slotRecords
+    for index in tab.layoutState.slotRecords.indices {
+      let slot = tab.layoutState.slotRecords[index]
+      if let selection = oldSlots.first(where: { $0.id == slot.id })?.selectedContentID,
+        survivingIDs.contains(selection), slot.contentIDs.contains(selection)
+      {
+        tab.layoutState.slotRecords[index].selectedContentID = selection
+      }
+    }
+
+    tab.focusState = previous.focusState
+    tab.focusState.focusHistory = previous.focusState.focusHistory.filter(survivingIDs.contains)
+    tab.focusState.lastFocusedTerminalLikePaneContentID =
+      previous.focusState.lastFocusedTerminalLikePaneContentID.flatMap {
+        survivingIDs.contains($0) ? $0 : nil
+      }
+    if let focused = previous.focusState.selectedPaneContentID, !survivingIDs.contains(focused) {
+      restoreFocusAfterClose(
+        removedPaneID: focused,
+        previousFocusedPaneID: nil,
+        closingSlotID: oldSlots.first { $0.contentIDs.contains(focused) }?.id,
+        previousLayoutOrder: previous.layoutState.root.leafSlotIDs,
+        tab: &tab
+      )
+      if tab.focusState.selectedPaneContentID == nil,
+        let fallback = tab.layoutState.selectedPaneContentID ?? tab.paneContents.first?.id
+      {
+        _ = PaneFocusReducer.focus(fallback, in: tab.paneContents, state: &tab.focusState)
+      }
+    }
+    _ = syncLayoutSelectionToFocusedPane(in: &tab, now: tab.updatedAt)
+    return tab
+  }
+
   public func createTab(now: Date = Date()) -> WorkspaceTabCreateResult {
     let displayIndex = tabs.count + 1
     let paneSlotIndex = nextPaneSlotIndex

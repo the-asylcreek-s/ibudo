@@ -21,7 +21,8 @@ func appActionTraceContext(
   runtime: IbudoRuntime,
   recorder: AppLifecycleRecording
 ) -> ActionDispatchTraceContext {
-  ActionDispatchTraceContext(
+  let defaultTarget = runtime.remoteServers.routedActionTarget
+  return ActionDispatchTraceContext(
     runtimeTraceRecorder: runtime.runtimeTraceRecorder,
     recorder: recorder,
     appendActivity: { result, request, context, traceContext in
@@ -30,6 +31,7 @@ func appActionTraceContext(
         request: request,
         context: context,
         traceContext: traceContext,
+        target: RemoteServersRuntime.actionTarget ?? defaultTarget,
         sinks: UserDispatchOutcomeSinks(
           activityEventStore: runtime.activityEventStore,
           runtimeTraceRecorder: runtime.runtimeTraceRecorder,
@@ -47,6 +49,7 @@ func recordUserDispatchOutcome(
   request: ActionRequest,
   context: ActionContextSnapshot,
   traceContext: RuntimeTraceContext?,
+  target: RemoteServersRuntime.ActionTarget? = RemoteServersRuntime.actionTarget,
   sinks: UserDispatchOutcomeSinks
 ) -> Error? {
   guard !SSHSecretInsertionActionID.contains(request.id),
@@ -67,7 +70,8 @@ func recordUserDispatchOutcome(
     store: sinks.activityEventStore,
     traceContext: traceContext,
     runtimeTraceRecorder: sinks.runtimeTraceRecorder,
-    recorder: sinks.lifecycleRecorder
+    recorder: sinks.lifecycleRecorder,
+    target: target
   )
 }
 

@@ -423,6 +423,7 @@ targets:
     sources:
       - path: IbudoTests
         excludes:
+          - PassiveSessionLayoutInstallTests.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerModelTests.swift
@@ -791,6 +792,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/PassiveSessionLayoutInstallTests.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerModelTests.swift

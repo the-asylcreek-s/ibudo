@@ -3,9 +3,10 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
+import Observation
 
 /// Owns the presentation snapshot and the original receipt of any uncertain write.
-@MainActor
+@MainActor @Observable
 final class ServerSnippetsRuntime {
   let service: any ServerSnippetsServing
   private let recover: @Sendable (ServerSnippetOperation) async throws -> Bool
@@ -14,7 +15,8 @@ final class ServerSnippetsRuntime {
   var hasPendingMutation: Bool { pending != nil }
   private var isMutating = false
   private var generation = 0
-  private var observation: Task<Void, Never>?
+  @ObservationIgnored private var observation: Task<Void, Never>?
+  private var observationSuspended = false
   private(set) var snippets: [Snippet] = []
   private(set) var loadState: SnippetsPanelLoadState = .loading
   var didChange: (@MainActor () -> Void)?
@@ -31,7 +33,18 @@ final class ServerSnippetsRuntime {
 
   deinit { observation?.cancel() }
 
+  func stopObserving() {
+    observationSuspended = true
+    generation += 1
+    observation?.cancel()
+    observation = nil
+    identity = nil
+    snippets = []
+    loadState = .loading
+  }
+
   func refresh() {
+    observationSuspended = false
     generation += 1
     let generation = generation
     observation?.cancel()
@@ -92,14 +105,14 @@ final class ServerSnippetsRuntime {
           // A receipt dies with the server run that issued it and expires after ten
           // minutes. Holding a dead one would refuse every later snippet change.
           self.pending = nil
-          refresh()
+          refreshAfterMutation()
           return failure(
             request,
             "The previous snippet change could not be confirmed. Check the list before saving again."
           )
         }
         self.pending = nil
-        refresh()
+        refreshAfterMutation()
         if pending.request == request {
           return succeeded ? .succeeded(ActionDispatchReceipt(actionID: request.id)) : missing()
         }
@@ -121,10 +134,10 @@ final class ServerSnippetsRuntime {
           result = try await service.update(id: id, draft: draft)
         }
         guard result.value != nil else {
-          refresh()
+          refreshAfterMutation()
           return missing()
         }
-        refresh()
+        refreshAfterMutation()
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       case "snippet.delete":
         guard confirmation == .confirmed(SnippetActionHandlers.deleteConfirmationID) else {
@@ -132,10 +145,10 @@ final class ServerSnippetsRuntime {
         }
         guard let id = snippetID(request) else { return failure(request, "Missing snippet ID.") }
         guard try await service.delete(id: id).value else {
-          refresh()
+          refreshAfterMutation()
           return missing()
         }
-        refresh()
+        refreshAfterMutation()
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       default:
         guard let id = snippetID(request) else { return failure(request, "Missing snippet ID.") }
@@ -146,7 +159,7 @@ final class ServerSnippetsRuntime {
           return failure(request, "The snippet server changed. Refresh and try again.")
         }
         guard let snippet = result.value else {
-          refresh()
+          refreshAfterMutation()
           return missing()
         }
         if request.id == "snippet.paste", !context.composerFocused {
@@ -174,6 +187,10 @@ final class ServerSnippetsRuntime {
     } catch {
       return failure(request, "The snippet server is unavailable. Your draft has been kept.")
     }
+  }
+
+  private func refreshAfterMutation() {
+    if !observationSuspended { refresh() }
   }
 
   private static func receiptIsSettledOrGone(_ error: ServerServiceError) -> Bool {

@@ -5,6 +5,108 @@ import IbudoCore
 import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
+  public func suppressUnchangedGeometryAfterInstall() {
+    installedGeometryRoot = currentLayoutSnapshot().root
+  }
+
+  public func installRestoredTab(_ tab: WorkspaceTabRecord) {
+    let layout = tab.layoutState
+    let current = currentLayoutSnapshot()
+    let oldKeyboardPane = controller.keyboardFocusedPaneId.flatMap(selectedPaneContentID(for:))
+    let previousKeyboardKind = oldKeyboardPane.flatMap { contentByID[$0]?.kind }
+    let currentMembership = Dictionary(
+      uniqueKeysWithValues: current.slotRecords.map { ($0.id, Set($0.contentIDs)) }
+    )
+    let sameTopology = currentMembership == Dictionary(
+      uniqueKeysWithValues: layout.slotRecords.map { ($0.id, Set($0.contentIDs)) }
+    ) && Self.hasSameSplitTopology(current.root, layout.root)
+
+    isApplyingProgrammaticSplit = true
+    defer { isApplyingProgrammaticSplit = false }
+    if sameTopology {
+      if tab.paneContents.contains(where: { contentByID[$0.id]?.kind != $0.kind }) {
+        cancelPendingInteractionFocus()
+      }
+      for content in tab.paneContents where contentByID[content.id] != content {
+        updatePaneContent(content)
+      }
+      if current.selectedSlotID != layout.selectedSlotID
+        || zip(current.slotRecords, layout.slotRecords).contains(where: { old, new in
+          old.id != new.id || old.contentIDs != new.contentIDs
+            || old.selectedContentID != new.selectedContentID
+        })
+      {
+        cancelPendingInteractionFocus()
+        restoreControllerOrderAndSelection(to: layout)
+      }
+    } else {
+      cancelPendingInteractionFocus()
+      contentByID = Dictionary(uniqueKeysWithValues: tab.paneContents.map { ($0.id, $0) })
+      restoreController(to: layout)
+    }
+
+    let currentRoot = sameTopology ? current.root : currentLayoutSnapshot().root
+    installDividerPositions(from: currentRoot, to: layout.root)
+    let zoomedPane = tab.maximizedPaneContentID.flatMap(paneID(for:))
+    if controller.zoomedPaneId != zoomedPane {
+      _ = controller.clearPaneZoom()
+      if let zoomedPane {
+        _ = controller.togglePaneZoom(inPane: zoomedPane)
+      }
+    }
+    if let oldKeyboardPane, contentByID[oldKeyboardPane]?.kind == previousKeyboardKind {
+      setKeyboardFocusedPaneContentID(oldKeyboardPane)
+    } else {
+      setKeyboardFocusedPaneContentID(nil)
+    }
+    knownSlotRecordsByID = Dictionary(uniqueKeysWithValues: layout.slotRecords.map { ($0.id, $0) })
+    // Rehosting or a window resize can report geometry after this call, even when no divider moved.
+    installedGeometryRoot = currentLayoutSnapshot().root
+    if !sameTopology && controller.isInteractive {
+      repairVisibleTerminalHostsAfterLayout()
+    }
+  }
+
+  private static func hasSameSplitTopology(
+    _ old: SerializedSplitLayoutNode, _ new: SerializedSplitLayoutNode
+  ) -> Bool {
+    switch (old, new) {
+    case (.leaf(let oldSlot), .leaf(let newSlot)):
+      return oldSlot == newSlot
+    case (.split(let oldBranch), .split(let newBranch)):
+      return oldBranch.axis == newBranch.axis
+        && hasSameSplitTopology(oldBranch.first, newBranch.first)
+        && hasSameSplitTopology(oldBranch.second, newBranch.second)
+    default:
+      return false
+    }
+  }
+
+  private func installDividerPositions(
+    from old: SerializedSplitLayoutNode, to new: SerializedSplitLayoutNode
+  ) {
+    guard case .split(let oldBranch) = old, case .split(let newBranch) = new else { return }
+    if oldBranch.ratio != newBranch.ratio,
+      let split = splitID(matchingLeafSlotIDs: new.leafSlotIDs)
+    {
+      controller.setDividerPosition(CGFloat(newBranch.ratio), forSplit: split, fromExternal: true)
+    }
+    installDividerPositions(from: oldBranch.first, to: newBranch.first)
+    installDividerPositions(from: oldBranch.second, to: newBranch.second)
+  }
+
+  private func restoreControllerOrderAndSelection(to layout: WorkspaceTabLayoutState) {
+    for slot in layout.slotRecords {
+      guard let pane = sourcePaneID(for: slot.id) else { continue }
+      for (index, id) in slot.contentIDs.enumerated() {
+        if let tab = tabID(for: id), sourceIndex(for: tab, in: pane) != index {
+          _ = controller.reorderTab(tab, toIndex: index)
+        }
+      }
+    }
+    restoreControllerSelection(to: layout)
+  }
+
   func restoreController(to layoutState: WorkspaceTabLayoutState) {
     let wasApplyingProgrammaticSplit = isApplyingProgrammaticSplit
     isApplyingProgrammaticSplit = true

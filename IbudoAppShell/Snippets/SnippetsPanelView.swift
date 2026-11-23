@@ -7,6 +7,7 @@ struct SnippetsPanelView: View {
   @Binding var state: SnippetsPanelState
   let dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let refresh: () -> Void
+  var allowsPaste = true
 
   var body: some View {
     VStack(spacing: 0) {
@@ -24,7 +25,7 @@ struct SnippetsPanelView: View {
           snippets: snippets,
           selectedSnippetID: state.selectedSnippetID,
           select: { state.selectSnippet($0) },
-          paste: { state.pasteSnippet($0, model: model, dispatch: dispatch) },
+          paste: allowsPaste ? { state.pasteSnippet($0, model: model, dispatch: dispatch) } : nil,
           copy: { state.copySnippet($0, model: model, dispatch: dispatch) },
           edit: { state.editSnippet($0, model: model, dispatch: dispatch) },
           delete: {
@@ -91,7 +92,7 @@ private struct SnippetsPanelRows: View {
   let snippets: [Snippet]
   let selectedSnippetID: SnippetID?
   let select: (SnippetID) -> Void
-  let paste: (SnippetID) -> Void
+  let paste: ((SnippetID) -> Void)?
   let copy: (SnippetID) -> Void
   let edit: (SnippetID) -> Void
   let delete: (SnippetID) -> Void
@@ -104,7 +105,7 @@ private struct SnippetsPanelRows: View {
             snippet: snippet,
             isSelected: snippet.id == selectedSnippetID,
             select: { select(snippet.id) },
-            paste: { paste(snippet.id) },
+            paste: paste.map { paste in { paste(snippet.id) } },
             copy: { copy(snippet.id) },
             edit: { edit(snippet.id) },
             delete: { delete(snippet.id) }
@@ -119,7 +120,7 @@ private struct SnippetsPanelRow: View {
   let snippet: Snippet
   let isSelected: Bool
   let select: () -> Void
-  let paste: () -> Void
+  let paste: (() -> Void)?
   let copy: () -> Void
   let edit: () -> Void
   let delete: () -> Void
@@ -144,7 +145,9 @@ private struct SnippetsPanelRow: View {
       .buttonStyle(.plain)
 
       HStack(spacing: 6) {
-        SnippetsPanelIconButton(symbolName: "text.insert", label: "Paste snippet", action: paste)
+        if let paste {
+          SnippetsPanelIconButton(symbolName: "text.insert", label: "Paste snippet", action: paste)
+        }
         SnippetsPanelIconButton(symbolName: "doc.on.doc", label: "Copy snippet", action: copy)
         SnippetsPanelIconButton(symbolName: "pencil", label: "Edit snippet", action: edit)
         SnippetsPanelIconButton(symbolName: "trash", label: "Delete snippet", action: delete)

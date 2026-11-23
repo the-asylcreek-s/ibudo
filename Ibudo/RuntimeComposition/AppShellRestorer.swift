@@ -3,6 +3,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 
 @MainActor
 struct WorkspaceStoreLaunchState {
@@ -34,8 +35,77 @@ struct RuntimeLaunchWorkspaceStoreInputs {
   let activityEventStore: ActivityEventStore?
 }
 
+struct InstalledSessionLayout {
+  struct Pane {
+    let tabID: WorkspaceTabID
+    let content: PaneContentRecord
+  }
+
+  let removedPanes: [Pane]
+  let insertedPanes: [Pane]
+}
+
 @MainActor
 enum AppShellRestorer {
+  /// Pass committed rows with viewer hints overlaid and keep persistence captures suspended
+  /// through installation. The caller handles inserted renderers and non-terminal cleanup.
+  /// The insertion list excludes fallback panes synthesized by the restore decoder.
+  static func installAuthoritativeLayout(
+    _ rows: SessionRowSnapshot,
+    in workspaceStore: WorkspaceStore,
+    projection: WorkspaceTabActionContextProjection,
+    terminalRegistry: TerminalRuntimeRegistry,
+    defaultTerminalCWD: String,
+    isGraphActive: Bool
+  ) throws -> InstalledSessionLayout {
+    let plan = try SessionRestorePlanner(
+      defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false
+    ).plan(from: rows, restoreOnStartup: .lastSession)
+    let records: [RestoredWorkspaceRecord]
+    switch plan.mode {
+    case .emptyDefault where rows.windows.isEmpty && rows.workspaces.isEmpty
+      && rows.workspaceTabs.isEmpty && rows.paneTabs.isEmpty && rows.layoutSnapshots.isEmpty:
+      records = []
+    case .restored:
+      guard let restoredRecords = restoredWorkspaceRecords(from: plan) else {
+        throw SessionRestoreApplyFailure(reason: "invalid_restored_workspace_records")
+      }
+      records = restoredRecords
+    default:
+      throw SessionRestoreApplyFailure(reason: "invalid_authoritative_layout")
+    }
+
+    let previousTabStores = Dictionary(uniqueKeysWithValues: workspaceStore.workspaces.flatMap {
+      workspace in workspace.tabStore.tabs.map { ($0.id, workspace.tabStore) }
+    })
+    let before = layoutPanes(in: workspaceStore)
+    workspaceStore.installRestoredWorkspaces(records, now: rows.updatedAt)
+    let after = layoutPanes(in: workspaceStore)
+    let oldKinds = Dictionary(uniqueKeysWithValues: before.map { ($0.content.id, $0.content.kind) })
+    let newKinds = Dictionary(uniqueKeysWithValues: after.map { ($0.content.id, $0.content.kind) })
+    let removed = before.filter { newKinds[$0.content.id] != $0.content.kind }
+    let authoritativePaneIDs = Set(rows.paneTabs.map { PaneContentID($0.id) })
+    let inserted = after.filter {
+      authoritativePaneIDs.contains($0.content.id) && oldKinds[$0.content.id] != $0.content.kind
+    }
+    for pane in removed where pane.content.kind.isTerminalLike {
+      terminalRegistry.detachFromLayout(pane.content.id)
+    }
+
+    projection.refreshAfterLayoutInstall(
+      in: workspaceStore, previousTabStores: previousTabStores, isGraphActive: isGraphActive
+    )
+    return InstalledSessionLayout(removedPanes: removed, insertedPanes: inserted)
+  }
+
+  private static func layoutPanes(in workspaceStore: WorkspaceStore) -> [InstalledSessionLayout.Pane] {
+    workspaceStore.workspaces.flatMap { workspace in
+      workspace.tabStore.tabs.flatMap { tab in
+        tab.paneContents.map { InstalledSessionLayout.Pane(tabID: tab.id, content: $0) }
+      }
+    }
+  }
+
   static func startupApplicationState(
     for restorePlan: SessionRestorePlan?
   ) -> StartupRestoreApplicationState {

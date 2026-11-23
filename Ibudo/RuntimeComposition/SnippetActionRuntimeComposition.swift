@@ -121,17 +121,19 @@ extension CommandRoutingLaunchBootstrap {
       }
       handlers.asyncHandler = { request, context, confirmation, _ in
         if request.id == "snippet.edit" {
+          let owner = runtimeReference.runtime?.workspaceServicesIdentity
           let originalTab = context.workspaceTab?.id
           let originalWorkspace = context.workspace?.id
           let result = await server.dispatch(request, context: context, confirmation: confirmation)
           { snippet in
-            let effects = makeEffects(snippet)
-            // The canonical editor is delivered only while its captured tab still owns the intent.
-            let current = runtimeReference.runtime?.currentActionContext()
-            guard current?.workspaceTab?.id == originalTab,
-              current?.workspace?.id == originalWorkspace
+            guard let runtime = runtimeReference.runtime,
+              runtime.workspaceServicesIdentity == owner
             else { return .unavailable }
-            return effects
+            let current = runtime.currentActionContext()
+            guard current.workspaceTab?.id == originalTab,
+              current.workspace?.id == originalWorkspace
+            else { return .unavailable }
+            return makeEffects(snippet)
           }
           return result
         }
@@ -187,8 +189,11 @@ extension CommandRoutingLaunchBootstrap {
 func makeAsyncSnippetPanelDispatcher(
   runtime: IbudoRuntime?, recorder: AppLifecycleRecording
 ) -> SnippetsPanelAsyncActionDispatch {
-  {
-    request, context, confirmation, completion in
+  let owner = runtime?.workspaceServicesIdentity
+  let target = runtime?.remoteServers.routedActionTarget
+  let workspace = runtime?.remoteServers.activeGraph?.workspaceStore.selectedWorkspaceID
+  let panelGeneration = runtime?.forwardedPanels?.generation
+  return { request, context, confirmation, completion in
     guard let runtime else {
       completion(
         .unavailable(
@@ -197,20 +202,31 @@ func makeAsyncSnippetPanelDispatcher(
           )))
       return
     }
+    let isCurrent = {
+      runtime.workspaceServicesIdentity == owner
+        && runtime.forwardedPanels?.generation == panelGeneration
+        && runtime.remoteServers.activeGraph?.workspaceStore.selectedWorkspaceID == workspace
+    }
     Task { @MainActor in
+      guard isCurrent() else { return }
       let result: ActionDispatchResult
       do {
-        result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request, context: context, runtime: runtime.commandRoutingRuntime,
-          source: "snippets_panel", confirmation: confirmation,
-          tracing: appActionTraceContext(runtime: runtime, recorder: recorder))
+        result = try await RemoteServersRuntime.$actionTarget.withValue(target) {
+          try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request, context: context, runtime: runtime.commandRoutingRuntime,
+            source: "snippets_panel", confirmation: confirmation,
+            tracing: appActionTraceContext(runtime: runtime, recorder: recorder))
+        }
       } catch {
         result = .unavailable(
           ActionUnavailable(
             reason: "The snippet server is unavailable.",
             diagnosticCode: "snippet_server_unavailable"))
       }
-      observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+      guard isCurrent() else { return }
+      if target?.isLocal != false {
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+      }
       completion(result)
     }
   }

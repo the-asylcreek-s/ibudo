@@ -25,6 +25,7 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  lazy var panels = ForwardedWorkspacePanels(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -331,6 +332,7 @@ final class ForwardedWorkspaceGraph {
   var isDisplayed = false {
     didSet {
       refreshManagedSSHViewers()
+      panels.setActive(isDisplayed && servicesAvailable)
       if !isDisplayed {
         browser.pendingWebViewFocusRequests.cancelAll()
         browser.addressFocusRegistry.cancelPendingFocus()
@@ -348,12 +350,13 @@ final class ForwardedWorkspaceGraph {
         reason: "Update Ibudo on the remote server.",
         diagnosticCode: "remote_workspace_update_required")
     }
-    return nil
+    return panels.actionRefusal(id)
   }
 
   // These actions select within the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }
+    if ForwardedWorkspacePanels.sidebarActions.contains(id) { return true }
     switch id {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
@@ -617,6 +620,7 @@ final class ForwardedWorkspaceGraph {
     guard !suspended else { return }
     suspended = true
     refreshManagedSSHViewers()
+    panels.setActive(false)
     sessionWriter.suspendForwardedWrites()
     // Resolve a pending capture before another graph loads this installation's view state.
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
@@ -629,6 +633,7 @@ final class ForwardedWorkspaceGraph {
     browser.pendingWebViewFocusRequests.cancelAll()
     browser.addressFocusRegistry.cancelPendingFocus()
     browser.runtimeStore.reconcile(livePaneContentIDs: [])
+    panels.setActive(false)
     sessionWriter.suspendForwardedWrites()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)

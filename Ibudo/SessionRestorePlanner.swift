@@ -11,10 +11,12 @@ struct SessionRestorePlanner {
 
   init(
     defaultTerminalCWD: String,
-    decoder: JSONDecoder = SessionRestoreRowDecoder.makeDecoder()
+    decoder: JSONDecoder = SessionRestoreRowDecoder.makeDecoder(),
+    usesReportedCWDForRelaunch: Bool = true
   ) {
     self.defaultTerminalCWD = defaultTerminalCWD
-    rowDecoder = SessionRestoreRowDecoder(decoder: decoder)
+    rowDecoder = SessionRestoreRowDecoder(
+      decoder: decoder, usesReportedCWDForRelaunch: usesReportedCWDForRelaunch)
   }
 
   func plan(

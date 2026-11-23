@@ -39,3 +39,18 @@ extension IbudoRuntime {
       })
   }
 }
+
+@MainActor
+func makeForwardedActivityPanel(
+  client: ServerServiceClient, copy: @escaping @MainActor (String) -> Bool
+) -> ActivityDiagnosticsPanelController {
+  let service = ServerActivityService(client: client)
+  return ActivityDiagnosticsPanelController(
+    copy: copy,
+    observeEvents: { limit, revealID, receive in
+      try await service.observeHistory(limit: limit, includingEventID: revealID) { records in
+        await receive(records.map(ActivityHistoryEntry.init(record:)))
+      }
+    },
+    readOwnerHealth: { try await service.recordingHealth().value })
+}
