@@ -19,8 +19,8 @@ detaches the viewer; it does not terminate the shell.
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
   With `hostDefaults: true`, an existing terminal keeps its process. Creation
-  uses the serving process's environment and its `SHELL` as a login shell
-  (default `/bin/zsh`). The server sets `HOME` from `os.UserHomeDir`,
+  uses the serving process's environment, without its `IBUDO_` variables, and
+  its `SHELL` as a login shell (default `/bin/zsh`). The server sets `HOME` from `os.UserHomeDir`,
   `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=ghostty`.
   The shell starts in that home unless `cwd` is an absolute path to an
   existing directory on the server. This flag can be combined with `recreate`.
