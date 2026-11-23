@@ -53,6 +53,9 @@ final class ForwardedGitOwnershipTests: XCTestCase {
       context.sourcePaneContentID, .workingDirectory("file://third-host/repo/ignored"))
     XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo")
     terminal.emitMetadata(
+      context.sourcePaneContentID, .workingDirectory("kitty-shell-cwd://mini/repo/c#?100%41"))
+    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/c#?100%41")
+    terminal.emitMetadata(
       context.sourcePaneContentID, .workingDirectory("file://mini/repo/owner-subdir"))
     XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/owner-subdir")
     try await waitUntil {
