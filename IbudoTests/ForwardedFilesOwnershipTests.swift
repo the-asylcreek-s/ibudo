@@ -144,6 +144,18 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerRequests, 0)
   }
 
+  func testRemoteWorkspaceCannotOpenTheViewerUploadPicker() async throws {
+    _ = NSApplication.shared
+    let (viewer, graph) = try await makeRuntime()
+    let context = graph.actionContext()
+    let request = ActionRequest(id: "ssh.upload_files")
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(request, context: context),
+      .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    XCTAssertFalse(viewer.openUploadPicker(context: context))
+    XCTAssertNil(viewer.uploadPickerCoordinator)
+  }
+
   func testRemotePreviewExternalActionsRefuseAtDispatch() async throws {
     let rows = try Self.workspaceRows()
     let owner = FilesOwnerFixture(

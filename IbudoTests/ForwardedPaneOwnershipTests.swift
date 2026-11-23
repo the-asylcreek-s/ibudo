@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import GhosttyTerminal
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
@@ -18,6 +19,103 @@ import os
 final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
+
+  func testForwardedClipboardAndDropDeliverTextButNeverViewerFiles() async throws {
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
+    let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(.init(
+        socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+        expectedEpoch: owner.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let graph = try makeGraph(await load(owner), adapter: adapter)
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    let ordinary = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .terminal })
+    let connect = ActionRequest(id: "ssh.connect_profile", payload: [
+      "profile_id": .string(OwnerPaneService.profileID.uuidString)
+    ])
+    XCTAssertSuccess(try await graph.dispatchAsync(connect))
+    let managed = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let drag = ClipboardTestDrag()
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    let path = URL(fileURLWithPath: "/viewer/Test File.txt")
+
+    for pane in [ordinary, managed] {
+      try await wait("terminal prepared for \(pane.kind)") { adapter.handles[pane.id] != nil }
+      let handle = try XCTUnwrap(adapter.handles[pane.id])
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+        styleMask: [.borderless], backing: .buffered, defer: true)
+      window.contentView?.addSubview(handle.view)
+      handle.view.frame = try XCTUnwrap(window.contentView?.bounds)
+      defer { handle.view.removeFromSuperview() }
+      try await wait("ready for clipboard input in \(pane.kind)") {
+        handle.localServerSession?.acceptsInput == true
+      }
+
+      NSPasteboard.general.clearContents()
+      XCTAssertTrue(NSPasteboard.general.writeObjects([path as NSURL]))
+      XCTAssertTrue(drag.draggingPasteboard.writeObjects([path as NSURL]))
+      handle.view.paste(nil)
+      _ = handle.view.performBindingAction("paste_from_clipboard")
+      XCTAssertEqual(handle.view.draggingEntered(drag), [])
+      XCTAssertFalse(handle.view.performDragOperation(drag))
+
+      drag.draggingPasteboard.clearContents()
+      XCTAssertTrue(drag.draggingPasteboard.setData(Data(), forType: .png))
+      XCTAssertEqual(handle.view.draggingEntered(drag), [])
+      drag.draggingPasteboard.clearContents()
+      XCTAssertTrue(drag.draggingPasteboard.setString("drop-sentinel", forType: .string))
+      XCTAssertEqual(handle.view.draggingEntered(drag), .copy)
+      XCTAssertTrue(handle.view.performDragOperation(drag))
+
+      XCTAssertTrue(clipboard.writeString("paste-sentinel"))
+      handle.view.paste(nil)
+      let terminalID = try XCTUnwrap(handle.localServerSession?.terminalID)
+      try await wait("clipboard input in \(pane.kind)") {
+        socket.input(for: terminalID).hasSuffix("paste-sentinel")
+      }
+      XCTAssertEqual(socket.input(for: terminalID), "drop-sentinelpaste-sentinel", "\(pane.kind)")
+      drag.draggingPasteboard.clearContents()
+    }
+  }
+
+  func testThisMacClipboardAndDropStillDeliverFinderPaths() async throws {
+    let received = OSAllocatedUnfairLock(initialState: Data())
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: "/dev/null")
+    let view = IbudoGhosttyTerminalView(frame: .zero, paneContentID: PaneContentID("local"), adapter: adapter)
+    let state = TerminalViewState()
+    view.controller = state.controller
+    view.configuration = TerminalSurfaceOptions(backend: .inMemory(.init(
+      write: { bytes in received.withLock { $0.append(bytes) } }, resize: { _ in })))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.contentView?.addSubview(view)
+    view.frame = try XCTUnwrap(window.contentView?.bounds)
+    defer { view.removeFromSuperview() }
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let drag = ClipboardTestDrag()
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    let path = URL(fileURLWithPath: "/viewer/Test.txt")
+    NSPasteboard.general.clearContents()
+    XCTAssertTrue(NSPasteboard.general.writeObjects([path as NSURL]))
+    XCTAssertTrue(drag.draggingPasteboard.writeObjects([path as NSURL]))
+    view.paste(nil)
+    XCTAssertEqual(view.draggingEntered(drag), .copy)
+    XCTAssertTrue(view.performDragOperation(drag))
+    try await wait("both This Mac paths") {
+      received.withLock { String(decoding: $0, as: UTF8.self) } == path.path + path.path
+    }
+  }
 
   func testRetiredGraphIgnoresQueuedBrowserPreparationFailure() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
@@ -680,19 +778,26 @@ private final class TerminalAttachFixture: Sendable {
   private struct Cues {
     var attachFrames: [Data] = []
     var operations: [String] = []
+    var input: [String: Data] = [:]
     var detaches = 0
   }
   private let cues = OSAllocatedUnfairLock(initialState: Cues())
   private let listener: DispatchSourceRead
   let path: String
   let owner: ServerIdentity
+  let capturesInput: Bool
   var attaches: [[String: Any]] {
     cues.withLock { $0.attachFrames }.compactMap { try? jsonObject($0) }
   }
   var operations: [String] { cues.withLock { $0.operations } }
   var detaches: Int { cues.withLock { $0.detaches } }
 
-  init(owner: ServerIdentity) throws {
+  func input(for terminalID: String) -> String {
+    cues.withLock { String(decoding: $0.input[terminalID] ?? Data(), as: UTF8.self) }
+  }
+
+  init(owner: ServerIdentity, capturesInput: Bool = false) throws {
+    self.capturesInput = capturesInput
     let path = "/tmp/ibudo-pane-\(UUID().uuidString).sock"
     self.path = path
     self.owner = owner
@@ -737,6 +842,7 @@ private final class TerminalAttachFixture: Sendable {
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
     var verified = false
     var attached = false
+    var terminalID: String?
     defer { if attached { cues.withLock { $0.detaches += 1 } } }
     while let line = readLine(fd) {
       let frame = try jsonObject(line)
@@ -761,6 +867,12 @@ private final class TerminalAttachFixture: Sendable {
         XCTAssertTrue(verified)
         attached = true
         cues.withLock { $0.attachFrames.append(line) }
+        terminalID = frame["terminalID"] as? String
+        if capturesInput { try send(Data(#"{"type":"snapshot","data":""}"#.utf8), to: fd) }
+      case "input":
+        if let terminalID, let payload = frame["data"] as? String, let bytes = Data(base64Encoded: payload) {
+          cues.withLock { $0.input[terminalID, default: Data()].append(bytes) }
+        }
       default: break
       }
     }
@@ -781,4 +893,28 @@ private final class TerminalAttachFixture: Sendable {
     let written = frame.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
     guard written == frame.count else { throw POSIXError(.EIO) }
   }
+}
+
+@MainActor
+private final class ClipboardTestDrag: NSObject, NSDraggingInfo {
+  let draggingPasteboard = NSPasteboard.withUniqueName()
+  var draggingDestinationWindow: NSWindow? { nil }
+  var draggingSourceOperationMask: NSDragOperation { .copy }
+  var draggingLocation: NSPoint { .zero }
+  var draggedImageLocation: NSPoint { .zero }
+  nonisolated var draggedImage: NSImage? { nil }
+  var draggingSource: Any? { nil }
+  var draggingSequenceNumber: Int { 0 }
+  var draggingFormation: NSDraggingFormation = .none
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 0
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  func resetSpringLoading() {}
+  func enumerateDraggingItems(
+    options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+    searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
 }
