@@ -62,8 +62,12 @@ func remoteSSHArguments(profile sshProfile, localSocket, remoteSocket, relativeS
 	}
 	args = append(args, "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForkAfterAuthentication=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
-		"-o", "ForwardX11=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+		"-o", "ForwardX11=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=no",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout="+strconv.Itoa(timeout))
+	if localSocket == "" {
+		args = append(args, "-o", "SessionType=default")
+	}
 	if localSocket != "" {
 		// OpenSSH expands percent and environment tokens even in command-line -L paths.
 		forward := strings.ReplaceAll(localSocket+":"+remoteSocket, "%", "%%")
@@ -89,13 +93,18 @@ func parseRemoteDiscovery(output, relativeSocket string) (string, string) {
 	}
 	// Match the shell's spelling of the path, including symlink-sensitive components.
 	socket := lines[2] + "/" + relativeSocket
-	if !validRemoteText(socket, remoteUnixPathLimit) || strings.Contains(socket, ":") || strings.Contains(socket, "${") {
+	if !forwardableSocketPath(socket) {
 		return "", "ssh_failed"
 	}
 	if lines[1] == "missing" {
 		return "", "server_not_running"
 	}
 	return socket, ""
+}
+
+// OpenSSH splits -L on colons, consumes backslashes and expands ${VAR}.
+func forwardableSocketPath(path string) bool {
+	return validRemoteText(path, remoteUnixPathLimit) && !strings.ContainsAny(path, ":\\") && !strings.Contains(path, "${")
 }
 
 func remoteSSHFailure(stderr, fallback string) string {
@@ -120,7 +129,7 @@ func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, pr
 	if err != nil {
 		return nil, remoteServerFailure{"profile_missing", "connect"}
 	}
-	if !validRemoteText(relativeSocket, remoteUnixPathLimit) || strings.Contains(relativeSocket, ":") || strings.Contains(relativeSocket, "${") {
+	if !forwardableSocketPath(relativeSocket) {
 		return nil, remoteServerFailure{"ssh_failed", "findServer"}
 	}
 	discovery, err := startRemoteSSH(ctx, executable, args, true)

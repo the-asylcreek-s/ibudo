@@ -23,7 +23,8 @@ func TestRemoteSSHArguments(t *testing.T) {
 	common := []string{
 		"-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForkAfterAuthentication=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
-		"-o", "ForwardX11=no", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+		"-o", "ForwardX11=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=no",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout=10",
 	}
 	destination := []string{"-l", "owner", "-p", "2222", "-i", "one", "-i", "two", "-o", "IdentitiesOnly=yes",
@@ -35,7 +36,7 @@ func TestRemoteSSHArguments(t *testing.T) {
 		mode, local, remote string
 		tail                []string
 	}{
-		{mode: "-nT"},
+		{mode: "-nT", tail: []string{"-o", "SessionType=default"}},
 		{"-nNT", "/tmp/private path/s", "/Users/é%h/s", []string{"-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", "/tmp/private path/s:/Users/é%%h/s"}},
 	} {
 		args, err := remoteSSHArguments(profile, fixture.local, fixture.remote, relative)
@@ -76,6 +77,7 @@ func TestRemoteDiscovery(t *testing.T) {
 		{"relative home", "found\nUsers/mini\n", "", "ssh_failed"},
 		{"delimiter", "found\n/Users/mini:22\n", "", "ssh_failed"},
 		{"environment expansion", "found\n/Users/${MINI}\n", "", "ssh_failed"},
+		{"backslash", "found\n/Users/mi\\ni\n", "", "ssh_failed"},
 		{"too many path bytes", "found\n/Users/" + strings.Repeat("é", 25) + "\n", "", "ssh_failed"},
 		{"control", "found\n/Users/mini\r\n", "", "ssh_failed"},
 	} {

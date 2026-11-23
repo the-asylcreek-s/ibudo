@@ -253,7 +253,9 @@ namespaces such as `IbudoDebug`. A local socket outside the home uses
 Use a disposable account when testing that fallback. Host-key policy comes
 from the profile and SSH config. Batch mode prevents interactive prompts.
 SSH runs in its own process group with `ForkAfterAuthentication=no`, so config
-cannot detach the forward from its supervisor.
+cannot detach the forward from its supervisor. `RemoteCommand=none` and
+`ClearAllForwardings=no` are forced so config cannot block discovery or drop
+the forward. A socket path containing `:`, `\` or `${` is refused.
 
 The daemon writes version 1 `remote-servers.json` in its state directory.
 It persists only row ID, profile ID, display name, and installation ID. A
