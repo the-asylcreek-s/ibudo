@@ -38,9 +38,10 @@ func (r sessionReplaceRequest) expectedRemovals() (map[string]bool, bool) {
 
 // Requires owner.mu, so managed ownership cannot change between validation and fencing.
 func (s *server) matchesSessionRemovals(previous, next sessionSnapshot, expected map[string]bool) bool {
+	// A pane that keeps its ID but stops being a terminal no longer owns the shell.
 	retained := make(map[string]bool, len(next.PaneTabs))
 	for _, row := range next.PaneTabs {
-		retained[row.ID] = true
+		retained[row.ID] = row.Kind == "terminal"
 	}
 	count := 0
 	for _, row := range previous.PaneTabs {

@@ -156,6 +156,30 @@ func TestSessionCleanupLostReplyRecoversCommittedRemoval(t *testing.T) {
 	}
 }
 
+func TestSessionCleanupClosesTerminalWhosePaneChangesKind(t *testing.T) {
+	s, before, _ := sessionCleanupFixture(t)
+	term := startSessionCleanupTerminal(t, s, "removed")
+	next := before.Snapshot
+	next.PaneTabs = append([]sessionPaneTab(nil), next.PaneTabs...)
+	for i := range next.PaneTabs {
+		if next.PaneTabs[i].ID == "removed" {
+			next.PaneTabs[i].Kind = "browser"
+		}
+	}
+	replace := func(removals string) string {
+		input := sessionCleanupInput(t, before.SessionRevision, next, removals)
+		_, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), io.Discard, "")
+		return code
+	}
+	if code := replace(`[]`); code != "session_removal_mismatch" || syscall.Kill(term.pid, 0) != nil {
+		t.Fatalf("a kind change kept the shell without naming it: %q", code)
+	}
+	if code := replace(`["removed"]`); code != "" {
+		t.Fatal(code)
+	}
+	assertSessionCleanupFenced(t, s, "removed")
+}
+
 func assertSessionCleanupFenced(t *testing.T, s *server, id string) {
 	t.Helper()
 	req := sessionCleanupRequest(id)

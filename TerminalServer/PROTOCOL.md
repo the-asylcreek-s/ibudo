@@ -260,7 +260,8 @@ the edit removes no ordinary terminals. Order has no effect. IDs must be
 nonempty, at most 256 bytes, and contain no NUL, CR, or LF. A malformed array
 (including `null`) returns `invalid_request`. The server compares the supplied
 set to ordinary terminal pane IDs (`kind: "terminal"`) in the previous
-committed rows that are absent from the new pane rows. Managed SSH terminals
+committed rows that are absent from the new pane rows, or that keep their ID
+under a different kind. Managed SSH terminals
 are excluded and keep their existing close path. A set mismatch returns
 `session_removal_mismatch`. A stale revision still returns `session_conflict`.
 
