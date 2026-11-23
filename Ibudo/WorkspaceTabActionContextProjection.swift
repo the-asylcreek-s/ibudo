@@ -10,7 +10,11 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   public init() {}
 
   private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
-  private var installedTabStores: [WorkspaceTabID: WorkspaceTabStore] = [:]
+  private struct InstalledTabStore {
+    weak var store: WorkspaceTabStore?
+  }
+
+  private var installedTabStores: [WorkspaceTabID: InstalledTabStore] = [:]
   private var dispatchActionCallback:
     (@MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult)?
   private var refreshViewMenuAvailabilityCallback: (() -> Void)?
@@ -69,7 +73,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
 
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {
     surfaces[tabID] = surface
-    if let tab = installedTabStores[tabID]?.tabs.first(where: { $0.id == tabID }) {
+    if let tab = installedTabStores[tabID]?.store?.tabs.first(where: { $0.id == tabID }) {
       surface.installRestoredTab(tab)
       surface.suppressUnchangedGeometryAfterInstall()
     }
@@ -81,6 +85,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       surface.setActive(tabID == selectedTabID && activeTabIDs.contains(tabID))
     }
     surfaces = surfaces.filter { activeTabIDs.contains($0.key) }
+    pruneInstalledTabStores()
   }
 
   func installRestoredTabs(
@@ -91,7 +96,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     let tabs = Dictionary(uniqueKeysWithValues: workspaces.flatMap { workspace in
       workspace.tabStore.tabs.map { ($0.id, (tab: $0, store: workspace.tabStore)) }
     })
-    installedTabStores = tabs.mapValues(\.store)
+    installedTabStores = tabs.mapValues { InstalledTabStore(store: $0.store) }
     for (id, surface) in surfaces {
       guard let entry = tabs[id], entry.store === previousTabStores[id] else {
         surface.retireFromLayout()
@@ -108,6 +113,13 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       surface.setActive(false)
     }
     surfaces = surfaces.filter { activeTabIDs.contains($0.key) }
+    pruneInstalledTabStores()
+  }
+
+  private func pruneInstalledTabStores() {
+    installedTabStores = installedTabStores.filter { id, reference in
+      reference.store?.tabs.contains { $0.id == id } == true
+    }
   }
 }
 
