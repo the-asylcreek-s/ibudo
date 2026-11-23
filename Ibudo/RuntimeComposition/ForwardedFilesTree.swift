@@ -15,6 +15,7 @@ final class ForwardedFilesTree {
   private var target: FileTreeRuntimeTarget?
   private var visibleTarget: FileTreeRuntimeTarget?
   private var scan: LocalFileSearchIndexResult?
+  @ObservationIgnored private var lastPaletteSearchSession: Int?
   @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
   @ObservationIgnored private var watchTask: Task<Void, Never>?
   @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
@@ -191,8 +192,18 @@ final class ForwardedFilesTree {
     }
   }
 
-  func index(for tabID: WorkspaceTabID) async -> LocalFileSearchIndexResult? {
+  func index(
+    for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
+  ) async -> LocalFileSearchIndexResult? {
     guard !Task.isCancelled, let target, target.workspaceTabID == tabID else { return nil }
+    if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
+      if case .failed? = scan?.status {
+        invalidateSearchResults()
+      } else if watchSubscription == nil, scan != nil || lastPaletteSearchSession != nil {
+        invalidateSearchResults()
+      }
+      lastPaletteSearchSession = paletteSessionID
+    }
     if let scan { return scan }
     let generation = searchGeneration
     let task: Task<LocalFileSearchIndexResult, Never>

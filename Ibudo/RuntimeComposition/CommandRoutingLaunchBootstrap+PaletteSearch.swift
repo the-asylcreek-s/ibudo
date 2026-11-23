@@ -21,13 +21,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     publish: @escaping CommandPaletteSearchPublication
   ) async {
     guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
+      let sessionID = inputs.controllerReference.controller?.searchSessionID,
       graph.files.supports(ForwardedFilesRuntime.treeMethods),
       graph.files.supports(ForwardedFilesRuntime.previewMethods)
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
     guard let tabID = captured.workspaceTab?.id,
-      let index = await graph.files.tree.index(for: tabID),
+      let index = await graph.files.tree.index(for: tabID, paletteSessionID: sessionID),
       runtime.paletteWorkspaceIdentity == origin, !Task.isCancelled
     else { return }
 

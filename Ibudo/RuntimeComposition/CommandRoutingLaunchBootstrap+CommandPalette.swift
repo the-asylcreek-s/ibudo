@@ -53,6 +53,7 @@ extension CommandRoutingLaunchBootstrap {
         fileSearchIndexer: dependencies.inputs.files.services.index,
         usageScoreCache: dependencies.foundation.usageScoreCache,
         recorder: dependencies.inputs.core.recorder,
+        confirmAction: dependencies.inputs.presentation.confirmPaletteAction,
         sshSecretInsertionDiagnostics:
           dependencies.inputs.ssh.secretInsertionDiagnostics,
         focusTransitionCoordinator: dependencies.focus.coordinator,
@@ -236,6 +237,7 @@ extension CommandRoutingLaunchBootstrap {
     let fileSearchIndexer: FileSearchRuntimeIndexer
     let usageScoreCache: CommandUsageScoreCache
     let recorder: AppLifecycleRecording
+    let confirmAction: @MainActor (ActionConfirmationPrompt) -> Bool
     let sshSecretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
     let focusTransitionCoordinator: FocusTransitionCoordinator
     let focusTraceRecorder: FocusTransitionTraceRecorder
@@ -356,7 +358,7 @@ extension CommandRoutingLaunchBootstrap {
           return .restored
         },
         confirmAction: { prompt, _, _ in
-          RuntimeLaunchBootstrap.confirmAction(prompt)
+          inputs.confirmAction(prompt)
         },
         cancelDynamicConfirmation: { prompt, request, _ in
           guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal
@@ -387,7 +389,14 @@ extension CommandRoutingLaunchBootstrap {
           else { return }
           trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
         },
-        recordUsage: inputs.usageScoreCache.record
+        recordUsage: { actionID in
+          if !inputs.registry.contains(id: actionID) {
+            guard let runtime = inputs.runtimeReference.runtime,
+              inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
+            else { return }
+          }
+          inputs.usageScoreCache.record(actionID)
+        }
       )
       controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
       return controller

@@ -56,6 +56,9 @@ final class CommandPaletteSearchState {
 }
 
 extension CommandPaletteController {
+  public var capturedWorkspaceIdentity: AnyHashable? { searchState.openedWorkspaceIdentity }
+  public var searchSessionID: Int { paletteSessionGeneration }
+
   public func trackWorkspaceIdentity(_ identity: @escaping @MainActor () -> AnyHashable?) {
     searchState.workspaceIdentity = identity
   }
