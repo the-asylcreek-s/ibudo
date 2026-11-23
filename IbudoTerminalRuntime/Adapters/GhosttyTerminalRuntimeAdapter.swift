@@ -278,7 +278,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       } else {
         message = "The remote shell is no longer available."
       }
-      guard session.canStartNewShell else { return makeStatusView(message, nil, nil) }
+      guard session.canStartNewShell else {
+        guard case .launchFailed = status else { return makeStatusView(message, nil, nil) }
+        return makeStatusView(message, "Retry") { [weak view, weak session] in
+          view?.window?.makeFirstResponder(view)
+          session?.retryAttach()
+        }
+      }
       return makeStatusView(message, "Start New Shell") { [weak view, weak session] in
         view?.window?.makeFirstResponder(view)
         session?.startNewShell()

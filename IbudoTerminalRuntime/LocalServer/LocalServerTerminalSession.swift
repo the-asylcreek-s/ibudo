@@ -148,6 +148,7 @@ final class LocalServerTerminalSession {
   /// One attach attempt after `snapshot_too_large`; the shell may have exited or the server restarted since.
   func retryAttach() {
     snapshotTooLarge = false
+    if case .launchFailed = forwardedStatus, !lost { forwardedStatus = nil }
     connectWhenReady()
   }
 

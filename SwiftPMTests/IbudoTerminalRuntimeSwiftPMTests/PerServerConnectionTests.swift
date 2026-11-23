@@ -147,6 +147,18 @@ struct PerServerConnectionTests {
     reconnect()
     #expect(reconnectRequests == [paneID])
     #expect(await local.acceptConnection(timeoutMilliseconds: 100) == -1)
+
+    // The background retry attaches the same terminal on a new stream.
+    try await peer.answerInfo()
+    let retryFD = try await peer.accept(timeoutSeconds: 25)
+    defer { close(retryFD) }
+    try await peer.answerHello(retryFD)
+    #expect(try await readFrame(retryFD)?.terminalID == paneID.rawValue)
+    #expect(!session.acceptsInput)
+    try send(["type": "snapshot", "data": "", "pid": 42], to: retryFD)
+    #expect(try await readFrame(retryFD)?.op == "status")
+    #expect(session.acceptsInput)
+    #expect(adapter.forwardedTerminalStatus(for: paneID) == nil)
   }
 
   @MainActor
@@ -174,6 +186,43 @@ struct PerServerConnectionTests {
     }
     #expect(adapter.forwardedTerminalStatus(for: paneID) == .updateRequired)
     #expect(!session.acceptsInput)
+  }
+
+  @MainActor
+  @Test func failedForwardedLaunchCanBeRetried() async throws {
+    let peer = try ForwardedPeer()
+    let paneID = PaneContentID("terminal")
+    var retry: (() -> Void)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(peer.endpoint),
+      makeServerStatusView: { _, title, action in
+        if title == "Retry" { retry = action }
+        return NSView()
+      })
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    defer { session.retire() }
+    try await peer.finishDetachedList()
+
+    attachSurface(adapter, paneID: paneID, session: session)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    #expect(try await readFrame(fd)?.op == "attach")
+    try send(["type": "error", "message": "command not found"], to: fd)
+    #expect(try await readFrame(fd) == nil)
+    #expect(adapter.forwardedTerminalStatus(for: paneID) == .launchFailed("command not found"))
+
+    let retryAction = try #require(retry)
+    retryAction()
+    try await peer.answerInfo()
+    let retryFD = try await peer.accept()
+    defer { close(retryFD) }
+    try await peer.answerHello(retryFD)
+    #expect(try await readFrame(retryFD)?.op == "attach")
   }
 
   @MainActor
