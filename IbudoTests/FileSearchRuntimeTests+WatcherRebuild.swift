@@ -78,10 +78,107 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(scansAtPublication.count, 1)
 
     await harness.waitForScanCount(2, timeout: .seconds(3))
+    await harness.drain()
     let finalScans = await harness.scanStartRootPaths()
     XCTAssertEqual(finalScans.count, 2)
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.root.indexGeneration, firstRoot.indexGeneration.next())
+  }
+
+  func testSlowLocalQueryPublishesWhileWatchedIndexIsRebuilding() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    await harness.suspendRebuild(rootPath: "/workspace")
+    let store = harness.store()
+    defer { store.stop() }
+    await store.reconcileSelectedTab(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    await harness.waitForScanStartCount(1)
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
+      sourcePaneContentID: "pane-1")
+    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+    await harness.releaseRebuild(rootPath: "/workspace")
+    await harness.waitForTraceName("file.search.index_completed")
+    let first = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+
+    await harness.suspendRebuild(rootPath: "/workspace")
+    await harness.suspendSearch(rootPath: "/workspace")
+    store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: "rebuilt"))
+    await harness.waitForSearchStartCount(1)
+    await harness.waitForScanStartCount(2, timeout: .seconds(3))
+    let starts = await harness.scanStartRootPaths()
+    XCTAssertEqual(starts.count, 2)
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, first.status)
+
+    await harness.releaseSearch(rootPath: "/workspace")
+    await harness.waitForTraceName("file.search.query_completed")
+    let refreshing = store.currentRootSnapshot(for: "tab-1")
+    XCTAssertEqual(refreshing?.root, first.root)
+    XCTAssertEqual(refreshing?.results.map(\.record.relativePath), ["rebuilt.swift"])
+    XCTAssertEqual(refreshing?.hasAcceptedQueryPresentation, true)
+
+    await harness.suspendSearch(rootPath: "/workspace")
+    await harness.releaseRebuild(rootPath: "/workspace")
+    await harness.waitForSearchStartCount(2)
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.results, refreshing?.results)
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.hasAcceptedQueryPresentation, true)
+    await harness.releaseSearch(rootPath: "/workspace")
+    await harness.drain()
+    let refreshed = store.currentRootSnapshot(for: "tab-1")
+    XCTAssertEqual(refreshed?.root.indexGeneration, first.root.indexGeneration.next())
+    XCTAssertEqual(refreshed?.results.map(\.record.relativePath), ["rebuilt.swift"])
+    XCTAssertEqual(refreshed?.results.first?.record.generation, refreshed?.root.indexGeneration)
+  }
+
+  func testLocalWatchPauseGrowsWithRebuildDuration() async throws {
+    let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 250_000_000)
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    let store = harness.store()
+    defer { store.stop() }
+    await store.reconcileSelectedTab(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    await harness.waitForTraceName("file.search.index_completed")
+    let traces = await harness.traceNames()
+    XCTAssertTrue(traces.contains("file.search.index_completed"))
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
+      sourcePaneContentID: "pane-1")
+    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+
+    // A fixed one-second pause would allow the next scan here. This scan needs at least 2.5 seconds.
+    await harness.waitForScanStartCount(2, timeout: .milliseconds(1250))
+    let starts = await harness.scanStartRootPaths()
+    XCTAssertEqual(starts, ["/workspace"])
+  }
+
+  func testLocalWatchChangeWaitsUntilLocalWorkspaceIsDisplayed() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
+    let store = harness.store()
+    defer { store.stop() }
+    await store.reconcileSelectedTab(
+      context: actionContext(), fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"])
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
+      sourcePaneContentID: "pane-1")
+    store.setLocalWorkspaceDisplayed(false)
+    for _ in 0..<3 { store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed") }
+    await harness.drain()
+    let offscreenScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(offscreenScans, [])
+
+    store.setLocalWorkspaceDisplayed(true)
+    await harness.waitForScanStartCount(1)
+    let onscreenScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(onscreenScans, ["/workspace"])
   }
 
   func testWatcherEventForActiveMatchingRootMarksStaleAndEnqueuesRebuild() async throws {

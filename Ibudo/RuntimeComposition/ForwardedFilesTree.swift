@@ -19,7 +19,7 @@ final class ForwardedFilesTree {
   @ObservationIgnored private var lastPaletteSearchSession: Int?
   @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
   @ObservationIgnored private var watchSearchRefreshTask: Task<Void, Never>?
-  @ObservationIgnored private var scanCompletedAt: ContinuousClock.Instant?
+  @ObservationIgnored private var nextWatchRefreshAt: ContinuousClock.Instant?
   @ObservationIgnored private var watchTask: Task<Void, Never>?
   @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
   @ObservationIgnored private var queryTask: Task<Void, Never>?
@@ -142,7 +142,7 @@ final class ForwardedFilesTree {
     watchSearchRefreshTask = Task { [weak self, indexTask] in
       _ = await indexTask?.value
       // A busy root pauses between rebuilds; a quiet one refreshes at once.
-      if let resumeAt = self?.scanCompletedAt?.advanced(by: .seconds(1)) {
+      if let resumeAt = self?.nextWatchRefreshAt {
         try? await ContinuousClock().sleep(until: resumeAt)
       }
       guard !Task.isCancelled, let self else { return }
@@ -167,6 +167,7 @@ final class ForwardedFilesTree {
     searchGeneration = UUID()
     watchSearchRefreshTask?.cancel()
     watchSearchRefreshTask = nil
+    nextWatchRefreshAt = nil
     indexTask?.cancel()
     indexTask = nil
     scan = nil
@@ -240,8 +241,6 @@ final class ForwardedFilesTree {
   func index(
     for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
   ) async -> LocalFileSearchIndexResult? {
-    // A refresh queued behind its pause means the cached scan is already known to be stale.
-    if indexTask == nil { await watchSearchRefreshTask?.value }
     guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
       let target, target.workspaceTabID == tabID
     else { return nil }
@@ -253,6 +252,7 @@ final class ForwardedFilesTree {
       }
       lastPaletteSearchSession = paletteSessionID
     }
+    // Palette keystrokes can use the completed scan while a watch refresh waits.
     if let scan { return scan }
     let generation = searchGeneration
     let task: Task<LocalFileSearchIndexResult, Never>
@@ -263,11 +263,13 @@ final class ForwardedFilesTree {
         workspaceID: target.workspaceID, workspaceTabID: tabID, rootPath: target.rootPath,
         sourcePaneContentID: target.sourcePaneContentID, budget: Self.scanBudget)
       task = Task { [weak self, service] in
+        let startedAt = ContinuousClock.now
         let result = await service.rebuild(request)
         if let self, generation == searchGeneration {
           indexTask = nil
           scan = result
-          scanCompletedAt = .now
+          let completedAt = ContinuousClock.now
+          nextWatchRefreshAt = completedAt + max(.seconds(1), (completedAt - startedAt) * 10)
         }
         return result
       }

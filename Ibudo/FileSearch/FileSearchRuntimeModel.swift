@@ -265,29 +265,24 @@ final class FileSearchRuntimeModel {
     return true
   }
 
-  func markActiveRootStale(summary: FileSearchIndexSummary) -> FileSearchRootIdentity? {
-    guard let current = rootIdentity else {
-      return nil
-    }
-    let next: FileSearchRootIdentity
-    do {
-      next = try FileSearchRootIdentity(
-        workspaceID: current.workspaceID,
-        workspaceTabID: current.workspaceTabID,
-        rootPath: current.rootPath,
-        sourcePaneContentID: current.sourcePaneContentID,
-        rootGeneration: current.rootGeneration,
-        indexGeneration: current.indexGeneration.next(),
-        contentRevision: current.contentRevision.next()
-      )
-    } catch {
-      return nil
-    }
-    rootIdentity = next
+  func nextIndexRoot() -> FileSearchRootIdentity? {
+    guard let current = rootIdentity else { return nil }
+    return try? FileSearchRootIdentity(
+      workspaceID: current.workspaceID,
+      workspaceTabID: current.workspaceTabID,
+      rootPath: current.rootPath,
+      sourcePaneContentID: current.sourcePaneContentID,
+      rootGeneration: current.rootGeneration,
+      indexGeneration: current.indexGeneration.next(),
+      contentRevision: current.contentRevision.next()
+    )
+  }
+
+  func markActiveRootStale(root: FileSearchRootIdentity, summary: FileSearchIndexSummary) {
+    rootIdentity = root
     status = .stale(summary)
     queryGeneration = queryGeneration.next()
     isSearching = false
-    return next
   }
 
   func applySearchResult(
