@@ -926,7 +926,13 @@ extension CommandRoutingLaunchBootstrap {
       shellActions: .unavailable,
       workspaceActions: WorkspaceActionHandlers(
         create: workspaceHandler, select: workspaceHandler, rename: workspaceHandler,
-        delete: workspaceHandler, next: workspaceHandler, previous: workspaceHandler),
+        delete: workspaceHandler,
+        deleteAsync: { [weak graph] request, context, confirmation, _ in
+          await graph?.performWorkspaceDeletionAcknowledged(
+            request, context: context, confirmation: confirmation)
+            ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        },
+        next: workspaceHandler, previous: workspaceHandler),
       workspaceTabActions: tabActions, paneActions: paneActions, sshActions: sshActions,
       browserActions: browserActions)
     let supported = descriptors.filter {

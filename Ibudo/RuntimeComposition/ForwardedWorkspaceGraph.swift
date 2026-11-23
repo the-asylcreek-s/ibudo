@@ -68,7 +68,8 @@ final class ForwardedWorkspaceGraph {
     browserRuntimeStore: browser.runtimeStore,
     pendingWebViewFocusRequests: browser.pendingWebViewFocusRequests,
     addressFocusRegistry: browser.addressFocusRegistry,
-    sessionPersistenceCoordinator: sessionPersistenceCoordinator)
+    sessionPersistenceCoordinator: sessionPersistenceCoordinator,
+    canRecordRuntimeFailure: { [weak self] in self?.servicesAvailable == true })
 
   var servicesAvailable: Bool {
     !retired && !suspended && sessionPersistenceCoordinator.acceptsStructuralActions
@@ -126,7 +127,8 @@ final class ForwardedWorkspaceGraph {
     terminalExitRouter: terminalExitRouter, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
     paneKeyboardFocusState: focus,
     workspaceProjectionInvalidationObserver: { [weak self] in self?.projection.refresh() },
-    terminateDetachedForwardedTerminal: terminateDetachedTerminal)
+    terminateDetachedForwardedTerminal: terminateDetachedTerminal,
+    requiresManagedSSHDeletionConfirmation: true)
 
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
@@ -416,6 +418,26 @@ final class ForwardedWorkspaceGraph {
     default: return .unavailable(Self.unsupportedAction)
     }
     return success
+  }
+
+  func workspaceRequiresAcknowledgedDeletion(_ workspaceID: WorkspaceID) -> Bool {
+    !workspaceActions.managedSSHPaneIDs(in: workspaceID).isEmpty
+  }
+
+  func performWorkspaceDeletionAcknowledged(
+    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
+  ) async -> ActionDispatchResult {
+    let id: WorkspaceID? =
+      if case .string(let rawID)? = request.payload["workspace_id"] { WorkspaceID(rawID) }
+      else { context.workspace?.id }
+    guard let id else {
+      return .unavailable(ActionUnavailable(
+        reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
+    }
+    let result = await workspaceActions.deleteWorkspaceAcknowledged(
+      id, confirmation: confirmation, removeTerminalContextProviders: { _ in },
+      didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}, canCommit: { servicesAvailable })
+    return WorkspaceActionHandlers.deletionDispatchResult(result)
   }
 
   func claimFocus(

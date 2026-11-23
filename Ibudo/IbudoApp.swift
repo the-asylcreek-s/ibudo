@@ -385,7 +385,14 @@ struct IbudoApp: App {
               default: break
               }
             }
-            return runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+            let result = runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+            if case .delete = action, result == .unavailable(ForwardedWorkspaceGraph.offlineAction) {
+              Task {
+                await ImagePasteNotificationService.shared.notifyCloseFailure(
+                  message: ForwardedWorkspaceGraph.offlineAction.reason)
+              }
+            }
+            return result
           },
           onWorkspaceTabDragCancelled: { workspaceID, event in
             guard let runtime else { return }

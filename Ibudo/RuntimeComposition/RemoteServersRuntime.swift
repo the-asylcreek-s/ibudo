@@ -206,7 +206,10 @@ final class RemoteServersRuntime {
   }
 
   func dispatchSwitcherAction(
-    _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation
+    _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation,
+    reportDeleteFailure: @escaping @MainActor (String) async -> Void = {
+      await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
+    }
   ) -> ActionDispatchResult {
     let serverID: String
     let request: ActionRequest
@@ -263,11 +266,50 @@ final class RemoteServersRuntime {
     else {
       return .unavailable(ForwardedWorkspaceGraph.offlineAction)
     }
+    if case .delete(let target, _) = action, case .confirmed = confirmation,
+      graph.workspaceRequiresAcknowledgedDeletion(WorkspaceID(target.resourceID))
+    {
+      Task {
+        await finishManagedWorkspaceDeletion(
+          request, on: graph, confirmation: confirmation, reportFailure: reportDeleteFailure)
+      }
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
     let result = graph.dispatch(request, confirmation: confirmation)
     if activates, case .succeeded = result, activeServerID != serverID {
       activeServerID = serverID
     }
     return result
+  }
+
+  private func finishManagedWorkspaceDeletion(
+    _ request: ActionRequest, on graph: ForwardedWorkspaceGraph,
+    confirmation: ActionDispatchConfirmation, reportFailure: @MainActor (String) async -> Void
+  ) async {
+    var confirmation = confirmation
+    while isCurrent(graph) {
+      let result = try? await Self.$actionTarget.withValue(.forwarded(graph)) {
+        try await graph.dispatchAsync(request, confirmation: confirmation)
+      }
+      guard isCurrent(graph) else { break }
+      switch result {
+      case .succeeded:
+        return
+      case .requiresConfirmation(let prompt):
+        guard RuntimeLaunchBootstrap.confirmAction(prompt) else { return }
+        confirmation = .confirmed(prompt.id)
+      case .unavailable(let reason):
+        await reportFailure(reason.reason)
+        return
+      case .failed(let failure):
+        await reportFailure(failure.message)
+        return
+      case nil:
+        await reportFailure("The close could not be confirmed. Try again.")
+        return
+      }
+    }
+    await reportFailure(ForwardedWorkspaceGraph.offlineAction.reason)
   }
 
   func switcherModel(local: WorkspaceSwitcherModel) -> WorkspaceSwitcherModel {

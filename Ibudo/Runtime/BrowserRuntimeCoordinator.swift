@@ -50,6 +50,7 @@ final class BrowserRuntimeCoordinator {
   private let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
   private let addressFocusRegistry: BrowserAddressFieldFocusRegistry
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
+  private let canRecordRuntimeFailure: @MainActor () -> Bool
 
   init(
     workspaceStore: WorkspaceStore,
@@ -57,7 +58,8 @@ final class BrowserRuntimeCoordinator {
     browserRuntimeStore: BrowserRuntimeStore,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     addressFocusRegistry: BrowserAddressFieldFocusRegistry,
-    sessionPersistenceCoordinator: SessionPersistenceCoordinator?
+    sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
+    canRecordRuntimeFailure: @escaping @MainActor () -> Bool = { true }
   ) {
     self.workspaceStore = workspaceStore
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
@@ -65,6 +67,7 @@ final class BrowserRuntimeCoordinator {
     self.pendingWebViewFocusRequests = pendingWebViewFocusRequests
     self.addressFocusRegistry = addressFocusRegistry
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
+    self.canRecordRuntimeFailure = canRecordRuntimeFailure
   }
 
   func hasPendingWebViewFocus(for paneID: PaneContentID) -> Bool {
@@ -136,6 +139,7 @@ final class BrowserRuntimeCoordinator {
       )
       if result.failure != nil {
         Task { @MainActor in
+          guard self.canRecordRuntimeFailure() else { return }
           self.recordRuntimeFailure(
             for: request.paneContentID,
             context: context,
