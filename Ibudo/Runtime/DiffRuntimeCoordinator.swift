@@ -146,6 +146,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   private var pendingCommentReveals: [PaneContentID: ComposerSourceComment] = [:]
   private var pendingCapturedUserReadIntents: [PaneContentID: CapturedChangesUserReadIntent] = [:]
   private var isTerminating = false
+  private let supportsComposerComments: Bool
   private let refreshWorkspaceProjection: @MainActor () -> Void
 
   init(
@@ -155,8 +156,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesRuntimeDependencies: ChangesPaneRuntimeDependencies? = nil,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator? = nil,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry? = nil,
+    supportsComposerComments: Bool = true,
     refreshWorkspaceProjection: @escaping @MainActor () -> Void = {}
   ) {
+    self.supportsComposerComments = supportsComposerComments
     self.refreshWorkspaceProjection = refreshWorkspaceProjection
     self.workspaceStore = workspaceStore
     self.runtimeStore = runtimeStore
@@ -300,6 +303,12 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     case .clean, .ready, .refreshing, .pending, .failure: return .ready
     }
   }
+
+  #if DEBUG
+    func changesDocument(for paneID: PaneContentID) -> DiffDocument? {
+      changesModels[paneID]?.lastSafeDocument
+    }
+  #endif
 
   func changesPresentationState(for paneID: PaneContentID) -> ChangesPanePresentationState? {
     changesModels[paneID]?.presentationState
@@ -471,7 +480,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       contextDidChange: { [weak self] context in
         self?.persist(context: context, for: paneID)
       })
-    configureComments(for: model, paneID: paneID)
+    if supportsComposerComments { configureComments(for: model, paneID: paneID) }
     changesModels[paneID] = model
     pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach { model.activateFile($0) }
     if let comment = pendingCommentReveals.removeValue(forKey: paneID) {

@@ -63,6 +63,7 @@ struct IbudoApp: App {
 
   var body: some Scene {
     WindowGroup {
+      let gitPresentationIsCurrent = runtime?.workspaceGitPresentationIsCurrent
       let currentActionContext = {
         runtime?.activeActionContext(focusedWindowID: "main-window")
           ?? workspaceTabActionContextProjection?.actionContext(
@@ -164,7 +165,18 @@ struct IbudoApp: App {
             )
           }
           let context = currentActionContext()
+          if request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")
+            || request.id == "workspace_tab.toggle_git_sidebar"
+          {
+            guard gitPresentationIsCurrent?() != false else {
+              return .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+            }
+          }
           if !runtime.workspaceServices.isLocal {
+            if let result = dispatchGitPanelActionIfAsync(
+              request, context: context, runtime: runtime,
+              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+            ) { return result }
             if request.id == "workspace_tab.close",
               let result = dispatchCloseActionIfAsync(
                 request, context: context, runtime: runtime, source: "workspace_tab_strip",
@@ -210,6 +222,10 @@ struct IbudoApp: App {
         }
       let dispatchGitBranchAction: GitBranchPickerDispatch = {
         request, context, focusOrigin, completion in
+        guard gitPresentationIsCurrent?() != false else {
+          completion(.unavailable(ForwardedWorkspaceGraph.gitUnavailable))
+          return
+        }
         guard let runtime else {
           completion(
             .unavailable(
@@ -237,6 +253,10 @@ struct IbudoApp: App {
       }
       let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch = {
         request, context, completion in
+        guard gitPresentationIsCurrent?() != false else {
+          completion(.unavailable(ForwardedWorkspaceGraph.gitUnavailable))
+          return
+        }
         guard let runtime else {
           completion(
             .unavailable(
@@ -315,11 +335,14 @@ struct IbudoApp: App {
         let tab = usesLocalPanels
           ? runtime?.selectedWorkspaceTabStore.selectedTab
           : runtime?.remoteServers.activeGraph?.workspaceStore.selectedTabStore.selectedTab
-        guard let sidebarState = tab?.sidebarState else { return RightSidebarPresentationState() }
+        guard let sidebarState = tab?.sidebarState else {
+          return usesLocalPanels ? RightSidebarPresentationState()
+            : RightSidebarPresentationState(activeMode: .git, isVisible: true)
+        }
         return RightSidebarPresentationState(
           activeMode: sidebarState.activeMode,
           isVisible: sidebarState.isVisible
-            && (usesLocalPanels || ![.files, .git].contains(sidebarState.activeMode))
+            && (usesLocalPanels || sidebarState.activeMode != .files)
         )
       }
       let dispatchAsyncSnippetAction = makeAsyncSnippetPanelDispatcher(
@@ -521,7 +544,8 @@ struct IbudoApp: App {
           commandPaletteController: runtime?.commandPaletteController,
           currentActionContext: currentActionContext,
           sidebarActionContext: {
-            runtime?.currentActionContextSnapshot(focusedWindowID: "main-window")
+            if runtime?.workspaceServices.isLocal == false { return currentActionContext() }
+            return runtime?.currentActionContextSnapshot(focusedWindowID: "main-window")
               ?? ActionContextSnapshot()
           },
           imagePastePresentation: runtime?.workspaceServices.isLocal != false
@@ -571,6 +595,14 @@ struct IbudoApp: App {
             runtime?.fileTreePanelPresentation() ?? .unavailable
           },
           gitPanelState: {
+            if let runtime, !runtime.workspaceServices.isLocal {
+              guard case .forwarded(let graph) = runtime.workspaceServices, let git = graph.git else {
+                return .unavailable(GitFocusedRepoUnavailableState(reason: .workspaceServerUnavailable))
+              }
+              return git.store.model(for: graph.workspaceStore.selectedTabStore.selectedTabID)
+                .map { GitFocusedRepoPanelState(state: $0.state) }
+                ?? .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+            }
             guard
               let runtime,
               let state = runtime.gitFocusedRepoRuntimeStore.model(
@@ -581,11 +613,16 @@ struct IbudoApp: App {
             }
             return GitFocusedRepoPanelState(state: state)
           },
-          gitSidebarDiffProvider: runtime?.gitFocusedRepoRuntimeStore.sidebarDiffProvider
-            ?? .unavailable,
+          gitSidebarDiffProvider: runtime?.workspaceGitStore?.sidebarDiffProvider ?? .unavailable,
           gitPanelTransientState: {
-            guard let runtime else {
-              return GitPanelTransientState()
+            guard let runtime else { return GitPanelTransientState() }
+            if !runtime.workspaceServices.isLocal {
+              guard case .forwarded(let graph) = runtime.workspaceServices, let git = graph.git else {
+                return GitPanelTransientState()
+              }
+              return nativeWorkspaceTabGitPanelTransientState(
+                tabID: graph.workspaceStore.selectedTabStore.selectedTabID, store: git.store,
+                coordinator: git.coordinator, installationID: graph.serverID)
             }
             return nativeWorkspaceTabGitPanelTransientState(
               tabID: runtime.workspaceTabStore.selectedTabID,
@@ -593,45 +630,54 @@ struct IbudoApp: App {
             )
           },
           updateGitCommitDraft: { draft in
-            guard let runtime else {
-              return
-            }
-            _ = runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+            guard let runtime, gitPresentationIsCurrent?() != false else { return }
+            _ = runtime.workspaceGitStore?.updateCommitDraft(
               draft,
               context: currentActionContext()
             )
           },
           updateGitPanelInteraction: { interaction in
-            guard let runtime else {
-              return
-            }
+            guard let runtime, gitPresentationIsCurrent?() != false,
+              let store = runtime.workspaceGitStore else { return }
             let context = currentActionContext()
             switch interaction {
             case .selectRepository(let repositoryID, let capturedContext):
-              Task { await runtime.selectGitRepository(repositoryID, context: capturedContext) }
+              Task {
+                guard gitPresentationIsCurrent?() != false else { return }
+                if case .forwarded(let graph) = runtime.workspaceServices {
+                  await graph.git?.selectRepository(repositoryID, context: capturedContext)
+                } else {
+                  await runtime.selectGitRepository(repositoryID, context: capturedContext)
+                }
+              }
             case .selectTab(let tab):
-              runtime.selectGitPanelTab(tab, context: context)
+              if case .forwarded(let graph) = runtime.workspaceServices {
+                graph.git?.selectPanelTab(tab, context: context)
+              } else {
+                runtime.selectGitPanelTab(tab, context: context)
+              }
             case .selectPath(let path):
-              _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+              _ = store.selectPanelPath(path, context: context)
             case .setExpandedNodeIDs(let nodeIDs):
-              _ = runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+              _ = store.setExpandedPanelNodeIDs(
                 nodeIDs,
                 context: context
               )
             case .toggleExpandedNodeID(let nodeID, let defaultNodeIDs):
-              _ = runtime.gitFocusedRepoRuntimeStore.toggleExpandedPanelNodeID(
+              _ = store.toggleExpandedPanelNodeID(
                 nodeID,
                 defaultNodeIDs: defaultNodeIDs,
                 context: context
               )
             case .setScrollAnchor(let anchor):
-              _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+              _ = store.setPanelScrollAnchor(
                 anchor,
                 context: context
               )
             case .selectPullRequestFilter(let filter):
+              guard runtime.workspaceServices.isLocal else { return }
               guard
-                let targetID = runtime.gitFocusedRepoRuntimeStore
+                let targetID = store
                   .currentActionGitHubProjection(context: context)?.repositoryTargetID
               else { break }
               _ = dispatchWorkspaceTabAction(
@@ -642,7 +688,7 @@ struct IbudoApp: App {
                     "filter": .string(filter.rawValue),
                     "current_branch": .string(
                       String(
-                        runtime.gitFocusedRepoRuntimeStore
+                        store
                           .currentActionGitHubProjection(context: context)?
                           .repository?.selectedList.showsCurrentBranch ?? false)),
                   ]))
@@ -768,7 +814,8 @@ struct IbudoApp: App {
           }
           runtime.focusActiveWorkspace(in: launch.workspaceWindow)
         }
-        .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
+        .environment(\.gitAuthorAvatarProvider, runtime?.workspaceServices.isLocal != false
+          ? runtime?.gitAuthorAvatarProvider ?? .unavailable : .unavailable)
       }
     }
     .defaultSize(width: 1200, height: 800)

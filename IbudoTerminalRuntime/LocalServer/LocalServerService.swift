@@ -7,9 +7,10 @@ public actor LocalServerService {
   public nonisolated let client: ServerServiceClient
   public nonisolated var protectedSocketPath: String { socketPath + ".protected" }
 
-  public init(socketPath: String) {
+  public init(socketPath: String, client: ServerServiceClient? = nil) {
     self.socketPath = socketPath
-    client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
+    self.client =
+      client ?? ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
   }
 
   /// Receives the most recently reached server ID on assignment and future IDs before

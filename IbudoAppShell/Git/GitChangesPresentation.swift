@@ -133,11 +133,15 @@ struct GitSidebarFileHeader: View {
     }
     if let context {
       ForEach(GitSidebarFileAction.allCases, id: \.self) { action in
-        if context.repositoryID.endpoint == .local || !action.requiresLocalFile {
+        if provider.allowsViewerFiles
+          ? context.repositoryID.endpoint == .local || !action.requiresLocalFile
+          : action.isPathCopy
+        {
           Button(action.title) { actionFailure = provider.performFileAction(context, row.path, action) }
             .disabled(!isEnabled)
         }
-        if action == .copyRelativePath && context.repositoryID.endpoint == .local { Divider() }
+        if action == .copyRelativePath && provider.allowsViewerFiles
+          && context.repositoryID.endpoint == .local { Divider() }
       }
     }
   }

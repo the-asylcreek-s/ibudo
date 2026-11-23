@@ -8,7 +8,7 @@ final class LocalServerQueryFilter {
     private(set) var overflowCount = 0
     private let limit = 65_536
 
-    func receive(_ data: Data) -> Data {
+    func receive(_ data: Data, reportWorkingDirectory: ((String) -> Void)? = nil) -> Data {
         pending.append(contentsOf: data)
         var result = Data()
         var cursor = 0
@@ -58,6 +58,13 @@ final class LocalServerQueryFilter {
                 continue
             }
             let sequence = Array(pending[cursor..<end])
+            if let reportWorkingDirectory, kind == 0x5d,
+               sequence.dropFirst(2).starts(with: [0x37, 0x3b]) { // OSC 7;
+                let terminatorLength = sequence.last == 0x07 ? 1 : 2
+                reportWorkingDirectory(
+                    String(decoding: sequence.dropFirst(4).dropLast(terminatorLength), as: UTF8.self)
+                )
+            }
             if isHandledQuery(sequence) {
                 filteredQueries += 1
             } else {

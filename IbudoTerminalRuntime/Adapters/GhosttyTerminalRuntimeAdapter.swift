@@ -195,6 +195,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handle.localServerSession = localServerSession
+    if !local, managedResource == nil {
+      // Ghostty's presentation callback filters OSC 7 by the viewer's hostname.
+      localServerSession.onForwardedWorkingDirectory = { [weak self] uri in
+        self?.emitMetadata(request.paneContentID, .workingDirectory(uri))
+      }
+    }
     handle.managedSSHResource = managedResource
     handle.managedSSHProcessGeneration = managedGeneration
     if let makeStatusView = makeLocalServerStatusView {
@@ -443,6 +449,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     {
       localServerSession.cwd = cwd
     }
+    guard serverConnection.isLocal
+      || handles[paneContentID]?.localServerSession?.managedResource != nil
+    else { return }
     workingDirectoryHandler?(paneContentID, path)
     emitMetadata(paneContentID, .workingDirectory(path))
   }

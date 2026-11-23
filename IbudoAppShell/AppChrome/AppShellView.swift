@@ -12,7 +12,7 @@ struct AppShellView: View {
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private var sidebarModes: [RightSidebarModeDescriptor] {
     RightSidebarModeDescriptor.defaultModes.filter {
-      workspaceActionsAvailable || ($0.id != .files && $0.id != .git)
+      workspaceActionsAvailable || $0.id != .files
     }
   }
   private let composerProjection: () -> WorkspaceTabComposerProjection?
