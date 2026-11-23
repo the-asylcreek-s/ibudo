@@ -89,7 +89,7 @@ final class RemoteServersRuntime {
 
   typealias LayoutLoad = (
     handshake: ServerHandshake, service: ServerSessionService,
-    layout: ServerSessionService.ReadResult
+    layout: ServerServiceResult<ServerSessionService.ReadResult>
   )
   typealias LayoutLoader =
     @MainActor (ServerConnection.Forwarded, String) async throws -> LayoutLoad
@@ -422,7 +422,7 @@ final class RemoteServersRuntime {
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
         let graph = try ForwardedWorkspaceGraph(
-          handshake: loaded.handshake, service: loaded.service, layout: loaded.layout,
+          handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
           viewStateRoot: config.viewStateRoot, configuration: config.configuration,
           trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
           onWriteFailure: { [weak self] error in
@@ -447,6 +447,12 @@ final class RemoteServersRuntime {
         graph.isDisplayed = activeServerID == row.installationID
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
+        graph.observeLayout(loaded: loaded.layout, isCurrent: { [weak self, weak graph] in
+          guard let self, let graph else { return false }
+          return !isQuitting && entries[row.id]?.generation == generation && isCurrent(graph)
+        }, reload: { [weak self] _ in
+          self?.load(row, at: endpoint)
+        })
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         let reason: String
