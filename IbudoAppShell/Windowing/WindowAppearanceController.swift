@@ -160,7 +160,7 @@ public final class WindowAppearanceController {
 
   @MainActor
   public func refreshAppManagedTitlebarAccessory(for window: NSWindow?) {
-    guard let window else { return }
+    guard let window = window?.sheetParent ?? window else { return }
     Self.appManagedTitlebarAccessoryCoordinators[ObjectIdentifier(window)]?.refresh()
   }
 
