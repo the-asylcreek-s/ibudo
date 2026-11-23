@@ -9,7 +9,7 @@ struct PortsPanelView: View {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
           Text("Ports").font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-          Text(controller.hostLabel).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
+          Text("TCP listeners").font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
             AppChromeStyle.secondaryText)
         }
         Spacer()
@@ -70,8 +70,10 @@ struct PortsPanelView: View {
           }
         }
       }
-      Text("URLs use HTTP. Some listeners are not web servers.")
-        .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
+      if controller.canUseListenerURLs {
+        Text("URLs use HTTP. Some listeners are not web servers.")
+          .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
+      }
     }
     .padding(AppChromeStyle.innerPadding)
   }

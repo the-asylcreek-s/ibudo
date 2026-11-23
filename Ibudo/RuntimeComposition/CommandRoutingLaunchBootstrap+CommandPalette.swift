@@ -418,17 +418,20 @@ extension CommandRoutingLaunchBootstrap {
           attributes: ComposerActionReporting.attributes(
             request, context: context, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
-      let result = trace.commandRoutingRuntime
-        .dispatchSuppressingActionMediatedObservations(request) {
-          RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: trace.commandRoutingRuntime,
-            source: "command_palette",
-            confirmation: confirmation,
-            tracing: traceContext
-          )
-        }
+      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let result = RemoteServersRuntime.$actionTarget.withValue(target) {
+        trace.commandRoutingRuntime
+          .dispatchSuppressingActionMediatedObservations(request) {
+            RuntimeLaunchBootstrap.dispatchWithTrace(
+              request,
+              context: context,
+              runtime: trace.commandRoutingRuntime,
+              source: "command_palette",
+              confirmation: confirmation,
+              tracing: traceContext
+            )
+          }
+      }
       if !isSecretInsertion {
         trace.postDispatchObserver?(request, result)
       }

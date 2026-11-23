@@ -289,6 +289,9 @@ struct RightSidebarView: View {
   let refreshSSHProfiles: () -> Void
   let portsPanelController: PortsPanelController
   let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
+  var unavailable = false
+  var allowsViewerActions = true
+  var workspaceActivityController: ActivityDiagnosticsPanelController?
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
   private var gitDiffContext: GitFocusedRepoContext? {
@@ -298,7 +301,10 @@ struct RightSidebarView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
+      if unavailable && activeMode.id != .activity {
+        ContentUnavailableView(
+          "\(activeMode.label) unavailable", systemImage: activeMode.symbolName)
+      } else if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
         FileTreePanelView(
           model: fileTreeModel,
           state: $fileTreeState,
@@ -324,7 +330,8 @@ struct RightSidebarView: View {
           model: snippetsModel,
           state: $snippetsState,
           dispatch: dispatchSnippetAction,
-          refresh: refreshSnippets
+          refresh: refreshSnippets,
+          allowsPaste: allowsViewerActions
         )
       } else if sidebarPresentation.isVisible && sidebarPresentation.activeMode == .ports
         && activeMode.id == .ports
@@ -333,7 +340,14 @@ struct RightSidebarView: View {
       } else if sidebarPresentation.rendersActivityPanel(
         activeMode: activeMode.id)
       {
-        ActivityDiagnosticsPanelView(makeController: makeDiagnosticsController)
+        ActivityDiagnosticsPanelView(
+          makeController: {
+            if allowsViewerActions { return makeDiagnosticsController() }
+            return workspaceActivityController ?? ActivityDiagnosticsPanelController()
+          },
+          unavailable: unavailable,
+          makeViewerDiagnostics: allowsViewerActions ? nil : makeDiagnosticsController
+        )
       } else if sidebarPresentation.rendersSSHPanel(activeMode: activeMode.id) {
         SSHProfilesPanelView(
           model: sshModel,
@@ -341,7 +355,8 @@ struct RightSidebarView: View {
           context: currentActionContext,
           dispatch: dispatchSSHAction,
           dispatchAsync: dispatchAsyncSSHAction,
-          refresh: refreshSSHProfiles
+          refresh: refreshSSHProfiles,
+          allowsViewerActions: allowsViewerActions
         )
       } else {
         Spacer(minLength: 0)

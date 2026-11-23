@@ -23,6 +23,7 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  lazy var panels = ForwardedWorkspacePanels(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -282,6 +283,7 @@ final class ForwardedWorkspaceGraph {
 
   var isDisplayed = false {
     didSet {
+      panels.setActive(isDisplayed && servicesAvailable)
       if !isDisplayed {
         surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
           false)
@@ -290,12 +292,14 @@ final class ForwardedWorkspaceGraph {
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    servicesAvailable || allowsOfflineNavigation(id) ? nil : Self.offlineAction
+    guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
+    return panels.actionRefusal(id)
   }
 
   // These actions select within the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }
+    if ForwardedWorkspacePanels.sidebarActions.contains(id) { return true }
     switch id {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
@@ -515,6 +519,7 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
+    panels.setActive(false)
     sessionWriter.suspendForwardedWrites()
     // Resolve a pending capture before another graph loads this installation's view state.
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
@@ -523,6 +528,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    panels.setActive(false)
     sessionWriter.suspendForwardedWrites()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)

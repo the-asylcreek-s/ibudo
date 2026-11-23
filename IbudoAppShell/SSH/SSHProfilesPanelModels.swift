@@ -384,6 +384,14 @@ public final class SSHProfilesPanelState {
     closeEditor()
   }
 
+  public func invalidatePresentation() {
+    presentationGeneration &+= 1
+    closeEditor()
+    invalidProfileReview = nil
+    selectedProfileID = nil
+    clearCredentialResultPresentation()
+  }
+
   public func dismissEditor() {
     guard !isEditorInteractiveDismissDisabled else { return }
     closeEditor()
@@ -413,7 +421,8 @@ public final class SSHProfilesPanelState {
   public func present(
     _ request: SSHProfileActionPresentationRequest,
     matching profile: SSHProfile?,
-    configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:]
+    configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:],
+    allowsCredentials: Bool = true
   ) {
     clearCredentialResultPresentation()
     pendingConfirmation = nil
@@ -422,7 +431,8 @@ public final class SSHProfilesPanelState {
     failedRequestNeedsConfirmation = false
     switch request {
     case .create:
-      editor = SSHProfileEditorState(operation: .create, form: SSHProfileEditorForm())
+      editor = SSHProfileEditorState(
+        operation: .create, form: SSHProfileEditorForm(), allowsCredentials: allowsCredentials)
       invalidProfileReview = nil
     case .edit(let profileID, let expectedRevision, let draft):
       let provenance = profile?.id == profileID ? profile?.sourceProvenance : nil
@@ -434,7 +444,8 @@ public final class SSHProfilesPanelState {
         ),
         draft: draft,
         configuredCredentials: configuredCredentials,
-        administratorUsesLogin: profile?.credentialLinks.administratorUsesLogin ?? false
+        administratorUsesLogin: profile?.credentialLinks.administratorUsesLogin ?? false,
+        allowsCredentials: allowsCredentials
       )
       invalidProfileReview = nil
     case .recovery(let intent):
