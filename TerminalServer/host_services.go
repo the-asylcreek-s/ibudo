@@ -242,7 +242,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		result = scanHostPorts(ctx)
 	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":
 		var code string
-		result, code = executeHostFiles(ctx, req.Method, req.Payload, h.identity)
+		result, code = h.executeFiles(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Files service: "+code)
 		}

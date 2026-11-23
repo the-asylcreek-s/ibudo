@@ -27,7 +27,7 @@ type fileSearchPageSet struct {
 	bytes   int
 }
 
-func executeHostFiles(ctx context.Context, method string, payload json.RawMessage, owner hostIdentity) (any, string) {
+func (h *hostServices) executeFiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var req struct {
 		Root         string  `json:"root"`
 		Path         string  `json:"path"`
@@ -66,7 +66,7 @@ func executeHostFiles(ctx context.Context, method string, payload json.RawMessag
 			}
 			visible = append(visible, entry)
 		}
-		token, pages, code := storeFilePages(visible[min(512, len(visible)):], req.Root, owner)
+		token, pages, code := storeFilePages(visible[min(512, len(visible)):], req.Root, h.identity)
 		if code != "" {
 			return nil, code
 		}
@@ -81,10 +81,16 @@ func executeHostFiles(ctx context.Context, method string, payload json.RawMessag
 			return nil, "invalid_request"
 		}
 		scan, code := filesystem.Search(ctx, req.Root, req.Count, req.Depth, req.Milliseconds)
+		switch ctx.Err() {
+		case context.Canceled:
+			return nil, "cancelled"
+		case context.DeadlineExceeded:
+			return nil, "timeout"
+		}
 		if code != "" {
 			return nil, code
 		}
-		token, pages, code := storeFilePages(scan.Records, req.Root, owner)
+		token, pages, code := storeFilePages(scan.Records, req.Root, h.identity)
 		if code != "" {
 			return nil, code
 		}
@@ -98,7 +104,7 @@ func executeHostFiles(ctx context.Context, method string, payload json.RawMessag
 		fileSearchPages.Lock()
 		defer fileSearchPages.Unlock()
 		pages, ok := fileSearchPages.values[req.Token]
-		if !ok || pages.owner != owner || pages.root != req.Root || time.Now().After(pages.expires) || req.Page < 0 || req.Page >= len(pages.data) {
+		if !ok || pages.owner != h.identity || pages.root != req.Root || time.Now().After(pages.expires) || req.Page < 0 || req.Page >= len(pages.data) {
 			return nil, "stale_cursor"
 		}
 		value := pages.data[req.Page]
@@ -137,9 +143,33 @@ func executeHostFiles(ctx context.Context, method string, payload json.RawMessag
 				target = ""
 			}
 		}
-		return waitHostFilesTarget(ctx, path, target, alias, *req.After)
+		var exclusions []string
+		if req.Path == "" && h.trace != nil {
+			exclusions = fileTreeWatchExclusions(path, filepath.Dir(h.trace.path))
+		}
+		return waitHostFilesTarget(ctx, path, target, alias, *req.After, exclusions)
 	}
 	return nil, "unsupported_method"
+}
+
+// Files watches feed back into the indexer. An ancestor watch must ignore
+// Ibudo's own state, including index writes and the traces produced by refreshes.
+func fileTreeWatchExclusions(root, stateDir string) []string {
+	dirs := []string{stateDir}
+	appDir := filepath.Dir(stateDir)
+	supportDir := filepath.Dir(appDir)
+	libraryDir := filepath.Dir(supportDir)
+	if filepath.Base(stateDir) == "server" && filepath.Base(supportDir) == "Application Support" && filepath.Base(libraryDir) == "Library" {
+		dirs = []string{appDir, filepath.Join(libraryDir, "Logs", filepath.Base(appDir))}
+	}
+	var excluded []string
+	for _, dir := range dirs {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil && strings.HasPrefix(resolved, strings.TrimSuffix(root, "/")+"/") {
+			excluded = append(excluded, resolved)
+		}
+	}
+	return excluded
 }
 
 // Snapshots bound transport pages without rescanning a changing directory. They

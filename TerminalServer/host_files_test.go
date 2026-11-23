@@ -11,10 +11,138 @@ import (
 	"time"
 )
 
+func TestHostFilesSearchReportsContextErrors(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := hostIdentity{"owner", "epoch"}
+	h := &hostServices{identity: owner, trace: newHostTrace(t.TempDir(), owner)}
+	payload, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		err  error
+		code string
+	}{{context.Canceled, "cancelled"}, {context.DeadlineExceeded, "timeout"}} {
+		t.Run(want.code, func(t *testing.T) {
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if want.err == context.Canceled {
+				ctx, cancel = context.WithCancel(context.Background())
+			} else {
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			}
+			cancel()
+			if ctx.Err() != want.err {
+				t.Fatal(ctx.Err())
+			}
+			reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: want.code, Identity: &owner, Method: "files.search", Payload: payload})
+			if reply.Error == nil || reply.Error.Code != want.code {
+				t.Errorf("with %v, files.search returned %+v, want %s", ctx.Err(), reply.Error, want.code)
+			}
+		})
+	}
+}
+
+func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
+	root := t.TempDir()
+	_, state, err := loginServerPaths(root, "Ibudo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(root, "Library", "Logs", "Ibudo")
+	if err := os.MkdirAll(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHostServices(state, "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := func(ctx context.Context, after uint64, path string) (uint64, *hostServiceError) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"root": root, "after": after, "path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
+		if reply.Error != nil {
+			return 0, reply.Error
+		}
+		var result struct{ After uint64 }
+		if err := json.Unmarshal(reply.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.After, nil
+	}
+	cursor, failure := watch(context.Background(), 0, "")
+	if failure != nil || cursor == 0 {
+		t.Fatalf("watch baseline: cursor %d, error %+v", cursor, failure)
+	}
+	// Advance past fixture creation before checking the trace-only wakeup.
+	marker := filepath.Join(root, "fixture-ready")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	setupCtx, stopSetup := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stopSetup()
+	ready, failure := watch(setupCtx, cursor, marker)
+	if failure != nil || ready <= cursor {
+		t.Fatalf("watch fixture marker: cursor %d -> %d, error %+v", cursor, ready, failure)
+	}
+	cursor = ready
+	search, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "search", Identity: &h.identity, Method: "files.search", Payload: search})
+	if reply.Error == nil {
+		t.Fatal("cancelled search succeeded")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	next, failure := watch(ctx, cursor, "")
+	if failure == nil || failure.Code != "cancelled" {
+		t.Fatalf("%s trace write woke tree watch: cursor %d -> %d, error %+v", reply.Error.Code, cursor, next, failure)
+	}
+
+	for _, path := range []string{
+		filepath.Join(filepath.Dir(state), "ibudo.sqlite-wal"),
+		filepath.Join(logs, "runtime.trace.ndjson"),
+	} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	next, failure = watch(ctx, cursor, "")
+	if failure == nil || failure.Code != "cancelled" {
+		t.Fatalf("owner database or runtime trace write woke tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "new.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	next, failure = watch(ctx, cursor, "")
+	if failure != nil || next <= cursor {
+		t.Fatalf("user file did not wake tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
+	}
+}
+
 func filesCall(t *testing.T, method string, payload any) (json.RawMessage, string) {
 	t.Helper()
 	data, _ := json.Marshal(payload)
-	value, code := executeHostFiles(context.Background(), method, data, hostIdentity{"owner", "epoch"})
+	h := &hostServices{identity: hostIdentity{"owner", "epoch"}}
+	value, code := h.executeFiles(context.Background(), method, data)
 	encoded, _ := json.Marshal(value)
 	return encoded, code
 }
@@ -171,7 +299,8 @@ func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	payload, _ := json.Marshal(map[string]any{"root": root, "path": link, "after": baseline.After})
-	result, code := executeHostFiles(ctx, "files.watch", payload, hostIdentity{"owner", "epoch"})
+	h := &hostServices{identity: hostIdentity{"owner", "epoch"}}
+	result, code := h.executeFiles(ctx, "files.watch", payload)
 	if code != "" {
 		t.Fatal(code)
 	}
