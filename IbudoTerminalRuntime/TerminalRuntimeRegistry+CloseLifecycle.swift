@@ -262,6 +262,19 @@ extension TerminalRuntimeRegistry {
     record("terminal.lifecycle.close_cancelled", paneContentID: paneContentID)
   }
 
+  /// Retires the viewer renderer for a committed removal. The owner closes the process.
+  public func detachFromLayout(_ paneContentID: PaneContentID) {
+    guard entries[paneContentID] != nil else {
+      cancelPendingFocus(for: paneContentID)
+      return
+    }
+    let hostedView = hostViews[paneContentID]
+    destroy(paneContentID)
+    hostedView?.removeFromSuperview()
+    entries[paneContentID] = nil
+    hostViews[paneContentID] = nil
+  }
+
   public func destroy(_ paneContentID: PaneContentID) {
     if entries[paneContentID]?.state == .destroyed {
       return

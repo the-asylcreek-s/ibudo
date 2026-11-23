@@ -104,32 +104,61 @@ public final class WorkspaceStore {
     self.ownedIDAllocator = ownedIDAllocator
     self.defaultTerminalCWD = defaultTerminalCWD
 
-    self.workspaces = restoredShape.workspaces.map { restoredWorkspace in
-      let tabStore = WorkspaceTabStore(
-        restoredTabs: restoredWorkspace.tabs,
-        selectedTabID: restoredWorkspace.selectedTabID,
-        workspaceTabIDAllocator: { [ownedIDAllocator] in
-          ownedIDAllocator.nextWorkspaceTabID()
-        },
-        paneContentIDAllocator: { [ownedIDAllocator] in
-          ownedIDAllocator.nextPaneContentID()
-        },
+    self.workspaces = []
+    self.selectedWorkspaceID = restoredShape.selectedWorkspaceID
+    self.workspaces = restoredShape.workspaces.map(makeRestoredWorkspace)
+  }
+
+  public func installRestoredWorkspaces(
+    _ records: [RestoredWorkspaceRecord],
+    now: Date = Date()
+  ) {
+    let shape = Self.normalizedRestoredShape(
+      from: records, selectedWorkspaceID: selectedWorkspaceID,
+      defaultTerminalCWD: defaultTerminalCWD, now: now
+    )
+    let incomingIDs = Set(shape.workspaces.map(\.id))
+    if !incomingIDs.contains(selectedWorkspaceID) {
+      let preceding = workspaces.prefix { $0.id != selectedWorkspaceID }
+      selectedWorkspaceID = preceding.last { incomingIDs.contains($0.id) }?.id
+        ?? shape.selectedWorkspaceID
+    }
+
+    pendingDeletionPlans.removeAll()
+    idGenerator.advance(
+      toNextIndex: Self.nextNumericSuffix(
+        after: shape.workspaces.map(\.id.rawValue), prefix: "workspace-")
+    )
+    ownedIDAllocator.register(restoredWorkspaces: shape.workspaces)
+
+    let existing = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
+    workspaces = shape.workspaces.map { record in
+      guard let workspace = existing[record.id] else { return makeRestoredWorkspace(record) }
+      workspace.rename(to: record.name, updatedAt: record.updatedAt)
+      workspace.updateDisplayIndex(record.displayIndex)
+      workspace.tabStore.installRestoredTabs(record.tabs)
+      return workspace
+    }
+  }
+
+  private func makeRestoredWorkspace(_ record: RestoredWorkspaceRecord) -> WorkspaceRecord {
+    WorkspaceRecord(
+      id: record.id,
+      displayIndex: record.displayIndex,
+      name: record.name,
+      isDefault: record.isDefault,
+      tabStore: WorkspaceTabStore(
+        restoredTabs: record.tabs,
+        selectedTabID: record.selectedTabID,
+        workspaceTabIDAllocator: { [ownedIDAllocator] in ownedIDAllocator.nextWorkspaceTabID() },
+        paneContentIDAllocator: { [ownedIDAllocator] in ownedIDAllocator.nextPaneContentID() },
         defaultTerminalCWD: defaultTerminalCWD,
-        now: now,
         lifecycleRecorder: lifecycleRecorder,
         paneLifecycleRecorder: paneLifecycleRecorder
-      )
-      return WorkspaceRecord(
-        id: restoredWorkspace.id,
-        displayIndex: restoredWorkspace.displayIndex,
-        name: restoredWorkspace.name,
-        isDefault: restoredWorkspace.isDefault,
-        tabStore: tabStore,
-        createdAt: restoredWorkspace.createdAt,
-        updatedAt: restoredWorkspace.updatedAt
-      )
-    }
-    self.selectedWorkspaceID = restoredShape.selectedWorkspaceID
+      ),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt
+    )
   }
 
   @discardableResult

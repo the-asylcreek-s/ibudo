@@ -390,3 +390,67 @@ extension WorkspaceStoreSwiftPMTests {
     expectEqual(recorder.events, [])
   }
 }
+
+@MainActor
+extension WorkspaceStoreSwiftPMTests {
+  @Test func passiveInstallKeepsStoresDraftsAndSelectionByID() throws {
+    let now = Date(timeIntervalSince1970: 1)
+    let base = layoutWorkspace("base", index: 1, selected: "base-tab", tabs: ["base-tab"])
+    let first = layoutWorkspace("first", index: 2, selected: "first-tab", tabs: ["first-tab"])
+    let selected = layoutWorkspace(
+      "selected", index: 3, selected: "draft", tabs: ["previous", "draft", "deleted"])
+    let removed = layoutWorkspace("removed", index: 4, selected: "removed-tab", tabs: ["removed-tab"])
+    let store = WorkspaceStore(
+      restoredWorkspaces: [base, first, selected, removed], selectedWorkspaceID: selected.id)
+    let workspace = try #require(store.selectedWorkspace)
+    let tabStore = workspace.tabStore
+    _ = tabStore.updateComposerDraftBody("local draft", for: "draft")
+    var draftNotifications = 0
+    _ = tabStore.observeComposerDraft { _ in draftNotifications += 1 }
+
+    var renamed = layoutWorkspace(
+      "selected", index: 2, selected: "added", tabs: ["draft", "previous", "added"])
+    renamed.name = "Renamed workspace"
+    renamed.tabs[0].userTitleOverride = "Renamed tab"
+    var reordered = first
+    reordered.displayIndex = 3
+    let added = layoutWorkspace("added", index: 4, selected: "new-tab", tabs: ["new-tab"])
+    store.installRestoredWorkspaces([base, reordered, added, renamed], now: now)
+
+    #expect(store.workspaces.map(\.id) == ["base", "selected", "first", "added"])
+    #expect(store.selectedWorkspace === workspace)
+    #expect(store.selectedTabStore === tabStore)
+    #expect(workspace.name == "Renamed workspace")
+    #expect(tabStore.tabs.map(\.id) == ["draft", "previous", "added"])
+    #expect(tabStore.selectedTabID == "draft")
+    #expect(tabStore.selectedTab?.effectiveTitle == "Renamed tab")
+    #expect(tabStore.selectedTab?.composerState.composerDraft.bodyText == "local draft")
+    #expect(draftNotifications == 0)
+
+    // Both surviving neighbours move relative to the selected tab as it is removed.
+    _ = tabStore.selectTab("previous")
+    renamed.tabs = [renamed.tabs[2], renamed.tabs[0]]
+    store.installRestoredWorkspaces([base, reordered, added, renamed], now: now)
+    #expect(tabStore.selectedTabID == "draft")
+
+    _ = store.selectWorkspace("first")
+    store.installRestoredWorkspaces([base, added, renamed], now: now)
+    #expect(store.selectedWorkspace === workspace)
+  }
+
+  private func layoutWorkspace(
+    _ id: WorkspaceID, index: Int, selected: WorkspaceTabID, tabs: [WorkspaceTabID]
+  ) -> RestoredWorkspaceRecord {
+    let now = Date(timeIntervalSince1970: 1)
+    return restoredWorkspace(
+      id: id, name: id.rawValue, isDefault: id == "base", displayIndex: index,
+      selectedTabID: selected,
+      tabs: tabs.enumerated().map { index, id in
+        var tab = restoredTab(
+          tabID: id, paneID: PaneContentID("pane-\(id.rawValue)"),
+          slotID: PaneSlotID("slot-\(id.rawValue)"), now: now)
+        tab.displayIndex = index + 1
+        return tab
+      }, now: now)
+  }
+}
