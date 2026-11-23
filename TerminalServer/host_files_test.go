@@ -52,7 +52,19 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 }
 
 func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
-	root := t.TempDir()
+	t.Run("root as created", func(t *testing.T) {
+		testTreeWatchIgnoresIbudoWrites(t, func(root string) string { return root })
+	})
+	// A shell can report its directory in any capitalisation on a case-insensitive volume.
+	t.Run("root in another case", func(t *testing.T) {
+		testTreeWatchIgnoresIbudoWrites(t, func(root string) string {
+			return filepath.Join(filepath.Dir(root), strings.ToLower(filepath.Base(root)))
+		})
+	})
+}
+
+func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
+	root := filepath.Join(t.TempDir(), "Home")
 	_, state, err := loginServerPaths(root, "Ibudo")
 	if err != nil {
 		t.Fatal(err)
@@ -64,13 +76,17 @@ func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
 	if err := os.MkdirAll(logs, 0700); err != nil {
 		t.Fatal(err)
 	}
+	watched := spell(root)
+	if _, err := os.Stat(watched); err != nil {
+		t.Skip("case-sensitive volume")
+	}
 	h, err := newHostServices(state, "epoch")
 	if err != nil {
 		t.Fatal(err)
 	}
 	watch := func(ctx context.Context, after uint64, path string) (uint64, *hostServiceError) {
 		t.Helper()
-		payload, err := json.Marshal(map[string]any{"root": root, "after": after, "path": path})
+		payload, err := json.Marshal(map[string]any{"root": watched, "after": after, "path": path})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,19 +104,19 @@ func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
 	if failure != nil || cursor == 0 {
 		t.Fatalf("watch baseline: cursor %d, error %+v", cursor, failure)
 	}
-	// Advance past fixture creation before checking the trace-only wakeup.
-	marker := filepath.Join(root, "fixture-ready")
-	if err := os.WriteFile(marker, nil, 0600); err != nil {
+	// Drain the fixture's own events before checking the trace-only wakeup.
+	if err := os.WriteFile(filepath.Join(root, "fixture-ready"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	setupCtx, stopSetup := context.WithTimeout(context.Background(), 5*time.Second)
-	defer stopSetup()
-	ready, failure := watch(setupCtx, cursor, marker)
-	if failure != nil || ready <= cursor {
-		t.Fatalf("watch fixture marker: cursor %d -> %d, error %+v", cursor, ready, failure)
+	for drained := false; !drained; {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		next, failure := watch(ctx, cursor, "")
+		cancel()
+		if drained = failure != nil; !drained {
+			cursor = next
+		}
 	}
-	cursor = ready
-	search, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
+	search, err := json.Marshal(map[string]any{"root": watched, "count": 10000, "depth": 32, "milliseconds": 5000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +130,7 @@ func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
 	defer cancel()
 	next, failure := watch(ctx, cursor, "")
 	if failure == nil || failure.Code != "cancelled" {
-		t.Fatalf("%s trace write woke tree watch: cursor %d -> %d, error %+v", reply.Error.Code, cursor, next, failure)
+		t.Fatalf("tree watch woke after a %s search: cursor %d -> %d, error %+v", reply.Error.Code, cursor, next, failure)
 	}
 
 	for _, path := range []string{

@@ -163,11 +163,25 @@ func fileTreeWatchExclusions(root, stateDir string) []string {
 		// The state directory stays listed for a watch rooted at the app directory itself.
 		dirs = append(dirs, appDir, filepath.Join(libraryDir, "Logs", filepath.Base(appDir)))
 	}
+	watched, err := os.Stat(root)
+	if err != nil {
+		return nil
+	}
 	var excluded []string
 	for _, dir := range dirs {
 		resolved, err := filepath.EvalSymlinks(dir)
-		if err == nil && strings.HasPrefix(resolved, strings.TrimSuffix(root, "/")+"/") {
-			excluded = append(excluded, resolved)
+		if err != nil {
+			continue
+		}
+		// Compared by identity: on a case-insensitive volume the root can be spelled differently.
+		for parent := filepath.Dir(resolved); ; parent = filepath.Dir(parent) {
+			if info, err := os.Stat(parent); err == nil && os.SameFile(info, watched) {
+				excluded = append(excluded, resolved)
+				break
+			}
+			if parent == filepath.Dir(parent) {
+				break
+			}
 		}
 	}
 	return excluded
