@@ -6,6 +6,7 @@ import XCTest
 actor GitOwnerFixture: ServerServiceTransport {
   private let identity: ServerIdentity
   private var file: String
+  private var branchName = "main"
   private var staged = false
   private var watchRevision = 1
   private var pauseStage = false
@@ -20,6 +21,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private var acknowledgedStatus = false
   private(set) var gitRequests = 0
   private(set) var stagedPaths: [String] = []
+  private(set) var renamedBranches: [String] = []
   private(set) var leaseReleases = 0
   private var waitingWatch = false
   private var cancelledWatch = false
@@ -184,7 +186,7 @@ actor GitOwnerFixture: ServerServiceTransport {
       switch verb {
       case "status":
         let xy = staged ? "M." : ".M"
-        output = "# branch.oid \(oid)\0# branch.head main\0"
+        output = "# branch.oid \(oid)\0# branch.head \(branchName)\0"
           + "1 \(xy) N... 100644 100644 100644 \(oid) \(oid) \(file)\0"
         if pauseStatus {
           pauseStatus = false
@@ -216,7 +218,18 @@ actor GitOwnerFixture: ServerServiceTransport {
             """
         }
       case "symbolic-ref":
-        output = args.contains("--short") ? "main\n" : "refs/heads/main\n"
+        output = args.contains("--short") ? branchName + "\n" : "refs/heads/\(branchName)\n"
+      case "for-each-ref" where args.last == "refs/heads/\(branchName)":
+        output = "refs/heads/\(branchName)\0\(oid)\0\0\0\0\n"
+      case "check-ref-format":
+        output = try XCTUnwrap(args.last) + "\n"
+      case "show-ref":
+        if args.last == "refs/heads/\(branchName)" { output = oid + "\n" }
+        else { result["exitCode"] = 1 }
+      case "branch" where args.contains("--move"):
+        XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+        branchName = try XCTUnwrap(args.last)
+        renamedBranches.append(branchName)
       case "rev-parse":
         if args.contains("--show-toplevel") { output = root + "\n" }
         else if args.contains("--git-path"), let component = args.last {

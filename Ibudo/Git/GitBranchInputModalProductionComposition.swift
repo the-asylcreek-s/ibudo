@@ -53,18 +53,19 @@ func installGitBranchInputModal(
 ) -> GitBranchInputModalCoordinator {
   let coordinator = GitBranchInputModalCoordinator(
     dispatch: { request, context in
+      guard runtime.workspaceServices.isLocal else {
+        return .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+      }
       do {
-        return try await RemoteServersRuntime.$actionTarget.withValue(.local) {
-          let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-            request,
-            context: context,
-            runtime: runtime.commandRoutingRuntime,
-            source: "git_branch_modal",
-            tracing: appActionTraceContext(runtime: runtime, recorder: recorder)
-          )
-          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
-          return result
-        }
+        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request,
+          context: context,
+          runtime: runtime.commandRoutingRuntime,
+          source: "git_branch_modal",
+          tracing: appActionTraceContext(runtime: runtime, recorder: recorder)
+        )
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        return result
       } catch {
         return .failed(
           ActionDispatchFailure(
@@ -83,7 +84,7 @@ func installGitBranchInputModal(
     },
     restoreFocus: { _ in },
     isValid: { request in
-      guard
+      guard runtime.workspaceServices.isLocal,
         let workspaceTabID = request.context.workspaceTab?.id,
         let model = runtime.gitFocusedRepoRuntimeStore.model(for: workspaceTabID),
         request.context.repo?.root == request.repositoryID.root

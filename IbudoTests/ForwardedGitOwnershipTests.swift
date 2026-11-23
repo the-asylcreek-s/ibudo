@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoAppShell
 import IbudoCommands
@@ -139,42 +140,64 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     try await waitUntil { fixture.files.first?.stagedState == .modified }
   }
 
-  func testDetachedGitStageAllUsesLocalOwnerWithMatchingRemoteContext() async throws {
+  func testSwitchingToRemoteInvalidatesLocalBranchSheetAndRejectsLatePresentation() async throws {
     let fixture = try await makeLocalGitFixture()
-    let graph = try fixture.activateRemote()
-    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
-    try await waitUntil { graph.actionContext().repo?.hasUnstagedChanges == true }
-    let remoteContext = graph.actionContext()
-    let localContext = try XCTUnwrap(fixture.runtime.actionContext(tabID: "tab-a", focusedWindowID: "42"))
-    XCTAssertEqual(localContext.workspace?.id, remoteContext.workspace?.id)
-    XCTAssertEqual(localContext.workspaceTab?.id, remoteContext.workspaceTab?.id)
-    XCTAssertEqual(localContext.lastTerminalLikePane?.id, remoteContext.lastTerminalLikePane?.id)
-    XCTAssertEqual(localContext.lastTerminalLikePane?.localCWD, remoteContext.lastTerminalLikePane?.localCWD)
-    XCTAssertEqual(localContext.repo?.contextGeneration, remoteContext.repo?.contextGeneration)
-    try await fixture.remote.waitForWatch()
-    let remoteRequests = await fixture.remote.gitRequests
+    try await waitUntil {
+      fixture.runtime.workspaceGitStore?.model(for: "tab-a")?.state.resolvedContext?
+        .snapshot?.branch.currentName == "main"
+    }
+    let context = fixture.runtime.currentActionContextSnapshot()
+    let repositoryID = try XCTUnwrap(context.repo?.repositoryID)
+    let request = GitBranchInputModalRequest(
+      workflow: .rename(
+        repositoryID: repositoryID, currentFullRefName: "refs/heads/main", proposedName: "main"),
+      context: context, origin: .panel)
+    let coordinator = installGitBranchInputModal(
+      runtime: fixture.runtime,
+      recorder: DiagnosticLifecycleRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: { _ in })))
+    let application = NSApplication.shared
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    defer {
+      coordinator.shutdown()
+      parent.close()
+    }
 
-    assertSuccess(nativeWorkspaceTabDispatchAction(
-      ActionRequest(id: "git.stage_all"), tabID: "tab-a", focusedWindowID: "42",
-      projection: nil, tabRuntimeContext: { localContext }, fallbackContext: { ActionContextSnapshot() },
-      dispatch: { fixture.runtime.actionDispatcher.dispatch($0, context: $1) }))
-    try await fixture.local.waitForStageAndLeaseRelease()
-    try await waitUntil { fixture.files.first?.stagedState == .modified }
-    let stages = await fixture.local.stagedPaths
-    let remoteStages = await fixture.remote.stagedPaths
-    let requestsAfterStage = await fixture.remote.gitRequests
-    XCTAssertEqual(stages, ["--all"])
-    XCTAssertTrue(remoteStages.isEmpty)
-    XCTAssertEqual(requestsAfterStage, remoteRequests)
+    let openSheet = Task { await coordinator.present(request, parentWindow: parent) }
+    try await waitUntil { parent.attachedSheet != nil }
+    let originalSheet = try XCTUnwrap(parent.attachedSheet)
+    coordinator.inputForTesting?.stringValue = "renamed"
+    _ = try fixture.activateRemote()
+    NotificationCenter.default.post(name: NSApplication.didUpdateNotification, object: application)
+    coordinator.submitForTesting()
+    try await waitUntil {
+      parent.attachedSheet == nil || coordinator.feedbackForTesting?.isHidden == false
+    }
+    coordinator.cancelForTesting()
+    let openOutcome = await openSheet.value
+    XCTAssertEqual(openOutcome, .invalidated)
+
+    // The captured request can reach present after the scheduler yields.
+    var lateOutcome: GitBranchInputModalOutcome?
+    let latePresentation = Task {
+      lateOutcome = await coordinator.present(request, parentWindow: parent)
+    }
+    try await waitUntil { lateOutcome != nil || parent.attachedSheet != nil }
+    coordinator.cancelForTesting()
+    await latePresentation.value
+    XCTAssertEqual(lateOutcome, .invalidated)
+    XCTAssertTrue(coordinator.windowForTesting === originalSheet)
+
+    let localRenames = await fixture.local.renamedBranches
+    let remoteRenames = await fixture.remote.renamedBranches
+    XCTAssertEqual(localRenames, [])
+    XCTAssertEqual(remoteRenames, [])
   }
 
-  func testLocalWatchRefreshesDetachedPanelAndSurvivesImmediateRoundTrip() async throws {
+  func testLocalWatchRefreshesMainPanelAfterImmediateRoundTrip() async throws {
     let fixture = try await makeLocalGitFixture()
-    _ = try fixture.activateRemote()
-    await fixture.local.changeFile(to: "while-detached.txt")
-    try await waitUntil { fixture.files.map(\.path) == ["while-detached.txt"] }
-
-    fixture.servers.activateLocal()
     _ = try fixture.activateRemote()
     fixture.servers.activateLocal()
     await fixture.local.changeFile(to: "after-round-trip.txt")
@@ -183,7 +206,6 @@ final class ForwardedGitOwnershipTests: XCTestCase {
         .snapshot?.workingTree.changedFiles.map(\.path) == ["after-round-trip.txt"]
     }
   }
-
 
   func testOlderOwnerWithoutGitRejectsStageAll() async throws {
     let fixture = try await makeLocalGitFixture(ownerAdvertisesGit: false)

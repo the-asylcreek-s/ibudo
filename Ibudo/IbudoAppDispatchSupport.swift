@@ -199,22 +199,20 @@ func installNativeTabSelectionDispatch(
       currentSelectedTabID: model.selectedTabID
     ) { request in
       dispatchedRequest = request
-      return RemoteServersRuntime.$actionTarget.withValue(.local) {
-        return runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-          RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: projectionProvider()?.actionContext(
-              tabID: nativeWindowCoordinator.tabID(for: window) ?? model.selectedTabID,
-              focusedWindowID: String(window.windowNumber)
-            )
-              ?? runtime.currentActionContext(
-                focusedWindowID: String(window.windowNumber)
-              ),
-            runtime: runtime.commandRoutingRuntime,
-            source: "native_tab_selection",
-            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      return runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: projectionProvider()?.actionContext(
+            tabID: nativeWindowCoordinator.tabID(for: window) ?? model.selectedTabID,
+            focusedWindowID: String(window.windowNumber)
           )
-        }
+            ?? runtime.currentActionContext(
+              focusedWindowID: String(window.windowNumber)
+            ),
+          runtime: runtime.commandRoutingRuntime,
+          source: "native_tab_selection",
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+        )
       }
     }
     if let dispatchedRequest, let result {
