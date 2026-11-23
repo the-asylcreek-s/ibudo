@@ -334,33 +334,48 @@ public enum WorkspaceSwitcherControl: Equatable, Sendable {
   case delete
 }
 
+public enum WorkspaceSwitcherAction: Equatable, Sendable {
+  case select(ServerResourceReference)
+  case rename(ServerResourceReference, name: String)
+  case delete(ServerResourceReference)
+  case create(serverID: String)
+  case retry(serverID: String)
+  case addServer
+}
+
 public enum WorkspaceSwitcherMenuEntry: Equatable, Sendable {
-  case workspace(WorkspaceID)
-  case createWorkspace
+  case workspace(ServerResourceReference)
+  case sectionAction(WorkspaceSwitcherAction)
+  case footerAction(WorkspaceSwitcherAction)
+
+  var action: WorkspaceSwitcherAction {
+    switch self {
+    case .workspace(let workspace): .select(workspace)
+    case .sectionAction(let action), .footerAction(let action): action
+    }
+  }
 }
 
 public struct WorkspaceSwitcherPendingConfirmation: Equatable, Identifiable, Sendable {
-  public let workspaceID: WorkspaceID
+  public let workspace: ServerResourceReference
   public let prompt: ActionConfirmationPrompt
 
-  public var id: String {
-    "\(workspaceID.rawValue):\(prompt.id)"
-  }
+  public var id: ID { ID(workspace: workspace, promptID: prompt.id) }
 
-  public init(workspaceID: WorkspaceID, prompt: ActionConfirmationPrompt) {
-    self.workspaceID = workspaceID
-    self.prompt = prompt
+  public struct ID: Hashable, Sendable {
+    let workspace: ServerResourceReference
+    let promptID: String
   }
 }
 
 public struct WorkspaceSwitcherViewState: Equatable, Sendable {
   public var isPopoverPresented: Bool
-  public var renamingWorkspaceID: WorkspaceID?
+  public var renamingWorkspaceID: ServerResourceReference?
   public var confirmation: WorkspaceSwitcherPendingConfirmation?
 
   public init(
     isPopoverPresented: Bool = false,
-    renamingWorkspaceID: WorkspaceID? = nil,
+    renamingWorkspaceID: ServerResourceReference? = nil,
     confirmation: WorkspaceSwitcherPendingConfirmation? = nil
   ) {
     self.isPopoverPresented = isPopoverPresented
@@ -393,13 +408,13 @@ public struct WorkspaceSwitcherViewState: Equatable, Sendable {
   }
 
   public mutating func finishDelete(
-    workspaceID: WorkspaceID,
+    workspace: ServerResourceReference,
     result: ActionDispatchResult
   ) {
     switch result {
     case .requiresConfirmation(let prompt):
       confirmation = WorkspaceSwitcherPendingConfirmation(
-        workspaceID: workspaceID,
+        workspace: workspace,
         prompt: prompt
       )
     case .succeeded:
@@ -419,7 +434,7 @@ public struct WorkspaceSwitcherViewState: Equatable, Sendable {
 }
 
 public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
-  public let id: WorkspaceID
+  public let id: ServerResourceReference
   public let index: Int
   public let name: String
   public let isSelected: Bool
@@ -430,7 +445,7 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
   }
 
   public init(
-    id: WorkspaceID,
+    id: ServerResourceReference,
     index: Int,
     name: String,
     isSelected: Bool,
@@ -444,105 +459,208 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
   }
 }
 
+public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
+  public enum Status: Equatable, Sendable {
+    case connected
+    case offline
+    case connecting
+    case loading
+    case unavailable(reason: String)
+
+    var label: String {
+      switch self {
+      case .connected: "Connected"
+      case .offline: "Offline"
+      case .connecting: "Connecting…"
+      case .loading: "Loading…"
+      case .unavailable(let reason): reason
+      }
+    }
+  }
+
+  public struct Workspace: Equatable, Sendable {
+    public let id: WorkspaceID
+    public let name: String
+    public let isDefault: Bool
+
+    public init(id: WorkspaceID, name: String, isDefault: Bool) {
+      self.id = id
+      self.name = name
+      self.isDefault = isDefault
+    }
+  }
+
+  public let id: String
+  public let name: String
+  public let status: Status
+  public let workspaces: [Workspace]
+
+  public init(id: String, name: String, status: Status, workspaces: [Workspace] = []) {
+    self.id = id
+    self.name = name
+    self.status = status
+    self.workspaces = workspaces
+  }
+
+  public func rows(selected: ServerResourceReference?) -> [WorkspaceSwitcherItem] {
+    guard status == .connected else { return [] }
+    return workspaces.enumerated().map { offset, workspace in
+      let reference = ServerResourceReference(serverID: id, resourceID: workspace.id.rawValue)
+      return WorkspaceSwitcherItem(
+        id: reference, index: offset + 1, name: workspace.name,
+        isSelected: reference == selected, isDefault: workspace.isDefault
+      )
+    }
+  }
+
+  var headerAction: WorkspaceSwitcherMenuEntry? {
+    switch status {
+    case .connected: .sectionAction(.create(serverID: id))
+    case .offline, .unavailable: .sectionAction(.retry(serverID: id))
+    case .connecting, .loading: nil
+    }
+  }
+
+  var accessibilityTitle: String { "\(name), \(status.label)" }
+}
+
 public struct WorkspaceSwitcherModel: Equatable, Sendable {
-  public let items: [WorkspaceSwitcherItem]
-  public let selectedWorkspaceID: WorkspaceID
+  public let local: WorkspaceSwitcherSection
+  public let remotes: [WorkspaceSwitcherSection]
+  public let selectedItem: WorkspaceSwitcherItem?
 
   public static let placeholder = WorkspaceSwitcherModel(
-    items: [
-      WorkspaceSwitcherItem(
-        id: "base",
-        index: 1,
-        name: "base",
-        isSelected: true,
-        isDefault: true
-      )
-    ],
+    localWorkspaces: [.init(id: "base", name: "base", isDefault: true)],
     selectedWorkspaceID: "base"
   )
 
-  public var selectedItem: WorkspaceSwitcherItem? {
-    items.first { $0.id == selectedWorkspaceID }
+  public var sections: [WorkspaceSwitcherSection] { [local] + remotes }
+  public var showsSectionHeaders: Bool { !remotes.isEmpty }
+  public var items: [WorkspaceSwitcherItem] { sections.flatMap { rows(in: $0) } }
+
+  public var selectedWorkspaceID: WorkspaceID {
+    WorkspaceID(selectedItem?.id.resourceID ?? "base")
   }
 
+  public var selectedSection: WorkspaceSwitcherSection {
+    sections.first { $0.id == selectedItem?.id.serverID } ?? local
+  }
+
+  var footerCreate: WorkspaceSwitcherMenuEntry {
+    .footerAction(.create(serverID: selectedItem?.id.serverID ?? local.id))
+  }
+
+  var canCreateOnSelectedServer: Bool { canPerform(footerCreate.action) }
+
   public var closedButtonTitle: String {
-    guard let selectedItem else {
-      return "Workspace"
-    }
+    guard let selectedItem else { return "Workspace" }
     return "\(selectedItem.index) \(selectedItem.name)"
   }
 
+  var closedButtonAccessibilityTitle: String {
+    let server = selectedSection.id == local.id ? local.name : selectedSection.accessibilityTitle
+    return "\(closedButtonTitle), \(server)"
+  }
+
   public var menuEntries: [WorkspaceSwitcherMenuEntry] {
-    items.map { .workspace($0.id) } + [.createWorkspace]
-  }
-
-  public init(items: [WorkspaceSwitcherItem], selectedWorkspaceID: WorkspaceID) {
-    self.items = items
-    self.selectedWorkspaceID = selectedWorkspaceID
-  }
-
-  public func createWorkspace(
-    name: String? = nil,
-    dispatch: (ActionRequest) -> ActionDispatchResult
-  ) -> ActionDispatchResult {
-    dispatch(createWorkspaceRequest(name: name))
-  }
-
-  public func selectWorkspace(
-    _ id: WorkspaceID,
-    dispatch: (ActionRequest) -> ActionDispatchResult
-  ) -> ActionDispatchResult {
-    dispatch(selectWorkspaceRequest(id))
-  }
-
-  public func renameWorkspace(
-    _ id: WorkspaceID,
-    name: String,
-    dispatch: (ActionRequest) -> ActionDispatchResult
-  ) -> ActionDispatchResult? {
-    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedName.isEmpty else {
-      return nil
+    var entries = sections.flatMap { section in
+      let header = showsSectionHeaders ? section.headerAction.map { [$0] } ?? [] : []
+      return header + rows(in: section).map { .workspace($0.id) }
     }
-    return dispatch(renameWorkspaceRequest(id, name: trimmedName))
+    if canCreateOnSelectedServer { entries.append(footerCreate) }
+    entries.append(.footerAction(.addServer))
+    return entries
   }
 
-  public func deleteWorkspace(
-    _ id: WorkspaceID,
-    dispatch: (ActionRequest) -> ActionDispatchResult
-  ) -> ActionDispatchResult {
-    dispatch(deleteWorkspaceRequest(id))
+  public init(
+    local: WorkspaceSwitcherSection,
+    remotes: [WorkspaceSwitcherSection],
+    selectedItem: WorkspaceSwitcherItem?
+  ) {
+    self.local = local
+    self.remotes = remotes
+    self.selectedItem = selectedItem
   }
 
-  public func deleteWorkspace(
-    _ id: WorkspaceID,
-    confirmation: ActionDispatchConfirmation,
-    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
-  ) -> ActionDispatchResult {
-    dispatch(deleteWorkspaceRequest(id), confirmation)
-  }
-
-  public func createWorkspaceRequest(name: String? = nil) -> ActionRequest {
-    let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if trimmedName.isEmpty {
-      return ActionRequest(id: "workspace.create")
-    }
-    return ActionRequest(id: "workspace.create", payload: ["name": .string(trimmedName)])
-  }
-
-  public func selectWorkspaceRequest(_ id: WorkspaceID) -> ActionRequest {
-    ActionRequest(id: "workspace.select", payload: ["workspace_id": .string(id.rawValue)])
-  }
-
-  public func renameWorkspaceRequest(_ id: WorkspaceID, name: String) -> ActionRequest {
-    ActionRequest(
-      id: "workspace.rename",
-      payload: ["workspace_id": .string(id.rawValue), "name": .string(name)]
+  public init(
+    localWorkspaces: [WorkspaceSwitcherSection.Workspace], selectedWorkspaceID: WorkspaceID
+  ) {
+    let local = WorkspaceSwitcherSection(
+      id: "local", name: "This Mac", status: .connected, workspaces: localWorkspaces
     )
+    let selected = ServerResourceReference(
+      serverID: local.id, resourceID: selectedWorkspaceID.rawValue)
+    self.init(
+      local: local, remotes: [],
+      selectedItem: local.rows(selected: selected).first(where: \.isSelected))
   }
 
-  public func deleteWorkspaceRequest(_ id: WorkspaceID) -> ActionRequest {
-    ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(id.rawValue)])
+  public func rows(in section: WorkspaceSwitcherSection) -> [WorkspaceSwitcherItem] {
+    section.rows(selected: selectedItem?.id)
+  }
+
+  public func perform(
+    _ action: WorkspaceSwitcherAction,
+    confirmation: ActionDispatchConfirmation = .none,
+    dispatchRemote: (
+      (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult
+    )? = nil,
+    dispatchLocal: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    let unavailable = ActionDispatchResult.unavailable(
+      ActionUnavailable(
+        reason: "Workspace switcher action is unavailable.",
+        diagnosticCode: "workspace_switcher_action_unavailable"
+      )
+    )
+    guard canPerform(action) else { return unavailable }
+    if let request = localRequest(for: action) {
+      return dispatchLocal(request, confirmation)
+    }
+    return dispatchRemote?(action, confirmation) ?? unavailable
+  }
+
+  private func canPerform(_ action: WorkspaceSwitcherAction) -> Bool {
+    switch action {
+    case .select(let workspace):
+      items.contains { $0.id == workspace }
+    case .rename(let workspace, let name):
+      !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        && items.contains { $0.id == workspace && !$0.isDefault }
+    case .delete(let workspace):
+      items.contains { $0.id == workspace && !$0.isDefault }
+    case .create(let serverID):
+      sections.contains { $0.id == serverID && $0.status == .connected }
+    case .retry(let serverID):
+      remotes.contains { $0.id == serverID && $0.headerAction == .sectionAction(action) }
+    case .addServer:
+      true
+    }
+  }
+
+  private func localRequest(for action: WorkspaceSwitcherAction) -> ActionRequest? {
+    switch action {
+    case .addServer:
+      ActionRequest(id: "servers.add")
+    case .create(let serverID) where serverID == local.id:
+      ActionRequest(id: "workspace.create")
+    case .select(let workspace) where workspace.serverID == local.id:
+      ActionRequest(
+        id: "workspace.select", payload: ["workspace_id": .string(workspace.resourceID)])
+    case .rename(let workspace, let name) where workspace.serverID == local.id:
+      ActionRequest(
+        id: "workspace.rename",
+        payload: [
+          "workspace_id": .string(workspace.resourceID),
+          "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ]
+      )
+    case .delete(let workspace) where workspace.serverID == local.id:
+      ActionRequest(
+        id: "workspace.delete", payload: ["workspace_id": .string(workspace.resourceID)])
+    default:
+      nil
+    }
   }
 }
 

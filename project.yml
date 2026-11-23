@@ -739,6 +739,7 @@ targets:
           - TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
           - WindowAppearancePlanTests.swift
           - WindowAppearancePlanComponentTests.swift
+          - WorkspaceSwitcherSectionsTests.swift
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
       - Ibudo/SessionPayloads.swift
@@ -1041,6 +1042,7 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
+      - IbudoTests/WorkspaceSwitcherSectionsTests.swift
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
