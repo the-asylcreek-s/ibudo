@@ -1,0 +1,180 @@
+import IbudoCore
+import SwiftUI
+
+struct AddRemoteServerSheet: View {
+  let runtime: RemoteServersRuntime
+  @Environment(\.dismiss) private var dismiss
+  @State private var profiles: [SSHProfile]?
+  @State private var profilesFailed = false
+  @State private var selection: UUID?
+  @State private var attempt: UUID?
+  @State private var failure: RemoteServerExplanation?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text("Add Server…").font(.headline)
+      if let profiles {
+        if profiles.isEmpty {
+          Text("Create an SSH profile for the other Mac first.").foregroundStyle(.secondary)
+        } else {
+          Picker("SSH profile", selection: $selection) {
+            Text("Choose a profile").tag(nil as UUID?)
+            ForEach(profiles, id: \.id) { profile in
+              Text(profile.displayName).tag(Optional(profile.id))
+            }
+          }
+          .disabled(attempt != nil)
+          .onChange(of: selection) { failure = nil }
+        }
+      } else if profilesFailed {
+        Text("Could not load SSH profiles.").foregroundStyle(.secondary)
+      } else {
+        ProgressView("Loading SSH profiles…")
+      }
+
+      if attempt != nil || failure != nil {
+        steps
+      }
+      if let failure {
+        if let profile = profiles?.first(where: { $0.id == selection }) {
+          let user = profile.username.map { "\($0)@" } ?? ""
+          let port = profile.port.map { ":\($0)" } ?? ""
+          LabeledContent("Target", value: "\(user)\(profile.address)\(port)")
+        }
+        RemoteServerExplanationView(explanation: failure)
+      }
+
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) {
+          attempt = nil
+          dismiss()
+        }
+        if profilesFailed {
+          Button("Retry") { Task { await loadProfiles() } }
+            .keyboardShortcut(.defaultAction)
+        } else {
+          Button(failure == nil ? "Add" : "Retry") {
+            failure = nil
+            attempt = UUID()
+          }
+          .keyboardShortcut(.defaultAction)
+          .disabled(selection == nil || attempt != nil)
+        }
+      }
+    }
+    .padding(20)
+    .frame(width: 440)
+    .task { await loadProfiles() }
+    .task(id: attempt) {
+      guard attempt != nil, let selection else { return }
+      do {
+        try await runtime.add(profileID: selection)
+        try Task.checkCancellation()
+        dismiss()
+      } catch {
+        guard !Task.isCancelled else { return }
+        failure = RemoteServerExplanation(error: error)
+        attempt = nil
+      }
+    }
+  }
+
+  private var steps: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if attempt != nil { ProgressView("Adding server…").controlSize(.small) }
+      ForEach(Array(RemoteServerPhase.allCases.enumerated()), id: \.element) { index, phase in
+        let failedIndex = failure?.phase.flatMap { RemoteServerPhase.allCases.firstIndex(of: $0) }
+        if failedIndex == index {
+          Label(phase.title, systemImage: "exclamationmark.circle.fill")
+            .foregroundStyle(.red)
+            .accessibilityValue("Failed")
+        } else if let failedIndex, index < failedIndex {
+          Label(phase.title, systemImage: "checkmark.circle.fill")
+            .accessibilityValue("Complete")
+        } else {
+          Label(phase.title, systemImage: "circle").foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func loadProfiles() async {
+    profilesFailed = false
+    do {
+      let loaded = try await runtime.profiles()
+      try Task.checkCancellation()
+      profiles = loaded
+    } catch {
+      guard !Task.isCancelled else { return }
+      profilesFailed = true
+    }
+  }
+}
+
+struct RemoteServerDetailsSheet: View {
+  let runtime: RemoteServersRuntime
+  let initialRow: RemoteServerRow
+  @Environment(\.dismiss) private var dismiss
+  @State private var retrying = false
+  @State private var failure: RemoteServerExplanation?
+
+  var body: some View {
+    let row = runtime.snapshot?.servers.first(where: { $0.id == initialRow.id })
+    VStack(alignment: .leading, spacing: 16) {
+      Text("Connection details").font(.headline)
+      LabeledContent("Server", value: initialRow.displayName)
+      LabeledContent("Target", value: row?.target ?? initialRow.target ?? "Unavailable")
+      if let row {
+        LabeledContent("Status", value: row.status.title)
+        if let reason = row.reason {
+          RemoteServerExplanationView(explanation: .init(code: reason.code))
+        }
+      } else {
+        Text(runtime.loadFailed ? "Could not load servers. Reconnecting…" : "Server unavailable.")
+          .foregroundStyle(.secondary)
+      }
+      if let failure { RemoteServerExplanationView(explanation: failure) }
+      HStack {
+        Spacer()
+        Button("Close", role: .cancel) { dismiss() }
+        Button("Retry") {
+          retrying = true
+          failure = nil
+          Task {
+            defer { retrying = false }
+            do { try await runtime.retry(initialRow.id) } catch {
+              failure = RemoteServerExplanation(error: error)
+            }
+          }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(retrying || row == nil || row?.status == .connecting)
+      }
+    }
+    .padding(20)
+    .frame(width: 440)
+  }
+}
+
+private struct RemoteServerExplanationView: View {
+  let explanation: RemoteServerExplanation
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(explanation.message)
+      Text(explanation.fix).foregroundStyle(.secondary)
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+extension RemoteServerPhase {
+  fileprivate var title: String {
+    switch self {
+    case .connect: "Connect"
+    case .findServer: "Find server"
+    case .checkVersion: "Check version"
+    }
+  }
+}

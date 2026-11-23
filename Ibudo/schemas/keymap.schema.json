@@ -250,6 +250,10 @@
                       "description" : "Toggle Maximize"
                     },
                     {
+                      "const" : "servers.add",
+                      "description" : "Add Server…"
+                    },
+                    {
                       "const" : "settings.open",
                       "description" : "Open Settings"
                     },
@@ -3609,6 +3613,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "servers.add"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "settings.open"
                           }
                         ],
@@ -5881,6 +5912,10 @@
                         {
                           "const" : "pane.toggle_maximize",
                           "description" : "Toggle Maximize"
+                        },
+                        {
+                          "const" : "servers.add",
+                          "description" : "Add Server…"
                         },
                         {
                           "const" : "settings.open",

@@ -37,6 +37,9 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
+  lazy var remoteServers = RemoteServersRuntime(
+    client: ServerServiceClient(
+      transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore

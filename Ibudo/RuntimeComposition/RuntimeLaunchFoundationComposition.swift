@@ -172,6 +172,7 @@ enum RuntimeLaunchFoundationComposition {
           controllerReference: controllerReference,
           runtimeTraceRecorder: traceRecorder,
           openSettings: { runtimeReference.runtime?.openSettings() },
+          addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
           copyToPasteboard: inputs.presentation.copyToPasteboard,
           needsCwdSensitiveContextPreflight: { context in
             runtimeReference.runtime?.needsCwdSensitiveActionPreflight(for: context) ?? false

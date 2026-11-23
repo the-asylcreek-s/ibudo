@@ -5,7 +5,8 @@ extension BuiltInActions {
   static func commandPaletteDescriptors(
     availability: @escaping ActionAvailabilityEvaluator,
     handler: ActionHandler?,
-    settingsHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil
+    settingsHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
+    addServerHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil
   ) -> [ActionDescriptor] {
     return [
       descriptor(
@@ -35,6 +36,21 @@ extension BuiltInActions {
                 reason: "Settings UI is not available.", diagnosticCode: "missing_settings_ui"))
           }
           return settingsHandler(context)
+        }
+      ),
+      descriptor(
+        id: "servers.add",
+        title: "Add Server…",
+        category: .settings,
+        context: .workspace,
+        availability: { _, _ in
+          if addServerHandler != nil { return .available }
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Settings UI is not available.", diagnosticCode: "missing_settings_ui"))
+        },
+        handler: addServerHandler.map { addServer in
+          { @Sendable _, context, _ in addServer(context) }
         }
       ),
     ]

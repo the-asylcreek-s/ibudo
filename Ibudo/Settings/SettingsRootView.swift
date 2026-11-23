@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsRootView: View {
   let configuration: AppConfigurationOwner
   @Bindable var navigation: SettingsNavigationModel
+  let remoteServers: RemoteServersRuntime?
 
   private var matches: [ConfigurationSetting] {
     ConfigurationSetting.allCases.filter {
@@ -30,11 +31,18 @@ struct SettingsRootView: View {
           searchResults
         } else if navigation.category == SettingsNavigationModel.filesCategory {
           SettingsFilesView(configuration: configuration)
+        } else if navigation.category == SettingsNavigationModel.serversCategory,
+          let remoteServers
+        {
+          ServersSettingsView(runtime: remoteServers, showsAddServer: $navigation.showsAddServer)
         } else {
           settingsControls
         }
       }
       .formStyle(.grouped)
+      .sheet(isPresented: $navigation.showsAddServer) {
+        if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
+      }
       .onChange(of: navigation.revealedSetting) { _, setting in
         if let setting { proxy.scrollTo(setting, anchor: .center) }
       }

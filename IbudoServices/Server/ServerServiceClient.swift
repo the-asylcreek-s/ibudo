@@ -93,6 +93,10 @@ public struct ServerServiceClient: Sendable {
     }
     if let identity, response.identity != identity { throw ServerServiceError.staleIdentity }
     if let error = response.error {
+      if let phase = error.phase {
+        throw ServerServiceError.remoteWithPhase(
+          code: error.code, message: error.message, phase: phase)
+      }
       throw ServerServiceError.remote(code: error.code, message: error.message)
     }
     guard response.result != nil else { throw ServerServiceError.invalidResponse }
@@ -120,6 +124,7 @@ public struct ServerServiceClient: Sendable {
   private struct RemoteError: Decodable {
     let code: String
     let message: String
+    let phase: String?
   }
   private struct Response<R: Decodable>: Decodable {
     let version: Int

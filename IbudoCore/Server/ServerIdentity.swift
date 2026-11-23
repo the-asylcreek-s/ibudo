@@ -60,6 +60,7 @@ public enum ServerServiceError: Error, Equatable, Sendable {
   case disconnected
   case transport(Int32)
   case remote(code: String, message: String)
+  case remoteWithPhase(code: String, message: String, phase: String)
 }
 
 public struct ServerServiceResult<Value: Sendable>: Sendable {
