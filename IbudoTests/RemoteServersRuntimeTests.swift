@@ -393,6 +393,98 @@ final class RemoteServersRuntimeTests: XCTestCase {
     return (local, remote, endpoint)
   }
 
+  func testSnippetPanelSwitchDiscardsLateLocalRowsAndEditsOnlyTheOwner() async throws {
+    let rows = try twoWorkspaceRows()
+    let localTransport = SessionPersistenceTransport(
+      replies: [], pauseFirstSubmit: true,
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"), snippetTitle: "Local")
+    let remoteTransport = SessionPersistenceTransport(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows))], snippetTitle: "Remote")
+    let localClient = ServerServiceClient(transport: localTransport)
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: localClient),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
+      snippetsService: ServerSnippetsService(client: localClient))
+    let servers = RemoteServersRuntime(client: localClient) { _, epoch in
+      try await Self.load(remoteTransport, epoch: epoch, methods: Self.snippetMethods)
+    }
+    local.remoteServers = servers
+    configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    addTeardownBlock { await localTransport.resumeFirstSubmit() }
+    await localTransport.waitForFirstSubmit()
+    let savedID = UUID()
+    servers.apply(
+      try listing(savedID, owner: remoteTransport.identity), identity: localTransport.identity)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let remote = try XCTUnwrap(servers.graph(for: remoteTransport.identity.serverID))
+    assertSuccess(
+      servers.dispatchSwitcherAction(
+        .select(.init(serverID: remote.serverID, resourceID: "base")), confirmation: .none))
+    XCTAssertTrue(local.snippets.isEmpty)
+    try await waitUntil { local.snippets.map(\.title) == ["Remote"] }
+    _ = try XCTUnwrap(local.snippets.first)
+    XCTAssertEqual(local.snippets.map(\.id.rawValue), ["same-snippet"])
+
+    let edit = ActionRequest(id: "snippet.update", payload: [
+      "snippet_id": .string("same-snippet"), "title": .string("Edited remote"), "body": .string("body"),
+    ])
+    assertSuccess(
+      try await local.actionDispatcher.dispatchAsync(edit, context: remote.actionContext()))
+    try await waitUntil { local.snippets.map(\.title) == ["Edited remote"] }
+    await localTransport.resumeFirstSubmit()
+    await localTransport.waitForSnippetObservation()
+    XCTAssertEqual(local.snippets.map(\.title), ["Edited remote"])
+    servers.apply(
+      try listing(savedID, owner: remoteTransport.identity, connected: false),
+      identity: localTransport.identity)
+    XCTAssertTrue(local.snippets.isEmpty)
+    guard case .failed = local.snippetsLoadState else {
+      return XCTFail("The offline panel should show an unavailable state")
+    }
+    let offline = try await local.actionDispatcher.dispatchAsync(edit, context: remote.actionContext())
+    XCTAssertEqual(offline, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    servers.activateLocal()
+    XCTAssertEqual(local.snippets.map(\.title), ["Local"])
+    let localWrites = await localTransport.snippetWrites
+    let remoteWrites = await remoteTransport.snippetWrites
+    XCTAssertEqual(localWrites, [])
+    XCTAssertEqual(remoteWrites, ["Edited remote"])
+  }
+
+  private static let snippetMethods = [
+    "changes.wait", "snippets.exchange.begin", "snippets.exchange.append",
+    "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page",
+    "snippets.exchange.release",
+  ]
+
+  func testRefusedRemoteActionLeavesLocalActivityUnchanged() async throws {
+    let (local, remote, _) = try await localControlFixture()
+    let servers = local.remoteServers
+    servers.apply(
+      try listing(UUID(), owner: remote.handshake.cursor.identity, connected: false),
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+    let before = try local.activityEventStore.recent(limit: 100).map(\.draft.id)
+    let request = ActionRequest(id: "workspace_tab.create")
+    let context = remote.actionContext()
+    let recorder = AppLifecycleLogger.shared
+    let appendThroughShortcut = ActionDispatchTraceContext(
+      appendActivity: { result, request, context, trace in
+        ActivityLaunchRecorder.record(
+          result, request: request, context: context,
+          store: local.activityEventStore, traceContext: trace)
+      })
+    for trace in [appActionTraceContext(runtime: local, recorder: recorder), appendThroughShortcut] {
+      let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+        request, context: context, runtime: local.commandRoutingRuntime, source: "test",
+        tracing: trace)
+      XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    }
+    XCTAssertEqual(try local.activityEventStore.recent(limit: 100).map(\.draft.id), before)
+  }
+
   func testRemoteDeletionConfirmsAndTerminatesOnlyItsOrdinaryTerminals() async throws {
     let rows = try twoWorkspaceRows()
     let transport = SessionPersistenceTransport(replies: [
@@ -717,14 +809,14 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   private static func load(
-    _ transport: SessionPersistenceTransport, epoch: String
+    _ transport: SessionPersistenceTransport, epoch: String, methods: [String] = []
   ) async throws -> RemoteServersRuntime.LayoutLoad {
     let info = try JSONDecoder().decode(
       ServerInfo.self,
       from: JSONSerialization.data(
         withJSONObject: [
           "hostname": "mini", "home": "/remote-home", "os": "darwin",
-          "methods": Array(ServerSessionService.methods), "hostDefaults": true,
+          "methods": Array(ServerSessionService.methods) + methods, "hostDefaults": true,
         ]))
     let handshake = ServerHandshake(
       info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 1))

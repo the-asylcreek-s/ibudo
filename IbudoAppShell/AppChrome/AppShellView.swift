@@ -7,8 +7,13 @@ import SwiftUI
 struct AppShellView: View {
   private let workspaceGraphID: UUID?
   private let workspaceActionsAvailable: Bool
+  private let workspacePanelOwner: AnyHashable?
+  private let unavailableWorkspacePanels: Set<PanelModeID>
+  private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private var sidebarModes: [RightSidebarModeDescriptor] {
-    workspaceActionsAvailable ? RightSidebarModeDescriptor.defaultModes : []
+    RightSidebarModeDescriptor.defaultModes.filter {
+      workspaceActionsAvailable || ($0.id != .files && $0.id != .git)
+    }
   }
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
@@ -113,6 +118,9 @@ struct AppShellView: View {
     self.currentBonsplitSurface = { nil }
     self.workspaceGraphID = nil
     self.workspaceActionsAvailable = true
+    self.workspacePanelOwner = nil
+    self.unavailableWorkspacePanels = []
+    self.workspaceActivityController = nil
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelPresentation = { .unavailable }
@@ -233,6 +241,9 @@ struct AppShellView: View {
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     workspaceGraphID: UUID? = nil,
     workspaceActionsAvailable: Bool = true,
+    workspacePanelOwner: AnyHashable? = nil,
+    unavailableWorkspacePanels: Set<PanelModeID> = [],
+    workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
@@ -372,6 +383,9 @@ struct AppShellView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceGraphID = workspaceGraphID
     self.workspaceActionsAvailable = workspaceActionsAvailable
+    self.workspacePanelOwner = workspacePanelOwner
+    self.unavailableWorkspacePanels = unavailableWorkspacePanels
+    self.workspaceActivityController = workspaceActivityController
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -505,6 +519,15 @@ struct AppShellView: View {
       AppShellRouteContextProvider.currentActionContext = shellActionContext
       syncRightSidebarPresentationForSelectedTab()
     }
+    .onChange(of: workspacePanelOwner) { _, _ in
+      snippetsPanelState = SnippetsPanelState()
+    }
+    .onChange(of: currentActionContext().workspace?.id) { _, _ in
+      if !workspaceActionsAvailable {
+        snippetsPanelState = SnippetsPanelState()
+        sshProfilesPanelState.invalidatePresentation()
+      }
+    }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
     }
@@ -613,8 +636,12 @@ struct AppShellView: View {
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles,
       portsPanelController: portsPanelController,
-      makeDiagnosticsController: makeDiagnosticsController
+      makeDiagnosticsController: makeDiagnosticsController,
+      unavailable: unavailableWorkspacePanels.contains(presentedSidebarMode.id),
+      allowsViewerActions: workspaceActionsAvailable,
+      workspaceActivityController: workspaceActivityController
     )
+    .id(workspacePanelOwner)
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {

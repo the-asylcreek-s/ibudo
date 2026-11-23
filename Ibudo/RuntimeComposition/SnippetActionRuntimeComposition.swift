@@ -187,8 +187,11 @@ extension CommandRoutingLaunchBootstrap {
 func makeAsyncSnippetPanelDispatcher(
   runtime: IbudoRuntime?, recorder: AppLifecycleRecording
 ) -> SnippetsPanelAsyncActionDispatch {
-  {
-    request, context, confirmation, completion in
+  let owner = runtime?.workspaceServicesIdentity
+  let target = runtime?.remoteServers.routedActionTarget
+  let workspace = runtime?.remoteServers.activeGraph?.workspaceStore.selectedWorkspaceID
+  let panelGeneration = runtime?.forwardedPanels?.generation
+  return { request, context, confirmation, completion in
     guard let runtime else {
       completion(
         .unavailable(
@@ -197,20 +200,31 @@ func makeAsyncSnippetPanelDispatcher(
           )))
       return
     }
+    let isCurrent = {
+      runtime.workspaceServicesIdentity == owner
+        && runtime.forwardedPanels?.generation == panelGeneration
+        && runtime.remoteServers.activeGraph?.workspaceStore.selectedWorkspaceID == workspace
+    }
     Task { @MainActor in
+      guard isCurrent() else { return }
       let result: ActionDispatchResult
       do {
-        result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request, context: context, runtime: runtime.commandRoutingRuntime,
-          source: "snippets_panel", confirmation: confirmation,
-          tracing: appActionTraceContext(runtime: runtime, recorder: recorder))
+        result = try await RemoteServersRuntime.$actionTarget.withValue(target) {
+          try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request, context: context, runtime: runtime.commandRoutingRuntime,
+            source: "snippets_panel", confirmation: confirmation,
+            tracing: appActionTraceContext(runtime: runtime, recorder: recorder))
+        }
       } catch {
         result = .unavailable(
           ActionUnavailable(
             reason: "The snippet server is unavailable.",
             diagnosticCode: "snippet_server_unavailable"))
       }
-      observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+      guard isCurrent() else { return }
+      if target?.isLocal != false {
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+      }
       completion(result)
     }
   }

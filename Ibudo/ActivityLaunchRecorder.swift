@@ -167,8 +167,11 @@ enum ActivityLaunchRecorder {
     store: ActivityEventStore,
     traceContext: RuntimeTraceContext? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    target: RemoteServersRuntime.ActionTarget? = RemoteServersRuntime.actionTarget
   ) -> Error? {
+    guard target?.isLocal != false || RemoteServersRuntime.appWideActionIDs.contains(request.id)
+    else { return nil }
     if let draft = ComposerActionReporting.activity(result, request: request, context: context, trace: traceContext) {
       return append(draft, store: store, runtimeTraceRecorder: runtimeTraceRecorder, recorder: recorder)
     }

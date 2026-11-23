@@ -315,13 +315,14 @@ public final class SSHProfileEditorState {
     operation: SSHProfileEditorOperation,
     draft: SSHProfileEditableDraft,
     configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:],
-    administratorUsesLogin: Bool = false
+    administratorUsesLogin: Bool = false,
+    allowsCredentials: Bool = true
   ) {
     self.operation = operation
     authorizationCurrentDraft = draft
     self.configuredCredentials = configuredCredentials
     credentials =
-      operation.supportsCredentials
+      allowsCredentials && operation.supportsCredentials
       ? SSHCredentialProfileEditorState(
         configuredCredentials: configuredCredentials,
         administratorUsesLogin: administratorUsesLogin)
@@ -335,13 +336,14 @@ public final class SSHProfileEditorState {
     operation: SSHProfileEditorOperation,
     form: SSHProfileEditorForm,
     configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:],
-    administratorUsesLogin: Bool = false
+    administratorUsesLogin: Bool = false,
+    allowsCredentials: Bool = true
   ) {
     self.operation = operation
     authorizationCurrentDraft = nil
     self.configuredCredentials = configuredCredentials
     credentials =
-      operation.supportsCredentials
+      allowsCredentials && operation.supportsCredentials
       ? SSHCredentialProfileEditorState(
         configuredCredentials: configuredCredentials,
         administratorUsesLogin: administratorUsesLogin)
