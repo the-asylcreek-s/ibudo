@@ -11,6 +11,8 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public private(set) var isRefreshing: Bool
   public private(set) var compactFailure: FileTreePanelCompactFailure?
   private let allowsViewerPaths: Bool
+  public private(set) var allowsPreview = true
+  public private(set) var allowsSearch = true
   public private(set) var remoteHelperRetryAvailable = false
   public private(set) var uploadProfileID: UUID?
 
@@ -60,6 +62,8 @@ public struct FileTreePanelModel: Equatable, Sendable {
     self.init(
       state: presentation.state, searchSnapshot: presentation.searchSnapshot,
       allowsViewerPaths: presentation.allowsViewerPaths)
+    self.allowsPreview = presentation.allowsPreview
+    self.allowsSearch = presentation.allowsSearch
     self.isRefreshing = presentation.isRefreshing
     self.compactFailure = presentation.compactFailure
     self.remoteHelperRetryAvailable = presentation.remoteHelperRetryAvailable

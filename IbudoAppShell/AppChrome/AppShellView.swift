@@ -9,6 +9,7 @@ struct AppShellView: View {
   private let workspaceActionsAvailable: Bool
   private let workspacePanelOwner: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
+  private let unavailableWorkspacePanelActions: Set<ActionID>
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerProjection: () -> WorkspaceTabComposerProjection?
@@ -117,6 +118,7 @@ struct AppShellView: View {
     self.workspaceActionsAvailable = true
     self.workspacePanelOwner = nil
     self.unavailableWorkspacePanels = []
+    self.unavailableWorkspacePanelActions = []
     self.workspaceActivityController = nil
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
@@ -240,6 +242,7 @@ struct AppShellView: View {
     workspaceActionsAvailable: Bool = true,
     workspacePanelOwner: AnyHashable? = nil,
     unavailableWorkspacePanels: Set<PanelModeID> = [],
+    unavailableWorkspacePanelActions: Set<ActionID> = [],
     workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
@@ -382,6 +385,7 @@ struct AppShellView: View {
     self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspacePanelOwner = workspacePanelOwner
     self.unavailableWorkspacePanels = unavailableWorkspacePanels
+    self.unavailableWorkspacePanelActions = unavailableWorkspacePanelActions
     self.workspaceActivityController = workspaceActivityController
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
@@ -577,7 +581,7 @@ struct AppShellView: View {
       .id(workspaceGraphID)
 
       StatusBarView(
-        modes: sidebarModes,
+        modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
         leaderKeyIsPending: leaderKeyIsPending,
@@ -637,6 +641,7 @@ struct AppShellView: View {
       portsPanelController: portsPanelController,
       makeDiagnosticsController: makeDiagnosticsController,
       unavailable: unavailableWorkspacePanels.contains(presentedSidebarMode.id),
+      unavailableActions: unavailableWorkspacePanelActions,
       allowsViewerActions: workspaceActionsAvailable,
       workspaceActivityController: workspaceActivityController
     )

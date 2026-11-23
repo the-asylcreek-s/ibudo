@@ -615,12 +615,12 @@ extension CommandRoutingLaunchBootstrap {
 @MainActor
 extension CommandRoutingLaunchBootstrap {
   static let forwardedBrowserMethods = ServerSessionService.methods
-  static let forwardedManagedSSHMethods = ServerSessionService.methods.union([
-    "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
-    "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
-    "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-    "ssh.tools.read",
-  ])
+  static let forwardedManagedSSHMethods = ServerSessionService.methods
+    .union(ForwardedWorkspacePanels.sshExchangeMethods)
+    .union([
+      "ssh.profiles.read", "ssh.connect", "ssh.close", "ssh.connections.read",
+      "ssh.connections.operation", "ssh.tools.read",
+    ])
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
     if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods }
@@ -720,7 +720,7 @@ extension CommandRoutingLaunchBootstrap {
       case .workspace: $0.id.rawValue.hasPrefix("workspace.")
       case .workspaceTab:
         !$0.id.rawValue.hasSuffix("_sidebar") || $0.id == "workspace_tab.toggle_git_sidebar"
-          || ForwardedWorkspacePanels.sidebarActions.contains($0.id)
+          || ForwardedWorkspacePanels.sidebarMethods[$0.id] != nil
           || $0.id == ForwardedFilesRuntime.sidebarAction
       case .pane: $0.id.rawValue.hasPrefix("pane.")
       case .terminal: $0.id == "terminal.new_pane"

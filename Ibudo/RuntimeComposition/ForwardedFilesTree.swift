@@ -59,7 +59,10 @@ final class ForwardedFilesTree {
   }
 
   func reconcile() {
-    guard let graph, graph.files.supports(ForwardedFilesRuntime.treeMethods) else {
+    guard let graph,
+      graph.files.supports(ForwardedFilesRuntime.treeMethods)
+        || graph.files.supports(ForwardedFilesRuntime.searchMethods)
+    else {
       invalidate()
       return
     }
@@ -71,7 +74,8 @@ final class ForwardedFilesTree {
       target = next
       clearSearch()
     }
-    let visible = context.activePanelMode == .files ? next : nil
+    let visible = context.activePanelMode == .files
+      && graph.files.supports(ForwardedFilesRuntime.treeMethods) ? next : nil
     guard !Self.sameRoot(visibleTarget, visible) else { return }
     visibleTarget = visible
     stopWatch()
@@ -83,10 +87,11 @@ final class ForwardedFilesTree {
     let scope = try? LocalFileWatchScope.treeRoot(
       workspaceID: visible.workspaceID, workspaceTabID: visible.workspaceTabID,
       rootPath: visible.rootPath, sourcePaneContentID: visible.sourcePaneContentID)
+    let canWatch = graph.files.supports(ForwardedFilesRuntime.watchMethods)
     watchTask = Task { [weak self, store, service] in
       guard !Task.isCancelled else { return }
       await store.reconcileSelectedTab(context: context, liveTabIDs: [visible.workspaceTabID])
-      guard !Task.isCancelled, let scope,
+      guard canWatch, !Task.isCancelled, let scope,
         let model = store.model(for: visible.workspaceTabID)
       else { return }
       let subscription = await LocalFileWatchService(
@@ -165,13 +170,17 @@ final class ForwardedFilesTree {
       },
       searchWorkIdentities: [])
     result.allowsViewerPaths = false
+    result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
+    result.allowsSearch = graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
     return result
   }
 
   func select(_ id: FileTreeEntryID?) { model?.select(id) }
 
   private var searchIdentity: FileTreePanelSearchIdentity? {
-    guard let root = model?.state.rootContext else { return nil }
+    guard graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+      let root = model?.state.rootContext
+    else { return nil }
     return FileTreePanelSearchIdentity(
       workspaceID: root.workspaceID, workspaceTabID: root.workspaceTabID, rootPath: root.rootPath,
       sourcePaneContentID: root.sourcePaneContentID, rootGeneration: root.contextGeneration)
@@ -200,7 +209,9 @@ final class ForwardedFilesTree {
   func index(
     for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
   ) async -> LocalFileSearchIndexResult? {
-    guard !Task.isCancelled, let target, target.workspaceTabID == tabID else { return nil }
+    guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+      let target, target.workspaceTabID == tabID
+    else { return nil }
     if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
       if case .failed? = scan?.status {
         invalidateSearchResults()
@@ -241,6 +252,12 @@ final class ForwardedFilesTree {
       },
       openPreview: { [weak self] target, context in
         guard let self, let graph else { return .unavailable(ForwardedFilesRuntime.unavailable) }
+        guard graph.files.supports(ForwardedFilesRuntime.previewMethods) else {
+          // The listing already identifies folders. Expanding one only needs files.list/page.
+          return store.openPreview(target, context: context) { _, _ in
+            .unavailable(ForwardedFilesRuntime.unavailable)
+          }
+        }
         return store.performServerAction(target, context: context) { [weak graph] in
           self.store.openPreview(target, context: context) { location, context in
             guard let graph else { return .unavailable(ForwardedFilesRuntime.unavailable) }

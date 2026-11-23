@@ -290,6 +290,7 @@ struct RightSidebarView: View {
   let portsPanelController: PortsPanelController
   let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   var unavailable = false
+  var unavailableActions: Set<ActionID> = []
   var allowsViewerActions = true
   var workspaceActivityController: ActivityDiagnosticsPanelController?
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
@@ -332,7 +333,7 @@ struct RightSidebarView: View {
           state: $snippetsState,
           dispatch: dispatchSnippetAction,
           refresh: refreshSnippets,
-          allowsPaste: allowsViewerActions
+          allowsPaste: allowsViewerActions, unavailableActions: unavailableActions
         )
       } else if sidebarPresentation.isVisible && sidebarPresentation.activeMode == .ports
         && activeMode.id == .ports
@@ -357,7 +358,7 @@ struct RightSidebarView: View {
           dispatch: dispatchSSHAction,
           dispatchAsync: dispatchAsyncSSHAction,
           refresh: refreshSSHProfiles,
-          allowsViewerActions: allowsViewerActions
+          allowsViewerActions: allowsViewerActions, unavailableActions: unavailableActions
         )
       } else {
         Spacer(minLength: 0)
