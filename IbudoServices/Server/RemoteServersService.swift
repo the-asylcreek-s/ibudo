@@ -1,0 +1,42 @@
+import Foundation
+import IbudoCore
+
+public actor RemoteServersService {
+  private let client: ServerServiceClient
+  private var serverID: String?
+
+  public init(client: ServerServiceClient) {
+    self.client = client
+  }
+
+  public func list() async throws -> ServerServiceResult<RemoteServersSnapshot> {
+    let handshake = try await client.handshake(expectedServerID: serverID)
+    serverID = handshake.cursor.identity.serverID
+    return try await client.execute(
+      method: "servers.list", payload: Empty(), identity: handshake.cursor.identity)
+  }
+
+  public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
+    try await client.waitForChanges(after: cursor)
+  }
+
+  public func add(profileID: UUID, identity: ServerIdentity) async throws -> RemoteServerRow {
+    try await client.execute(
+      method: "servers.add", payload: Add(profileID: profileID), identity: identity,
+      timeout: 30, returning: RemoteServerRow.self).value
+  }
+
+  public func retry(id: UUID, identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.retry", payload: Row(id: id), identity: identity, returning: Empty.self)
+  }
+
+  public func remove(id: UUID, identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.remove", payload: Row(id: id), identity: identity, returning: Empty.self)
+  }
+
+  private struct Empty: Codable {}
+  private struct Add: Encodable { let profileID: UUID }
+  private struct Row: Encodable { let id: UUID }
+}
