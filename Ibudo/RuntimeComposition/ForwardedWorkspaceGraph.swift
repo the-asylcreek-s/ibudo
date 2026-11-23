@@ -601,13 +601,19 @@ final class ForwardedWorkspaceGraph {
     _ paneID: PaneContentID, in tabID: WorkspaceTabID, realizeFocus: Bool = true
   ) -> ActionDispatchResult {
     guard !retired, let store = runtimeAccess.tabStore(containing: tabID),
-      let pane = store.tabs.first(where: { $0.id == tabID })?
-        .paneContents.first(where: { $0.id == paneID })
+      let tab = store.tabs.first(where: { $0.id == tabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneID })
     else { return .unavailable(Self.offlineAction) }
 
     _ = store.selectPaneContent(paneID, in: tabID)
+    let surface = surfaceRegistry.surface(for: tabID)
+    if tab.focusState.selectedPaneContentID != paneID,
+      let updatedTab = store.tabs.first(where: { $0.id == tabID })
+    {
+      surface?.installRestoredTab(updatedTab)
+    }
     focus.claim(paneID: paneID, tabID: tabID)
-    surfaceRegistry.surface(for: tabID)?.setKeyboardFocusedPaneContentID(paneID)
+    surface?.setKeyboardFocusedPaneContentID(paneID)
     if realizeFocus, isDisplayed, pane.kind.isTerminalLike,
       sessionPersistenceCoordinator.acceptsStructuralActions
     {

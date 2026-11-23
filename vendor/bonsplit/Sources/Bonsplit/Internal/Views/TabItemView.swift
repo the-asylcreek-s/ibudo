@@ -220,6 +220,9 @@ struct TabItemView: View {
     .accessibilityLabel([tab.title, tab.leadingBadge].compactMap { $0 }.joined(separator: ", "))
     .accessibilityValue(accessibilityValue)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityAction(.default) {
+      onSelect()
+    }
   }
 
   private func glyphSize(for iconName: String) -> CGFloat {
@@ -551,6 +554,7 @@ struct TabItemView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Close Tab")
         .onHover { hovering in
           isCloseHovered = hovering
         }
