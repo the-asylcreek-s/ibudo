@@ -213,6 +213,7 @@ enum RuntimeLaunchBootstrap {
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
     restorePlan: SessionRestorePlan? = nil,
+    serverSessionPersistence: ServerSessionPersistence? = nil,
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
     },
@@ -370,6 +371,7 @@ enum RuntimeLaunchBootstrap {
       ),
       persistence: RuntimeLaunchInputs.Persistence(
         restorePlan: restorePlan,
+        serverSessionPersistence: serverSessionPersistence,
         windowMetadataProvider: windowMetadataProvider,
         sessionPersistenceScheduler: sessionPersistenceScheduler,
         workspaceTabIDGenerator: workspaceTabIDGenerator,

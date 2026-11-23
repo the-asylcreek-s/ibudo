@@ -1,6 +1,7 @@
 import Foundation
 import IbudoAppShell
 import IbudoCore
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -19,14 +20,25 @@ enum LocalTerminalServer {
       .path
   }
 
-  /// Run before runtime construction, which may start fresh local panes.
-  static func cleanUpResetSessions(in store: SessionStore) throws {
-    guard !isRunningUnderXCTest else { return }
-    let ids = try store.pendingResetTerminalIntents().map(\.storedKey)
-    if !ids.isEmpty {
-      try LocalServerService.closeResetTerminals(ids, socketPath: socketPath)
+  /// Run before constructing terminal runtimes, which can start new panes.
+  static func readSession(afterCleaningUp service: ServerSessionService) async throws
+    -> ServerSessionService.ReadResult
+  {
+    let loaded = try await service.read().value
+    let keys = loaded.resetTerminals
+    guard !keys.isEmpty else { return loaded }
+    let pending = try SessionResetTerminalIntent.pending(
+      in: loaded.snapshot.storageRows.paneTabs, keys: keys)
+    if !pending.isEmpty {
+      let path = socketPath
+      let ids = pending.map(\.storedKey)
+      try await Task.detached {
+        try LocalServerService.closeResetTerminals(ids, socketPath: path)
+      }.value
     }
-    try store.acknowledgeResetTerminalCleanup(ids)
+    // Once every close has succeeded, the original list contains only closed or obsolete keys.
+    try await service.acknowledgeReset(keys)
+    return try await service.read().value
   }
 
   /// Tests run on the headless adapter, so they never start or attach to a server.

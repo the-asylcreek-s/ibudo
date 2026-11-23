@@ -804,6 +804,7 @@ targets:
           - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
+          - IbudoAppLaunch.swift
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
@@ -1114,6 +1115,7 @@ targets:
           - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
+          - IbudoAppLaunch.swift
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md

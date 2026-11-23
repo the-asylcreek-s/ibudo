@@ -84,7 +84,8 @@ struct SessionPersistenceWriteSnapshot {
 
 @MainActor
 final class SessionPersistenceCoordinator {
-  private let sessionStore: SessionPersistenceStore
+  private let sessionStore: SessionPersistenceStore?
+  private let serverSessionPersistence: ServerSessionPersistence?
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
@@ -110,7 +111,8 @@ final class SessionPersistenceCoordinator {
   }
 
   init(
-    sessionStore: SessionPersistenceStore,
+    sessionStore: SessionPersistenceStore?,
+    serverSessionPersistence: ServerSessionPersistence? = nil,
     writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
@@ -125,6 +127,7 @@ final class SessionPersistenceCoordinator {
     now: @escaping () -> Date = Date.init
   ) {
     self.sessionStore = sessionStore
+    self.serverSessionPersistence = serverSessionPersistence
     self.writeSnapshotProvider = writeSnapshotProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
@@ -323,6 +326,7 @@ final class SessionPersistenceCoordinator {
     pendingDebouncedReason = nil
     pendingDebouncedSnapshot = nil
     do {
+      guard let sessionStore else { throw ServerServiceError.unsupported }
       try sessionStore.resetSessionRestore()
       finishStartupPreservation()
       suppressingGenericWritesAfterReset = true
@@ -482,34 +486,49 @@ final class SessionPersistenceCoordinator {
   @discardableResult
   private func write(reason: String, snapshot: SessionRowSnapshot) -> Bool {
     let startedAt = Date()
+    if let serverSessionPersistence {
+      return serverSessionPersistence.enqueue(snapshot) { [weak self] result in
+        switch result {
+        case .success:
+          self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
+        case .failure(let error):
+          self?.traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
+        }
+      }
+    }
+    guard let sessionStore else { return false }
     do {
       try sessionStore.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
-      let span = runtimeTraceRecorder?.startSpan(
-        name: "storage.session.write",
-        category: .storage,
-        attributes: ["reason": .string(reason)],
-        startedAt: startedAt
-      )
-      span?.finish(
-        status: .succeeded,
-        attributes: [
-          "reason": .string(reason),
-          "status": .string("written"),
-          "window_row_count": .number(Double(snapshot.windows.count)),
-          "workspace_row_count": .number(Double(snapshot.workspaces.count)),
-          "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
-          "workspace_count": .number(Double(snapshot.workspaces.count)),
-          "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
-          "pane_count": .number(Double(snapshot.paneTabs.count)),
-          "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
-          "warning_count": .number(0),
-        ]
-      )
+      traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
       return true
     } catch {
       traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
       return false
     }
+  }
+
+  private func traceWriteSuccess(reason: String, snapshot: SessionRowSnapshot, startedAt: Date) {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.session.write",
+      category: .storage,
+      attributes: ["reason": .string(reason)],
+      startedAt: startedAt
+    )
+    span?.finish(
+      status: .succeeded,
+      attributes: [
+        "reason": .string(reason),
+        "status": .string("written"),
+        "window_row_count": .number(Double(snapshot.windows.count)),
+        "workspace_row_count": .number(Double(snapshot.workspaces.count)),
+        "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
+        "workspace_count": .number(Double(snapshot.workspaces.count)),
+        "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
+        "pane_count": .number(Double(snapshot.paneTabs.count)),
+        "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
+        "warning_count": .number(0),
+      ]
+    )
   }
 
   private func traceWriteFailure(reason: String, error: Error, startedAt: Date = Date()) {

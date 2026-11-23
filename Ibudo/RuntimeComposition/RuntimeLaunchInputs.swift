@@ -54,6 +54,7 @@ struct RuntimeLaunchInputs {
 
   struct Persistence {
     let restorePlan: SessionRestorePlan?
+    let serverSessionPersistence: ServerSessionPersistence?
     let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
     let sessionPersistenceScheduler: SessionPersistenceScheduling
     let workspaceTabIDGenerator: WorkspaceTabIDGenerator
