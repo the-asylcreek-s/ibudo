@@ -19,8 +19,12 @@ const serverIDEnvironmentKey = "IBUDO_APP_BOOT_ID"
 
 func (s *server) launch(r request) (*exec.Cmd, error) {
 	base := s.command("/bin/zsh", "-f")
+	launchEnv := base.Env
+	if r.HostDefaults {
+		launchEnv = os.Environ()
+	}
 	env := make(map[string]string)
-	for _, entry := range base.Env {
+	for _, entry := range launchEnv {
 		key, value, _ := strings.Cut(entry, "=")
 		env[key] = value
 	}
@@ -28,12 +32,25 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		env = r.Environment
 		base.Dir = env["HOME"]
 	}
-	if r.CWD != "" {
+	if r.HostDefaults {
+		home, err := os.UserHomeDir()
+		if err != nil || !isAbsoluteDirectory(home) {
+			return nil, fmt.Errorf("cannot resolve a usable server home directory")
+		}
+		env["HOME"] = home
+		env["TERM"] = "xterm-256color"
+		env["COLORTERM"] = "truecolor"
+		env["TERM_PROGRAM"] = "ghostty"
+		base.Dir = home
+		if isAbsoluteDirectory(r.CWD) {
+			base.Dir = r.CWD
+		}
+	} else if r.CWD != "" {
 		base.Dir = r.CWD
 	}
 	// Local-control requests from a shell must name the server that started it: unlike the app,
 	// that server outlives every launch the shell is attached to.
-	if _, ok := env[serverIDEnvironmentKey]; ok {
+	if _, ok := env[serverIDEnvironmentKey]; ok && !r.HostDefaults {
 		env[serverIDEnvironmentKey] = s.id
 	}
 	entries := make([]string, 0, len(env))
@@ -61,10 +78,13 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		default:
 			return nil, fmt.Errorf("unknown command kind %q", r.Command.Kind)
 		}
-	} else if r.Environment != nil {
+	} else if r.Environment != nil || r.HostDefaults {
 		shell := env["SHELL"]
 		if shell == "" {
 			shell = "/bin/sh"
+			if r.HostDefaults {
+				shell = "/bin/zsh"
+			}
 		}
 		args = []string{shell}
 		login = true
@@ -87,6 +107,14 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	cmd.Env = entries
 	cmd.Dir = base.Dir
 	return cmd, nil
+}
+
+func isAbsoluteDirectory(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func executablePath(name, path, cwd string) (string, error) {

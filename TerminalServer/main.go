@@ -48,6 +48,7 @@ type request struct {
 	// creation; omitted means no line limit.
 	ScrollbackLimitLines *uint64 `json:"scrollbackLimitLines"`
 	Recreate             bool    `json:"recreate,omitempty"`
+	HostDefaults         bool    `json:"hostDefaults,omitempty"`
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
@@ -672,6 +673,10 @@ func (s *server) handle(conn net.Conn) {
 		if r.Op == "attach" {
 			if t != nil {
 				v.send(event{Type: "error", Message: "already attached"})
+				continue
+			}
+			if r.HostDefaults && (r.Environment != nil || r.Command != nil || r.Managed != nil) {
+				v.send(event{Type: "error", Message: "hostDefaults cannot be combined with environment, command, or managed attachment"})
 				continue
 			}
 			cols, rows := dimensions(r.Cols, r.Rows)
