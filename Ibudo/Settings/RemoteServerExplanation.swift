@@ -25,7 +25,7 @@ struct RemoteServerExplanation {
       case "host_key":
         (
           "The host key could not be verified.",
-          "Connect once in a terminal to verify and accept the host key. Then retry."
+          "Connect with ssh in a terminal and follow its host key instructions. Then retry."
         )
       case "key_login_required":
         (
