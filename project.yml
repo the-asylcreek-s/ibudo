@@ -335,6 +335,7 @@ targets:
       - sdk: AppKit.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
+      - target: IbudoServices
       - package: GhosttyKit
         product: GhosttyTerminal
         link: false

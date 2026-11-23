@@ -9,7 +9,7 @@ final class LocalServerTerminalSession {
   }
 
   let managedResource: ManagedResource?
-  let socketPath: String
+  let serverConnection: ServerConnection
   let terminalID: String
   /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
   var cwd: String?
@@ -71,11 +71,12 @@ final class LocalServerTerminalSession {
   )
 
   init(
-    socketPath: String, terminalID: String, cwd: String?, environment: [String: String],
+    serverConnection: ServerConnection, terminalID: String, cwd: String?,
+    environment: [String: String],
     managedResource: ManagedResource? = nil
   ) {
     self.managedResource = managedResource
-    self.socketPath = socketPath
+    self.serverConnection = serverConnection
     self.terminalID = terminalID
     self.cwd = cwd
     self.environment = environment
@@ -86,7 +87,7 @@ final class LocalServerTerminalSession {
   /// the current, conservative state.
   private func probeStatus() {
     // An unreachable server has no shell to protect, so never spawn one here.
-    guard let probe = try? LocalServerConnection(path: socketPath) else { return }
+    guard let probe = try? serverConnection.openTerminalStream() else { return }
     let terminalID = terminalID
     let expectedGeneration = generation
     probe.start(
@@ -176,7 +177,7 @@ final class LocalServerTerminalSession {
       return
     }
     // An explicit close must also work between renderer attachments.
-    if let control = try? LocalServerConnection(path: socketPath) {
+    if let control = try? serverConnection.openTerminalStream() {
       control.start(receive: { _ in }, ended: {})
       control.send(request)
       control.stop()
@@ -220,7 +221,7 @@ final class LocalServerTerminalSession {
         }
       }
       do {
-        try await LocalServerService.shared.ensureRunning(socketPath: socketPath)
+        try await serverConnection.ensureAvailable()
         guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached
         else { return }
         connectToServer()
@@ -239,7 +240,7 @@ final class LocalServerTerminalSession {
       return
     }
     do {
-      let client = try LocalServerConnection(path: socketPath)
+      let client = try serverConnection.openTerminalStream()
       generation += 1
       let expectedGeneration = generation
       connection = client

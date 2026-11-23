@@ -8,40 +8,33 @@ import SwiftUI
 @MainActor
 @Observable
 final class LocalServerStartup {
-  static let shared = LocalServerStartup()
   /// Nil once the workspace may appear.
   private(set) var phase: LocalServerStartupPhase? = .starting
   private var begun = false
   private var task: Task<Void, Never>?
-  private let ensureRunning: @MainActor (String) async throws -> Bool
-  private let restartServer: @MainActor (String) async throws -> Void
+  private let ensureRunning: @MainActor () async throws -> Bool
+  private let restartServer: @MainActor () async throws -> Void
   private let prepareStorage: (@MainActor () async throws -> Void)?
   private let checkOutdatedServer: @MainActor () async throws -> Void
-  private var prepareWorkspace: (@MainActor (ServerSessionService) async throws -> Void)?
+  private var prepareWorkspace: (@MainActor () async throws -> Void)?
   /// Run after this app replaces the server, for services still bound to the old one.
   var didRestart: [@MainActor () -> Void] = []
   var didBecomeReady: (@MainActor () -> Void)?
 
   init(
-    ensureRunning: @escaping @MainActor (String) async throws -> Bool = {
-      try await LocalServerService.shared.ensureRunning(socketPath: $0)
-    },
-    restartServer: @escaping @MainActor (String) async throws -> Void = {
-      try await LocalServerService.shared.restart(socketPath: $0)
-    },
+    ensureRunning: @escaping @MainActor () async throws -> Bool,
+    restartServer: @escaping @MainActor () async throws -> Void,
     prepareStorage: (@MainActor () async throws -> Void)? = nil,
-    checkOutdatedServer: (@MainActor () async throws -> Void)? = nil
+    checkOutdatedServer: @escaping @MainActor () async throws -> Void = {}
   ) {
     self.ensureRunning = ensureRunning
     self.restartServer = restartServer
     self.prepareStorage = prepareStorage
-    self.checkOutdatedServer = checkOutdatedServer ?? {
-      if prepareStorage == nil { try await ManagedSSHServerBootstrap.checkCapabilities() }
-    }
+    self.checkOutdatedServer = checkOutdatedServer
   }
 
   func begin(
-    prepareWorkspace: (@MainActor (ServerSessionService) async throws -> Void)? = nil
+    prepareWorkspace: (@MainActor () async throws -> Void)? = nil
   ) {
     guard !begun else { return }
     begun = true
@@ -50,8 +43,8 @@ final class LocalServerStartup {
   }
 
   func start() {
-    run { path in
-      guard try await self.ensureRunning(path) else { return nil }
+    run {
+      guard try await self.ensureRunning() else { return nil }
       try await self.checkOutdatedServer()
       return .outdated
     }
@@ -59,7 +52,7 @@ final class LocalServerStartup {
 
   func restart() {
     run {
-      try await self.restartServer($0)
+      try await self.restartServer()
       for invalidate in self.didRestart { invalidate() }
       return nil
     }
@@ -67,23 +60,21 @@ final class LocalServerStartup {
 
   func keepRunning() {
     guard phase == .outdated else { return }
-    run { _ in nil }
+    run { nil }
   }
 
-  private func run(_ reach: @escaping (String) async throws -> LocalServerStartupPhase?) {
+  private func run(_ reach: @escaping () async throws -> LocalServerStartupPhase?) {
     guard task == nil else { return }
     phase = .starting
-    let socketPath = LocalTerminalServer.socketPath
     task = Task {
       defer { task = nil }
       do {
-        let nextPhase = try await reach(socketPath)
+        let nextPhase = try await reach()
         if nextPhase == nil {
           if let prepareStorage {
             try await prepareStorage()
           } else {
-            let service = try await ManagedSSHServerBootstrap.bindStorage()
-            try await prepareWorkspace?(service)
+            try await prepareWorkspace?()
             prepareWorkspace = nil
           }
           didBecomeReady?()
@@ -108,12 +99,9 @@ final class LocalServerStartup {
 
 /// Keep terminal surfaces out of the window until the local service is ready.
 struct LocalServerStartupView<Content: View>: View {
-  let prepareWorkspace: @MainActor (ServerSessionService) async throws -> Void
+  let startup: LocalServerStartup?
+  let prepareWorkspace: @MainActor () async throws -> Void
   @ViewBuilder let content: () -> Content
-
-  private var startup: LocalServerStartup? {
-    LocalTerminalServer.isRunningUnderXCTest ? nil : .shared
-  }
 
   var body: some View {
     Group {

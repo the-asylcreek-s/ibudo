@@ -37,9 +37,8 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
-  lazy var remoteServers = RemoteServersRuntime(
-    client: ServerServiceClient(
-      transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+  lazy var remoteServers = RemoteServersRuntime(client: localServer.client)
+  let localServer: LocalServerService
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore
@@ -190,6 +189,7 @@ final class IbudoRuntime {
   private let refreshSSHProfileSnapshot: @MainActor () -> Void
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
   init(
+    localServer: LocalServerService,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     activityEventStore: ActivityEventStore,
@@ -263,6 +263,7 @@ final class IbudoRuntime {
     refreshSSHProfilePaneSnapshot: @escaping @MainActor () -> Void
   ) {
     let terminalReference = TerminalToolRuntimeReference()
+    self.localServer = localServer
     self.configuration = configuration
     self.database = database
     self.activityEventStore = activityEventStore

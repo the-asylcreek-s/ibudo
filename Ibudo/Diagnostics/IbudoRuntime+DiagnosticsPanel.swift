@@ -11,9 +11,7 @@ extension IbudoRuntime {
     )? = nil
   ) -> ActivityDiagnosticsPanelController {
     let owner = activityDiagnostics
-    let service = ServerActivityService(
-      client: ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let service = ServerActivityService(client: localServer.client)
     return ActivityDiagnosticsPanelController(
       read: {
         let snapshot = await owner.read()

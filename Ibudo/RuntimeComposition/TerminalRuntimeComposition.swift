@@ -40,7 +40,7 @@ extension TerminalRuntimeBootstrap {
     let endpointReference = localControlEndpointReference
     let identity = localControlRuntimeIdentity
     let workspaceReference = workspaceStoreReference
-    LocalServerService.serverReady = { [endpointReference, identity] serverID in
+    inputs.core.localServer.serverReady = { [endpointReference, identity] serverID in
       guard serverID != identity.appBootID else { return }
       identity.adoptServerID(serverID)
       (endpointReference.endpoint as? LocalControlEndpointRuntime)?.republish(appBootID: serverID)

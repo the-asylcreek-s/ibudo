@@ -36,6 +36,9 @@ final class IbudoAppLaunch {
   private(set) var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
 
   let isRunningUnderXCTest: Bool
+  let localServerStartup: LocalServerStartup?
+  private let localServer: LocalServerService
+  private let localBinding: ManagedSSHServerBootstrap
   private let launchStartedAt: Date
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
@@ -76,7 +79,15 @@ final class IbudoAppLaunch {
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
-    ManagedSSHServerBootstrap.configure(storage: storageBootstrap.result, recorder: lifecycleRecorder)
+    let localServer = LocalTerminalServer.makeLocalService()
+    self.localServer = localServer
+    let localBinding = ManagedSSHServerBootstrap(
+      localServer: localServer, storage: storageBootstrap.result, recorder: lifecycleRecorder)
+    self.localBinding = localBinding
+    localServerStartup = isRunningUnderXCTest ? nil : LocalServerStartup(
+      ensureRunning: localServer.ensureRunning,
+      restartServer: localServer.restart,
+      checkOutdatedServer: localBinding.checkCapabilities)
   }
 
   func loadFixture(appDelegate: AppDelegate) {
@@ -89,9 +100,11 @@ final class IbudoAppLaunch {
     }
   }
 
-  func loadWorkspace(service: ServerSessionService, appDelegate: AppDelegate) async throws {
+  func loadWorkspace(appDelegate: AppDelegate) async throws {
+    let service = try await localBinding.bindStorage()
     do {
-      let loaded = try await LocalTerminalServer.readSession(afterCleaningUp: service)
+      let loaded = try await LocalTerminalServer.readSession(
+        afterCleaningUp: service, on: localServer)
       try compose(
         rows: loaded.snapshot.storageRows,
         serverSessionPersistence: ServerSessionPersistence(
@@ -120,12 +133,8 @@ final class IbudoAppLaunch {
     let snippetEditIntentState = self.snippetEditIntentState
     let sshProfileActionPresentationState = self.sshProfileActionPresentationState
     let activityStore = ActivityEventStore(database: storage.database)
-    let sshService = ServerSSHService(
-      client: ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
-    let snippetsService = ServerSnippetsService(
-      client: ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let sshService = ServerSSHService(client: localServer.client)
+    let snippetsService = ServerSnippetsService(client: localServer.client)
     let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
     let sshCredentialStore = SSHCredentialStore(database: storage.database)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
@@ -215,6 +224,9 @@ final class IbudoAppLaunch {
     )
     let windowMetadataCache = SessionWindowMetadataCache()
     let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
+      localServer: localServer,
+      localServerStartup: localServerStartup,
+      localBinding: localBinding,
       configuration: runtimeConfiguration,
       database: storage.database,
       runtimeTraceRecorder: runtimeTraceRecorder,
@@ -274,13 +286,13 @@ final class IbudoAppLaunch {
       },
       recorder: lifecycleRecorder,
       defaultTerminalCWD: defaultTerminalCWD,
-      terminalRuntimeAdapterFactory: { _, _, _ in
+      terminalRuntimeAdapterFactory: { [localServer] _, _, _ in
         #if DEBUG
           if let sshSecretInsertionEvidenceTerminalAdapter {
             return sshSecretInsertionEvidenceTerminalAdapter
           }
         #endif
-        return LocalTerminalServer.makeTerminalRuntimeAdapter()
+        return LocalTerminalServer.makeTerminalRuntimeAdapter(connection: .local(localServer))
       },
       terminalMetadataProjectionInvalidationObserver: {
         workspaceTabActionContextProjection?.refresh()
@@ -398,7 +410,7 @@ final class IbudoAppLaunch {
     self.gitBranchInputModalCoordinator = gitBranchInputModalCoordinator
     self.sshImportCoordinator = sshImportCoordinator
     self.sshProfileSearchRuntime = sshProfileSearchRuntime
-    LocalServerStartup.shared.didBecomeReady = sshProfileSearchRuntime.refresh
+    localServerStartup?.didBecomeReady = sshProfileSearchRuntime.refresh
     self.sshCredentialRuntime = sshCredentialRuntime
     self.sshCredentialSaveAuthorizationBridge = sshCredentialSaveAuthorizationBridge
     Self.sshCredentialProductionComposition = SSHCredentialProductionCompositionInstallation(

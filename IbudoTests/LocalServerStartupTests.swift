@@ -11,7 +11,7 @@ final class LocalServerStartupTests: XCTestCase {
     var readyCalls = 0
     var finishBinding: CheckedContinuation<Void, Never>?
     let startup = LocalServerStartup(
-      ensureRunning: { _ in false }, restartServer: { _ in },
+      ensureRunning: { false }, restartServer: {},
       prepareStorage: {
         await withCheckedContinuation { continuation in
           finishBinding = continuation
@@ -34,11 +34,11 @@ final class LocalServerStartupTests: XCTestCase {
   func testIncompatibleServerRestartBindsBeforeOpeningWorkspace() async {
     var calls: [String] = []
     let startup = LocalServerStartup(
-      ensureRunning: { _ in
+      ensureRunning: {
         calls.append("ensure")
         throw LocalServerService.IncompatibleServer()
       },
-      restartServer: { _ in calls.append("restart") },
+      restartServer: { calls.append("restart") },
       prepareStorage: { calls.append("bind") })
     startup.didRestart.append { calls.append("invalidate") }
     startup.didBecomeReady = { calls.append("refresh profiles") }
@@ -57,7 +57,7 @@ final class LocalServerStartupTests: XCTestCase {
   func testBindingFailureKeepsWorkspaceClosedAndRetryBindsAgain() async {
     var attempts = 0
     let startup = LocalServerStartup(
-      ensureRunning: { _ in false }, restartServer: { _ in },
+      ensureRunning: { false }, restartServer: {},
       prepareStorage: {
         attempts += 1
         if attempts == 1 { throw BindingFailure() }
@@ -76,7 +76,7 @@ final class LocalServerStartupTests: XCTestCase {
   func testKeepingCompatibleOutdatedServerStillBindsStorage() async {
     var bindings = 0
     let startup = LocalServerStartup(
-      ensureRunning: { _ in true }, restartServer: { _ in },
+      ensureRunning: { true }, restartServer: {},
       prepareStorage: { bindings += 1 })
 
     startup.begin()
@@ -91,8 +91,8 @@ final class LocalServerStartupTests: XCTestCase {
   func testOutdatedServerWithoutSessionMethodsRequiresExplicitRestart() async {
     var calls: [String] = []
     let startup = LocalServerStartup(
-      ensureRunning: { _ in true },
-      restartServer: { _ in calls.append("restart") },
+      ensureRunning: { true },
+      restartServer: { calls.append("restart") },
       prepareStorage: { calls.append("bind") },
       checkOutdatedServer: { throw ManagedSSHServerBootstrap.SessionMethodsMissing() })
 

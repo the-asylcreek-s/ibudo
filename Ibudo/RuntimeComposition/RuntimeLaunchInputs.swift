@@ -30,6 +30,9 @@ struct RuntimeLaunchInputs {
   let ssh: SSH
 
   struct Core {
+    let localServer: LocalServerService
+    let localServerStartup: LocalServerStartup?
+    let localBinding: ManagedSSHServerBootstrap?
     let configuration: ConfigurationBootstrapResult?
     let database: AppDatabase
     let runtimeTraceRecorder: RuntimeTraceRecorder?
