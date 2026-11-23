@@ -149,7 +149,6 @@ enum AppChromeStyle {
         )
       ]
     ).width
-
   }
 
   static func titlebarAccessoryWidth(
