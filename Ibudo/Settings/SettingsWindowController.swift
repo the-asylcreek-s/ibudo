@@ -43,11 +43,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
 
   required init?(coder: NSCoder) { nil }
 
-  func present() {
+  func present(addServer: Bool = false) {
     if NSApp.keyWindow !== window { previousWindow = NSApp.keyWindow }
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+    if addServer {
+      model.select(SettingsNavigationModel.serversCategory)
+      model.showsAddServer = true
+    }
   }
 
   func windowWillClose(_ notification: Notification) {

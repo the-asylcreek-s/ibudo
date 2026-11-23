@@ -1,7 +1,7 @@
 import Foundation
 
 extension IbudoRuntime {
-  func openSettings() {
+  func openSettings(addServer: Bool = false) {
     guard let settingsConfiguration else { return }
     CommandRoutingLaunchBootstrap.cancelPendingLeader(
       runtime: commandRoutingRuntime, because: .keyWindowChanged)
@@ -9,6 +9,6 @@ extension IbudoRuntime {
       settingsWindowController = SettingsWindowController(
         configuration: settingsConfiguration, remoteServers: remoteServers)
     }
-    settingsWindowController?.present()
+    settingsWindowController?.present(addServer: addServer)
   }
 }
