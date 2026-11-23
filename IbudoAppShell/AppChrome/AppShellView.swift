@@ -5,7 +5,11 @@ import IbudoPaneRuntime
 import SwiftUI
 
 struct AppShellView: View {
-  private let sidebarModes = RightSidebarModeDescriptor.defaultModes
+  private let workspaceGraphID: UUID?
+  private let workspaceActionsAvailable: Bool
+  private var sidebarModes: [RightSidebarModeDescriptor] {
+    workspaceActionsAvailable ? RightSidebarModeDescriptor.defaultModes : []
+  }
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
   private let removeComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
@@ -107,6 +111,8 @@ struct AppShellView: View {
     self.sessionLayoutUnsaved = { false }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
+    self.workspaceGraphID = nil
+    self.workspaceActionsAvailable = true
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelPresentation = { .unavailable }
@@ -225,6 +231,8 @@ struct AppShellView: View {
     },
     recordComposerFocusTrace: @escaping ComposerFocusTraceRecorder = { _, _ in },
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
+    workspaceGraphID: UUID? = nil,
+    workspaceActionsAvailable: Bool = true,
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
@@ -362,6 +370,8 @@ struct AppShellView: View {
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
+    self.workspaceGraphID = workspaceGraphID
+    self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -529,6 +539,7 @@ struct AppShellView: View {
           dispatchAction: dispatchWorkspaceTabAction,
           leadingInset: workspaceTabLeadingInset
         )
+        .id(workspaceGraphID)
       }
 
       CenterShellView(
@@ -542,6 +553,7 @@ struct AppShellView: View {
         recordComposerFocusTrace: recordComposerFocusTrace,
         focusRequests: composerFocusRequests
       )
+      .id(workspaceGraphID)
 
       StatusBarView(
         modes: sidebarModes,

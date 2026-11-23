@@ -18,6 +18,8 @@ final class IbudoAppLaunch {
     SSHCredentialProductionCompositionInstallation?
   static private(set) var sshSecretInsertionProductionRuntime: CommandRoutingRuntime?
 
+  @ObservationIgnored weak var workspaceWindow: NSWindow?
+
   let windowAppearanceController: WindowAppearanceController
   let snippetEditIntentState = SnippetsPanelEditIntentState()
   let sshProfilesPanelState = SSHProfilesPanelState()
@@ -235,6 +237,7 @@ final class IbudoAppLaunch {
       recorder: lifecycleRecorder
     )
     let windowMetadataCache = SessionWindowMetadataCache()
+    let localControlStore = isRunningUnderXCTest ? nil : LocalControlDiscoveryStore()
     let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer,
       localServerStartup: localServerStartup,
@@ -312,7 +315,12 @@ final class IbudoAppLaunch {
       // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
       paneContentIDGenerator: .uuid(),
       snippetsService: snippetsService,
-      localControlDiscoveryStore: isRunningUnderXCTest ? nil : LocalControlDiscoveryStore()
+      localControlDiscoveryStore: localControlStore,
+      localControlEndpointFactory: localControlStore.map { store in
+        RuntimeLaunchBootstrap.defaultLocalControlEndpointFactory(
+          discoveryStore: store, profileSearchRuntime: sshProfileSearchRuntime,
+          remoteServers: { [weak self] in self?.runtime?.remoteServers })
+      }
     )
     initializedRuntime.installActivityDiagnostics(
       storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
@@ -458,6 +466,7 @@ final class IbudoAppLaunch {
     }
     appDelegate.onMainWindowMetadataChanged = { window in
       windowMetadataCache.recordObservedWindow(window)
+      guard remoteServers.activeGraph == nil else { return }
       initializedRuntime.sessionPersistenceCoordinator?
         .scheduleDebouncedWrite(reason: "window.metadata")
     }

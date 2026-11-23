@@ -64,25 +64,29 @@ struct IbudoApp: App {
   var body: some Scene {
     WindowGroup {
       let currentActionContext = {
-        runtime?.currentActionContext(focusedWindowID: "main-window")
+        runtime?.activeActionContext(focusedWindowID: "main-window")
           ?? workspaceTabActionContextProjection?.actionContext(
             focusedWindowID: "main-window"
           )
           ?? ActionContextSnapshot()
       }
       let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
-        workspaceTabActionContextProjection?.model
+        runtime?.remoteServers.activeGraph?.tabStripModel
+          ?? workspaceTabActionContextProjection?.model
           ?? runtime?.selectedWorkspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
-        workspaceTabActionContextProjection?.selectedComposerProjection
+        guard runtime?.remoteServers.activeGraph == nil else { return nil }
+        return workspaceTabActionContextProjection?.selectedComposerProjection
           ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
       }
       let workspaceSwitcherModel: @MainActor @Sendable () -> WorkspaceSwitcherModel = {
-        workspaceTabActionContextProjection?.workspaceSwitcherModel
+        let local =
+          workspaceTabActionContextProjection?.workspaceSwitcherModel
           ?? runtime?.workspaceStore.workspaceSwitcherModel()
           ?? .placeholder
+        return runtime?.remoteServers.switcherModel(local: local) ?? local
       }
       let dispatchWorkspaceAction:
         @MainActor @Sendable (
@@ -98,41 +102,53 @@ struct IbudoApp: App {
             )
           }
 
-          if let result = dispatchCloseActionIfAsync(
-            request, context: currentActionContext(), confirmation: confirmation, runtime: runtime,
-            source: "workspace_switcher",
-            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
-            refresh: { workspaceTabActionContextProjection?.refresh() }
-          ) {
+          if request.id == "servers.add" {
+            return runtime.actionDispatcher.dispatch(
+              request, context: currentActionContext(), confirmation: confirmation)
+          }
+          return RemoteServersRuntime.$actionTarget.withValue(.local) {
+            if let result = dispatchCloseActionIfAsync(
+              request, context: runtime.currentActionContext(focusedWindowID: "main-window"),
+              confirmation: confirmation, runtime: runtime,
+              source: "workspace_switcher",
+              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+              refresh: { workspaceTabActionContextProjection?.refresh() }
+            ) {
+              return result
+            }
+            let result = runtime.commandRoutingRuntime
+              .dispatchSuppressingActionMediatedObservations(request) {
+                workspaceTabActionContextProjection?.dispatchWorkspaceAction(
+                  request,
+                  confirmation: confirmation,
+                  focusedWindowID: "main-window"
+                ) { request, context, confirmation in
+                  RuntimeLaunchBootstrap.dispatchWithTrace(
+                    request,
+                    context: context,
+                    runtime: runtime.commandRoutingRuntime,
+                    source: "workspace_switcher",
+                    confirmation: confirmation,
+                    tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                  )
+                }
+                  ?? RuntimeLaunchBootstrap.dispatchWithTrace(
+                    request,
+                    context: runtime.currentActionContext(focusedWindowID: "main-window"),
+                    runtime: runtime.commandRoutingRuntime,
+                    source: "workspace_switcher",
+                    confirmation: confirmation,
+                    tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                  )
+              }
+            if case .succeeded = result,
+              request.id == "workspace.select" || request.id == "workspace.create"
+            {
+              runtime.remoteServers.activateLocal()
+            }
+            observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
             return result
           }
-          let result = runtime.commandRoutingRuntime
-            .dispatchSuppressingActionMediatedObservations(request) {
-              workspaceTabActionContextProjection?.dispatchWorkspaceAction(
-                request,
-                confirmation: confirmation,
-                focusedWindowID: "main-window"
-              ) { request, context, confirmation in
-                RuntimeLaunchBootstrap.dispatchWithTrace(
-                  request,
-                  context: context,
-                  runtime: runtime.commandRoutingRuntime,
-                  source: "workspace_switcher",
-                  confirmation: confirmation,
-                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-                )
-              }
-                ?? RuntimeLaunchBootstrap.dispatchWithTrace(
-                  request,
-                  context: currentActionContext(),
-                  runtime: runtime.commandRoutingRuntime,
-                  source: "workspace_switcher",
-                  confirmation: confirmation,
-                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-                )
-            }
-          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
-          return result
         }
       let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult =
         {
@@ -146,6 +162,13 @@ struct IbudoApp: App {
             )
           }
           let context = currentActionContext()
+          if runtime.remoteServers.activeGraph != nil {
+            return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+              request, context: context, runtime: runtime.commandRoutingRuntime,
+              source: "workspace_tab_strip",
+              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+              confirmAction: { prompt, _, _ in RuntimeLaunchBootstrap.confirmAction(prompt) })
+          }
           if let result = dispatchCloseActionIfAsync(
             request, context: context, runtime: runtime, source: "workspace_tab",
             tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
@@ -265,7 +288,9 @@ struct IbudoApp: App {
             runtime: runtime, attributes: attributes, status: status)
         }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
-        guard let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState else {
+        guard runtime?.remoteServers.activeGraph == nil,
+          let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState
+        else {
           return RightSidebarPresentationState()
         }
         return RightSidebarPresentationState(
@@ -324,6 +349,7 @@ struct IbudoApp: App {
         return result
       }
       let onWindowResolved: (NSWindow) -> Void = { window in
+        launch.workspaceWindow = window
         runtime?.focusTransitionCoordinator.bindMainWindow(window)
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
         runtime?.bindBrowserMainWindow(window)
@@ -337,6 +363,20 @@ struct IbudoApp: App {
           to: window,
           workspaceSwitcherModel: workspaceSwitcherModel,
           workspaceTabStripModel: workspaceTabStripModel,
+          workspaceGraphID: { runtime?.activeGraphID },
+          dispatchRemoteWorkspaceAction: { action, confirmation in
+            guard let runtime else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+            if runtime.remoteServers.activeGraph == nil {
+              switch action {
+              case .select, .create:
+                if runtime.commandPaletteController.isOpen {
+                  runtime.commandPaletteController.close()
+                }
+              default: break
+              }
+            }
+            return runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+          },
           onWorkspaceTabDragCancelled: { workspaceID, event in
             guard let runtime else { return }
             WorkspaceTabReorderReporter(
@@ -424,13 +464,17 @@ struct IbudoApp: App {
         )
         if let runtime {
           appDelegate.onOpenFiles = { [weak window] urls in
+            guard runtime.remoteServers.activeGraph == nil else { return }
             runtime.openExternalFiles(urls, fallbackWindow: window)
           }
         }
       }
-      LocalServerStartupView(startup: launch.localServerStartup, prepareWorkspace: {
-        try await launch.loadWorkspace(appDelegate: appDelegate)
-      }) {
+      LocalServerStartupView(
+        startup: launch.localServerStartup,
+        prepareWorkspace: {
+          try await launch.loadWorkspace(appDelegate: appDelegate)
+        }
+      ) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
           currentActionContext: currentActionContext,
@@ -438,9 +482,15 @@ struct IbudoApp: App {
             runtime?.currentActionContextSnapshot(focusedWindowID: "main-window")
               ?? ActionContextSnapshot()
           },
-          imagePastePresentation: runtime?.imagePasteOwner?.presentation,
+          imagePastePresentation: runtime?.remoteServers.activeGraph == nil
+            ? runtime?.imagePasteOwner?.presentation : nil,
+          workspaceGraphID: runtime?.activeGraphID,
+          workspaceActionsAvailable: runtime?.remoteServers.activeGraph == nil,
           sessionLayoutUnsaved: {
-            runtime?.sessionPersistenceCoordinator?.layoutUnsaved ?? false
+            if let graph = runtime?.remoteServers.activeGraph {
+              return graph.sessionPersistenceCoordinator.layoutUnsaved
+            }
+            return runtime?.sessionPersistenceCoordinator?.layoutUnsaved ?? false
           },
           leaderKeyIsPending: {
             runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
@@ -461,7 +511,8 @@ struct IbudoApp: App {
           dispatchComposerAction: dispatchComposerAction,
           recordComposerFocusTrace: recordComposerFocusTrace,
           currentBonsplitSurface: { _ in
-            workspaceTabActionContextProjection?.selectedBonsplitSurface()
+            if let graph = runtime?.remoteServers.activeGraph { return graph.selectedSurface() }
+            return workspaceTabActionContextProjection?.selectedBonsplitSurface()
           },
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
@@ -600,7 +651,8 @@ struct IbudoApp: App {
           loadConfiguredSSHCredentials: { profileID in
             try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
           },
-          focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
+          focusTransitionCoordinator: runtime?.remoteServers.activeGraph == nil
+            ? runtime?.focusTransitionCoordinator : nil,
           snippetEditIntentState: snippetEditIntentState,
           sshProfileActionPresentationState: sshProfileActionPresentationState,
           sshImportPreviewState: sshImportPreviewState,
@@ -618,6 +670,24 @@ struct IbudoApp: App {
           refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
           onWindowResolved: onWindowResolved
         )
+        .onChange(of: workspaceSwitcherModel()) {
+          windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
+        }
+        .onChange(of: workspaceTabStripModel()) {
+          windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
+        }
+        .onChange(of: runtime?.activeGraphID) {
+          guard let runtime else { return }
+          if runtime.commandPaletteController.isOpen { runtime.commandPaletteController.close() }
+          runtime.focusActiveWorkspace(in: launch.workspaceWindow)
+          windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
+        }
+        .onChange(of: runtime?.commandPaletteController.isOpen) { _, isOpen in
+          guard isOpen == false, let runtime, runtime.remoteServers.activeGraph != nil else {
+            return
+          }
+          runtime.focusActiveWorkspace(in: launch.workspaceWindow)
+        }
         .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
       }
     }
@@ -628,7 +698,7 @@ struct IbudoApp: App {
         newTabMenuButton
         openBrowserMenuButton
         commandPaletteMenuButton
-        uploadFilesMenuButton
+        uploadFilesMenuButton.disabled(runtime?.remoteServers.activeGraph != nil)
         Divider()
         viewMenuCommands
       }

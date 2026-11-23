@@ -34,7 +34,7 @@ typealias LocalControlAsyncActionRunner =
 
 @MainActor
 struct LocalControlDispatchBridge {
-  let resolver: LocalControlTargetResolver
+  var resolver: LocalControlTargetResolver
   let dispatcher: ActionDispatcher
   private let runAction: LocalControlActionRunner
   private let runActionAsync: LocalControlAsyncActionRunner

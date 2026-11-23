@@ -38,6 +38,33 @@ final class IbudoRuntime {
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
   lazy var remoteServers = RemoteServersRuntime(client: localServer.client)
+  let localGraphID = UUID()
+
+  var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
+
+  func activeActionContext(focusedWindowID: String?) -> ActionContextSnapshot {
+    if let graph = remoteServers.activeGraph {
+      return graph.actionContext(focusedWindowID: focusedWindowID)
+    }
+    return currentActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func focusActiveWorkspace(in window: NSWindow?) {
+    let graph = remoteServers.activeGraph
+    AppShellRouteContextProvider.focusTransitionCoordinator =
+      graph == nil ? focusTransitionCoordinator : nil
+    if let graph {
+      if let window { graph.terminalRuntimeRegistry.bindMainWindow(window) }
+      graph.focusSelectedPane()
+    } else if let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
+      let tab = selectedWorkspaceTabStore.selectedTab
+    {
+      _ = focusPaneKeyboardOwner(
+        pane, tabID: tab.id, context: currentActionContext(focusedWindowID: "main-window"),
+        reason: .paneFocusAction)
+    }
+  }
+
   let localServer: LocalServerService
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase

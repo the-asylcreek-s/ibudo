@@ -326,7 +326,8 @@ extension CommandRoutingLaunchBootstrap {
       }
     },
     makeMonitor: CommandRoutingMonitorFactory = { route, eventFilter in
-      AppShortcutMonitor(route: route, eventFilter: eventFilter,
+      AppShortcutMonitor(
+        route: route, eventFilter: eventFilter,
         handleUnadapted: dispatchUnadaptedPaletteEvent)
     },
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
@@ -392,7 +393,9 @@ extension CommandRoutingLaunchBootstrap {
 
   static func dispatchUnadaptedPaletteEvent(_ event: NSEvent) -> Bool {
     if paletteAlreadyConsumed(event) { return true }
-    guard event.type == .keyDown, CommandPaletteKeyboardInput.owns(event.window) else { return false }
+    guard event.type == .keyDown, CommandPaletteKeyboardInput.owns(event.window) else {
+      return false
+    }
     recordKeyboardMenuFallbackHandled(event, paletteOwned: true)
     return CommandPaletteKeyboardInput.handleUnadapted(event)
   }
@@ -417,41 +420,44 @@ extension CommandRoutingLaunchBootstrap {
     confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ActionDispatchResult {
-    let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime,
-        source: source,
-        tracing: tracing
-      )
-    }
-    if !SSHSecretInsertionActionID.contains(request.id) {
-      postDispatchObserver?(request, result)
-    }
+    let target = RemoteServersRuntime.actionTarget ?? runtime.captureWorkspaceActionTarget()
+    return RemoteServersRuntime.$actionTarget.withValue(target) {
+      let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: context,
+          runtime: runtime,
+          source: source,
+          tracing: tracing
+        )
+      }
+      if !SSHSecretInsertionActionID.contains(request.id) {
+        postDispatchObserver?(request, result)
+      }
 
-    guard case .requiresConfirmation(let prompt) = result else {
-      return result
-    }
+      guard case .requiresConfirmation(let prompt) = result else {
+        return result
+      }
 
-    guard confirmAction(prompt, request, context) else {
-      return result
-    }
+      guard confirmAction(prompt, request, context) else {
+        return result
+      }
 
-    let confirmedResult = runtime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime,
-        source: source,
-        confirmation: .confirmed(prompt.id),
-        tracing: tracing
-      )
+      let confirmedResult = runtime.dispatchSuppressingActionMediatedObservations(request) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: context,
+          runtime: runtime,
+          source: source,
+          confirmation: .confirmed(prompt.id),
+          tracing: tracing
+        )
+      }
+      if !SSHSecretInsertionActionID.contains(request.id) {
+        postDispatchObserver?(request, confirmedResult)
+      }
+      return confirmedResult
     }
-    if !SSHSecretInsertionActionID.contains(request.id) {
-      postDispatchObserver?(request, confirmedResult)
-    }
-    return confirmedResult
   }
 
   @MainActor

@@ -43,10 +43,10 @@ typealias LocalControlContextReadPreflight =
 @MainActor
 struct LocalControlEndpoint {
   let identity: LocalControlRuntimeIdentity
-  let workspaceStore: WorkspaceStore
+  var workspaceStore: WorkspaceStore
   let bundleID: String
   let pid: Int32
-  let bridge: LocalControlDispatchBridge
+  var bridge: LocalControlDispatchBridge
   let traceRecorder: LocalControlTraceRecorder
   var nvimTraceRecorder: NvimRuntimeTraceRecorder?
   var tmuxTraceRecorder: TmuxRuntimeTraceRecorder?
@@ -56,6 +56,21 @@ struct LocalControlEndpoint {
   var sourcePolicy = LocalControlSourcePolicy()
   var sshProfilesSnapshot: @MainActor () -> SSHProfilesRuntimeSnapshot = { .initialLoading }
   var reads = LocalControlReads()
+  var remoteServers: @MainActor () -> RemoteServersRuntime? = { nil }
+
+  private func scope(for request: LocalControlRequest) -> (Self, RemoteServersRuntime.ActionTarget?)
+  {
+    guard let servers = remoteServers() else { return (self, nil) }
+    guard let graph = servers.localControlGraph(for: request.address, local: workspaceStore) else {
+      return (self, .local)
+    }
+    var scoped = self
+    scoped.workspaceStore = graph.workspaceStore
+    scoped.bridge.resolver = LocalControlTargetResolver(
+      workspaceStore: graph.workspaceStore, identity: identity)
+    scoped.contextPreflight = nil
+    return (scoped, .forwarded(graph))
+  }
 
   func handle(_ data: Data) -> Data {
     let request: LocalControlRequest
@@ -74,10 +89,19 @@ struct LocalControlEndpoint {
       return response.encoded()
     }
 
+    let (endpoint, target) = scope(for: request)
+    return RemoteServersRuntime.$actionTarget.withValue(target) {
+      endpoint.handle(request)
+    }
+  }
+
+  private func handle(_ request: LocalControlRequest) -> Data {
     let response: LocalControlResponse
     var targetHandles: [String: String] = [:]
     if let sourceError = sourcePolicy.validate(request.source) {
       response = failure(requestID: request.requestID, error: sourceError)
+    } else if let refusal = forwardedEndpointRefusal(request) {
+      response = refusal
     } else {
       switch request.intent {
       case .endpoint(let intent):
@@ -91,7 +115,8 @@ struct LocalControlEndpoint {
       }
     }
     if case .action(.run, let action) = request.intent,
-      action.id == "tool.nvim.add_comment", !response.ok {
+      action.id == "tool.nvim.add_comment", !response.ok
+    {
       nvimLifecycle.commentFailure(request, response)
     }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
@@ -115,10 +140,19 @@ struct LocalControlEndpoint {
       return response.encoded()
     }
 
+    let (endpoint, target) = scope(for: request)
+    return await RemoteServersRuntime.$actionTarget.withValue(target) {
+      await endpoint.handleAsync(request)
+    }
+  }
+
+  private func handleAsync(_ request: LocalControlRequest) async -> Data {
     let response: LocalControlResponse
     var targetHandles: [String: String] = [:]
     if let sourceError = sourcePolicy.validate(request.source) {
       response = failure(requestID: request.requestID, error: sourceError)
+    } else if let refusal = forwardedEndpointRefusal(request) {
+      response = refusal
     } else if case .endpoint(.contextCurrent) = request.intent {
       let result = await contextCurrentResponse(request: request)
       response = result.response
@@ -137,11 +171,27 @@ struct LocalControlEndpoint {
       }
     }
     if case .action(.run, let action) = request.intent,
-      action.id == "tool.nvim.add_comment", !response.ok {
+      action.id == "tool.nvim.add_comment", !response.ok
+    {
       nvimLifecycle.commentFailure(request, response)
     }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
     return response.encoded()
+  }
+
+  private func forwardedEndpointRefusal(_ request: LocalControlRequest) -> LocalControlResponse? {
+    guard case .forwarded = RemoteServersRuntime.actionTarget,
+      case .endpoint(let intent) = request.intent
+    else { return nil }
+    switch intent {
+    case .appPing, .appIdentify, .appCapabilities, .actionsList, .operationStatus,
+      .contextCurrent, .layoutGet, .settingsGet, .composerDraftGet:
+      return nil
+    default:
+      return .localControlDispatchResponse(
+        requestID: request.requestID,
+        result: .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    }
   }
 
   private func endpointResponse(
@@ -332,7 +382,8 @@ struct LocalControlEndpoint {
         return (.failure(requestID: request.requestID, code: .invalidPayload), [:])
       }
       do {
-        let result = try await bridge.dispatcher.dispatchAsync(action, context: target.actionContext)
+        let result = try await bridge.dispatcher.dispatchAsync(
+          action, context: target.actionContext)
         return (.localControlDispatchResponse(requestID: request.requestID, result: result), [:])
       } catch {
         return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
@@ -451,7 +502,9 @@ struct LocalControlEndpoint {
     request: LocalControlRequest,
     action: LocalControlNormalizedAction
   ) -> LocalControlRequestError? {
-    guard ["tool.nvim.open_file", "tool.nvim.open_file_in_ibudo", "tool.nvim.add_comment"].contains(action.request.id)
+    guard
+      ["tool.nvim.open_file", "tool.nvim.open_file_in_ibudo", "tool.nvim.add_comment"].contains(
+        action.request.id)
     else {
       return nil
     }

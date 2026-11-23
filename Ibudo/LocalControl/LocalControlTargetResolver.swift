@@ -42,8 +42,25 @@ struct LocalControlTargetResolver {
     freshness: LocalControlFreshnessRequirement
   ) throws -> LocalControlResolvedTarget {
     try resolveWindow(address?.window)
-    let workspace = try resolveWorkspace(address?.workspace)
-    let tab = try resolveTab(address?.workspaceTab, in: workspace)
+    let paneOwner = address?.pane.flatMap {
+      raw -> (workspaceID: WorkspaceID, tabID: WorkspaceTabID)? in
+      guard case .pane(let id)? = try? LocalControlHandle.parse(raw),
+        let owner = workspaceStore.workspace(containingPaneContentID: PaneContentID(id)),
+        let tabID = owner.workspaceTabID
+      else { return nil }
+      return (owner.workspaceID, tabID)
+    }
+    let tabOwner = address?.workspaceTab.flatMap { raw -> WorkspaceID? in
+      guard case .tab(let id)? = try? LocalControlHandle.parse(raw) else { return nil }
+      return workspaceStore.workspace(containingTabID: WorkspaceTabID(id))?.workspaceID
+    }
+    let owningWorkspace = tabOwner ?? paneOwner?.workspaceID
+    let workspace = try resolveWorkspace(
+      address?.workspace
+        ?? owningWorkspace.map { LocalControlHandle.workspace($0.rawValue).rawValue })
+    let tab = try resolveTab(
+      address?.workspaceTab ?? paneOwner.map { LocalControlHandle.tab($0.tabID.rawValue).rawValue },
+      in: workspace)
     let pane = try resolvePane(
       address?.pane,
       in: tab.record,
