@@ -105,11 +105,14 @@ final class IbudoAppLaunch {
     do {
       let loaded = try await LocalTerminalServer.readSession(
         afterCleaningUp: service, on: localServer)
+      let databaseURL = storageBootstrap.result.databaseURL
+      let viewState = SessionViewStateStore(
+        root: databaseURL.deletingLastPathComponent(), serverID: service.serverID)
       try compose(
-        rows: loaded.snapshot.storageRows,
+        rows: viewState.load(loaded.snapshot.storageRows),
         serverSessionPersistence: ServerSessionPersistence(
           localServer: localServer, service: service, revision: loaded.sessionRevision,
-          database: storageBootstrap.result.database),
+          database: storageBootstrap.result.database, viewState: viewState),
         appDelegate: appDelegate)
     } catch {
       recordLaunchFailure(error)

@@ -21,7 +21,9 @@ final class ServerSessionPersistence {
   let localServer: LocalServerService
   private let service: ServerSessionService
   private let database: AppDatabase
+  private let viewState: SessionViewStateStore?
   private var revision: String
+  private var sharedBaseline: SessionRowSnapshot?
   private var pending: Write?
   private var worker: Task<Void, Never>?
   private var resetting = false
@@ -30,12 +32,24 @@ final class ServerSessionPersistence {
 
   init(
     localServer: LocalServerService, service: ServerSessionService, revision: String,
-    database: AppDatabase
+    database: AppDatabase, viewState: SessionViewStateStore? = nil
   ) {
     self.localServer = localServer
     self.service = service
     self.revision = revision
     self.database = database
+    self.viewState = viewState
+  }
+
+  var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
+
+  func seedSharedBaseline(_ snapshot: SessionRowSnapshot) {
+    sharedBaseline = try? SessionViewStateRows.sharedContent(snapshot)
+  }
+
+  func matchesSharedBaseline(_ snapshot: SessionRowSnapshot) -> Bool {
+    guard let sharedBaseline else { return false }
+    return (try? SessionViewStateRows.sharedContent(snapshot)) == sharedBaseline
   }
 
   @discardableResult
@@ -46,6 +60,7 @@ final class ServerSessionPersistence {
       complete(.failure(CancellationError()))
       return false
     }
+    viewState?.capture(snapshot)
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
     if worker == nil {
@@ -92,6 +107,8 @@ final class ServerSessionPersistence {
     } catch ServerServiceError.remote("session_conflict", _) {
       try await resetCurrentRows()
     }
+    sharedBaseline = nil
+    viewState?.clearAfterReset()
   }
 
   private func resetCurrentRows() async throws {
@@ -107,9 +124,21 @@ final class ServerSessionPersistence {
     while !failed, let write = pending {
       pending = nil
       do {
+        // If the rows cannot be stripped they are sent as captured: a view-state problem must
+        // not stop layout saves.
+        let stripped =
+          usesLocalViewState ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
+        let comparison =
+          stripped == nil ? nil : (try? SessionViewStateRows.sharedContent(write.snapshot))
+        if let comparison, comparison == sharedBaseline {
+          write.complete(.success(()))
+          continue
+        }
+        let rows = stripped ?? write.snapshot
         let reply = try await service.replace(
-          ServerSessionSnapshot(rows: write.snapshot), expectedRevision: revision)
+          ServerSessionSnapshot(rows: rows), expectedRevision: revision)
         accept(reply)
+        sharedBaseline = comparison
         write.complete(.success(()))
       } catch {
         fail(error)

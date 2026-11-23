@@ -341,6 +341,14 @@ final class SessionPersistenceCoordinator {
     preservingStartupRows = true
   }
 
+  func seedServerBaselineIfPreservingStartupRows() {
+    guard preservingStartupRows, let serverSessionPersistence,
+      serverSessionPersistence.usesLocalViewState,
+      let snapshot = captureSnapshot(reason: "startup_baseline")
+    else { return }
+    serverSessionPersistence.seedSharedBaseline(snapshot)
+  }
+
   func finishStartupPreservation() {
     preservingStartupRows = false
   }
@@ -366,6 +374,9 @@ final class SessionPersistenceCoordinator {
     do {
       guard let serverSessionPersistence else { throw ServerServiceError.unsupported }
       try await serverSessionPersistence.reset()
+      if let snapshot = captureSnapshot(reason: "reset_baseline") {
+        serverSessionPersistence.seedSharedBaseline(snapshot)
+      }
       recordResetSuccess()
     } catch {
       recordResetFailure(error)
@@ -462,6 +473,11 @@ final class SessionPersistenceCoordinator {
       return .skippedNonBaseSnapshot
     }
     guard let rowSnapshot = captureSnapshot(reason: reason, from: snapshot) else {
+      return .skipped
+    }
+    if (preservingStartupRows || suppressingGenericWritesAfterReset),
+      serverSessionPersistence?.matchesSharedBaseline(rowSnapshot) == true
+    {
       return .skipped
     }
     guard write(reason: reason, snapshot: rowSnapshot) else {

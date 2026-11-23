@@ -7,6 +7,8 @@ public struct ServerSessionService: Sendable {
 
   private let exchange: ServerExchange
 
+  public var serverID: String { exchange.identity.serverID }
+
   public init(client: ServerServiceClient, identity: ServerIdentity) {
     exchange = ServerExchange(namespace: "session", client: client, identity: identity)
   }
