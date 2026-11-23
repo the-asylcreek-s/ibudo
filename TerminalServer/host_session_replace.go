@@ -92,6 +92,16 @@ func (s sessionSnapshot) valid() bool {
 }
 
 func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, binding hostStorageBinding, previous, next sessionSnapshot, output io.Writer) error {
+	if err := deleteSessionSnapshot(ctx, tx); err != nil {
+		return err
+	}
+	if err := insertSessionSnapshot(ctx, tx, next); err != nil {
+		return err
+	}
+	return h.stageSessionMutation(ctx, tx, binding, previous, next, output)
+}
+
+func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, binding hostStorageBinding, previous, next sessionSnapshot, output io.Writer) error {
 	tabs := make(map[string]bool, len(next.WorkspaceTabs))
 	for _, row := range next.WorkspaceTabs {
 		tabs[row.ID] = true
@@ -101,12 +111,6 @@ func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, b
 		if !tabs[row.ID] {
 			removed = append(removed, sessionRemovedTab{row.WorkspaceID, row.ID})
 		}
-	}
-	if err := deleteSessionSnapshot(ctx, tx); err != nil {
-		return err
-	}
-	if err := insertSessionSnapshot(ctx, tx, next); err != nil {
-		return err
 	}
 	stored, err := readSessionSnapshot(ctx, tx)
 	if err != nil {

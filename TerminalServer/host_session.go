@@ -128,6 +128,7 @@ func (h *hostServices) sessionRevision(binding hostStorageBinding, snapshot sess
 type sessionReadResult struct {
 	SessionRevision string          `json:"sessionRevision"`
 	Snapshot        sessionSnapshot `json:"snapshot"`
+	ResetTerminals  []string        `json:"resetTerminals"`
 }
 
 func decodeSessionRequest[T any](input io.Reader) *T {
@@ -142,6 +143,8 @@ func decodeSessionRequest[T any](input io.Reader) *T {
 
 func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
 	var replacement *sessionReplaceRequest
+	var reset *sessionResetRequest
+	var acknowledgement *sessionResetKeys
 	switch method {
 	case "read":
 		if decodeSessionRequest[struct{}](input) == nil {
@@ -150,6 +153,16 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	case "replace":
 		replacement = decodeSessionRequest[sessionReplaceRequest](input)
 		if replacement == nil || replacement.ExpectedSessionRevision == "" || !replacement.Snapshot.valid() {
+			return 0, "invalid_request"
+		}
+	case "reset":
+		reset = decodeSessionRequest[sessionResetRequest](input)
+		if reset == nil || reset.ExpectedSessionRevision == "" || !reset.sessionResetKeys.valid() {
+			return 0, "invalid_request"
+		}
+	case "acknowledgeReset":
+		acknowledgement = decodeSessionRequest[sessionResetKeys](input)
+		if acknowledgement == nil || acknowledgement.ResetTerminals == nil {
 			return 0, "invalid_request"
 		}
 	default:
@@ -161,11 +174,17 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
 	err := h.storage.withBoundDatabase(ctx, func(db *sql.DB, binding hostStorageBinding) error {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: replacement == nil})
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: method == "read"})
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
+		if acknowledgement != nil {
+			if err := acknowledgeSessionReset(ctx, tx, acknowledgement.ResetTerminals, output); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
 		snapshot, err := readSessionSnapshot(ctx, tx)
 		if err != nil {
 			return err
@@ -174,20 +193,34 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if err != nil {
 			return err
 		}
-		if replacement == nil {
-			return json.NewEncoder(output).Encode(sessionReadResult{token, snapshot})
-		}
-		if token != replacement.ExpectedSessionRevision {
-			return errSessionConflict
-		}
-		if err := h.replaceSessionSnapshot(ctx, tx, binding, snapshot, replacement.Snapshot, output); err != nil {
-			return err
+		switch method {
+		case "read":
+			keys, err := sessionRows(ctx, tx, "SELECT id FROM session_reset_terminals ORDER BY id",
+				func(key *string) []any { return []any{key} })
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(output).Encode(sessionReadResult{token, snapshot, keys})
+		case "replace":
+			if token != replacement.ExpectedSessionRevision {
+				return errSessionConflict
+			}
+			if err := h.replaceSessionSnapshot(ctx, tx, binding, snapshot, replacement.Snapshot, output); err != nil {
+				return err
+			}
+		case "reset":
+			if token != reset.ExpectedSessionRevision {
+				return errSessionConflict
+			}
+			if err := h.resetSessionSnapshot(ctx, tx, binding, snapshot, reset.ResetTerminals, output); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	})
 	switch {
 	case err == nil:
-		if replacement != nil {
+		if replacement != nil || reset != nil {
 			h.sessionCounter++
 			revision = h.invalidate()
 		}

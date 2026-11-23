@@ -200,7 +200,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release":
 		var code string
 		result, code = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
-			[]string{"read", "replace"}, h.writeSessionOperation)
+			[]string{"read", "replace", "reset", "acknowledgeReset"}, h.writeSessionOperation)
 		if code != "" {
 			return fail(code, "Session exchange: "+code)
 		}

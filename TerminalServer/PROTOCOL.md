@@ -138,14 +138,13 @@ chunks are restored before parser continuation. Animation playback and relative
 placements are not covered by this replay path; this is not a binary graphics
 state snapshot. The existing direct-only image transport policy remains in place.
 
-Session reset keeps open terminals running. In the GUI database, reset records
-local terminal IDs in `session_reset_terminals` in the same transaction that
-clears saved layouts. On next launch, before constructing terminal runtimes, the
-app excludes IDs saved again and invokes the packaged helper with
-`--close-terminals --socket PATH`, supplying a JSON array of IDs on stdin. The
-helper uses the existing `hello`/`terminate` protocol and waits for each close
-acknowledgement. An absent server needs no process cleanup and is not started.
-Failures retain the database intent for retry; acknowledged cleanup is idempotent.
+Session reset keeps open terminals running. The session service records local,
+managed SSH and pending SSH cleanup keys in `session_reset_terminals` as it
+clears saved layouts. At startup, the app filters out keys re-adopted by the
+saved layout and invokes the packaged helper with `--close-terminals --socket
+PATH`, supplying the remaining keys as a JSON array. Local terminals use
+`hello` and `terminate`; SSH resources use their existing close operations.
+The app acknowledges cleanup after the helper reports success.
 
 ## Host services v1
 
@@ -228,3 +227,15 @@ row structure and compares the revision inside the SQLite write transaction.
 A stale revision returns `session_conflict` without changing rows or publishing
 an invalidation. A successful commit advances both the session revision and
 the host cursor. Reset intents and other tables stay outside the replacement.
+
+`read` also includes `resetTerminals`, an array of stored cleanup keys ordered
+by ID. The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
+and returns the same result shape as `replace`. It clears the layout and queues
+the supplied keys in one revision-checked transaction. Duplicate keys are ignored.
+`acknowledgeReset` accepts `{resetTerminals}` and returns `{}`. It deletes the
+supplied keys idempotently without advancing the layout revision or host cursor.
+
+The app derives keys and excludes re-adopted local terminals and managed or
+pending SSH resources. It closes resources through the existing helper before
+acknowledging successfully cleaned or obsolete keys. The server treats keys
+as opaque text and leaves terminal closing to the app.
