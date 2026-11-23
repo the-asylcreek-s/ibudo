@@ -410,6 +410,17 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
+      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let dispatchContext: ActionContextSnapshot
+      if case .forwarded(let graph) = target, context.workspaceTab == nil,
+        request.id == "file_preview.open" || request.id == "file_tree.copy_path"
+          || request.id == "file_tree.copy_relative_path"
+      {
+        // Opening the palette on a forwarded workspace captures only the window for local focus.
+        dispatchContext = graph.actionContext(focusedWindowID: context.focusedWindowID)
+      } else {
+        dispatchContext = context
+      }
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
         isSecretInsertion
@@ -425,15 +436,14 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: context, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
-      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
       let result = RemoteServersRuntime.$actionTarget.withValue(target) {
         trace.commandRoutingRuntime
           .dispatchSuppressingActionMediatedObservations(request) {
             RuntimeLaunchBootstrap.dispatchWithTrace(
               request,
-              context: context,
+              context: dispatchContext,
               runtime: trace.commandRoutingRuntime,
               source: "command_palette",
               confirmation: confirmation,
