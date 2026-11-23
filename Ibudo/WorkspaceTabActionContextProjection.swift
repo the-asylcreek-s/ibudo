@@ -570,7 +570,9 @@ public final class WorkspaceTabActionContextProjection {
       reservePane: { [workspaceTabStore] sourcePaneContentID in
         workspaceTabStore.reservePlaceholderPaneIdentity(
           for: tab.id,
-          inheritingFrom: sourcePaneContentID
+          inheritingFrom: sourcePaneContentID,
+          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
+          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) }
         )
       },
       applySnapshot: {

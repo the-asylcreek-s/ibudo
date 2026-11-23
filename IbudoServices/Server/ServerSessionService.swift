@@ -76,10 +76,12 @@ public struct ServerSessionService: Sendable {
   }
 
   public func replace(
-    _ snapshot: ServerSessionSnapshot, expectedRevision: String
+    _ snapshot: ServerSessionSnapshot, expectedRevision: String, removedTerminalIDs: [String]? = nil
   ) async throws -> MutationResult {
     try await mutate(
-      "replace", request: Replace(expectedSessionRevision: expectedRevision, snapshot: snapshot),
+      "replace", request: Replace(
+        expectedSessionRevision: expectedRevision, snapshot: snapshot,
+        removedTerminalIDs: removedTerminalIDs),
       returning: MutationResult.self)
   }
 
@@ -139,6 +141,7 @@ public struct ServerSessionService: Sendable {
   private struct Replace: Encodable, Sendable {
     let expectedSessionRevision: String
     let snapshot: ServerSessionSnapshot
+    let removedTerminalIDs: [String]?
   }
   private struct Reset: Encodable, Sendable {
     let expectedSessionRevision: String

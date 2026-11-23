@@ -364,6 +364,7 @@ extension PaneActionHandlers {
         confirmation: confirmation,
         managedSSHPaneIDs: runtime.terminalRuntimeBootstrap?.managedSSHPaneIDs(
           in: Set([target.paneID].compactMap { $0 })) ?? [],
+        managedSSHCloseAcknowledged: SessionPersistenceCoordinator.replayingAcknowledgedClose,
         onPaneClosed: runtime.onPaneClosed,
         onTabClosed: runtime.onTabClosed,
         claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,

@@ -384,6 +384,7 @@ final class IbudoAppLaunch {
         )
       },
       onPaneContentClosed: { paneID in
+        serverSessionPersistence?.recordOrdinaryRemoval(paneID)
         initializedRuntime.removeTerminalContextProviders(for: paneID)
         initializedRuntime.releaseBrowserRuntime(for: paneID)
         initializedRuntime.releaseDiffRuntime(for: paneID)
