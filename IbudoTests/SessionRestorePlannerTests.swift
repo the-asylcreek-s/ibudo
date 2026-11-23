@@ -545,6 +545,56 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertTrue(recovered.containsRestorableStructure)
   }
 
+  func testViewStateRoundTripsLegacyPlanAndIgnoresRemovedTab() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let legacy = try SessionRestoreFixture.legacyFlatRows(
+      selectedTabID: "tab-b",
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: "tab-a", focusedPaneID: "pane-a",
+          sidebarState: RightSidebarTabState(
+            activeMode: .git, isVisible: true, modeWidths: [.git: 320])),
+        SessionRestoreFixture.tabPayload(id: "tab-b", focusedPaneID: "pane-c"),
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(id: "pane-b", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(id: "pane-c", tabID: "tab-b"),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a", "pane-b"], slotIDs: ["slot-a", "slot-b"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-b", paneIDs: ["pane-c"], slotIDs: ["slot-c"]),
+      ])
+    let original = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
+    let state = SessionViewStateRows.extract(legacy)
+    var shared = try SessionViewStateRows.stripped(legacy)
+    let neutral = try planner.plan(from: shared, restoreOnStartup: .lastSession)
+
+    XCTAssertEqual(original.workspaces.first?.selectedTabID, "tab-b")
+    XCTAssertEqual(neutral.workspaces.first?.selectedTabID, "tab-a")
+    XCTAssertNil(neutral.window?.frame)
+    XCTAssertEqual(neutral.restoredTerminalPaneIDs, original.restoredTerminalPaneIDs)
+    XCTAssertEqual(
+      neutral.workspaces.first?.tabs.map { $0.layoutState.root },
+      original.workspaces.first?.tabs.map { $0.layoutState.root })
+    XCTAssertEqual(
+      try planner.plan(
+        from: SessionViewStateRows.overlay(state, on: shared), restoreOnStartup: .lastSession),
+      original)
+
+    shared.workspaceTabs.removeAll { $0.id == "tab-b" }
+    shared.paneTabs.removeAll { $0.workspaceTabID == "tab-b" }
+    shared.layoutSnapshots.removeAll { $0.workspaceTabID == "tab-b" }
+    let reopened = try planner.plan(
+      from: SessionViewStateRows.overlay(state, on: shared), restoreOnStartup: .lastSession)
+    XCTAssertEqual(reopened.workspaces.first?.selectedTabID, "tab-a")
+    XCTAssertEqual(reopened.workspaces.first?.tabs.first?.sidebarState.modeWidths[.git], 320)
+    XCTAssertEqual(reopened.window, original.window)
+    XCTAssertFalse(reopened.warnings.contains { $0.code == "selected_tab_missing" })
+  }
+
   private func windowRow(
     id: String,
     selectedTabID: WorkspaceTabID,
