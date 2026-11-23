@@ -276,6 +276,11 @@ extension TerminalRuntimeRegistry {
     hostViews[paneContentID] = nil
   }
 
+  public func discardDestroyedEntry(_ paneContentID: PaneContentID) {
+    guard entries[paneContentID]?.state == .destroyed else { return }
+    detachFromLayout(paneContentID)
+  }
+
   public func destroy(_ paneContentID: PaneContentID) {
     if entries[paneContentID]?.state == .destroyed {
       return

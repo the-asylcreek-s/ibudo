@@ -94,6 +94,8 @@ final class SessionPersistenceCoordinator {
     return false
   }
 
+  static var replayingWorkspaceDeletion: Bool { replayRequest?.id == "workspace.delete" }
+
   static func replayID(_ key: String) -> String? {
     if case .string(let id)? = replayRequest?.payload[key] { return id }
     return nil

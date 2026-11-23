@@ -560,6 +560,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private(set) var waits: [UInt64] = []
   private var waiters: [String: CheckedContinuation<UInt64, Error>] = [:]
   private var nextPausedPageMethod: String?
+  private var nextPausedSubmitMethod: String?
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
   private var loseReplaceReply = false
@@ -573,6 +574,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   func resumeReadPage() { resumePage() }
 
   func pauseNextPage(for method: String) { nextPausedPageMethod = method }
+  func pauseNextSubmit(for method: String) { nextPausedSubmitMethod = method }
   func resumePage() {
     pausedPage?.resume()
     pausedPage = nil
@@ -743,7 +745,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         resetTerminals: body["resetTerminals"] as? [String],
         snapshot: snapshot, includeLineage: body["includeLineage"] as? Bool,
         removedTerminalIDs: body["removedTerminalIDs"] as? [String]))
-      if pauseFirstSubmit && submissions.count == 1 {
+      if (pauseFirstSubmit && submissions.count == 1) || nextPausedSubmitMethod == exchange.method {
+        nextPausedSubmitMethod = nil
         await withCheckedContinuation {
           firstSubmit = $0
           waitingForSubmit?.resume()

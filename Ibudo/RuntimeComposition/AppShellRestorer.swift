@@ -91,6 +91,10 @@ enum AppShellRestorer {
     for pane in removed where pane.content.kind.isTerminalLike {
       terminalRegistry.detachFromLayout(pane.content.id)
     }
+    for pane in inserted where pane.content.kind.isTerminalLike {
+      // The server may still own the shell after an optimistic close retired its renderer.
+      terminalRegistry.discardDestroyedEntry(pane.content.id)
+    }
 
     projection.refreshAfterLayoutInstall(
       in: workspaceStore, previousTabStores: previousTabStores, isGraphActive: isGraphActive

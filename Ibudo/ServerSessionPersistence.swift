@@ -115,12 +115,13 @@ final class ServerSessionPersistence {
     let ids = Set(rows.paneTabs.filter { $0.kind == "terminal" }.map(\.id))
     committedOrdinaryIDs = ids
     preparedOrdinaryIDs.subtract(rows.paneTabs.map(\.id))
-    intendedRemovals.formIntersection(ids)
+    intendedRemovals.formIntersection(ids.union(preparedOrdinaryIDs))
   }
 
   private func cleanUncommittedTerminals(_ previouslyPrepared: Set<String>) async {
     let ids = preparedOrdinaryIDs.intersection(previouslyPrepared)
     preparedOrdinaryIDs.subtract(ids)
+    intendedRemovals.subtract(ids)
     for id in ids.sorted() {
       do {
         guard let terminateUncommittedTerminal else { throw ServerServiceError.unsupported }
@@ -218,6 +219,8 @@ final class ServerSessionPersistence {
     if sharedRows != observedSharedRows {
       do {
         try await settleLayout(read, rejected: nil, perform: install)
+      } catch is CancellationError where resetting {
+        return false
       } catch {
         fail(error)
         throw error
@@ -345,6 +348,9 @@ final class ServerSessionPersistence {
           guard let recoverLayout, let installRows else { throw CancellationError() }
           let fresh = try await recoverLayout()
           try await settleLayout(fresh, rejected: write, perform: installRows)
+        } catch is CancellationError where resetting {
+          write.complete(.failure(CancellationError()))
+          return
         } catch {
           fail(error)
           write.complete(.failure(error))
@@ -428,7 +434,10 @@ final class ServerSessionPersistence {
     let comparison =
       isForwarded || stripped != nil
       ? (try? SessionViewStateRows.sharedContent(snapshot)) : nil
+    let closedUncommittedIDs = intendedRemovals.intersection(preparedOrdinaryIDs)
+      .subtracting(snapshot.paneTabs.map(\.id))
     if let comparison, comparison == sharedBaseline {
+      await cleanUncommittedTerminals(closedUncommittedIDs)
       return
     }
     let rows = stripped ?? snapshot
@@ -451,6 +460,7 @@ final class ServerSessionPersistence {
     if committedOrdinaryIDs != nil { acceptOrdinaryIDs(in: rows) }
     sharedBaseline = comparison
     observedSharedRows = comparison
+    await cleanUncommittedTerminals(closedUncommittedIDs)
   }
 
   private func accept(_ reply: ServerSessionService.MutationResult) {

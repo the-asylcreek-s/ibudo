@@ -251,6 +251,13 @@ final class WorkspacePaneRuntimeCoordinator {
         workspaceDeletionAttempts[id] = attempt
       }
     case .confirmed:
+      if SessionPersistenceCoordinator.replayingWorkspaceDeletion {
+        // Replay revalidated the contents of the originally confirmed deletion.
+        guard case .planned(let plan) = workspaceStore.deletionPlan(for: id) else {
+          return .result(.stalePlan(id))
+        }
+        return .ready(WorkspaceDeletionAttempt(plan: plan))
+      }
       guard let pending = workspaceDeletionAttempts[id] else { return .result(.stalePlan(id)) }
       attempt = pending
     }
