@@ -62,16 +62,17 @@ func remoteSSHArguments(profile sshProfile, localSocket, remoteSocket, relativeS
 	}
 	args = append(args, "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForkAfterAuthentication=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
-		"-o", "ForwardX11=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=no",
+		"-o", "ForwardX11=no", "-o", "RemoteCommand=none",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout="+strconv.Itoa(timeout))
 	if localSocket == "" {
-		args = append(args, "-o", "SessionType=default")
+		args = append(args, "-o", "SessionType=default", "-o", "ClearAllForwardings=yes")
 	}
 	if localSocket != "" {
 		// OpenSSH expands percent and environment tokens even in command-line -L paths.
 		forward := strings.ReplaceAll(localSocket+":"+remoteSocket, "%", "%%")
-		args = append(args, "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", forward)
+		// Config forwards also open on this connection (IBD-148); "yes" would clear the -L.
+		args = append(args, "-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", forward)
 	}
 	args = appendSSHProfileDestination(args, profile)
 	args = appendSSHProfileOption(args, "IdentitiesOnly", profile.Options.IdentitiesOnly)

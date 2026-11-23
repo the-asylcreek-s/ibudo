@@ -23,7 +23,7 @@ func TestRemoteSSHArguments(t *testing.T) {
 	common := []string{
 		"-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ForkAfterAuthentication=no", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no",
-		"-o", "ForwardX11=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=no",
+		"-o", "ForwardX11=no", "-o", "RemoteCommand=none",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout=10",
 	}
@@ -36,8 +36,8 @@ func TestRemoteSSHArguments(t *testing.T) {
 		mode, local, remote string
 		tail                []string
 	}{
-		{mode: "-nT", tail: []string{"-o", "SessionType=default"}},
-		{"-nNT", "/tmp/private path/s", "/Users/é%h/s", []string{"-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", "/tmp/private path/s:/Users/é%%h/s"}},
+		{mode: "-nT", tail: []string{"-o", "SessionType=default", "-o", "ClearAllForwardings=yes"}},
+		{"-nNT", "/tmp/private path/s", "/Users/é%h/s", []string{"-o", "ClearAllForwardings=no", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", "/tmp/private path/s:/Users/é%%h/s"}},
 	} {
 		args, err := remoteSSHArguments(profile, fixture.local, fixture.remote, relative)
 		if err != nil {
