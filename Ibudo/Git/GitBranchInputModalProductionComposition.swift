@@ -6,13 +6,13 @@ import IbudoDiagnostics
 @MainActor
 func scheduleGitBranchInputModalPresentation(
   _ presentation: GitFocusedRepoBranchPresentation,
-  commandPaletteController: CommandPaletteController,
+  commandPaletteController: CommandPaletteController? = nil,
   coordinator: GitBranchInputModalCoordinator,
   cancelPresentation: @escaping @MainActor () -> Void
 ) {
   Task { @MainActor in
     await Task.yield()
-    let claim = commandPaletteController.claimTransferredFocus()
+    let claim = commandPaletteController?.claimTransferredFocus()
     let request = GitBranchInputModalRequest(
       presentation: presentation,
       origin: claim == nil ? .panel : .palette
@@ -22,7 +22,7 @@ func scheduleGitBranchInputModalPresentation(
     if let claim {
       parentWindow = NSApp.keyWindow ?? NSApp.mainWindow
       focusCompletion = {
-        _ = commandPaletteController.finishTransferredFocus(claim)
+        _ = commandPaletteController?.finishTransferredFocus(claim)
       }
     } else if let origin = takeGitBranchPanelFocusOrigin(
       context: presentation.capturedContext
@@ -53,6 +53,9 @@ func installGitBranchInputModal(
 ) -> GitBranchInputModalCoordinator {
   let coordinator = GitBranchInputModalCoordinator(
     dispatch: { request, context in
+      guard runtime.workspaceServices.isLocal else {
+        return .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+      }
       do {
         let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
           request,
@@ -81,7 +84,7 @@ func installGitBranchInputModal(
     },
     restoreFocus: { _ in },
     isValid: { request in
-      guard
+      guard runtime.workspaceServices.isLocal,
         let workspaceTabID = request.context.workspaceTab?.id,
         let model = runtime.gitFocusedRepoRuntimeStore.model(for: workspaceTabID),
         request.context.repo?.root == request.repositoryID.root

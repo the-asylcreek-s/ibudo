@@ -5,7 +5,7 @@ import IbudoServices
 import IbudoStorage
 
 struct GitRemoteSyncActivityRecorder: Sendable {
-  let store: ActivityEventStore
+  let store: ActivityEventStore?
   let traceRecorder: RuntimeTraceRecorder
 
   func begin(
@@ -14,7 +14,7 @@ struct GitRemoteSyncActivityRecorder: Sendable {
   ) -> Date {
     let startedAt = Date()
     let actionID = Self.actionID(action)
-    _ = try? store.append(
+    _ = try? store?.append(
       ActivityEventDraft(
         id: operationID.rawValue, occurredAt: startedAt, category: .git,
         eventType: "git.remote.started", severity: .info, status: .started,
@@ -84,7 +84,7 @@ struct GitRemoteSyncActivityRecorder: Sendable {
       operationID: operationID, action: action, outcome: Self.outcomeName(outcome))
     metadata["command_started"] = .bool(commandStartDisposition == .started)
     metadata["duration_ms"] = .number(Date().timeIntervalSince(startedAt) * 1_000)
-    _ = try? store.reclassify(
+    _ = try? store?.reclassify(
       ActivityEventReclassification(
         eventID: operationID.rawValue, expectedCategory: .git,
         eventType: refreshReconciliationFailed

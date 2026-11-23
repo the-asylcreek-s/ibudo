@@ -89,6 +89,8 @@ public actor GitOperationQueue {
     let task: Task<Void, Never>
   }
 
+  private var isClosed = false
+  private var executions: [GitOperationID: OperationCancellationController] = [:]
   private var pendingByID: [GitOperationID: GitPendingOperation] = [:]
   private var repoTails: [GitRepositoryID: RepoTail] = [:]
   private let repositoryStore: GitRepositoryStore?
@@ -125,7 +127,7 @@ public actor GitOperationQueue {
     cancellation: OperationCancellationController,
     operation: @escaping Operation
   ) async throws -> GitOperationCompletion {
-    if cancellation.isCancelled {
+    if isClosed || cancellation.isCancelled {
       throw GitErrorClassifier.operationFailure(CancellationError(), request: request)
     }
     if pendingByID[request.operationID] != nil {
@@ -157,6 +159,7 @@ public actor GitOperationQueue {
       return try await operation(context)
     }
     cancellation.register(execution)
+    executions[pending.id] = cancellation
     let tailToken = UUID()
     let tailTask = Task {
       _ = try? await execution.value
@@ -185,6 +188,11 @@ public actor GitOperationQueue {
     }
   }
 
+  public func close() {
+    isClosed = true
+    for execution in executions.values { execution.cancel() }
+  }
+
   public func pendingOperations(repoRoot: String? = nil) -> [GitPendingOperation] {
     let operations = pendingByID.values.sorted {
       ($0.startedAt ?? .distantPast, $0.id.rawValue) < (
@@ -208,6 +216,7 @@ public actor GitOperationQueue {
       await repositoryStore.clearPendingOperation(operation)
     }
     pendingByID[operation.id] = nil
+    executions[operation.id] = nil
     clearRepoTail(repositoryID: repositoryID, token: tailToken)
   }
 

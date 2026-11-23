@@ -4,6 +4,7 @@ public enum GitFocusedRepoUnavailableReason: String, Sendable, Codable, Equatabl
   case noTerminalContext = "no_terminal_context"
   case noLocalCWD = "no_local_cwd"
   case remoteGitUnavailable = "remote_git_unavailable"
+  case workspaceServerUnavailable = "workspace_server_unavailable"
   case pathMissing = "path_missing"
   case pathNotAbsolute = "path_not_absolute"
   case notARepository = "not_a_repository"

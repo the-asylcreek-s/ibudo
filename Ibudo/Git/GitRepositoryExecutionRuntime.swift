@@ -40,6 +40,7 @@ final class GitRepositoryExecutionRuntime {
   let repositoryStatuses = GitRepositoryStatusRuntime()
   private let diagnostics: GitDiagnostics?
   private let server: ServerGitService?
+  private let isActive: @MainActor () -> Bool
   private var operationBundles: [GitOperationID: GitRepositoryServiceBundle] = [:]
   private let repositoryStore: GitRepositoryStore
   private let operationQueue: GitOperationQueue
@@ -63,15 +64,17 @@ final class GitRepositoryExecutionRuntime {
   init(
     repositoryStore: GitRepositoryStore, operationQueue: GitOperationQueue,
     diagnostics: GitDiagnostics? = nil, server: ServerGitService? = nil,
+    isActive: @escaping @MainActor () -> Bool = { true },
     captureRemote: @escaping @MainActor (ResolvedTerminalContextSnapshot) throws -> RemoteSource
   ) {
     self.diagnostics = diagnostics
     self.server = server
+    self.isActive = isActive
     self.repositoryStore = repositoryStore
     self.operationQueue = operationQueue
     self.captureRemote = captureRemote
     repositoryStatuses.isCurrent = { [weak self] in
-      guard let self, let target = repositoryStatuses.target,
+      guard let self, isActive(), let target = repositoryStatuses.target,
         followedTabID == target.workspaceTabID,
         let retained = discoveries[target.workspaceTabID],
         retained.target.hasSameRetargetIdentity(as: target)
@@ -100,6 +103,7 @@ final class GitRepositoryExecutionRuntime {
   }
 
   func isCurrent(_ bundle: GitRepositoryServiceBundle) -> Bool {
+    guard isActive() else { return false }
     if let binding = bundle.serverBinding { return server?.isCurrent(binding) == true }
     guard let receipt = bundle.receipt else { return server == nil }
     guard let source = sources[receipt.terminalTarget.paneContentID]?.1,
@@ -220,6 +224,7 @@ final class GitRepositoryExecutionRuntime {
     _ target: GitFocusedRepoTarget, context: GitRepositoryDiscoveryContext,
     selection: GitRepositoryDiscoverySelection?, requestID: GitRequestID
   ) async throws -> (GitFocusedRepositoryExecution, GitRemoteRepositoryDiscoveryBackend?) {
+    guard isActive() else { throw GitRemoteTransportError.staleContext }
     let discovery: GitRepositoryDiscoveryResult
     var remoteBackend: GitRemoteRepositoryDiscoveryBackend?
     let bundle: GitRepositoryServiceBundle?
@@ -267,7 +272,9 @@ final class GitRepositoryExecutionRuntime {
           contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
       }
     }
-    if let bundle, !isCurrent(bundle) { throw GitRemoteTransportError.staleContext }
+    guard isActive(), bundle.map(isCurrent) != false else {
+      throw GitRemoteTransportError.staleContext
+    }
     return (GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle), remoteBackend)
   }
 
@@ -510,13 +517,14 @@ final class GitRepositoryExecutionRuntime {
   }
 
   func resolveCapturedBundle(for paneID: PaneContentID) async -> GitRepositoryServiceBundle? {
-    guard activeCapturedPaneIDs.contains(paneID) else { return nil }
+    guard isActive(), activeCapturedPaneIDs.contains(paneID) else { return nil }
     let original = captured[paneID]
     if let original, isCurrent(original) { return original }
     if let server, let id = original?.repositoryID ?? capturedContexts[paneID]?.repositoryID,
       id.endpoint == .local
     {
-      guard let binding = try? await server.binding(for: id), activeCapturedPaneIDs.contains(paneID)
+      guard let binding = try? await server.binding(for: id), isActive(),
+        activeCapturedPaneIDs.contains(paneID)
       else { return nil }
       let bundle = GitRepositoryServiceBundle(
         server: server, binding: binding, repositoryStore: repositoryStore,
@@ -559,7 +567,7 @@ final class GitRepositoryExecutionRuntime {
             repositoryID, requestID: GitRequestID(UUID().uuidString)), source.isCurrent(),
           self.sources[context.paneContentID]?.0 == sourceID
         else { continue }
-        guard activeCapturedPaneIDs.contains(paneID) else { return nil }
+        guard isActive(), activeCapturedPaneIDs.contains(paneID) else { return nil }
         let current = captured[paneID]
         if current !== original { return current.flatMap { isCurrent($0) ? $0 : nil } }
         guard current != nil || capturedContexts[paneID]?.repositoryID == repositoryID else {

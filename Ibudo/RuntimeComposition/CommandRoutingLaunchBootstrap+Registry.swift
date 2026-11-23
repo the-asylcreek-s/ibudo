@@ -367,274 +367,29 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     private func makeGitActions() -> GitActionHandlers {
-      let runtimeReference = foundation.runtimeReference
-      return GitActionHandlers(
-        openChanges: { _, target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.openChangesPaneFromFocusedGitContext(
-            actionContext: context,
-            selectedFile: target.path,
-            diffMode: target.diffMode
-          )
+      let reference = foundation.runtimeReference
+      return .make(
+        store: { reference.runtime?.gitFocusedRepoRuntimeStore },
+        openChanges: { context, target in
+          reference.runtime?.openChangesPaneFromFocusedGitContext(
+            actionContext: context, selectedFile: target.path, diffMode: target.diffMode)
+            ?? .unavailable(GitActionHandlers.unavailableRuntime())
         },
-        refresh: { _, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.refreshFocusedRepo(context: context)
-        },
-        stageAll: { _, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.stageAll(context: context)
-        },
-        unstageAll: { _, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.unstageAll(context: context)
-        },
-        stageFile: { _, path, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.stageFile(path: path, context: context)
-        },
-        unstageFile: { _, path, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.unstageFile(path: path, context: context)
-        },
-        stageFolder: { _, path, sectionID, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.stageFolder(
-            path: path,
-            sectionID: sectionID,
-            context: context
-          )
-        },
-        unstageFolder: { _, path, sectionID, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.unstageFolder(
-            path: path,
-            sectionID: sectionID,
-            context: context
-          )
-        },
-        commit: { _, message, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context)
-        },
-        amend: { _, message, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.commit(
-            message: message, context: context, amend: true)
-        },
-        openCommitDiff: { _, targetID, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return await runtime.openNativeGitDiff(
-            actionContext: context,
-            targetID: targetID,
-            stash: false
-          )
-        },
-        openStashDiff: { _, targetID, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return await runtime.openNativeGitDiff(
-            actionContext: context,
-            targetID: targetID,
-            stash: true
-          )
-        },
-        createStashAvailability: { request, context in
-          guard case .available = GitActionHandlers.createStashAvailability(request, context)
-          else {
-            return GitActionHandlers.createStashAvailability(request, context)
-          }
-          guard Thread.isMainThread else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return MainActor.assumeIsolated {
-            guard let runtime = runtimeReference.runtime else {
-              return .unavailable(GitActionHandlers.unavailableRuntime())
-            }
-            return runtime.gitFocusedRepoRuntimeStore.stashMutationAvailability(
-              targetID: nil,
-              context: context
-            )
-          }
-        },
-        createStash: { _, target, message, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.createStash(
-            target: target,
-            message: message,
-            context: context
-          )
-        },
-        stashMutationAvailability: { request, context in
-          guard case .available = GitActionHandlers.nativeTargetAvailability(request, context)
-          else {
-            return GitActionHandlers.nativeTargetAvailability(request, context)
-          }
-          guard Thread.isMainThread, case .string(let targetID) = request.payload["target_id"]
-          else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return MainActor.assumeIsolated {
-            guard let runtime = runtimeReference.runtime else {
-              return .unavailable(GitActionHandlers.unavailableRuntime())
-            }
-            return runtime.gitFocusedRepoRuntimeStore.stashMutationAvailability(
-              targetID: targetID,
-              context: context
-            )
-          }
-        },
-        stashAction: { action, _, targetID, context, confirmation in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.performStashAction(
-            action,
-            targetID: targetID,
-            context: context,
-            confirmation: confirmation
-          )
-        }
-      )
+        openNativeDiff: { context, targetID, stash in
+          await reference.runtime?.openNativeGitDiff(
+            actionContext: context, targetID: targetID, stash: stash)
+            ?? .unavailable(GitActionHandlers.unavailableRuntime())
+        })
     }
 
     private func makeGitBranchActions() -> GitBranchActionHandlers {
-      let runtimeReference = foundation.runtimeReference
-      return GitBranchActionHandlers(
-        availability: { request, context in
-          guard Thread.isMainThread else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return MainActor.assumeIsolated {
-            guard let runtime = runtimeReference.runtime else {
-              return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-            }
-            return runtime.gitFocusedRepoRuntimeStore.branchActionAvailability(
-              request: request,
-              context: context
-            )
-          }
-        },
-        mutationUnavailable: { request, context, unavailable in
-          runtimeReference.runtime?.gitFocusedRepoRuntimeStore
-            .recoverUnavailableBranchMutation(
-              request: request,
-              context: context,
-              unavailable: unavailable
-            )
-        },
-        openRenameCurrentBranchModal: { target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.openRenameCurrentBranchModal(
-            target: target,
-            context: context
-          )
-        },
-        openCheckoutRemoteBranchModal: { target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return runtime.gitFocusedRepoRuntimeStore.openCheckoutRemoteBranchModal(
-            target: target,
-            context: context
-          )
-        },
-        createBranch: { target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.createBranch(
-            target: target,
-            context: context
-          )
-        },
-        renameCurrentBranch: { target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.renameCurrentBranch(
-            target: target,
-            context: context
-          )
-        },
-        checkoutRemoteBranch: { target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.checkoutRemoteBranch(
-            target: target,
-            context: context
-          )
-        },
-        switchBranch: { target, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.switchBranch(
-            target: target,
-            context: context
-          )
-        },
-        deleteBranch: { target, context, confirmation in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitFocusedRepoRuntimeStore.deleteBranch(
-            target: target,
-            context: context,
-            confirmation: confirmation
-          )
-        }
-      )
+      let reference = foundation.runtimeReference
+      return .make { reference.runtime?.gitFocusedRepoRuntimeStore }
     }
 
     private func makeGitRemoteSyncActions() -> GitRemoteSyncActionHandlers {
-      let runtimeReference = foundation.runtimeReference
-      return GitRemoteSyncActionHandlers(
-        resolve: { request, context in
-          guard Thread.isMainThread else {
-            return .rejected(GitRemoteSyncActionHandlers.unavailableRuntime())
-          }
-          return MainActor.assumeIsolated {
-            runtimeReference.runtime?.gitRuntimeCoordinator.resolveRemoteSyncAction(
-              request, context: context)
-              ?? .rejected(GitRemoteSyncActionHandlers.unavailableRuntime())
-          }
-        },
-        dispatch: { action, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitRemoteSyncActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitRuntimeCoordinator.dispatchRemoteSyncAction(
-            action, context: context)
-        })
+      let reference = foundation.runtimeReference
+      return .make { reference.runtime?.gitRuntimeCoordinator }
     }
 
     private func makeGitHubActions() -> GitHubActionHandlers {
@@ -935,14 +690,38 @@ extension CommandRoutingLaunchBootstrap {
         },
         next: workspaceHandler, previous: workspaceHandler),
       workspaceTabActions: tabActions, paneActions: paneActions, sshActions: sshActions,
-      browserActions: browserActions, snippetActions: graph.panels.snippetActions())
+      browserActions: browserActions,
+      gitActions: .make(
+        store: { [weak graph] in graph?.git?.store },
+        openChanges: { [weak graph] context, target in
+          graph?.git?.openChanges(context, target: target)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        },
+        openNativeDiff: { [weak graph] context, targetID, stash in
+          await graph?.git?.openNativeDiff(context, targetID: targetID, stash: stash)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        }),
+      gitBranchActions: .make { [weak graph] in graph?.git?.store },
+      remoteSyncActions: .make { [weak graph] in graph?.git?.coordinator },
+      changesPaneActions: ChangesPaneActionHandlers(
+        availability: { [weak graph] paneID, kind in
+          graph?.git?.diff.changesPaneActionAvailability(kind, for: paneID)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        },
+        dispatch: { [weak graph] paneID, action in
+          graph?.git?.diff.dispatchChangesPaneAction(action, for: paneID)
+            ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
+        }),
+      snippetActions: graph.panels.snippetActions())
     let supported = descriptors.filter {
       switch $0.category {
       case .workspace: $0.id.rawValue.hasPrefix("workspace.")
       case .workspaceTab:
-        !$0.id.rawValue.hasSuffix("_sidebar") || ForwardedWorkspacePanels.sidebarActions.contains($0.id)
+        !$0.id.rawValue.hasSuffix("_sidebar") || $0.id == "workspace_tab.toggle_git_sidebar"
+          || ForwardedWorkspacePanels.sidebarActions.contains($0.id)
       case .pane: $0.id.rawValue.hasPrefix("pane.")
       case .terminal: $0.id == "terminal.new_pane"
+      case .git: $0.id.rawValue.hasPrefix("git.")
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh: $0.id == "ssh.connect_profile" || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser: true

@@ -64,7 +64,12 @@ struct BrowserFocusDispatchRetryScheduler: BrowserFocusRetryScheduling {
 }
 
 @MainActor
-func browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: PaneContentID? = nil) -> Bool {
+func browserRuntimeFocusWouldStealBrowserAddressTextInput(
+  paneID: PaneContentID? = nil, in window: NSWindow? = nil
+) -> Bool {
+  if isBrowserAddressTextInput(window?.firstResponder, paneID: paneID) {
+    return true
+  }
   if let event = NSApplication.shared.currentEvent, browserFocusMouseDownEvent(event),
     isBrowserAddressTextInput(browserFocusEventHitView(event), paneID: paneID)
   {
@@ -207,7 +212,9 @@ struct BrowserRuntimeAssembly {
     else {
       return
     }
-    guard !focusWouldStealAddressTextInput(paneID: paneID) else {
+    let handle = runtimeStore.handle(for: paneID)
+    guard !focusWouldStealAddressTextInput(paneID: paneID, in: handle?.webView.hostView.window)
+    else {
       Self.recordFocusTrace(
         paneID: paneID,
         tabID: tabID,
@@ -217,7 +224,7 @@ struct BrowserRuntimeAssembly {
       )
       return
     }
-    guard let handle = runtimeStore.handle(for: paneID) else {
+    guard let handle else {
       _ = addressFocusRegistry.focus(paneID: paneID, intendedWindowID: intendedWindowID)
       Self.recordFocusTrace(
         paneID: paneID,
@@ -252,11 +259,11 @@ struct BrowserRuntimeAssembly {
     }
   }
 
-  private func focusWouldStealAddressTextInput(paneID: PaneContentID) -> Bool {
+  private func focusWouldStealAddressTextInput(paneID: PaneContentID, in window: NSWindow?) -> Bool {
     if let runtimeFocusSuppressionOverride {
       return runtimeFocusSuppressionOverride()
     }
-    return browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID)
+    return browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID, in: window)
   }
 
   private static func applyFocus(
@@ -300,8 +307,9 @@ struct BrowserRuntimeAssembly {
     let focusContext = focusContext
     focusRetryScheduler.schedule {
       guard
-        !browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID),
         let handle = runtimeStore.handle(for: paneID),
+        !browserRuntimeFocusWouldStealBrowserAddressTextInput(
+          paneID: paneID, in: handle.webView.hostView.window),
         focusContext.pendingWebViewFocusRequests.isCurrent(
           paneID, revision: revision, window: handle.webView.hostView.window)
       else {

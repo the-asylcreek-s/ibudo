@@ -560,7 +560,7 @@ struct GitPanelModel: Equatable, Sendable {
 
     return GitPanelResolvedContentProjection(
       title: displayName(for: context),
-      rows: rows(for: context),
+      rows: rows(for: context, usesViewerHome: transient.ownerRepositoryKey == nil),
       refreshStateTitle: refreshState(for: snapshot),
       sections: sections,
       cleanStateTitle: cleanStateTitle,
@@ -734,8 +734,11 @@ struct GitPanelModel: Equatable, Sendable {
     )
   }
 
-  private static func rows(for context: GitFocusedRepoContext) -> [GitPanelRow] {
-    var rows = [GitPanelRow(label: "Root", value: homeRelativePath(context.repoRoot))]
+  private static func rows(
+    for context: GitFocusedRepoContext, usesViewerHome: Bool
+  ) -> [GitPanelRow] {
+    let root = usesViewerHome ? homeRelativePath(context.repoRoot) : context.repoRoot
+    var rows = [GitPanelRow(label: "Root", value: root)]
     if let branchName = displayBranchTitle(context.snapshot?.branch), !branchName.isEmpty {
       rows.append(GitPanelRow(label: "Branch", value: branchName))
     }
@@ -780,6 +783,8 @@ struct GitPanelModel: Equatable, Sendable {
       ("Local folder unavailable", "The focused local terminal has no folder yet.")
     case .remoteGitUnavailable:
       ("Remote Git unavailable", "SSH and remote terminal Git are not available yet.")
+    case .workspaceServerUnavailable:
+      ("Git unavailable", "The workspace server is offline or does not support Git.")
     case .pathMissing:
       ("Local folder missing", "The focused terminal folder is not available.")
     case .pathNotAbsolute:

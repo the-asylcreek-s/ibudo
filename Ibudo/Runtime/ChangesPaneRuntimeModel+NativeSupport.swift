@@ -41,6 +41,7 @@ extension ChangesPaneRuntimeModel {
         guard let self, self.matchesNativeContext(captured, identity: identity) else { return "The file selection changed. Refresh and try again." }
         return self.nativeFileAction(identity, path: path, action: action, openPreview: openPreview)
       })
+    provider.allowsViewerFiles = dependencies.allowsViewerFiles
     if isWorkingTreeSource {
       if let conflictStore { configureNativeConflicts(&provider, identity: identity, store: conflictStore) }
       provider.contextFile = { [weak self] captured, path, lane, count in
@@ -204,6 +205,9 @@ extension ChangesPaneRuntimeModel {
 
   private func nativeFileAction(_ identity: DiffRendererIdentity, path: String,
     action: GitSidebarFileAction, openPreview: @MainActor (ChangesPaneContext, PaneContentID, String) -> String?) -> String? {
+    guard dependencies.allowsViewerFiles || action.isPathCopy else {
+      return "This file action is unavailable in a remote workspace."
+    }
     guard ownsPresentation(identity: identity), commentDependencies.commentSourceIsCurrent(),
       lastSafeDocument?.files.contains(where: { $0.displayPath == path }) == true,
       let path = RepositoryRelativePath(rawValue: path) else { return "The file changed. Refresh the changes pane." }

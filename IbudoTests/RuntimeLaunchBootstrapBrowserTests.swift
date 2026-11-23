@@ -327,6 +327,39 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(isBrowserAddressTextInput(editor, paneID: "browser-a"))
   }
 
+  func testDeferredBrowserFocusPreservesTheAddressEditorInANonKeyWindow() throws {
+    let scheduler = ManualBrowserFocusRetryScheduler()
+    let factory = TestBrowserWebViewFactory()
+    let runtime = try Self.runtime(
+      browserWebViewFactory: factory, browserFocusRetryScheduler: scheduler)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url"), context: runtime.currentActionContext())
+    let pane = try XCTUnwrap(runtime.browserPanes().first)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: [
+        "pane_id": .string(pane.id.rawValue), "url": .string("example.com"),
+      ]), context: runtime.currentActionContext())
+    let webView = try XCTUnwrap(factory.webViews.first)
+    guard scheduler.scheduledCount > 0 else { return XCTFail("Expected deferred browser focus") }
+
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let content = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+    let field = BrowserAddressTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+    field.registeredPaneID = pane.id
+    content.addSubview(field)
+    content.addSubview(webView.hostView)
+    window.contentView = content
+    XCTAssertFalse(window.isKeyWindow)
+    XCTAssertTrue(window.makeFirstResponder(field))
+    let editor = try XCTUnwrap(field.currentEditor())
+
+    scheduler.advance()
+
+    XCTAssertTrue(window.firstResponder === editor)
+  }
+
   func testBrowserOpenURLSearchesOrdinaryTextAndRejectsNonBrowserTarget() throws {
     let runtime = try Self.runtime()
     let terminalPane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
