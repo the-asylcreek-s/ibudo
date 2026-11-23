@@ -2,7 +2,6 @@ import Foundation
 import IbudoCore
 import IbudoServices
 import IbudoStorage
-import IbudoTerminalRuntime
 import Observation
 
 /// Serializes layout replacements and keeps the newest eligible capture while a save is in flight.
@@ -18,9 +17,13 @@ final class ServerSessionPersistence {
     }
   }
 
-  let localServer: LocalServerService
+  enum Owner {
+    case local(removedTabCleanup: ((String, String) -> Void)?)
+    case forwarded(onWriteFailure: (Error) -> Void)
+  }
+
   private let service: ServerSessionService
-  private let database: AppDatabase
+  private let owner: Owner
   private let viewState: SessionViewStateStore?
   private var revision: String
   private var sharedBaseline: SessionRowSnapshot?
@@ -29,16 +32,21 @@ final class ServerSessionPersistence {
   private var resetting = false
   private var finishing = false
   private(set) var failed = false
+  private var suspended = false
 
   init(
-    localServer: LocalServerService, service: ServerSessionService, revision: String,
-    database: AppDatabase, viewState: SessionViewStateStore? = nil
+    service: ServerSessionService, revision: String, owner: Owner,
+    viewState: SessionViewStateStore? = nil
   ) {
-    self.localServer = localServer
     self.service = service
     self.revision = revision
-    self.database = database
+    self.owner = owner
     self.viewState = viewState
+  }
+
+  var acceptsStructuralActions: Bool {
+    guard case .forwarded = owner else { return true }
+    return !suspended && !finishing
   }
 
   var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
@@ -60,7 +68,12 @@ final class ServerSessionPersistence {
       complete(.failure(CancellationError()))
       return false
     }
+    // A suspended forwarded graph can still capture its viewer’s selection and focus.
     viewState?.capture(snapshot)
+    guard !suspended else {
+      complete(.failure(ServerServiceError.disconnected))
+      return false
+    }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
     if worker == nil {
@@ -69,8 +82,27 @@ final class ServerSessionPersistence {
     return true
   }
 
+  /// The old queue never resumes. Install a new queue using a fresh authoritative read.
+  func suspendForwardedWrites() {
+    guard case .forwarded = owner, !suspended else { return }
+    suspend(ServerServiceError.disconnected)
+  }
+
   func fail(_ error: Error) {
-    failed = true
+    switch owner {
+    case .local:
+      failed = true
+      discardPending(error)
+    case .forwarded(let onWriteFailure):
+      guard !suspended else { return }
+      suspend(error)
+      onWriteFailure(error)
+    }
+  }
+
+  private func suspend(_ error: Error) {
+    suspended = true
+    worker?.cancel()
     discardPending(error)
   }
 
@@ -93,6 +125,7 @@ final class ServerSessionPersistence {
   }
 
   func reset() async throws {
+    guard case .local = owner else { throw ServerServiceError.unsupported }
     guard !resetting, !finishing else {
       throw ServerServiceError.remote(code: "busy", message: "The layout is busy.")
     }
@@ -121,7 +154,7 @@ final class ServerSessionPersistence {
 
   private func drain() async {
     defer { worker = nil }
-    while !failed, let write = pending {
+    while !failed, !suspended, let write = pending {
       pending = nil
       do {
         // If the rows cannot be stripped they are sent as captured: a view-state problem must
@@ -137,6 +170,7 @@ final class ServerSessionPersistence {
         let rows = stripped ?? write.snapshot
         let reply = try await service.replace(
           ServerSessionSnapshot(rows: rows), expectedRevision: revision)
+        guard !suspended else { throw ServerServiceError.disconnected }
         accept(reply)
         sharedBaseline = comparison
         write.complete(.success(()))
@@ -150,8 +184,10 @@ final class ServerSessionPersistence {
 
   private func accept(_ reply: ServerSessionService.MutationResult) {
     revision = reply.sessionRevision
-    for tab in reply.removedTabs {
-      database.requestFileSearchCleanup(workspaceID: tab.workspaceID, tabID: tab.tabID)
+    if case .local(let cleanup?) = owner {
+      for tab in reply.removedTabs {
+        cleanup(tab.workspaceID, tab.tabID)
+      }
     }
   }
 }

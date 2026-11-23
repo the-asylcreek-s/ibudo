@@ -70,6 +70,16 @@ public enum ServerConnection: Sendable {
       return verified.handshake
     }
 
+    public func loadSession(expectedEpoch: String) async throws -> (
+      handshake: ServerHandshake, service: ServerSessionService,
+      layout: ServerSessionService.ReadResult
+    ) {
+      let handshake = try await probe()
+      let loaded = try await ServerSessionService.loadForwarded(
+        client: client, handshake: handshake, expectedEpoch: expectedEpoch)
+      return (handshake, loaded.service, loaded.layout)
+    }
+
     fileprivate func openVerifiedStream() async throws
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {

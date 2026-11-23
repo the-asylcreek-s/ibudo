@@ -111,8 +111,9 @@ final class IbudoAppLaunch {
       try compose(
         rows: viewState.load(loaded.snapshot.storageRows),
         serverSessionPersistence: ServerSessionPersistence(
-          localServer: localServer, service: service, revision: loaded.sessionRevision,
-          database: storageBootstrap.result.database, viewState: viewState),
+          service: service, revision: loaded.sessionRevision,
+          owner: .local(removedTabCleanup: storageBootstrap.result.database.requestFileSearchCleanup),
+          viewState: viewState),
         appDelegate: appDelegate)
     } catch {
       recordLaunchFailure(error)
@@ -128,7 +129,7 @@ final class IbudoAppLaunch {
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
     appDelegate: AppDelegate
   ) throws {
-    let localServer = serverSessionPersistence?.localServer ?? self.localServer
+    let localServer = self.localServer
     let storage = storageBootstrap.result
     let configuration = configurationBootstrap.result
     let diagnosticsRuntime = self.diagnosticsRuntime

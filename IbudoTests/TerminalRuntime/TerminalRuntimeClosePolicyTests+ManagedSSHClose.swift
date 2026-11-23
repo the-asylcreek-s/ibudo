@@ -473,10 +473,9 @@ extension TerminalRuntimeClosePolicyTests {
     let sessionTransport = SessionPersistenceTransport(replies: [.conflict], pauseFirstSubmit: true)
     let database = try StorageTestFixture.migratedDatabase()
     let writer = ServerSessionPersistence(
-      localServer: LocalServerService(socketPath: "/nonexistent/close-policy-ibudo-test.sock"),
       service: ServerSessionService(
         client: ServerServiceClient(transport: sessionTransport), identity: sessionTransport.identity),
-      revision: "first", database: database)
+      revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup))
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database, serverSessionPersistence: writer,

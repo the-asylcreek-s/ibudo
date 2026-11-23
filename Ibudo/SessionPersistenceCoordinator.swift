@@ -305,6 +305,8 @@ final class SessionPersistenceCoordinator {
     flush(reason: "app_termination")
   }
 
+  var acceptsStructuralActions: Bool { serverSessionPersistence?.acceptsStructuralActions ?? true }
+
   var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
 
   func finishSavingForAppTermination() async {
