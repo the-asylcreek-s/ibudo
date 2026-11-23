@@ -115,11 +115,18 @@ final class RemoteServersRuntime {
   @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
     didSet { updateDisplayedFlag() }
   }
+  @ObservationIgnored var localGitVisibilityChanged: (@MainActor (Bool) -> Void)?
+  private(set) var workspaceSelectionRevision = UUID()
   private(set) var activeServerID: String? {
     didSet {
+      guard oldValue != activeServerID else { return }
+      workspaceSelectionRevision = UUID()
       updateDisplayedFlag()
       if let oldValue { graph(for: oldValue)?.isDisplayed = false }
       activeGraph?.isDisplayed = true
+      if (oldValue == nil) != (activeServerID == nil) {
+        localGitVisibilityChanged?(activeServerID == nil)
+      }
     }
   }
   private func updateDisplayedFlag() {
@@ -429,6 +436,7 @@ final class RemoteServersRuntime {
             if case ServerServiceError.remote("session_conflict", _) = error {
               load(row, at: endpoint)
             } else {
+              entries[row.id]?.graph?.suspend()
               entries[row.id]?.status = .unavailable(
                 reason: "Could not save the workspace layout on \(row.displayName).")
             }
@@ -442,9 +450,13 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           })
         entries[row.id]?.graph?.retire()
-        graph.isDisplayed = activeServerID == row.installationID
+        graph.ownsDisplayedGit = { [weak self, weak graph] in
+          guard let self, let graph else { return false }
+          return activeGraph === graph && isCurrent(graph)
+        }
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
+        graph.isDisplayed = activeServerID == row.installationID
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         let reason: String

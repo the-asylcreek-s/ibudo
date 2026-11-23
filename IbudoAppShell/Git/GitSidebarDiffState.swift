@@ -16,10 +16,13 @@ public enum GitSidebarFileAction: CaseIterable, Sendable {
     }
   }
 
+  public var isPathCopy: Bool { self == .copyPath || self == .copyRelativePath }
+
   public var requiresLocalFile: Bool { self == .revealInFinder || self == .openExternally }
 }
 
 public struct GitSidebarDiffProvider: Sendable {
+  public var allowsViewerFiles = true
   public var diagnose: @MainActor @Sendable (GitFocusedRepoContext, GitSidebarDiagnostic) -> Void = { _, _ in }
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile

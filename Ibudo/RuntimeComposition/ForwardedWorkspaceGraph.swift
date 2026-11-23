@@ -19,6 +19,14 @@ final class ForwardedWorkspaceGraph {
     reason: "Remote server offline. Reconnect to change its layout.",
     diagnosticCode: "remote_workspace_offline")
 
+  static let gitUnavailable = ActionUnavailable(
+    reason: "Git is unavailable on this remote server.",
+    diagnosticCode: "remote_workspace_git_unavailable")
+
+  var ownsDisplayedGit: @MainActor () -> Bool = { false }
+  private(set) var git: ForwardedGitRuntime?
+  private var ownerReportedDirectories: [PaneContentID: String] = [:]
+
   let id = UUID()
   let serverID: String
   let handshake: ServerHandshake
@@ -158,10 +166,20 @@ final class ForwardedWorkspaceGraph {
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self)
 
     terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
-      guard let self, !retired, sessionPersistenceCoordinator.acceptsStructuralActions,
-        case .title = signal
-      else { return }
-      terminalMetadata.handle(signal, for: paneID)
+      guard let self, !retired, sessionPersistenceCoordinator.acceptsStructuralActions else {
+        return
+      }
+      switch signal {
+      case .title: terminalMetadata.handle(signal, for: paneID)
+      case .workingDirectory(let report):
+        let path = ownerReportedDirectory(report)
+        guard report.isEmpty || path != nil, ownerReportedDirectories[paneID] != path else {
+          return
+        }
+        ownerReportedDirectories[paneID] = path
+        git?.scheduleReconcile()
+      default: break
+      }
     }
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
       guard let self, !retired else { return }
@@ -201,11 +219,22 @@ final class ForwardedWorkspaceGraph {
     projection.workspaceSwitcherModel ?? workspaceStore.workspaceSwitcherModel()
   }
 
-  func focusSelectedPane() {
+  func focusSelectedPane(realizeFocus: Bool = true) {
     guard let tab = workspaceStore.selectedTabStore.selectedTab,
       let pane = tab.focusState.selectedPaneContentID
     else { return }
-    _ = claimFocus(pane, in: tab.id)
+    _ = claimFocus(pane, in: tab.id, realizeFocus: realizeFocus)
+  }
+
+  private func ownerReportedDirectory(_ report: String) -> String? {
+    if report.hasPrefix("/") && !report.utf8.contains(0) { return report }
+    guard let uri = URLComponents(string: report),
+      uri.scheme == "file" || uri.scheme == "kitty-shell-cwd",
+      let host = uri.host?.lowercased(),
+      host == "localhost" || host == handshake.info.hostname.lowercased(),
+      uri.path.hasPrefix("/"), !uri.path.utf8.contains(0)
+    else { return nil }
+    return uri.path
   }
 
   func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
@@ -215,8 +244,39 @@ final class ForwardedWorkspaceGraph {
     {
       context.keyboardOwnerPane = context.selectedPane
     }
-    return context
+    let terminalID = context.selectedPane?.kind == .terminal
+      ? context.selectedPane?.id : context.lastTerminalLikePane?.id
+    if let terminalID, let workspace = context.workspace,
+      let tab = workspaceStore.selectedTabStore.selectedTab,
+      let pane = tab.paneContents.first(where: { $0.id == terminalID }),
+      pane.kind == .terminal, let stored = pane.terminalContext
+    {
+      let reported = ownerReportedDirectories[pane.id] ?? stored.reportedCWD
+      let cwd = [reported, stored.requestedCWD, handshake.info.home].compactMap { $0 }
+        .first { $0.hasPrefix("/") && !$0.utf8.contains(0) }
+      let resolved = ResolvedTerminalContextSnapshot(
+        workspaceID: workspace.id, workspaceTabID: tab.id, paneContentID: pane.id,
+        paneKind: .terminal, resolvedAt: .distantPast, localCWD: cwd,
+        cwdSource: cwd == reported ? .shellReported : .requested)
+      context.lastTerminalLikePane = TerminalLikeActionContext(
+        id: pane.id, sourcePaneTitle: pane.effectiveTitle,
+        sourcePaneIndex: pane.displayIndex, localCWD: cwd,
+        resolvedTerminalContext: resolved)
+    }
+    return git?.coordinator.actionContextWithRepoContext(context) ?? context
   }
+
+  func tabStoreForGit(_ id: WorkspaceTabID) -> WorkspaceTabStore? {
+    runtimeAccess.tabStore(containing: id)
+  }
+
+  var gitSidebarVisible: Bool {
+    _ = projection.model
+    let state = workspaceStore.selectedTabStore.selectedTab?.sidebarState
+    return state?.activeMode == .git && state?.isVisible == true
+  }
+
+  func refreshGitProjection() { projection.refresh() }
 
   func dispatch(
     _ request: ActionRequest, context: ActionContextSnapshot? = nil,
@@ -248,6 +308,7 @@ final class ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
+    let gitAtDispatch = git
     let result = try await ActionDispatcher(registry: actionRegistry).dispatchAsync(
       request, context: context ?? actionContext(), confirmation: confirmation
     ) { [self] operation in
@@ -258,6 +319,9 @@ final class ForwardedWorkspaceGraph {
         if request.id == "pane.close" { return withRoutedPaneClose(perform: operation) }
         return operation()
       }
+    }
+    if request.id.rawValue.hasPrefix("git."), gitAtDispatch !== git {
+      return .unavailable(Self.gitUnavailable)
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
     didDispatch(request, result: result)
@@ -271,6 +335,8 @@ final class ForwardedWorkspaceGraph {
       sessionPersistenceCoordinator.scheduleWrite(reason: request.id.rawValue)
     }
     projection.refresh()
+    git?.scheduleReconcile()
+    git?.diff.scheduleReconcile()
     switch request.id {
     case "workspace.select", "workspace.next", "workspace.previous", "workspace.create",
       "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
@@ -282,15 +348,36 @@ final class ForwardedWorkspaceGraph {
 
   var isDisplayed = false {
     didSet {
-      if !isDisplayed {
+      guard oldValue != isDisplayed else { return }
+      if isDisplayed {
+        focusSelectedPane(realizeFocus: false)
+        if servicesAvailable && Self.supportsGit(handshake) {
+          git = ForwardedGitRuntime(graph: self, trace: trace)
+          git?.scheduleReconcile()
+        }
+      } else {
+        invalidateGit()
         surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
           false)
       }
     }
   }
 
+  private static func supportsGit(_ handshake: ServerHandshake) -> Bool {
+    ForwardedGitRuntime.requiredMethods.isSubset(of: handshake.info.methods)
+  }
+
+  private func invalidateGit() {
+    let previous = git
+    git = nil
+    previous?.invalidate()
+  }
+
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    servicesAvailable || allowsOfflineNavigation(id) ? nil : Self.offlineAction
+    if id.rawValue.hasPrefix("git."), git == nil || !ownsDisplayedGit() {
+      return Self.gitUnavailable
+    }
+    return servicesAvailable || allowsOfflineNavigation(id) ? nil : Self.offlineAction
   }
 
   // These actions select within the retained view and make no host service request.
@@ -300,7 +387,7 @@ final class ForwardedWorkspaceGraph {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
       "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
-      "pane.focus_in_slot":
+      "pane.focus_in_slot", "workspace_tab.toggle_git_sidebar":
       return true
     default:
       return false
@@ -402,8 +489,18 @@ final class ForwardedWorkspaceGraph {
     let placeholder: (PaneContentRenderRequest) -> AnyView = { _ in
       AnyView(Text(Self.unsupportedAction.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
     }
+    let renderChanges: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(ForwardedPane(
+        writer: sessionWriter,
+        content: { [weak self] in
+          self?.git?.renderChanges(request)
+            ?? AnyView(Text(Self.gitUnavailable.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
+        },
+        reconnect: onReconnect, offlineReason: Self.gitUnavailable.reason))
+    }
     var renderer = terminalBootstrap.paneContentRenderer(
-      renderFilePreview: placeholder, renderBrowser: placeholder, renderChanges: placeholder,
+      renderFilePreview: placeholder, renderBrowser: placeholder, renderChanges: renderChanges,
       onObservedFocus: { [weak self] paneID in
         guard let self, let tabID = runtimeAccess.paneOwner(for: paneID)?.workspaceTabID else {
           return
@@ -413,10 +510,11 @@ final class ForwardedWorkspaceGraph {
       })
     let renderTerminal = renderer.render
     renderer.render = { [weak self] request in
-      guard request.kind == .terminal else { return placeholder(request) }
       guard let self else { return AnyView(EmptyView()) }
+      if request.kind == .changes { return renderChanges(request) }
+      guard request.kind == .terminal else { return placeholder(request) }
       return AnyView(
-        ForwardedTerminalPane(
+        ForwardedPane(
           writer: sessionWriter, content: { renderTerminal(request) }, reconnect: onReconnect))
     }
 
@@ -428,7 +526,7 @@ final class ForwardedWorkspaceGraph {
         guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
           return .rejected(Self.offlineAction.diagnosticCode)
         }
-        guard pane == nil || pane?.kind == .terminal else {
+        guard pane == nil || pane?.kind == .terminal || (pane?.kind == .changes && git != nil) else {
           return .rejected(Self.unsupportedAction.diagnosticCode)
         }
         let result = store.applyBonsplitLayoutSnapshot(
@@ -515,6 +613,7 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
+    invalidateGit()
     sessionWriter.suspendForwardedWrites()
     // Resolve a pending capture before another graph loads this installation's view state.
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
@@ -523,6 +622,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    invalidateGit()
     sessionWriter.suspendForwardedWrites()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)
@@ -535,17 +635,18 @@ final class ForwardedWorkspaceGraph {
   }
 }
 
-private struct ForwardedTerminalPane: View {
+private struct ForwardedPane: View {
   let writer: ServerSessionPersistence
   let content: () -> AnyView
   let reconnect: () -> Void
+  var offlineReason = "Remote server offline."
 
   var body: some View {
     if writer.acceptsStructuralActions {
       content()
     } else {
       VStack {
-        Text("Remote server offline.")
+        Text(offlineReason)
         Button("Reconnect", action: reconnect)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)

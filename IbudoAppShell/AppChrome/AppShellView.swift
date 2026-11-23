@@ -7,8 +7,11 @@ import SwiftUI
 struct AppShellView: View {
   private let workspaceGraphID: UUID?
   private let workspaceActionsAvailable: Bool
+  private let remoteGitPanelAvailable: Bool
   private var sidebarModes: [RightSidebarModeDescriptor] {
-    workspaceActionsAvailable ? RightSidebarModeDescriptor.defaultModes : []
+    if workspaceActionsAvailable { return RightSidebarModeDescriptor.defaultModes }
+    return remoteGitPanelAvailable
+      ? RightSidebarModeDescriptor.defaultModes.filter { $0.id == .git } : []
   }
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
@@ -113,6 +116,7 @@ struct AppShellView: View {
     self.currentBonsplitSurface = { nil }
     self.workspaceGraphID = nil
     self.workspaceActionsAvailable = true
+    self.remoteGitPanelAvailable = false
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelPresentation = { .unavailable }
@@ -233,6 +237,7 @@ struct AppShellView: View {
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     workspaceGraphID: UUID? = nil,
     workspaceActionsAvailable: Bool = true,
+    remoteGitPanelAvailable: Bool = false,
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
@@ -372,6 +377,7 @@ struct AppShellView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceGraphID = workspaceGraphID
     self.workspaceActionsAvailable = workspaceActionsAvailable
+    self.remoteGitPanelAvailable = remoteGitPanelAvailable
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation

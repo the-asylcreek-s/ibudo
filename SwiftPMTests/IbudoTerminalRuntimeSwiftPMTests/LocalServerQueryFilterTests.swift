@@ -20,4 +20,22 @@ struct LocalServerQueryFilterTests {
       #expect(filter.filteredQueries == 8)
     }
   }
+
+  @Test func reportsOwnerWorkingDirectoriesAcrossChunkSplits() {
+    let first = "file://owner.local/repo/new%20name"
+    let second = "file://owner.local/repo/next"
+    let stream = "before\u{1b}]7;\(first)\u{07}\u{1b}]7;\(second)\u{1b}\\after"
+    let bytes = Array(stream.utf8)
+    for size in 1...bytes.count {
+      let filter = LocalServerQueryFilter()
+      var reports: [String] = []
+      var output = Data()
+      for start in stride(from: 0, to: bytes.count, by: size) {
+        let chunk = Data(bytes[start..<min(start + size, bytes.count)])
+        output += filter.receive(chunk, reportWorkingDirectory: { reports.append($0) })
+      }
+      #expect(reports == [first, second])
+      #expect(output == Data(stream.utf8))
+    }
+  }
 }

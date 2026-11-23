@@ -82,6 +82,16 @@ enum RuntimeLaunchComposition {
           persistence: persistence,
           commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
           focus: focus, controller: controller, coordinator: coordinator))
+      runtime.remoteServers.localGitVisibilityChanged = { [weak runtime] visible in
+        guard let runtime else { return }
+        runtime.gitRuntimeCoordinator.setWorkspaceDisplayed(visible)
+        if visible {
+          runtime.diffRuntimeCoordinator.reconcileSharedChangesDemands()
+          runtime.scheduleGitFocusedRepoRuntimeReconcile()
+        } else {
+          Task { await runtime.gitOperationQueue.cancelAll() }
+        }
+      }
       if let endpoint = localControlEndpoint as? LocalControlEndpointRuntime {
         endpoint.reads.gitStore = runtime.gitFocusedRepoRuntimeStore
       }
@@ -199,13 +209,13 @@ enum RuntimeLaunchComposition {
       filePreviewRuntimeStore: filesRuntime.previewTree.previewStore,
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
       fileSearchRuntimeStore: filesRuntime.searchStore,
-      gitFocusedRepoRuntimeStore: git.runtimeStore,
+      gitFocusedRepoRuntimeStore: git.workspace.runtimeStore,
       gitHubRepositoryStore: git.github.repositoryStore,
       gitHubOperationCoordinator: git.github.operationCoordinator,
       gitHubRunCleanup: git.github.runCleanup,
-      gitOperationQueue: git.operationQueue,
-      gitRemoteSyncWorkflowCoordinator: git.remoteSyncWorkflowCoordinator,
-      gitRemoteSyncAuthority: git.remoteSyncAuthority,
+      gitOperationQueue: git.workspace.operationQueue,
+      gitRemoteSyncWorkflowCoordinator: git.workspace.remoteSyncWorkflowCoordinator,
+      gitRemoteSyncAuthority: git.workspace.remoteSyncAuthority,
       gitHubHTTPExecutor: git.githubHTTPExecutor,
       gitHubBackendProvider: git.githubBackendProvider,
       gitCommandRunner: git.gitCommandRunner,
@@ -213,7 +223,7 @@ enum RuntimeLaunchComposition {
       gitHubWorkflowExecutorReference: gitHubWorkflowExecutorReference,
       gitHubWorkflowLifecycleTestSeam: inputs.git.githubWorkflowLifecycleTestSeam,
       gitHubReconcileUnresolved: git.github.reconcileUnresolved,
-      gitRefreshCoordinator: git.refreshCoordinator,
+      gitRefreshCoordinator: git.workspace.refreshCoordinator,
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
@@ -221,7 +231,7 @@ enum RuntimeLaunchComposition {
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
-      changesPaneRuntimeDependencies: git.changesRuntimeDependencies,
+      changesPaneRuntimeDependencies: git.workspace.changesRuntimeDependencies,
       snippetStore: foundation.snippetStore,
       serverSnippets: foundation.serverSnippets,
       snippetLoader: foundation.snippetLoader,

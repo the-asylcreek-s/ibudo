@@ -192,6 +192,9 @@ final class RemoteServersRuntimeTests: XCTestCase {
         ActionRequest(id: id), context: remote.actionContext())
       XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
     }
+    XCTAssertEqual(
+      localDispatcher.dispatch(ActionRequest(id: "git.stage_all"), context: remote.actionContext()),
+      .unavailable(ForwardedWorkspaceGraph.gitUnavailable))
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.sidebarState, localSidebarBefore)
     XCTAssertEqual(
       remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState, remoteSidebarBefore)
@@ -205,6 +208,137 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let saved = await transport.submissions.last?.snapshot
     let browser = saved?.paneTabs.first(where: { $0.id == terminalRow.id })
     XCTAssertEqual(browser?.kind, PaneKind.browser.rawValue)
+  }
+
+  func testForwardedGitUsesOwnerAtSameRoot() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let owner = ServerIdentity(serverID: "mini", epoch: "owner-process")
+    let viewer = ServerIdentity(serverID: "viewer", epoch: "viewer-process")
+    let session = SessionPersistenceTransport(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")],
+      identity: owner)
+    let remote = GitOwnerFixture(identity: owner, file: "owner.txt", session: session)
+    let local = GitOwnerFixture(identity: viewer, file: "viewer.txt")
+    let localClient = ServerServiceClient(transport: local)
+    let localRuntime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local.sock", client: localClient),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: rows, restoreOnStartup: .lastSession),
+      defaultTerminalCWD: "/repo",
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let runtime = RemoteServersRuntime(client: localClient) { _, epoch in
+      let handshake = try await ServerServiceClient(transport: remote).handshake()
+      let loaded = try await ServerSessionService.loadForwarded(
+        client: .init(transport: remote), handshake: handshake, expectedEpoch: epoch)
+      return (handshake, loaded.service, loaded.layout)
+    }
+    localRuntime.remoteServers = runtime
+    let terminal = RecordingClosePolicyTerminalRuntimeAdapter()
+    configure(runtime) { _ in terminal }
+    let serverRow = UUID()
+    runtime.apply(try listing(serverRow, owner: owner), identity: viewer)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+
+    let tabID = WorkspaceTabID("tab-a")
+    let localStore = localRuntime.gitFocusedRepoRuntimeStore
+    assertSuccess(localRuntime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
+      context: localRuntime.currentActionContextSnapshot()))
+    await localRuntime.reconcileGitFocusedRepoRuntime()
+    try await waitUntil {
+      localStore.model(for: tabID)?.state.resolvedContext?.snapshot?.workingTree.changedFiles.count == 1
+    }
+    let localContext = try XCTUnwrap(localStore.model(for: tabID)?.state.resolvedContext)
+    XCTAssertEqual(localContext.repoRoot, "/repo")
+    XCTAssertEqual(localContext.snapshot?.workingTree.changedFiles.map(\.path), ["viewer.txt"])
+
+    await local.pauseNextStatus()
+    let lateLocalRefresh = Task {
+      let context = localRuntime.currentActionContextSnapshot()
+      return localRuntime.actionDispatcher.dispatch(ActionRequest(id: "git.refresh"), context: context)
+    }
+    assertSuccess(await lateLocalRefresh.value)
+    try await local.waitForPausedStatus()
+    addTeardownBlock { await local.resumeStatus() }
+    let localRequestsBeforeRemoteActions = await local.gitRequests
+
+    assertSuccess(
+      runtime.dispatchSwitcherAction(
+        .select(ServerResourceReference(serverID: owner.serverID, resourceID: "base")),
+        confirmation: .none))
+    let graph = try XCTUnwrap(runtime.activeGraph)
+    defer { runtime.activateLocal() }
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo")
+    try await waitUntil {
+      git.store.model(for: tabID)?.state.resolvedContext?.snapshot?.workingTree.changedFiles.count == 1
+    }
+    let context = try XCTUnwrap(localRuntime.workspaceGitStore?.model(for: tabID)?.state.resolvedContext)
+    XCTAssertEqual(context.repoRoot, localContext.repoRoot)
+    XCTAssertEqual(context.snapshot?.workingTree.changedFiles.map(\.path), ["owner.txt"])
+    let discoveries = await remote.discoveryPaths
+    XCTAssertTrue(discoveries.contains("/repo"))
+
+    terminal.emitMetadata(
+      context.sourcePaneContentID, .workingDirectory("file://viewer/repo/ignored"))
+    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo")
+    terminal.emitMetadata(
+      context.sourcePaneContentID, .workingDirectory("file://mini/repo/owner-subdir"))
+    XCTAssertEqual(graph.actionContext().lastTerminalLikePane?.localCWD, "/repo/owner-subdir")
+    try await waitUntil {
+      git.store.model(for: tabID)?.state.resolvedContext?.localCWD == "/repo/owner-subdir"
+    }
+    let reportedPaths = await remote.discoveryPaths
+    XCTAssertTrue(reportedPaths.contains("/repo/owner-subdir"))
+
+    let dispatcher = localRuntime.actionDispatcher
+    assertSuccess(dispatcher.dispatch(
+      ActionRequest(id: "git.open_changes", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+      .first { $0.kind == .changes })
+    _ = git.renderChanges(PaneContentRenderRequest(
+      workspaceTabID: tabID, paneContentID: pane.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: pane, isKeyboardFocused: true))
+    try await waitUntil { git.diff.changesDocument(for: pane.id)?.files.first?.hunks != nil }
+    let document = try XCTUnwrap(git.diff.changesDocument(for: pane.id))
+    XCTAssertEqual(document.files.map(\.displayPath), ["owner.txt"])
+    let diff = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
+    XCTAssertTrue(diff.contains("only-on-mini"))
+    XCTAssertFalse(diff.contains("only-on-viewer"))
+
+    assertSuccess(dispatcher.dispatch(
+      ActionRequest(id: "git.stage_file", payload: ["path": .string("owner.txt")]),
+      context: graph.actionContext()))
+    try await remote.waitForStageAndLeaseRelease()
+    let remoteStages = await remote.stagedPaths
+    let localRequests = await local.gitRequests
+    let remoteReleases = await remote.leaseReleases
+    XCTAssertEqual(remoteStages, ["owner.txt"])
+    XCTAssertEqual(remoteReleases, 1)
+    XCTAssertEqual(localRequests, localRequestsBeforeRemoteActions)
+
+    await local.resumeStatus()
+    try await local.waitForStatusAcknowledgement()
+    XCTAssertEqual(
+      localRuntime.workspaceGitStore?.model(for: tabID)?.state.resolvedContext?.snapshot?
+        .workingTree.changedFiles.map(\.path), ["owner.txt"])
+    XCTAssertEqual(
+      dispatcher.dispatch(ActionRequest(id: "github.refresh"), context: graph.actionContext()),
+      .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+
+    try await remote.waitForWatch()
+    runtime.apply(try listing(serverRow, owner: owner, connected: false), identity: viewer)
+    XCTAssertNil(localRuntime.workspaceGitStore)
+    XCTAssertNil(graph.git)
+    XCTAssertEqual(
+      dispatcher.dispatch(ActionRequest(id: "git.stage_all"), context: graph.actionContext()),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    try await remote.waitForWatchCancellation()
   }
 
   func testOffMainDispatchRefusesDisplayedOrExplicitRemoteGraph() async throws {

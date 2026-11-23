@@ -30,6 +30,7 @@ public struct MainWindowView: View {
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceGraphID: UUID?
   private let workspaceActionsAvailable: Bool
+  private let remoteGitPanelAvailable: Bool
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
@@ -97,6 +98,7 @@ public struct MainWindowView: View {
     imagePastePresentation: ImagePastePresentation? = nil,
     workspaceGraphID: UUID? = nil,
     workspaceActionsAvailable: Bool = true,
+    remoteGitPanelAvailable: Bool = false,
     sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
@@ -256,6 +258,7 @@ public struct MainWindowView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceGraphID = workspaceGraphID
     self.workspaceActionsAvailable = workspaceActionsAvailable
+    self.remoteGitPanelAvailable = remoteGitPanelAvailable
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -333,6 +336,7 @@ public struct MainWindowView: View {
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
           workspaceGraphID: workspaceGraphID,
           workspaceActionsAvailable: workspaceActionsAvailable,
+          remoteGitPanelAvailable: remoteGitPanelAvailable,
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
           fileTreePanelPresentation: fileTreePanelPresentation,

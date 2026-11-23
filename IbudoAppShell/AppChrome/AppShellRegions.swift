@@ -319,6 +319,7 @@ struct RightSidebarView: View {
           updateCommitDraft: updateGitCommitDraft,
           updateInteraction: updateGitPanelInteraction
         )
+        .id(gitTransient.ownerRepositoryKey)
       } else if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
         SnippetsPanelView(
           model: snippetsModel,

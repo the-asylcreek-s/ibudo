@@ -41,6 +41,8 @@ final class IbudoRuntime {
   var remoteServers: RemoteServersRuntime {
     didSet {
       guard oldValue !== remoteServers else { return }
+      remoteServers.localGitVisibilityChanged = oldValue.localGitVisibilityChanged
+      oldValue.localGitVisibilityChanged = nil
       remoteServers.displayedFlag = oldValue.displayedFlag
       oldValue.displayedFlag = nil
     }
@@ -49,6 +51,23 @@ final class IbudoRuntime {
 
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
   var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
+
+  var workspaceGitStore: GitFocusedRepoRuntimeStore? {
+    switch workspaceServices {
+    case .local: gitFocusedRepoRuntimeStore
+    case .forwarded(let graph): graph.git?.store
+    case .unavailable: nil
+    }
+  }
+
+  var workspaceGitPresentationIsCurrent: @MainActor @Sendable () -> Bool {
+    let identity = workspaceServicesIdentity
+    let revision = remoteServers.workspaceSelectionRevision
+    return { @MainActor [weak self] in
+      self?.workspaceServicesIdentity == identity
+        && self?.remoteServers.workspaceSelectionRevision == revision
+    }
+  }
 
   var workspaceServicesIdentity: AnyHashable {
     switch workspaceServices {
@@ -588,8 +607,10 @@ extension IbudoRuntime {
   }
 
   func reconcileGitFocusedRepoRuntime() async {
+    guard workspaceServices.isLocal else { return }
     diffRuntimeCoordinator.reconcileCommentSources()
     await terminalToolRuntimeCoordinator.preparePanelContext()
+    guard workspaceServices.isLocal else { return }
     diffRuntimeCoordinator.reconcileCommentSources()
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()

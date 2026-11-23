@@ -46,6 +46,7 @@ final class GitRefreshCoordinator {
   private var invalidatedReceipts: [GitRepositoryID: Set<GitRefreshConsumerReceipt>] = [:]
   private var reconcileEpoch = 0
   private var isStopped = false
+  private var workspaceDisplayed = true
   private var isStopping = false
   private var stopWaiters: [CheckedContinuation<Void, Never>] = []
   private var pendingRemovalCount = 0
@@ -80,6 +81,13 @@ final class GitRefreshCoordinator {
 
   func endMutation(repositoryID: GitRepositoryID, operationID: GitOperationID) async {
     await endMutationGate(repositoryID, operationID)
+  }
+
+  func setWorkspaceDisplayed(_ visible: Bool) {
+    workspaceDisplayed = visible
+    Task {
+      await reconcileCombinedDemands()
+    }
   }
 
   func reconcile(
@@ -125,7 +133,7 @@ final class GitRefreshCoordinator {
     allowsConsumerCatchUp: Bool = true
   ) async {
     guard isStopped == false else { return }
-    let demands = sidebarDemands.union(changesPaneDemands)
+    let demands = workspaceDisplayed ? sidebarDemands.union(changesPaneDemands) : []
     let presentedSlices = sidebarPresentedSlices.merging(
       changesPanePresentedSlices,
       uniquingKeysWith: { $0.union($1) }
@@ -254,7 +262,7 @@ final class GitRefreshCoordinator {
     originatingReceipt: GitSidebarRefreshReceipt? = nil,
     consumerReceipts explicitReceipts: Set<GitRefreshConsumerReceipt> = []
   ) async {
-    guard isStopped == false, effect != .none else { return }
+    guard isStopped == false, workspaceDisplayed, effect != .none else { return }
     immediateSubmissionCounts[repositoryID, default: 0] += 1
     var consumerReceipts = receipts(for: repositoryID).union(explicitReceipts)
     if let originatingReceipt {
@@ -300,7 +308,8 @@ final class GitRefreshCoordinator {
     _ receipts: Set<GitRefreshConsumerReceipt>,
     repositoryID: GitRepositoryID
   ) -> Set<GitRefreshConsumerReceipt> {
-    receipts.subtracting(invalidatedReceipts[repositoryID] ?? [])
+    guard workspaceDisplayed else { return [] }
+    return receipts.subtracting(invalidatedReceipts[repositoryID] ?? [])
   }
 
   func terminalReceiptPartition(

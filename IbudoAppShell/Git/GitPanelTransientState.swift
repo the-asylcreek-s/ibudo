@@ -77,6 +77,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let isBulkOperationPending: Bool
   public let inlineFailure: GitPanelInlineFailure?
   public let stashInlineNotification: GitPanelInlineFailure?
+  public let ownerRepositoryKey: GitRepositoryKey?
   public let repositoryKey: String?
   public let stashPickerOwnerID: String?
   public let selectedTab: GitPanelTab
@@ -109,6 +110,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     isBulkOperationPending: Bool = false,
     inlineFailure: GitPanelInlineFailure? = nil,
     stashInlineNotification: GitPanelInlineFailure? = nil,
+    ownerRepositoryKey: GitRepositoryKey? = nil,
     repositoryKey: String? = nil,
     stashPickerOwnerID: String? = nil,
     selectedTab: GitPanelTab = .changes,
@@ -141,6 +143,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.isBulkOperationPending = isBulkOperationPending
     self.inlineFailure = inlineFailure
     self.stashInlineNotification = stashInlineNotification
+    self.ownerRepositoryKey = ownerRepositoryKey
     self.repositoryKey = repositoryKey
     self.stashPickerOwnerID = stashPickerOwnerID
     self.selectedTab = selectedTab
