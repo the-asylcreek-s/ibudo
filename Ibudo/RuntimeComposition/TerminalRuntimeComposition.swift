@@ -80,7 +80,11 @@ extension TerminalRuntimeBootstrap {
         }
       )
     )
-    if let service = inputs.ssh.connectionService {
+    // This Mac's SSH service must not serve another server's panes.
+    // Without it the registry refuses them.
+    if let service = inputs.ssh.connectionService,
+      case .local = workspaceStoreReference.connection
+    {
       launchAssembly.registryAssembly.registry.bindManagedSSHFilesRequest {
         resource, sessionID, payload in
         try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
