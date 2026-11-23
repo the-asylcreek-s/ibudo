@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"math/rand/v2"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -68,17 +69,24 @@ type remoteServerEntry struct {
 	done  chan struct{}
 }
 
+type remoteServerFailure struct {
+	code  string
+	phase string
+}
+
+type remoteServerConnect func(context.Context, sshProfile) (*remoteServerLink, remoteServerFailure)
+
 type remoteServerAdd struct {
-	done chan struct{}
-	row  remoteServerRow
-	code string
+	done    chan struct{}
+	row     remoteServerRow
+	failure remoteServerFailure
 }
 
 type remoteServers struct {
 	path         string
 	installation string
 	loadProfile  func(context.Context, string) (sshProfile, string)
-	connect      func(context.Context, sshProfile) (*remoteServerLink, string)
+	connect      remoteServerConnect
 	invalidate   func()
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -89,7 +97,7 @@ type remoteServers struct {
 	unavailable  bool
 }
 
-func newRemoteServers(dir, installation string, invalidate func(), loadProfile func(context.Context, string) (sshProfile, string), connect func(context.Context, sshProfile) (*remoteServerLink, string)) *remoteServers {
+func newRemoteServers(dir, installation string, invalidate func(), loadProfile func(context.Context, string) (sshProfile, string), connect remoteServerConnect) *remoteServers {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &remoteServers{
 		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate,
@@ -123,34 +131,34 @@ func (r *remoteServers) list() ([]remoteServerRow, string) {
 	return rows, ""
 }
 
-func (r *remoteServers) add(ctx context.Context, profileID string) (remoteServerRow, string) {
+func (r *remoteServers) add(ctx context.Context, profileID string) (remoteServerRow, remoteServerFailure) {
 	ctx, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 	defer cancel()
 	profileID = strings.ToUpper(profileID)
 	r.mu.Lock()
 	if r.unavailable || r.ctx.Err() != nil {
 		r.mu.Unlock()
-		return remoteServerRow{}, "registry_unavailable"
+		return remoteServerRow{}, remoteServerFailure{code: "registry_unavailable"}
 	}
 	for _, entry := range r.entries {
 		if entry.row.ProfileID == profileID {
 			row := entry.row
 			r.mu.Unlock()
-			return row, ""
+			return row, remoteServerFailure{}
 		}
 	}
 	if pending := r.adding[profileID]; pending != nil {
 		r.mu.Unlock()
 		select {
 		case <-pending.done:
-			return pending.row, pending.code
+			return pending.row, pending.failure
 		case <-ctx.Done():
-			return remoteServerRow{}, "ssh_failed"
+			return remoteServerRow{}, remoteServerFailure{"ssh_failed", "connect"}
 		}
 	}
 	if len(r.entries)+len(r.adding) >= remoteServerLimit {
 		r.mu.Unlock()
-		return remoteServerRow{}, "registry_unavailable"
+		return remoteServerRow{}, remoteServerFailure{code: "registry_unavailable"}
 	}
 	pending := &remoteServerAdd{done: make(chan struct{})}
 	r.adding[profileID] = pending
@@ -160,29 +168,29 @@ func (r *remoteServers) add(ctx context.Context, profileID string) (remoteServer
 	defer r.workers.Done()
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
-	row, code := r.connectAndSave(ctx, profileID, pending)
-	if code != "" {
+	row, failure := r.connectAndSave(ctx, profileID, pending)
+	if failure.code != "" {
 		r.mu.Lock()
-		r.finishAdd(profileID, pending, row, code)
+		r.finishAdd(profileID, pending, row, failure)
 		r.mu.Unlock()
 	}
-	return row, code
+	return row, failure
 }
 
-func (r *remoteServers) finishAdd(profileID string, pending *remoteServerAdd, row remoteServerRow, code string) {
-	pending.row, pending.code = row, code
+func (r *remoteServers) finishAdd(profileID string, pending *remoteServerAdd, row remoteServerRow, failure remoteServerFailure) {
+	pending.row, pending.failure = row, failure
 	delete(r.adding, profileID)
 	close(pending.done)
 }
 
-func (r *remoteServers) connectAndSave(ctx context.Context, profileID string, pending *remoteServerAdd) (remoteServerRow, string) {
+func (r *remoteServers) connectAndSave(ctx context.Context, profileID string, pending *remoteServerAdd) (remoteServerRow, remoteServerFailure) {
 	profile, code := r.loadProfile(ctx, profileID)
 	if code != "" {
-		return remoteServerRow{}, code
+		return remoteServerRow{}, remoteServerFailure{code, "connect"}
 	}
-	link, code := r.connect(ctx, profile)
-	if code != "" {
-		return remoteServerRow{}, code
+	link, failure := r.connect(ctx, profile)
+	if failure.code != "" {
+		return remoteServerRow{}, failure
 	}
 	saved := false
 	defer func() {
@@ -193,31 +201,31 @@ func (r *remoteServers) connectAndSave(ctx context.Context, profileID string, pe
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() != nil || r.ctx.Err() != nil {
-		return remoteServerRow{}, "ssh_failed"
+		return remoteServerRow{}, remoteServerFailure{"ssh_failed", "checkVersion"}
 	}
 	if link.info.InstallationID == r.installation {
-		return remoteServerRow{}, "duplicate_server"
+		return remoteServerRow{}, remoteServerFailure{"duplicate_server", "checkVersion"}
 	}
 	for _, entry := range r.entries {
 		if entry.row.InstallationID == link.info.InstallationID {
-			return remoteServerRow{}, "duplicate_server"
+			return remoteServerRow{}, remoteServerFailure{"duplicate_server", "checkVersion"}
 		}
 	}
 	id, err := sshNewUUID()
 	if err != nil {
-		return remoteServerRow{}, "registry_unavailable"
+		return remoteServerRow{}, remoteServerFailure{"registry_unavailable", "checkVersion"}
 	}
 	row := remoteServerRow{savedRemoteServer: savedRemoteServer{id, profileID, link.info.Hostname, link.info.InstallationID}}
 	row.setProfile(profile)
 	row.setConnected(link)
 	if saveRemoteServers(r.path, append(r.savedRows(""), row.savedRemoteServer)) != nil {
-		return remoteServerRow{}, "registry_unavailable"
+		return remoteServerRow{}, remoteServerFailure{"registry_unavailable", "checkVersion"}
 	}
 	r.start(row, link)
 	saved = true
 	r.invalidate()
-	r.finishAdd(profileID, pending, row, "")
-	return row, ""
+	r.finishAdd(profileID, pending, row, remoteServerFailure{})
+	return row, remoteServerFailure{}
 }
 
 func (r *remoteServers) savedRows(excluding string) []savedRemoteServer {
@@ -290,6 +298,13 @@ func (r *remoteServers) publish(ctx context.Context, entry *remoteServerEntry, r
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() == nil {
+		if row.Status == "connecting" {
+			// A Retry arriving just as a new attempt starts is coalesced into it.
+			select {
+			case <-entry.retry:
+			default:
+			}
+		}
 		entry.row = row
 		r.invalidate()
 	}
@@ -311,7 +326,9 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 			row.setProfile(profile)
 			code = profileCode
 			if code == "" {
-				link, code = r.connect(attempt, profile)
+				var failure remoteServerFailure
+				link, failure = r.connect(attempt, profile)
+				code = failure.code
 				if link != nil && link.info.InstallationID != row.InstallationID {
 					link.close()
 					link, code = nil, "identity_mismatch"
@@ -343,7 +360,7 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 			r.publish(ctx, entry, row)
 		}
 		if code != "" {
-			timer := time.NewTimer(backoff)
+			timer := time.NewTimer(min(backoff+rand.N(backoff/10), 30*time.Second))
 			select {
 			case <-ctx.Done():
 			case <-entry.retry:
@@ -364,6 +381,15 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 func monitorRemoteServer(ctx context.Context, retry <-chan struct{}, link *remoteServerLink) string {
 	ticker := time.NewTicker(remoteProbePeriod)
 	defer ticker.Stop()
+	tick := ticker.C
+	result := make(chan string, 1)
+	var stopProbe context.CancelFunc
+	defer func() {
+		if stopProbe != nil {
+			stopProbe()
+			<-result
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -372,19 +398,34 @@ func monitorRemoteServer(ctx context.Context, retry <-chan struct{}, link *remot
 			return ""
 		case <-link.exited:
 			return "connection_lost"
-		case <-ticker.C:
-			info, code := link.probe(ctx)
+		case <-tick:
+			probeCtx, cancel := context.WithCancel(ctx)
+			stopProbe = cancel
+			tick = nil
+			go func() { result <- checkRemoteServer(probeCtx, link) }()
+		case code := <-result:
+			stopProbe()
+			stopProbe = nil
 			if code != "" {
 				return code
 			}
-			if info.InstallationID != link.info.InstallationID {
-				return "identity_mismatch"
-			}
-			if info.Epoch != link.info.Epoch {
-				return "connection_lost"
-			}
+			tick = ticker.C
 		}
 	}
+}
+
+func checkRemoteServer(ctx context.Context, link *remoteServerLink) string {
+	info, code := link.probe(ctx)
+	if code != "" {
+		return code
+	}
+	if info.InstallationID != link.info.InstallationID {
+		return "identity_mismatch"
+	}
+	if info.Epoch != link.info.Epoch {
+		return "connection_lost"
+	}
+	return ""
 }
 
 func (row *remoteServerRow) setConnected(link *remoteServerLink) {

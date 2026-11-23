@@ -23,6 +23,7 @@ type hostRequest struct {
 type hostServiceError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Phase   string `json:"phase,omitempty"`
 }
 
 type hostResponse struct {
@@ -94,7 +95,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if h != nil {
 			h.trace.serviceFailure(req.Method, req.ID, code, time.Since(started))
 		}
-		response.Error = &hostServiceError{code, message}
+		response.Error = &hostServiceError{Code: code, Message: message}
 		return response
 	}
 	if h == nil {
@@ -125,10 +126,12 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			result = info
 		}
 	case "servers.list", "servers.add", "servers.retry", "servers.remove":
-		var code string
-		result, code = h.executeRemoteServers(ctx, req.Method, req.Payload)
-		if code != "" {
-			return fail(code, "Remote servers: "+code)
+		var failure remoteServerFailure
+		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
+		if failure.code != "" {
+			response = fail(failure.code, "Remote servers: "+failure.code)
+			response.Error.Phase = failure.phase
+			return response
 		}
 		if req.Method != "servers.list" {
 			response.Revision = h.currentRevision()

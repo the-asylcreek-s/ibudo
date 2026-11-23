@@ -8,6 +8,15 @@ import (
 	"os"
 )
 
+func (h *hostServices) startRemoteServers(dir, socket string) {
+	home, _ := os.UserHomeDir()
+	relative := remoteServerSocketRelative(socket, home)
+	h.remoteServers = newRemoteServers(dir, h.identity.ServerID, h.invalidate, h.remoteServerProfile,
+		func(ctx context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
+			return connectRemoteSSH(ctx, "/usr/bin/ssh", relative, profile)
+		})
+}
+
 func (h *hostServices) remoteServerProfile(ctx context.Context, id string) (sshProfile, string) {
 	var profile sshProfile
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
@@ -31,35 +40,38 @@ func (h *hostServices) remoteServerProfile(ctx context.Context, id string) (sshP
 	return profile, ""
 }
 
-func (h *hostServices) executeRemoteServers(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+func (h *hostServices) executeRemoteServers(ctx context.Context, method string, payload json.RawMessage) (any, remoteServerFailure) {
 	if method != "servers.list" && !directOwnerGUI(ctx) {
-		return nil, "local_owner_required"
+		return nil, remoteServerFailure{code: "local_owner_required"}
 	}
 	if h.remoteServers == nil {
-		return nil, "registry_unavailable"
+		return nil, remoteServerFailure{code: "registry_unavailable"}
 	}
 	// The shared decoder accepts JSON null into a struct. These methods require an object.
 	if !bytes.HasPrefix(bytes.TrimSpace(payload), []byte("{")) {
-		return nil, "invalid_request"
+		return nil, remoteServerFailure{code: "invalid_request"}
 	}
 	switch method {
 	case "servers.list":
 		var request struct{}
 		if decodeSSHRequest(payload, &request) != nil {
-			return nil, "invalid_request"
+			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		rows, code := h.remoteServers.list()
 		hostname, _ := os.Hostname()
+		if hostname == "" {
+			hostname = "localhost"
+		}
 		return struct {
 			Local   remoteServerVersion `json:"local"`
 			Servers []remoteServerRow   `json:"servers"`
-		}{remoteServerVersion{hostname, protocolVersion, buildID}, rows}, code
+		}{remoteServerVersion{hostname, protocolVersion, buildID}, rows}, remoteServerFailure{code: code}
 	case "servers.add":
 		var request struct {
 			ProfileID string `json:"profileID"`
 		}
 		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ProfileID) {
-			return nil, "invalid_request"
+			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		return h.remoteServers.add(ctx, request.ProfileID)
 	default:
@@ -67,11 +79,11 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			ID string `json:"id"`
 		}
 		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) {
-			return nil, "invalid_request"
+			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		if method == "servers.retry" {
-			return struct{}{}, h.remoteServers.retry(request.ID)
+			return struct{}{}, remoteServerFailure{code: h.remoteServers.retry(request.ID)}
 		}
-		return struct{}{}, h.remoteServers.remove(request.ID)
+		return struct{}{}, remoteServerFailure{code: h.remoteServers.remove(request.ID)}
 	}
 }

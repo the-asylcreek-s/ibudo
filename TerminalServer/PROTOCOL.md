@@ -192,3 +192,74 @@ must be the first request; an attached viewer cannot switch modes.
 A terminal-only v2 server responds `{"type":"error","message":"attach first",...}`
 to the service request. Clients classify this immediately as unsupported and
 close the connection. They do not restart that server or disturb its terminals.
+
+### Saved remote servers
+
+`server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
+and `servers.remove`. All four require the expected local host identity.
+Any peer can list. The three mutations require the direct signed owner GUI.
+Send these requests to the viewing Mac's local server.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `servers.list` | `{}` | `{"local":{"hostname":"book","protocolVersion":3,"build":"..."},"servers":[row]}`. Build is optional. An empty registry returns `"servers":[]`. |
+| `servers.add` | `{"profileID":"<UUID>"}` | A saved row. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
+| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt or for an absent row succeeds without starting another attempt. |
+| `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
+
+Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
+Optional fields are `profileLabel` and `target` from the most recently loaded
+SSH profile, and `hostname`, `protocolVersion`, and `build` from the last
+verified probe in this process. Status is `connecting`, `connected`, or
+`offline`. Offline rows have `reason: {"code":"..."}`. A connecting row can
+retain its last offline reason. Only connected rows have
+`endpoint: {"socketPath":"<absolute local path>","epoch":"<remote process ID>"}`.
+The installation ID and epoch are 32 lowercase hex characters. A socket path
+is valid only for its published attempt. Clients validate the installation ID
+and epoch on the forwarded connection and refresh the list on a mismatch.
+A successful probe with unchanged identity does not advance the cursor.
+
+An Add error has the standard `code` and `message` fields, with `phase` when a
+connection or save step failed. Phases are `connect`, `findServer`, and
+`checkVersion`. Use the phase to place the error in the Add sheet. The same
+reason codes can appear in a saved row where applicable.
+
+| Code | Meaning |
+| --- | --- |
+| `profile_missing` | The local profile is absent, invalid, or unreadable. |
+| `host_key` | OpenSSH reported failure to verify the host key. |
+| `key_login_required` | OpenSSH reported failed noninteractive authentication. |
+| `ssh_failed` | Connection, discovery, forwarding, or the initial handshake failed without a more specific diagnosis. |
+| `server_not_running` | Discovery found no socket, or OpenSSH reported a refused or missing remote Unix socket. |
+| `version_mismatch` | The remote hello reports a different terminal protocol version. |
+| `identity_mismatch` | A saved server's endpoint answered with a different installation ID. Retry keeps the original pin. |
+| `duplicate_server` | A new profile reached this Mac's installation or one already saved. |
+| `connection_lost` | An established forward exited, its health probe failed without a specific diagnosis, or its remote epoch changed. |
+| `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
+
+Invalid payloads use `invalid_request`. Mutation requests from other peers
+use `local_owner_required`. Standard envelope errors still apply. Errors and
+saved state do not contain SSH output or credentials. List retains the entry
+revision, so a racing publish either appears in the snapshot or wakes the
+next `changes.wait`. After a lost Add reply, refresh and look up the row by
+`profileID` before attempting another Add.
+
+Discovery uses the owner's normal SSH config, including host aliases, agent
+settings, and proxies. It passes the local daemon socket's path relative to
+the owner's home as a quoted argument to a read-only command. The command looks
+for that same relative path under the remote account's home. This preserves
+namespaces such as `IbudoDebug`. A local socket outside the home uses
+`Library/Application Support/Ibudo/server/server.sock` as the relative path.
+Use a disposable account when testing that fallback. Host-key policy comes
+from the profile and SSH config. Batch mode prevents interactive prompts.
+SSH runs in its own process group with `ForkAfterAuthentication=no`, so config
+cannot detach the forward from its supervisor.
+
+The daemon writes version 1 `remote-servers.json` in its state directory.
+It persists only row ID, profile ID, display name, and installation ID. A
+malformed or unreadable file leaves this registry unavailable. The daemon
+reloads saved rows at startup and retries with increasing delays up to 30
+seconds. While connected, it uses fresh Unix connections for `hello` and
+`server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
+and graceful shutdown reap the owned SSH children and remove their private
+socket directories. A daemon killed with SIGKILL can leave an orphan.

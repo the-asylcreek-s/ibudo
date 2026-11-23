@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -43,15 +44,20 @@ func TestRemoteServersHostService(t *testing.T) {
 		closed chan struct{}
 	}
 	attempts := make(chan attempt, 5)
-	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, string) {
+	var differentInstallation atomic.Bool
+	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, remoteServerFailure) {
 		a := attempt{make(chan struct{}), make(chan struct{})}
 		attempts <- a
+		installation := testRemoteInstallation
+		if differentInstallation.Load() {
+			installation = "33333333333333333333333333333333"
+		}
 		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"mini", protocolVersion, "build"}, testRemoteInstallation, testRemoteEpoch},
+			info:       remoteServerProbe{remoteServerVersion{"mini", protocolVersion, "build"}, installation, testRemoteEpoch},
 			socketPath: "/tmp/fake/forward",
 			exited:     a.exited,
 			close:      func() { close(a.closed) },
-		}, ""
+		}, remoteServerFailure{}
 	}
 	profileReader := func(_ context.Context, id string) (sshProfile, string) {
 		return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
@@ -155,12 +161,22 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 
 	idPayload := `{"id":"` + row.ID + `"}`
+	differentInstallation.Store(true)
 	wantOK(call(owner, "servers.retry", idPayload))
 	fourth := nextAttempt()
 	<-third.closed
+	<-fourth.closed
+	mismatch := waitStatus("offline")
+	if mismatch.Endpoint != nil || mismatch.Reason == nil || mismatch.Reason.Code != "identity_mismatch" ||
+		mismatch.InstallationID != testRemoteInstallation {
+		t.Fatalf("accepted a replacement installation: %+v", mismatch)
+	}
+	differentInstallation.Store(false)
+	wantOK(call(owner, "servers.retry", idPayload))
+	fifth := nextAttempt()
 	waitStatus("connected")
 	wantOK(call(owner, "servers.remove", idPayload))
-	<-fourth.closed
+	<-fifth.closed
 	wantOK(call(owner, "servers.remove", idPayload))
 	_, rows := list()
 	if len(rows) != 0 {
