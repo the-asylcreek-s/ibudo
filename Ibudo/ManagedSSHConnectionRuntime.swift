@@ -80,9 +80,8 @@ final class ManagedSSHConnectionRuntime {
           return
         }
         let expectedResource = context.serverResource ?? snapshot.resource
-        guard !saved.closePending, saved.serverResource == expectedResource else {
-          throw CancellationError()
-        }
+        guard saved.serverResource == expectedResource else { throw CancellationError() }
+        // The saved resource replaces the receipt, also when a close is already pending.
         if context.serverResource == nil, let pending {
           try await service.releaseConnectionReceipt(pending)
         }
