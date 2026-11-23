@@ -51,4 +51,17 @@ struct SessionServerInteropSwiftPMTests {
     #expect(snapshot["paneTabs"]?.last?["payload"] as? String == #"{"url":"https://example.invalid"}"#)
     #expect(snapshot["layoutSnapshots"]?.first?["layoutVersion"] as? Int == 2)
   }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_SESSION_INTEROP_DATABASE"] != nil))
+  func verifyServerReplace() throws {
+    let path = try #require(ProcessInfo.processInfo.environment["IBUDO_SESSION_INTEROP_DATABASE"])
+    let database = try AppDatabase.open(at: URL(fileURLWithPath: path))
+    defer { try? database.close() }
+    let rows = try SessionStore(database: database).currentSessionRows()
+    #expect(rows.windows.first?.selectedWorkspaceID == "other")
+    #expect(rows.workspaces.map(\.id) == ["base", "other"])
+    #expect(rows.paneTabs.map(\.kind) == ["terminal", "browser"])
+    #expect(rows.paneTabs.last?.payload == #"{"url":"https://changed.invalid"}"#)
+    #expect(rows.updatedAt == Date(timeIntervalSince1970: 1_800_000_000))
+  }
 }

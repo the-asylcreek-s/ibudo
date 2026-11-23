@@ -24,7 +24,7 @@ type sessionWindow struct {
 type sessionWorkspace struct {
 	ID       string `json:"id"`
 	WindowID string `json:"windowID"`
-	Position int    `json:"position"`
+	Position *int   `json:"position"`
 	sessionRow
 }
 
@@ -32,14 +32,14 @@ type sessionWorkspaceTab struct {
 	ID          string `json:"id"`
 	WindowID    string `json:"windowID"`
 	WorkspaceID string `json:"workspaceID"`
-	Position    int    `json:"position"`
+	Position    *int   `json:"position"`
 	sessionRow
 }
 
 type sessionPaneTab struct {
 	ID             string `json:"id"`
 	WorkspaceTabID string `json:"workspaceTabID"`
-	Position       int    `json:"position"`
+	Position       *int   `json:"position"`
 	Kind           string `json:"kind"`
 	sessionRow
 }
@@ -130,14 +130,29 @@ type sessionReadResult struct {
 	Snapshot        sessionSnapshot `json:"snapshot"`
 }
 
-func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
-	var request *struct{}
+func decodeSessionRequest[T any](input io.Reader) *T {
+	var request *T
 	decoder := json.NewDecoder(input)
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || request == nil || decoder.Decode(new(any)) != io.EOF {
-		return 0, "invalid_request"
+	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {
+		return nil
 	}
-	if method != "read" {
+	return request
+}
+
+func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
+	var replacement *sessionReplaceRequest
+	switch method {
+	case "read":
+		if decodeSessionRequest[struct{}](input) == nil {
+			return 0, "invalid_request"
+		}
+	case "replace":
+		replacement = decodeSessionRequest[sessionReplaceRequest](input)
+		if replacement == nil || replacement.ExpectedSessionRevision == "" || !replacement.Snapshot.valid() {
+			return 0, "invalid_request"
+		}
+	default:
 		return 0, "unsupported_method"
 	}
 
@@ -146,7 +161,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
 	err := h.storage.withBoundDatabase(ctx, func(db *sql.DB, binding hostStorageBinding) error {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: replacement == nil})
 		if err != nil {
 			return err
 		}
@@ -159,11 +174,26 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(output).Encode(sessionReadResult{token, snapshot})
+		if replacement == nil {
+			return json.NewEncoder(output).Encode(sessionReadResult{token, snapshot})
+		}
+		if token != replacement.ExpectedSessionRevision {
+			return errSessionConflict
+		}
+		if err := h.replaceSessionSnapshot(ctx, tx, binding, snapshot, replacement.Snapshot, output); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 	switch {
 	case err == nil:
+		if replacement != nil {
+			h.sessionCounter++
+			revision = h.invalidate()
+		}
 		return revision, ""
+	case errors.Is(err, errSessionConflict):
+		return revision, "session_conflict"
 	case errors.Is(err, errStorageBootstrapRequired):
 		return revision, "storage_bootstrap_required"
 	default:

@@ -59,6 +59,18 @@ func TestSessionNativeInterop(t *testing.T) {
 	if err := os.WriteFile(path+".session.json", output.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
+	reply.Snapshot.PaneTabs[1].Payload = `{"url":"https://changed.invalid"}`
+	result, _, code := sessionReplace(t, h, reply.SessionRevision, reply.Snapshot)
+	if code != "" || result.SessionRevision == reply.SessionRevision {
+		t.Fatal(result, code)
+	}
+	data, err := os.ReadFile(h.storage.binding.DatabasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path+".session.sqlite", data, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSessionReadUnboundAndLegacyImportRejected(t *testing.T) {

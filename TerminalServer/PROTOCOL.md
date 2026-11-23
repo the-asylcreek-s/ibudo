@@ -221,3 +221,10 @@ Each row carries its existing IDs, structural fields, payload text and
 SQLite timestamp string. The session revision is opaque and specific to
 the bound database generation and server process. The receipt's revision
 is the host cursor for `changes.wait`.
+
+The staged `replace` command accepts `{expectedSessionRevision,snapshot}` and
+returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It validates
+row structure and compares the revision inside the SQLite write transaction.
+A stale revision returns `session_conflict` without changing rows or publishing
+an invalidation. A successful commit advances both the session revision and
+the host cursor. Reset intents and other tables stay outside the replacement.

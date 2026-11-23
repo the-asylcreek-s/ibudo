@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+var errSessionConflict = errors.New("session_conflict")
+
+type sessionReplaceRequest struct {
+	ExpectedSessionRevision string          `json:"expectedSessionRevision"`
+	Snapshot                sessionSnapshot `json:"snapshot"`
+}
+
+type sessionRemovedTab struct {
+	WorkspaceID string `json:"workspaceID"`
+	TabID       string `json:"tabID"`
+}
+
+type sessionReplaceResult struct {
+	SessionRevision string              `json:"sessionRevision"`
+	RemovedTabs     []sessionRemovedTab `json:"removedTabs"`
+}
+
+type sessionPosition struct {
+	parent string
+	index  int
+}
+
+func validSessionChild(id string, parent string, position *int, ids map[string]string, positions map[sessionPosition]bool) bool {
+	if id == "" || ids[id] != "" || position == nil || *position < 0 {
+		return false
+	}
+	key := sessionPosition{parent, *position}
+	if positions[key] {
+		return false
+	}
+	ids[id] = parent
+	positions[key] = true
+	return true
+}
+
+func (s sessionSnapshot) valid() bool {
+	if s.Windows == nil || s.Workspaces == nil || s.WorkspaceTabs == nil || s.PaneTabs == nil || s.LayoutSnapshots == nil {
+		return false
+	}
+	windows := make(map[string]bool, len(s.Windows))
+	for _, row := range s.Windows {
+		if row.ID == "" || windows[row.ID] {
+			return false
+		}
+		windows[row.ID] = true
+	}
+	workspaces := make(map[string]string, len(s.Workspaces))
+	positions := make(map[sessionPosition]bool, len(s.Workspaces))
+	for _, row := range s.Workspaces {
+		if !windows[row.WindowID] || !validSessionChild(row.ID, row.WindowID, row.Position, workspaces, positions) {
+			return false
+		}
+	}
+	for _, row := range s.Windows {
+		if workspaces[row.SelectedWorkspaceID] != row.ID {
+			return false
+		}
+	}
+	tabs := make(map[string]string, len(s.WorkspaceTabs))
+	clear(positions)
+	for _, row := range s.WorkspaceTabs {
+		if !windows[row.WindowID] || workspaces[row.WorkspaceID] != row.WindowID ||
+			!validSessionChild(row.ID, row.WorkspaceID, row.Position, tabs, positions) {
+			return false
+		}
+	}
+	panes := make(map[string]string, len(s.PaneTabs))
+	clear(positions)
+	for _, row := range s.PaneTabs {
+		if tabs[row.WorkspaceTabID] == "" || row.Kind == "" || !validSessionChild(row.ID, row.WorkspaceTabID, row.Position, panes, positions) {
+			return false
+		}
+	}
+	layouts := make(map[string]bool, len(s.LayoutSnapshots))
+	for _, row := range s.LayoutSnapshots {
+		if tabs[row.WorkspaceTabID] == "" || layouts[row.WorkspaceTabID] || row.LayoutVersion < 1 {
+			return false
+		}
+		layouts[row.WorkspaceTabID] = true
+	}
+	return true
+}
+
+func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, binding hostStorageBinding, previous, next sessionSnapshot, output io.Writer) error {
+	tabs := make(map[string]bool, len(next.WorkspaceTabs))
+	for _, row := range next.WorkspaceTabs {
+		tabs[row.ID] = true
+	}
+	removed := []sessionRemovedTab{}
+	for _, row := range previous.WorkspaceTabs {
+		if !tabs[row.ID] {
+			removed = append(removed, sessionRemovedTab{row.WorkspaceID, row.ID})
+		}
+	}
+	if err := deleteSessionSnapshot(ctx, tx); err != nil {
+		return err
+	}
+	if err := insertSessionSnapshot(ctx, tx, next); err != nil {
+		return err
+	}
+	stored, err := readSessionSnapshot(ctx, tx)
+	if err != nil {
+		return err
+	}
+	token, err := h.sessionRevision(binding, stored, h.sessionCounter+1)
+	if err != nil {
+		return err
+	}
+	// If staging the acknowledgement fails, the caller rolls back the mutation.
+	return json.NewEncoder(output).Encode(sessionReplaceResult{token, removed})
+}
+
+func deleteSessionSnapshot(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []string{"session_layout_snapshots", "session_pane_tabs", "session_workspace_tabs", "session_workspaces", "session_windows"} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertSessionSnapshot(ctx context.Context, tx *sql.Tx, snapshot sessionSnapshot) error {
+	for _, r := range snapshot.Windows {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_windows (id, selected_workspace_id, payload, updated_at) VALUES (?, ?, ?, ?)",
+			r.ID, r.SelectedWorkspaceID, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.Workspaces {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspaces (id, window_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
+			r.ID, r.WindowID, *r.Position, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.WorkspaceTabs {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_workspace_tabs (id, window_id, workspace_id, position, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			r.ID, r.WindowID, r.WorkspaceID, *r.Position, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.PaneTabs {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			r.ID, r.WorkspaceTabID, *r.Position, r.Kind, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range snapshot.LayoutSnapshots {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO session_layout_snapshots (workspace_tab_id, layout_version, payload, updated_at) VALUES (?, ?, ?, ?)",
+			r.WorkspaceTabID, r.LayoutVersion, r.Payload, r.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}

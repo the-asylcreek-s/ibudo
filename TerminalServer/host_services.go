@@ -81,12 +81,13 @@ func (h *hostServices) currentRevision() uint64 {
 
 // Revisions are invalidation cursors, not a history of events. Clients refresh
 // authoritative reads after a change or a new epoch, rather than replaying writes.
-func (h *hostServices) invalidate() {
+func (h *hostServices) invalidate() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.revision++
 	close(h.changed)
 	h.changed = make(chan struct{})
+	return h.revision
 }
 
 func (h *hostServices) execute(ctx context.Context, req hostRequest) hostResponse {
@@ -199,7 +200,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release":
 		var code string
 		result, code = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
-			[]string{"read"}, h.writeSessionOperation)
+			[]string{"read", "replace"}, h.writeSessionOperation)
 		if code != "" {
 			return fail(code, "Session exchange: "+code)
 		}
