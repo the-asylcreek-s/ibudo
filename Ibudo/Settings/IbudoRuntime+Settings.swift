@@ -6,7 +6,8 @@ extension IbudoRuntime {
     CommandRoutingLaunchBootstrap.cancelPendingLeader(
       runtime: commandRoutingRuntime, because: .keyWindowChanged)
     if settingsWindowController == nil {
-      settingsWindowController = SettingsWindowController(configuration: settingsConfiguration)
+      settingsWindowController = SettingsWindowController(
+        configuration: settingsConfiguration, remoteServers: remoteServers)
     }
     settingsWindowController?.present()
   }

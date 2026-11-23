@@ -9,7 +9,8 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
   let tableView = NSTableView()
   private let navigation: SettingsNavigationModel
   private let symbols = [
-    "paintbrush", "terminal", "globe", "keyboard", "externaldrive", "doc.text.magnifyingglass",
+    "paintbrush", "terminal", "globe", "keyboard", "externaldrive", "server.rack",
+    "doc.text.magnifyingglass",
   ]
 
   init(navigation: SettingsNavigationModel) {

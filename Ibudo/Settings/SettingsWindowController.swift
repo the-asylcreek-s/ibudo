@@ -6,14 +6,16 @@ import SwiftUI
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
   private let model: SettingsNavigationModel
   private let configuration: AppConfigurationOwner
+  private let remoteServers: RemoteServersRuntime?
   private weak var previousWindow: NSWindow?
   private var splitController: NSSplitViewController?
   private var sidebarController: SettingsSidebarController?
   private static let navigationIdentifier = NSToolbarItem.Identifier("settings.navigation")
   private static let reloadIdentifier = NSToolbarItem.Identifier("settings.reload")
 
-  init(configuration: AppConfigurationOwner) {
+  init(configuration: AppConfigurationOwner, remoteServers: RemoteServersRuntime? = nil) {
     self.configuration = configuration
+    self.remoteServers = remoteServers
     model = SettingsNavigationModel()
     let window = SettingsNativeWindow(
       contentRect: NSRect(x: 0, y: 0, width: 850, height: 640),
@@ -51,6 +53,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   func windowWillClose(_ notification: Notification) {
     configuration.cancelPreview()
     model.drafts.removeAll()
+    model.showsAddServer = false
     installContent()
     previousWindow?.makeKeyAndOrderFront(nil)
   }
@@ -68,7 +71,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     sidebarItem.minimumThickness = 210
     sidebarItem.maximumThickness = 280
     let detail = NSHostingController(
-      rootView: SettingsRootView(configuration: configuration, navigation: model)
+      rootView: SettingsRootView(
+        configuration: configuration, navigation: model, remoteServers: remoteServers)
         .background(SettingsWindowBackground()))
     detail.sizingOptions = []
     detail.sceneBridgingOptions = []

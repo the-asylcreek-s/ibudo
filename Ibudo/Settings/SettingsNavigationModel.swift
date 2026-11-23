@@ -4,7 +4,10 @@ import Observation
 @MainActor @Observable
 final class SettingsNavigationModel {
   static let filesCategory = "Files & Diagnostics"
-  static let categories = ConfigurationSettingCategory.allCases.map(\.rawValue) + [filesCategory]
+  static let serversCategory = "Servers"
+  static let categories = ConfigurationSettingCategory.allCases.map(\.rawValue)
+    + [serversCategory, filesCategory]
+  var showsAddServer = false
   private(set) var category = ConfigurationSettingCategory.interface.rawValue
   var search = "" { didSet { changed?() } }
   private(set) var revealedSetting: ConfigurationSetting?
