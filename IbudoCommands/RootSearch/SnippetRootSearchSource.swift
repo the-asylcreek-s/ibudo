@@ -4,8 +4,11 @@ import IbudoCore
 public struct SnippetRootSearchSource: Sendable {
   private let snippets: [Snippet]
 
-  public init(snippets: [Snippet]) {
+  private let allowsEdit: Bool
+
+  public init(snippets: [Snippet], allowsEdit: Bool = true) {
     self.snippets = snippets
+    self.allowsEdit = allowsEdit
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -41,7 +44,7 @@ public struct SnippetRootSearchSource: Sendable {
             title: "Edit",
             actionID: "snippet.edit",
             payload: payload,
-            enabled: true
+            enabled: allowsEdit
           ),
         ],
         searchableText: "\(snippet.title) \(snippet.body)"

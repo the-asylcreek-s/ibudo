@@ -480,7 +480,9 @@ final class ForwardedWorkspaceGraph {
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    if id.rawValue.hasPrefix("git."), git == nil || !ownsDisplayedGit() {
+    if id.rawValue.hasPrefix("git.") || id == "workspace_tab.toggle_git_sidebar",
+      git == nil || !ownsDisplayedGit()
+    {
       return Self.gitUnavailable
     }
     guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
@@ -496,7 +498,7 @@ final class ForwardedWorkspaceGraph {
   // These actions select within the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }
-    if ForwardedWorkspacePanels.sidebarActions.contains(id) || id == ForwardedFilesRuntime.sidebarAction { return true }
+    if ForwardedWorkspacePanels.sidebarMethods[id] != nil || id == ForwardedFilesRuntime.sidebarAction { return true }
     switch id {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
@@ -835,7 +837,7 @@ final class ForwardedWorkspaceGraph {
         if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {
           terminalRuntimeRegistry.focus(paneID)
         }
-      }, deliversToolComments: false)
+      }, deliversToolComments: false, supportsClose: handshake.info.methods.contains("ssh.close"))
   }
 
   private func refreshManagedSSHViewers() {
@@ -865,6 +867,7 @@ final class ForwardedWorkspaceGraph {
   func createManagedSSHPane(
     _ identity: SSHPaneLaunchIdentity, context: ActionContextSnapshot
   ) -> SSHPaneCreationResult {
+    if let refusal = actionRefusal("ssh.connect_profile") { return .unavailable(refusal) }
     guard isDisplayed, let tabID = context.workspaceTab?.id,
       let owner = workspaceStore.workspace(containingTabID: tabID),
       owner.workspaceID == workspaceStore.selectedWorkspaceID

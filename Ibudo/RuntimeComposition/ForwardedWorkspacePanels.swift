@@ -9,38 +9,44 @@ import IbudoServices
 final class ForwardedWorkspacePanels {
   static let portsMethods: Set<String> = ["ports.scan"]
   static let activityMethods: Set<String> = ["activity.history", "activity.get", "activity.health"]
-  static let snippetsMethods: Set<String> = [
+  private static let snippetsExchangeMethods: Set<String> = [
     "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit",
-    "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "changes.wait",
+    "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",
   ]
-  static let profilesMethods: Set<String> = [
-    "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update",
-    "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete",
+  static let snippetsMethods = snippetsExchangeMethods.union(["snippets.list", "changes.wait"])
+  static let snippetReadMethods = snippetsExchangeMethods.union(["snippets.read"])
+  private static let snippetSelectors: [ActionID: Set<String>] = [
+    "snippets.open_create_modal": ["snippets.create"],
+    "snippet.create": ["snippets.create"],
+    "snippet.update": ["snippets.update"],
+    "snippet.delete": ["snippets.delete"],
+    "snippet.edit": ["snippets.read", "snippets.update"],
+    "snippet.copy": ["snippets.read"],
+    "snippet.paste": ["snippets.read"],
+  ]
+  static let sshExchangeMethods: Set<String> = [
     "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
     "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
   ]
+  static let profileListMethods = sshExchangeMethods.union(["ssh.profiles.list"])
 
-  static func unavailableModes(for panels: ForwardedWorkspacePanels?) -> Set<PanelModeID> {
-    let methods: [PanelModeID: Set<String>] = [
-      .ports: portsMethods, .activity: activityMethods,
-      .snippets: snippetsMethods, .ssh: profilesMethods,
-    ]
-    return Set(methods.compactMap { mode, methods in
-      panels?.supports(methods) == true ? nil : mode
-    })
-  }
+  private static let profileSelectors: [ActionID: Set<String>] = [
+    "ssh.open_create_profile_modal": ["ssh.profiles.create"],
+    "ssh.create_profile": ["ssh.profiles.create"],
+    "ssh.edit_profile": ["ssh.profiles.read", "ssh.profiles.update"],
+    "ssh.update_profile": ["ssh.profiles.read", "ssh.profiles.update"],
+    "ssh.set_profile_favorite": ["ssh.profiles.read", "ssh.profiles.favorite"],
+    "ssh.duplicate_profile": ["ssh.profiles.read", "ssh.profiles.duplicate"],
+    "ssh.delete_profile": ["ssh.profiles.read", "ssh.profiles.delete"],
+  ]
 
-  static let snippetsActions: Set<ActionID> = [
-    "snippets.open_create_modal", "snippet.create", "snippet.edit", "snippet.update",
-    "snippet.delete", "snippet.copy", "snippet.paste",
-  ]
-  static let profilesActions: Set<ActionID> = [
-    "ssh.open_create_profile_modal", "ssh.create_profile", "ssh.edit_profile", "ssh.update_profile",
-    "ssh.set_profile_favorite", "ssh.duplicate_profile", "ssh.delete_profile",
-  ]
-  static let sidebarActions: Set<ActionID> = [
-    "workspace_tab.toggle_ports_sidebar", "workspace_tab.toggle_activity_sidebar",
-    "workspace_tab.toggle_snippets_sidebar", "workspace_tab.toggle_ssh_sidebar",
+  static let snippetsActions = Set(snippetSelectors.keys)
+  static let profilesActions = Set(profileSelectors.keys)
+  static let sidebarMethods: [ActionID: Set<String>] = [
+    "workspace_tab.toggle_ports_sidebar": portsMethods,
+    "workspace_tab.toggle_activity_sidebar": activityMethods,
+    "workspace_tab.toggle_snippets_sidebar": snippetsMethods,
+    "workspace_tab.toggle_ssh_sidebar": profileListMethods,
   ]
 
   private weak var graph: ForwardedWorkspaceGraph?
@@ -81,8 +87,12 @@ final class ForwardedWorkspacePanels {
     ports.setActive(active && supports(Self.portsMethods))
     activity.setActive(active && supports(Self.activityMethods))
     if active {
-      if supports(Self.snippetsMethods) { snippets.refresh() }
-      if supports(Self.profilesMethods) {
+      if supports(Self.snippetsMethods) {
+        snippets.refresh()
+      } else {
+        snippets.stopObserving()
+      }
+      if supports(Self.profileListMethods) {
         profileObservation = SSHProfileRuntimeViewObservation(
           store: profiles, invalidationState: profileInvalidation)
         profiles.refresh()
@@ -101,11 +111,19 @@ final class ForwardedWorkspacePanels {
     return methods.isSubset(of: graph.handshake.info.methods)
   }
 
+  var unavailableActions: Set<ActionID> {
+    Set(Self.snippetsActions.union(Self.profilesActions).filter { actionRefusal($0) != nil })
+  }
+
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
     let methods: Set<String>
-    if Self.snippetsActions.contains(id) { methods = Self.snippetsMethods }
-    else if Self.profilesActions.contains(id) { methods = Self.profilesMethods }
-    else { return nil }
+    if let selectors = Self.snippetSelectors[id] {
+      methods = Self.snippetsExchangeMethods.union(selectors)
+    } else if let selectors = Self.profileSelectors[id] {
+      methods = Self.sshExchangeMethods.union(selectors)
+    } else if let sidebar = Self.sidebarMethods[id] {
+      methods = sidebar
+    } else { return nil }
     return supports(methods) ? nil : Self.unavailable
   }
 
@@ -163,7 +181,9 @@ final class ForwardedWorkspacePanels {
       }
     }
     handlers.asyncHandler = { [weak self] request, context, confirmation, _ in
-      guard let self else { return .unavailable(Self.unavailable) }
+      guard let self, actionRefusal(request.id) == nil else {
+        return .unavailable(Self.unavailable)
+      }
       let generation = generation
       let workspaceID = graph?.workspaceStore.selectedWorkspaceID
       let isCurrent = { @MainActor in
@@ -243,7 +263,7 @@ final class ForwardedWorkspacePanels {
   }
 
   private var canPublishProfileAction: Bool {
-    supports(Self.profilesMethods)
+    active && graph?.servicesAvailable == true
       && (Self.actionOrigin == nil || Self.actionOrigin == presentationOrigin)
   }
 
@@ -257,7 +277,7 @@ final class ForwardedWorkspacePanels {
   }
 
   func refreshProfiles() {
-    if supports(Self.profilesMethods) { profiles.refresh() }
+    if supports(Self.profileListMethods) { profiles.refresh() }
   }
 }
 

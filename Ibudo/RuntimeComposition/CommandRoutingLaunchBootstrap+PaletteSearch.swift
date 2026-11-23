@@ -25,7 +25,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   ) async {
     guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
       let sessionID = inputs.controllerReference.controller?.searchSessionID,
-      graph.files.supports(ForwardedFilesRuntime.treeMethods),
+      graph.files.supports(ForwardedFilesRuntime.searchMethods),
       graph.files.supports(ForwardedFilesRuntime.previewMethods)
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
@@ -51,10 +51,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   ) -> [RootSearchRow] {
     let panels = graph.panels
     var rows = actionSource.rows(context: context)
-    if panels.supports(ForwardedWorkspacePanels.snippetsMethods) {
-      rows += SnippetRootSearchSource(snippets: panels.snippets.snippets).rows(context: context)
+    if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
+      rows += SnippetRootSearchSource(
+        snippets: panels.snippets.snippets, allowsEdit: panels.actionRefusal("snippet.edit") == nil
+      ).rows(context: context)
     }
-    if panels.supports(ForwardedWorkspacePanels.profilesMethods),
+    if panels.supports(ForwardedWorkspacePanels.profileListMethods),
       case .loaded(let snapshot) = panels.profiles.snapshot
     {
       let connect: ActionID = "ssh.connect_profile"

@@ -191,15 +191,11 @@ public struct FileTreePanelViewState: Equatable, Sendable {
       lastLocalIntent = .dispatch(model.openPreviewRequest(for: row))
       return lastLocalIntent
     case .primaryAction:
-      guard let selectedEntryID, let row = model.row(id: selectedEntryID) else {
+      guard let selectedEntryID else {
         lastLocalIntent = .none
         return .none
       }
-      if row.isContainer {
-        return toggleExpansion(rowID: selectedEntryID, model: model)
-      }
-      lastLocalIntent = .dispatch(model.openPreviewRequest(for: row))
-      return lastLocalIntent
+      return primaryAction(rowID: selectedEntryID, model: model)
     case .refresh:
       lastLocalIntent = .dispatch(model.refreshRequest())
       return lastLocalIntent
@@ -237,6 +233,7 @@ public struct FileTreePanelViewState: Equatable, Sendable {
     if row.isContainer {
       return toggleExpansion(rowID: rowID, model: model)
     }
+    guard model.allowsPreview else { return select(rowID: rowID, model: model) }
     lastLocalIntent = .dispatch(model.openPreviewRequest(for: row))
     return lastLocalIntent
   }

@@ -32,6 +32,7 @@ public struct MainWindowView: View {
   private let workspaceActionsAvailable: Bool
   private let workspacePanelOwner: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
+  private let unavailableWorkspacePanelActions: Set<ActionID>
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
@@ -102,6 +103,7 @@ public struct MainWindowView: View {
     workspaceActionsAvailable: Bool = true,
     workspacePanelOwner: AnyHashable? = nil,
     unavailableWorkspacePanels: Set<PanelModeID> = [],
+    unavailableWorkspacePanelActions: Set<ActionID> = [],
     workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
     sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
@@ -264,6 +266,7 @@ public struct MainWindowView: View {
     self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspacePanelOwner = workspacePanelOwner
     self.unavailableWorkspacePanels = unavailableWorkspacePanels
+    self.unavailableWorkspacePanelActions = unavailableWorkspacePanelActions
     self.workspaceActivityController = workspaceActivityController
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
@@ -344,6 +347,7 @@ public struct MainWindowView: View {
           workspaceActionsAvailable: workspaceActionsAvailable,
           workspacePanelOwner: workspacePanelOwner,
           unavailableWorkspacePanels: unavailableWorkspacePanels,
+          unavailableWorkspacePanelActions: unavailableWorkspacePanelActions,
           workspaceActivityController: workspaceActivityController,
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
