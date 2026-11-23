@@ -8,6 +8,30 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 struct PerServerConnectionTests {
+  @Test(arguments: [true, false])
+  func detachedLocalTerminationChecksEpochOnTheCommandStream(sameEpoch: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let identity = ServerIdentity(serverID: peer.installation, epoch: peer.epoch)
+    let connection = ServerConnection.local(LocalServerService(socketPath: peer.socket.path))
+    let attempt = Task {
+      try await connection.terminateDetached("unsaved-pane", identity: identity)
+    }
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd, epoch: sameEpoch ? nil : "replacement")
+    if sameEpoch {
+      let command = try await readFrame(fd)
+      #expect(command?.op == "terminate")
+      #expect(command?.terminalID == "unsaved-pane")
+      try send(["type": "missing", "terminalID": "unsaved-pane"], to: fd)
+      try await attempt.value
+    } else {
+      await #expect(throws: ServerServiceError.staleIdentity) { try await attempt.value }
+    }
+    #expect(try await readFrame(fd) == nil)
+  }
+
   @Test func probeAndAttachUseTheirOwnEndpoints() async throws {
     let first = try ForwardedPeer(installation: "first", epoch: "first-epoch")
     let second = try ForwardedPeer(installation: "second", epoch: "second-epoch")

@@ -163,10 +163,11 @@ public final class WorkspaceStore {
 
   @discardableResult
   public func createWorkspace(
-    name: String? = nil,
+    name: String? = nil, id: WorkspaceID? = nil, tabID: WorkspaceTabID? = nil,
+    paneID: PaneContentID? = nil, slotID: PaneSlotID? = nil,
     now: Date = Date()
   ) -> WorkspaceStoreCreateResult {
-    let workspaceID = nextFreshWorkspaceID()
+    let workspaceID = id ?? nextFreshWorkspaceID()
     let displayIndex = workspaces.count + 1
     let tabStore = WorkspaceTabStore(
       workspaceTabIDAllocator: { [ownedIDAllocator] in
@@ -175,6 +176,7 @@ public final class WorkspaceStore {
       paneContentIDAllocator: { [ownedIDAllocator] in
         ownedIDAllocator.nextPaneContentID()
       },
+      initialTabID: tabID, initialPaneID: paneID, initialSlotID: slotID,
       defaultTerminalCWD: defaultTerminalCWD,
       now: now,
       lifecycleRecorder: lifecycleRecorder,

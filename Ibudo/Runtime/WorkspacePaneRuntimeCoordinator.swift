@@ -95,7 +95,11 @@ final class WorkspacePaneRuntimeCoordinator {
     name: String?,
     didActivateSelectedWorkspace: @MainActor () -> Void
   ) -> WorkspaceStoreCreateResult {
-    let result = workspaceStore.createWorkspace(name: name)
+    let result = workspaceStore.createWorkspace(
+      name: name, id: SessionPersistenceCoordinator.replayID("new_workspace_id").map { WorkspaceID($0) },
+      tabID: SessionPersistenceCoordinator.replayID("new_tab_id").map { WorkspaceTabID($0) },
+      paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
+      slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) })
     activateSelectedWorkspace()
     didActivateSelectedWorkspace()
     return result
@@ -133,7 +137,9 @@ final class WorkspacePaneRuntimeCoordinator {
     case .result(let result): return result
     case .ready(let attempt):
       let plan = attempt.plan
-      if let paneID = managedSSHPaneIDs(in: id).first {
+      if !SessionPersistenceCoordinator.replayingAcknowledgedClose,
+        let paneID = managedSSHPaneIDs(in: id).first
+      {
         return unconfirmedManagedClose(plan, paneID: paneID)
       }
       return commitDeletion(
@@ -245,6 +251,13 @@ final class WorkspacePaneRuntimeCoordinator {
         workspaceDeletionAttempts[id] = attempt
       }
     case .confirmed:
+      if SessionPersistenceCoordinator.replayingWorkspaceDeletion {
+        // Replay revalidated the contents of the originally confirmed deletion.
+        guard case .planned(let plan) = workspaceStore.deletionPlan(for: id) else {
+          return .result(.stalePlan(id))
+        }
+        return .ready(WorkspaceDeletionAttempt(plan: plan))
+      }
       guard let pending = workspaceDeletionAttempts[id] else { return .result(.stalePlan(id)) }
       attempt = pending
     }

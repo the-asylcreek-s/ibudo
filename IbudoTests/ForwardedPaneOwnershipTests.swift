@@ -149,11 +149,16 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await checkSwitcherManagedDeletion(goOffline: true)
   }
 
-  private func checkSwitcherManagedDeletion(goOffline: Bool) async throws {
+  func testManagedWorkspaceDeletionRefusesPeerTabAfterAcknowledgedClose() async throws {
+    try await checkSwitcherManagedDeletion(goOffline: false, peerAddsTab: true)
+  }
+
+  private func checkSwitcherManagedDeletion(goOffline: Bool, peerAddsTab: Bool = false) async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let viewer = ViewerPaneService()
     let local = try makeLocal(rows, service: viewer)
-    let owner = OwnerPaneService(rows: rows, pauseCloseReply: goOffline)
+    let owner = OwnerPaneService(
+      rows: rows, pauseCloseReply: goOffline || peerAddsTab, liveLayout: peerAddsTab)
     let socket = try TerminalAttachFixture(owner: owner.identity)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .forwarded(
@@ -215,6 +220,9 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let beforeConfirmation = await owner.closed
     XCTAssertEqual(beforeConfirmation, 0)
     var failure: String?
+    if peerAddsTab {
+      graph.sessionPersistenceCoordinator.onLayoutRetryRefused = { failure = $0 }
+    }
     XCTAssertSuccess(
       servers.dispatchSwitcherAction(
         action, confirmation: .confirmed(prompt.id), reportDeleteFailure: { failure = $0 }))
@@ -224,6 +232,30 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       await owner.resumeCloseReply()
       try await wait("offline deletion feedback") { failure != nil }
       XCTAssertEqual(failure, ForwardedWorkspaceGraph.offlineAction.reason)
+    } else if peerAddsTab {
+      try await wait("held close reply") { await owner.hasHeldCloseReply }
+      let saved = await owner.layout.submissions.last?.snapshot
+      let committed = try XCTUnwrap(saved).storageRows
+      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/owner")
+        .plan(from: committed, restoreOnStartup: .lastSession)
+      let peer = WorkspaceStore(
+        restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+        selectedWorkspaceID: workspaceID)
+      guard case .created(let tab) = peer.selectedTabStore.createTab() else {
+        return XCTFail("Could not add the peer's tab")
+      }
+      let peerRows = try SessionSnapshotProjection().snapshot(
+        from: peer, selectedWindowID: "main-window", now: committed.updatedAt)
+      await owner.layout.setReplies([
+        .conflict, .layout("peer", .init(rows: peerRows), resetCounter: 0)
+      ])
+      await owner.resumeCloseReply()
+      try await wait("changed target feedback") { failure != nil }
+      XCTAssertEqual(failure, "The target gained a tab or pane. Confirm the close again.")
+      XCTAssertNotNil(graph.workspaceStore.workspace(containingTabID: tab))
+      let kept = graph.workspaceStore.workspace(containingPaneContentID: pane.id)?
+        .tabStore.tabs.flatMap(\.paneContents).first { $0.id == pane.id }
+      XCTAssertEqual(kept?.sshTerminalContext?.closePending, true)
     } else {
       try await wait("saved workspace deletion") {
         await owner.layout.submissions.last?.snapshot?.workspaces.contains {
@@ -237,7 +269,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let viewerRequests = await viewer.methods
     XCTAssertEqual(closes, 1)
     XCTAssertEqual(viewerRequests, [])
-    XCTAssertEqual(graph.workspaceStore.workspaces.contains { $0.id == workspaceID }, goOffline)
+    XCTAssertEqual(graph.workspaceStore.workspaces.contains { $0.id == workspaceID }, goOffline || peerAddsTab)
+    if peerAddsTab { return }
     let saved = await owner.layout.submissions.last?.snapshot
     XCTAssertEqual(saved?.workspaces.contains { $0.id == workspaceID.rawValue }, goOffline)
   }
@@ -601,14 +634,19 @@ private actor OwnerPaneService: ServerServiceTransport {
   private var operations: [String: Operation] = [:]
   private var connection: ServerSSHConnectionResource?
   private let pauseCloseReply: Bool
+  private let liveLayout: Bool
   private var closeReply: CheckedContinuation<Void, Never>?
   var hasHeldCloseReply: Bool { closeReply != nil }
 
-  init(rows: SessionRowSnapshot, pauseCloseReply: Bool = false, listsProfiles: Bool = false) {
+  init(
+    rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
+    listsProfiles: Bool = false
+  ) {
     self.listsProfiles = listsProfiles
     self.pauseCloseReply = pauseCloseReply
+    self.liveLayout = liveLayout
     let replies =
-      [.layout("initial", ServerSessionSnapshot(rows: rows))]
+      [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: liveLayout ? 0 : nil)]
       + (1...20).map { SessionPersistenceTransport.Reply.mutation("layout-\($0)") }
     layout = SessionPersistenceTransport(replies: replies, identity: identity)
   }
@@ -618,9 +656,10 @@ private actor OwnerPaneService: ServerServiceTransport {
     closeReply = nil
   }
 
-  static func info() -> [String: Any] {
+  static func info(liveLayout: Bool = false) -> [String: Any] {
     [
       "hostname": "owner", "home": "/owner", "os": "darwin", "hostDefaults": true,
+      "sessionLayoutCleanup": liveLayout,
       "methods": Array(
         ServerSessionService.methods.union([
           "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
@@ -634,11 +673,13 @@ private actor OwnerPaneService: ServerServiceTransport {
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
-    if method.hasPrefix("session.") { return try await layout.exchange(request, timeout: timeout) }
+    if method.hasPrefix("session.") || method == "changes.wait" {
+      return try await layout.exchange(request, timeout: timeout)
+    }
 
     let result: [String: Any]
     if method == "server.info" {
-      var info = Self.info()
+      var info = Self.info(liveLayout: liveLayout)
       if listsProfiles {
         let methods = Set(info["methods"] as? [String] ?? [])
         let profileMethods = await ForwardedWorkspacePanels.profilesMethods

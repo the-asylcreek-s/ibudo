@@ -178,6 +178,7 @@ extension TerminalRuntimeRegistry {
 
   @discardableResult
   public func commitUserClose(_ paneContentID: PaneContentID) -> Bool {
+    if deferUserCloseToLayout?(paneContentID) == true { return true }
     guard var entry = entries[paneContentID], entry.userClosePreflightAccepted,
       entry.userClosePreflightIdentity
         == userClosePreflightIdentity(for: paneContentID, entry: entry)
@@ -273,6 +274,11 @@ extension TerminalRuntimeRegistry {
     hostedView?.removeFromSuperview()
     entries[paneContentID] = nil
     hostViews[paneContentID] = nil
+  }
+
+  public func discardDestroyedEntry(_ paneContentID: PaneContentID) {
+    guard entries[paneContentID]?.state == .destroyed else { return }
+    detachFromLayout(paneContentID)
   }
 
   public func destroy(_ paneContentID: PaneContentID) {

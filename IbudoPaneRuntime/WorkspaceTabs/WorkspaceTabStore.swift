@@ -66,6 +66,9 @@ public final class WorkspaceTabStore {
     paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
     workspaceTabIDAllocator: (() -> WorkspaceTabID)? = nil,
     paneContentIDAllocator: (() -> PaneContentID)? = nil,
+    initialTabID: WorkspaceTabID? = nil,
+    initialPaneID: PaneContentID? = nil,
+    initialSlotID: PaneSlotID? = nil,
     defaultTerminalCWD: String = NSHomeDirectory(),
     now: Date = Date(),
     lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
@@ -74,10 +77,10 @@ public final class WorkspaceTabStore {
     var generator = idGenerator
     var paneGenerator = paneContentIDGenerator
     let tab = Self.makeTab(
-      id: workspaceTabIDAllocator?() ?? generator.nextID(),
+      id: initialTabID ?? workspaceTabIDAllocator?() ?? generator.nextID(),
       displayIndex: 1,
-      paneID: paneContentIDAllocator?() ?? paneGenerator.nextID(),
-      slotID: PaneSlotID("slot-1"),
+      paneID: initialPaneID ?? paneContentIDAllocator?() ?? paneGenerator.nextID(),
+      slotID: initialSlotID ?? PaneSlotID("slot-1"),
       terminalCWD: defaultTerminalCWD,
       now: now
     )
@@ -215,17 +218,20 @@ public final class WorkspaceTabStore {
     return tab
   }
 
-  public func createTab(now: Date = Date()) -> WorkspaceTabCreateResult {
+  public func createTab(
+    tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil, slotID: PaneSlotID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabCreateResult {
     let displayIndex = tabs.count + 1
     let paneSlotIndex = nextPaneSlotIndex
-    let paneContentID = nextFreshPaneContentID()
+    let paneContentID = paneID ?? nextFreshPaneContentID()
     nextPaneSlotIndex += 1
     let terminalCWD = selectedTab.map { self.terminalCWD(in: $0) } ?? defaultTerminalCWD
     let tab = Self.makeTab(
-      id: nextFreshWorkspaceTabID(),
+      id: tabID ?? nextFreshWorkspaceTabID(),
       displayIndex: displayIndex,
       paneID: paneContentID,
-      slotID: PaneSlotID("slot-\(paneSlotIndex)"),
+      slotID: slotID ?? PaneSlotID("slot-\(paneSlotIndex)"),
       terminalCWD: terminalCWD,
       now: now
     )
