@@ -439,6 +439,9 @@ struct IbudoApp: App {
               ?? ActionContextSnapshot()
           },
           imagePastePresentation: runtime?.imagePasteOwner?.presentation,
+          sessionLayoutUnsaved: {
+            runtime?.sessionPersistenceCoordinator?.layoutUnsaved ?? false
+          },
           leaderKeyIsPending: {
             runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
           },

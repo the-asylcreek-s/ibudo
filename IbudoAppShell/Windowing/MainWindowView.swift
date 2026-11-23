@@ -16,6 +16,7 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let imagePastePresentation: ImagePastePresentation?
+  private let sessionLayoutUnsaved: () -> Bool
   private let leaderKeyIsPending: (String?) -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -92,6 +93,7 @@ public struct MainWindowView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,
+    sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -238,6 +240,7 @@ public struct MainWindowView: View {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.imagePastePresentation = imagePastePresentation
+    self.sessionLayoutUnsaved = sessionLayoutUnsaved
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -310,6 +313,7 @@ public struct MainWindowView: View {
           consumeImagePasteActivityEvent: {
             imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
           },
+          sessionLayoutUnsaved: sessionLayoutUnsaved,
           leaderKeyIsPending: {
             leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
           },

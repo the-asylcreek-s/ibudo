@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 import IbudoServices
 import IbudoStorage
 import Observation
@@ -17,6 +18,8 @@ final class ServerSessionPersistence {
   private var revision: String
   private var pending: Write?
   private var worker: Task<Void, Never>?
+  private var resetting = false
+  private var finishing = false
   private(set) var failed = false
 
   init(service: ServerSessionService, revision: String, database: AppDatabase) {
@@ -29,7 +32,7 @@ final class ServerSessionPersistence {
   func enqueue(
     _ snapshot: SessionRowSnapshot, complete: @escaping @MainActor (Result<Void, Error>) -> Void
   ) -> Bool {
-    guard !failed else { return false }
+    guard !failed, !resetting, !finishing else { return false }
     pending = Write(snapshot: snapshot, complete: complete)
     if worker == nil {
       worker = Task { await drain() }
@@ -37,9 +40,51 @@ final class ServerSessionPersistence {
     return true
   }
 
+  func fail() {
+    failed = true
+  }
+
+  func finishSaving(timeout: Duration = .seconds(2)) async throws {
+    finishing = true
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while worker != nil || resetting {
+      guard ContinuousClock.now < deadline, !Task.isCancelled else {
+        fail()
+        throw ServerServiceError.timeout
+      }
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+  }
+
+  func reset() async throws {
+    guard !resetting, !finishing else {
+      throw ServerServiceError.remote(code: "busy", message: "The layout is busy.")
+    }
+    resetting = true
+    defer { resetting = false }
+
+    // Only a mutation already in flight may finish ahead of this explicit reset.
+    pending = nil
+    await worker?.value
+    pending = nil
+    do {
+      try await resetCurrentRows()
+    } catch ServerServiceError.remote("session_conflict", _) {
+      try await resetCurrentRows()
+    }
+  }
+
+  private func resetCurrentRows() async throws {
+    let loaded = try await service.read().value
+    let keys = try SessionResetTerminalIntent.keys(for: loaded.snapshot.storageRows.paneTabs)
+    let reply = try await service.reset(
+      expectedRevision: loaded.sessionRevision, resetTerminals: keys)
+    accept(reply)
+  }
+
   private func drain() async {
     defer { worker = nil }
-    while let write = pending {
+    while !failed, let write = pending {
       pending = nil
       do {
         let reply = try await service.replace(

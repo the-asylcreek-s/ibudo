@@ -287,6 +287,17 @@ final class SessionPersistenceCoordinator {
     flush(reason: "app_termination")
   }
 
+  var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
+
+  func finishSavingForAppTermination() async {
+    flushForAppTermination()
+    do {
+      try await serverSessionPersistence?.finishSaving()
+    } catch {
+      traceWriteFailure(reason: "app_termination", error: error)
+    }
+  }
+
   func beginApplyingRestore() {
     applyingRestore = true
   }
@@ -321,22 +332,39 @@ final class SessionPersistenceCoordinator {
   }
 
   func resetSessionRestore() throws {
-    pendingDebouncedWrite?.cancel()
-    pendingDebouncedWrite = nil
-    pendingDebouncedReason = nil
-    pendingDebouncedSnapshot = nil
+    cancelPendingDebouncedWrite(supersededBy: "reset")
     do {
       guard let sessionStore else { throw ServerServiceError.unsupported }
       try sessionStore.resetSessionRestore()
-      finishStartupPreservation()
-      suppressingGenericWritesAfterReset = true
-      traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
-      recordResetActivity(status: .succeeded, error: nil)
+      recordResetSuccess()
     } catch {
-      traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
-      recordResetActivity(status: .failed, error: error)
+      recordResetFailure(error)
       throw error
     }
+  }
+
+  func resetServerSessionRestore() async throws {
+    cancelPendingDebouncedWrite(supersededBy: "reset")
+    do {
+      guard let serverSessionPersistence else { throw ServerServiceError.unsupported }
+      try await serverSessionPersistence.reset()
+      recordResetSuccess()
+    } catch {
+      recordResetFailure(error)
+      throw error
+    }
+  }
+
+  private func recordResetSuccess() {
+    finishStartupPreservation()
+    suppressingGenericWritesAfterReset = true
+    traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
+    recordResetActivity(status: .succeeded, error: nil)
+  }
+
+  private func recordResetFailure(_ error: Error) {
+    traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
+    recordResetActivity(status: .failed, error: error)
   }
 
   func recordObservedLayoutMutation(reason: String) {
@@ -387,6 +415,7 @@ final class SessionPersistenceCoordinator {
   }
 
   private func shouldWriteOrTraceSkip(reason: String) -> Bool {
+    guard !layoutUnsaved else { return false }
     if applyingRestore {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return false
@@ -404,6 +433,7 @@ final class SessionPersistenceCoordinator {
 
   @discardableResult
   private func writeDurableReplacement(reason: String) -> DurableReplacementWriteResult {
+    guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return .skipped
@@ -479,6 +509,7 @@ final class SessionPersistenceCoordinator {
       )
     } catch {
       traceWriteFailure(reason: reason, error: error)
+      serverSessionPersistence?.fail()
       return nil
     }
   }
@@ -654,6 +685,25 @@ extension SessionRestoreDiagnosticActionHandlers {
             ))
         }
       }
+    }
+  }
+
+  static func resetServer(
+    _ request: ActionRequest, confirmation: ActionDispatchConfirmation,
+    coordinator: SessionPersistenceCoordinator
+  ) async -> ActionDispatchResult {
+    guard confirmation == .confirmed("reset-session-restore") else {
+      return .failed(resetFailure(
+        actionID: request.id, message: "Wrong confirmation.", diagnosticCode: "wrong_confirmation"))
+    }
+    do {
+      try await coordinator.resetServerSessionRestore()
+      coordinator.suppressNextSessionMutationWrite(actionID: request.id)
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    } catch {
+      return .failed(resetFailure(
+        actionID: request.id, message: LaunchFailureDetail.format(error),
+        diagnosticCode: "session_restore_reset_failed"))
     }
   }
 

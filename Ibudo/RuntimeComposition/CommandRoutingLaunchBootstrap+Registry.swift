@@ -741,6 +741,23 @@ extension CommandRoutingLaunchBootstrap {
       -> SessionRestoreDiagnosticActionHandlers
     {
       let persistenceDiagnosticReference = foundation.persistenceDiagnosticReference
+      if dependencies.inputs.persistence.serverSessionPersistence != nil {
+        return SessionRestoreDiagnosticActionHandlers(
+          resetSessionRestore: { request, _, _ in
+            sessionRestoreResetFailure(
+              actionID: request.id, message: "Run reset through the async action dispatcher.",
+              diagnosticCode: "session_restore_reset_requires_async_dispatch")
+          },
+          resetAsync: { request, _, confirmation, _ in
+            guard let coordinator = persistenceDiagnosticReference.coordinator else {
+              return sessionRestoreResetFailure(
+                actionID: request.id, message: "Session restore diagnostics are not available yet.",
+                diagnosticCode: "missing_session_restore_diagnostics")
+            }
+            return await SessionRestoreDiagnosticActionHandlers.resetServer(
+              request, confirmation: confirmation, coordinator: coordinator)
+          })
+      }
       return SessionRestoreDiagnosticActionHandlers(
         resetSessionRestore: { request, context, confirmation in
           guard Thread.isMainThread else {

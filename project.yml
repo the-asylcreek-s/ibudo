@@ -997,6 +997,7 @@ targets:
       - IbudoTests/BrowserPaneViewModelTests.swift
       - IbudoTests/IbudoAppSessionRestoreTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
+      - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift

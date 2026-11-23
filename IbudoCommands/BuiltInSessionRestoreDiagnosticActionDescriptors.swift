@@ -20,6 +20,7 @@ extension BuiltInActions {
           destructive: true
         ),
         availability: { _, _ in .available },
+        asyncHandler: actions.resetAsync,
         handler: actions.resetSessionRestore
       )
     ]

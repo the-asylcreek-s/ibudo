@@ -16,6 +16,7 @@ struct AppShellView: View {
   private let imagePasteProgress: () -> ImagePasteProgress
   private let consumeImagePasteActivityEvent: (ImagePasteActivityRequest) -> Void
   private let imagePasteActivityEvent: () -> ImagePasteActivityRequest?
+  private let sessionLayoutUnsaved: () -> Bool
   private let leaderKeyIsPending: () -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -103,6 +104,7 @@ struct AppShellView: View {
     self.imagePasteProgress = { ImagePasteProgress() }
     self.imagePasteActivityEvent = { nil }
     self.consumeImagePasteActivityEvent = { _ in }
+    self.sessionLayoutUnsaved = { false }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
@@ -202,6 +204,7 @@ struct AppShellView: View {
     imagePasteProgress: @escaping () -> ImagePasteProgress = { ImagePasteProgress() },
     imagePasteActivityEvent: @escaping () -> ImagePasteActivityRequest? = { nil },
     consumeImagePasteActivityEvent: @escaping (ImagePasteActivityRequest) -> Void = { _ in },
+    sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -349,6 +352,7 @@ struct AppShellView: View {
     self.imagePasteProgress = imagePasteProgress
     self.imagePasteActivityEvent = imagePasteActivityEvent
     self.consumeImagePasteActivityEvent = consumeImagePasteActivityEvent
+    self.sessionLayoutUnsaved = sessionLayoutUnsaved
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -544,6 +548,7 @@ struct AppShellView: View {
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
         leaderKeyIsPending: leaderKeyIsPending,
+        sessionLayoutUnsaved: sessionLayoutUnsaved,
         imagePasteProgress: imagePasteProgress,
         isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
         sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0

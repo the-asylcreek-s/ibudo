@@ -23,13 +23,14 @@ final class DiffRuntimeTerminationSequence {
     self.releaseRuntimes = releaseRuntimes
   }
 
-  func run() -> Task<Void, Never> {
+  func run(onPrepared: @escaping @MainActor () -> Void = {}) -> Task<Void, Never> {
     if let task { return task }
     operationID = UUID()
     let task = Task { @MainActor in
       do { try await commitRestoreHints() } catch {}
-      await cancelRuntimes()
       do { try await flushPersistence() } catch {}
+      onPrepared()
+      await cancelRuntimes()
       await releaseRuntimes()
     }
     self.task = task

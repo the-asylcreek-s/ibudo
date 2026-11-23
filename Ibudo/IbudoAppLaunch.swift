@@ -1,5 +1,4 @@
 import AppKit
-import GhosttyTerminal
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore

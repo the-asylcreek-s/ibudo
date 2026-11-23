@@ -1,0 +1,215 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+@MainActor
+final class ServerSessionPersistenceTests: XCTestCase {
+  func testCoalescesPendingCapturesUsingTheLastAcknowledgedRevision() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [.mutation("second"), .mutation("third")], pauseFirstSubmit: true)
+    let writer = try makeWriter(transport)
+    XCTAssertTrue(writer.enqueue(rows("first")) { _ in })
+    await transport.waitForFirstSubmit()
+    XCTAssertTrue(writer.enqueue(rows("superseded")) { _ in })
+    XCTAssertTrue(writer.enqueue(rows("latest")) { _ in })
+    await transport.resumeFirstSubmit()
+    try await writer.finishSaving()
+    let submissions = await transport.submissions
+    XCTAssertEqual(submissions.map(\.revision), ["first", "second"])
+    XCTAssertEqual(submissions.map(\.windowPayload), ["first", "latest"])
+    XCTAssertFalse(writer.failed)
+  }
+
+  func testConflictFreezesQueuedWritesWithoutReadingANewRevision() async throws {
+    let transport = SessionPersistenceTransport(replies: [.conflict], pauseFirstSubmit: true)
+    let writer = try makeWriter(transport)
+    XCTAssertTrue(writer.enqueue(rows("first")) { _ in })
+    await transport.waitForFirstSubmit()
+    XCTAssertTrue(writer.enqueue(rows("pending")) { _ in })
+    await transport.resumeFirstSubmit()
+    try await writer.finishSaving()
+    XCTAssertTrue(writer.failed)
+    XCTAssertFalse(writer.enqueue(rows("later")) { _ in })
+    let methods = await transport.submissions.map(\.method)
+    XCTAssertEqual(methods, ["replace"])
+  }
+
+  func testResetReadsAndDerivesKeysAgainAfterOneConflict() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [.read("old", terminal: "older-pane"), .conflict,
+                .read("new", terminal: "newer-pane"), .mutation("reset")])
+    let writer = try makeWriter(transport)
+    try await writer.reset()
+    let submissions = await transport.submissions
+    XCTAssertEqual(submissions.map(\.method), ["read", "reset", "read", "reset"])
+    XCTAssertEqual(submissions.compactMap(\.revision), ["old", "new"])
+    XCTAssertEqual(submissions.compactMap(\.resetTerminals), [["older-pane"], ["newer-pane"]])
+  }
+
+  func testConfirmedResetDispatchUsesTheServer() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [.read("current", terminal: "terminal"), .mutation("reset")])
+    let database = try StorageTestFixture.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: database,
+      serverSessionPersistence: makeWriter(transport, database: database))
+    let request = ActionRequest(id: "diagnostics.reset_session_restore")
+    let dispatcher = runtime.commandRoutingRuntime.dispatcher
+    let context = runtime.currentActionContext(focusedWindowID: "window")
+    XCTAssertTrue(dispatcher.requiresAsyncDispatch(request))
+    guard case .requiresConfirmation = try await dispatcher.dispatchAsync(
+      request, context: context)
+    else {
+      return XCTFail("Reset requires confirmation")
+    }
+    let before = await transport.submissions
+    XCTAssertTrue(before.isEmpty)
+    let result = try await dispatcher.dispatchAsync(
+      request, context: context, confirmation: .confirmed("reset-session-restore"))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    let after = await transport.submissions
+    XCTAssertEqual(after.map(\.method), ["read", "reset"])
+    XCTAssertEqual(after.last?.resetTerminals, ["terminal"])
+  }
+
+  private func makeWriter(
+    _ transport: SessionPersistenceTransport, database: AppDatabase? = nil
+  ) throws
+    -> ServerSessionPersistence
+  {
+    ServerSessionPersistence(
+      service: ServerSessionService(
+        client: ServerServiceClient(transport: transport), identity: transport.identity),
+      revision: "first", database: try database ?? StorageTestFixture.migratedDatabase())
+  }
+
+  private func rows(_ payload: String) -> SessionRowSnapshot {
+    let now = Date()
+    return SessionRowSnapshot(
+      windows: [.init(id: "window", selectedWorkspaceID: "base", payload: payload, updatedAt: now)],
+      workspaces: [.init(id: "base", windowID: "window", position: 0, payload: "{}", updatedAt: now)],
+      workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: now)
+  }
+}
+
+private actor SessionPersistenceTransport: ServerServiceTransport {
+  enum Reply: Sendable {
+    case mutation(String)
+    case read(String, terminal: String)
+    case conflict
+
+    var object: [String: Any] {
+      switch self {
+      case .mutation(let revision):
+        ["sessionRevision": revision, "removedTabs": []]
+      case .read(let revision, let terminal):
+        ["sessionRevision": revision, "resetTerminals": [], "snapshot": [
+          "windows": [], "workspaces": [], "workspaceTabs": [], "layoutSnapshots": [],
+          "paneTabs": [["id": terminal, "workspaceTabID": "tab", "position": 0,
+                        "kind": "terminal", "payload": "{}", "updatedAt": ""]],
+        ]]
+      case .conflict: [:]
+      }
+    }
+
+    var error: String? { if case .conflict = self { "session_conflict" } else { nil } }
+  }
+
+  struct Submission: Sendable {
+    let method: String
+    let revision: String?
+    let resetTerminals: [String]?
+    let windowPayload: String?
+  }
+
+  let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
+  private let pauseFirstSubmit: Bool
+  private var replies: [Reply]
+  private(set) var submissions: [Submission] = []
+  private var waitingForSubmit: CheckedContinuation<Void, Never>?
+  private var firstSubmit: CheckedContinuation<Void, Never>?
+  private var id = ""
+  private var method = ""
+  private var state = "staging"
+  private var input = Data()
+  private var output = Data()
+  private var failure: String?
+
+  init(replies: [Reply], pauseFirstSubmit: Bool = false) {
+    self.replies = replies
+    self.pauseFirstSubmit = pauseFirstSubmit
+  }
+
+  func waitForFirstSubmit() async {
+    if firstSubmit != nil { return }
+    await withCheckedContinuation { waitingForSubmit = $0 }
+  }
+
+  func resumeFirstSubmit() {
+    firstSubmit?.resume()
+    firstSubmit = nil
+  }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let request = try XCTUnwrap(envelope["service"] as? [String: Any])
+    let payload = try XCTUnwrap(request["payload"] as? [String: Any])
+    let requestID = try XCTUnwrap(request["id"] as? String)
+    let operation = try XCTUnwrap(request["method"] as? String)
+    switch operation {
+    case "session.exchange.begin":
+      id = UUID().uuidString
+      method = try XCTUnwrap(payload["method"] as? String)
+      state = "staging"
+      input = Data()
+      output = Data()
+      failure = nil
+    case "session.exchange.append":
+      let data = try XCTUnwrap(payload["data"] as? String)
+      input.append(try XCTUnwrap(Data(base64Encoded: data)))
+    case "session.exchange.submit":
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
+      let layout = body["snapshot"] as? [String: Any]
+      let windows = layout?["windows"] as? [[String: Any]]
+      submissions.append(Submission(
+        method: method, revision: body["expectedSessionRevision"] as? String,
+        resetTerminals: body["resetTerminals"] as? [String],
+        windowPayload: windows?.first?["payload"] as? String))
+      if pauseFirstSubmit && submissions.count == 1 {
+        await withCheckedContinuation {
+          firstSubmit = $0
+          waitingForSubmit?.resume()
+          waitingForSubmit = nil
+        }
+      }
+      let reply = try XCTUnwrap(replies.first)
+      replies.removeFirst()
+      output = try JSONSerialization.data(withJSONObject: reply.object)
+      failure = reply.error
+      state = "completed"
+    case "session.exchange.page":
+      return try envelopeReply(
+        requestID, result: ["id": id, "offset": 0, "size": output.count,
+                            "data": output.base64EncodedString()])
+    case "session.exchange.release":
+      break
+    default: throw ServerServiceError.unsupported
+    }
+    var receipt: [String: Any] = [
+      "id": id, "state": state, "received": input.count, "size": output.count, "revision": 1,
+    ]
+    receipt["error"] = failure
+    return try envelopeReply(requestID, result: receipt)
+  }
+
+  private func envelopeReply(_ id: String, result: [String: Any]) throws -> Data {
+    try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": ["id": id, "version": 1, "revision": 1, "result": result,
+                  "identity": ["serverID": identity.serverID, "epoch": identity.epoch]],
+    ])
+  }
+}

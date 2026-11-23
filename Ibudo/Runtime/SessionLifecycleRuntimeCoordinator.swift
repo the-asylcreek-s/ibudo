@@ -41,7 +41,7 @@ final class SessionLifecycleRuntimeCoordinator {
         diffRuntimeCoordinator.beginTermination()
       },
       flushPersistence: {
-        sessionPersistenceCoordinator?.flushForAppTermination()
+        await sessionPersistenceCoordinator?.finishSavingForAppTermination()
       },
       releaseRuntimes: {
         await diffRuntimeCoordinator.releaseAll()
@@ -50,18 +50,23 @@ final class SessionLifecycleRuntimeCoordinator {
   }
 
   @discardableResult
-  func applicationWillTerminate() -> Task<Void, Never> {
-    localControlEndpoint?.stop()
-    fileWatchRefreshCoordinator.stop()
-    fileSearchRuntimeStore.stop()
-    gitRuntimeCoordinator.beginTermination()
-    let gitTermination = Task { @MainActor in
-      await gitRuntimeCoordinator.finishTermination()
+  func applicationWillTerminate(
+    onShutdownCommitted: @escaping @MainActor () -> Void = {}
+  ) -> Task<Void, Never> {
+    var gitTermination: Task<Void, Never>?
+    let diffTermination = diffTerminationSequence.run {
+      onShutdownCommitted()
+      self.localControlEndpoint?.stop()
+      self.fileWatchRefreshCoordinator.stop()
+      self.fileSearchRuntimeStore.stop()
+      self.gitRuntimeCoordinator.beginTermination()
+      gitTermination = Task { @MainActor in
+        await self.gitRuntimeCoordinator.finishTermination()
+      }
     }
-    let diffTermination = diffTerminationSequence.run()
     return Task {
-      await gitTermination.value
       await diffTermination.value
+      await gitTermination?.value
     }
   }
 
@@ -131,9 +136,10 @@ extension IbudoRuntime {
         ])
         return false
       }
-      onShutdownCommitted()
-      terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
-      let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
+      let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate {
+        onShutdownCommitted()
+        self.terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
+      }
       await sessionTermination.value
       span.finish(attributes: ["outcome": .string("ready_to_terminate")])
       return true
