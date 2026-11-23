@@ -182,6 +182,7 @@ enum RuntimeLaunchComposition {
     let gitHubWorkflowExecutorReference = GitHubWorkflowExecutorReference()
     let runtime = IbudoRuntime(
       localServer: inputs.core.localServer,
+      remoteDisplayed: foundation.runtimeReference.remoteDisplayed,
       configuration: inputs.core.configuration,
       database: inputs.core.database,
       activityEventStore: foundation.activityEventStore,

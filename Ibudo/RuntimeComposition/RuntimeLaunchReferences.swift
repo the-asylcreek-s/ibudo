@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
+import os
 
 @MainActor
 final class WorkspaceStoreReference {
@@ -23,6 +24,7 @@ final class WorkspaceStoreReference {
 
 @MainActor
 final class RuntimeReference: @unchecked Sendable {
+  nonisolated let remoteDisplayed = OSAllocatedUnfairLock(initialState: false)
   weak var runtime: IbudoRuntime?
 }
 

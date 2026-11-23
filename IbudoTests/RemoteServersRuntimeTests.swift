@@ -206,6 +206,41 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(browser?.kind, PaneKind.browser.rawValue)
   }
 
+  func testOffMainDispatchRefusesDisplayedOrExplicitRemoteGraph() async throws {
+    let (local, remote, _) = try await localControlFixture()
+    let dispatcher = local.actionDispatcher
+    let request = ActionRequest(id: "workspace_tab.create")
+    let context = remote.actionContext()
+    let localTabs = local.selectedWorkspaceTabStore.tabs.map(\.id)
+    let remoteTabs = remote.tabStripModel
+    let unavailable = ActionUnavailable(
+      reason: "Workspace actions must run on the main thread.",
+      diagnosticCode: "workspace_runtime_off_main_thread")
+
+    let (result, availability, localAvailability) = await Task.detached {
+      (
+        dispatcher.dispatch(request, context: context),
+        dispatcher.availability(request, context: context),
+        RemoteServersRuntime.$actionTarget.withValue(.local) {
+          dispatcher.availability(request, context: context)
+        }
+      )
+    }.value
+    XCTAssertEqual(result, .unavailable(unavailable))
+    XCTAssertEqual(availability, .unavailable(unavailable))
+    XCTAssertEqual(localAvailability, .available)
+
+    local.remoteServers.activateLocal()
+    let explicitRemote = await Task.detached {
+      RemoteServersRuntime.$actionTarget.withValue(.forwarded(remote)) {
+        dispatcher.dispatch(request, context: context)
+      }
+    }.value
+    XCTAssertEqual(explicitRemote, .unavailable(unavailable))
+    XCTAssertEqual(local.selectedWorkspaceTabStore.tabs.map(\.id), localTabs)
+    XCTAssertEqual(remote.tabStripModel, remoteTabs)
+  }
+
   func testLocalControlUsesActiveWorkspaceNumbersAndOwningTabIDs() async throws {
     let (local, remote, endpoint) = try await localControlFixture()
     let identity = local.localControlRuntimeIdentity

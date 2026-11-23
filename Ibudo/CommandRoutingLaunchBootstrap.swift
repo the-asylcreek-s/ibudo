@@ -786,6 +786,12 @@ extension CommandRoutingLaunchBootstrap {
       route: { request, context in
         // Production command routing accesses the window graph on the main actor.
         guard Thread.isMainThread else {
+          switch RemoteServersRuntime.actionTarget {
+          case .local: return nil
+          case .none:
+            guard runtimeReference.remoteDisplayed.withLock({ $0 }) else { return nil }
+          case .forwarded: break
+          }
           let unavailable = ActionUnavailable(
             reason: "Workspace actions must run on the main thread.",
             diagnosticCode: "workspace_runtime_off_main_thread")
