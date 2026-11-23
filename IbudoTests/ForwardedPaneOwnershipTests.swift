@@ -1,7 +1,6 @@
 import AppKit
 import Darwin
 import Foundation
-import GhosttyTerminal
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
@@ -89,11 +88,18 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   func testThisMacClipboardAndDropStillDeliverFinderPaths() async throws {
     let received = OSAllocatedUnfairLock(initialState: Data())
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: "/dev/null")
-    let view = IbudoGhosttyTerminalView(frame: .zero, paneContentID: PaneContentID("local"), adapter: adapter)
-    let state = TerminalViewState()
-    view.controller = state.controller
-    view.configuration = TerminalSurfaceOptions(backend: .inMemory(.init(
-      write: { bytes in received.withLock { $0.append(bytes) } }, resize: { _ in })))
+    let paneID = PaneContentID("local")
+    _ = adapter.prepare(.init(
+      workspaceTabID: "local-tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let handle = try XCTUnwrap(adapter.handles[paneID])
+    // Capture terminal input in memory before attaching the view, without launching a helper.
+    handle.localServerSession?.retire()
+    handle.localServerSession = nil
+    let view = handle.view
+    var configuration = view.configuration
+    configuration.backend = .inMemory(.init(
+      write: { bytes in received.withLock { $0.append(bytes) } }, resize: { _ in }))
+    view.configuration = configuration
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
       styleMask: [.borderless], backing: .buffered, defer: true)
     window.contentView?.addSubview(view)
