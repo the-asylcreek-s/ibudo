@@ -8,6 +8,8 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
   public var paneContentID: PaneContentID
   public var paneIndex: Int
   public var requestedCWD: String
+  /// Set only when the directory comes from the installation owning the forwarded pane.
+  public var remoteCWD: String?
   public var environment: [String: String]
   public var profileID: String?
   public var effectiveConfiguration: EffectiveTerminalConfiguration?
@@ -19,16 +21,27 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     requestedCWD: String,
     environment: [String: String] = [:],
     profileID: String? = nil,
-    effectiveConfiguration: EffectiveTerminalConfiguration? = nil
+    effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
+    remoteCWD: String? = nil
   ) {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.paneIndex = paneIndex
     self.requestedCWD = requestedCWD
+    self.remoteCWD = remoteCWD
     self.environment = environment
     self.profileID = profileID
     self.effectiveConfiguration = effectiveConfiguration
   }
+}
+
+/// A forwarded pane can have a renderer while its remote terminal is unavailable.
+public enum ForwardedTerminalStatus: Equatable, Sendable {
+  case offline
+  case updateRequired
+  case shellLost
+  case launchFailed(String)
+  case snapshotTooLarge
 }
 
 public struct SSHTerminalPreparationRequest: Equatable, Sendable {

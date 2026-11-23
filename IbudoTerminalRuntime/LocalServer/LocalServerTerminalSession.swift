@@ -16,6 +16,14 @@ final class LocalServerTerminalSession {
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  var onForwardedStatus: ((ForwardedTerminalStatus?) -> Void)?
+  private(set) var forwardedStatus: ForwardedTerminalStatus? {
+    didSet {
+      if forwardedStatus != oldValue { onForwardedStatus?(forwardedStatus) }
+    }
+  }
+  var acceptsInput: Bool { receivedSnapshot && !terminating }
+  var canStartNewShell: Bool { lost && managedResource == nil }
   /// Starting a replacement for a lost shell failed. Nothing respawns until `startNewShell`.
   var onRecreateFailed: ((String) -> Void)?
   /// The managed SSH connection behind this viewer is gone. Nothing reattaches; the pane needs a new connection.
@@ -38,7 +46,11 @@ final class LocalServerTerminalSession {
   private var lost = false
   private var snapshotTooLarge = false
   private var recreate = false
+  private static let forwardedReplyTimeout: Duration = .seconds(20)
   private var statusTask: Task<Void, Never>?
+  private var forwardedDeadline: ContinuousClock.Instant?
+  private var forwardedDeadlineTask: Task<Void, Never>?
+  private var awaitingStatus = false
   private var detachedProbe: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
@@ -59,7 +71,7 @@ final class LocalServerTerminalSession {
   lazy var memory = InMemoryTerminalSession(
     write: { [weak self] data in
       Task { @MainActor [weak self] in
-        guard let self, receivedSnapshot, !terminating else { return }
+        guard let self, acceptsInput else { return }
         busy = true
         connection?.send(["op": "input", "data": data.base64EncodedString()])
       }
@@ -205,10 +217,14 @@ final class LocalServerTerminalSession {
   }
 
   func startNewShell() {
-    guard lost, managedResource == nil, serverConnection.isLocal else { return }
+    guard canStartNewShell else { return }
     lost = false
     recreate = true
-    onConnectionStatus?(nil)
+    if serverConnection.isLocal {
+      onConnectionStatus?(nil)
+    } else {
+      forwardedStatus = nil
+    }
     connectWhenReady()
   }
 
@@ -225,7 +241,12 @@ final class LocalServerTerminalSession {
   }
 
   private func connectWhenReady() {
-    guard !retired, !terminating, !lost, !snapshotTooLarge, surfaceAttached, connection == nil,
+    switch forwardedStatus {
+    case .updateRequired, .launchFailed: return
+    default: break
+    }
+    guard !retired, !terminating, !lost, !snapshotTooLarge,
+      surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
@@ -288,6 +309,10 @@ final class LocalServerTerminalSession {
         ended: { [weak self] in
           Task { @MainActor [weak self] in
             guard let self, generation == expectedGeneration else { return }
+            if !serverConnection.isLocal {
+              forwardedConnectionEnded()
+              return
+            }
             connection = nil
             statusTask?.cancel()
             statusTask = nil
@@ -328,8 +353,13 @@ final class LocalServerTerminalSession {
         {
           request["cwd"] = cwd
         }
+      } else {
+        request["hostDefaults"] = true
+        if let cwd { request["cwd"] = cwd }
+        if recreate { request["recreate"] = true }
       }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
+      if !serverConnection.isLocal { watchForwardedReplies(generation: expectedGeneration) }
       client.send(request)
       statusTask?.cancel()
       statusTask = Task { @MainActor [weak self] in
@@ -337,17 +367,49 @@ final class LocalServerTerminalSession {
           try? await Task.sleep(for: .milliseconds(250))
           guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
           // Status requires an attached terminal; a failed attach would answer every poll with an error.
-          if receivedSnapshot { connection?.send(["op": "status"]) }
+          guard receivedSnapshot else { continue }
+          if !serverConnection.isLocal {
+            guard !awaitingStatus else { continue }
+            awaitingStatus = true
+          }
+          connection?.send(["op": "status"])
         }
       }
     } catch {
       guard !Task.isCancelled, startupToken == token else { return }
-      let message = serverConnection.isLocal
-        ? "Local server disconnected. Reconnecting…"
-        : "Remote server unavailable. Retrying…\n\(error.localizedDescription)"
-      onConnectionStatus?(message)
-      retryConnection()
+      if serverConnection.isLocal {
+        onConnectionStatus?("Local server disconnected. Reconnecting…")
+        retryConnection()
+      } else if error as? ForwardedTerminalError == .updateRequired {
+        forwardedStatus = .updateRequired
+      } else {
+        forwardedConnectionEnded()
+      }
     }
+  }
+
+  private func watchForwardedReplies(generation expectedGeneration: Int) {
+    let clock = ContinuousClock()
+    forwardedDeadline = clock.now + Self.forwardedReplyTimeout
+    forwardedDeadlineTask = Task { @MainActor [weak self] in
+      while let deadline = self?.forwardedDeadline {
+        try? await clock.sleep(until: deadline)
+        guard !Task.isCancelled, let self, generation == expectedGeneration,
+          let currentDeadline = forwardedDeadline
+        else { return }
+        if clock.now >= currentDeadline {
+          forwardedConnectionEnded()
+          return
+        }
+      }
+    }
+  }
+
+  private func forwardedConnectionEnded() {
+    disconnect()
+    guard !terminating else { return }
+    forwardedStatus = .offline
+    retryConnection()
   }
 
   private func retryConnection() {
@@ -369,6 +431,10 @@ final class LocalServerTerminalSession {
     connectionTask = nil
     statusTask?.cancel()
     statusTask = nil
+    forwardedDeadlineTask?.cancel()
+    forwardedDeadlineTask = nil
+    forwardedDeadline = nil
+    awaitingStatus = false
     detachedProbe?.cancel()
     detachedProbe = nil
     retryTask?.cancel()
@@ -399,13 +465,18 @@ final class LocalServerTerminalSession {
       guard serverConnection.isLocal else {
         lost = true
         busy = false
-        onConnectionStatus?("The remote shell is no longer available.")
+        forwardedStatus = .shellLost
         return
       }
       // Like a production relaunch, replace the shell that ended with a previous server.
       recreate = true
       connectWhenReady()
       return
+    }
+    if type == "status", receivedSnapshot, !serverConnection.isLocal {
+      // The server also pushes status after grid changes.
+      awaitingStatus = false
+      forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
     }
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
@@ -416,7 +487,13 @@ final class LocalServerTerminalSession {
         connection?.send(["op": "terminate", "terminalID": terminalID])
       }
       terminating = true
-      onConnectionStatus?(nil)
+      if serverConnection.isLocal {
+        onConnectionStatus?(nil)
+      } else {
+        // Leave the ordered terminate write queued ahead of disconnect.
+        disconnect()
+        forwardedStatus = nil
+      }
       onExit?(Int32(event["exitCode"] as? Int ?? 0))
       return
     }
@@ -424,12 +501,16 @@ final class LocalServerTerminalSession {
       if event["code"] as? String == "snapshot_too_large" {
         snapshotTooLarge = true
         disconnect()
-        onSnapshotTooLarge?()
+        if serverConnection.isLocal {
+          onSnapshotTooLarge?()
+        } else {
+          forwardedStatus = .snapshotTooLarge
+        }
         return
       }
       if event["code"] as? String == "attach_retry" {
         disconnect()
-        onConnectionStatus?(reconnectingMessage)
+        if serverConnection.isLocal { onConnectionStatus?(reconnectingMessage) }
         retryConnection()
         return
       }
@@ -444,7 +525,17 @@ final class LocalServerTerminalSession {
         disconnect()
         lost = true
         busy = false
-        onRecreateFailed?(event["message"] as? String ?? "request failed")
+        let message = event["message"] as? String ?? "request failed"
+        if serverConnection.isLocal {
+          onRecreateFailed?(message)
+        } else {
+          forwardedStatus = .launchFailed(message)
+        }
+        return
+      }
+      if !serverConnection.isLocal, !receivedSnapshot {
+        disconnect()
+        forwardedStatus = .launchFailed(event["message"] as? String ?? "request failed")
         return
       }
       // Keep transport failures separate from real child exit.
@@ -458,10 +549,17 @@ final class LocalServerTerminalSession {
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
     feed(queryFilter.receive(data))
     if type == "snapshot" {
+      if !receivedSnapshot, !serverConnection.isLocal {
+        forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
+      }
       receivedSnapshot = true
       recreate = false
       retryCount = 0
-      onConnectionStatus?(nil)
+      if serverConnection.isLocal {
+        onConnectionStatus?(nil)
+      } else {
+        forwardedStatus = nil
+      }
     }
   }
 
