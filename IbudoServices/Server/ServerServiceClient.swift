@@ -9,15 +9,26 @@ public protocol ServerServiceTransport: Sendable {
 public struct ServerServiceClient: Sendable {
   private static let protocolVersion = 1
   private let transport: any ServerServiceTransport
+  private let boundIdentity: ServerIdentity?
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
   public init(
     transport: any ServerServiceTransport,
+    boundIdentity: ServerIdentity? = nil,
     recordFailure: @escaping @Sendable (ServerServiceFailure) -> Void =
       ServerServiceDiagnostics.shared.record
   ) {
     self.transport = transport
+    self.boundIdentity = boundIdentity
     self.recordFailure = recordFailure
+  }
+
+  func bound(to identity: ServerIdentity) throws -> ServerServiceClient {
+    guard boundIdentity == nil || boundIdentity == identity else {
+      throw ServerServiceError.staleIdentity
+    }
+    return ServerServiceClient(
+      transport: transport, boundIdentity: identity, recordFailure: recordFailure)
   }
 
   public func handshake(expectedServerID: String? = nil) async throws -> ServerHandshake {
@@ -51,8 +62,18 @@ public struct ServerServiceClient: Sendable {
     let id = UUID().uuidString
     let startedAt = Date()
     do {
+      if let boundIdentity {
+        guard identity == nil || identity == boundIdentity,
+          expectedServerID == nil || expectedServerID == boundIdentity.serverID
+        else { throw ServerServiceError.staleIdentity }
+        // Each exchange opens a fresh socket. Probe before sending domain data and
+        // keep the identity in the domain envelope in case the peer changes again.
+        if method != "server.info" { _ = try await handshake() }
+      }
+      try Task.checkCancellation()
       let response: Response<Result> = try await performCall(
-        id: id, method: method, identity: identity, payload: payload, timeout: timeout)
+        id: id, method: method, identity: boundIdentity ?? identity, payload: payload,
+        timeout: timeout)
       if let expectedServerID, response.identity.serverID != expectedServerID {
         throw ServerServiceError.staleIdentity
       }
@@ -63,7 +84,8 @@ public struct ServerServiceClient: Sendable {
     } catch {
       recordFailure(
         ServerServiceFailure(
-          method: method, requestID: id, error: error, owner: identity, startedAt: startedAt))
+          method: method, requestID: id, error: error, owner: boundIdentity ?? identity,
+          startedAt: startedAt))
       throw error
     }
   }

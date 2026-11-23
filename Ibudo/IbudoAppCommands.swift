@@ -203,7 +203,7 @@ import SwiftUI
       }
 
       Self.applyNativeMenuShortcut(button, descriptor: descriptor)
-        .disabled(runtime == nil)
+        .disabled(runtime?.workspaceServices.isLocal != true)
     }
 
     var viewMenuCommands: some View {

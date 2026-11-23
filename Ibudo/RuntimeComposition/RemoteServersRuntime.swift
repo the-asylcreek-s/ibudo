@@ -12,11 +12,18 @@ import os
 
 @MainActor @Observable
 final class RemoteServersRuntime {
-  enum ActionTarget: Sendable {
+  enum WorkspaceServices: Sendable {
     case local
     case forwarded(ForwardedWorkspaceGraph)
+    case unavailable(serverID: String)
+
+    var isLocal: Bool {
+      if case .local = self { return true }
+      return false
+    }
   }
 
+  typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
   static let appWideActionIDs: Set<ActionID> = [
@@ -24,29 +31,53 @@ final class RemoteServersRuntime {
     "servers.add",
   ]
 
-  var actionGraph: ForwardedWorkspaceGraph? {
-    switch Self.actionTarget {
-    case .none: activeGraph
-    case .local: nil
-    case .forwarded(let graph): graph
+  var workspaceServices: WorkspaceServices {
+    guard let activeServerID else { return .local }
+    guard let graph = connectedGraph(for: activeServerID) else {
+      return .unavailable(serverID: activeServerID)
     }
+    return .forwarded(graph)
   }
+
+  // The retained view can still select tabs and panes while its services are offline.
+  var workspaceActionTarget: ActionTarget {
+    if let activeGraph { return .forwarded(activeGraph) }
+    return workspaceServices
+  }
+
+  var routedActionTarget: ActionTarget { Self.actionTarget ?? workspaceActionTarget }
 
   func actionRoute(
     _ request: ActionRequest, context: ActionContextSnapshot
   ) -> ActionDispatcher.Route? {
-    guard let graph = actionGraph, !Self.appWideActionIDs.contains(request.id) else { return nil }
+    guard !Self.appWideActionIDs.contains(request.id) else { return nil }
+    let offline = ForwardedWorkspaceGraph.offlineAction
+    let graph: ForwardedWorkspaceGraph
+    switch routedActionTarget {
+    case .local: return nil
+    case .unavailable:
+      return ActionDispatcher.Route(
+        dispatch: { _ in .unavailable(offline) },
+        dispatchAsync: { _ in .unavailable(offline) },
+        availability: { .unavailable(offline) })
+    case .forwarded(let captured): graph = captured
+    }
     return ActionDispatcher.Route(
       dispatch: { confirmation in
         MainActor.assumeIsolated {
-          graph.dispatch(request, context: context, confirmation: confirmation)
+          guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
+          return graph.dispatch(request, context: context, confirmation: confirmation)
         }
       },
       dispatchAsync: { confirmation in
-        try await graph.dispatchAsync(request, context: context, confirmation: confirmation)
+        guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
+        let result = try await graph.dispatchAsync(
+          request, context: context, confirmation: confirmation)
+        return self.canRoute(request.id, on: graph) ? result : .unavailable(offline)
       },
       availability: {
         MainActor.assumeIsolated {
+          guard self.canRoute(request.id, on: graph) else { return .unavailable(offline) }
           guard graph.actionRegistry.contains(id: request.id) else {
             return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
           }
@@ -116,7 +147,8 @@ final class RemoteServersRuntime {
       let workspaces =
         status == .connected ? entry?.graph?.switcherModel.local.workspaces ?? [] : []
       return WorkspaceSwitcherSection(
-        id: row.installationID, name: row.displayName, status: status, workspaces: workspaces)
+        id: row.installationID, name: row.displayName, status: status, workspaces: workspaces,
+        graphID: entry?.graph?.id)
     }
   }
 
@@ -154,9 +186,19 @@ final class RemoteServersRuntime {
 
   func connectedGraph(for serverID: String) -> ForwardedWorkspaceGraph? {
     guard let row = snapshot?.servers.first(where: { $0.installationID == serverID }),
-      let entry = entries[row.id], entry.status == .connected
+      let entry = entries[row.id], entry.status == .connected,
+      let graph = entry.graph, graph.servicesAvailable
     else { return nil }
-    return entry.graph
+    return graph
+  }
+
+  func isCurrent(_ graph: ForwardedWorkspaceGraph) -> Bool {
+    connectedGraph(for: graph.serverID) === graph
+  }
+
+  private func canRoute(_ id: ActionID, on graph: ForwardedWorkspaceGraph) -> Bool {
+    isCurrent(graph)
+      || (self.graph(for: graph.serverID) === graph && graph.allowsOfflineNavigation(id))
   }
 
   func activateLocal() {
@@ -169,6 +211,7 @@ final class RemoteServersRuntime {
     let serverID: String
     let request: ActionRequest
     let activates: Bool
+    let expectedGraphID: UUID?
     switch action {
     case .retry(let id):
       guard workspaceSections.contains(where: { $0.id == id }) else {
@@ -177,6 +220,7 @@ final class RemoteServersRuntime {
       Task { try? await retry(serverID: id) }
       return .succeeded(ActionDispatchReceipt(actionID: "servers.retry"))
     case .select(let target):
+      expectedGraphID = nil
       serverID = target.serverID
       request = ActionRequest(
         id: "workspace.select",
@@ -185,10 +229,12 @@ final class RemoteServersRuntime {
         ])
       activates = true
     case .create(let id):
+      expectedGraphID = nil
       serverID = id
       request = ActionRequest(id: "workspace.create")
       activates = true
-    case .rename(let target, let name):
+    case .rename(let target, let name, let graphID):
+      expectedGraphID = graphID
       serverID = target.serverID
       request = ActionRequest(
         id: "workspace.rename",
@@ -197,7 +243,11 @@ final class RemoteServersRuntime {
           "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
         ])
       activates = false
-    case .delete(let target):
+    case .delete(let target, let graphID):
+      if case .confirmed = confirmation, graphID == nil {
+        return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      }
+      expectedGraphID = graphID
       serverID = target.serverID
       request = ActionRequest(
         id: "workspace.delete",
@@ -208,7 +258,9 @@ final class RemoteServersRuntime {
     case .addServer:
       return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
     }
-    guard let graph = connectedGraph(for: serverID) else {
+    guard let graph = connectedGraph(for: serverID),
+      expectedGraphID == nil || expectedGraphID == graph.id
+    else {
       return .unavailable(ForwardedWorkspaceGraph.offlineAction)
     }
     let result = graph.dispatch(request, confirmation: confirmation)
@@ -220,14 +272,19 @@ final class RemoteServersRuntime {
 
   func switcherModel(local: WorkspaceSwitcherModel) -> WorkspaceSwitcherModel {
     let remotes = workspaceSections
-    guard let graph = activeGraph else {
+    guard let activeServerID else {
       return WorkspaceSwitcherModel(
         local: local.local, remotes: remotes, selectedItem: local.selectedItem)
+    }
+    guard let graph = activeGraph else {
+      return WorkspaceSwitcherModel(
+        local: local.local, remotes: remotes, selectedItem: nil, selectedServerID: activeServerID)
     }
     let selected = graph.switcherModel.selectedItem.map { item in
       WorkspaceSwitcherItem(
         id: ServerResourceReference(serverID: graph.serverID, resourceID: item.id.resourceID),
-        index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault)
+        index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault,
+        graphID: graph.id)
     }
     return WorkspaceSwitcherModel(local: local.local, remotes: remotes, selectedItem: selected)
   }
@@ -360,11 +417,11 @@ final class RemoteServersRuntime {
           loaded.handshake.cursor.identity
             == ServerIdentity(
               serverID: endpoint.installationID, epoch: endpoint.epoch),
-          loaded.service.serverID == endpoint.installationID
+          loaded.service.identity == loaded.handshake.cursor.identity
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
         let graph = try ForwardedWorkspaceGraph(
-          home: loaded.handshake.info.home, service: loaded.service, layout: loaded.layout,
+          handshake: loaded.handshake, service: loaded.service, layout: loaded.layout,
           viewStateRoot: config.viewStateRoot, configuration: config.configuration,
           trace: config.trace, adapter: config.adapter(.forwarded(forwarded)),
           onWriteFailure: { [weak self] error in

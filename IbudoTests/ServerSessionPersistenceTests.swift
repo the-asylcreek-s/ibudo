@@ -531,6 +531,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     let owner = try XCTUnwrap(request["identity"] as? [String: String])
     XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
     switch operation {
+    case "server.info":
+      return try envelopeReply(
+        requestID, result: ["hostname": "mini", "home": "/remote-home", "os": "darwin",
+                            "methods": Array(ServerSessionService.methods), "hostDefaults": true])
     case "session.exchange.begin":
       id = UUID().uuidString
       method = try XCTUnwrap(payload["method"] as? String)

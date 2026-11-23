@@ -90,7 +90,7 @@ struct WorkspaceSwitcherView: View {
           state.beginRename(item)
         },
         delete: { item in
-          dispatchDelete(item.id, confirmation: .none)
+          dispatchDelete(item.id, graphID: item.graphID, confirmation: .none)
         },
         dismiss: { state.isPopoverPresented = false }
       )
@@ -134,6 +134,7 @@ struct WorkspaceSwitcherView: View {
           Button("Delete") {
             dispatchDelete(
               pending.workspace,
+              graphID: pending.graphID,
               confirmation: .confirmed(pending.prompt.id)
             )
           }
@@ -159,7 +160,7 @@ struct WorkspaceSwitcherView: View {
   private func submitRename(_ item: WorkspaceSwitcherItem) {
     let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { return }
-    state.finishRename(perform(.rename(item.id, name: name)))
+    state.finishRename(perform(.rename(item.id, name: name, graphID: item.graphID)))
     if state.renamingWorkspaceID == nil {
       renameItem = nil
     }
@@ -167,11 +168,13 @@ struct WorkspaceSwitcherView: View {
 
   private func dispatchDelete(
     _ workspace: ServerResourceReference,
+    graphID: UUID?,
     confirmation: ActionDispatchConfirmation
   ) {
     state.finishDelete(
       workspace: workspace,
-      result: perform(.delete(workspace), confirmation: confirmation)
+      graphID: graphID,
+      result: perform(.delete(workspace, graphID: graphID), confirmation: confirmation)
     )
   }
 

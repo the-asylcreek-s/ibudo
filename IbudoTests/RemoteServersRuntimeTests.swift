@@ -430,6 +430,10 @@ final class RemoteServersRuntimeTests: XCTestCase {
     assertSuccess(servers.dispatchSwitcherAction(.select(project), confirmation: .none))
     servers.apply(
       try listing(savedID, owner: owner, connected: false), identity: localIdentity)
+    guard case .unavailable(let unavailableOwner) = servers.workspaceServices else {
+      return XCTFail("An offline remote must not select This Mac's services")
+    }
+    XCTAssertEqual(unavailableOwner, owner.serverID)
     XCTAssertEqual(
       servers.dispatchSwitcherAction(.delete(project), confirmation: .none),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
@@ -445,6 +449,15 @@ final class RemoteServersRuntimeTests: XCTestCase {
     servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
     try await waitUntil { servers.workspaceSections.first?.status == .connected }
     let graph = try XCTUnwrap(servers.activeGraph)
+    XCTAssertNotEqual(graph.id, offlineGraph.id)
+    let stale = RemoteServersRuntime.$actionTarget.withValue(.forwarded(offlineGraph)) {
+      local.actionDispatcher.dispatch(delete, context: offlineGraph.actionContext())
+    }
+    XCTAssertEqual(stale, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(
+      servers.dispatchSwitcherAction(
+        .delete(project, graphID: offlineGraph.id), confirmation: .confirmed("busy-terminal")),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
     // The row still exists even though the terminal has no renderer or live registry entry.
     graph.terminalRuntimeRegistry.destroy("detached-pane")
     let busy = ActionConfirmationPrompt(
@@ -456,10 +469,17 @@ final class RemoteServersRuntimeTests: XCTestCase {
       return XCTFail("The remote default workspace must be protected")
     }
     guard case .requiresConfirmation(let prompt) = servers.dispatchSwitcherAction(
-      .delete(project), confirmation: .none
+      .delete(project, graphID: graph.id), confirmation: .none
     ) else { return XCTFail("The remote busy terminal must require confirmation") }
     XCTAssertTrue(remoteTerminations.isEmpty)
-    assertSuccess(servers.dispatchSwitcherAction(.delete(project), confirmation: .confirmed(prompt.id)))
+    let captured = try XCTUnwrap(local.commandRoutingRuntime.captureWorkspaceActionTarget())
+    let context = graph.actionContext()
+    servers.activateLocal()
+    XCTAssertTrue(servers.workspaceServices.isLocal)
+    let confirmed = RemoteServersRuntime.$actionTarget.withValue(captured) {
+      local.actionDispatcher.dispatch(delete, context: context, confirmation: .confirmed(prompt.id))
+    }
+    assertSuccess(confirmed)
     XCTAssertEqual(Set(remoteTerminations), ["project-pane", "detached-pane"])
     XCTAssertEqual(remoteTerminations.count, 2)
     XCTAssertTrue(localTerminations.isEmpty)

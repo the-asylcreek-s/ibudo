@@ -22,6 +22,7 @@ struct RuntimeLaunchCommandPaletteDependencies {
 struct RuntimeLaunchShellActionInputs {
   let controllerReference: CommandPaletteControllerReference
   let runtimeTraceRecorder: RuntimeTraceRecorder
+  var workspaceServicesIdentity: @MainActor @Sendable () -> AnyHashable? = { nil }
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
   let copyToPasteboard: @Sendable (String) -> Void
@@ -118,14 +119,18 @@ extension CommandRoutingLaunchBootstrap {
       context,
       needsCwdSensitiveContextPreflight: inputs.needsCwdSensitiveContextPreflight
     ) {
-      runOnMainActor(inputs.cwdSensitiveWorkStarted)
-      Task { @MainActor in
-        let context = await inputs.cwdSensitiveContext(context)
-        let span = inputs.runtimeTraceRecorder.startSpan(
-          name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-        inputs.controllerReference.controller?.open(context: context)
-        span.finish(status: .succeeded)
-        inputs.cwdSensitiveWorkFinished()
+      runOnMainActor {
+        let owner = inputs.workspaceServicesIdentity()
+        inputs.cwdSensitiveWorkStarted()
+        Task { @MainActor in
+          defer { inputs.cwdSensitiveWorkFinished() }
+          let context = await inputs.cwdSensitiveContext(context)
+          guard inputs.workspaceServicesIdentity() == owner else { return }
+          let span = inputs.runtimeTraceRecorder.startSpan(
+            name: "palette.open", category: .action, attributes: contextAttributes(for: context))
+          inputs.controllerReference.controller?.open(context: context)
+          span.finish(status: .succeeded)
+        }
       }
     } else {
       let span = inputs.runtimeTraceRecorder.startSpan(
@@ -265,24 +270,30 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     func makeController() -> CommandPaletteController {
-      CommandPaletteController(
+      let controller = CommandPaletteController(
         searchRows: { query in
-          guard let graph = inputs.runtimeReference.runtime?.remoteServers.activeGraph else {
-            return readySections(query)
+          let runtime = inputs.runtimeReference.runtime
+          let snapshot: ActionContextSnapshot
+          switch runtime?.workspaceServices ?? .local {
+          case .local: return readySections(query)
+          case .forwarded(let graph): snapshot = graph.actionContext(focusedWindowID: "main-window")
+          case .unavailable:
+            snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
+              ?? ActionContextSnapshot()
           }
-          let context = rootSearchContext(graph.actionContext(focusedWindowID: "main-window"))
+          let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
             query, rows: actionSource.rows(context: context),
             usage: inputs.usageScoreCache.scores, context: context, limit: 50
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          guard inputs.runtimeReference.runtime?.remoteServers.activeGraph == nil else { return }
+          guard inputs.runtimeReference.runtime?.workspaceServices.isLocal != false else { return }
           await searchRowsAsync(query, trigger: trigger, publish: publish)
         },
         searchSourceIdentity: {
-          if let graph = inputs.runtimeReference.runtime?.remoteServers.activeGraph {
-            return graph.id
+          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
+            return runtime.workspaceServicesIdentity
           }
           return sourceIdentity()
         },
@@ -292,7 +303,7 @@ extension CommandRoutingLaunchBootstrap {
             request, context: currentDispatchContext(context), confirmation: confirmation)
         },
         needsDispatchContextPreflight: { request, context in
-          if inputs.runtimeReference.runtime?.remoteServers.activeGraph != nil {
+          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
             return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
           }
           return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
@@ -300,7 +311,7 @@ extension CommandRoutingLaunchBootstrap {
               .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
         },
         dispatchContextPreflight: { request, context in
-          if inputs.runtimeReference.runtime?.remoteServers.activeGraph != nil { return context }
+          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false { return context }
           if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
           {
             guard let runtime = inputs.runtimeReference.runtime else {
@@ -345,7 +356,8 @@ extension CommandRoutingLaunchBootstrap {
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },
         cancelDynamicConfirmation: { prompt, request, _ in
-          guard let runtime = inputs.runtimeReference.runtime else { return }
+          guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal
+          else { return }
           if request.id.rawValue == GitBranchActionID.deleteBranch.rawValue {
             runtime.gitFocusedRepoRuntimeStore.cancelBranchDeleteConfirmation(prompt.id)
           } else {
@@ -374,11 +386,14 @@ extension CommandRoutingLaunchBootstrap {
         },
         recordUsage: inputs.usageScoreCache.record
       )
+      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.workspaceServicesIdentity }
+      return controller
     }
 
     private func currentDispatchContext(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
-      inputs.runtimeReference.runtime?.remoteServers.activeGraph?
-        .actionContext(focusedWindowID: context.focusedWindowID) ?? context
+      guard let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal
+      else { return context }
+      return runtime.activeActionContext(focusedWindowID: context.focusedWindowID)
     }
 
     private func dispatchWithConfirmation(
@@ -451,6 +466,7 @@ extension CommandRoutingLaunchBootstrap {
             request, context: context, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
       let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
       return try await RemoteServersRuntime.$actionTarget.withValue(target) {
         do {
           let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -461,6 +477,9 @@ extension CommandRoutingLaunchBootstrap {
             confirmation: confirmation,
             tracing: traceContext
           )
+          guard inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner else {
+            throw CancellationError()
+          }
           if !isSecretInsertion {
             trace.postDispatchObserver?(request, result)
           }

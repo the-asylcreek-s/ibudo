@@ -241,7 +241,8 @@ extension RuntimePersistenceComposition {
     let postDispatchObserver = composeActionPostDispatchObservers(
       providedPostDispatchObserver,
       { request, result in
-        guard runtimeReference.runtime?.remoteServers.actionGraph == nil else { return }
+        guard runtimeReference.runtime?.remoteServers.routedActionTarget.isLocal != false
+        else { return }
         coordinator.recordDispatch(request: request, result: result)
         if case .succeeded(let receipt) = result,
           receipt.actionID.rawValue == "workspace_tab.select"

@@ -21,6 +21,8 @@ final class ForwardedWorkspaceGraph {
 
   let id = UUID()
   let serverID: String
+  let handshake: ServerHandshake
+  let serviceClient: ServerServiceClient
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -36,6 +38,10 @@ final class ForwardedWorkspaceGraph {
   private var retired = false
   private var suspended = false
   private var isRoutedPaneClose = false
+
+  var servicesAvailable: Bool {
+    !retired && !suspended && sessionPersistenceCoordinator.acceptsStructuralActions
+  }
 
   private lazy var projection = WorkspaceTabActionContextProjection(
     selectedTabStore: { [workspaceStore] in workspaceStore.selectedTabStore },
@@ -112,13 +118,16 @@ final class ForwardedWorkspaceGraph {
     runtimeTraceRecorder: trace, startsPreservingStartupRows: true)
 
   init(
-    home: String, service: ServerSessionService, layout: ServerSessionService.ReadResult,
+    handshake: ServerHandshake, service: ServerSessionService, layout: ServerSessionService.ReadResult,
     viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
     trace: RuntimeTraceRecorder, adapter: TerminalRuntimeAdapter,
     onWriteFailure: @escaping (Error) -> Void, onOffline: @escaping @MainActor () -> Void,
     onReconnect: @escaping @MainActor () -> Void
   ) throws {
     serverID = service.serverID
+    self.handshake = handshake
+    serviceClient = service.client
+    let home = handshake.info.home
     self.trace = trace
     self.onReconnect = onReconnect
     lastPaneExitPolicy = configuration?.config.terminal.whenLastPaneExits ?? .default
@@ -250,6 +259,7 @@ final class ForwardedWorkspaceGraph {
         return operation()
       }
     }
+    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
     didDispatch(request, result: result)
     return result
   }
@@ -280,15 +290,20 @@ final class ForwardedWorkspaceGraph {
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
-    if retired { return Self.offlineAction }
+    servicesAvailable || allowsOfflineNavigation(id) ? nil : Self.offlineAction
+  }
+
+  // These actions select within the retained view and make no host service request.
+  func allowsOfflineNavigation(_ id: ActionID) -> Bool {
+    guard !retired else { return false }
     switch id {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
       "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
       "pane.focus_in_slot":
-      return nil
+      return true
     default:
-      return sessionPersistenceCoordinator.acceptsStructuralActions ? nil : Self.offlineAction
+      return false
     }
   }
 
@@ -478,7 +493,7 @@ final class ForwardedWorkspaceGraph {
       var result = terminalRuntimeRegistry.preflightUserClose(paneID, reason: .userRequested)
       if case .requiresConfirmation(let prompt) = result,
         RuntimeLaunchBootstrap.confirmAction(prompt),
-        sessionPersistenceCoordinator.acceptsStructuralActions
+        servicesAvailable
       {
         result = terminalRuntimeRegistry.preflightUserClose(
           paneID, reason: .userConfirmed(prompt.id))

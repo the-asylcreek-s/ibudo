@@ -48,10 +48,22 @@ final class IbudoRuntime {
   let localGraphID = UUID()
 
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
+  var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
+
+  var workspaceServicesIdentity: AnyHashable {
+    switch workspaceServices {
+    case .local: AnyHashable(localGraphID)
+    case .forwarded(let graph): AnyHashable(graph.id)
+    case .unavailable(let serverID): AnyHashable(serverID)
+    }
+  }
 
   func activeActionContext(focusedWindowID: String?) -> ActionContextSnapshot {
     if let graph = remoteServers.activeGraph {
       return graph.actionContext(focusedWindowID: focusedWindowID)
+    }
+    guard workspaceServices.isLocal else {
+      return ActionContextSnapshot(focusedWindowID: focusedWindowID)
     }
     return currentActionContext(focusedWindowID: focusedWindowID)
   }
@@ -64,7 +76,8 @@ final class IbudoRuntime {
       focusTransitionCoordinator.invalidatePendingFocus()
       if let window { graph.terminalRuntimeRegistry.bindMainWindow(window) }
       graph.focusSelectedPane()
-    } else if let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
+    } else if workspaceServices.isLocal,
+      let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       let tab = selectedWorkspaceTabStore.selectedTab
     {
       _ = focusPaneKeyboardOwner(

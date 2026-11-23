@@ -71,13 +71,15 @@ struct IbudoApp: App {
           ?? ActionContextSnapshot()
       }
       let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
-        runtime?.remoteServers.activeGraph?.tabStripModel
-          ?? workspaceTabActionContextProjection?.model
+        if let runtime, !runtime.workspaceServices.isLocal {
+          return runtime.remoteServers.activeGraph?.tabStripModel ?? .placeholder
+        }
+        return workspaceTabActionContextProjection?.model
           ?? runtime?.selectedWorkspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
-        guard runtime?.remoteServers.activeGraph == nil else { return nil }
+        guard runtime?.workspaceServices.isLocal != false else { return nil }
         return workspaceTabActionContextProjection?.selectedComposerProjection
           ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
       }
@@ -162,7 +164,7 @@ struct IbudoApp: App {
             )
           }
           let context = currentActionContext()
-          if runtime.remoteServers.activeGraph != nil {
+          if !runtime.workspaceServices.isLocal {
             return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
               request, context: context, runtime: runtime.commandRoutingRuntime,
               source: "workspace_tab_strip",
@@ -288,7 +290,7 @@ struct IbudoApp: App {
             runtime: runtime, attributes: attributes, status: status)
         }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
-        guard runtime?.remoteServers.activeGraph == nil,
+        guard runtime?.workspaceServices.isLocal != false,
           let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState
         else {
           return RightSidebarPresentationState()
@@ -366,7 +368,7 @@ struct IbudoApp: App {
           workspaceGraphID: { runtime?.activeGraphID },
           dispatchRemoteWorkspaceAction: { action, confirmation in
             guard let runtime else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
-            if runtime.remoteServers.activeGraph == nil {
+            if runtime.workspaceServices.isLocal {
               switch action {
               case .select, .create:
                 if runtime.commandPaletteController.isOpen {
@@ -464,7 +466,7 @@ struct IbudoApp: App {
         )
         if let runtime {
           appDelegate.onOpenFiles = { [weak window] urls in
-            guard runtime.remoteServers.activeGraph == nil else { return }
+            guard runtime.workspaceServices.isLocal else { return }
             runtime.openExternalFiles(urls, fallbackWindow: window)
           }
         }
@@ -482,15 +484,16 @@ struct IbudoApp: App {
             runtime?.currentActionContextSnapshot(focusedWindowID: "main-window")
               ?? ActionContextSnapshot()
           },
-          imagePastePresentation: runtime?.remoteServers.activeGraph == nil
+          imagePastePresentation: runtime?.workspaceServices.isLocal != false
             ? runtime?.imagePasteOwner?.presentation : nil,
           workspaceGraphID: runtime?.activeGraphID,
-          workspaceActionsAvailable: runtime?.remoteServers.activeGraph == nil,
+          workspaceActionsAvailable: runtime?.workspaceServices.isLocal != false,
           sessionLayoutUnsaved: {
             if let graph = runtime?.remoteServers.activeGraph {
               return graph.sessionPersistenceCoordinator.layoutUnsaved
             }
-            return runtime?.sessionPersistenceCoordinator?.layoutUnsaved ?? false
+            return runtime?.workspaceServices.isLocal == true
+              && runtime?.sessionPersistenceCoordinator?.layoutUnsaved == true
           },
           leaderKeyIsPending: {
             runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
@@ -511,7 +514,9 @@ struct IbudoApp: App {
           dispatchComposerAction: dispatchComposerAction,
           recordComposerFocusTrace: recordComposerFocusTrace,
           currentBonsplitSurface: { _ in
-            if let graph = runtime?.remoteServers.activeGraph { return graph.selectedSurface() }
+            if let runtime, !runtime.workspaceServices.isLocal {
+              return runtime.remoteServers.activeGraph?.selectedSurface()
+            }
             return workspaceTabActionContextProjection?.selectedBonsplitSurface()
           },
           workspaceTabStripModel: workspaceTabStripModel,
@@ -651,7 +656,7 @@ struct IbudoApp: App {
           loadConfiguredSSHCredentials: { profileID in
             try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
           },
-          focusTransitionCoordinator: runtime?.remoteServers.activeGraph == nil
+          focusTransitionCoordinator: runtime?.workspaceServices.isLocal != false
             ? runtime?.focusTransitionCoordinator : nil,
           snippetEditIntentState: snippetEditIntentState,
           sshProfileActionPresentationState: sshProfileActionPresentationState,
@@ -678,9 +683,12 @@ struct IbudoApp: App {
         }
         .onChange(of: runtime?.activeGraphID) {
           guard let runtime else { return }
-          if runtime.commandPaletteController.isOpen { runtime.commandPaletteController.close() }
           runtime.focusActiveWorkspace(in: launch.workspaceWindow)
           windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
+        }
+        .onChange(of: runtime?.workspaceServicesIdentity) {
+          guard let palette = runtime?.commandPaletteController, palette.isOpen else { return }
+          palette.close()
         }
         .onChange(of: runtime?.commandPaletteController.isOpen) { _, isOpen in
           guard isOpen == false, let runtime, runtime.remoteServers.activeGraph != nil else {
@@ -698,7 +706,7 @@ struct IbudoApp: App {
         newTabMenuButton
         openBrowserMenuButton
         commandPaletteMenuButton
-        uploadFilesMenuButton.disabled(runtime?.remoteServers.activeGraph != nil)
+        uploadFilesMenuButton.disabled(runtime?.workspaceServices.isLocal == false)
         Divider()
         viewMenuCommands
       }
