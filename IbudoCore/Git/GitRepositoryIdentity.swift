@@ -79,6 +79,17 @@ public struct GitRepositoryID: Sendable, Codable, Equatable, Hashable {
   }
 }
 
+/// A repository identity for consumers shared by multiple server installations.
+public struct GitRepositoryKey: Sendable, Hashable {
+  public let installationID: String
+  public let repositoryID: GitRepositoryID
+
+  public init(installationID: String, repositoryID: GitRepositoryID) {
+    self.installationID = installationID
+    self.repositoryID = repositoryID
+  }
+}
+
 public struct GitRemoteExecutionReceipt: Sendable, Equatable {
   public let endpoint: GitRepositoryEndpoint
   public let terminalTarget: TerminalContextTarget
