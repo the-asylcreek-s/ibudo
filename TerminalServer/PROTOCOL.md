@@ -192,3 +192,32 @@ must be the first request; an attached viewer cannot switch modes.
 A terminal-only v2 server responds `{"type":"error","message":"attach first",...}`
 to the service request. Clients classify this immediately as unsupported and
 close the connection. They do not restart that server or disturb its terminals.
+
+### Workspace layout
+
+The native app creates and migrates the SQLite database and binds it through
+`storage.bind`. The server advertises the session transport through
+`server.info`. All socket peers can use the service. Each staged operation
+stays with the peer's initial authority and server identity.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `session.exchange.begin` | `{method,size,digest}` | Receipt |
+| `session.exchange.append` | `{id,offset,data}` | Receipt |
+| `session.exchange.submit` | `{id}` | Receipt |
+| `session.exchange.status` | `{id}` | Receipt |
+| `session.exchange.page` | `{id,offset}` | `{id,offset,data,size}` |
+| `session.exchange.release` | `{id}` | Receipt |
+
+`size` and `offset` count raw bytes, `digest` is hex SHA-256, and chunks
+are base64-encoded with a 32 KiB raw limit. The receipt carries
+`{id,state,received,size,revision,error?}`. Recover from a lost submit reply
+with status on the same ID. Release completed operations after reading them.
+
+The staged `read` command accepts `{}` and returns
+`{sessionRevision,snapshot}`. The snapshot contains ordered `windows`,
+`workspaces`, `workspaceTabs`, `paneTabs` and `layoutSnapshots` arrays.
+Each row carries its existing IDs, structural fields, payload text and
+SQLite timestamp string. The session revision is opaque and specific to
+the bound database generation and server process. The receipt's revision
+is the host cursor for `changes.wait`.

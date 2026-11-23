@@ -1,0 +1,172 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+type sessionRow struct {
+	Payload   string `json:"payload"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type sessionWindow struct {
+	ID                  string `json:"id"`
+	SelectedWorkspaceID string `json:"selectedWorkspaceID"`
+	sessionRow
+}
+
+type sessionWorkspace struct {
+	ID       string `json:"id"`
+	WindowID string `json:"windowID"`
+	Position int    `json:"position"`
+	sessionRow
+}
+
+type sessionWorkspaceTab struct {
+	ID          string `json:"id"`
+	WindowID    string `json:"windowID"`
+	WorkspaceID string `json:"workspaceID"`
+	Position    int    `json:"position"`
+	sessionRow
+}
+
+type sessionPaneTab struct {
+	ID             string `json:"id"`
+	WorkspaceTabID string `json:"workspaceTabID"`
+	Position       int    `json:"position"`
+	Kind           string `json:"kind"`
+	sessionRow
+}
+
+type sessionLayout struct {
+	WorkspaceTabID string `json:"workspaceTabID"`
+	LayoutVersion  int    `json:"layoutVersion"`
+	sessionRow
+}
+
+type sessionSnapshot struct {
+	Windows         []sessionWindow       `json:"windows"`
+	Workspaces      []sessionWorkspace    `json:"workspaces"`
+	WorkspaceTabs   []sessionWorkspaceTab `json:"workspaceTabs"`
+	PaneTabs        []sessionPaneTab      `json:"paneTabs"`
+	LayoutSnapshots []sessionLayout       `json:"layoutSnapshots"`
+}
+
+func sessionRows[T any](ctx context.Context, tx *sql.Tx, query string, columns func(*T) []any) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []T{}
+	for rows.Next() {
+		var row T
+		if err := rows.Scan(columns(&row)...); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func readSessionSnapshot(ctx context.Context, tx *sql.Tx) (snapshot sessionSnapshot, err error) {
+	snapshot.Windows, err = sessionRows(ctx, tx,
+		"SELECT id, selected_workspace_id, payload, updated_at FROM session_windows ORDER BY id",
+		func(r *sessionWindow) []any { return []any{&r.ID, &r.SelectedWorkspaceID, &r.Payload, &r.UpdatedAt} })
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Workspaces, err = sessionRows(ctx, tx,
+		"SELECT id, window_id, position, payload, updated_at FROM session_workspaces ORDER BY window_id, position, id",
+		func(r *sessionWorkspace) []any {
+			return []any{&r.ID, &r.WindowID, &r.Position, &r.Payload, &r.UpdatedAt}
+		})
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.WorkspaceTabs, err = sessionRows(ctx, tx,
+		"SELECT id, window_id, workspace_id, position, payload, updated_at FROM session_workspace_tabs ORDER BY workspace_id, position, id",
+		func(r *sessionWorkspaceTab) []any {
+			return []any{&r.ID, &r.WindowID, &r.WorkspaceID, &r.Position, &r.Payload, &r.UpdatedAt}
+		})
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.PaneTabs, err = sessionRows(ctx, tx,
+		"SELECT id, workspace_tab_id, position, kind, payload, updated_at FROM session_pane_tabs ORDER BY workspace_tab_id, position, id",
+		func(r *sessionPaneTab) []any {
+			return []any{&r.ID, &r.WorkspaceTabID, &r.Position, &r.Kind, &r.Payload, &r.UpdatedAt}
+		})
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.LayoutSnapshots, err = sessionRows(ctx, tx,
+		"SELECT workspace_tab_id, layout_version, payload, updated_at FROM session_layout_snapshots ORDER BY workspace_tab_id",
+		func(r *sessionLayout) []any {
+			return []any{&r.WorkspaceTabID, &r.LayoutVersion, &r.Payload, &r.UpdatedAt}
+		})
+	return snapshot, err
+}
+
+func (h *hostServices) sessionRevision(binding hostStorageBinding, snapshot sessionSnapshot, counter uint64) (string, error) {
+	digest := sha256.New()
+	err := json.NewEncoder(digest).Encode(struct {
+		Identity   hostIdentity
+		Generation string
+		Counter    uint64
+		Snapshot   sessionSnapshot
+	}{h.identity, binding.DatabaseGeneration, counter, snapshot})
+	return hex.EncodeToString(digest.Sum(nil)), err
+}
+
+type sessionReadResult struct {
+	SessionRevision string          `json:"sessionRevision"`
+	Snapshot        sessionSnapshot `json:"snapshot"`
+}
+
+func (h *hostServices) writeSessionOperation(ctx context.Context, method string, input io.Reader, output io.Writer, _ string) (uint64, string) {
+	var request *struct{}
+	decoder := json.NewDecoder(input)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || request == nil || decoder.Decode(new(any)) != io.EOF {
+		return 0, "invalid_request"
+	}
+	if method != "read" {
+		return 0, "unsupported_method"
+	}
+
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
+	revision := h.currentRevision()
+	err := h.storage.withBoundDatabase(ctx, func(db *sql.DB, binding hostStorageBinding) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		snapshot, err := readSessionSnapshot(ctx, tx)
+		if err != nil {
+			return err
+		}
+		token, err := h.sessionRevision(binding, snapshot, h.sessionCounter)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(sessionReadResult{token, snapshot})
+	})
+	switch {
+	case err == nil:
+		return revision, ""
+	case errors.Is(err, errStorageBootstrapRequired):
+		return revision, "storage_bootstrap_required"
+	default:
+		return revision, "storage_unavailable"
+	}
+}
