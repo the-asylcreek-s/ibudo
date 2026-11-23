@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -42,6 +45,121 @@ func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
 				t.Fatal("accepted incompatible server")
 			}
 		})
+	}
+}
+
+func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
+	for _, name := range []string{"ledger read failure", "corrupt ledger recovery"} {
+		t.Run(name, func(t *testing.T) {
+			dir := serverProcessTestDir(t)
+			socket := filepath.Join(dir, "s")
+			owner := startShutdownServer(t, socket)
+			before, err := greet(socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ledger := filepath.Join(dir, "terminals.json")
+			const corrupt = "{"
+			failing := name == "ledger read failure"
+			if failing {
+				err = os.Mkdir(ledger, 0700)
+			} else {
+				err = os.WriteFile(ledger, []byte(corrupt), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The wrapper lets the test binary dispatch the candidate's real CLI.
+			candidate := filepath.Join(dir, "candidate")
+			testExecutable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("IBUDO_SELF_CHECK_TEST_EXECUTABLE", testExecutable)
+			script := "#!/bin/sh\nexec \"$IBUDO_SELF_CHECK_TEST_EXECUTABLE\" -test.run=^TestSelfCheckServerProcess$ -- \"$@\"\n"
+			if err := os.WriteFile(candidate, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			savedBuild := buildID
+			buildID = "replacement"
+			t.Cleanup(func() { buildID = savedBuild })
+			id, outdated, err := ensureServerWith(socket, dir, true, func(dir string, deadline time.Time) error {
+				return runServerSelfCheck(candidate, dir, deadline)
+			}, func(socket, _ string, _ time.Time) (string, bool, error) {
+				if failing {
+					t.Fatal("launched a replacement after the failed check")
+				}
+				if err := syscall.Kill(owner.Process.Pid, 0); !errors.Is(err, syscall.ESRCH) {
+					t.Fatalf("old owner did not exit: %v", err)
+				}
+				if data, err := os.ReadFile(ledger); err != nil || string(data) != corrupt {
+					t.Fatalf("preflight changed the ledger: %q, %v", data, err)
+				}
+				replacement := startShutdownServer(t, socket)
+				hello, err := greet(socket)
+				if err != nil || hello.ServerPID != replacement.Process.Pid {
+					t.Fatalf("replacement did not answer: %+v, %v", hello, err)
+				}
+				return hello.ServerID, false, nil
+			})
+			if failing {
+				if err == nil || !strings.Contains(err.Error(), "read terminal ledger") {
+					t.Fatalf("restart error = %v", err)
+				}
+				after, err := greet(socket)
+				if err != nil || after.ServerPID != before.ServerPID || after.ServerID != before.ServerID {
+					t.Fatalf("old owner stopped answering: %+v, %v", after, err)
+				}
+			} else if err != nil || outdated || id == "" || id == before.ServerID {
+				t.Fatalf("restart returned id=%q, outdated=%v, err=%v", id, outdated, err)
+			}
+		})
+	}
+}
+
+func TestRestartRefusesSpoofedPID(t *testing.T) {
+	ownerDir := serverProcessTestDir(t)
+	ownerSocket := filepath.Join(ownerDir, "s")
+	owner := startShutdownServer(t, ownerSocket)
+
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var r request
+			_ = json.NewDecoder(conn).Decode(&r)
+			_ = json.NewEncoder(conn).Encode(event{
+				Type: "hello", ProtocolVersion: protocolVersion - 1,
+				ServerPID: owner.Process.Pid, ServerID: "forwarded-server",
+			})
+			conn.Close()
+		}
+	}()
+
+	checked := false
+	_, _, err = ensureServerWith(socket, dir, true, func(string, time.Time) error {
+		checked = true
+		return nil
+	}, func(string, string, time.Time) (string, bool, error) {
+		t.Fatal("launched a replacement for a spoofed PID")
+		return "", false, nil
+	})
+	if !checked || err == nil || !strings.Contains(err.Error(), "does not match the local socket peer") {
+		t.Fatalf("restart preflight=%v, error=%v", checked, err)
+	}
+	if hello, err := greet(ownerSocket); err != nil || hello.ServerPID != owner.Process.Pid {
+		t.Fatalf("process named by the spoofed PID stopped answering: %+v, %v", hello, err)
 	}
 }
 
