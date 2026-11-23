@@ -121,6 +121,65 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testForwardedPaneTabClickUpdatesVisibleSelectionAndSurvivesReconnect() async throws {
+    let path = "/repo/owner.txt"
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()), resetCounter: 0),
+        .mutation("preview"),
+      ],
+      files: [path: "owner bytes"])
+    let reconnected = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: owner.identity.serverID, epoch: "reconnected"),
+      files: [path: "owner bytes"])
+    let (local, graph) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: Self.fileMethods,
+      reconnect: (reconnected, Self.fileMethods), liveLayout: true)
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "file_preview.open", payload: ["path": .string(path)])),
+      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    let slot = try XCTUnwrap(surface.controller.focusedPaneId)
+    let tabs = surface.controller.tabs(inPane: slot)
+    XCTAssertEqual(tabs.count, 2)
+    let terminalTab = try XCTUnwrap(tabs.first { $0.kind == "terminal" }?.id)
+    let previewTab = try XCTUnwrap(tabs.first { $0.kind == "filePreview" }?.id)
+    XCTAssertEqual(surface.controller.selectedTab(inPane: slot)?.id, previewTab)
+
+    let select = try XCTUnwrap(surface.controller.onTabSelectRequest)
+    let terminalID = PaneContentID("files-terminal")
+    for (target, paneID) in [
+      (terminalTab, terminalID), (previewTab, preview.id), (terminalTab, terminalID),
+    ] {
+      XCTAssertFalse(select(target, slot))
+      XCTAssertEqual(graph.actionContext().selectedPane?.id, paneID)
+      XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?
+        .layoutState.slotRecords.first?.selectedContentID, paneID)
+      XCTAssertEqual(surface.controller.selectedTab(inPane: slot)?.id, target, paneID.rawValue)
+    }
+
+    try await graph.sessionWriter.finishSaving()
+    let replacements = await owner.session.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(replacements.count, 1)
+    let saved = try XCTUnwrap(replacements.last?.snapshot)
+    XCTAssertEqual(Set(saved.paneTabs.map(\.id)), [terminalID.rawValue, preview.id.rawValue])
+    await reconnected.session.enqueueReply(.layout("preview", saved, resetCounter: 0))
+
+    let runtime = local.remoteServers
+    let server = try XCTUnwrap(runtime.snapshot?.servers.first)
+    runtime.apply(try makeListing(reconnected, id: server.id), identity: viewer.identity)
+    try await waitForFiles { runtime.activeGraph?.handshake.cursor.identity == reconnected.identity }
+    let restored = try XCTUnwrap(runtime.activeGraph)
+    XCTAssertEqual(restored.actionContext().selectedPane?.id, terminalID)
+    let restoredSurface = try XCTUnwrap(restored.selectedSurface())
+    let restoredSlot = try XCTUnwrap(restoredSurface.controller.focusedPaneId)
+    XCTAssertEqual(restoredSurface.controller.selectedTab(inPane: restoredSlot)?.kind, "terminal")
+  }
+
   func testRemotePaletteRefreshesAndFiltersTheOwnerFilesPanel() async throws {
     let owner = FilesOwnerFixture(
       replies: [

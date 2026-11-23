@@ -768,7 +768,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     return (local, graph)
   }
 
-  private func makeListing(_ owner: FilesOwnerFixture, id: UUID) throws -> RemoteServersSnapshot {
+  func makeListing(_ owner: FilesOwnerFixture, id: UUID) throws -> RemoteServersSnapshot {
     try JSONDecoder().decode(
       RemoteServersSnapshot.self,
       from: JSONSerialization.data(withJSONObject: [
@@ -841,7 +841,7 @@ struct FilesFixtureProcessState {
 
 actor FilesOwnerFixture: ServerServiceTransport {
   let identity: ServerIdentity
-  private let session: SessionPersistenceTransport
+  let session: SessionPersistenceTransport
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
