@@ -478,6 +478,7 @@ extension TerminalRuntimeClosePolicyTests {
       revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup))
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/close-policy-ibudo-test.sock"),
       configuration: nil, database: database, serverSessionPersistence: writer,
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)

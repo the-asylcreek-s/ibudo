@@ -152,6 +152,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let writer = try makeWriter(transport, database: database, viewState: viewState)
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
       filesServices: .localFixture, configuration: nil, database: database,
       restorePlan: restorePlan, serverSessionPersistence: writer,
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
@@ -273,6 +274,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let scheduler = TestSessionPersistenceScheduler()
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
       filesServices: .localFixture, configuration: nil, database: database,
       restorePlan: restorePlan, serverSessionPersistence: writer,
       windowMetadataProvider: {
