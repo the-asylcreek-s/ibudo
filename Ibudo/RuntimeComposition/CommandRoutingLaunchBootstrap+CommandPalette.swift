@@ -53,6 +53,7 @@ extension CommandRoutingLaunchBootstrap {
         fileSearchIndexer: dependencies.inputs.files.services.index,
         usageScoreCache: dependencies.foundation.usageScoreCache,
         recorder: dependencies.inputs.core.recorder,
+        confirmAction: dependencies.inputs.presentation.confirmPaletteAction,
         sshSecretInsertionDiagnostics:
           dependencies.inputs.ssh.secretInsertionDiagnostics,
         focusTransitionCoordinator: dependencies.focus.coordinator,
@@ -236,6 +237,7 @@ extension CommandRoutingLaunchBootstrap {
     let fileSearchIndexer: FileSearchRuntimeIndexer
     let usageScoreCache: CommandUsageScoreCache
     let recorder: AppLifecycleRecording
+    let confirmAction: @MainActor (ActionConfirmationPrompt) -> Bool
     let sshSecretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
     let focusTransitionCoordinator: FocusTransitionCoordinator
     let focusTraceRecorder: FocusTransitionTraceRecorder
@@ -276,7 +278,7 @@ extension CommandRoutingLaunchBootstrap {
           let snapshot: ActionContextSnapshot
           switch runtime?.workspaceServices ?? .local {
           case .local: return readySections(query)
-          case .forwarded(let graph): snapshot = graph.actionContext(focusedWindowID: "main-window")
+          case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
           case .unavailable:
             snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
               ?? ActionContextSnapshot()
@@ -288,19 +290,25 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          guard inputs.runtimeReference.runtime?.workspaceServices.isLocal != false else { return }
-          await searchRowsAsync(query, trigger: trigger, publish: publish)
+          switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
+          case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
+          case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
+          case .unavailable: break
+          }
         },
         searchSourceIdentity: {
           if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
-            return runtime.workspaceServicesIdentity
+            // A queued Enter must not carry over to results from another directory.
+            return AnyHashable([
+              runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
+            ])
           }
           return sourceIdentity()
         },
         searchTrace: recordSearchPublication,
         dispatchWithConfirmation: { request, context, confirmation in
           dispatchWithConfirmation(
-            request, context: currentDispatchContext(context), confirmation: confirmation)
+            request, context: context, confirmation: confirmation)
         },
         needsDispatchContextPreflight: { request, context in
           if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
@@ -332,7 +340,7 @@ extension CommandRoutingLaunchBootstrap {
         },
         dispatchAfterPreflightWithConfirmation: { request, context, confirmation in
           try await dispatchAfterPreflight(
-            request, context: currentDispatchContext(context), confirmation: confirmation)
+            request, context: context, confirmation: confirmation)
         },
         restoreFocusBeforeAsyncDispatch: { request, _, handle in
           guard SSHSecretInsertionActionID.contains(request.id) else {
@@ -353,7 +361,7 @@ extension CommandRoutingLaunchBootstrap {
           return .restored
         },
         confirmAction: { prompt, _, _ in
-          RuntimeLaunchBootstrap.confirmAction(prompt)
+          inputs.confirmAction(prompt)
         },
         cancelDynamicConfirmation: { prompt, request, _ in
           guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal
@@ -384,16 +392,17 @@ extension CommandRoutingLaunchBootstrap {
           else { return }
           trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
         },
-        recordUsage: inputs.usageScoreCache.record
+        recordUsage: { actionID in
+          if !inputs.registry.contains(id: actionID) {
+            guard let runtime = inputs.runtimeReference.runtime,
+              inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
+            else { return }
+          }
+          inputs.usageScoreCache.record(actionID)
+        }
       )
-      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.workspaceServicesIdentity }
+      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
       return controller
-    }
-
-    private func currentDispatchContext(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
-      guard let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal
-      else { return context }
-      return runtime.activeActionContext(focusedWindowID: context.focusedWindowID)
     }
 
     private func dispatchWithConfirmation(

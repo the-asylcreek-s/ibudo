@@ -305,6 +305,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   }
 
   #if DEBUG
+    func changesNativeActionIdentity(for paneID: PaneContentID) -> DiffRendererIdentity? {
+      try? changesModels[paneID]?.currentNativeActionIdentity()
+    }
+
     func changesDocument(for paneID: PaneContentID) -> DiffDocument? {
       changesModels[paneID]?.lastSafeDocument
     }
@@ -325,7 +329,9 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
 
   func nativeChangesSupport(identity: DiffRendererIdentity) -> NativeChangesPaneSupport? {
     changesModels[PaneContentID(identity.paneID)]?.nativeSupport(identity: identity,
-      connectionLabel: nativeChangesConnection(paneID: identity.paneID)?.label, conflictStore: nativeConflictStore) { [weak self] context, sourcePaneID, path in
+      connectionLabel: nativeChangesConnection(paneID: identity.paneID)?.label,
+      conflictStore: nativeConflictStore, allowsOwnerFilePreview: openNativeFilePreview != nil
+    ) { [weak self] context, sourcePaneID, path in
       guard let open = self?.openNativeFilePreview else { return "File preview is unavailable." }
       return open(PaneContentID(identity.paneID), context, sourcePaneID, path)
     }

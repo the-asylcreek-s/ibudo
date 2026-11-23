@@ -27,6 +27,7 @@ extension GitFocusedRepoRuntimeStore {
         return self.performSidebarFileAction(context, path: path, action: action)
       })
     provider.allowsViewerFiles = allowsViewerFiles
+    provider.allowsOwnerFilePreview = openSidebarFilePreview != nil
     provider.conflictFile = { [weak self] context, path in
       guard let self else { throw CancellationError() }
       return try await self.loadSidebarConflict(context, path: path)
@@ -80,7 +81,9 @@ extension GitFocusedRepoRuntimeStore {
 
   private func performSidebarFileAction(_ context: GitFocusedRepoContext,
     path: String, action: GitSidebarFileAction) -> String? {
-    guard allowsViewerFiles || action.isPathCopy else {
+    guard allowsViewerFiles || action.isPathCopy
+      || (action == .openPreview && context.repositoryID.endpoint == .local && openSidebarFilePreview != nil)
+    else {
       return "This file action is unavailable in a remote workspace."
     }
     guard (try? sidebarBundle(context)) != nil,

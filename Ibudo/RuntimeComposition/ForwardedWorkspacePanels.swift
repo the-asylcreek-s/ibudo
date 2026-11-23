@@ -32,7 +32,7 @@ final class ForwardedWorkspacePanels {
 
   static let snippetsActions: Set<ActionID> = [
     "snippets.open_create_modal", "snippet.create", "snippet.edit", "snippet.update",
-    "snippet.delete", "snippet.copy",
+    "snippet.delete", "snippet.copy", "snippet.paste",
   ]
   static let profilesActions: Set<ActionID> = [
     "ssh.open_create_profile_modal", "ssh.create_profile", "ssh.edit_profile", "ssh.update_profile",
@@ -169,7 +169,15 @@ final class ForwardedWorkspacePanels {
       let isCurrent = { @MainActor in
         self.generation == generation && self.graph?.workspaceStore.selectedWorkspaceID == workspaceID
       }
-      let result = await snippets.dispatch(request, context: context, confirmation: confirmation) {
+      let result = await snippets.dispatch(
+        request, context: context, confirmation: confirmation,
+        currentTerminalTarget: { [weak self] id in
+          guard isCurrent(), let graph = self?.graph,
+            let pane = graph.actionContext().commandDeliveryTargetPane, pane.id == id
+          else { return nil }
+          return pane.resolvedTerminalContext?.contextTarget
+        }
+      ) {
         canonical in
         guard isCurrent() else { return .unavailable }
         return SnippetActionHandlers(
@@ -184,7 +192,15 @@ final class ForwardedWorkspacePanels {
           copyBody: { body in
             MainActor.assumeIsolated { _ = Self.copyPanelText(body) }
           },
-          pasteSnippet: { _, _ in .unavailable(Self.unavailable) })
+          pasteSnippet: { [weak self] id, body in
+            MainActor.assumeIsolated {
+              guard isCurrent(), let graph = self?.graph else {
+                return .unavailable(Self.unavailable)
+              }
+              return CommandRoutingLaunchBootstrap.snippetPasteResult(
+                from: graph.terminalRuntimeRegistry.pasteText(body, to: id))
+            }
+          })
       }
       return isCurrent() ? result : .unavailable(Self.unavailable)
     }

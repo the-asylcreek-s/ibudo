@@ -135,12 +135,14 @@ struct FilePreviewRuntimePaneBridge: View {
   let runtimeStore: FilePreviewRuntimeStore
   let composerProjection: @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?
   let sourceCommentActions: FilePreviewSourceCommentActions
+  var allowsViewerPaths = true
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
     let model = runtimeStore.model(for: request.paneContentID)
     return FilePreviewPaneView(
       request: request,
+      allowsViewerPaths: allowsViewerPaths,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
         .state(
           for: request.paneContentID,

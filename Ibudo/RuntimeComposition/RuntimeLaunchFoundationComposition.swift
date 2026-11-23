@@ -174,7 +174,10 @@ enum RuntimeLaunchFoundationComposition {
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
           copyToPasteboard: inputs.presentation.copyToPasteboard,
           needsCwdSensitiveContextPreflight: { context in
-            runtimeReference.runtime?.needsCwdSensitiveActionPreflight(for: context) ?? false
+            guard let runtime = runtimeReference.runtime, runtime.workspaceServices.isLocal else {
+              return false
+            }
+            return runtime.needsCwdSensitiveActionPreflight(for: context)
           },
           cwdSensitiveContext: { context in
             guard let runtime = runtimeReference.runtime else {

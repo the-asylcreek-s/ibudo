@@ -10,11 +10,7 @@ struct AppShellView: View {
   private let workspacePanelOwner: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
-  private var sidebarModes: [RightSidebarModeDescriptor] {
-    RightSidebarModeDescriptor.defaultModes.filter {
-      workspaceActionsAvailable || $0.id != .files
-    }
-  }
+  private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
   private let removeComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
@@ -86,6 +82,7 @@ struct AppShellView: View {
   private let rightSidebarMaximumWidthBudget: CGFloat?
   private let composerFocusRequests: ComposerFocusRequestTracker
   @State private var fileTreePanelViewState = FileTreePanelViewState()
+  @State private var forwardedFileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
@@ -521,6 +518,7 @@ struct AppShellView: View {
     }
     .onChange(of: workspacePanelOwner) { _, _ in
       snippetsPanelState = SnippetsPanelState()
+      forwardedFileTreePanelViewState = FileTreePanelViewState()
     }
     .onChange(of: currentActionContext().workspace?.id) { _, _ in
       if !workspaceActionsAvailable {
@@ -612,7 +610,8 @@ struct AppShellView: View {
       sidebarPresentation: rightSidebarState(),
       isInspectorPresented: isRightSidebarPresented,
       fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
-      fileTreeState: $fileTreePanelViewState,
+      fileTreeState: workspaceActionsAvailable
+        ? $fileTreePanelViewState : $forwardedFileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitState: gitPanelState(),

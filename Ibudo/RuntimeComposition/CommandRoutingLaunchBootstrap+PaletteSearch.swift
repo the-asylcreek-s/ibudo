@@ -7,6 +7,64 @@ import IbudoServices
 
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
+  func forwardedReadySections(
+    _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph
+  ) -> [RootSearchSection] {
+    graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
+      controller?.refreshResultsIfOpen()
+    }
+    let context = rootSearchContext(graph.actionContext(focusedWindowID: "main-window"))
+    return RootSearchEngine().search(
+      query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
+      context: context, limit: 50).sections
+  }
+
+  func forwardedSearch(
+    _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph,
+    publish: @escaping CommandPaletteSearchPublication
+  ) async {
+    guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
+      let sessionID = inputs.controllerReference.controller?.searchSessionID,
+      graph.files.supports(ForwardedFilesRuntime.treeMethods),
+      graph.files.supports(ForwardedFilesRuntime.previewMethods)
+    else { return }
+    let origin = runtime.paletteWorkspaceIdentity
+    let captured = graph.actionContext(focusedWindowID: "main-window")
+    guard let tabID = captured.workspaceTab?.id,
+      let index = await graph.files.tree.index(for: tabID, paletteSessionID: sessionID),
+      runtime.paletteWorkspaceIdentity == origin, !Task.isCancelled
+    else { return }
+
+    let context = rootSearchContext(captured)
+    let snapshot = CommandPaletteRootSearchSnapshot(
+      query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
+      usage: inputs.usageScoreCache.scores, fileRoot: index.rootIdentity,
+      fileRecords: index.records, allowsViewerPaths: false)
+    guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
+      !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin
+    else { return }
+    _ = publish(result.sections, "files")
+  }
+
+  private func forwardedRows(
+    _ graph: ForwardedWorkspaceGraph, context: RootSearchContext
+  ) -> [RootSearchRow] {
+    let panels = graph.panels
+    var rows = actionSource.rows(context: context)
+    if panels.supports(ForwardedWorkspacePanels.snippetsMethods) {
+      rows += SnippetRootSearchSource(snippets: panels.snippets.snippets).rows(context: context)
+    }
+    if panels.supports(ForwardedWorkspacePanels.profilesMethods),
+      case .loaded(let snapshot) = panels.profiles.snapshot
+    {
+      let connect: ActionID = "ssh.connect_profile"
+      let allowsConnect = graph.actionRegistry.contains(id: connect) && graph.actionRefusal(connect) == nil
+      rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
+        .rows(context: context)
+    }
+    return rows
+  }
+
   func sourceIdentity() -> CommandPaletteSourceIdentity {
     let context = inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot()
     let repository = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore

@@ -691,6 +691,8 @@ extension CommandRoutingLaunchBootstrap {
         next: workspaceHandler, previous: workspaceHandler),
       workspaceTabActions: tabActions, paneActions: paneActions, sshActions: sshActions,
       browserActions: browserActions,
+      filePreviewActions: graph.files.previewActions(),
+      fileTreeActions: graph.files.tree.actions(),
       gitActions: .make(
         store: { [weak graph] in graph?.git?.store },
         openChanges: { [weak graph] context, target in
@@ -719,8 +721,11 @@ extension CommandRoutingLaunchBootstrap {
       case .workspaceTab:
         !$0.id.rawValue.hasSuffix("_sidebar") || $0.id == "workspace_tab.toggle_git_sidebar"
           || ForwardedWorkspacePanels.sidebarActions.contains($0.id)
+          || $0.id == ForwardedFilesRuntime.sidebarAction
       case .pane: $0.id.rawValue.hasPrefix("pane.")
       case .terminal: $0.id == "terminal.new_pane"
+      case .filePreview: ForwardedFilesRuntime.previewActionIDs.contains($0.id)
+      case .fileTree: ForwardedFilesRuntime.treeActionIDs.contains($0.id)
       case .git: $0.id.rawValue.hasPrefix("git.")
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh: $0.id == "ssh.connect_profile" || ForwardedWorkspacePanels.profilesActions.contains($0.id)

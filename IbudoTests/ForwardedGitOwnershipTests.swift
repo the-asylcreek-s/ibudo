@@ -107,6 +107,59 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     try await remote.waitForWatchCancellation()
   }
 
+  func testGitAndChangesOpenPreviewsUsingOwnerBytes() async throws {
+    let processState = FilesFixtureProcessState()
+    addTeardownBlock { @MainActor in processState.restore() }
+    let fixture = try await makeLocalGitFixture(ownerPreviewText: "preview from owner")
+    let local = fixture.runtime
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    let tabID: WorkspaceTabID = "tab-a"
+    try await waitUntil {
+      git.store.model(for: tabID)?.state.resolvedContext?.snapshot?.workingTree.changedFiles
+        .contains { $0.path == "owner.txt" } == true
+    }
+
+    assertSuccess(graph.dispatch(
+      ActionRequest(id: "git.open_changes", payload: ["path": .string("owner.txt")])))
+    let changes = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+    _ = git.renderChanges(PaneContentRenderRequest(
+      workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitUntil {
+      git.diff.changesNativeActionIdentity(for: changes.id).flatMap {
+        git.diff.nativeChangesSupport(identity: $0)
+      } != nil
+    }
+    let identity = try XCTUnwrap(git.diff.changesNativeActionIdentity(for: changes.id))
+    let support = try XCTUnwrap(git.diff.nativeChangesSupport(identity: identity))
+    XCTAssertTrue(support.provider.allowsOwnerFilePreview)
+    XCTAssertFalse(support.provider.allowsViewerFiles)
+    XCTAssertNil(support.provider.performFileAction(support.context, "owner.txt", .openPreview))
+
+    let preview = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(preview.filePreviewContext?.location.local?.rootPath, "/repo")
+    try await waitUntil {
+      guard case .text(let contents) = graph.files.previews.model(for: preview.id)?.content else {
+        return false
+      }
+      return contents.text == "preview from owner"
+    }
+
+    let repo = try XCTUnwrap(git.store.model(for: tabID)?.state.resolvedContext)
+    let sidebar = git.store.sidebarDiffProvider
+    XCTAssertTrue(sidebar.allowsOwnerFilePreview)
+    XCTAssertFalse(sidebar.allowsViewerFiles)
+    XCTAssertNil(sidebar.performFileAction(repo, "owner.txt", .openPreview))
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, preview.id)
+    let viewerReads = await fixture.local.fileRequests
+    XCTAssertTrue(viewerReads.isEmpty)
+    XCTAssertFalse(local.workspaceTabStore.selectedTab?.paneContents.contains { $0.kind == .filePreview } == true)
+  }
+
   func testSwitchingOwnersLetsRunningAndQueuedLocalMutationsFinish() async throws {
     let fixture = try await makeLocalGitFixture()
     await fixture.local.pauseNextStage()
@@ -283,15 +336,19 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     }
   }
 
-  private func makeLocalGitFixture(ownerAdvertisesGit: Bool = true) async throws -> LocalGitFixture {
+  private func makeLocalGitFixture(
+    ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil
+  ) async throws -> LocalGitFixture {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = ServerIdentity(serverID: "mini", epoch: "owner-process")
     let viewer = ServerIdentity(serverID: "viewer", epoch: "viewer-process")
     let session = SessionPersistenceTransport(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")],
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")]
+        + (ownerPreviewText == nil ? [] : [.mutation("preview")]),
       identity: owner)
     let remote = GitOwnerFixture(
-      identity: owner, file: "owner.txt", session: session, advertisesGit: ownerAdvertisesGit)
+      identity: owner, file: "owner.txt", session: session, advertisesGit: ownerAdvertisesGit,
+      previewText: ownerPreviewText)
     let local = GitOwnerFixture(identity: viewer, file: "viewer.txt")
     let client = ServerServiceClient(transport: local)
     let runtime = try RuntimeLaunchBootstrap.runtime(

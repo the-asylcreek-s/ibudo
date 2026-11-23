@@ -6,6 +6,10 @@ import IbudoServices
 
 @MainActor
 struct FilePreviewExternalActions {
+  private static let viewerPathUnavailable = ActionUnavailable(
+    reason: "This action requires a local file.",
+    diagnosticCode: "remote_preview_local_action_unavailable")
+  private let allowsViewerPaths: Bool
   private let serverFiles: ServerFilesService?
   private let modelLookup: (PaneContentID) -> FilePreviewRuntimeModel?
   private let copyToPasteboard: (String) -> Bool
@@ -16,6 +20,7 @@ struct FilePreviewExternalActions {
   init(
     modelLookup: @escaping (PaneContentID) -> FilePreviewRuntimeModel?,
     serverFiles: ServerFilesService? = nil,
+    allowsViewerPaths: Bool = true,
     copyToPasteboard: @escaping (String) -> Bool = { value in
       NSPasteboard.general.clearContents()
       return NSPasteboard.general.setString(value, forType: .string)
@@ -31,6 +36,7 @@ struct FilePreviewExternalActions {
       .resolvedPathIsContained
   ) {
     self.serverFiles = serverFiles
+    self.allowsViewerPaths = allowsViewerPaths
     self.modelLookup = modelLookup
     self.copyToPasteboard = copyToPasteboard
     self.revealInFinder = revealInFinder
@@ -75,24 +81,19 @@ struct FilePreviewExternalActions {
   }
 
   func localActionAvailability(_ target: FilePreviewPaneActionTarget) -> ActionAvailability {
-    guard model(for: target)?.context.location.local != nil else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "This action requires a local file.",
-          diagnosticCode: "remote_preview_local_action_unavailable"))
+    guard allowsViewerPaths, model(for: target)?.context.location.local != nil else {
+      return .unavailable(Self.viewerPathUnavailable)
     }
     return .available
   }
 
   func reveal(_ target: FilePreviewPaneActionTarget) -> FilePreviewActionResult {
+    guard allowsViewerPaths else { return .unavailable(Self.viewerPathUnavailable) }
     guard let model = model(for: target) else {
       return failed(target, "File preview model is not available.", "file_preview_model_missing")
     }
     guard let location = model.context.location.local else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "This action requires a local file.",
-          diagnosticCode: "remote_preview_local_action_unavailable"))
+      return .unavailable(Self.viewerPathUnavailable)
     }
     if let serverFiles {
       return performServerAction(
@@ -111,14 +112,12 @@ struct FilePreviewExternalActions {
   }
 
   func open(_ target: FilePreviewPaneActionTarget) -> FilePreviewActionResult {
+    guard allowsViewerPaths else { return .unavailable(Self.viewerPathUnavailable) }
     guard let model = model(for: target) else {
       return failed(target, "File preview model is not available.", "file_preview_model_missing")
     }
     guard let location = model.context.location.local else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "This action requires a local file.",
-          diagnosticCode: "remote_preview_local_action_unavailable"))
+      return .unavailable(Self.viewerPathUnavailable)
     }
     if let serverFiles {
       return performServerAction(target, location: location, service: serverFiles, open: true)
