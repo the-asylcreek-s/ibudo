@@ -657,6 +657,7 @@ struct StatusBarView: View {
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
+  var sessionLayoutUnsaved: () -> Bool = { false }
   var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
   var isComposerVisible = false
   var sourceCommentCount = 0
@@ -672,6 +673,13 @@ struct StatusBarView: View {
         .fixedSize()
         .help("Source comments saved in the selected tab")
         .accessibilityIdentifier("status-source-comments-count")
+      }
+
+      if sessionLayoutUnsaved() {
+        Label("Workspace layout not saved", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(IbudoTheme.accent)
+          .help("Relaunch Ibudo to resume saving workspace layout.")
+          .accessibilityIdentifier("status-session-layout-unsaved")
       }
 
       let progress = imagePasteProgress()

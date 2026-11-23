@@ -9,7 +9,7 @@ struct ServerSnippetsServiceTests {
   @Test
   func largeRecordsUseBoundedEnvelopesAndCommittedCursor() async throws {
     let body = String(repeating: "line\r\n\0", count: 400_000)
-    let transport = SnippetsTransport(body: body)
+    let transport = ExchangeTransport(body: body)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     let created = try await service.create(
       id: SnippetID("arbitrary/id"), draft: SnippetDraft(title: "\u{85} Title \n", body: body))
@@ -28,7 +28,7 @@ struct ServerSnippetsServiceTests {
 
   @Test
   func lostMutationReplyResolvesSameReceiptWithoutReplay() async throws {
-    let transport = SnippetsTransport(loseSubmitReply: true)
+    let transport = ExchangeTransport(loseSubmitReply: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     let result = try await service.create(
       id: "id", draft: SnippetDraft(title: "title", body: "body"))
@@ -39,7 +39,7 @@ struct ServerSnippetsServiceTests {
 
   @Test
   func failedResultPreservesOriginalIdentityForRecovery() async throws {
-    let transport = SnippetsTransport(failPages: true)
+    let transport = ExchangeTransport(failPages: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     do {
       _ = try await service.create(id: "id", draft: SnippetDraft(title: "title", body: "body"))
@@ -56,7 +56,7 @@ struct ServerSnippetsServiceTests {
 
   @Test
   func cancellationDuringStagingReleasesWithoutSubmitting() async throws {
-    let transport = SnippetsTransport(pauseAppend: true)
+    let transport = ExchangeTransport(pauseAppend: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     let task = Task {
       try await service.create(id: "id", draft: SnippetDraft(title: "title", body: "body"))
@@ -73,7 +73,7 @@ struct ServerSnippetsServiceTests {
 
   @Test
   func cancellationAfterAcceptedBeginReleasesStagingReceipt() async throws {
-    let transport = SnippetsTransport(pauseBegin: true)
+    let transport = ExchangeTransport(pauseBegin: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     let task = Task {
       try await service.create(id: "id", draft: SnippetDraft(title: "title", body: "body"))
@@ -95,7 +95,7 @@ struct ServerSnippetsServiceTests {
   func cancellationAfterAcceptedSubmitCleansReadsAndPreservesMutations(_ method: String)
     async throws
   {
-    let transport = SnippetsTransport(runningOnSubmit: true)
+    let transport = ExchangeTransport(runningOnSubmit: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     let task = Task {
       switch method {
@@ -131,7 +131,7 @@ struct ServerSnippetsServiceTests {
 
   @Test
   func epochChangesFailWithoutFallbackOrMutationReplay() async throws {
-    let transport = SnippetsTransport(changeEpochOnAppend: true)
+    let transport = ExchangeTransport(changeEpochOnAppend: true)
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     do {
       _ = try await service.create(id: "id", draft: SnippetDraft(title: "title", body: "body"))
@@ -142,7 +142,7 @@ struct ServerSnippetsServiceTests {
 
   @Test
   func installationChangeDoesNotSilentlyRebind() async throws {
-    let transport = SnippetsTransport()
+    let transport = ExchangeTransport()
     let service = ServerSnippetsService(client: ServerServiceClient(transport: transport))
     _ = try await service.identity()
     await transport.changeOwner()
@@ -154,7 +154,7 @@ struct ServerSnippetsServiceTests {
   }
 }
 
-private actor SnippetsTransport: ServerServiceTransport {
+actor ExchangeTransport: ServerServiceTransport {
   private let id = UUID().uuidString
   private var owner = "owner"
   private var epoch = "epoch"
@@ -165,6 +165,10 @@ private actor SnippetsTransport: ServerServiceTransport {
   private var method = ""
   private var state = "staging"
   private let body: String
+  private let namespace: String
+  private let result: Data?
+  private let shortPage: Bool
+  private var loseFirstPage: Bool
   private let loseSubmitReply: Bool
   private var failPages: Bool
   private let pauseAppend: Bool
@@ -190,9 +194,14 @@ private actor SnippetsTransport: ServerServiceTransport {
   init(
     body: String = "body", loseSubmitReply: Bool = false, failPages: Bool = false,
     pauseAppend: Bool = false, changeEpochOnAppend: Bool = false, runningOnSubmit: Bool = false,
-    pauseBegin: Bool = false
+    pauseBegin: Bool = false, namespace: String = "snippets", result: Data? = nil,
+    shortPage: Bool = false, loseFirstPage: Bool = false
   ) {
     self.body = body
+    self.namespace = namespace
+    self.result = result
+    self.shortPage = shortPage
+    self.loseFirstPage = loseFirstPage
     self.loseSubmitReply = loseSubmitReply
     self.failPages = failPages
     self.pauseAppend = pauseAppend
@@ -232,11 +241,14 @@ private actor SnippetsTransport: ServerServiceTransport {
     let operation = try #require(service["method"] as? String)
     let requestID = try #require(service["id"] as? String)
     let payload = try #require(service["payload"] as? [String: Any])
+    if operation != "server.info" && operation != "\(namespace).exchange.begin" {
+      #expect(payload["id"] as? String == id)
+    }
     var reply: [String: Any]
     switch operation {
     case "server.info":
       reply = ["hostname": "host", "home": "/home", "os": "darwin", "methods": []]
-    case "snippets.exchange.begin":
+    case "\(namespace).exchange.begin":
       input = Data()
       output = Data()
       state = "staging"
@@ -251,7 +263,7 @@ private actor SnippetsTransport: ServerServiceTransport {
         beginTaskWasCancelled = Task.isCancelled
       }
       reply = receipt()
-    case "snippets.exchange.append":
+    case "\(namespace).exchange.append":
       #expect(payload["offset"] as? Int == input.count)
       let encoded = try #require(payload["data"] as? String)
       let chunk = try #require(Data(base64Encoded: encoded))
@@ -264,7 +276,7 @@ private actor SnippetsTransport: ServerServiceTransport {
       if pauseAppend { try await Task.sleep(for: .seconds(10)) }
       if changeEpochOnAppend { epoch = "new-epoch" }
       reply = receipt()
-    case "snippets.exchange.submit":
+    case "\(namespace).exchange.submit":
       submitCount += 1
       #expect(input.count == expectedSize)
       #expect(SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined() == digest)
@@ -272,29 +284,32 @@ private actor SnippetsTransport: ServerServiceTransport {
         "id": "arbitrary/id", "title": "Title", "body": body,
         "createdAt": "2026-11-12T00:00:00Z", "updatedAt": "2026-11-12T00:00:00.123Z",
       ]
-      output = try JSONSerialization.data(
+      output = try result ?? JSONSerialization.data(
         withJSONObject: method == "list" ? record : ["snippet": record, "deleted": false])
       if method == "list" { output.append(10) }
       state = runningOnSubmit ? "running" : "completed"
       if loseSubmitReply { throw ServerServiceError.disconnected }
       reply = receipt()
-    case "snippets.exchange.status":
+    case "\(namespace).exchange.status":
       statusCount += 1
       runningStatusWaiters.forEach { $0.resume() }
       runningStatusWaiters.removeAll()
       reply = receipt()
-    case "snippets.exchange.release":
+    case "\(namespace).exchange.release":
       releaseCount += 1
       releasedWhileRunning = state == "running"
       releaseWaiters.forEach { $0.resume() }
       releaseWaiters.removeAll()
       reply = receipt()
-    case "snippets.exchange.page":
-      if failPages { throw ServerServiceError.disconnected }
+    case "\(namespace).exchange.page":
+      if failPages || loseFirstPage {
+        loseFirstPage = false
+        throw ServerServiceError.disconnected
+      }
       let offset = try #require(payload["offset"] as? Int)
       reply = [
         "id": id, "offset": offset, "size": output.count,
-        "data": output.subdata(in: offset..<min(offset + 32 * 1_024, output.count))
+        "data": output.subdata(in: offset..<min(offset + 32 * 1_024, output.count - (shortPage ? 1 : 0)))
           .base64EncodedString(),
       ]
     default: throw ServerServiceError.unsupported

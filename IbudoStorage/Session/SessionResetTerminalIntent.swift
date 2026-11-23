@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import IbudoCore
 
 public struct SessionResetTerminalIntent: Sendable, Equatable {
@@ -106,7 +105,7 @@ public struct SessionResetTerminalIntent: Sendable, Equatable {
 
 public enum SessionResetIntentError: Error { case invalidIntent }
 
-extension SessionStore {
+extension SessionResetTerminalIntent {
   private struct ManagedPanePayload: Decodable {
     struct Context: Decodable {
       let serverResource: ServerSSHConnectionResource?
@@ -115,33 +114,37 @@ extension SessionStore {
     let sshTerminalContext: Context?
   }
 
-  static func managedResetIntents(in db: Database) throws -> [SessionResetTerminalIntent] {
-    try Row.fetchAll(
-      db, sql: "SELECT id, payload FROM session_pane_tabs WHERE kind = 'sshTerminal'"
-    )
-    .compactMap { row in
-      let payload: String = row["payload"]
+  public static func keys(for paneTabs: [SessionPaneTabRow]) throws -> [String] {
+    try paneTabs.filter { $0.kind == "terminal" }.map(\.id)
+      + managedResetIntents(in: paneTabs).map(\.storedKey)
+  }
+
+  private static func managedResetIntents(
+    in paneTabs: [SessionPaneTabRow]
+  ) throws -> [SessionResetTerminalIntent] {
+    try paneTabs.filter { $0.kind == "sshTerminal" }.compactMap { row in
+      let payload = row.payload
       let context = try JSONDecoder().decode(ManagedPanePayload.self, from: Data(payload.utf8))
       if let resource = context.sshTerminalContext?.serverResource {
-        return try .managed(paneID: row["id"], resource: resource)
+        return try .managed(paneID: row.id, resource: resource)
       }
       if let pending = context.sshTerminalContext?.pendingServerConnection {
-        return try .pending(paneID: row["id"], operation: pending)
+        return try .pending(paneID: row.id, operation: pending)
       }
       return nil
     }
   }
 
-  static func pendingResetIntents(in db: Database) throws -> [SessionResetTerminalIntent] {
-    let adoptedLocal = Set(
-      try String.fetchAll(
-        db, sql: "SELECT id FROM session_pane_tabs WHERE kind = 'terminal'"))
-    let adopted = try managedResetIntents(in: db)
+  public static func pending(
+    in paneTabs: [SessionPaneTabRow], keys: [String]
+  ) throws -> [SessionResetTerminalIntent] {
+    let adoptedLocal = Set(paneTabs.filter { $0.kind == "terminal" }.map(\.id))
+    let adopted = try managedResetIntents(in: paneTabs)
     let adoptedManaged = adopted.compactMap { intent in
       if case .managedSSH(let value) = intent.target { return value }
       return nil
     }
-    return try String.fetchAll(db, sql: "SELECT id FROM session_reset_terminals ORDER BY id")
+    return try keys
       .map { try SessionResetTerminalIntent(storedKey: $0) }
       .filter { intent in
         switch intent.target {

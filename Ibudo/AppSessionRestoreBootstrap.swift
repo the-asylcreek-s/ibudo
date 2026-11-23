@@ -15,7 +15,20 @@ enum AppSessionRestoreBootstrap {
     activityEventStore: ActivityEventStore? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
-    let rows = try sessionStore.currentSessionRows()
+    try plan(
+      rows: sessionStore.currentSessionRows(), configuration: configuration,
+      defaultTerminalCWD: defaultTerminalCWD, runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore, recorder: recorder)
+  }
+
+  static func plan(
+    rows: SessionRowSnapshot,
+    configuration: ConfigurationBootstrapResult?,
+    defaultTerminalCWD: String,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    activityEventStore: ActivityEventStore? = nil,
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
+  ) throws -> SessionRestorePlan {
     let restorePlan = try SessionRestorePlanner(defaultTerminalCWD: defaultTerminalCWD).plan(
       from: rows,
       restoreOnStartup: configuration?.config.session.restoreOnStartup

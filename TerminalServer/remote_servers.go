@@ -87,7 +87,7 @@ type remoteServers struct {
 	installation string
 	loadProfile  func(context.Context, string) (sshProfile, string)
 	connect      remoteServerConnect
-	invalidate   func()
+	invalidate   func() uint64
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -97,7 +97,7 @@ type remoteServers struct {
 	unavailable  bool
 }
 
-func newRemoteServers(dir, installation string, invalidate func(), loadProfile func(context.Context, string) (sshProfile, string), connect remoteServerConnect) *remoteServers {
+func newRemoteServers(dir, installation string, invalidate func() uint64, loadProfile func(context.Context, string) (sshProfile, string), connect remoteServerConnect) *remoteServers {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &remoteServers{
 		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate,

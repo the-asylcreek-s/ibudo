@@ -685,6 +685,7 @@ targets:
           - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
           - IbudoAppSessionRestoreTests.swift
           - SessionPersistenceCoordinatorTests.swift
+          - ServerSessionPersistenceTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -805,6 +806,7 @@ targets:
           - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
+          - IbudoAppLaunch.swift
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
@@ -997,6 +999,7 @@ targets:
       - IbudoTests/BrowserPaneViewModelTests.swift
       - IbudoTests/IbudoAppSessionRestoreTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
+      - IbudoTests/ServerSessionPersistenceTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1116,6 +1119,7 @@ targets:
           - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
+          - IbudoAppLaunch.swift
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md

@@ -55,14 +55,7 @@ public struct SessionStore: Sendable {
           ORDER BY workspace_id ASC, position ASC, id ASC
           """
       ).map(Self.workspaceTabRow(from:))
-      let paneTabs = try Row.fetchAll(
-        db,
-        sql: """
-          SELECT id, workspace_tab_id, position, kind, payload, updated_at
-          FROM session_pane_tabs
-          ORDER BY workspace_tab_id ASC, position ASC, id ASC
-          """
-      ).map(Self.paneTabRow(from:))
+      let paneTabs = try Self.paneTabs(in: db)
       let layoutSnapshots = try Row.fetchAll(
         db,
         sql: """
@@ -92,15 +85,10 @@ public struct SessionStore: Sendable {
   public func resetSessionRestore() throws {
     try database.queue.inTransaction { db in
       // Commit the cleanup intent with the reset, so a crash cannot lose the IDs.
-      try db.execute(
-        sql: """
-          INSERT OR IGNORE INTO session_reset_terminals (id)
-          SELECT id FROM session_pane_tabs WHERE kind = 'terminal'
-          """)
-      for intent in try Self.managedResetIntents(in: db) {
+      for key in try SessionResetTerminalIntent.keys(for: Self.paneTabs(in: db)) {
         try db.execute(
           sql: "INSERT OR IGNORE INTO session_reset_terminals (id) VALUES (?)",
-          arguments: [intent.storedKey])
+          arguments: [key])
       }
       try Self.deleteSessionRows(in: db)
       return .commit
@@ -138,6 +126,23 @@ public struct SessionStore: Sendable {
       }
       return .commit
     }
+  }
+
+  private static func pendingResetIntents(in db: Database) throws -> [SessionResetTerminalIntent] {
+    try SessionResetTerminalIntent.pending(
+      in: paneTabs(in: db),
+      keys: String.fetchAll(db, sql: "SELECT id FROM session_reset_terminals ORDER BY id"))
+  }
+
+  private static func paneTabs(in db: Database) throws -> [SessionPaneTabRow] {
+    try Row.fetchAll(
+      db,
+      sql: """
+        SELECT id, workspace_tab_id, position, kind, payload, updated_at
+        FROM session_pane_tabs
+        ORDER BY workspace_tab_id ASC, position ASC, id ASC
+        """
+    ).map(Self.paneTabRow(from:))
   }
 
   private static func deleteSessionRows(in db: Database) throws {

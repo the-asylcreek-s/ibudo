@@ -16,8 +16,8 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   }
 
   public func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
-    let exchange = try await ServerSnippetsExchange(client: client, identity: identity())
-    return try await exchange.list()
+    let exchange = try await ServerExchange(namespace: "snippets", client: client, identity: identity())
+    return try await exchange.listSnippets()
   }
 
   public func snippet(id: SnippetID) async throws -> ServerServiceResult<Snippet?> {
@@ -41,9 +41,7 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   }
 
   public func delete(id: SnippetID) async throws -> ServerServiceResult<Bool> {
-    let exchange = try await ServerSnippetsExchange(client: client, identity: identity())
-    let reply: ServerServiceResult<Reply> = try await exchange.execute(
-      "delete", payload: Request(id: id.rawValue), returning: Reply.self)
+    let reply = try await execute("delete", request: Request(id: id.rawValue))
     return ServerServiceResult(value: reply.value.deleted, cursor: reply.cursor)
   }
 
@@ -51,8 +49,12 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   public func mutationResult(operation: ServerSnippetOperation) async throws
     -> ServerServiceResult<ServerSnippetMutationResult>
   {
-    let exchange = ServerSnippetsExchange(client: client, identity: operation.identity)
-    return try await exchange.recover(operation.id, returning: ServerSnippetMutationResult.self)
+    let exchange = ServerExchange(namespace: "snippets", client: client, identity: operation.identity)
+    do {
+      return try await exchange.recover(operation.id, returning: ServerSnippetMutationResult.self)
+    } catch is ServerExchange.Unconfirmed {
+      throw ServerSnippetMutationError.unconfirmed(operation)
+    }
   }
 
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
@@ -62,10 +64,19 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   private func readOrMutate(_ method: String, request: Request) async throws
     -> ServerServiceResult<Snippet?>
   {
-    let exchange = try await ServerSnippetsExchange(client: client, identity: identity())
-    let reply: ServerServiceResult<Reply> = try await exchange.execute(
-      method, payload: request, returning: Reply.self)
+    let reply = try await execute(method, request: request)
     return ServerServiceResult(value: try reply.value.snippet?.snippet(), cursor: reply.cursor)
+  }
+
+  private func execute(_ method: String, request: Request) async throws -> ServerServiceResult<Reply> {
+    let identity = try await identity()
+    let exchange = ServerExchange(namespace: "snippets", client: client, identity: identity)
+    do {
+      return try await exchange.execute(
+        method, payload: request, mutation: method != "read", returning: Reply.self)
+    } catch let error as ServerExchange.Unconfirmed {
+      throw ServerSnippetMutationError.unconfirmed(.init(id: error.id, identity: identity))
+    }
   }
 
   private struct Request: Encodable, Sendable {

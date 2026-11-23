@@ -1,0 +1,122 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import IbudoStorage
+import Observation
+
+/// Serializes layout replacements and keeps the newest eligible capture while a save is in flight.
+@MainActor
+@Observable
+final class ServerSessionPersistence {
+  private struct Write {
+    let snapshot: SessionRowSnapshot
+    let completions: [@MainActor (Result<Void, Error>) -> Void]
+
+    @MainActor func complete(_ result: Result<Void, Error>) {
+      for completion in completions { completion(result) }
+    }
+  }
+
+  private let service: ServerSessionService
+  private let database: AppDatabase
+  private var revision: String
+  private var pending: Write?
+  private var worker: Task<Void, Never>?
+  private var resetting = false
+  private var finishing = false
+  private(set) var failed = false
+
+  init(service: ServerSessionService, revision: String, database: AppDatabase) {
+    self.service = service
+    self.revision = revision
+    self.database = database
+  }
+
+  @discardableResult
+  func enqueue(
+    _ snapshot: SessionRowSnapshot, complete: @escaping @MainActor (Result<Void, Error>) -> Void
+  ) -> Bool {
+    guard !failed, !resetting, !finishing else {
+      complete(.failure(CancellationError()))
+      return false
+    }
+    // The newer capture covers every caller waiting on the superseded pending capture.
+    pending = Write(snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
+    if worker == nil {
+      worker = Task { await drain() }
+    }
+    return true
+  }
+
+  func fail(_ error: Error) {
+    failed = true
+    discardPending(error)
+  }
+
+  private func discardPending(_ error: Error) {
+    let write = pending
+    pending = nil
+    write?.complete(.failure(error))
+  }
+
+  func finishSaving(timeout: Duration = .seconds(2)) async throws {
+    finishing = true
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while worker != nil || resetting {
+      guard ContinuousClock.now < deadline, !Task.isCancelled else {
+        fail(ServerServiceError.timeout)
+        throw ServerServiceError.timeout
+      }
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+  }
+
+  func reset() async throws {
+    guard !resetting, !finishing else {
+      throw ServerServiceError.remote(code: "busy", message: "The layout is busy.")
+    }
+    resetting = true
+    defer { resetting = false }
+
+    // Only a mutation already in flight may finish ahead of this explicit reset.
+    discardPending(CancellationError())
+    await worker?.value
+    do {
+      try await resetCurrentRows()
+    } catch ServerServiceError.remote("session_conflict", _) {
+      try await resetCurrentRows()
+    }
+  }
+
+  private func resetCurrentRows() async throws {
+    let loaded = try await service.read().value
+    let keys = try SessionResetTerminalIntent.keys(for: loaded.snapshot.storageRows.paneTabs)
+    let reply = try await service.reset(
+      expectedRevision: loaded.sessionRevision, resetTerminals: keys)
+    accept(reply)
+  }
+
+  private func drain() async {
+    defer { worker = nil }
+    while !failed, let write = pending {
+      pending = nil
+      do {
+        let reply = try await service.replace(
+          ServerSessionSnapshot(rows: write.snapshot), expectedRevision: revision)
+        accept(reply)
+        write.complete(.success(()))
+      } catch {
+        fail(error)
+        write.complete(.failure(error))
+        return
+      }
+    }
+  }
+
+  private func accept(_ reply: ServerSessionService.MutationResult) {
+    revision = reply.sessionRevision
+    for tab in reply.removedTabs {
+      database.requestFileSearchCleanup(workspaceID: tab.workspaceID, tabID: tab.tabID)
+    }
+  }
+}

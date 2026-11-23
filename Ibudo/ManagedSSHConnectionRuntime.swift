@@ -10,14 +10,14 @@ final class ManagedSSHConnectionRuntime {
   private let service: ServerSSHService
   private let registry: TerminalRuntimeRegistry
   private let workspaceStore: () -> WorkspaceStore
-  private let persist: () -> Bool
+  private let persist: () async -> Bool
   private let didUpdate: (PaneContentRecord, WorkspaceTabID) -> Void
   private let didPrepare: (PaneContentID) -> Void
   private var tasks: [PaneContentID: Task<Void, Never>] = [:]
 
   init(
     service: ServerSSHService, registry: TerminalRuntimeRegistry,
-    workspaceStore: @escaping () -> WorkspaceStore, persist: @escaping () -> Bool,
+    workspaceStore: @escaping () -> WorkspaceStore, persist: @escaping () async -> Bool,
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
     didPrepare: @escaping (PaneContentID) -> Void = { _ in }
   ) {
@@ -30,7 +30,7 @@ final class ManagedSSHConnectionRuntime {
   }
 
   func prepare(
-    _ pane: PaneContentRecord, in tabID: WorkspaceTabID, isRestored: Bool,
+    _ pane: PaneContentRecord, in _: WorkspaceTabID, isRestored: Bool,
     configuration: EffectiveTerminalConfiguration?
   ) {
     guard tasks[pane.id] == nil, let context = pane.sshTerminalContext else { return }
@@ -71,22 +71,28 @@ final class ManagedSSHConnectionRuntime {
           UUID(uuidString: snapshot.resource.profileID) == profileID,
           snapshot.resource.profileRevision == revision.rawValue
         else { throw PreparationError.resourceMismatch }
-        guard currentPane(pane.id) != nil else {
+        if context.serverResource == nil, currentPane(pane.id) != nil {
+          try await recordResource(snapshot.resource, paneID: pane.id)
+        }
+        guard let saved = currentPane(pane.id)?.sshTerminalContext else {
           _ = try await service.closeConnection(snapshot.resource)
           if let pending { try await service.releaseConnectionReceipt(pending) }
           return
         }
-        if context.serverResource == nil {
-          try recordResource(snapshot.resource, paneID: pane.id)
-          if let pending { try await service.releaseConnectionReceipt(pending) }
+        let expectedResource = context.serverResource ?? snapshot.resource
+        guard saved.serverResource == expectedResource else { throw CancellationError() }
+        // The saved resource replaces the receipt, also when a close is already pending.
+        if context.serverResource == nil, let pending {
+          try await service.releaseConnectionReceipt(pending)
         }
         try Task.checkCancellation()
-        guard currentPane(pane.id)?.sshTerminalContext?.closePending != true else {
-          throw CancellationError()
-        }
+        guard let current = currentPane(pane.id)?.sshTerminalContext,
+          !current.closePending, current.serverResource == expectedResource,
+          let currentTabID = workspaceStore().workspace(containingPaneContentID: pane.id)?.workspaceTabID
+        else { throw CancellationError() }
         let result = registry.prepareManagedSSHTerminal(
           ManagedSSHTerminalPreparationRequest(
-            workspaceTabID: tabID, paneContentID: pane.id, paneIndex: pane.displayIndex,
+            workspaceTabID: currentTabID, paneContentID: pane.id, paneIndex: pane.displayIndex,
             launchIdentity: context.launchIdentity, resource: snapshot.resource,
             effectiveConfiguration: configuration))
         guard result.failureCode == nil else { throw PreparationError.viewerUnavailable }
@@ -110,8 +116,10 @@ final class ManagedSSHConnectionRuntime {
           if updated.closed || [.disconnected, .failed, .lost].contains(updated.state) { return }
         }
       } catch {
-        if Task.isCancelled, currentPane(pane.id)?.sshTerminalContext?.closePending == true {
-          registry.clearManagedSSHProjection(for: pane.id, reason: .connectionCancelled)
+        if Task.isCancelled || error is CancellationError {
+          if currentPane(pane.id)?.sshTerminalContext?.closePending == true {
+            registry.clearManagedSSHProjection(for: pane.id, reason: .connectionCancelled)
+          }
           return
         }
         registry.recordManagedSSHPreparationFailure(for: pane.id)
@@ -137,12 +145,13 @@ final class ManagedSSHConnectionRuntime {
   /// Explicit pane/tab/workspace close only. App termination leaves owner resources running.
   func close(paneIDs: Set<PaneContentID>) async throws {
     do {
-      try recordClosePending(paneIDs)
+      try await recordClosePending(paneIDs)
       for paneID in paneIDs {
         let task = tasks[paneID]
         task?.cancel()
         await task?.value
         guard let context = currentPane(paneID)?.sshTerminalContext else { continue }
+        guard context.closePending else { throw PreparationError.persistenceUnavailable }
         try await closeConnection(context)
       }
     } catch PreparationError.persistenceUnavailable {
@@ -184,7 +193,7 @@ final class ManagedSSHConnectionRuntime {
     }
   }
 
-  private func recordClosePending(_ paneIDs: Set<PaneContentID>) throws {
+  private func recordClosePending(_ paneIDs: Set<PaneContentID>) async throws {
     var previous: [PaneContentID: Bool] = [:]
     for paneID in paneIDs {
       guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
@@ -194,7 +203,7 @@ final class ManagedSSHConnectionRuntime {
       owner.tabStore.updateSSHClosePending(true, for: paneID)
     }
     guard !previous.isEmpty else { return }
-    guard persist() else {
+    guard await persist() else {
       for (paneID, closePending) in previous {
         workspaceStore().workspace(containingPaneContentID: paneID)?.tabStore
           .updateSSHClosePending(closePending, for: paneID)
@@ -204,28 +213,47 @@ final class ManagedSSHConnectionRuntime {
     for paneID in previous.keys { publish(paneID) }
   }
 
-  private func recordPending(_ operation: ServerSSHPendingConnection, paneID: PaneContentID) throws
+  private func recordPending(_ operation: ServerSSHPendingConnection, paneID: PaneContentID) async throws
   {
     guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
-      currentPane(paneID)?.sshTerminalContext?.closePending == false,
+      let previous = currentPane(paneID)?.sshTerminalContext, !previous.closePending,
       owner.tabStore.updateSSHServerConnection(resource: nil, pending: operation, for: paneID)
     else { throw PreparationError.missingPane }
-    guard persist() else { throw PreparationError.persistenceUnavailable }
+    guard await persist() else {
+      if currentPane(paneID)?.sshTerminalContext?.pendingServerConnection == operation {
+        workspaceStore().workspace(containingPaneContentID: paneID)?.tabStore
+          .updateSSHServerConnection(
+            resource: previous.serverResource, pending: previous.pendingServerConnection,
+            for: paneID)
+      }
+      throw PreparationError.persistenceUnavailable
+    }
+    guard let current = currentPane(paneID)?.sshTerminalContext, !current.closePending,
+      current.pendingServerConnection == operation
+    else { throw CancellationError() }
     publish(paneID)
   }
 
-  private func recordResource(_ resource: ServerSSHConnectionResource, paneID: PaneContentID) throws
+  private func recordResource(_ resource: ServerSSHConnectionResource, paneID: PaneContentID) async throws
   {
     guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
       let previous = currentPane(paneID)?.sshTerminalContext,
       owner.tabStore.updateSSHServerConnection(resource: resource, pending: nil, for: paneID)
     else { throw PreparationError.missingPane }
-    guard persist() else {
-      owner.tabStore.updateSSHServerConnection(
-        resource: previous.serverResource, pending: previous.pendingServerConnection, for: paneID)
+    guard await persist() else {
+      if currentPane(paneID)?.sshTerminalContext?.serverResource == resource {
+        workspaceStore().workspace(containingPaneContentID: paneID)?.tabStore
+          .updateSSHServerConnection(
+            resource: previous.serverResource, pending: previous.pendingServerConnection,
+            for: paneID)
+      }
       throw PreparationError.persistenceUnavailable
     }
-    publish(paneID)
+    if let current = currentPane(paneID)?.sshTerminalContext, !current.closePending,
+      current.serverResource == resource
+    {
+      publish(paneID)
+    }
   }
 
   private func currentPane(_ paneID: PaneContentID) -> PaneContentRecord? {

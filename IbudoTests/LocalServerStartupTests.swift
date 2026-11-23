@@ -88,6 +88,26 @@ final class LocalServerStartupTests: XCTestCase {
     XCTAssertEqual(bindings, 1)
   }
 
+  func testOutdatedServerWithoutSessionMethodsRequiresExplicitRestart() async {
+    var calls: [String] = []
+    let startup = LocalServerStartup(
+      ensureRunning: { _ in true },
+      restartServer: { _ in calls.append("restart") },
+      prepareStorage: { calls.append("bind") },
+      checkOutdatedServer: { throw ManagedSSHServerBootstrap.SessionMethodsMissing() })
+
+    startup.begin()
+    await settle { startup.phase != .starting }
+    XCTAssertEqual(startup.phase, .sessionRestartRequired)
+    startup.keepRunning()
+    XCTAssertEqual(calls, [])
+    XCTAssertEqual(startup.phase, .sessionRestartRequired)
+
+    startup.restart()
+    await settle { startup.phase == nil }
+    XCTAssertEqual(calls, ["restart", "bind"])
+  }
+
   private func settle(_ condition: () -> Bool) async {
     for _ in 0..<100 {
       if condition() { return }

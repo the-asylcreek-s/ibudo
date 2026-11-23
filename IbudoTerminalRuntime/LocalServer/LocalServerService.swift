@@ -3,9 +3,14 @@ import Foundation
 /// Coalesces pane requests; the helper also serializes startup across app processes.
 public actor LocalServerService {
   public static let shared = LocalServerService()
-  /// Receives the ID of every server `ensureRunning` or `restart` reaches, before it returns.
-  /// The server gives that ID to the shells it starts.
-  @MainActor public static var serverReady: ((String) -> Void)?
+  /// Receives the most recently reached server ID on assignment and future IDs before
+  /// `ensureRunning` or `restart` returns. Shells use this ID to reach local control.
+  @MainActor public static var serverReady: ((String) -> Void)? {
+    didSet {
+      if let lastReachedServerID { serverReady?(lastReachedServerID) }
+    }
+  }
+  @MainActor private static var lastReachedServerID: String?
   private var pending: [String: Task<Reached, Error>] = [:]
 
   /// The embedded helper is named after the app (IbudoServer, IbudoDebugServer) so process lists tell them apart.
@@ -42,7 +47,10 @@ public actor LocalServerService {
 
   @discardableResult
   private func report(_ reached: Reached) async -> Bool {
-    await MainActor.run { Self.serverReady?(reached.id) }
+    await MainActor.run {
+      Self.lastReachedServerID = reached.id
+      Self.serverReady?(reached.id)
+    }
     return reached.outdated
   }
 

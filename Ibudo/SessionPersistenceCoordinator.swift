@@ -84,7 +84,8 @@ struct SessionPersistenceWriteSnapshot {
 
 @MainActor
 final class SessionPersistenceCoordinator {
-  private let sessionStore: SessionPersistenceStore
+  private let sessionStore: SessionPersistenceStore?
+  private let serverSessionPersistence: ServerSessionPersistence?
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
@@ -110,7 +111,8 @@ final class SessionPersistenceCoordinator {
   }
 
   init(
-    sessionStore: SessionPersistenceStore,
+    sessionStore: SessionPersistenceStore?,
+    serverSessionPersistence: ServerSessionPersistence? = nil,
     writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
@@ -125,6 +127,7 @@ final class SessionPersistenceCoordinator {
     now: @escaping () -> Date = Date.init
   ) {
     self.sessionStore = sessionStore
+    self.serverSessionPersistence = serverSessionPersistence
     self.writeSnapshotProvider = writeSnapshotProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
@@ -265,6 +268,24 @@ final class SessionPersistenceCoordinator {
     return true
   }
 
+  func writeNowAndWait(reason: String) async -> Bool {
+    guard serverSessionPersistence != nil else { return writeNow(reason: reason) }
+    guard shouldWriteOrTraceSkip(reason: reason),
+      let snapshot = captureSnapshot(reason: reason)
+    else { return false }
+
+    return await withCheckedContinuation { continuation in
+      if write(reason: reason, snapshot: snapshot, complete: { result in
+        switch result {
+        case .success: continuation.resume(returning: true)
+        case .failure: continuation.resume(returning: false)
+        }
+      }) {
+        cancelPendingDebouncedWrite(supersededBy: reason)
+      }
+    }
+  }
+
   func flush(reason: String = "flush") {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
@@ -282,6 +303,17 @@ final class SessionPersistenceCoordinator {
 
   func flushForAppTermination() {
     flush(reason: "app_termination")
+  }
+
+  var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
+
+  func finishSavingForAppTermination() async {
+    flushForAppTermination()
+    do {
+      try await serverSessionPersistence?.finishSaving()
+    } catch {
+      traceWriteFailure(reason: "app_termination", error: error)
+    }
   }
 
   func beginApplyingRestore() {
@@ -318,21 +350,39 @@ final class SessionPersistenceCoordinator {
   }
 
   func resetSessionRestore() throws {
-    pendingDebouncedWrite?.cancel()
-    pendingDebouncedWrite = nil
-    pendingDebouncedReason = nil
-    pendingDebouncedSnapshot = nil
+    cancelPendingDebouncedWrite(supersededBy: "reset")
     do {
+      guard let sessionStore else { throw ServerServiceError.unsupported }
       try sessionStore.resetSessionRestore()
-      finishStartupPreservation()
-      suppressingGenericWritesAfterReset = true
-      traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
-      recordResetActivity(status: .succeeded, error: nil)
+      recordResetSuccess()
     } catch {
-      traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
-      recordResetActivity(status: .failed, error: error)
+      recordResetFailure(error)
       throw error
     }
+  }
+
+  func resetServerSessionRestore() async throws {
+    cancelPendingDebouncedWrite(supersededBy: "reset")
+    do {
+      guard let serverSessionPersistence else { throw ServerServiceError.unsupported }
+      try await serverSessionPersistence.reset()
+      recordResetSuccess()
+    } catch {
+      recordResetFailure(error)
+      throw error
+    }
+  }
+
+  private func recordResetSuccess() {
+    finishStartupPreservation()
+    suppressingGenericWritesAfterReset = true
+    traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
+    recordResetActivity(status: .succeeded, error: nil)
+  }
+
+  private func recordResetFailure(_ error: Error) {
+    traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
+    recordResetActivity(status: .failed, error: error)
   }
 
   func recordObservedLayoutMutation(reason: String) {
@@ -383,6 +433,7 @@ final class SessionPersistenceCoordinator {
   }
 
   private func shouldWriteOrTraceSkip(reason: String) -> Bool {
+    guard !layoutUnsaved else { return false }
     if applyingRestore {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return false
@@ -400,6 +451,7 @@ final class SessionPersistenceCoordinator {
 
   @discardableResult
   private func writeDurableReplacement(reason: String) -> DurableReplacementWriteResult {
+    guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return .skipped
@@ -475,41 +527,61 @@ final class SessionPersistenceCoordinator {
       )
     } catch {
       traceWriteFailure(reason: reason, error: error)
+      serverSessionPersistence?.fail(error)
       return nil
     }
   }
 
   @discardableResult
-  private func write(reason: String, snapshot: SessionRowSnapshot) -> Bool {
+  private func write(
+    reason: String, snapshot: SessionRowSnapshot,
+    complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
+  ) -> Bool {
     let startedAt = Date()
+    if let serverSessionPersistence {
+      return serverSessionPersistence.enqueue(snapshot) { [weak self] result in
+        switch result {
+        case .success:
+          self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
+        case .failure(let error):
+          self?.traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
+        }
+        complete?(result)
+      }
+    }
+    guard let sessionStore else { return false }
     do {
       try sessionStore.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
-      let span = runtimeTraceRecorder?.startSpan(
-        name: "storage.session.write",
-        category: .storage,
-        attributes: ["reason": .string(reason)],
-        startedAt: startedAt
-      )
-      span?.finish(
-        status: .succeeded,
-        attributes: [
-          "reason": .string(reason),
-          "status": .string("written"),
-          "window_row_count": .number(Double(snapshot.windows.count)),
-          "workspace_row_count": .number(Double(snapshot.workspaces.count)),
-          "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
-          "workspace_count": .number(Double(snapshot.workspaces.count)),
-          "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
-          "pane_count": .number(Double(snapshot.paneTabs.count)),
-          "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
-          "warning_count": .number(0),
-        ]
-      )
+      traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
       return true
     } catch {
       traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
       return false
     }
+  }
+
+  private func traceWriteSuccess(reason: String, snapshot: SessionRowSnapshot, startedAt: Date) {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.session.write",
+      category: .storage,
+      attributes: ["reason": .string(reason)],
+      startedAt: startedAt
+    )
+    span?.finish(
+      status: .succeeded,
+      attributes: [
+        "reason": .string(reason),
+        "status": .string("written"),
+        "window_row_count": .number(Double(snapshot.windows.count)),
+        "workspace_row_count": .number(Double(snapshot.workspaces.count)),
+        "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
+        "workspace_count": .number(Double(snapshot.workspaces.count)),
+        "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
+        "pane_count": .number(Double(snapshot.paneTabs.count)),
+        "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
+        "warning_count": .number(0),
+      ]
+    )
   }
 
   private func traceWriteFailure(reason: String, error: Error, startedAt: Date = Date()) {
@@ -635,6 +707,25 @@ extension SessionRestoreDiagnosticActionHandlers {
             ))
         }
       }
+    }
+  }
+
+  static func resetServer(
+    _ request: ActionRequest, confirmation: ActionDispatchConfirmation,
+    coordinator: SessionPersistenceCoordinator
+  ) async -> ActionDispatchResult {
+    guard confirmation == .confirmed("reset-session-restore") else {
+      return .failed(resetFailure(
+        actionID: request.id, message: "Wrong confirmation.", diagnosticCode: "wrong_confirmation"))
+    }
+    do {
+      try await coordinator.resetServerSessionRestore()
+      coordinator.suppressNextSessionMutationWrite(actionID: request.id)
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    } catch {
+      return .failed(resetFailure(
+        actionID: request.id, message: LaunchFailureDetail.format(error),
+        diagnosticCode: "session_restore_reset_failed"))
     }
   }
 

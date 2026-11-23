@@ -44,6 +44,10 @@ public final class AppDatabase: @unchecked Sendable {
     }
   }
 
+  public func requestFileSearchCleanup(workspaceID: String, tabID: String) {
+    fileSearchCleanupRequests.continuation.yield(.closedTab(workspace: workspaceID, tab: tabID))
+  }
+
   public func close() throws {
     try queue.close()
   }

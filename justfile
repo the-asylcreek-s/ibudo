@@ -47,9 +47,10 @@ terminal-server-interop-test: terminal-server-build
     mkdir -p "$dir"
     IBUDO_STORAGE_INTEROP_FIXTURE="$dir/ibudo.sqlite" swift test --no-parallel --filter 'DatabaseServerInteropSwiftPMTests/exportNativeFixture'
     IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" swift test --no-parallel --filter 'OpenSSHServerInteropSwiftPMTests/exportNativePreviews'
-    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/ibudo.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^TestSSH' . > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
+    IBUDO_STORAGE_INTEROP_FIXTURE="$dir/ibudo.sqlite" IBUDO_SSH_IMPORT_FIXTURE="$dir/ssh-import" ./scripts/build-terminal-server.sh go test -count=1 -v -run '^(TestSSH|TestSessionNativeInterop$)' . > "$dir/go-test.log" 2>&1 || { cat "$dir/go-test.log"; exit 1; }
     if grep -E 'requires native|not exported' "$dir/go-test.log"; then exit 1; fi
     grep -cE '^--- PASS' "$dir/go-test.log"
+    IBUDO_SESSION_INTEROP_RESULT="$dir/ibudo.sqlite.session.json" IBUDO_SESSION_INTEROP_DATABASE="$dir/ibudo.sqlite.session.sqlite" swift test --no-parallel --filter 'SessionServerInteropSwiftPMTests'
 
 # Standalone public-API checks; binary snapshots are not the native client's wire format.
 terminal-server-vt1-probe: terminal-server-build

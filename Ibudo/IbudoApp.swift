@@ -12,418 +12,52 @@ import SwiftUI
 
 @main
 struct IbudoApp: App {
-  @MainActor static private(set) var sshCredentialProductionComposition:
+  @MainActor static var sshCredentialProductionComposition:
     SSHCredentialProductionCompositionInstallation?
-  @MainActor static private(set) var sshSecretInsertionProductionRuntime: CommandRoutingRuntime?
+  {
+    IbudoAppLaunch.sshCredentialProductionComposition
+  }
+  @MainActor static var sshSecretInsertionProductionRuntime: CommandRoutingRuntime? {
+    IbudoAppLaunch.sshSecretInsertionProductionRuntime
+  }
+
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-  private let windowAppearanceController: WindowAppearanceController
-  @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
-  @MainActor private let sshProfilesPanelState: SSHProfilesPanelState
-  @MainActor private let sshProfileActionPresentationState: SSHProfileActionPresentationState
-  @MainActor private let sshImportPreviewState: SSHImportPreviewState
-  @MainActor private let sshImportCoordinator: SSHImportCoordinator?
-  @MainActor private let sshProfileSearchRuntime: SSHProfileRuntimeStore?
-  @MainActor private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
-  @MainActor private let sshProfileRuntimeViewObservation: SSHProfileRuntimeViewObservation?
-  @MainActor let sshCredentialRuntime: SSHCredentialRuntimeComposition?
-  @MainActor let sshCredentialSaveAuthorizationBridge:
+  @State private var launch: IbudoAppLaunch
+
+  private var windowAppearanceController: WindowAppearanceController {
+    launch.windowAppearanceController
+  }
+  private var snippetEditIntentState: SnippetsPanelEditIntentState { launch.snippetEditIntentState }
+  private var sshProfilesPanelState: SSHProfilesPanelState { launch.sshProfilesPanelState }
+  private var sshProfileActionPresentationState: SSHProfileActionPresentationState {
+    launch.sshProfileActionPresentationState
+  }
+  private var sshImportPreviewState: SSHImportPreviewState { launch.sshImportPreviewState }
+  private var sshImportCoordinator: SSHImportCoordinator? { launch.sshImportCoordinator }
+  private var sshProfileSearchRuntime: SSHProfileRuntimeStore? { launch.sshProfileSearchRuntime }
+  private var sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState {
+    launch.sshProfilesInvalidationState
+  }
+  var sshCredentialRuntime: SSHCredentialRuntimeComposition? { launch.sshCredentialRuntime }
+  var sshCredentialSaveAuthorizationBridge:
     SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>?
-  @MainActor let sshCredentialStartupRepairTask: Task<SSHCredentialCoordinationResult, Never>?
-  @MainActor let runtime: IbudoRuntime?
-  @MainActor let gitBranchInputModalCoordinator: GitBranchInputModalCoordinator?
-  @MainActor let lifecycleRecorder: DiagnosticLifecycleRecorder
-  @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
+  {
+    launch.sshCredentialSaveAuthorizationBridge
+  }
+  var runtime: IbudoRuntime? { launch.runtime }
+  var gitBranchInputModalCoordinator: GitBranchInputModalCoordinator? {
+    launch.gitBranchInputModalCoordinator
+  }
+  var lifecycleRecorder: DiagnosticLifecycleRecorder { launch.lifecycleRecorder }
+  var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection? {
+    launch.workspaceTabActionContextProjection
+  }
 
   init() {
-    let launchStartedAt = Date()
-    let diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
-    let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
-    ServerServiceTraceComposition.bind(to: runtimeTraceRecorder)
-    let lifecycleRecorder = DiagnosticLifecycleRecorder(traceRecorder: runtimeTraceRecorder)
-    self.lifecycleRecorder = lifecycleRecorder
-    let isRunningUnderXCTest = AppDiagnosticsBootstrap.isRunningUnderXCTest(
-      environment: ProcessInfo.processInfo.environment)
-    let integrationFailures = LocalToolIntegrationApplicationInstaller.install(
-      bundleIdentifier: Bundle.main.bundleIdentifier,
-      resourceURL: Bundle.main.resourceURL,
-      homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-      isRunningUnderTests: isRunningUnderXCTest
-    )
-    for failure in integrationFailures {
-      let channel = failure.channel == .debug ? "debug" : "release"
-      lifecycleRecorder.record(
-        .warning(
-          "tool_integrations.install.failed channel=\(channel) "
-            + "integration=\(failure.integration.rawValue) "
-            + "diagnostic_code=\(failure.diagnosticCode)"
-        ))
-    }
-    let windowAppearanceController = WindowAppearanceController(
-      recorder: lifecycleRecorder
-    )
-    self.windowAppearanceController = windowAppearanceController
-    let snippetEditIntentState = SnippetsPanelEditIntentState()
-    self.snippetEditIntentState = snippetEditIntentState
-    let sshProfilesPanelState = SSHProfilesPanelState()
-    self.sshProfilesPanelState = sshProfilesPanelState
-    let sshProfilesInvalidationState = SSHProfilesRuntimeInvalidationState()
-    self.sshProfilesInvalidationState = sshProfilesInvalidationState
-    let sshProfileActionPresentationState = SSHProfileActionPresentationState()
-    self.sshProfileActionPresentationState = sshProfileActionPresentationState
-    let sshImportPreviewState = SSHImportPreviewState()
-    self.sshImportPreviewState = sshImportPreviewState
-    let configurationBootstrap = AppDiagnosticsBootstrap.bootstrapConfigurationWithTrace(
-      recorder: lifecycleRecorder,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    )
-    let configuration = configurationBootstrap.result
-    let storageBootstrap = AppDiagnosticsBootstrap.bootstrapStorageWithTrace(
-      recorder: lifecycleRecorder,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    )
-    let storage = storageBootstrap.result
-    ManagedSSHServerBootstrap.configure(storage: storage, recorder: lifecycleRecorder)
-    do {
-      let activityStore = ActivityEventStore(database: storage.database)
-      let sshService = ServerSSHService(
-        client: ServerServiceClient(
-          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
-      let snippetsService = ServerSnippetsService(
-        client: ServerServiceClient(
-          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
-      let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
-      let sshCredentialStore = SSHCredentialStore(database: storage.database)
-      let sshCredentialKeychainStore = SSHCredentialKeychainStore()
-      #if DEBUG
-        try SSHSecretInsertionUIEvidenceHarness.prepareStorage(database: storage.database)
-        let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
-        let sshSecretInsertionEvidenceTerminalAdapter =
-          SSHSecretInsertionUIEvidenceHarness.terminalAdapter()
-      #else
-        let runtimeConfiguration = configuration
-      #endif
-      let liveSSHCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval = { credentialID in
-        Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
-          .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
-      }
-      #if DEBUG
-        let sshCredentialRetrieve = SSHSecretInsertionUIEvidenceHarness.retrieval(
-          live: liveSSHCredentialRetrieve)
-      #else
-        let sshCredentialRetrieve = liveSSHCredentialRetrieve
-      #endif
-      let sshProfileSearchRuntime = SSHProfileRuntimeStore(
-        loadProfiles: { try await sshService.profiles().value })
-      LocalServerStartup.shared.didBecomeReady = sshProfileSearchRuntime.refresh
-      let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
-        store: sshProfileSearchRuntime,
-        invalidationState: sshProfilesInvalidationState
-      )
-      let sshCredentialRuntime = SSHCredentialRuntimeComposition.live(
-        database: storage.database,
-        keychainStore: sshCredentialKeychainStore,
-        refreshProfiles: {
-          Task { @MainActor in sshProfileSearchRuntime.refresh() }
-        },
-        diagnostics: AppDiagnosticsBootstrap.sshCredentialDiagnosticsSink(
-          runtimeTraceRecorder: runtimeTraceRecorder))
-      let sshCredentialSaveAuthorizationBridge =
-        SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>(
-          snapshot: \.authorizationSnapshot)
-      let sshCredentialStartupRepairTask = Task {
-        await sshCredentialRuntime.repairPendingDeletions()
-      }
-      let sshImportCoordinator = SSHImportCoordinator(
-        state: sshImportPreviewState,
-        chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
-        service: sshService,
-        recordDiagnostic: { diagnostic in
-          RuntimeLaunchBootstrap.recordSSHImportDiagnostic(
-            diagnostic, runtimeTraceRecorder: runtimeTraceRecorder,
-            activityEventStore: activityStore)
-        },
-        refreshProfiles: sshProfileSearchRuntime.refresh
-      )
-      ActivityLaunchRecorder.recordStartup(
-        configuration: configuration,
-        storage: storage,
-        store: activityStore,
-        configurationTraceContext: configurationBootstrap.traceContext,
-        storageTraceContext: storageBootstrap.traceContext,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        recorder: lifecycleRecorder
-      )
-      AppDiagnosticsBootstrap.pruneRuntimeTraceStorage(
-        for: configuration,
-        using: diagnosticsRuntime.writer
-      )
-      var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
-      let observeWorkspaceTabDispatch = makeWorkspaceTabDispatchObserver(
-        projectionProvider: { workspaceTabActionContextProjection },
-        onProjectionRefresh: {
-          windowAppearanceController.refreshAppManagedTitlebarAccessory(
-            for: NSApp.keyWindow ?? NSApp.mainWindow
-          )
-        }
-      )
-      let observeWorkspaceTabMutation = makeWorkspaceTabStoreMutationObserver(
-        projectionProvider: { workspaceTabActionContextProjection }
-      )
-      let terminalDefaultCWDResolver = TerminalDefaultCWDResolver()
-      let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
-      try LocalTerminalServer.cleanUpResetSessions(in: SessionStore(database: storage.database))
-      let restorePlan = try AppSessionRestoreBootstrap.plan(
-        sessionStore: SessionStore(database: storage.database),
-        configuration: configuration,
-        defaultTerminalCWD: defaultTerminalCWD,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityStore,
-        recorder: lifecycleRecorder
-      )
-      let windowMetadataCache = SessionWindowMetadataCache()
-      let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
-        configuration: runtimeConfiguration,
-        database: storage.database,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityStore,
-        openSnippetEditor: { snippet in
-          snippetEditIntentState.open(snippet)
-        },
-        openSnippetCreateEditor: {
-          snippetEditIntentState.openCreate()
-        },
-        importOpenSSHConfig: { context in
-          guard RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context) else {
-            return .unavailable(
-              ActionUnavailable(
-                reason: "SSH import is available from the main window.",
-                diagnosticCode: "ssh_import_requires_main_window"))
-          }
-          return sshImportCoordinator.beginImport()
-        },
-        sshImportCoordinator: sshImportCoordinator,
-        sshProfileSearchRuntime: sshProfileSearchRuntime,
-        sshService: sshService,
-        sshProfileBackend: sshProfileBackend,
-        sshProfileActionPresentation: { request in
-          Task { @MainActor in
-            _ = sshProfileActionPresentationState.present(request)
-          }
-          return .succeeded
-        },
-        sshCoordinateProfileDeletion: ServerSSHProfileDeletionComposition(
-          backend: sshProfileBackend,
-          credentials: sshCredentialStore,
-          credentialRuntime: sshCredentialRuntime,
-          refreshProfiles: { sshProfileSearchRuntime.refresh() }
-        ).delete,
-        sshCoordinateCredentialDeletion: { profileID, revision, purpose in
-          await sshCredentialRuntime.deletePurpose(
-            profileID: profileID,
-            expectedRevision: revision,
-            purpose: purpose)
-        },
-        sshCredentialReferences: sshCredentialStore.references(profileID:),
-        sshCredentialRetrieve: sshCredentialRetrieve,
-        sshSecretInsertionDiagnostics:
-          AppDiagnosticsBootstrap
-          .sshSecretInsertionDiagnosticsSink(writer: diagnosticsRuntime.writer),
-        postDispatchObserver: observeWorkspaceTabDispatch,
-        workspaceTabMutationObserver: observeWorkspaceTabMutation,
-        restorePlan: restorePlan,
-        windowMetadataProvider: {
-          SessionPersistenceWindowSnapshotContext(
-            metadata: windowMetadataCache.snapshot {
-              SessionWindowMetadata(nsWindow: NSApp.mainWindow ?? NSApp.keyWindow)
-            }
-          )
-        },
-        recorder: lifecycleRecorder,
-        defaultTerminalCWD: defaultTerminalCWD,
-        terminalRuntimeAdapterFactory: { _, _, _ in
-          #if DEBUG
-            if let sshSecretInsertionEvidenceTerminalAdapter {
-              return sshSecretInsertionEvidenceTerminalAdapter
-            }
-          #endif
-          return LocalTerminalServer.makeTerminalRuntimeAdapter()
-        },
-        terminalMetadataProjectionInvalidationObserver: {
-          workspaceTabActionContextProjection?.refresh()
-        },
-        workspaceProjectionInvalidationObserver: {
-          workspaceTabActionContextProjection?.refresh()
-        },
-        terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
-          workspaceTabActionContextProjection?.bonsplitSurface(for: workspaceTabID)?
-            .updatePaneContent(paneContent)
-        },
-        // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
-        paneContentIDGenerator: .uuid(),
-        snippetsService: snippetsService,
-        localControlDiscoveryStore: isRunningUnderXCTest ? nil : LocalControlDiscoveryStore()
-      )
-      initializedRuntime.installActivityDiagnostics(
-        storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
-      workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
-        selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
-        tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
-        paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
-          as? PaneLayoutLifecycleRecording,
-        bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
-        sshProfileDisplayName: {
-          initializedRuntime.diffRuntimeCoordinator.sshProfileDisplayName($0)
-        },
-        paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
-          renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer {
-            workspaceTabActionContextProjection?.composerProjection(for: $0)
-          },
-          renderBrowser: initializedRuntime.browserPaneContentRenderer(),
-          renderChanges: initializedRuntime.diffPaneContentRenderer(),
-          onObservedFocus: { paneContentID in
-            guard let owner = initializedRuntime.paneOwner(for: paneContentID),
-              let tabID = owner.workspaceTabID
-            else {
-              return
-            }
-            let request = ActionRequest(
-              id: "pane.focus",
-              payload: [
-                "workspace_tab_id": .string(tabID.rawValue),
-                "pane_id": .string(paneContentID.rawValue),
-              ]
-            )
-            initializedRuntime.recordCurrentLocalControlFocusObservation()
-            let result = initializedRuntime.focusObservedTerminalPane(
-              paneContentID,
-              focusedWindowID: "main-window"
-            )
-            observeRuntimePostDispatch(
-              runtime: initializedRuntime,
-              request: request,
-              result: result
-            )
-            workspaceTabActionContextProjection?.refresh()
-          }
-        ),
-        terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
-        paneKeyboardOwner: initializedRuntime.paneKeyboardOwner(in:),
-        confirmAction: { prompt, _ in
-          RuntimeLaunchBootstrap.confirmAction(prompt)
-        },
-        onSessionLayoutChanged: {
-          initializedRuntime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
-        },
-        onSessionFocusChanged: {
-          initializedRuntime.recordObservedSessionFocusMutation(reason: "pane.focus")
-        },
-        onSessionFocusTransition: { previouslyFocusedPaneID in
-          initializedRuntime.recordObservedSessionFocusMutation(
-            reason: "pane.focus",
-            previouslyFocusedPaneID: previouslyFocusedPaneID
-          )
-        },
-        onPaneContentClosed: { paneID in
-          initializedRuntime.removeTerminalContextProviders(for: paneID)
-          initializedRuntime.releaseBrowserRuntime(for: paneID)
-          initializedRuntime.releaseDiffRuntime(for: paneID)
-          Task { @MainActor in
-            await initializedRuntime.reconcileFilePreviewRuntimes()
-            await initializedRuntime.reconcileFileTreeRuntimes()
-            initializedRuntime.reconcileBrowserRuntimes()
-            initializedRuntime.scheduleDiffRuntimeReconcile()
-          }
-        },
-        selectedWorkspaceContext: {
-          initializedRuntime.workspaceStore.selectedWorkspaceActionContext()
-        },
-        workspaceContextForTabID: { tabID in
-          initializedRuntime.workspaceStore.workspaceActionContext(containingTabID: tabID)
-        },
-        terminalContextProviders: {
-          initializedRuntime.terminalContextProviderSnapshot()
-        },
-        workspaceSwitcherModelProvider: {
-          initializedRuntime.workspaceStore.workspaceSwitcherModel()
-        },
-        dispatchAction: makePaneSurfaceActionDispatcher(
-          runtime: initializedRuntime,
-          tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder),
-          refresh: { workspaceTabActionContextProjection?.refresh() })
-      )
-      workspaceTabActionContextProjection?.composerCommentSourceIsAvailable = { comment, tabID in
-        initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
-      }
-      workspaceTabActionContextProjection?.refresh()
-      initializedRuntime.installImagePaste { workspaceTabActionContextProjection?.refresh() }
-      runtime = initializedRuntime
-      let gitBranchInputModalCoordinator = installGitBranchInputModal(
-        runtime: initializedRuntime,
-        recorder: lifecycleRecorder
-      )
-      self.gitBranchInputModalCoordinator = gitBranchInputModalCoordinator
-      self.sshImportCoordinator = sshImportCoordinator
-      self.sshProfileSearchRuntime = sshProfileSearchRuntime
-      self.sshProfileRuntimeViewObservation = sshProfileRuntimeViewObservation
-      self.sshCredentialRuntime = sshCredentialRuntime
-      self.sshCredentialSaveAuthorizationBridge = sshCredentialSaveAuthorizationBridge
-      self.sshCredentialStartupRepairTask = sshCredentialStartupRepairTask
-      Self.sshCredentialProductionComposition = SSHCredentialProductionCompositionInstallation(
-        runtime: sshCredentialRuntime,
-        saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
-        startupRepairTask: sshCredentialStartupRepairTask)
-      Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
-      var fileSearchCleanupTask: Task<Void, Never>?
-      if !isRunningUnderXCTest {
-        let cleanup = FileSearchSnapshotCleanup(
-          database: storage.database, startedBefore: launchStartedAt)
-        let databaseURL = storage.databaseURL
-        let databaseGeneration = storage.databaseGeneration
-        appDelegate.onApplicationDidFinishLaunching = {
-          fileSearchCleanupTask = Task.detached(priority: .background) {
-            await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
-          }
-        }
-      }
-      appDelegate.onApplicationShouldTerminate = {
-        let termination = initializedRuntime.applicationWillTerminate(onShutdownCommitted: {
-          fileSearchCleanupTask?.cancel()
-        })
-        return Task { @MainActor in
-          let shouldTerminate = await termination.value
-          if shouldTerminate {
-            sshProfileRuntimeViewObservation.cancel()
-            gitBranchInputModalCoordinator.shutdown()
-            await initializedRuntime.uploadPickerCoordinator?.shutdown()
-            await diagnosticsRuntime.writer?.flush()
-          }
-          return shouldTerminate
-        }
-      }
-      appDelegate.onMainWindowMetadataChanged = { window in
-        windowMetadataCache.recordObservedWindow(window)
-        initializedRuntime.sessionPersistenceCoordinator?
-          .scheduleDebouncedWrite(reason: "window.metadata")
-      }
-      _workspaceTabActionContextProjection = State(
-        initialValue: workspaceTabActionContextProjection
-      )
-    } catch {
-      lifecycleRecorder.record(
-        .warning(
-          "runtime.bootstrap.failed \(LaunchFailureDetail.format(error))"
-        ))
-      runtime = nil
-      gitBranchInputModalCoordinator = nil
-      sshImportCoordinator = nil
-      sshProfileSearchRuntime = nil
-      sshProfileRuntimeViewObservation = nil
-      sshCredentialRuntime = nil
-      sshCredentialSaveAuthorizationBridge = nil
-      sshCredentialStartupRepairTask = nil
-      Self.sshCredentialProductionComposition = nil
-      Self.sshSecretInsertionProductionRuntime = nil
-      _workspaceTabActionContextProjection = State(initialValue: nil)
+    let launch = IbudoAppLaunch()
+    _launch = State(initialValue: launch)
+    if launch.isRunningUnderXCTest {
+      launch.loadFixture(appDelegate: appDelegate)
     }
   }
 
@@ -794,7 +428,9 @@ struct IbudoApp: App {
           }
         }
       }
-      LocalServerStartupView {
+      LocalServerStartupView(prepareWorkspace: { service in
+        try await launch.loadWorkspace(service: service, appDelegate: appDelegate)
+      }) {
         MainWindowView(
           commandPaletteController: runtime?.commandPaletteController,
           currentActionContext: currentActionContext,
@@ -803,6 +439,9 @@ struct IbudoApp: App {
               ?? ActionContextSnapshot()
           },
           imagePastePresentation: runtime?.imagePasteOwner?.presentation,
+          sessionLayoutUnsaved: {
+            runtime?.sessionPersistenceCoordinator?.layoutUnsaved ?? false
+          },
           leaderKeyIsPending: {
             runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
           },
