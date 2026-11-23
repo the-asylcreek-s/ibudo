@@ -22,6 +22,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var gitRequests = 0
   private(set) var stagedPaths: [String] = []
   private(set) var renamedBranches: [String] = []
+  private(set) var stashAttempts = 0
   private(set) var leaseReleases = 0
   private var waitingWatch = false
   private var cancelledWatch = false
@@ -230,6 +231,10 @@ actor GitOwnerFixture: ServerServiceTransport {
         XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
         branchName = try XCTUnwrap(args.last)
         renamedBranches.append(branchName)
+      case "stash" where args.contains("push"):
+        XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+        stashAttempts += 1
+        result["exitCode"] = 1
       case "rev-parse":
         if args.contains("--show-toplevel") { output = root + "\n" }
         else if args.contains("--git-path"), let component = args.last {

@@ -221,6 +221,30 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     XCTAssertEqual(remoteRequests, 0)
   }
 
+  func testFailedForwardedStashDoesNotAppendViewerActivity() async throws {
+    let fixture = try await makeLocalGitFixture()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { graph.actionContext().repo?.hasUnstagedChanges == true }
+    let viewerActivity = fixture.runtime.activityEventStore
+    let initialEvents = try viewerActivity.recent(limit: 50)
+    let request = ActionRequest(id: "git.create_stash", payload: ["target": .string("tracked")])
+    var outcome: ActionDispatchResult?
+    dispatchCapturedGitPanelAction(
+      request, context: graph.actionContext(), runtime: fixture.runtime,
+      tracing: appActionTraceContext(runtime: fixture.runtime, recorder: AppLifecycleLogger.shared),
+      completion: { outcome = $0 })
+    try await waitUntil { outcome != nil }
+    guard case .failed = outcome else {
+      return XCTFail("Expected the owner's stash command to fail, got \(String(describing: outcome))")
+    }
+    let ownerStashes = await fixture.remote.stashAttempts
+    let viewerStashes = await fixture.local.stashAttempts
+    XCTAssertEqual(ownerStashes, 1)
+    XCTAssertEqual(viewerStashes, 0)
+    XCTAssertEqual(try viewerActivity.recent(limit: 50), initialEvents)
+  }
+
   @MainActor
   private struct LocalGitFixture {
     let runtime: IbudoRuntime
