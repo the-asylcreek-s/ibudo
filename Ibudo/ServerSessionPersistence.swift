@@ -21,6 +21,7 @@ final class ServerSessionPersistence {
   let localServer: LocalServerService
   private let service: ServerSessionService
   private let database: AppDatabase
+  private let viewState: SessionViewStateStore?
   private var revision: String
   private var pending: Write?
   private var worker: Task<Void, Never>?
@@ -30,12 +31,13 @@ final class ServerSessionPersistence {
 
   init(
     localServer: LocalServerService, service: ServerSessionService, revision: String,
-    database: AppDatabase
+    database: AppDatabase, viewState: SessionViewStateStore? = nil
   ) {
     self.localServer = localServer
     self.service = service
     self.revision = revision
     self.database = database
+    self.viewState = viewState
   }
 
   @discardableResult
@@ -46,6 +48,7 @@ final class ServerSessionPersistence {
       complete(.failure(CancellationError()))
       return false
     }
+    viewState?.capture(snapshot)
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
     if worker == nil {

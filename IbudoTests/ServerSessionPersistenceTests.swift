@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -138,8 +139,65 @@ final class ServerSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(after.last?.resetTerminals, ["terminal"])
   }
 
+  func testAppRootsKeepSeparateWorkspaceAndTabSelectionOnTheSameLayout() async throws {
+    let root = makeViewStateRoot()
+    let firstRoot = root.appendingPathComponent("first")
+    let secondRoot = root.appendingPathComponent("second")
+    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
+    let serverID = transport.identity.serverID
+    let first = SessionViewStateStore(root: firstRoot, serverID: serverID)
+    let second = SessionViewStateStore(root: secondRoot, serverID: serverID)
+    let store = WorkspaceStore(
+      idGenerator: .deterministic(prefix: "workspace"),
+      tabIDGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
+    let baseTab = store.selectedTabStore.selectedTabID
+    _ = store.selectedTabStore.createTab()
+    let alternateTab = store.selectedTabStore.selectedTabID
+    _ = store.selectedTabStore.selectTab(baseTab)
+    _ = store.createWorkspace(name: "Feature")
+    let feature = store.selectedWorkspaceID
+    _ = store.selectWorkspace(.init("base"))
+
+    let projection = SessionSnapshotProjection()
+    let legacy = try projection.snapshot(from: store, selectedWindowID: "window", now: Date())
+    XCTAssertEqual(first.load(legacy), legacy)
+    XCTAssertEqual(second.load(legacy), legacy)
+
+    _ = store.selectedTabStore.selectTab(alternateTab)
+    _ = store.selectWorkspace(feature)
+    let changed = try projection.snapshot(from: store, selectedWindowID: "window", now: Date())
+    let writer = try makeWriter(transport, viewState: first)
+    XCTAssertTrue(writer.enqueue(changed) { _ in })
+    try await writer.finishSaving()
+    XCTAssertFalse(writer.failed)
+
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
+    let reopenedFirst = try planner.plan(
+      from: SessionViewStateStore(root: firstRoot, serverID: serverID).load(changed),
+      restoreOnStartup: .lastSession)
+    let reopenedSecond = try planner.plan(
+      from: SessionViewStateStore(root: secondRoot, serverID: serverID).load(changed),
+      restoreOnStartup: .lastSession)
+    XCTAssertEqual(reopenedFirst.selectedWorkspaceID, feature)
+    XCTAssertEqual(reopenedFirst.workspaces.first?.selectedTabID, alternateTab)
+    XCTAssertEqual(reopenedSecond.selectedWorkspaceID, .init("base"))
+    XCTAssertEqual(reopenedSecond.workspaces.first?.selectedTabID, baseTab)
+  }
+
+  private func makeViewStateRoot() -> URL {
+    let root = URL.temporaryDirectory
+      .appendingPathComponent("session-view-state-tests-\(UUID().uuidString)", isDirectory: true)
+    addTeardownBlock {
+      if FileManager.default.fileExists(atPath: root.path) {
+        try FileManager.default.removeItem(at: root)
+      }
+    }
+    return root
+  }
+
   private func makeWriter(
-    _ transport: SessionPersistenceTransport, database: AppDatabase? = nil
+    _ transport: SessionPersistenceTransport, database: AppDatabase? = nil,
+    viewState: SessionViewStateStore? = nil
   ) throws
     -> ServerSessionPersistence
   {
@@ -147,7 +205,8 @@ final class ServerSessionPersistenceTests: XCTestCase {
       localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "first", database: try database ?? StorageTestFixture.migratedDatabase())
+      revision: "first", database: try database ?? StorageTestFixture.migratedDatabase(),
+      viewState: viewState)
   }
 
   private func rows(_ payload: String) -> SessionRowSnapshot {
