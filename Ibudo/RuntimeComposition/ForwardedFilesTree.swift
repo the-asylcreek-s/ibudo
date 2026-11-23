@@ -19,6 +19,7 @@ final class ForwardedFilesTree {
   @ObservationIgnored private var lastPaletteSearchSession: Int?
   @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
   @ObservationIgnored private var watchSearchRefreshTask: Task<Void, Never>?
+  @ObservationIgnored private var scanCompletedAt: ContinuousClock.Instant?
   @ObservationIgnored private var watchTask: Task<Void, Never>?
   @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
   @ObservationIgnored private var queryTask: Task<Void, Never>?
@@ -140,7 +141,10 @@ final class ForwardedFilesTree {
     guard watchSearchRefreshTask == nil, scan != nil || indexTask != nil else { return }
     watchSearchRefreshTask = Task { [weak self, indexTask] in
       _ = await indexTask?.value
-      try? await Task.sleep(for: .seconds(1))
+      // A busy root pauses between rebuilds; a quiet one refreshes at once.
+      if let resumeAt = self?.scanCompletedAt?.advanced(by: .seconds(1)) {
+        try? await ContinuousClock().sleep(until: resumeAt)
+      }
       guard !Task.isCancelled, let self else { return }
       watchSearchRefreshTask = nil
       scan = nil
@@ -261,6 +265,7 @@ final class ForwardedFilesTree {
         if let self, generation == searchGeneration {
           indexTask = nil
           scan = result
+          scanCompletedAt = .now
         }
         return result
       }

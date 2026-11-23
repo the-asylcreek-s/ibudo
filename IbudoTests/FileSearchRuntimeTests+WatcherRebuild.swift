@@ -77,8 +77,7 @@ extension FileSearchRuntimeTests {
     let scansAtPublication = await harness.scanStartRootPaths()
     XCTAssertEqual(scansAtPublication.count, 1)
 
-    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
-    await harness.waitForScanCount(2, timeout: .seconds(2))
+    await harness.waitForScanCount(2, timeout: .seconds(3))
     let finalScans = await harness.scanStartRootPaths()
     XCTAssertEqual(finalScans.count, 2)
     XCTAssertEqual(

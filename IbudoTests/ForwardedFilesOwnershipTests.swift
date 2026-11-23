@@ -490,6 +490,8 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     local.updateFileTreePanelSearchQuery(FileSearchQuery(rawText: "matching"), expectedIdentity: identity)
     let paging = try await owner.waitForRequests(["files.page"])
     XCTAssertTrue(paging)
+    // Added after the first scan was taken: only the follow-up scan can find it.
+    await owner.addFile("/repo/matching-second.txt")
     for count in 3...5 {
       await owner.notifyFileChange()
       for _ in 0..<200 {
@@ -506,8 +508,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     try await waitForFiles { local.fileTreePanelPresentation().searchSnapshot?.results.count == 1 }
     let scansAtPublication = await searchCount()
     XCTAssertEqual(scansAtPublication, 1)
-    await owner.addFile("/repo/matching-second.txt")
-    await owner.notifyFileChange()
     try await waitForFiles { local.fileTreePanelPresentation().searchSnapshot?.results.count == 2 }
     let finalScans = await searchCount()
     XCTAssertEqual(finalScans, 2)
@@ -849,6 +849,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
   var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
   private var watchRevision: UInt64 = 0
+  private var searchPage: [[String: Any]] = []
   private var watchCancelled = false
   private var failFirstSearch: Bool
 
@@ -922,6 +923,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
         failFirstSearch = false
         throw ServerServiceError.disconnected
       }
+      // Like the server, a scan keeps what it found; later changes need another scan.
+      searchPage = files.sorted { $0.key < $1.key }.compactMap { file, body in
+        guard file.hasPrefix(root + "/") else { return nil }
+        return ["path": file, "kind": "file", "size": body.utf8.count]
+      }
       result = [
         "token": "search", "pages": 1,
         "summary": [
@@ -929,10 +935,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
         ],
       ]
     case "files.page":
-      result = files.sorted { $0.key < $1.key }.compactMap { file, body -> [String: Any]? in
-        guard file.hasPrefix(root + "/") else { return nil }
-        return ["path": file, "kind": "file", "size": body.utf8.count]
-      }
+      result = searchPage
     case "files.watch":
       do {
         guard watchRevision > 0 else {
