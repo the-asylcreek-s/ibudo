@@ -618,12 +618,11 @@ extension CommandRoutingLaunchBootstrap {
   static let forwardedManagedSSHMethods = ServerSessionService.methods
     .union(ForwardedWorkspacePanels.sshExchangeMethods)
     .union([
-      "ssh.profiles.read", "ssh.connect", "ssh.close", "ssh.connections.read",
-      "ssh.connections.operation", "ssh.tools.read",
+      "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.tools.read",
     ])
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
-    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods }
+    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
     return []
   }

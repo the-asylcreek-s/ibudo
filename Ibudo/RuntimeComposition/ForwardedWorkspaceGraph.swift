@@ -837,7 +837,7 @@ final class ForwardedWorkspaceGraph {
         if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {
           terminalRuntimeRegistry.focus(paneID)
         }
-      }, deliversToolComments: false)
+      }, deliversToolComments: false, supportsClose: handshake.info.methods.contains("ssh.close"))
   }
 
   private func refreshManagedSSHViewers() {
