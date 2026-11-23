@@ -366,6 +366,9 @@ final class ForwardedWorkspaceGraph {
   // The local projection's surface callbacks mutate stores directly. Bind the same surface
   // to this graph's gate so native drag, split and close gestures cannot bypass dispatch.
   func selectedSurface() -> BonsplitWorkspaceTabSurface? {
+    // The stores are not observable. Reading the projection makes the view that asks for
+    // the surface ask again whenever this graph's tab or workspace selection changes.
+    _ = projection.model
     guard !retired else { return nil }
     let store = workspaceStore.selectedTabStore
     guard let tab = store.selectedTab else { return nil }

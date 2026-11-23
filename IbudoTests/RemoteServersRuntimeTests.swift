@@ -7,6 +7,7 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import Observation
 import XCTest
 
 @MainActor
@@ -496,6 +497,38 @@ final class RemoteServersRuntimeTests: XCTestCase {
           tabID: "tab-b", paneIDs: ["project-pane", "detached-pane"],
           slotIDs: ["slot-b", "slot-c"]),
       ])
+  }
+
+  // The window asks for the surface from a view whose other inputs do not change between
+  // remote tabs, so the lookup itself has to be invalidated or the new tab stays blank.
+  func testCreatingARemoteTabInvalidatesTheSurfaceLookup() async throws {
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let remote = SessionPersistenceTransport(
+      replies: [.layout("first", rows), .mutation("created")], identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(remote, epoch: epoch)
+    }
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    configure(runtime) { _ in adapter }
+    runtime.apply(try listing(UUID(), owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(runtime.graph(for: owner.serverID))
+
+    let invalidated = expectation(description: "The surface lookup is asked again")
+    let before = withObservationTracking {
+      graph.selectedSurface()
+    } onChange: {
+      invalidated.fulfill()
+    }
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.create")))
+    await fulfillment(of: [invalidated], timeout: 1)
+
+    let created = try XCTUnwrap(graph.selectedSurface())
+    XCTAssertFalse(created === before)
+    XCTAssertEqual(created.workspaceTabID, graph.tabStripModel.selectedTabID)
+    XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, created.workspaceTabID)
   }
 
   func testQuittingWithAnUntouchedEmptyRemoteLayoutDoesNotReplaceIt() async throws {
