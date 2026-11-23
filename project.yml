@@ -144,6 +144,7 @@ targetTemplates:
     dependencies:
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework
+      - sdk: ServiceManagement.framework
       - sdk: SwiftUI.framework
       - target: IbudoAppShell
       - target: IbudoCore
@@ -424,6 +425,7 @@ targets:
       - path: IbudoTests
         excludes:
           - PassiveSessionLayoutInstallTests.swift
+          - ServerLoginStartupTests.swift
           - LiveSessionLayoutTests.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
@@ -797,6 +799,7 @@ targets:
     platform: macOS
     sources:
       - IbudoTests/PassiveSessionLayoutInstallTests.swift
+      - IbudoTests/ServerLoginStartupTests.swift
       - IbudoTests/LiveSessionLayoutTests.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
@@ -1104,6 +1107,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: ServiceManagement.framework
       - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - sdk: XCTest.framework

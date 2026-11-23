@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCore
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct ServersSettingsView: View {
   @State private var removal: RemoteServerRow?
   @State private var pending: Set<UUID> = []
   @State private var failure: RemoteServerExplanation?
+  @State private var loginStartup: ServerLoginStartup?
 
   var body: some View {
     Section("This Mac") {
@@ -19,6 +21,19 @@ struct ServersSettingsView: View {
       } else {
         ProgressView("Loading servers…")
       }
+      if let loginStartup {
+        loginControl(loginStartup)
+      }
+    }
+    .onAppear {
+      if loginStartup == nil {
+        loginStartup = .forCurrentApp()
+      } else {
+        loginStartup?.refresh()
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      loginStartup?.refresh()
     }
 
     Section("Remote servers") {
@@ -44,6 +59,40 @@ struct ServersSettingsView: View {
       Button("OK", role: .cancel) {}
     } message: { failure in
       Text(failure.fix)
+    }
+  }
+
+  @ViewBuilder
+  private func loginControl(_ startup: ServerLoginStartup) -> some View {
+    let enabled = switch startup.status {
+    case .enabled, .requiresApproval: true
+    case .notRegistered, .unavailable: false
+    }
+    let unavailableReason: String? = if case .unavailable(let reason) = startup.status {
+      reason
+    } else {
+      nil
+    }
+    Toggle(
+      isOn: Binding(get: { enabled }, set: { loginStartup?.setEnabled($0) })
+    ) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Start Ibudo server at login")
+        Text("Other Macs can connect after you log in, even when Ibudo is closed.")
+          .foregroundStyle(.secondary)
+      }
+    }
+    .disabled(unavailableReason != nil)
+    if let unavailableReason {
+      Text(unavailableReason).foregroundStyle(.secondary)
+    }
+    if case .requiresApproval = startup.status {
+      LabeledContent("Approval required") {
+        Button("Open Login Items") { startup.service.openLoginItems() }
+      }
+    }
+    if let errorMessage = startup.errorMessage {
+      Text(errorMessage).foregroundStyle(.red)
     }
   }
 
@@ -78,7 +127,9 @@ struct ServersSettingsView: View {
     guard pending.insert(row.id).inserted else { return }
     Task {
       defer { pending.remove(row.id) }
-      do { try await operation() } catch { failure = RemoteServerExplanation(error: error) }
+      do { try await operation() } catch {
+        failure = RemoteServerExplanation(error: error, remoteName: row.displayName)
+      }
     }
   }
 

@@ -61,7 +61,11 @@ struct RemoteServerExplanation: Error {
           "Check the SSH profile and make sure the other Mac is reachable. Then retry."
         )
       case "server_not_running":
-        ("Ibudo is not running on the other Mac.", "Open Ibudo on that Mac, then retry.")
+        (
+          "Ibudo is not running on the other Mac.",
+          "Log in on \(remoteName ?? "the other Mac") if you enabled server startup at login. "
+            + "Otherwise, open Ibudo there, then retry."
+        )
       case ServerWireVersionMismatch.viewerLower.rawValue:
         (
           viewerName.map { "Update Ibudo on \($0) (this Mac)." } ?? "Update Ibudo on this Mac.",
