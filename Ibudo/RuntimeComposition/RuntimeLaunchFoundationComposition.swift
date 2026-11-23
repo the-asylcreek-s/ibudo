@@ -169,6 +169,7 @@ enum RuntimeLaunchFoundationComposition {
         RuntimeLaunchShellActionInputs(
           controllerReference: controllerReference,
           runtimeTraceRecorder: traceRecorder,
+          workspaceServicesIdentity: { runtimeReference.runtime?.workspaceServicesIdentity },
           openSettings: { runtimeReference.runtime?.openSettings() },
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
           copyToPasteboard: inputs.presentation.copyToPasteboard,

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -336,8 +337,8 @@ public enum WorkspaceSwitcherControl: Equatable, Sendable {
 
 public enum WorkspaceSwitcherAction: Equatable, Sendable {
   case select(ServerResourceReference)
-  case rename(ServerResourceReference, name: String)
-  case delete(ServerResourceReference)
+  case rename(ServerResourceReference, name: String, graphID: UUID? = nil)
+  case delete(ServerResourceReference, graphID: UUID? = nil)
   case create(serverID: String)
   case retry(serverID: String)
   case addServer
@@ -359,12 +360,14 @@ public enum WorkspaceSwitcherMenuEntry: Equatable, Sendable {
 public struct WorkspaceSwitcherPendingConfirmation: Equatable, Identifiable, Sendable {
   public let workspace: ServerResourceReference
   public let prompt: ActionConfirmationPrompt
+  public let graphID: UUID?
 
-  public var id: ID { ID(workspace: workspace, promptID: prompt.id) }
+  public var id: ID { ID(workspace: workspace, promptID: prompt.id, graphID: graphID) }
 
   public struct ID: Hashable, Sendable {
     let workspace: ServerResourceReference
     let promptID: String
+    let graphID: UUID?
   }
 }
 
@@ -409,13 +412,15 @@ public struct WorkspaceSwitcherViewState: Equatable, Sendable {
 
   public mutating func finishDelete(
     workspace: ServerResourceReference,
+    graphID: UUID? = nil,
     result: ActionDispatchResult
   ) {
     switch result {
     case .requiresConfirmation(let prompt):
       confirmation = WorkspaceSwitcherPendingConfirmation(
         workspace: workspace,
-        prompt: prompt
+        prompt: prompt,
+        graphID: graphID
       )
     case .succeeded:
       confirmation = nil
@@ -439,6 +444,7 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
   public let name: String
   public let isSelected: Bool
   public let isDefault: Bool
+  public let graphID: UUID?
 
   public var availableControls: [WorkspaceSwitcherControl] {
     isDefault ? [.select] : [.select, .rename, .delete]
@@ -449,13 +455,15 @@ public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
     index: Int,
     name: String,
     isSelected: Bool,
-    isDefault: Bool
+    isDefault: Bool,
+    graphID: UUID? = nil
   ) {
     self.id = id
     self.index = index
     self.name = name
     self.isSelected = isSelected
     self.isDefault = isDefault
+    self.graphID = graphID
   }
 }
 
@@ -494,12 +502,16 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
   public let name: String
   public let status: Status
   public let workspaces: [Workspace]
+  public let graphID: UUID?
 
-  public init(id: String, name: String, status: Status, workspaces: [Workspace] = []) {
+  public init(
+    id: String, name: String, status: Status, workspaces: [Workspace] = [], graphID: UUID? = nil
+  ) {
     self.id = id
     self.name = name
     self.status = status
     self.workspaces = workspaces
+    self.graphID = graphID
   }
 
   public func rows(selected: ServerResourceReference?) -> [WorkspaceSwitcherItem] {
@@ -508,7 +520,7 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
       let reference = ServerResourceReference(serverID: id, resourceID: workspace.id.rawValue)
       return WorkspaceSwitcherItem(
         id: reference, index: offset + 1, name: workspace.name,
-        isSelected: reference == selected, isDefault: workspace.isDefault
+        isSelected: reference == selected, isDefault: workspace.isDefault, graphID: graphID
       )
     }
   }
@@ -528,6 +540,7 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
   public let local: WorkspaceSwitcherSection
   public let remotes: [WorkspaceSwitcherSection]
   public let selectedItem: WorkspaceSwitcherItem?
+  private let selectedServerID: String?
 
   public static let placeholder = WorkspaceSwitcherModel(
     localWorkspaces: [.init(id: "base", name: "base", isDefault: true)],
@@ -543,11 +556,11 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
   }
 
   public var selectedSection: WorkspaceSwitcherSection {
-    sections.first { $0.id == selectedItem?.id.serverID } ?? local
+    sections.first { $0.id == selectedServerID } ?? local
   }
 
   var footerCreate: WorkspaceSwitcherMenuEntry {
-    .footerAction(.create(serverID: selectedItem?.id.serverID ?? local.id))
+    .footerAction(.create(serverID: selectedServerID ?? local.id))
   }
 
   var canCreateOnSelectedServer: Bool { canPerform(footerCreate.action) }
@@ -575,11 +588,13 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
   public init(
     local: WorkspaceSwitcherSection,
     remotes: [WorkspaceSwitcherSection],
-    selectedItem: WorkspaceSwitcherItem?
+    selectedItem: WorkspaceSwitcherItem?,
+    selectedServerID: String? = nil
   ) {
     self.local = local
     self.remotes = remotes
     self.selectedItem = selectedItem
+    self.selectedServerID = selectedServerID ?? selectedItem?.id.serverID
   }
 
   public init(
@@ -624,10 +639,10 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
     switch action {
     case .select(let workspace):
       items.contains { $0.id == workspace }
-    case .rename(let workspace, let name):
+    case .rename(let workspace, let name, _):
       !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         && items.contains { $0.id == workspace && !$0.isDefault }
-    case .delete(let workspace):
+    case .delete(let workspace, _):
       items.contains { $0.id == workspace && !$0.isDefault }
     case .create(let serverID):
       sections.contains { $0.id == serverID && $0.status == .connected }
@@ -647,7 +662,7 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
     case .select(let workspace) where workspace.serverID == local.id:
       ActionRequest(
         id: "workspace.select", payload: ["workspace_id": .string(workspace.resourceID)])
-    case .rename(let workspace, let name) where workspace.serverID == local.id:
+    case .rename(let workspace, let name, _) where workspace.serverID == local.id:
       ActionRequest(
         id: "workspace.rename",
         payload: [
@@ -655,7 +670,7 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
           "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
         ]
       )
-    case .delete(let workspace) where workspace.serverID == local.id:
+    case .delete(let workspace, _) where workspace.serverID == local.id:
       ActionRequest(
         id: "workspace.delete", payload: ["workspace_id": .string(workspace.resourceID)])
     default:

@@ -270,6 +270,7 @@ public final class CommandPaletteController {
       )
     }
     paletteSessionGeneration += 1
+    searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
@@ -410,7 +411,7 @@ public final class CommandPaletteController {
     context: ActionContextSnapshot,
     sourceRow: RootSearchRow?
   ) {
-    guard let actionID = action.actionID else {
+    guard searchState.workspaceIsCurrent, let actionID = action.actionID else {
       return
     }
     let preservedQuery = query
@@ -442,7 +443,7 @@ public final class CommandPaletteController {
     pendingDispatchCount += 1
     let focusCoordinator = focusCoordinator
     pendingDispatchTask = Task { @MainActor [weak self] in
-      guard let self else {
+      guard let self, searchState.workspaceIsCurrent else {
         if let preservedFocusRestorationHandle {
           focusCoordinator?.cancelRestorableFocusClaim(
             preservedFocusRestorationHandle,
@@ -566,6 +567,7 @@ public final class CommandPaletteController {
     preservedResults: RootSearchResult,
     sourceRow: RootSearchRow?
   ) {
+    guard searchState.workspaceIsCurrent else { return }
     switch result {
     case .succeeded(let receipt):
       presentSuccessfulResult(result)
@@ -597,7 +599,10 @@ public final class CommandPaletteController {
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
       feedback = unavailable.reason
     case .requiresConfirmation(let prompt):
-      guard confirmAction(prompt, request, context) else {
+      let generation = paletteSessionGeneration
+      let confirmed = confirmAction(prompt, request, context)
+      guard dispatchSessionIsCurrent(generation, canceling: focusRestorationHandle) else { return }
+      guard confirmed else {
         cancelDynamicConfirmation(prompt, request, context)
         restoreCapturedFocus(
           context: context,
@@ -672,7 +677,7 @@ public final class CommandPaletteController {
     _ generation: Int,
     canceling focusRestorationHandle: FocusRestorationHandle?
   ) -> Bool {
-    guard generation == paletteSessionGeneration else {
+    guard generation == paletteSessionGeneration, searchState.workspaceIsCurrent else {
       cancelPreservedFocusRestoration(focusRestorationHandle)
       return false
     }

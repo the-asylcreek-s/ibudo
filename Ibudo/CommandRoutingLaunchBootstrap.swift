@@ -790,7 +790,7 @@ extension CommandRoutingLaunchBootstrap {
           case .local: return nil
           case .none:
             guard runtimeReference.remoteDisplayed.withLock({ $0 }) else { return nil }
-          case .forwarded: break
+          case .forwarded, .unavailable: break
           }
           let unavailable = ActionUnavailable(
             reason: "Workspace actions must run on the main thread.",
@@ -804,7 +804,7 @@ extension CommandRoutingLaunchBootstrap {
           let canonical = ActionRequest(
             id: registry.canonicalID(for: request.id), payload: request.payload)
           guard let servers = runtimeReference.runtime?.remoteServers else { return nil }
-          if canonical.id == "command_palette.open", servers.actionGraph != nil {
+          if canonical.id == "command_palette.open", !servers.routedActionTarget.isLocal {
             // The palette's local focus coordinator must never capture a forwarded pane ID.
             let appContext = ActionContextSnapshot(focusedWindowID: context.focusedWindowID)
             return ActionDispatcher.Route(
@@ -831,10 +831,7 @@ extension CommandRoutingLaunchBootstrap {
         registry: actions.registryAssembly.registry,
         dispatcher: dispatcher,
         captureWorkspaceActionTarget: {
-          if let graph = runtimeReference.runtime?.remoteServers.activeGraph {
-            return .forwarded(graph)
-          }
-          return .local
+          runtimeReference.runtime?.remoteServers.workspaceActionTarget ?? .local
         },
         actionObservationSuppressor: persistence.actionObservationSuppressor,
         sshSecretInsertionAnnouncer: SSHSecretInsertionFeedback.announce
