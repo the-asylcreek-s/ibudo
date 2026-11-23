@@ -25,7 +25,7 @@ static void files_callback(ConstFSEventStreamRef stream, void *info, size_t coun
   }
  }
 }
-static FilesWatch *files_start(const char *path, const char *target, const char *alias, uint64_t since) {
+static FilesWatch *files_start(const char *path, const char *target, const char *alias, uint64_t since, const char **excluded, int excluded_count) {
  FilesWatch *watch=calloc(1,sizeof(FilesWatch));
  if (target && target[0]) watch->target=strdup(target);
  if (alias && alias[0]) watch->alias=strdup(alias);
@@ -38,6 +38,16 @@ static FilesWatch *files_start(const char *path, const char *target, const char 
  watch->stream=FSEventStreamCreate(NULL,files_callback,&context,paths,initial,0.15,kFSEventStreamCreateFlagFileEvents|kFSEventStreamCreateFlagWatchRoot|kFSEventStreamCreateFlagNoDefer);
  CFRelease(paths);CFRelease(string);
  if (!watch->stream) {free(watch->target);free(watch->alias);free(watch);return NULL;}
+ if (excluded_count) {
+  CFMutableArrayRef exclusions=CFArrayCreateMutable(NULL,excluded_count,&kCFTypeArrayCallBacks);
+  for (int i=0;i<excluded_count;i++) {
+   CFStringRef exclusion=CFStringCreateWithCString(NULL,excluded[i],kCFStringEncodingUTF8);
+   if (exclusion) {CFArrayAppendValue(exclusions,exclusion);CFRelease(exclusion);}
+  }
+  Boolean applied=FSEventStreamSetExclusionPaths(watch->stream,exclusions);
+  CFRelease(exclusions);
+  if (!applied) {FSEventStreamInvalidate(watch->stream);FSEventStreamRelease(watch->stream);free(watch->target);free(watch->alias);free(watch);return NULL;}
+ }
  watch->queue=dispatch_queue_create("ibudo.server.files",NULL);
  FSEventStreamSetDispatchQueue(watch->stream,watch->queue);
  if (!FSEventStreamStart(watch->stream)) {FSEventStreamInvalidate(watch->stream);FSEventStreamRelease(watch->stream);dispatch_release(watch->queue);free(watch->target);free(watch->alias);free(watch);return NULL;}
@@ -62,16 +72,23 @@ import (
 )
 
 func waitHostFiles(ctx context.Context, path string, after uint64) (any, string) {
-	return waitHostFilesTarget(ctx, path, "", "", after)
+	return waitHostFilesTarget(ctx, path, "", "", after, nil)
 }
-func waitHostFilesTarget(ctx context.Context, path, target, alias string, after uint64) (any, string) {
+
+func waitHostFilesTarget(ctx context.Context, path, target, alias string, after uint64, exclusions []string) (any, string) {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
 	ctarget := C.CString(target)
 	defer C.free(unsafe.Pointer(ctarget))
 	calias := C.CString(alias)
 	defer C.free(unsafe.Pointer(calias))
-	watch := C.files_start(cpath, ctarget, calias, C.uint64_t(after))
+	var cexclusions []*C.char
+	for _, path := range exclusions {
+		exclusion := C.CString(path)
+		defer C.free(unsafe.Pointer(exclusion))
+		cexclusions = append(cexclusions, exclusion)
+	}
+	watch := C.files_start(cpath, ctarget, calias, C.uint64_t(after), unsafe.SliceData(cexclusions), C.int(len(cexclusions)))
 	if watch == nil {
 		return nil, "watch_failed"
 	}
