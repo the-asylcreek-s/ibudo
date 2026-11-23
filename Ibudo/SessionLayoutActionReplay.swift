@@ -12,6 +12,7 @@ enum SessionLayoutActionReplay {
     creationIDs.contains(id) || [
       "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete", "pane.close",
       "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane",
+      "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
     ].contains(id.rawValue)
   }
 

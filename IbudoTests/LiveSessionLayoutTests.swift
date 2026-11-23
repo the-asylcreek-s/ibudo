@@ -9,6 +9,48 @@ import XCTest
 
 @MainActor
 final class LiveSessionLayoutTests: XCTestCase {
+  func testDirectionalPaneMoveRetriesOnPeerRename() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+    _ = try XCTUnwrap(graph.selectedSurface())
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout(
+      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    fixture.dispatch(ActionRequest(id: "pane.move_right", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+    ]))
+    try await eventually { fixture.store.workspaces.last?.name == "Peer rename" }
+    try await fixture.stop()
+    let submissions = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(submissions.compactMap(\.revision), ["initial", "peer"])
+    let slots = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab).layoutState.slotRecords
+    XCTAssertTrue(slots.contains { Set($0.contentIDs) == ["pane-a", "pane-b"] })
+  }
+
+  func testRefusedTabCreationCleansOnlyItsNeverSavedShell() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    var clientTerminations: [PaneContentID] = []
+    adapter.onTerminate = { clientTerminations.append($0) }
+    let fixture = try await Fixture(forwarded: true, adapter: adapter)
+    _ = fixture.store.selectWorkspace("feature")
+    var refused: String?
+    fixture.coordinator.onLayoutRetryRefused = { refused = $0 }
+    var detachedTerminations: [String] = []
+    fixture.writer.terminateUncommittedTerminal = { detachedTerminations.append($0) }
+    await fixture.transport.enqueueReply(.conflict)
+    let peer = try SessionRestoreFixture.validTwoTabRows()
+    await fixture.transport.enqueueReply(.layout(
+      "peer", ServerSessionSnapshot(rows: peer), resetCounter: 0))
+    fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
+    let newPane = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab?.paneContents.first)
+    try await eventually { refused != nil }
+    XCTAssertEqual(detachedTerminations, [newPane.id.rawValue])
+    XCTAssertTrue(clientTerminations.isEmpty)
+    XCTAssertFalse(fixture.store.workspaces.contains { $0.id == "feature" })
+    try await fixture.stop()
+  }
+
   func testCommittedRemovalWithLostSubmitReplyRecoversWithoutTerminatingTwice() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     var clientTerminations: [PaneContentID] = []
