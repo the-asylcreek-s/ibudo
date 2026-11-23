@@ -115,6 +115,9 @@ final class RemoteServersRuntime {
   @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
     didSet { updateDisplayedFlag() }
   }
+  @ObservationIgnored var onLocalWorkspaceDisplayChanged: ((Bool) -> Void)? {
+    didSet { onLocalWorkspaceDisplayChanged?(activeServerID == nil) }
+  }
   private(set) var workspaceSelectionRevision = UUID()
   private(set) var activeServerID: String? {
     didSet {
@@ -123,6 +126,7 @@ final class RemoteServersRuntime {
       updateDisplayedFlag()
       if let oldValue { graph(for: oldValue)?.isDisplayed = false }
       activeGraph?.isDisplayed = true
+      onLocalWorkspaceDisplayChanged?(activeServerID == nil)
     }
   }
   private func updateDisplayedFlag() {

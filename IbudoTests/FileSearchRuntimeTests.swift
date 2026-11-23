@@ -221,7 +221,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     let snapshotLoadCount = await harness.snapshotLoadStartCount(rootPath: rootContext.rootPath)
 
     XCTAssertEqual(rootAfterReuse, rebuildingRoot)
-    XCTAssertEqual(settledAfterReuse?.root, rebuildingRoot)
+    XCTAssertEqual(settledAfterReuse?.root.indexGeneration, rebuildingRoot.indexGeneration.next())
     XCTAssertEqual(settledAfterReuse?.records.map(\.basename), ["rebuilt.swift"])
     XCTAssertEqual(settledAfterReuse?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
     XCTAssertEqual(snapshotLoadCount, 1)

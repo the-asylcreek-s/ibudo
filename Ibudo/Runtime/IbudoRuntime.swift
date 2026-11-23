@@ -43,6 +43,8 @@ final class IbudoRuntime {
       guard oldValue !== remoteServers else { return }
       remoteServers.displayedFlag = oldValue.displayedFlag
       oldValue.displayedFlag = nil
+      remoteServers.onLocalWorkspaceDisplayChanged = oldValue.onLocalWorkspaceDisplayChanged
+      oldValue.onLocalWorkspaceDisplayChanged = nil
     }
   }
   let localGraphID = UUID()
@@ -462,6 +464,9 @@ final class IbudoRuntime {
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
     terminalReference.bind(to: self)
+    remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
+      fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
+    }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       // Readiness follows accepted context changes, not the polling queue becoming idle.
       _ = self?.gitHubWorkflowCoordinator.captureLocalContext(context)

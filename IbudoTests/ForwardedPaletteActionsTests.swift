@@ -186,10 +186,10 @@ extension ForwardedFilesOwnershipTests {
       restoredSurface.controller.selectedTab(inPane: restoredSlot)?.kind, "filePreview")
   }
 
-  func testPaletteIndexLookupAfterWatchChangeWaitsForTheRescan() async throws {
+  func testPaletteIndexLookupUsesCompletedScanDuringWatchPause() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
-      files: ["/repo/first.txt": "owner"])
+      files: ["/repo/first.txt": "owner"], paused: ["files.search"])
     await owner.notifyFileChange()
     let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
     defer { local.remoteServers.activateLocal() }
@@ -202,20 +202,28 @@ extension ForwardedFilesOwnershipTests {
         if await count("files.list") >= expected { return }
         try await Task.sleep(for: .milliseconds(10))
       }
+      XCTFail("Expected \(expected) owner listings")
     }
     try await waitForListings(2)
     let tabID = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
-    let first = await graph.files.tree.index(for: tabID)
+    let firstLookup = Task { await graph.files.tree.index(for: tabID, paletteSessionID: 1) }
+    let scanStarted = try await owner.waitForRequests(["files.search"])
+    XCTAssertTrue(scanStarted)
+    try await Task.sleep(for: .milliseconds(250))
+    await owner.resumeRequests()
+    let first = await firstLookup.value
     let firstRecords = try XCTUnwrap(first?.records.count)
+    XCTAssertEqual(firstRecords, 1)
 
     await owner.addFile("/repo/second.txt")
     await owner.notifyFileChange()
     try await waitForListings(3)
-    // Asked inside the pause that follows the change: the cached scan must not be served.
-    let second = await graph.files.tree.index(for: tabID)
-    XCTAssertEqual(second?.records.count, firstRecords + 1)
+    // A fixed one-second pause would expire before this lookup and force another scan.
+    try await Task.sleep(for: .milliseconds(1250))
+    let second = await graph.files.tree.index(for: tabID, paletteSessionID: 1)
+    XCTAssertEqual(second?.records.count, firstRecords)
     let scans = await count("files.search")
-    XCTAssertEqual(scans, 2)
+    XCTAssertEqual(scans, 1)
   }
 
   func testRemotePaletteRefreshesAndFiltersTheOwnerFilesPanel() async throws {
