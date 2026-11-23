@@ -402,7 +402,23 @@ extension CommandRoutingLaunchBootstrap {
         }
       )
       controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
+      controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
       return controller
+    }
+
+    private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
+      guard inputs.registry.canonicalID(for: request.id) == "pane.close",
+        case .forwarded(let graph) = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      else { return request }
+      let context = graph.actionContext()
+      guard let tabID = context.workspaceTab?.id, let paneID = context.selectedOrCurrentPane?.id
+      else { return request }
+
+      // The palette's focus context is window-only. Keep the owner target in the request.
+      var payload = request.payload
+      payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(tabID.rawValue)
+      payload["pane_id"] = payload["pane_id"] ?? .string(paneID.rawValue)
+      return ActionRequest(id: request.id, payload: payload)
     }
 
     private func actionContext(
