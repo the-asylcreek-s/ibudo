@@ -184,12 +184,12 @@ final class RemoteServersRuntimeTests: XCTestCase {
       localDispatcher.dispatch(
         ActionRequest(id: "settings.open"), context: remote.actionContext()))
     await fulfillment(of: [settingsOpened], timeout: 1)
-    let filesID: ActionID = "workspace_tab.toggle_files_sidebar"
-    XCTAssertTrue(localDispatcher.registry.contains(id: filesID))
-    XCTAssertFalse(remote.actionRegistry.contains(id: filesID))
-    let files = try await localDispatcher.dispatchAsync(
-      ActionRequest(id: filesID), context: remote.actionContext())
-    XCTAssertEqual(files, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    let chooserID: ActionID = "file_preview.choose_local_file"
+    XCTAssertTrue(localDispatcher.registry.contains(id: chooserID))
+    XCTAssertFalse(remote.actionRegistry.contains(id: chooserID))
+    let chooser = try await localDispatcher.dispatchAsync(
+      ActionRequest(id: chooserID), context: remote.actionContext())
+    XCTAssertEqual(chooser, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
     let ssh = try await localDispatcher.dispatchAsync(
       ActionRequest(id: "ssh.connect_profile", payload: ["profile_id": .string(UUID().uuidString)]),
       context: remote.actionContext())

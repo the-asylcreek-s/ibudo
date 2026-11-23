@@ -423,7 +423,7 @@ private struct FileTreePanelSearchContextMenu: View {
     Button("Copy Relative Path") {
       _ = dispatch(model.copyRelativePathRequest(for: row))
     }
-    if !model.isRemote {
+    if model.viewerPathActionsAvailable {
       Divider()
       Button("Reveal in Finder") {
         _ = dispatch(model.revealInFinderRequest(for: row))
@@ -700,7 +700,7 @@ private struct FileTreePanelContextMenu: View {
     Button("Copy Relative Path") {
       _ = dispatch(model.copyRelativePathRequest(for: row))
     }
-    if !model.isRemote {
+    if model.viewerPathActionsAvailable {
       Divider()
       Button("Reveal in Finder") {
         _ = dispatch(model.revealInFinderRequest(for: row))

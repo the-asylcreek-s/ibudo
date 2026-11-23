@@ -179,6 +179,7 @@ enum RuntimeLaunchBootstrap {
             diagnosticCode: "missing_ssh_import_runtime"))
       },
     sshImportCoordinator: SSHImportCoordinator? = nil,
+    confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = confirmAction,
     sshProfileSearchRuntime: SSHProfileRuntimeStore? = nil,
     sshProfileActions: SSHProfileActionHandlers? = nil,
     sshService: ServerSSHService? = nil,
@@ -362,6 +363,7 @@ enum RuntimeLaunchBootstrap {
         openSnippetCreateEditor: openSnippetCreateEditor,
         importOpenSSHConfig: importOpenSSHConfig,
         sshImportCoordinator: sshImportCoordinator,
+        confirmPaletteAction: confirmPaletteAction,
         shellActions: shellActions,
         postDispatchObserver: postDispatchObserver,
         workspaceTabMutationObserver: workspaceTabMutationObserver,

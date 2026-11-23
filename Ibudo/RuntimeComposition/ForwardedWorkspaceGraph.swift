@@ -34,6 +34,7 @@ final class ForwardedWorkspaceGraph {
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
   lazy var panels = ForwardedWorkspacePanels(graph: self)
+  lazy var files = ForwardedFilesRuntime(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -217,6 +218,7 @@ final class ForwardedWorkspaceGraph {
         }
         ownerReportedDirectories[paneID] = path
         git?.scheduleReconcile()
+        files.reconcile()
       default: break
       }
     }
@@ -266,6 +268,7 @@ final class ForwardedWorkspaceGraph {
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
+      files.reconcile()
     }, reload: reload)
   }
 
@@ -389,6 +392,7 @@ final class ForwardedWorkspaceGraph {
       sessionPersistenceCoordinator.scheduleWrite(reason: request.id.rawValue)
     }
     projection.refresh()
+    files.reconcile()
     git?.scheduleReconcile()
     git?.diff.scheduleReconcile()
     if isDisplayed { projection.refreshViewMenuAvailability() }
@@ -420,7 +424,9 @@ final class ForwardedWorkspaceGraph {
           git = ForwardedGitRuntime(graph: self, trace: trace)
           git?.scheduleReconcile()
         }
+        files.reconcile()
       } else {
+        files.invalidate()
         invalidateGit()
         browser.pendingWebViewFocusRequests.cancelAll()
         browser.addressFocusRegistry.cancelPendingFocus()
@@ -451,13 +457,13 @@ final class ForwardedWorkspaceGraph {
         reason: "Update Ibudo on the remote server.",
         diagnosticCode: "remote_workspace_update_required")
     }
-    return panels.actionRefusal(id)
+    return files.actionRefusal(id) ?? panels.actionRefusal(id)
   }
 
   // These actions select within the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }
-    if ForwardedWorkspacePanels.sidebarActions.contains(id) { return true }
+    if ForwardedWorkspacePanels.sidebarActions.contains(id) || id == ForwardedFilesRuntime.sidebarAction { return true }
     switch id {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
@@ -602,7 +608,10 @@ final class ForwardedWorkspaceGraph {
     let renderBrowser = CommandRoutingLaunchBootstrap.forwardedBrowserMethods.isSubset(
       of: handshake.info.methods) ? browserRenderer() : placeholder
     var renderer = terminalBootstrap.paneContentRenderer(
-      renderFilePreview: placeholder, renderBrowser: renderBrowser, renderChanges: renderChanges,
+      renderFilePreview: { [weak self] request in
+        self?.files.renderPreview(request) ?? placeholder(request)
+      },
+      renderBrowser: renderBrowser, renderChanges: renderChanges,
       onObservedFocus: { [weak self] paneID in
         guard let self, let tabID = runtimeAccess.paneOwner(for: paneID)?.workspaceTabID else {
           return
@@ -632,6 +641,7 @@ final class ForwardedWorkspaceGraph {
         guard pane == nil || pane?.kind == .terminal || pane?.kind == .browser
           || (pane?.kind == .changes && git != nil)
           || (pane?.kind == .sshTerminal && terminalBootstrap.managedSSHRuntime != nil)
+           || (pane?.kind == .filePreview && files.supports(ForwardedFilesRuntime.previewMethods))
         else {
           return .rejected(Self.unsupportedAction.diagnosticCode)
         }
@@ -648,6 +658,7 @@ final class ForwardedWorkspaceGraph {
         let result = store.selectPaneContent(paneID, in: tabID)
         if case .focused = result {
           self?.sessionPersistenceCoordinator.recordObservedFocusMutation(reason: "pane.focus")
+          self?.files.reconcile()
         }
         return result
       },
@@ -665,6 +676,7 @@ final class ForwardedWorkspaceGraph {
       },
       recordDirectCloseMutation: { [weak self] in
         self?.sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.close")
+        self?.files.reconcile()
       },
       dispatchAction: { [weak self] request, confirmation in
         self?.dispatchSurfaceAction(request, confirmation: confirmation)
@@ -733,6 +745,7 @@ final class ForwardedWorkspaceGraph {
     invalidateGit()
     refreshManagedSSHViewers()
     panels.setActive(false)
+    files.invalidate()
     sessionWriter.suspendForwardedWrites()
     // Resolve a pending capture before another graph loads this installation's view state.
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
@@ -747,6 +760,7 @@ final class ForwardedWorkspaceGraph {
     browser.addressFocusRegistry.cancelPendingFocus()
     browser.runtimeStore.reconcile(livePaneContentIDs: [])
     panels.setActive(false)
+    files.invalidate()
     sessionWriter.suspendForwardedWrites()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)

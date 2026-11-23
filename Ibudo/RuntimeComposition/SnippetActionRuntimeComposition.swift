@@ -159,7 +159,7 @@ extension CommandRoutingLaunchBootstrap {
       Task { @MainActor in operation() }
     }
   }
-  private nonisolated static func snippetPasteResult(
+  nonisolated static func snippetPasteResult(
     from result: TerminalPasteDeliveryResult
   ) -> SnippetPasteResult {
     switch result {

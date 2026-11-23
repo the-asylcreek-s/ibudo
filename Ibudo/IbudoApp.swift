@@ -321,6 +321,10 @@ struct IbudoApp: App {
       let forwardedPanels = runtime?.forwardedPanels
       let panelOwner = runtime?.workspaceServicesIdentity
       let panelGeneration = forwardedPanels?.generation
+      let filesOrigin = runtime?.paletteWorkspaceIdentity
+      let isCurrentFilesOwner: @MainActor @Sendable () -> Bool = {
+        runtime?.paletteWorkspaceIdentity == filesOrigin
+      }
       let panelTarget = runtime?.remoteServers.routedActionTarget
       let panelWorkspace = runtime?.remoteServers.activeGraph.map { graph in
         _ = graph.switcherModel
@@ -342,7 +346,6 @@ struct IbudoApp: App {
         return RightSidebarPresentationState(
           activeMode: sidebarState.activeMode,
           isVisible: sidebarState.isVisible
-            && (usesLocalPanels || sidebarState.activeMode != .files)
         )
       }
       let dispatchAsyncSnippetAction = makeAsyncSnippetPanelDispatcher(
@@ -556,7 +559,9 @@ struct IbudoApp: App {
             AnyHashable([$0, AnyHashable(panelGeneration), AnyHashable(panelWorkspace)])
           },
           unavailableWorkspacePanels: usesLocalPanels
-            ? [] : ForwardedWorkspacePanels.unavailableModes(for: forwardedPanels),
+            ? [] : ForwardedWorkspacePanels.unavailableModes(for: forwardedPanels)
+              .union(runtime?.forwardedFiles?.supports(ForwardedFilesRuntime.treeMethods) == true
+                ? [] : [.files]),
           workspaceActivityController: forwardedPanels?.activity,
           sessionLayoutUnsaved: {
             if let graph = runtime?.remoteServers.activeGraph {
@@ -695,9 +700,11 @@ struct IbudoApp: App {
             }
           },
           selectFileTreeEntry: { entryID in
+            guard isCurrentFilesOwner() else { return }
             runtime?.selectFileTreeEntry(entryID)
           },
           updateFileTreeSearchQuery: { identity, query in
+            guard isCurrentFilesOwner() else { return }
             runtime?.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
           },
           snippets: { runtime?.snippets ?? [] },
@@ -713,7 +720,12 @@ struct IbudoApp: App {
             : forwardedPanels?.profileInvalidation ?? SSHProfilesRuntimeInvalidationState(),
           sshProfilesPanelState: usesLocalPanels ? sshProfilesPanelState
             : forwardedPanels?.profileState ?? SSHProfilesPanelState(),
-          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+          dispatchWorkspaceTabAction: { request in
+            if ForwardedFilesRuntime.treeActionIDs.contains(request.id), !isCurrentFilesOwner() {
+              return .unavailable(ForwardedFilesRuntime.unavailable)
+            }
+            return dispatchWorkspaceTabAction(request)
+          },
           dispatchGitBranchAction: dispatchGitBranchAction,
           dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
           dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
@@ -807,6 +819,12 @@ struct IbudoApp: App {
           }
           guard let palette = runtime?.commandPaletteController, palette.isOpen else { return }
           palette.close()
+        }
+        .onChange(of: forwardedPanels?.snippets.snippets) {
+          runtime?.commandPaletteController.refreshResultsIfOpen()
+        }
+        .onChange(of: forwardedPanels?.profiles.snapshot) {
+          runtime?.commandPaletteController.refreshResultsIfOpen()
         }
         .onChange(of: runtime?.commandPaletteController.isOpen) { _, isOpen in
           guard isOpen == false, let runtime, runtime.remoteServers.activeGraph != nil else {
