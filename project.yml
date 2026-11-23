@@ -665,6 +665,7 @@ targets:
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - ServerSnippetsRuntimeTests.swift
           - RemoteServersRuntimeTests.swift
+          - ForwardedFilesOwnershipTests.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -1031,6 +1032,7 @@ targets:
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/RemoteServersRuntimeTests.swift
+      - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift

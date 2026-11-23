@@ -12,7 +12,7 @@ struct AppShellView: View {
   private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private var sidebarModes: [RightSidebarModeDescriptor] {
     RightSidebarModeDescriptor.defaultModes.filter {
-      workspaceActionsAvailable || ($0.id != .files && $0.id != .git)
+      workspaceActionsAvailable || $0.id != .git
     }
   }
   private let composerProjection: () -> WorkspaceTabComposerProjection?
@@ -86,6 +86,7 @@ struct AppShellView: View {
   private let rightSidebarMaximumWidthBudget: CGFloat?
   private let composerFocusRequests: ComposerFocusRequestTracker
   @State private var fileTreePanelViewState = FileTreePanelViewState()
+  @State private var forwardedFileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
@@ -521,6 +522,7 @@ struct AppShellView: View {
     }
     .onChange(of: workspacePanelOwner) { _, _ in
       snippetsPanelState = SnippetsPanelState()
+      forwardedFileTreePanelViewState = FileTreePanelViewState()
     }
     .onChange(of: currentActionContext().workspace?.id) { _, _ in
       if !workspaceActionsAvailable {
@@ -612,7 +614,8 @@ struct AppShellView: View {
       sidebarPresentation: rightSidebarState(),
       isInspectorPresented: isRightSidebarPresented,
       fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
-      fileTreeState: $fileTreePanelViewState,
+      fileTreeState: workspaceActionsAvailable
+        ? $fileTreePanelViewState : $forwardedFileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitState: gitPanelState(),

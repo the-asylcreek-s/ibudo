@@ -10,6 +10,7 @@ struct CommandPaletteRootSearchSnapshot: Sendable {
   let usage: [ActionID: Int]
   let fileRoot: FileSearchRootIdentity?
   let fileRecords: [FileSearchRecord]
+  var allowsViewerPaths = true
 }
 
 struct CommandPaletteRootSearchEvaluation: Sendable {
@@ -94,7 +95,8 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       records += result.results.map(\.record).filter { !used.contains($0.id) }
     }
     try Task.checkCancellation()
-    let rows = FileSearchRootSearchSource(root: root, records: records, limit: records.count)
+    let rows = FileSearchRootSearchSource(
+      root: root, records: records, limit: records.count, allowsViewerPaths: snapshot.allowsViewerPaths)
       .rows(context: snapshot.context)
     return RootSearchEngine().search(
       snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,

@@ -276,7 +276,7 @@ extension CommandRoutingLaunchBootstrap {
           let snapshot: ActionContextSnapshot
           switch runtime?.workspaceServices ?? .local {
           case .local: return readySections(query)
-          case .forwarded(let graph): snapshot = graph.actionContext(focusedWindowID: "main-window")
+          case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
           case .unavailable:
             snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
               ?? ActionContextSnapshot()
@@ -288,19 +288,22 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          guard inputs.runtimeReference.runtime?.workspaceServices.isLocal != false else { return }
-          await searchRowsAsync(query, trigger: trigger, publish: publish)
+          switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
+          case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
+          case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
+          case .unavailable: break
+          }
         },
         searchSourceIdentity: {
           if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
-            return runtime.workspaceServicesIdentity
+            return runtime.paletteWorkspaceIdentity
           }
           return sourceIdentity()
         },
         searchTrace: recordSearchPublication,
         dispatchWithConfirmation: { request, context, confirmation in
           dispatchWithConfirmation(
-            request, context: currentDispatchContext(context), confirmation: confirmation)
+            request, context: context, confirmation: confirmation)
         },
         needsDispatchContextPreflight: { request, context in
           if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
@@ -332,7 +335,7 @@ extension CommandRoutingLaunchBootstrap {
         },
         dispatchAfterPreflightWithConfirmation: { request, context, confirmation in
           try await dispatchAfterPreflight(
-            request, context: currentDispatchContext(context), confirmation: confirmation)
+            request, context: context, confirmation: confirmation)
         },
         restoreFocusBeforeAsyncDispatch: { request, _, handle in
           guard SSHSecretInsertionActionID.contains(request.id) else {
@@ -386,14 +389,8 @@ extension CommandRoutingLaunchBootstrap {
         },
         recordUsage: inputs.usageScoreCache.record
       )
-      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.workspaceServicesIdentity }
+      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
       return controller
-    }
-
-    private func currentDispatchContext(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
-      guard let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal
-      else { return context }
-      return runtime.activeActionContext(focusedWindowID: context.focusedWindowID)
     }
 
     private func dispatchWithConfirmation(

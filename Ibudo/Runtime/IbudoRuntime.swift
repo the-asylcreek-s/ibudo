@@ -544,6 +544,10 @@ extension IbudoRuntime {
   }
 
   func selectFileTreeEntry(_ entryID: FileTreeEntryID?, tabID: WorkspaceTabID? = nil) {
+    if tabID == nil, !workspaceServices.isLocal {
+      forwardedFiles?.tree.select(entryID)
+      return
+    }
     filesRuntimeCoordinator.selectFileTreeEntry(
       entryID,
       tabID: tabID,
@@ -552,6 +556,9 @@ extension IbudoRuntime {
   }
 
   func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
+    if tabID == nil, !workspaceServices.isLocal {
+      return forwardedFiles?.tree.presentation() ?? ForwardedFilesRuntime.unavailablePresentation
+    }
     var presentation = filesRuntimeCoordinator.fileTreePanelPresentation(
       tabID: tabID,
       selectedTabID: workspaceTabStore.selectedTabID
@@ -575,6 +582,10 @@ extension IbudoRuntime {
     _ query: FileSearchQuery,
     expectedIdentity: FileTreePanelSearchIdentity
   ) {
+    if !workspaceServices.isLocal {
+      forwardedFiles?.tree.updateSearch(query, identity: expectedIdentity)
+      return
+    }
     filesRuntimeCoordinator.updateFileTreePanelSearchQuery(
       query,
       expectedIdentity: expectedIdentity,

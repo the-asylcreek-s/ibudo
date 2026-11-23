@@ -895,14 +895,19 @@ extension CommandRoutingLaunchBootstrap {
         delete: workspaceHandler, next: workspaceHandler, previous: workspaceHandler),
       workspaceTabActions: tabActions, paneActions: paneActions,
       sshActions: SSHActionHandlers(profileActions: graph.panels.profileActions()),
+      filePreviewActions: graph.files.previewActions(),
+      fileTreeActions: graph.files.tree.actions(),
       snippetActions: graph.panels.snippetActions())
     let supported = descriptors.filter {
       switch $0.category {
       case .workspace: $0.id.rawValue.hasPrefix("workspace.")
       case .workspaceTab:
         !$0.id.rawValue.hasSuffix("_sidebar") || ForwardedWorkspacePanels.sidebarActions.contains($0.id)
+          || $0.id == ForwardedFilesRuntime.sidebarAction
       case .pane: $0.id.rawValue.hasPrefix("pane.")
       case .terminal: $0.id == "terminal.new_pane"
+      case .filePreview: ForwardedFilesRuntime.previewActionIDs.contains($0.id)
+      case .fileTree: ForwardedFilesRuntime.treeActionIDs.contains($0.id)
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh: ForwardedWorkspacePanels.profilesActions.contains($0.id)
       default: false

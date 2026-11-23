@@ -680,15 +680,8 @@ extension FileTreeRuntimeModel {
     guard !entryID.rawValue.isEmpty else {
       return nil
     }
-    let absolutePath = URL(fileURLWithPath: rootPath, isDirectory: true)
-      .appendingPathComponent(entryID.rawValue, isDirectory: true)
-      .standardizedFileURL
-      .path
-    guard (try? FileTreePolicy.isLexicallyContained(path: absolutePath, root: rootPath)) == true
-    else {
-      return nil
-    }
-    return absolutePath
+    let path = (rootPath as NSString).appendingPathComponent(entryID.rawValue)
+    return try? LocalFileLocation(path: path, rootPath: rootPath).path
   }
 
   private func traceStaleResult(_ identity: FileTreeRequestIdentity?) {

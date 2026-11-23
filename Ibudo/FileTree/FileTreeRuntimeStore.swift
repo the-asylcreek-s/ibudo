@@ -9,6 +9,7 @@ import Observation
 @MainActor
 @Observable
 final class FileTreeRuntimeStore {
+  @ObservationIgnored var targetOverride: ((ActionContextSnapshot) -> FileTreeRuntimeTarget?)?
   @ObservationIgnored var serverFiles: ServerFilesService?
   @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
@@ -233,6 +234,8 @@ final class FileTreeRuntimeStore {
   {
     toggleFilters(target, context: context) { $0.toggleStaticNoise() }
   }
+
+  func removeAll() { closeRemovedModels(liveTabIDs: []) }
 
   func reconcileSelectedTab(
     context: ActionContextSnapshot,
@@ -704,6 +707,7 @@ final class FileTreeRuntimeStore {
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID
   ) -> FileTreeRuntimeTarget? {
+    if let targetOverride { return targetOverride(context) }
     guard
       let pane = remoteActionContext(context).lastTerminalLikePane,
       let resolved = pane.resolvedTerminalContext

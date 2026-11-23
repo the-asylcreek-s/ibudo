@@ -111,6 +111,7 @@ public struct FilePreviewPaneTextPresentation: Equatable {
 public struct FilePreviewPaneView: View {
   public let request: PaneContentRenderRequest
   public let state: FilePreviewPaneState
+  private let allowsViewerPaths: Bool
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
   private let composerProjection: WorkspaceTabComposerProjection?
@@ -130,6 +131,7 @@ public struct FilePreviewPaneView: View {
 
   public init(
     request: PaneContentRenderRequest,
+    allowsViewerPaths: Bool = true,
     state: FilePreviewPaneState,
     composerProjection: WorkspaceTabComposerProjection? = nil,
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
@@ -146,6 +148,7 @@ public struct FilePreviewPaneView: View {
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult
   ) {
     self.request = request
+    self.allowsViewerPaths = allowsViewerPaths
     self.state = state
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
@@ -233,7 +236,7 @@ public struct FilePreviewPaneView: View {
   }
 
   public var localFileActionsAvailable: Bool {
-    request.paneContent.filePreviewContext?.location.local != nil
+    allowsViewerPaths && request.paneContent.filePreviewContext?.location.local != nil
   }
 
   private var header: some View {
@@ -594,7 +597,7 @@ public struct FilePreviewPaneView: View {
   }
 
   private var markdownSourceLocation: LocalFileLocation? {
-    request.paneContent.filePreviewContext?.location.local
+    allowsViewerPaths ? request.paneContent.filePreviewContext?.location.local : nil
   }
 
   private var showsTextWrapToggle: Bool {
@@ -635,7 +638,7 @@ extension FilePreviewTextContent {
 
 extension String {
   fileprivate var markdownPathExtension: String? {
-    let pathExtension = URL(fileURLWithPath: self).pathExtension.lowercased()
+    let pathExtension = (self as NSString).pathExtension.lowercased()
     return ["md", "markdown"].contains(pathExtension) ? pathExtension : nil
   }
 }

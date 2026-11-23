@@ -185,7 +185,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
         ActionRequest(id: "settings.open"), context: remote.actionContext()))
     await fulfillment(of: [settingsOpened], timeout: 1)
 
-    for id: ActionID in ["workspace_tab.toggle_files_sidebar", "ssh.connect_profile"] {
+    for id: ActionID in ["file_preview.choose_local_file", "ssh.connect_profile"] {
       XCTAssertTrue(localDispatcher.registry.contains(id: id))
       XCTAssertFalse(remote.actionRegistry.contains(id: id))
       let result = try await localDispatcher.dispatchAsync(

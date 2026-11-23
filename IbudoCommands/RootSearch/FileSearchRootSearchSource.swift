@@ -5,15 +5,18 @@ public struct FileSearchRootSearchSource: Sendable {
   private let root: FileSearchRootIdentity?
   private let records: [FileSearchRecord]
   private let limit: Int
+  private let allowsViewerPaths: Bool
 
   public init(
     root: FileSearchRootIdentity?,
     records: [FileSearchRecord],
-    limit: Int = FileSearchPolicy.defaultQueryLimit
+    limit: Int = FileSearchPolicy.defaultQueryLimit,
+    allowsViewerPaths: Bool = true
   ) {
     self.root = root
     self.records = records
     self.limit = max(0, limit)
+    self.allowsViewerPaths = allowsViewerPaths
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -41,7 +44,7 @@ public struct FileSearchRootSearchSource: Sendable {
         payload: payload,
         enabled: true
       )
-      let commonSecondaryActions = [
+      var commonSecondaryActions = [
         RootSearchAction(
           title: "Copy Path",
           actionID: "file_tree.copy_path",
@@ -54,22 +57,26 @@ public struct FileSearchRootSearchSource: Sendable {
           payload: payload,
           enabled: true
         ),
-        RootSearchAction(
-          title: "Reveal in Finder",
-          actionID: "file_tree.reveal_in_finder",
-          payload: ["path": .string(record.absolutePath)],
-          enabled: true
-        ),
-        RootSearchAction(
-          title: "Open Externally",
-          actionID: "file_tree.open_externally",
-          payload: ["path": .string(record.absolutePath)],
-          enabled: true
-        ),
       ]
+      if allowsViewerPaths {
+        commonSecondaryActions += [
+          RootSearchAction(
+            title: "Reveal in Finder",
+            actionID: "file_tree.reveal_in_finder",
+            payload: ["path": .string(record.absolutePath)],
+            enabled: true
+          ),
+          RootSearchAction(
+            title: "Open Externally",
+            actionID: "file_tree.open_externally",
+            payload: ["path": .string(record.absolutePath)],
+            enabled: true
+          ),
+        ]
+      }
       let primaryAction: RootSearchAction
       let secondaryActions: [RootSearchAction]
-      if let nvimTarget = Self.availableNvimTarget(context),
+      if allowsViewerPaths, let nvimTarget = Self.availableNvimTarget(context),
         nvimTarget.supportedOpenModes.contains(.currentWindow)
       {
         primaryAction = Self.nvimAction(

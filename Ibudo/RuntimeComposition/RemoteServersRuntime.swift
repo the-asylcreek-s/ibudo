@@ -431,6 +431,7 @@ final class RemoteServersRuntime {
               load(row, at: endpoint)
             } else {
               entries[row.id]?.graph?.panels.setActive(false)
+              entries[row.id]?.graph?.files.invalidate()
               entries[row.id]?.status = .unavailable(
                 reason: "Could not save the workspace layout on \(row.displayName).")
             }

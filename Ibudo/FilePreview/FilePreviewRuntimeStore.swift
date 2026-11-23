@@ -59,7 +59,17 @@ final class FilePreviewRuntimeStore {
     models[paneID]
   }
 
-  func reconcile(workspaces: [FilePreviewRuntimeWorkspaceSnapshot]) async {
+  func removeAll() {
+    for model in models.values {
+      model.close()
+      textContainers.discard(model.paneID)
+    }
+    models.removeAll()
+  }
+
+  func reconcile(
+    workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false
+  ) async {
     var livePaneIDs = Set<PaneContentID>()
     let remoteLocations = Set(
       workspaces.flatMap { $0.tabs }.flatMap { $0.paneContents }
@@ -83,6 +93,12 @@ final class FilePreviewRuntimeStore {
               modelsToLoad.append(model)
             } else {
               model.updateContextWithoutReload(context)
+              if reloadInterrupted {
+                switch model.state {
+                case .idle, .loading: modelsToLoad.append(model)
+                case .ready, .failed: break
+                }
+              }
               if let location = context.location.remote,
                 remoteRuntime?.hasInvalidBinding(location) == true
               {
@@ -120,6 +136,7 @@ final class FilePreviewRuntimeStore {
     }
 
     for model in modelsToLoad {
+      if reloadInterrupted, model.isClosed || Task.isCancelled { continue }
       if await model.load() {
         emitContextUpdate(for: model)
       }

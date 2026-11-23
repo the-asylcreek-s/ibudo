@@ -10,21 +10,24 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public let searchSnapshot: FileTreePanelSearchSnapshot?
   public private(set) var isRefreshing: Bool
   public private(set) var compactFailure: FileTreePanelCompactFailure?
+  private let allowsViewerPaths: Bool
   public private(set) var remoteHelperRetryAvailable = false
   public private(set) var uploadProfileID: UUID?
 
   public init(
     state: FileTreePanelState = FileTreePanelState(
       directoryState: .unavailable(.noTerminalContext)),
-    searchSnapshot: FileTreePanelSearchSnapshot? = nil
+    searchSnapshot: FileTreePanelSearchSnapshot? = nil,
+    allowsViewerPaths: Bool = true
   ) {
     self.state = state
+    self.allowsViewerPaths = allowsViewerPaths
     self.searchSnapshot = searchSnapshot
     self.isRefreshing =
       Self.isInitialLoading(state.directoryState)
       || !state.refreshIdentities.isEmpty
     self.compactFailure = nil
-    self.header = state.rootContext.map(Self.header)
+    self.header = state.rootContext.map { Self.header($0, allowsViewerPaths: allowsViewerPaths) }
 
     switch state.directoryState {
     case .loaded(let listing, _):
@@ -54,7 +57,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public init(presentation: FileTreePanelPresentation) {
-    self.init(state: presentation.state, searchSnapshot: presentation.searchSnapshot)
+    self.init(
+      state: presentation.state, searchSnapshot: presentation.searchSnapshot,
+      allowsViewerPaths: presentation.allowsViewerPaths)
     self.isRefreshing = presentation.isRefreshing
     self.compactFailure = presentation.compactFailure
     self.remoteHelperRetryAvailable = presentation.remoteHelperRetryAvailable
@@ -97,7 +102,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     if hasNvimOpenActions {
       ids.insert("tool.nvim.open_file", at: 2)
     }
-    if isRemote {
+    if !viewerPathActionsAvailable {
       ids.removeAll { $0 == "file_tree.reveal_in_finder" || $0 == "file_tree.open_externally" }
     }
     return ids
@@ -107,8 +112,10 @@ public struct FileTreePanelModel: Equatable, Sendable {
     state.rootContext?.isRemote == true || state.directoryState == .unavailable(.remoteUnavailable)
   }
 
+  public var viewerPathActionsAvailable: Bool { allowsViewerPaths && !isRemote }
+
   public var hasNvimOpenActions: Bool {
-    !isRemote && state.rootContext?.sourcePaneHasNvimContext == true
+    viewerPathActionsAvailable && state.rootContext?.sourcePaneHasNvimContext == true
   }
 
   public var selectedEntryID: FileTreeEntryID? {
@@ -378,10 +385,13 @@ public struct FileTreePanelModel: Equatable, Sendable {
     }
   }
 
-  private static func header(_ context: FileTreeRootContext) -> FileTreePanelHeader {
+  private static func header(
+    _ context: FileTreeRootContext, allowsViewerPaths: Bool
+  ) -> FileTreePanelHeader {
     FileTreePanelHeader(
-      title: URL(fileURLWithPath: context.rootPath).lastPathComponent,
-      tooltip: context.isRemote ? context.rootPath : homeRelativePath(context.rootPath),
+      title: (context.rootPath as NSString).lastPathComponent,
+      tooltip: context.isRemote || !allowsViewerPaths
+        ? context.rootPath : homeRelativePath(context.rootPath),
       sourceDetail: sourceDetail(context)
     )
   }

@@ -24,6 +24,7 @@ final class ForwardedWorkspaceGraph {
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
   lazy var panels = ForwardedWorkspacePanels(graph: self)
+  lazy var files = ForwardedFilesRuntime(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -272,6 +273,7 @@ final class ForwardedWorkspaceGraph {
       sessionPersistenceCoordinator.scheduleWrite(reason: request.id.rawValue)
     }
     projection.refresh()
+    files.reconcile()
     switch request.id {
     case "workspace.select", "workspace.next", "workspace.previous", "workspace.create",
       "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
@@ -284,6 +286,7 @@ final class ForwardedWorkspaceGraph {
   var isDisplayed = false {
     didSet {
       panels.setActive(isDisplayed && servicesAvailable)
+      if isDisplayed { files.reconcile() } else { files.invalidate() }
       if !isDisplayed {
         surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
           false)
@@ -293,13 +296,13 @@ final class ForwardedWorkspaceGraph {
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
     guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
-    return panels.actionRefusal(id)
+    return files.actionRefusal(id) ?? panels.actionRefusal(id)
   }
 
   // These actions select within the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }
-    if ForwardedWorkspacePanels.sidebarActions.contains(id) { return true }
+    if ForwardedWorkspacePanels.sidebarActions.contains(id) || id == ForwardedFilesRuntime.sidebarAction { return true }
     switch id {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
@@ -407,7 +410,8 @@ final class ForwardedWorkspaceGraph {
       AnyView(Text(Self.unsupportedAction.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
     }
     var renderer = terminalBootstrap.paneContentRenderer(
-      renderFilePreview: placeholder, renderBrowser: placeholder, renderChanges: placeholder,
+      renderFilePreview: { [weak self] request in self?.files.renderPreview(request) ?? placeholder(request) },
+      renderBrowser: placeholder, renderChanges: placeholder,
       onObservedFocus: { [weak self] paneID in
         guard let self, let tabID = runtimeAccess.paneOwner(for: paneID)?.workspaceTabID else {
           return
@@ -432,7 +436,9 @@ final class ForwardedWorkspaceGraph {
         guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
           return .rejected(Self.offlineAction.diagnosticCode)
         }
-        guard pane == nil || pane?.kind == .terminal else {
+        guard pane == nil || pane?.kind == .terminal
+          || (pane?.kind == .filePreview && files.supports(ForwardedFilesRuntime.previewMethods))
+        else {
           return .rejected(Self.unsupportedAction.diagnosticCode)
         }
         let result = store.applyBonsplitLayoutSnapshot(
@@ -448,6 +454,7 @@ final class ForwardedWorkspaceGraph {
         let result = store.selectPaneContent(paneID, in: tabID)
         if case .focused = result {
           self?.sessionPersistenceCoordinator.recordObservedFocusMutation(reason: "pane.focus")
+          self?.files.reconcile()
         }
         return result
       },
@@ -465,6 +472,7 @@ final class ForwardedWorkspaceGraph {
       },
       recordDirectCloseMutation: { [weak self] in
         self?.sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.close")
+        self?.files.reconcile()
       },
       dispatchAction: { [weak self] request, confirmation in
         self?.dispatch(request, confirmation: confirmation) ?? .unavailable(Self.offlineAction)
@@ -520,6 +528,7 @@ final class ForwardedWorkspaceGraph {
     guard !suspended else { return }
     suspended = true
     panels.setActive(false)
+    files.invalidate()
     sessionWriter.suspendForwardedWrites()
     // Resolve a pending capture before another graph loads this installation's view state.
     sessionPersistenceCoordinator.flush(reason: "remote_suspended")
@@ -529,6 +538,7 @@ final class ForwardedWorkspaceGraph {
     guard !retired else { return }
     retired = true
     panels.setActive(false)
+    files.invalidate()
     sessionWriter.suspendForwardedWrites()
     terminalRuntimeRegistry.bindProcessExitHandler(nil)
     terminalRuntimeRegistry.bindMetadataHandler(nil)
