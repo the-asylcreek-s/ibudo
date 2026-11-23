@@ -112,7 +112,7 @@ final class RemoteServersRuntime {
   var workspaceSections: [WorkspaceSwitcherSection] {
     (snapshot?.servers ?? []).map { row in
       let entry = entries[row.id]
-      let status = entry?.status ?? Self.status(for: row)
+      let status = entry?.status ?? Self.status(for: row, viewerName: snapshot?.local.hostname)
       let workspaces =
         status == .connected
         ? (entry?.graph?.workspaceStore.workspaces ?? []).map {
@@ -321,7 +321,7 @@ final class RemoteServersRuntime {
         entry.generation = UUID()
         entry.endpoint = nil
         entry.graph?.suspend()
-        entry.status = Self.status(for: row)
+        entry.status = Self.status(for: row, viewerName: listing.local.hostname)
         entries[row.id] = entry
       }
     }
@@ -393,8 +393,16 @@ final class RemoteServersRuntime {
         entries[row.id]?.status = .connected
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
-        let reason = ServerSessionService.forwardedUnavailableReason(
-          for: error, serverName: row.displayName)
+        let reason: String
+        if case ServerServiceError.versionMismatch = error {
+          reason =
+            RemoteServerExplanation(
+              error: error, viewerName: snapshot?.local.hostname, remoteName: row.displayName
+            ).message
+        } else {
+          reason = ServerSessionService.forwardedUnavailableReason(
+            for: error, serverName: row.displayName)
+        }
         entries[row.id]?.status = .unavailable(reason: reason)
       }
       if entries[row.id]?.generation == generation { entries[row.id]?.loading = nil }
@@ -402,19 +410,34 @@ final class RemoteServersRuntime {
     entries[row.id] = entry
   }
 
-  private static func status(for row: RemoteServerRow) -> WorkspaceSwitcherSection.Status {
+  private static func status(
+    for row: RemoteServerRow, viewerName: String?
+  ) -> WorkspaceSwitcherSection.Status {
+    if let code = row.reason?.code, RemoteServerExplanation.isVersionMismatch(code) {
+      return .unavailable(
+        reason: RemoteServerExplanation(
+          code: code, viewerName: viewerName, remoteName: row.displayName
+        ).message)
+    }
     switch row.status {
     case .connecting: return .connecting
     case .offline:
-      guard let code = row.reason?.code else { return .offline }
-      if code == "version_mismatch" {
-        return .unavailable(reason: "Update Ibudo on \(row.displayName)")
-      }
-      if code == "connection_lost" { return .offline }
+      guard let code = row.reason?.code, code != "connection_lost" else { return .offline }
       return .unavailable(reason: RemoteServerExplanation(code: code).message)
     case .connected:
       return .unavailable(reason: "Could not verify the connection to \(row.displayName).")
     }
+  }
+
+  func explanation(for row: RemoteServerRow) -> RemoteServerExplanation? {
+    if let code = row.reason?.code {
+      return RemoteServerExplanation(
+        code: code, viewerName: snapshot?.local.hostname, remoteName: row.displayName)
+    }
+    if case .unavailable(let reason) = entries[row.id]?.status {
+      return RemoteServerExplanation(unavailable: reason)
+    }
+    return nil
   }
 
   func profiles() async throws -> [SSHProfile] {
@@ -425,7 +448,7 @@ final class RemoteServersRuntime {
     }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
   }
 
-  func add(profileID: UUID) async throws {
+  func add(profileID: UUID, targetName: String? = nil) async throws {
     let listing = try await service.list()
     guard !listing.value.servers.contains(where: { $0.profileID == profileID }) else { return }
     do {
@@ -433,7 +456,13 @@ final class RemoteServersRuntime {
     } catch {
       try Task.checkCancellation()
       switch error {
-      case ServerServiceError.remote, ServerServiceError.remoteWithPhase: throw error
+      case ServerServiceError.remote(let code, _),
+        ServerServiceError.remoteWithPhase(let code, _, _):
+        if RemoteServerExplanation.isVersionMismatch(code), let targetName {
+          throw RemoteServerExplanation(
+            error: error, viewerName: listing.value.local.hostname, remoteName: targetName)
+        }
+        throw error
       default: break
       }
       // The save may have committed before the Add reply was lost.

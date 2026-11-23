@@ -69,12 +69,14 @@ struct AddRemoteServerSheet: View {
     .task(id: attempt) {
       guard attempt != nil, let selection else { return }
       do {
-        try await runtime.add(profileID: selection)
+        let profile = profiles?.first { $0.id == selection }
+        let targetName = profile.map { $0.displayName.isEmpty ? $0.address : $0.displayName }
+        try await runtime.add(profileID: selection, targetName: targetName)
         try Task.checkCancellation()
         dismiss()
       } catch {
         guard !Task.isCancelled else { return }
-        failure = RemoteServerExplanation(error: error)
+        failure = error as? RemoteServerExplanation ?? RemoteServerExplanation(error: error)
         attempt = nil
       }
     }
@@ -126,9 +128,11 @@ struct RemoteServerDetailsSheet: View {
       LabeledContent("Server", value: initialRow.displayName)
       LabeledContent("Target", value: row?.target ?? initialRow.target ?? "Unavailable")
       if let row {
-        LabeledContent("Status", value: row.status.title)
-        if let reason = row.reason {
-          RemoteServerExplanationView(explanation: .init(code: reason.code))
+        let explanation = runtime.explanation(for: row)
+        LabeledContent(
+          "Status", value: row.status == .connected && explanation != nil ? "Unavailable" : row.status.title)
+        if let explanation {
+          RemoteServerExplanationView(explanation: explanation)
         }
       } else {
         Text(runtime.loadFailed ? "Could not load servers. Reconnecting…" : "Server unavailable.")
@@ -143,7 +147,7 @@ struct RemoteServerDetailsSheet: View {
           failure = nil
           Task {
             defer { retrying = false }
-            do { try await runtime.retry(initialRow.id) } catch {
+            do { try await runtime.retry(serverID: initialRow.installationID) } catch {
               failure = RemoteServerExplanation(error: error)
             }
           }

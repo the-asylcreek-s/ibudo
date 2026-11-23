@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -185,5 +186,121 @@ func TestRemoteServersHostService(t *testing.T) {
 	saved, err := loadRemoteServers(registry.path, h.identity.ServerID)
 	if err != nil || len(saved) != 0 {
 		t.Fatalf("remove was not persisted: %+v, %v", saved, err)
+	}
+}
+
+func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
+	for _, fixture := range remoteVersionFixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			fake, _, versions := fakeRemoteSSH(t)
+			setVersions := func(terminal, host int) {
+				t.Helper()
+				if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", terminal, host), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setVersions(fixture.terminal, fixture.host)
+
+			dir := t.TempDir()
+			h, err := newHostServices(dir, "local-epoch")
+			if err != nil {
+				t.Fatal(err)
+			}
+			attemptStarted := make(chan struct{})
+			proceed := make(chan struct{})
+			var holdRetry atomic.Bool
+			registryPath := filepath.Join(dir, "remote-servers.json")
+			start := func() *remoteServers {
+				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate,
+					func(_ context.Context, id string) (sshProfile, string) {
+						return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+					},
+					func(ctx context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
+						if holdRetry.Load() {
+							close(attemptStarted)
+							select {
+							case <-proceed:
+							case <-ctx.Done():
+								return nil, remoteServerFailure{"connection_lost", "connect"}
+							}
+						}
+						return connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, profile)
+					})
+				t.Cleanup(registry.close)
+				h.remoteServers = registry
+				return registry
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			owner := context.WithValue(ctx, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+			call := func(method, payload string) hostResponse {
+				return h.execute(owner, hostRequest{
+					Version: hostProtocolVersion, ID: "test", Identity: &h.identity,
+					Method: method, Payload: json.RawMessage(payload),
+				})
+			}
+			registry := start()
+			add := call("servers.add", `{"profileID":"`+testRemoteProfileID+`"}`)
+			if add.Error == nil || add.Error.Code != fixture.code || add.Error.Phase != "checkVersion" || add.Result != nil {
+				t.Fatalf("Add mismatch returned %+v", add)
+			}
+			if rows, code := registry.list(); code != "" || len(rows) != 0 {
+				t.Fatalf("Add exposed rows: %+v, %q", rows, code)
+			}
+			if _, err := os.Stat(registryPath); !os.IsNotExist(err) {
+				t.Fatalf("Add created registry state: %v", err)
+			}
+			registry.close()
+
+			pin := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "Mini", testRemoteInstallation}
+			if err := saveRemoteServers(registryPath, []savedRemoteServer{pin}); err != nil {
+				t.Fatal(err)
+			}
+			registry = start()
+			wait := func(status string) remoteServerRow {
+				t.Helper()
+				for {
+					listing := call("servers.list", "{}")
+					var result struct{ Servers []remoteServerRow }
+					if listing.Error != nil || json.Unmarshal(listing.Result, &result) != nil || len(result.Servers) != 1 {
+						t.Fatalf("unexpected listing: %+v", listing)
+					}
+					if row := result.Servers[0]; row.Status == status {
+						return row
+					}
+					if changed := call("changes.wait", fmt.Sprintf(`{"after":%d}`, listing.Revision)); changed.Error != nil {
+						t.Fatal(changed.Error)
+					}
+				}
+			}
+			assertMismatch := func(row remoteServerRow) {
+				t.Helper()
+				if row.Endpoint != nil || row.Reason == nil || row.Reason.Code != fixture.code || row.savedRemoteServer != pin {
+					t.Fatalf("unexpected mismatch row: %+v", row)
+				}
+			}
+			assertMismatch(wait("offline"))
+
+			holdRetry.Store(true)
+			// The automatic attempt retains the mismatch and does not expose the old endpoint.
+			select {
+			case <-attemptStarted:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			assertMismatch(wait("connecting"))
+			holdRetry.Store(false)
+			close(proceed)
+			assertMismatch(wait("offline"))
+			setVersions(protocolVersion, hostProtocolVersion)
+			if result := call("servers.retry", `{"id":"`+pin.ID+`"}`); result.Error != nil {
+				t.Fatal(result.Error)
+			}
+			reconnected := wait("connected")
+			if reconnected.Endpoint == nil || reconnected.Endpoint.Epoch != testRemoteEpoch ||
+				reconnected.Reason != nil || reconnected.savedRemoteServer != pin {
+				t.Fatalf("Retry did not reconnect to the matching pin: %+v", reconnected)
+			}
+		})
 	}
 }

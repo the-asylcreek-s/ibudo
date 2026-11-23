@@ -7,6 +7,7 @@ public protocol ServerServiceTransport: Sendable {
 
 /// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
+  private static let protocolVersion = 1
   private let transport: any ServerServiceTransport
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
@@ -72,7 +73,8 @@ public struct ServerServiceClient: Sendable {
   ) async throws -> Response<Result> {
     let request = Envelope(
       service: Request(
-        version: 1, id: id, identity: identity, method: method, payload: payload))
+        version: Self.protocolVersion, id: id, identity: identity, method: method, payload: payload)
+    )
     let encoded = try JSONEncoder().encode(request)
     guard encoded.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
     let data = try await transport.exchange(encoded, timeout: timeout)
@@ -80,14 +82,21 @@ public struct ServerServiceClient: Sendable {
     guard data.count <= UnixServerServiceTransport.responseLimit else {
       throw ServerServiceError.tooLarge
     }
-    let header = try JSONDecoder().decode(Header.self, from: data)
+    let decoder = JSONDecoder()
+    let header = try decoder.decode(Header.self, from: data)
     if header.type == "error", header.message == "attach first" {
       throw ServerServiceError.unsupported
     }
-    guard header.type == "service" else { throw ServerServiceError.invalidResponse }
-    let response = try JSONDecoder().decode(Reply<Result>.self, from: data).service
-    guard response.version == 1 else { throw ServerServiceError.unsupported }
-    guard response.id == id else { throw ServerServiceError.requestMismatch }
+    guard header.type == "service", let envelope = header.service else {
+      throw ServerServiceError.invalidResponse
+    }
+    guard envelope.id == id else { throw ServerServiceError.requestMismatch }
+    if let mismatch = ServerWireVersionMismatch(
+      viewer: Self.protocolVersion, remote: envelope.version)
+    {
+      throw ServerServiceError.versionMismatch(mismatch)
+    }
+    let response = try decoder.decode(Reply<Result>.self, from: data).service
     guard !response.identity.serverID.isEmpty, !response.identity.epoch.isEmpty else {
       throw ServerServiceError.invalidResponse
     }
@@ -119,16 +128,19 @@ public struct ServerServiceClient: Sendable {
   private struct Header: Decodable {
     let type: String
     let message: String?
+    let service: ReplyHeader?
   }
   private struct Reply<R: Decodable>: Decodable { let service: Response<R> }
+  private struct ReplyHeader: Decodable {
+    let version: Int
+    let id: String
+  }
   private struct RemoteError: Decodable {
     let code: String
     let message: String
     let phase: String?
   }
   private struct Response<R: Decodable>: Decodable {
-    let version: Int
-    let id: String
     let identity: ServerIdentity
     let revision: UInt64
     let result: R?

@@ -41,7 +41,7 @@ public struct ServerSessionService: Sendable {
   public static func forwardedUnavailableReason(for error: Error, serverName: String) -> String {
     switch error {
     case ServerServiceError.unsupported, ServerServiceError.remote("unsupported_method", _):
-      return "Update Ibudo on \(serverName)"
+      return "Update Ibudo on \(serverName)."
     case ServerServiceError.staleIdentity:
       return "The connection to \(serverName) changed."
     case ServerServiceError.remote("storage_bootstrap_required", _):

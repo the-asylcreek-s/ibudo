@@ -560,6 +560,63 @@ final class RemoteServersRuntimeTests: XCTestCase {
     }
   }
 
+  func testVersionMismatchSharesCopyAndBlocksGraphCreationAndSaving() async throws {
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "remote-process")
+    let viewer = ServerIdentity(serverID: "local", epoch: "local-process")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let remote = SessionPersistenceTransport(replies: [.layout("first", rows)], identity: owner)
+    let local = LocalRequestSpy()
+    var mismatch = true
+    let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
+      if mismatch { throw ServerServiceError.versionMismatch(.viewerLower) }
+      return try await Self.load(remote, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    let id = UUID()
+    let addFailure = RemoteServerExplanation(
+      error: ServerServiceError.remoteWithPhase(
+        code: "viewer_version_lower", message: "", phase: "checkVersion"),
+      viewerName: "viewer", remoteName: "Mini")
+    XCTAssertEqual(addFailure.message, "Update Ibudo on viewer (this Mac).")
+    XCTAssertEqual(addFailure.phase, .checkVersion)
+    XCTAssertEqual(
+      RemoteServerExplanation(code: "remote_version_lower", remoteName: "Mini").message,
+      "Update Ibudo on Mini.")
+    XCTAssertEqual(
+      RemoteServerExplanation(code: "version_mismatch").message,
+      "The Macs use different protocol versions. Update Ibudo on the older Mac.")
+
+    runtime.apply(try listing(id, owner: owner), identity: viewer)
+    let blocked = WorkspaceSwitcherSection.Status.unavailable(reason: addFailure.message)
+    try await waitUntil { runtime.workspaceSections.first?.status == blocked }
+    XCTAssertNil(runtime.graph(for: owner.serverID))
+    let failedRow = try XCTUnwrap(runtime.snapshot?.servers.first)
+    XCTAssertEqual(runtime.explanation(for: failedRow)?.message, addFailure.message)
+
+    mismatch = false
+    try await runtime.retry(serverID: owner.serverID)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let selection = ServerResourceReference(serverID: owner.serverID, resourceID: "base")
+    assertSuccess(runtime.dispatchSwitcherAction(.select(selection), confirmation: .none))
+    let active = try XCTUnwrap(runtime.activeGraph)
+
+    runtime.apply(
+      try listing(id, owner: owner, connected: false, reason: "viewer_version_lower"),
+      identity: viewer)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, blocked)
+    XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
+    XCTAssertNil(runtime.connectedGraph(for: owner.serverID))
+    XCTAssertEqual(
+      active.dispatch(ActionRequest(id: "workspace.create")),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+
+    await runtime.finishWorkspaceSaving()
+    let submissions = await remote.submissions.map(\.method)
+    let localRequests = await local.requests
+    XCTAssertEqual(submissions, ["read"])
+    XCTAssertEqual(localRequests, 0)
+  }
+
   func testRemoveDiscardsAnInFlightLayoutRead() async throws {
     let transport = SessionPersistenceTransport(
       replies: [
@@ -622,17 +679,17 @@ final class RemoteServersRuntimeTests: XCTestCase {
 
   private func listing(
     _ id: UUID?, owner: ServerIdentity, connected: Bool = true,
-    socket: String = "/fixture/first.sock"
+    socket: String = "/fixture/first.sock", reason: String? = nil
   ) throws -> RemoteServersSnapshot {
     let servers: [[String: Any]] =
       id.map {
-        [
-          [
-            "id": $0.uuidString, "profileID": Stub.profileID.uuidString, "displayName": "Mini",
-            "installationID": owner.serverID, "status": connected ? "connected" : "offline",
-            "endpoint": ["socketPath": socket, "epoch": owner.epoch],
-          ]
+        var row: [String: Any] = [
+          "id": $0.uuidString, "profileID": Stub.profileID.uuidString, "displayName": "Mini",
+          "installationID": owner.serverID, "status": connected ? "connected" : "offline",
         ]
+        if connected { row["endpoint"] = ["socketPath": socket, "epoch": owner.epoch] }
+        if let reason { row["reason"] = ["code": reason] }
+        return [row]
       } ?? []
     return try JSONDecoder().decode(
       RemoteServersSnapshot.self,

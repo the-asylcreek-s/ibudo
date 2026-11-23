@@ -252,7 +252,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
         _ = try await load(transport, hostDefaults: hostDefaults, methods: methods)
         XCTFail("Expected missing capability to block loading")
       } catch {
-        XCTAssertEqual(reason(error), "Update Ibudo on mini")
+        XCTAssertEqual(reason(error), "Update Ibudo on mini.")
       }
     }
     do {

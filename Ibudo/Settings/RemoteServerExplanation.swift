@@ -1,22 +1,45 @@
 import IbudoCore
 
-struct RemoteServerExplanation {
+struct RemoteServerExplanation: Error {
   let message: String
   let fix: String
   let phase: RemoteServerPhase?
 
-  init(error: Error) {
+  init(error: Error, viewerName: String? = nil, remoteName: String? = nil) {
+    let code: String
+    let phase: RemoteServerPhase?
+
     switch error {
-    case ServerServiceError.remoteWithPhase(let code, _, let phase):
-      self.init(code: code, phase: RemoteServerPhase(rawValue: phase))
-    case ServerServiceError.remote(let code, _):
-      self.init(code: code)
+    case ServerServiceError.remoteWithPhase(let reason, _, let failedPhase):
+      code = reason
+      phase = RemoteServerPhase(rawValue: failedPhase)
+    case ServerServiceError.remote(let reason, _):
+      code = reason
+      phase = nil
+    case ServerServiceError.versionMismatch(let mismatch):
+      code = mismatch.rawValue
+      phase = .checkVersion
     default:
-      self.init(code: "local_unavailable")
+      code = "local_unavailable"
+      phase = nil
     }
+    self.init(code: code, phase: phase, viewerName: viewerName, remoteName: remoteName)
   }
 
-  init(code: String, phase: RemoteServerPhase? = nil) {
+  static func isVersionMismatch(_ code: String) -> Bool {
+    code == "version_mismatch" || ServerWireVersionMismatch(rawValue: code) != nil
+  }
+
+  init(unavailable message: String) {
+    self.message = message
+    fix = "Then retry."
+    phase = nil
+  }
+
+  init(
+    code: String, phase: RemoteServerPhase? = nil, viewerName: String? = nil,
+    remoteName: String? = nil
+  ) {
     self.phase = phase
     (message, fix) =
       switch code {
@@ -39,8 +62,15 @@ struct RemoteServerExplanation {
         )
       case "server_not_running":
         ("Ibudo is not running on the other Mac.", "Open Ibudo on that Mac, then retry.")
+      case ServerWireVersionMismatch.viewerLower.rawValue:
+        (
+          viewerName.map { "Update Ibudo on \($0) (this Mac)." } ?? "Update Ibudo on this Mac.",
+          "Then retry."
+        )
+      case ServerWireVersionMismatch.remoteLower.rawValue:
+        ("Update Ibudo on \(remoteName ?? "the other Mac").", "Then retry.")
       case "version_mismatch":
-        ("The Macs use different protocol versions.", "Update Ibudo on the older Mac, then retry.")
+        ("The Macs use different protocol versions. Update Ibudo on the older Mac.", "Then retry.")
       case "identity_mismatch":
         (
           "A different Ibudo installation answered.",
