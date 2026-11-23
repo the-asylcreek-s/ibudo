@@ -14,6 +14,8 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var commandCancels = 0
   private let session: SessionPersistenceTransport?
   private let advertisesGit: Bool
+  private let previewText: String?
+  private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
   private var suspendedStatus: CheckedContinuation<Void, Never>?
@@ -32,12 +34,13 @@ actor GitOwnerFixture: ServerServiceTransport {
 
   init(
     identity: ServerIdentity, file: String, session: SessionPersistenceTransport? = nil,
-    advertisesGit: Bool = true
+    advertisesGit: Bool = true, previewText: String? = nil
   ) {
     self.identity = identity
     self.file = file
     self.session = session
     self.advertisesGit = advertisesGit
+    self.previewText = previewText
   }
 
   func changeFile(to file: String) {
@@ -115,9 +118,25 @@ actor GitOwnerFixture: ServerServiceTransport {
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ] : []),
+        ] : []) + (previewText == nil ? [] : ["files.stat", "files.read"]),
         "hostDefaults": true,
       ]
+    case "files.stat", "files.read":
+      fileRequests.append(method)
+      XCTAssertEqual(
+        frame["identity"] as? [String: String],
+        ["serverID": identity.serverID, "epoch": identity.epoch])
+      XCTAssertEqual(payload["root"] as? String, root)
+      XCTAssertEqual(payload["path"] as? String, root + "/" + file)
+      let data = Data(try XCTUnwrap(previewText).utf8)
+      if method == "files.stat" {
+        result = ["kind": "file", "size": data.count]
+      } else {
+        result = [
+          "kind": "file", "size": data.count, "offset": 0, "data": data.base64EncodedString(),
+          "revision": "preview", "hasMore": false,
+        ]
+      }
     case "git.command.start":
       result = try await start(payload)
     case "git.command.page":

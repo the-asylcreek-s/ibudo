@@ -218,6 +218,7 @@ final class ForwardedWorkspaceGraph {
         }
         ownerReportedDirectories[paneID] = path
         git?.scheduleReconcile()
+        files.reconcile()
       default: break
       }
     }

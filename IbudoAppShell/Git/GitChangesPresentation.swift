@@ -135,7 +135,8 @@ struct GitSidebarFileHeader: View {
       ForEach(GitSidebarFileAction.allCases, id: \.self) { action in
         if provider.allowsViewerFiles
           ? context.repositoryID.endpoint == .local || !action.requiresLocalFile
-          : action.isPathCopy
+          : action.isPathCopy || (action == .openPreview
+            && provider.allowsOwnerFilePreview && context.repositoryID.endpoint == .local)
         {
           Button(action.title) { actionFailure = provider.performFileAction(context, row.path, action) }
             .disabled(!isEnabled)

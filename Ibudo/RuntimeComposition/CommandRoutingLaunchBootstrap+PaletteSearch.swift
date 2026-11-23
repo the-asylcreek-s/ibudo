@@ -10,6 +10,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func forwardedReadySections(
     _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph
   ) -> [RootSearchSection] {
+    graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
+      controller?.refreshResultsIfOpen()
+    }
     let context = rootSearchContext(graph.actionContext(focusedWindowID: "main-window"))
     return RootSearchEngine().search(
       query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,

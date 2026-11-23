@@ -76,6 +76,14 @@ final class ForwardedGitRuntime {
       bonsplitWorkspaceTabSurfaceRegistry: surfaces, supportsComposerComments: false,
       refreshWorkspaceProjection: { [weak graph] in graph?.refreshGitProjection() })
     coordinator.nativeConflictStore = store
+    if graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true {
+      coordinator.openNativeFilePreview = { [weak self] paneID, captured, _, path in
+        guard let self, let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+          let tabID = owner.workspaceTabID
+        else { return "The Changes pane is no longer available." }
+        return openPreview(captured.repositoryID, path: path, workspaceID: owner.workspaceID, tabID: tabID)
+      }
+    }
     return coordinator
   }()
 
@@ -104,6 +112,14 @@ final class ForwardedGitRuntime {
     persistence = graph.sessionPersistenceCoordinator
     self.trace = trace
     server = ServerGitService(client: graph.serviceClient)
+    if graph.files.supports(ForwardedFilesRuntime.previewMethods) {
+      store.openSidebarFilePreview = { [weak self] captured, path in
+        guard let self else { return "The repository context is unavailable." }
+        return openPreview(
+          captured.repositoryID, path: path, workspaceID: captured.workspaceID,
+          tabID: captured.workspaceTabID)
+      }
+    }
     store.branchPresentationHandler = { [weak self] presentation in
       guard let self, isCurrent else { return }
       scheduleGitBranchInputModalPresentation(
@@ -186,6 +202,28 @@ final class ForwardedGitRuntime {
       tabStore: graph.tabStoreForGit,
       focusPane: { paneID, tabID, _ in _ = graph.claimFocus(paneID, in: tabID) },
       activateFile: { paneID, path in diff.activateChangesFile(path, for: paneID, mode: mode) })
+  }
+
+  private func openPreview(
+    _ repository: GitRepositoryID, path: String, workspaceID: WorkspaceID, tabID: WorkspaceTabID
+  ) -> String? {
+    guard let graph, isCurrent, repository.endpoint == .local else {
+      return "File preview is unavailable."
+    }
+    let context = graph.actionContext()
+    guard context.workspace?.id == workspaceID, context.workspaceTab?.id == tabID else {
+      return "The workspace context changed. Retry from the current file list."
+    }
+    let result = graph.dispatch(
+      ActionRequest(id: "file_preview.open", payload: [
+        "path": .string(path), "root_path": .string(repository.root),
+      ]), context: context)
+    switch result {
+    case .succeeded: return nil
+    case .unavailable(let error): return error.reason
+    case .failed(let error): return error.message
+    case .requiresConfirmation: return "File preview is unavailable."
+    }
   }
 
   func openNativeDiff(_ context: ActionContextSnapshot, targetID: String, stash: Bool)

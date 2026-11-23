@@ -267,31 +267,91 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(requests.filter { $0 == "files.search" }.count, 2)
   }
 
+  func testOwnerDirectoryReportRetargetsFilesAndAnOpenPalette() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/needle-before.txt": "before", "/moved/needle-after.txt": "after"])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, remoteAdapter: adapter)
+    let shown = graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
+    try await waitForFiles {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
+        .map(\.entry.absolutePath) == ["/repo/needle-before.txt"]
+    }
+    let palette = local.commandPaletteController
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("needle")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.filter { $0.kind == .file }.map(\.title), ["needle-before.txt"])
+
+    adapter.emitMetadata("files-terminal", .workingDirectory("file://owner/moved"))
+    try await waitForFiles {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
+        .map(\.entry.absolutePath) == ["/moved/needle-after.txt"]
+        && palette.flatRows.filter { $0.kind == .file }.map(\.title) == ["needle-after.txt"]
+    }
+  }
+
   func testPaletteConfirmationCannotSurviveLeavingAndReturningToTheOwner() async throws {
+    try await checkPaletteCloseConfirmation(switchWithinGraph: false)
+  }
+
+  func testPaletteConfirmationCannotCloseAPaneAfterSelectingAnotherWorkspaceOnSameOwner()
+    async throws
+  {
+    try await checkPaletteCloseConfirmation(switchWithinGraph: true)
+  }
+
+  private func checkPaletteCloseConfirmation(switchWithinGraph: Bool) async throws {
     let rows = try Self.workspaceRows(secondPane: true)
-    let owner = FilesOwnerFixture(replies: [
-      .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("closed"),
-    ])
+    let replies: [SessionPersistenceTransport.Reply] =
+      [.layout("remote", ServerSessionSnapshot(rows: rows))]
+      + (switchWithinGraph ? [.mutation("created")] : []) + [.mutation("closed")]
+    let owner = FilesOwnerFixture(replies: replies)
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let prompt = ActionConfirmationPrompt(
       title: "Close terminal?", message: "A job is running.", destructive: true)
     adapter.closeResults["files-terminal"] = .requiresConfirmation(prompt)
     var onConfirm: (() -> Void)?
     var shown = false
-    let (local, graph) = try await makeRuntime(owner: owner, remoteAdapter: adapter) { received in
+    var closeDispatches = 0
+    let (local, graph) = try await makeRuntime(
+      owner: owner, remoteAdapter: adapter,
+      postDispatchObserver: { request, _ in
+        if request.id == "pane.close" { closeDispatches += 1 }
+      }
+    ) { received in
       XCTAssertEqual(received.id, prompt.id)
       shown = true
       onConfirm?()
       return true
     }
+    let workspaceA = graph.workspaceStore.selectedWorkspaceID
+    let workspaceB: WorkspaceID?
+    let panesInB: [PaneContentRecord]?
+    if switchWithinGraph {
+      guard case .succeeded = graph.dispatch(ActionRequest(id: "workspace.create")) else {
+        return XCTFail("Workspace B could not be created")
+      }
+      workspaceB = graph.workspaceStore.selectedWorkspaceID
+      XCTAssertNotEqual(workspaceB, workspaceA)
+      panesInB = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+      let selected = local.remoteServers.dispatchSwitcherAction(
+        .select(.init(serverID: graph.serverID, resourceID: workspaceA.rawValue)),
+        confirmation: .none)
+      XCTAssertEqual(selected, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
+    } else {
+      workspaceB = nil
+      panesInB = nil
+    }
+    let storeA = graph.workspaceStore.selectedTabStore
     onConfirm = { [weak local, weak graph] in
       guard let local, let graph else { return XCTFail("Missing workspace") }
-      local.remoteServers.activateLocal()
+      if !switchWithinGraph { local.remoteServers.activateLocal() }
       let result = local.remoteServers.dispatchSwitcherAction(
-        .select(
-          .init(
-            serverID: graph.serverID,
-            resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+        .select(.init(serverID: graph.serverID, resourceID: (workspaceB ?? workspaceA).rawValue)),
         confirmation: .none)
       XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
     }
@@ -305,12 +365,18 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     XCTAssertTrue(shown)
+    XCTAssertEqual(closeDispatches, 1, "Only the unconfirmed request may reach dispatch")
     XCTAssertFalse(
       adapter.closeRequests.contains { _, reason in
         if case .userConfirmed = reason { return true }
         return false
       })
-    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, 2)
+    XCTAssertEqual(storeA.selectedTab?.paneContents.count, 2)
+    if let workspaceB {
+      XCTAssertTrue(local.remoteServers.activeGraph === graph)
+      XCTAssertEqual(graph.workspaceStore.selectedWorkspaceID, workspaceB)
+      XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents, panesInB)
+    }
   }
 
   private static func workspaceRows(secondPane: Bool = false) throws -> SessionRowSnapshot {
@@ -337,6 +403,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
     owner: FilesOwnerFixture? = nil, methods: Set<String> = [],
     remoteAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
+    postDispatchObserver: ActionPostDispatchObserver? = nil,
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false }
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     let processState = FilesFixtureProcessState()
@@ -351,6 +418,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       confirmPaletteAction: confirmPaletteAction,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: localClient),
+      postDispatchObserver: postDispatchObserver,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     let runtime = RemoteServersRuntime(client: localClient) { _, epoch in
       let info = try JSONDecoder().decode(

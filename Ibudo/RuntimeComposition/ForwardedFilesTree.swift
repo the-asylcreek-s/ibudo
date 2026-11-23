@@ -13,6 +13,7 @@ final class ForwardedFilesTree {
   private let service: ServerFilesService
   private weak var graph: ForwardedWorkspaceGraph?
   private var target: FileTreeRuntimeTarget?
+  @ObservationIgnored var onRootChanged: (() -> Void)?
   private var visibleTarget: FileTreeRuntimeTarget?
   private var scan: LocalFileSearchIndexResult?
   @ObservationIgnored private var lastPaletteSearchSession: Int?
@@ -46,7 +47,7 @@ final class ForwardedFilesTree {
         : context.lastTerminalLikePane?.id ?? context.selectedPane?.id
     else { return nil }
     let source = tab.paneContents.first { $0.id == sourceID }
-    let directory = source?.terminalContext?.requestedCWD
+    let directory = source.flatMap { graph.ownerDirectory(for: $0)?.path }
     guard
       let path = (directory.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) })
         ?? (try? FileTreePolicy.validateLocalAbsolutePath(graph.handshake.info.home))
@@ -64,7 +65,9 @@ final class ForwardedFilesTree {
     }
     let context = graph.actionContext()
     let next = Self.rootTarget(graph: graph, context: context)
-    if !Self.sameRoot(target, next) {
+    let rootChanged = !Self.sameRoot(target, next)
+    defer { if rootChanged { onRootChanged?() } }
+    if rootChanged {
       target = next
       clearSearch()
     }

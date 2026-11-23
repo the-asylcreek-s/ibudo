@@ -23,6 +23,7 @@ public enum GitSidebarFileAction: CaseIterable, Sendable {
 
 public struct GitSidebarDiffProvider: Sendable {
   public var allowsViewerFiles = true
+  public var allowsOwnerFilePreview = false
   public var diagnose: @MainActor @Sendable (GitFocusedRepoContext, GitSidebarDiagnostic) -> Void = { _, _ in }
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
