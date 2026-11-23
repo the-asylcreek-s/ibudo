@@ -1,0 +1,552 @@
+import AppKit
+import Darwin
+import Foundation
+import IbudoBrowserRuntime
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import XCTest
+import os
+
+@testable import IbudoTerminalRuntime
+
+@MainActor
+final class ForwardedPaneOwnershipTests: XCTestCase {
+  private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
+  private let trace = RuntimeTraceRecorder(lineSink: { _ in })
+
+  func testBrowserPaneUsesTheRemoteLayoutAfterSwitchingToThisMac() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let local = try makeLocal(rows)
+    XCTAssertSuccess(
+      local.actionDispatcher.dispatch(
+        ActionRequest(id: "browser.open_url"), context: local.currentActionContext()))
+    let localPanes = try XCTUnwrap(local.workspaceTabStore.selectedTab?.paneContents)
+    let localBrowser = try XCTUnwrap(localPanes.first { $0.kind == .browser })
+
+    let owner = OwnerPaneService(rows: rows)
+    let loaded = try await load(owner)
+    let factory = TestBrowserWebViewFactory()
+    let graph = try makeGraph(loaded, browserFactory: factory)
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    _ = graph.selectedSurface()
+    XCTAssertSuccess(graph.dispatch(ActionRequest(id: "browser.open_url")))
+    let pane = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .browser })
+    XCTAssertEqual(pane.id, localBrowser.id)
+    try await wait("initial browser layout") {
+      await owner.layout.submissions.last?.snapshot?.paneTabs.contains {
+        $0.id == pane.id.rawValue && $0.kind == "browser"
+      } == true
+    }
+
+    let navigation = ActionRequest(
+      id: "browser.open_url",
+      payload: [
+        "pane_id": .string(pane.id.rawValue), "url": .string("https://example.invalid/first"),
+      ])
+    XCTAssertSuccess(graph.dispatch(navigation))
+    let webView = try XCTUnwrap(factory.webViews.first)
+    let callback = try XCTUnwrap(webView.metadataHandler)
+    graph.isDisplayed = false
+    local.remoteServers.activateLocal()
+    callback(
+      BrowserRuntimeMetadata(
+        paneContentID: pane.id, profileID: .default,
+        navigationGeneration: webView.navigationGeneration,
+        url: URL(string: "https://example.invalid/late"), title: "Late owner page",
+        isLoading: false,
+        estimatedProgress: 1, canGoBack: true, canGoForward: false, committed: true))
+    XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)
+    XCTAssertEqual(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.id == pane.id }?
+        .browserContext?.currentURL?.absoluteString, "https://example.invalid/late")
+    try await wait("browser navigation layout") {
+      await owner.layout.submissions.last?.snapshot?.paneTabs.contains {
+        $0.id == pane.id.rawValue && $0.payload.contains("example.invalid")
+          && $0.payload.contains("late")
+      } == true
+    }
+  }
+
+  func testManagedSSHConnectResolvesTheProfileThroughTheRemoteOwner() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let localService = ViewerPaneService()
+    let local = try makeLocal(rows, service: localService)
+    XCTAssertSuccess(
+      local.actionDispatcher.dispatch(
+        ActionRequest(id: "browser.open_url"), context: local.currentActionContext()))
+    let localPanes = try XCTUnwrap(local.workspaceTabStore.selectedTab?.paneContents)
+    let duplicate = try XCTUnwrap(localPanes.first { $0.kind == .browser })
+
+    let owner = OwnerPaneService(rows: rows)
+    let socket = try TerminalAttachFixture(owner: owner.identity)
+    let connection = ServerConnection.forwarded(
+      .init(
+        socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+        expectedEpoch: owner.identity.epoch))
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: connection, makeServerStatusView: { _, _, _ in NSView() })
+    let loaded = try await load(owner)
+    let root = makeViewStateRoot()
+    let graph = try makeGraph(loaded, adapter: adapter, viewStateRoot: root)
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    _ = graph.selectedSurface()
+    let profileRequest = ActionRequest(
+      id: "ssh.connect_profile",
+      payload: [
+        "profile_id": .string(OwnerPaneService.profileID.uuidString)
+      ])
+    XCTAssertSuccess(try await graph.dispatchAsync(profileRequest))
+    let pane = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+        .first { $0.kind == .sshTerminal })
+    XCTAssertEqual(pane.id, duplicate.id)
+
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 1)
+    let submissions = await owner.layout.submissions
+    let savedPayloads = submissions.compactMap { submission in
+      submission.snapshot?.paneTabs.first { $0.id == pane.id.rawValue }?.payload
+    }
+    XCTAssertTrue(savedPayloads.contains { $0.contains("pendingServerConnection") })
+    XCTAssertTrue(savedPayloads.contains { $0.contains("serverResource") })
+    let remoteSnapshot = try XCTUnwrap(submissions.last?.snapshot)
+    let remoteRevision = "layout-\(submissions.count - 1)"
+
+    graph.isDisplayed = false
+    try await wait("switch-away detach") { socket.detaches == 1 }
+    let callsBeforeReturn = await owner.connectionReads
+    try await Task.sleep(for: .milliseconds(550))
+    let callsWhileHidden = await owner.connectionReads
+    XCTAssertEqual(callsBeforeReturn, callsWhileHidden)
+    XCTAssertEqual(socket.operations.filter { $0 == "terminate" }, [])
+
+    graph.isDisplayed = true
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 2)
+    graph.retire()
+    try await wait("retirement detach") { socket.detaches == 2 }
+    let closesAfterRetire = await owner.closed
+    XCTAssertEqual(closesAfterRetire, 0)
+
+    let restoredLayout = try JSONDecoder().decode(
+      ServerSessionService.ReadResult.self,
+      from:
+        JSONSerialization.data(withJSONObject: [
+          "snapshot": JSONSerialization.jsonObject(with: JSONEncoder().encode(remoteSnapshot)),
+          "sessionRevision": remoteRevision, "resetTerminals": [],
+        ]))
+    let restored = try makeGraph(
+      (loaded.handshake, loaded.service, restoredLayout), adapter: adapter, viewStateRoot: root)
+    defer { restored.retire() }
+    let restoredPane = restored.workspaceStore.selectedTabStore.tabs
+      .flatMap(\.paneContents).first { $0.id == pane.id }
+    XCTAssertNotNil(restoredPane?.sshTerminalContext?.serverResource)
+    restored.isDisplayed = true
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 3)
+    restored.suspend()
+    let offline = try await restored.dispatchAsync(profileRequest)
+    XCTAssertEqual(offline, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(
+      restored.dispatch(ActionRequest(id: "browser.open_url")),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    try await wait("offline detach") { socket.detaches == 3 }
+    restored.retire()
+
+    let reconnected = try makeGraph(
+      (loaded.handshake, loaded.service, restoredLayout), adapter: adapter, viewStateRoot: root)
+    defer { reconnected.retire() }
+    reconnected.isDisplayed = true
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 4)
+    let surface = try XCTUnwrap(reconnected.selectedSurface())
+    XCTAssertSuccess(surface.requestCloseFromBonsplitTabChrome(paneContentID: pane.id))
+    try await wait("pane close") {
+      reconnected.workspaceStore.workspace(containingPaneContentID: pane.id) == nil
+    }
+    try await wait("explicit close detach") { socket.detaches == 4 }
+    let closes = await owner.closed
+    let connects = await owner.connected
+    let localCalls = await localService.methods
+    XCTAssertEqual(closes, 1)
+    XCTAssertEqual(connects, 1)
+    XCTAssertTrue(localCalls.isEmpty)
+    XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)
+    XCTAssertFalse(socket.operations.contains("terminate"))
+  }
+
+  private func makeLocal(
+    _ rows: SessionRowSnapshot, service: ViewerPaneService = ViewerPaneService()
+  ) throws -> IbudoRuntime {
+    try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: .init(transport: service)),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/viewer").plan(
+        from: rows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
+      paneContentIDGenerator: ids)
+  }
+
+  private func load(_ owner: OwnerPaneService) async throws -> RemoteServersRuntime.LayoutLoad {
+    let client = ServerServiceClient(transport: owner)
+    let handshake = try await client.handshake()
+    let loaded = try await ServerSessionService.loadForwarded(
+      client: client, handshake: handshake, expectedEpoch: owner.identity.epoch)
+    return (handshake, loaded.service, loaded.layout)
+  }
+
+  private func makeGraph(
+    _ loaded: RemoteServersRuntime.LayoutLoad,
+    adapter: TerminalRuntimeAdapter = RecordingClosePolicyTerminalRuntimeAdapter(),
+    browserFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory(),
+    viewStateRoot: URL? = nil
+  ) throws -> ForwardedWorkspaceGraph {
+    return try ForwardedWorkspaceGraph(
+      handshake: loaded.handshake, service: loaded.service, layout: loaded.layout,
+      viewStateRoot: viewStateRoot ?? makeViewStateRoot(),
+      configuration: nil, trace: trace, adapter: adapter,
+      onWriteFailure: { XCTFail("Layout write failed: \($0)") },
+      onOffline: {}, onReconnect: {}, browserWebViewFactory: browserFactory,
+      paneContentIDGenerator: ids)
+  }
+
+  private func makeViewStateRoot() -> URL {
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    return root
+  }
+
+  private func attach(
+    _ paneID: PaneContentID, adapter: GhosttyTerminalRuntimeAdapter,
+    socket: TerminalAttachFixture, count: Int
+  ) async throws {
+    try await wait("preparation \(count)") { adapter.handles[paneID]?.localServerSession != nil }
+    let session = try XCTUnwrap(adapter.handles[paneID]?.localServerSession)
+    session.attachSurface()
+    session.resizeRequested(
+      .init(
+        columns: 80, rows: 24, widthPixels: 640, heightPixels: 384,
+        cellWidthPixels: 8, cellHeightPixels: 16))
+    session.acknowledge(columns: 80, rows: 24)
+    try await wait("attach \(count)") { socket.attaches.count == count }
+    let frame = try XCTUnwrap(socket.attaches.last)
+    XCTAssertEqual(frame["terminalID"] as? String, "ssh-\(OwnerPaneService.connectionID)")
+    XCTAssertEqual(
+      frame["managed"] as? [String: String],
+      [
+        "connectionID": OwnerPaneService.connectionID, "generation": OwnerPaneService.generation,
+      ])
+    for key in ["environment", "command", "cwd", "hostDefaults", "recreate"] {
+      XCTAssertNil(frame[key])
+    }
+  }
+
+  private func wait(
+    _ description: String, _ predicate: () async -> Bool, file: StaticString = #filePath,
+    line: UInt = #line
+  ) async throws {
+    for _ in 0..<200 {
+      if await predicate() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Fixture did not observe \(description)", file: file, line: line)
+  }
+
+  private func XCTAssertSuccess(
+    _ result: ActionDispatchResult, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    guard case .succeeded = result else {
+      return XCTFail("Action failed: \(result)", file: file, line: line)
+    }
+  }
+}
+
+private actor ViewerPaneService: ServerServiceTransport {
+  private(set) var methods: [String] = []
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
+    methods.append(try XCTUnwrap(call["method"] as? String))
+    throw ServerServiceError.unsupported
+  }
+}
+
+private actor OwnerPaneService: ServerServiceTransport {
+  static let profileID = UUID()
+  static let connectionID = UUID().uuidString
+  static let generation = UUID().uuidString
+  let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+  let layout: SessionPersistenceTransport
+  private(set) var connected = 0
+  private(set) var closed = 0
+  private(set) var connectionReads = 0
+
+  private struct Operation {
+    let method: String
+    var input = Data()
+    var output: Data?
+  }
+  private var operations: [String: Operation] = [:]
+  private var connection: ServerSSHConnectionResource?
+
+  init(rows: SessionRowSnapshot) {
+    let replies =
+      [.layout("initial", ServerSessionSnapshot(rows: rows))]
+      + (1...20).map { SessionPersistenceTransport.Reply.mutation("layout-\($0)") }
+    layout = SessionPersistenceTransport(replies: replies, identity: identity)
+  }
+
+  static func info() -> [String: Any] {
+    [
+      "hostname": "owner", "home": "/owner", "os": "darwin", "hostDefaults": true,
+      "methods": Array(
+        ServerSessionService.methods.union([
+          "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
+          "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
+          "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
+          "ssh.tools.read",
+        ])),
+    ]
+  }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
+    let method = try XCTUnwrap(call["method"] as? String)
+    if method.hasPrefix("session.") { return try await layout.exchange(request, timeout: timeout) }
+
+    let result: [String: Any]
+    if method == "server.info" {
+      result = Self.info()
+    } else {
+      XCTAssertEqual(
+        call["identity"] as? [String: String],
+        ["serverID": identity.serverID, "epoch": identity.epoch])
+      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+      switch method {
+      case "ssh.connections.read":
+        connectionReads += 1
+        XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+        XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+        result = try snapshot()
+      case "ssh.exchange.begin":
+        let id = UUID().uuidString
+        let operation = Operation(method: try XCTUnwrap(payload["method"] as? String))
+        operations[id] = operation
+        result = receipt(id, operation)
+      default:
+        let id = try XCTUnwrap(payload["id"] as? String)
+        var operation = try XCTUnwrap(operations[id])
+        switch method {
+        case "ssh.exchange.append":
+          operation.input.append(
+            try XCTUnwrap(
+              Data(base64Encoded: try XCTUnwrap(payload["data"] as? String))))
+          operations[id] = operation
+          result = receipt(id, operation)
+        case "ssh.exchange.submit":
+          if operation.method == "ssh.connect" {
+            let saved = await layout.submissions.last?.snapshot?.paneTabs
+            XCTAssertTrue(
+              saved?.contains {
+                $0.payload.contains("pendingServerConnection") && $0.payload.contains(id)
+              } == true)
+          }
+          operation.output = try submit(id, operation)
+          operations[id] = operation
+          result = receipt(id, operation)
+        case "ssh.exchange.status":
+          result = receipt(id, operation)
+        case "ssh.exchange.page":
+          let output = try XCTUnwrap(operation.output)
+          result = [
+            "id": id, "offset": 0, "size": output.count, "data": output.base64EncodedString(),
+          ]
+        case "ssh.exchange.release":
+          operations[id] = nil
+          result = receipt(id, operation)
+        default:
+          throw ServerServiceError.unsupported
+        }
+      }
+    }
+    return try serviceResponse(call, owner: identity, result: result)
+  }
+
+  private func submit(_ id: String, _ operation: Operation) throws -> Data {
+    let input = try jsonObject(operation.input)
+    switch operation.method {
+    case "ssh.profiles.read":
+      XCTAssertEqual(input["id"] as? String, Self.profileID.uuidString)
+      let profile = try SSHProfile(
+        id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
+        address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+      return try JSONSerialization.data(withJSONObject: [
+        "profile": JSONSerialization.jsonObject(
+          with: JSONEncoder().encode(
+            SSHProfileReadResult.valid(profile)))
+      ])
+    case "ssh.connect":
+      XCTAssertEqual(input["profileID"] as? String, Self.profileID.uuidString)
+      XCTAssertEqual(input["expectedRevision"] as? Int, 1)
+      XCTAssertNil(input["environment"])
+      XCTAssertNil(input["executable"])
+      connected += 1
+      connection = ServerSSHConnectionResource(
+        owner: identity, connectionID: Self.connectionID, generation: Self.generation,
+        terminalID: "ssh-\(Self.connectionID)", profileID: Self.profileID.uuidString,
+        profileRevision: 1,
+        operationID: id)
+    case "ssh.close":
+      XCTAssertEqual(input["connectionID"] as? String, connection?.connectionID)
+      XCTAssertEqual(input["generation"] as? String, connection?.generation)
+      closed += 1
+    default:
+      throw ServerServiceError.unsupported
+    }
+    return try JSONSerialization.data(withJSONObject: snapshot())
+  }
+
+  private func snapshot() throws -> [String: Any] {
+    [
+      "resource": try JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(XCTUnwrap(connection))),
+      "state": closed == 0 ? "connected" : "disconnected", "closed": closed != 0,
+    ]
+  }
+
+  private func receipt(_ id: String, _ op: Operation) -> [String: Any] {
+    [
+      "id": id, "state": op.output == nil ? "staging" : "completed", "received": op.input.count,
+      "size": op.output?.count ?? 0, "revision": 1,
+    ]
+  }
+}
+
+private func jsonObject(_ data: Data) throws -> [String: Any] {
+  try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+}
+
+private func serviceResponse(
+  _ call: [String: Any], owner: ServerIdentity, result: [String: Any]
+) throws -> Data {
+  try JSONSerialization.data(withJSONObject: [
+    "type": "service",
+    "service": [
+      "id": XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+      "identity": ["serverID": owner.serverID, "epoch": owner.epoch], "result": result,
+    ] as [String: Any],
+  ])
+}
+
+/// The production stream must send hello before attach. The fixture never starts a terminal or SSH.
+private final class TerminalAttachFixture: Sendable {
+  private struct Cues {
+    var attachFrames: [Data] = []
+    var operations: [String] = []
+    var detaches = 0
+  }
+  private let cues = OSAllocatedUnfairLock(initialState: Cues())
+  private let listener: DispatchSourceRead
+  let path: String
+  let owner: ServerIdentity
+  var attaches: [[String: Any]] {
+    cues.withLock { $0.attachFrames }.compactMap { try? jsonObject($0) }
+  }
+  var operations: [String] { cues.withLock { $0.operations } }
+  var detaches: Int { cues.withLock { $0.detaches } }
+
+  init(owner: ServerIdentity) throws {
+    let path = "/tmp/ibudo-pane-\(UUID().uuidString).sock"
+    self.path = path
+    self.owner = owner
+    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw POSIXError(.EIO) }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    let length = socklen_t(address.sun_len)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.bind(fd, $0, length)
+      }
+    }
+    guard bound == 0, Darwin.listen(fd, 16) == 0 else {
+      Darwin.close(fd)
+      throw POSIXError(.EIO)
+    }
+    listener = DispatchSource.makeReadSource(fileDescriptor: fd)
+    listener.setEventHandler { [weak self] in
+      let connection = Darwin.accept(fd, nil, nil)
+      guard connection >= 0 else { return }
+      DispatchQueue.global().async {
+        defer { Darwin.close(connection) }
+        try? self?.serve(connection)
+      }
+    }
+    listener.setCancelHandler { [path] in
+      Darwin.close(fd)
+      Darwin.unlink(path)
+    }
+    listener.activate()
+  }
+
+  deinit { listener.cancel() }
+
+  private func serve(_ fd: Int32) throws {
+    var timeout = timeval(tv_sec: 3, tv_usec: 0)
+    var noSignal: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+    var verified = false
+    var attached = false
+    defer { if attached { cues.withLock { $0.detaches += 1 } } }
+    while let line = readLine(fd) {
+      let frame = try jsonObject(line)
+      if let call = frame["service"] as? [String: Any] {
+        XCTAssertEqual(call["method"] as? String, "server.info")
+        try send(serviceResponse(call, owner: owner, result: OwnerPaneService.info()), to: fd)
+        return
+      }
+      let op = try XCTUnwrap(frame["op"] as? String)
+      cues.withLock { $0.operations.append(op) }
+      switch op {
+      case "hello":
+        verified = true
+        try send(
+          JSONSerialization.data(withJSONObject: [
+            "type": "hello", "serverID": owner.epoch, "protocolVersion": 3,
+          ]), to: fd)
+      case "list":
+        try send(Data(#"{"type":"list"}"#.utf8), to: fd)
+        return
+      case "attach":
+        XCTAssertTrue(verified)
+        attached = true
+        cues.withLock { $0.attachFrames.append(line) }
+      default: break
+      }
+    }
+  }
+
+  private func readLine(_ fd: Int32) -> Data? {
+    var line = Data()
+    var byte: UInt8 = 0
+    while Darwin.read(fd, &byte, 1) == 1 {
+      if byte == 10 { return line }
+      line.append(byte)
+    }
+    return nil
+  }
+
+  private func send(_ line: Data, to fd: Int32) throws {
+    let frame = line + Data([10])
+    let written = frame.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+    guard written == frame.count else { throw POSIXError(.EIO) }
+  }
+}

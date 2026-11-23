@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 
 @MainActor
 private struct RuntimeLaunchRegistryDependencies {
@@ -858,6 +859,20 @@ extension CommandRoutingLaunchBootstrap {
 
 @MainActor
 extension CommandRoutingLaunchBootstrap {
+  static let forwardedBrowserMethods = ServerSessionService.methods
+  static let forwardedManagedSSHMethods = ServerSessionService.methods.union([
+    "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
+    "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
+    "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
+    "ssh.tools.read",
+  ])
+
+  static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
+    if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods }
+    if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
+    return []
+  }
+
   static func makeForwardedRegistry(for graph: ForwardedWorkspaceGraph) throws -> ActionRegistry {
     let workspaceHandler: ActionHandler = { [weak graph] request, context, confirmation in
       MainActor.assumeIsolated {
@@ -872,6 +887,25 @@ extension CommandRoutingLaunchBootstrap {
     }
     let bootstrap = graph.terminalBootstrap
     let registry = graph.terminalRuntimeRegistry
+    let ssh = ServerSSHService(client: graph.serviceClient)
+    let sshActions = SSHActionHandlers(
+      resolveProfileIdentity: { profileID in
+        guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
+        return try SSHPaneLaunchIdentity(profile: profile)
+      },
+      createPaneIdentity: { [weak graph] identity, context in
+        graph?.createManagedSSHPane(identity, context: context)
+          ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      })
+    let browserActions = makeBrowserActions(
+      browser: graph.browser, workspaceStore: { store }, surfaceRegistry: graph.surfaceRegistry,
+      focusPane: { [weak graph] paneID, tabID, _ in
+        graph?.claimFocus(paneID, in: tabID) ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      },
+      scheduleReconcile: { [weak graph] in graph?.browserCoordinator.scheduleRuntimeReconcile() },
+      schedulePersistence: { [weak graph] in
+        graph?.sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: $0)
+      })
     let tabActions = WorkspaceTabActionHandlers.storeBacked(
       storeProvider: selectedStore, storeProviderForContext: targetStore,
       terminalRuntimeBootstrap: bootstrap, terminalRuntimeRegistry: registry,
@@ -893,13 +927,16 @@ extension CommandRoutingLaunchBootstrap {
       workspaceActions: WorkspaceActionHandlers(
         create: workspaceHandler, select: workspaceHandler, rename: workspaceHandler,
         delete: workspaceHandler, next: workspaceHandler, previous: workspaceHandler),
-      workspaceTabActions: tabActions, paneActions: paneActions)
+      workspaceTabActions: tabActions, paneActions: paneActions, sshActions: sshActions,
+      browserActions: browserActions)
     let supported = descriptors.filter {
       switch $0.category {
       case .workspace: $0.id.rawValue.hasPrefix("workspace.")
       case .workspaceTab: !$0.id.rawValue.hasSuffix("_sidebar")
       case .pane: $0.id.rawValue.hasPrefix("pane.")
       case .terminal: $0.id == "terminal.new_pane"
+      case .ssh: $0.id == "ssh.connect_profile"
+      case .browser: true
       default: false
       }
     }

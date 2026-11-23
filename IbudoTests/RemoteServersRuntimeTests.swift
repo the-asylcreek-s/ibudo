@@ -185,13 +185,20 @@ final class RemoteServersRuntimeTests: XCTestCase {
         ActionRequest(id: "settings.open"), context: remote.actionContext()))
     await fulfillment(of: [settingsOpened], timeout: 1)
 
-    for id: ActionID in ["workspace_tab.toggle_files_sidebar", "ssh.connect_profile"] {
-      XCTAssertTrue(localDispatcher.registry.contains(id: id))
-      XCTAssertFalse(remote.actionRegistry.contains(id: id))
-      let result = try await localDispatcher.dispatchAsync(
-        ActionRequest(id: id), context: remote.actionContext())
-      XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    let filesID: ActionID = "workspace_tab.toggle_files_sidebar"
+    XCTAssertTrue(localDispatcher.registry.contains(id: filesID))
+    XCTAssertFalse(remote.actionRegistry.contains(id: filesID))
+    let files = try await localDispatcher.dispatchAsync(
+      ActionRequest(id: filesID), context: remote.actionContext())
+    XCTAssertEqual(files, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+
+    let ssh = try await localDispatcher.dispatchAsync(
+      ActionRequest(id: "ssh.connect_profile", payload: ["profile_id": .string(UUID().uuidString)]),
+      context: remote.actionContext())
+    guard case .unavailable(let reason) = ssh else {
+      return XCTFail("Older owner allowed an SSH connection: \(ssh)")
     }
+    XCTAssertEqual(reason.diagnosticCode, "remote_workspace_update_required")
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.sidebarState, localSidebarBefore)
     XCTAssertEqual(
       remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState, remoteSidebarBefore)

@@ -429,6 +429,7 @@ final class RemoteServersRuntime {
             if case ServerServiceError.remote("session_conflict", _) = error {
               load(row, at: endpoint)
             } else {
+              entries[row.id]?.graph?.suspend()
               entries[row.id]?.status = .unavailable(
                 reason: "Could not save the workspace layout on \(row.displayName).")
             }

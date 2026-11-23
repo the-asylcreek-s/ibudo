@@ -13,13 +13,15 @@ final class ManagedSSHConnectionRuntime {
   private let persist: () async -> Bool
   private let didUpdate: (PaneContentRecord, WorkspaceTabID) -> Void
   private let didPrepare: (PaneContentID) -> Void
+  private let deliversToolComments: Bool
   private var tasks: [PaneContentID: Task<Void, Never>] = [:]
 
   init(
     service: ServerSSHService, registry: TerminalRuntimeRegistry,
     workspaceStore: @escaping () -> WorkspaceStore, persist: @escaping () async -> Bool,
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
-    didPrepare: @escaping (PaneContentID) -> Void = { _ in }
+    didPrepare: @escaping (PaneContentID) -> Void = { _ in },
+    deliversToolComments: Bool = true
   ) {
     self.service = service
     self.registry = registry
@@ -27,6 +29,7 @@ final class ManagedSSHConnectionRuntime {
     self.persist = persist
     self.didUpdate = didUpdate
     self.didPrepare = didPrepare
+    self.deliversToolComments = deliversToolComments
   }
 
   func prepare(
@@ -38,8 +41,10 @@ final class ManagedSSHConnectionRuntime {
       guard let self else { return }
       defer { tasks[pane.id] = nil }
       do {
+        try Task.checkCancellation()
         if context.closePending {
           try await closeConnection(context)
+          try Task.checkCancellation()
           registry.clearManagedSSHProjection(for: pane.id, reason: .connectionEnded)
           workspaceStore().workspace(containingPaneContentID: pane.id)?.tabStore
             .updateSSHTerminalProcessState(.exited, for: pane.id)
@@ -74,6 +79,7 @@ final class ManagedSSHConnectionRuntime {
         if context.serverResource == nil, currentPane(pane.id) != nil {
           try await recordResource(snapshot.resource, paneID: pane.id)
         }
+        try Task.checkCancellation()
         guard let saved = currentPane(pane.id)?.sshTerminalContext else {
           _ = try await service.closeConnection(snapshot.resource)
           if let pending { try await service.releaseConnectionReceipt(pending) }
@@ -98,7 +104,7 @@ final class ManagedSSHConnectionRuntime {
         guard result.failureCode == nil else { throw PreparationError.viewerUnavailable }
         didPrepare(pane.id)
         registry.applyManagedSSHConnection(snapshot, for: pane.id)
-        await registry.refreshManagedSSHTools(for: pane.id)
+        await registry.refreshManagedSSHTools(for: pane.id, deliversComments: deliversToolComments)
         while !Task.isCancelled, currentPane(pane.id) != nil {
           try await Task.sleep(for: .milliseconds(500))
           let updated: ServerSSHConnectionSnapshot
@@ -111,8 +117,9 @@ final class ManagedSSHConnectionRuntime {
             // Observe this exact resource until it ends or the pane closes.
             continue
           }
+          try Task.checkCancellation()
           registry.applyManagedSSHConnection(updated, for: pane.id)
-          await registry.refreshManagedSSHTools(for: pane.id)
+          await registry.refreshManagedSSHTools(for: pane.id, deliversComments: deliversToolComments)
           if updated.closed || [.disconnected, .failed, .lost].contains(updated.state) { return }
         }
       } catch {
@@ -136,6 +143,14 @@ final class ManagedSSHConnectionRuntime {
     case .timeout, .disconnected, .transport: true
     default: false
     }
+  }
+
+  func cancelPreparations() {
+    for task in tasks.values { task.cancel() }
+  }
+
+  func waitForCancelledPreparations() async {
+    for task in Array(tasks.values) where task.isCancelled { await task.value }
   }
 
   func managedPaneIDs(in paneIDs: Set<PaneContentID>) -> Set<PaneContentID> {

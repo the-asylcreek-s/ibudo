@@ -229,6 +229,9 @@ extension IbudoRuntime {
               reason: "Browser runtime is not available.",
               diagnosticCode: "missing_browser_runtime"))
         }
+        guard self.workspaceServices.isLocal else {
+          return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        }
         let context = currentActionContext(focusedWindowID: focusedWindowID)
         return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
           request,
@@ -240,7 +243,7 @@ extension IbudoRuntime {
         )
       },
       canDispatch: { [weak self] request, focusedWindowID in
-        guard let self else { return false }
+        guard let self, self.workspaceServices.isLocal else { return false }
         return actionDispatcher.canDispatch(
           request,
           context: currentActionContext(focusedWindowID: focusedWindowID))
