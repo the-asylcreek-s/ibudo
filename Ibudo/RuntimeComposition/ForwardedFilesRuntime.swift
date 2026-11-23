@@ -194,7 +194,7 @@ extension IbudoRuntime {
     return AnyHashable([
       AnyHashable(graph.id), AnyHashable(graph.files.presentationGeneration),
       AnyHashable(graph.workspaceStore.selectedWorkspaceID),
-      AnyHashable(graph.workspaceStore.selectedTabStore.selectedTabID),
+      AnyHashable(graph.tabStripModel.selectedTabID),
     ])
   }
 
