@@ -222,9 +222,10 @@ func (t *terminal) event(kind string, data []byte) event {
 }
 
 type server struct {
-	mu         sync.Mutex
-	host       *hostServices
-	helperRoot string
+	mu            sync.Mutex
+	host          *hostServices
+	helperRoot    string
+	resourcesRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable

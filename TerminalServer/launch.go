@@ -36,6 +36,7 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		env = r.Environment
 		base.Dir = env["HOME"]
 	}
+	shell := env["SHELL"]
 	if r.HostDefaults {
 		home, err := os.UserHomeDir()
 		if err != nil || !isAbsoluteDirectory(home) {
@@ -48,6 +49,12 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		base.Dir = home
 		if isAbsoluteDirectory(r.CWD) {
 			base.Dir = r.CWD
+		}
+		if shell == "" {
+			shell = "/bin/zsh"
+		}
+		if r.Command == nil && filepath.Base(shell) == "zsh" {
+			s.addZshShellIntegration(env)
 		}
 	} else if r.CWD != "" {
 		base.Dir = r.CWD
@@ -83,12 +90,8 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 			return nil, fmt.Errorf("unknown command kind %q", r.Command.Kind)
 		}
 	} else if r.Environment != nil || r.HostDefaults {
-		shell := env["SHELL"]
 		if shell == "" {
 			shell = "/bin/sh"
-			if r.HostDefaults {
-				shell = "/bin/zsh"
-			}
 		}
 		args = []string{shell}
 		login = true
@@ -111,6 +114,26 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	cmd.Env = entries
 	cmd.Dir = base.Dir
 	return cmd, nil
+}
+
+func (s *server) addZshShellIntegration(env map[string]string) {
+	resources := s.resourcesRoot
+	if resources == "" {
+		gui := containingOwnerGUI()
+		if gui == "" {
+			return
+		}
+		resources = filepath.Join(gui, "Contents", "Resources")
+	}
+	zdotdir := filepath.Join(resources, "shell-integration", "zsh")
+	if info, err := os.Stat(filepath.Join(zdotdir, ".zshenv")); err != nil || info.IsDir() {
+		return
+	}
+	env["GHOSTTY_RESOURCES_DIR"] = resources
+	if original := env["ZDOTDIR"]; original != "" && original != zdotdir {
+		env["GHOSTTY_ZSH_ZDOTDIR"] = original
+	}
+	env["ZDOTDIR"] = zdotdir
 }
 
 func isAbsoluteDirectory(path string) bool {
