@@ -5,6 +5,10 @@ import IbudoCore
 import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
+  public func suppressUnchangedGeometryAfterInstall() {
+    installedGeometryRoot = currentLayoutSnapshot().root
+  }
+
   public func installRestoredTab(_ tab: WorkspaceTabRecord) {
     let layout = tab.layoutState
     let current = currentLayoutSnapshot()

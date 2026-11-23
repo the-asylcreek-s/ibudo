@@ -86,4 +86,56 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertTrue(terminated.isEmpty)
     XCTAssertEqual(sharedWrites, writesBeforeInstall)
   }
+
+  func testFirstGeometryOfUnshownFallbackTabDoesNotSave() throws {
+    let now = Date(timeIntervalSince1970: 10)
+    let viewer = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
+    let tabs = viewer.selectedTabStore
+    let fallbackID = tabs.selectedTabID
+    let paneID = try XCTUnwrap(tabs.selectedTab?.paneContents.first?.id)
+    let setup = WorkspaceTabActionContextProjection(workspaceTabStore: tabs)
+    let setupSurface = try XCTUnwrap(setup.selectedBonsplitSurface())
+    XCTAssertEqual(setupSurface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    _ = tabs.createTab(now: now)
+    let removedID = tabs.selectedTabID
+
+    let snapshots = SessionSnapshotProjection()
+    let initial = try snapshots.snapshot(from: viewer, selectedWindowID: "window", now: now)
+    let restore = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: initial, restoreOnStartup: .lastSession
+    )
+    let writer = WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: restore)),
+      selectedWorkspaceID: viewer.selectedWorkspaceID
+    )
+    XCTAssertEqual(writer.selectedTabStore.closeTab(removedID), .closed(selectedTabID: fallbackID))
+    let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
+
+    var sharedWrites = 0
+    let registry = BonsplitWorkspaceTabSurfaceRegistry()
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: tabs, bonsplitSurfaceRegistry: registry,
+      onSessionLayoutChanged: { sharedWrites += 1 }
+    )
+    XCTAssertNil(registry.surface(for: fallbackID))
+    _ = try AppShellRestorer.installAuthoritativeLayout(
+      rows, in: viewer, projection: projection,
+      terminalRegistry: TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter()),
+      defaultTerminalCWD: "/repo", isGraphActive: true
+    )
+    XCTAssertEqual(tabs.selectedTabID, fallbackID)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let controller = surface.controller
+    surface.splitTabBar(controller, didChangeGeometry: controller.layoutSnapshot())
+    XCTAssertEqual(sharedWrites, 0, "First geometry report must not save the installed layout")
+
+    guard case .split(let split) = controller.treeSnapshot() else {
+      return XCTFail("Fallback tab must have a divider")
+    }
+    XCTAssertTrue(controller.setDividerPosition(0.7, forSplit: try XCTUnwrap(UUID(uuidString: split.id))))
+    let beforeDrag = sharedWrites
+    surface.splitTabBar(controller, didChangeGeometry: controller.layoutSnapshot())
+    XCTAssertEqual(sharedWrites, beforeDrag + 1, "A divider change must save")
+  }
+
 }
