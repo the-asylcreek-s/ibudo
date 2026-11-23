@@ -160,7 +160,8 @@ func fileTreeWatchExclusions(root, stateDir string) []string {
 	supportDir := filepath.Dir(appDir)
 	libraryDir := filepath.Dir(supportDir)
 	if filepath.Base(stateDir) == "server" && filepath.Base(supportDir) == "Application Support" && filepath.Base(libraryDir) == "Library" {
-		dirs = []string{appDir, filepath.Join(libraryDir, "Logs", filepath.Base(appDir))}
+		// The state directory stays listed for a watch rooted at the app directory itself.
+		dirs = append(dirs, appDir, filepath.Join(libraryDir, "Logs", filepath.Base(appDir)))
 	}
 	var excluded []string
 	for _, dir := range dirs {

@@ -130,7 +130,9 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 	default:
 		code = "operation_failed"
 	}
-	if method == "changes.wait" && code == "cancelled" {
+	// Cancelling these is normal operation. A search under the home folder also
+	// watches this file's directory tree: tracing its cancellation restarts it.
+	if (method == "changes.wait" || method == "files.search") && code == "cancelled" {
 		return
 	}
 	sum := sha256.Sum256([]byte(requestID))

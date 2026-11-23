@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -43,6 +44,10 @@ func TestHostFilesSearchReportsContextErrors(t *testing.T) {
 				t.Errorf("with %v, files.search returned %+v, want %s", ctx.Err(), reply.Error, want.code)
 			}
 		})
+	}
+	traced, err := os.ReadFile(h.trace.path)
+	if err != nil || strings.Contains(string(traced), `"code":"cancelled"`) || !strings.Contains(string(traced), `"code":"timeout"`) {
+		t.Fatalf("trace should hold the timeout and not the cancellation: %q, %v", traced, err)
 	}
 }
 
@@ -113,6 +118,7 @@ func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
 	}
 
 	for _, path := range []string{
+		h.trace.path,
 		filepath.Join(filepath.Dir(state), "ibudo.sqlite-wal"),
 		filepath.Join(logs, "runtime.trace.ndjson"),
 	} {
@@ -135,6 +141,14 @@ func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
 	next, failure = watch(ctx, cursor, "")
 	if failure != nil || next <= cursor {
 		t.Fatalf("user file did not wake tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
+	}
+
+	resolved, err := filepath.EvalSymlinks(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileTreeWatchExclusions(filepath.Dir(resolved), resolved); len(got) != 1 || got[0] != resolved {
+		t.Fatalf("a watch rooted at the app directory should exclude its state directory, got %v", got)
 	}
 }
 
