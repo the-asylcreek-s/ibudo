@@ -12,6 +12,9 @@ public final class PortsPanelController {
   }
   @ObservationIgnored private var confirmationDismissal: Task<Void, Never>?
   private let recordAction: @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void
+  private let allowsListenerURLs: Bool
+  private var isActive = true
+  private var revision = 0
   private let scan: @MainActor (LocalPortRefreshReason) async -> LocalPortSnapshot
   private let copyURL: @MainActor (String) -> Bool
   private let openURL: @MainActor (URL) -> Bool
@@ -23,12 +26,14 @@ public final class PortsPanelController {
     },
     copyURL: @escaping @MainActor (String) -> Bool = { _ in false },
     openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
+    allowsListenerURLs: Bool = true,
     now: @escaping @MainActor () -> Date = Date.init,
     recordAction: @escaping @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void = {
       _, _ in
     }
   ) {
     self.scan = scan
+    self.allowsListenerURLs = allowsListenerURLs
     self.copyURL = copyURL
     self.openURL = openURL
     self.now = now
@@ -40,11 +45,25 @@ public final class PortsPanelController {
   }
 
   public func refresh(reason: LocalPortRefreshReason = .manual) async {
-    guard !isRefreshing else { return }
+    guard isActive, !isRefreshing else { return }
+    let request = revision
     isRefreshing = true
     actionMessage = nil
-    snapshot = await scan(reason)
+    let result = await scan(reason)
+    guard request == revision else { return }
     isRefreshing = false
+    guard !Task.isCancelled else { return }
+    snapshot = result
+  }
+
+  public func setActive(_ active: Bool) {
+    isActive = active
+    if !active {
+      revision += 1
+      snapshot = LocalPortSnapshot(status: .unavailable)
+      isRefreshing = false
+      actionMessage = nil
+    }
   }
 
   public func isStale(at date: Date) -> Bool {
@@ -60,10 +79,17 @@ public final class PortsPanelController {
     snapshot.host.map { "\($0.name) · TCP listeners" } ?? "This Mac · TCP listeners"
   }
 
-  public var canUseListenerURLs: Bool { snapshot.host?.isLocal ?? true }
+  public var canUseListenerURLs: Bool {
+    allowsListenerURLs && isActive && (snapshot.host?.isLocal ?? true)
+  }
 
   public func perform(_ action: PortsPanelAction, listener: LocalPortListener) async {
     guard !isRefreshing else { return }
+    guard canUseListenerURLs else {
+      actionMessage = "Opening this host's ports requires a configured access route."
+      recordAction(action, .unavailable)
+      return
+    }
     let originalHost = snapshot.host?.identity
     actionMessage = nil
     if isStale(at: now()) || listener.freshness?.isStale(at: now()) == true {

@@ -58,7 +58,7 @@ public enum ActivityDiagnosticsReportFormatter {
     }
   }
 
-  private static func ownerRecording(_ read: DiagnosticsRead<OwnerActivityRecordingHealth>)
+  static func ownerRecording(_ read: DiagnosticsRead<OwnerActivityRecordingHealth>)
     -> [String]
   {
     switch read {

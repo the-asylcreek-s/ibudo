@@ -9,6 +9,41 @@ import XCTest
 
 @MainActor
 final class LiveSessionLayoutTests: XCTestCase {
+  func testConcurrentHostWaitsCancelIndependentlyAndWakeTogether() async throws {
+    let transport = SessionPersistenceTransport(replies: [])
+    let client = ServerServiceClient(transport: transport)
+    let cursor = ServerChangeCursor(identity: transport.identity, revision: 1)
+    let cancelled = expectation(description: "Cancelled wait ended")
+    let woke = expectation(description: "Both remaining waits saw the commit")
+    woke.expectedFulfillmentCount = 2
+    let cancelledWait = Task {
+      do {
+        _ = try await client.waitForChanges(after: cursor)
+        XCTFail("Cancelled wait returned a cursor")
+      } catch is CancellationError {
+      } catch {
+        XCTFail("Unexpected cancellation error: \(error)")
+      }
+      cancelled.fulfill()
+    }
+    for _ in 0..<2 {
+      Task {
+        do {
+          let next = try await client.waitForChanges(after: cursor)
+          XCTAssertEqual(next.revision, 2)
+        } catch {
+          XCTFail("A separate wait failed: \(error)")
+        }
+        woke.fulfill()
+      }
+    }
+    try await eventually { await transport.waits.count == 3 }
+    cancelledWait.cancel()
+    await fulfillment(of: [cancelled], timeout: 5)
+    await transport.publishLayout(.mutation("commit"))
+    await fulfillment(of: [woke], timeout: 5)
+  }
+
   func testExplicitResetRemainsWritableWhenCommitWakesObserverBeforeReceipt() async throws {
     let fixture = try await Fixture(forwarded: false)
     try await fixture.waitForWaits([1])

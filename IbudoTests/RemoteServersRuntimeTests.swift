@@ -1,5 +1,5 @@
 import Foundation
-import IbudoAppShell
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -349,26 +349,28 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   private func localControlFixture(
-    localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init()
+    localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
+    localTransport: LocalRequestSpy = .init(), remoteTransport: SessionPersistenceTransport? = nil,
+    methods: Set<String> = [], snippetsService: (any ServerSnippetsServing)? = nil,
+    openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in }
   ) async throws -> (
     IbudoRuntime, ForwardedWorkspaceGraph, LocalControlEndpoint
   ) {
     let rows = try twoWorkspaceRows()
-    let transport = SessionPersistenceTransport(replies: [
+    let transport = remoteTransport ?? SessionPersistenceTransport(replies: [
       .layout("remote", ServerSessionSnapshot(rows: rows))
     ])
-    let localTransport = LocalRequestSpy()
     let trace = RuntimeTraceRecorder(lineSink: { _ in })
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
+      database: StorageTestFixture.migratedDatabase(), openSnippetEditor: openSnippetEditor,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
         .plan(from: rows, restoreOnStartup: .lastSession),
-      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
+      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter }, snippetsService: snippetsService)
     let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
-      try await Self.load(transport, epoch: epoch)
+      try await Self.load(transport, epoch: epoch, methods: Array(methods))
     }
     local.remoteServers = servers
     configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
@@ -391,6 +393,166 @@ final class RemoteServersRuntimeTests: XCTestCase {
       traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: trace, identity: identity),
       remoteServers: { servers })
     return (local, remote, endpoint)
+  }
+
+  func testRemoteSSHProfileEditorSaveCreatesOnlyOnOwner() async throws {
+    let localTransport = LocalRequestSpy()
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try twoWorkspaceRows()))
+    ])
+    let (local, remote, _) = try await localControlFixture(
+      localTransport: localTransport, remoteTransport: transport,
+      methods: ForwardedWorkspacePanels.profilesMethods)
+    await remote.panels.profiles.waitForPendingLoadForTesting()
+    let context = remote.actionContext()
+    assertSuccess(local.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.open_create_profile_modal"), context: context))
+    let state = remote.panels.profileState
+    let editor = try XCTUnwrap(state.editor)
+    editor.form.displayName = "Remote profile"
+    editor.form.address = "fixture.invalid"
+    let shell = AppShellView(
+      currentActionContext: { context },
+      workspaceActionsAvailable: false,
+      sshProfilesPanelState: state,
+      dispatchAsyncSSHAction: { request, context, confirmation in
+        try await local.actionDispatcher.dispatchAsync(
+          request, context: context, confirmation: confirmation)
+      },
+      authorizeSSHCredentialSave: { _, _ in
+        XCTFail("Remote profile save attempted viewer credential authorization")
+        return .rejected
+      })
+
+    await shell.saveSSHProfile(try editor.actionRequest(), editor: editor)?.value
+
+    XCTAssertNil(state.editor)
+    let remoteCreates = await transport.profileCreates
+    let localRequests = await localTransport.requests
+    XCTAssertEqual(remoteCreates, ["Remote profile"])
+    XCTAssertEqual(localRequests, 0)
+  }
+
+  func testSnippetPanelSwitchDiscardsLateLocalRowsAndEditsOnlyTheOwner() async throws {
+    let rows = try twoWorkspaceRows()
+    let localTransport = SessionPersistenceTransport(
+      replies: [], pauseFirstSubmit: true,
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"), snippetTitle: "Local")
+    let remoteTransport = SessionPersistenceTransport(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows))], snippetTitle: "Remote")
+    let localClient = ServerServiceClient(transport: localTransport)
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: localClient),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() },
+      snippetsService: ServerSnippetsService(client: localClient))
+    let servers = RemoteServersRuntime(client: localClient) { _, epoch in
+      try await Self.load(remoteTransport, epoch: epoch, methods: Self.snippetMethods)
+    }
+    local.remoteServers = servers
+    configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    addTeardownBlock { await localTransport.resumeFirstSubmit() }
+    await localTransport.waitForFirstSubmit()
+    let savedID = UUID()
+    servers.apply(
+      try listing(savedID, owner: remoteTransport.identity), identity: localTransport.identity)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let remote = try XCTUnwrap(servers.graph(for: remoteTransport.identity.serverID))
+    assertSuccess(
+      servers.dispatchSwitcherAction(
+        .select(.init(serverID: remote.serverID, resourceID: "base")), confirmation: .none))
+    XCTAssertTrue(local.snippets.isEmpty)
+    try await waitUntil { local.snippets.map(\.title) == ["Remote"] }
+    _ = try XCTUnwrap(local.snippets.first)
+    XCTAssertEqual(local.snippets.map(\.id.rawValue), ["same-snippet"])
+
+    let edit = ActionRequest(id: "snippet.update", payload: [
+      "snippet_id": .string("same-snippet"), "title": .string("Edited remote"), "body": .string("body"),
+    ])
+    assertSuccess(
+      try await local.actionDispatcher.dispatchAsync(edit, context: remote.actionContext()))
+    try await waitUntil { local.snippets.map(\.title) == ["Edited remote"] }
+    await localTransport.resumeFirstSubmit()
+    await localTransport.waitForSnippetObservation()
+    XCTAssertEqual(local.snippets.map(\.title), ["Edited remote"])
+    servers.apply(
+      try listing(savedID, owner: remoteTransport.identity, connected: false),
+      identity: localTransport.identity)
+    XCTAssertTrue(local.snippets.isEmpty)
+    guard case .failed = local.snippetsLoadState else {
+      return XCTFail("The offline panel should show an unavailable state")
+    }
+    let offline = try await local.actionDispatcher.dispatchAsync(edit, context: remote.actionContext())
+    XCTAssertEqual(offline, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    servers.activateLocal()
+    XCTAssertEqual(local.snippets.map(\.title), ["Local"])
+    let localWrites = await localTransport.snippetWrites
+    let remoteWrites = await remoteTransport.snippetWrites
+    XCTAssertEqual(localWrites, [])
+    XCTAssertEqual(remoteWrites, ["Edited remote"])
+  }
+
+  func testLateLocalSnippetEditDoesNotOpenAfterSwitchingToRemote() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [], identity: .init(serverID: "local", epoch: "local-process"),
+      snippetTitle: "Local", pauseSnippetRead: true)
+    let intent = SnippetsPanelEditIntentState()
+    let (local, remote, _) = try await localControlFixture(
+      snippetsService: ServerSnippetsService(client: .init(transport: transport)),
+      openSnippetEditor: intent.open)
+    let servers = local.remoteServers
+    servers.activateLocal()
+    await transport.waitForSnippetObservation()
+
+    let tab = local.selectedWorkspaceTabStore
+    let originalSidebar = tab.selectedTab?.sidebarState
+    let context = local.currentActionContext()
+    let edit = Task {
+      try await local.actionDispatcher.dispatchAsync(
+        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("same-snippet")]),
+        context: context)
+    }
+    await transport.waitForFirstSubmit()
+    assertSuccess(servers.dispatchSwitcherAction(
+      .select(.init(serverID: remote.serverID, resourceID: "base")), confirmation: .none))
+    await transport.resumeFirstSubmit()
+    _ = try await edit.value
+
+    XCTAssertNil(intent.editor)
+    XCTAssertEqual(tab.selectedTab?.sidebarState, originalSidebar)
+  }
+
+  private static let snippetMethods = [
+    "changes.wait", "snippets.exchange.begin", "snippets.exchange.append",
+    "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page",
+    "snippets.exchange.release",
+  ]
+
+  func testRefusedRemoteActionLeavesLocalActivityUnchanged() async throws {
+    let (local, remote, _) = try await localControlFixture()
+    let servers = local.remoteServers
+    servers.apply(
+      try listing(UUID(), owner: remote.handshake.cursor.identity, connected: false),
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+    let before = try local.activityEventStore.recent(limit: 100).map(\.draft.id)
+    let request = ActionRequest(id: "workspace_tab.create")
+    let context = remote.actionContext()
+    let recorder = AppLifecycleLogger.shared
+    let appendThroughShortcut = ActionDispatchTraceContext(
+      appendActivity: { result, request, context, trace in
+        ActivityLaunchRecorder.record(
+          result, request: request, context: context,
+          store: local.activityEventStore, traceContext: trace)
+      })
+    for trace in [appActionTraceContext(runtime: local, recorder: recorder), appendThroughShortcut] {
+      let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+        request, context: context, runtime: local.commandRoutingRuntime, source: "test",
+        tracing: trace)
+      XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    }
+    XCTAssertEqual(try local.activityEventStore.recent(limit: 100).map(\.draft.id), before)
   }
 
   func testRemoteDeletionConfirmsAndTerminatesOnlyItsOrdinaryTerminals() async throws {
@@ -717,14 +879,14 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   private static func load(
-    _ transport: SessionPersistenceTransport, epoch: String
+    _ transport: SessionPersistenceTransport, epoch: String, methods: [String] = []
   ) async throws -> RemoteServersRuntime.LayoutLoad {
     let info = try JSONDecoder().decode(
       ServerInfo.self,
       from: JSONSerialization.data(
         withJSONObject: [
           "hostname": "mini", "home": "/remote-home", "os": "darwin",
-          "methods": Array(ServerSessionService.methods), "hostDefaults": true,
+          "methods": Array(ServerSessionService.methods) + methods, "hostDefaults": true,
         ]))
     let handshake = ServerHandshake(
       info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 1))

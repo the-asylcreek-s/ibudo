@@ -2,17 +2,31 @@ import SwiftUI
 
 struct ActivityDiagnosticsPanelView: View {
   @State private var controller: ActivityDiagnosticsPanelController
+  @State private var viewerDiagnostics: ActivityDiagnosticsPanelController?
   @State private var refreshTask: Task<Void, Never>?
+  private let unavailable: Bool
+  private let makeViewerDiagnostics: (() -> ActivityDiagnosticsPanelController)?
 
-  init(makeController: () -> ActivityDiagnosticsPanelController) {
+  init(
+    makeController: () -> ActivityDiagnosticsPanelController,
+    unavailable: Bool = false,
+    makeViewerDiagnostics: (() -> ActivityDiagnosticsPanelController)? = nil
+  ) {
     _controller = State(initialValue: makeController())
+    self.unavailable = unavailable
+    self.makeViewerDiagnostics = makeViewerDiagnostics
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       Picker("Activity view", selection: Binding(
         get: { controller.showsDiagnostics },
-        set: { controller.navigate(toDiagnostics: $0) }
+        set: { showsDiagnostics in
+          if showsDiagnostics && viewerDiagnostics == nil {
+            viewerDiagnostics = makeViewerDiagnostics?()
+          }
+          controller.navigate(toDiagnostics: showsDiagnostics)
+        }
       )) {
         Text("Activity").tag(false)
         Text("Diagnostics").tag(true)
@@ -21,8 +35,18 @@ struct ActivityDiagnosticsPanelView: View {
       .labelsHidden()
       .accessibilityIdentifier("activity.navigation")
       if controller.showsDiagnostics {
-        diagnostics
+        diagnostics(viewerDiagnostics ?? controller)
+      } else if unavailable {
+        ContentUnavailableView("Activity unavailable", systemImage: "clock")
       } else {
+        if controller.showsOwnerHealth {
+          DisclosureGroup("Recording health") {
+            ForEach(
+              ActivityDiagnosticsReportFormatter.ownerRecording(controller.ownerHealth), id: \.self
+            ) { Text($0).font(.caption).frame(maxWidth: .infinity, alignment: .leading) }
+          }
+          .task(id: controller.eventRequest) { await controller.refreshOwnerHealth() }
+        }
         ActivityHistoryView(controller: controller)
       }
     }
@@ -32,10 +56,11 @@ struct ActivityDiagnosticsPanelView: View {
     .onDisappear {
       refreshTask?.cancel()
       controller.deactivate()
+      viewerDiagnostics?.deactivate()
     }
   }
 
-  private var diagnostics: some View {
+  private func diagnostics(_ controller: ActivityDiagnosticsPanelController) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text("Diagnostics").font(.headline)

@@ -17,7 +17,7 @@ final class RemoteServersRuntime {
     case forwarded(ForwardedWorkspaceGraph)
     case unavailable(serverID: String)
 
-    var isLocal: Bool {
+    nonisolated var isLocal: Bool {
       if case .local = self { return true }
       return false
     }
@@ -26,7 +26,7 @@ final class RemoteServersRuntime {
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
-  static let appWideActionIDs: Set<ActionID> = [
+  nonisolated static let appWideActionIDs: Set<ActionID> = [
     "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
     "servers.add",
   ]
@@ -117,6 +117,7 @@ final class RemoteServersRuntime {
   }
   private(set) var activeServerID: String? {
     didSet {
+      guard oldValue != activeServerID else { return }
       updateDisplayedFlag()
       if let oldValue { graph(for: oldValue)?.isDisplayed = false }
       activeGraph?.isDisplayed = true
@@ -429,6 +430,7 @@ final class RemoteServersRuntime {
             if case ServerServiceError.remote("session_conflict", _) = error {
               load(row, at: endpoint)
             } else {
+              entries[row.id]?.graph?.panels.setActive(false)
               entries[row.id]?.status = .unavailable(
                 reason: "Could not save the workspace layout on \(row.displayName).")
             }

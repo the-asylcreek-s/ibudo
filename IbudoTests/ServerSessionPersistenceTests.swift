@@ -542,15 +542,22 @@ actor SessionPersistenceTransport: ServerServiceTransport {
 
   let identity: ServerIdentity
   private let pauseFirstSubmit: Bool
+  private let pauseSnippetRead: Bool
   private var replies: [Reply]
   private(set) var submissions: [Submission] = []
   private var waitingForSubmit: CheckedContinuation<Void, Never>?
   private var firstSubmit: CheckedContinuation<Void, Never>?
+  private var snippetTitle: String?
+  private(set) var snippetWrites: [String] = []
+  private(set) var profileCreates: [String] = []
+  private var snippetObservationStarted = false
+  private var waitingForSnippetObservation: CheckedContinuation<Void, Never>?
+  private var snippetListReleased = false
   private var exchanges: [String: Exchange] = [:]
   private var revision: UInt64 = 1
   private var replacementEpoch: String?
   private(set) var waits: [UInt64] = []
-  private var waiter: CheckedContinuation<UInt64, Error>?
+  private var waiters: [String: CheckedContinuation<UInt64, Error>] = [:]
   private var nextPausedPageMethod: String?
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
@@ -580,28 +587,32 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   }
 
   func finishWait() {
-    waiter?.resume(returning: revision)
-    waiter = nil
+    for waiter in waiters.values { waiter.resume(returning: revision) }
+    waiters.removeAll()
   }
 
   func dropConnection(with reply: Reply? = nil) {
-    waiter?.resume(throwing: ServerServiceError.disconnected)
-    waiter = nil
+    for waiter in waiters.values { waiter.resume(throwing: ServerServiceError.disconnected) }
+    waiters.removeAll()
     if let reply { publishLayout(reply) }
   }
 
-  private func cancelWait() {
+  private func cancelWait(_ requestID: String) {
+    guard let waiter = waiters.removeValue(forKey: requestID) else { return }
     didCancelWait = true
-    dropConnection()
+    waiter.resume(throwing: CancellationError())
   }
 
   init(
     replies: [Reply], pauseFirstSubmit: Bool = false,
-    identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch")
+    identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
+    snippetTitle: String? = nil, pauseSnippetRead: Bool = false
   ) {
     self.identity = identity
     self.replies = replies
     self.pauseFirstSubmit = pauseFirstSubmit
+    self.pauseSnippetRead = pauseSnippetRead
+    self.snippetTitle = snippetTitle
   }
 
   func waitForFirstSubmit() async {
@@ -614,27 +625,39 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     firstSubmit = nil
   }
 
+  func waitForSnippetObservation() async {
+    if snippetObservationStarted { return }
+    await withCheckedContinuation { waitingForSnippetObservation = $0 }
+  }
+
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
     let request = try XCTUnwrap(envelope["service"] as? [String: Any])
     let payload = try XCTUnwrap(request["payload"] as? [String: Any])
     let requestID = try XCTUnwrap(request["id"] as? String)
     let operation = try XCTUnwrap(request["method"] as? String)
-    let owner = try XCTUnwrap(request["identity"] as? [String: String])
-    XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
+    if operation != "server.info" || request["identity"] != nil {
+      let owner = try XCTUnwrap(request["identity"] as? [String: String])
+      XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
+    }
     switch operation {
     case "server.info":
       return try envelopeReply(
         requestID, result: ["hostname": "mini", "home": "/remote-home", "os": "darwin",
                             "methods": Array(ServerSessionService.methods), "hostDefaults": true])
     case "changes.wait":
+      if snippetListReleased {
+        snippetObservationStarted = true
+        waitingForSnippetObservation?.resume()
+        waitingForSnippetObservation = nil
+      }
       let after = try XCTUnwrap(payload["after"] as? UInt64)
       waits.append(after)
       let next = if revision > after { revision } else {
         try await withTaskCancellationHandler {
-          try await withCheckedThrowingContinuation { waiter = $0 }
+          try await withCheckedThrowingContinuation { waiters[requestID] = $0 }
         } onCancel: {
-          Task { await self.cancelWait() }
+          Task { await self.cancelWait(requestID) }
         }
       }
       return try envelopeReply(requestID, result: [:], revision: next)
@@ -642,7 +665,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
     let id: String
     var exchange: Exchange
-    if operation == "session.exchange.begin" {
+    if operation.hasSuffix(".exchange.begin") {
       id = UUID().uuidString
       exchange = Exchange(method: try XCTUnwrap(payload["method"] as? String), revision: revision)
     } else {
@@ -650,10 +673,57 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       exchange = try XCTUnwrap(exchanges[id])
     }
     switch operation {
-    case "session.exchange.begin": break
-    case "session.exchange.append":
+    case "session.exchange.begin", "snippets.exchange.begin", "ssh.exchange.begin": break
+    case "session.exchange.append", "snippets.exchange.append", "ssh.exchange.append":
       let data = try XCTUnwrap(payload["data"] as? String)
       exchange.input.append(try XCTUnwrap(Data(base64Encoded: data)))
+    case "ssh.exchange.submit":
+      switch exchange.method {
+      case "ssh.profiles.list":
+        exchange.output = Data()
+      case "ssh.profiles.create":
+        struct Reply: Encodable {
+          let outcome = "succeeded"
+          let profile: SSHProfile
+        }
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: exchange.input) as? [String: Any])
+        let draft = try XCTUnwrap(body["draft"] as? [String: Any])
+        let name = try XCTUnwrap(draft["displayName"] as? String)
+        let address = try XCTUnwrap(draft["address"] as? String)
+        let profile = try SSHProfile(
+          id: UUID(), displayName: name, address: address,
+          createdAt: .distantPast, updatedAt: .distantPast)
+        profileCreates.append(name)
+        exchange.output = try JSONEncoder().encode(Reply(profile: profile))
+      default: throw ServerServiceError.unsupported
+      }
+      exchange.state = "completed"
+      exchange.revision = revision
+    case "snippets.exchange.submit":
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: exchange.input) as? [String: Any])
+      if (pauseFirstSubmit && !snippetObservationStarted) || (pauseSnippetRead && exchange.method == "read") {
+        await withCheckedContinuation {
+          firstSubmit = $0
+          waitingForSubmit?.resume()
+          waitingForSubmit = nil
+        }
+      }
+      if exchange.method == "update" {
+        XCTAssertEqual(body["id"] as? String, "same-snippet")
+        let title = try XCTUnwrap(body["title"] as? String)
+        snippetTitle = title
+        snippetWrites.append(title)
+      }
+      let title = try XCTUnwrap(snippetTitle)
+      let snippet = ["id": "same-snippet", "title": title, "body": "body",
+                     "createdAt": "2026-11-23T00:00:00Z", "updatedAt": "2026-11-23T00:00:00Z"]
+      if exchange.method == "list" {
+        exchange.output = try JSONSerialization.data(withJSONObject: snippet) + Data([10])
+      } else {
+        exchange.output = try JSONSerialization.data(withJSONObject: ["snippet": snippet, "deleted": false])
+      }
+      exchange.state = "completed"
+      exchange.revision = revision
     case "session.exchange.submit":
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: exchange.input) as? [String: Any])
       let snapshot = try body["snapshot"].map {
@@ -681,8 +751,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       exchange.failure = reply.error
       exchange.state = "completed"
       exchange.revision = revision
-    case "session.exchange.page":
-      if exchange.method == nextPausedPageMethod {
+    case "session.exchange.page", "snippets.exchange.page", "ssh.exchange.page":
+      if operation == "session.exchange.page", exchange.method == nextPausedPageMethod {
         nextPausedPageMethod = nil
         pausedPageMethod = exchange.method
         await withCheckedContinuation { pausedPage = $0 }
@@ -691,12 +761,15 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       return try envelopeReply(
         requestID, result: ["id": id, "offset": 0, "size": exchange.output.count,
                             "data": exchange.output.base64EncodedString()], revision: revision)
-    case "session.exchange.release":
+    case "session.exchange.release", "snippets.exchange.release", "ssh.exchange.release":
       exchanges[id] = nil
-    case "session.exchange.status": break
+      if operation == "snippets.exchange.release", exchange.method == "list" {
+        snippetListReleased = true
+      }
+    case "session.exchange.status", "snippets.exchange.status", "ssh.exchange.status": break
     default: throw ServerServiceError.unsupported
     }
-    if operation != "session.exchange.release" { exchanges[id] = exchange }
+    if !operation.hasSuffix(".exchange.release") { exchanges[id] = exchange }
     var receipt: [String: Any] = [
       "id": id, "state": exchange.state, "received": exchange.input.count,
       "size": exchange.output.count, "revision": exchange.revision,

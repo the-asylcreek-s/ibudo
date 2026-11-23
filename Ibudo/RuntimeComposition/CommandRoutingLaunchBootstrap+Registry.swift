@@ -893,13 +893,18 @@ extension CommandRoutingLaunchBootstrap {
       workspaceActions: WorkspaceActionHandlers(
         create: workspaceHandler, select: workspaceHandler, rename: workspaceHandler,
         delete: workspaceHandler, next: workspaceHandler, previous: workspaceHandler),
-      workspaceTabActions: tabActions, paneActions: paneActions)
+      workspaceTabActions: tabActions, paneActions: paneActions,
+      sshActions: SSHActionHandlers(profileActions: graph.panels.profileActions()),
+      snippetActions: graph.panels.snippetActions())
     let supported = descriptors.filter {
       switch $0.category {
       case .workspace: $0.id.rawValue.hasPrefix("workspace.")
-      case .workspaceTab: !$0.id.rawValue.hasSuffix("_sidebar")
+      case .workspaceTab:
+        !$0.id.rawValue.hasSuffix("_sidebar") || ForwardedWorkspacePanels.sidebarActions.contains($0.id)
       case .pane: $0.id.rawValue.hasPrefix("pane.")
       case .terminal: $0.id == "terminal.new_pane"
+      case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
+      case .ssh: ForwardedWorkspacePanels.profilesActions.contains($0.id)
       default: false
       }
     }
@@ -916,7 +921,8 @@ extension CommandRoutingLaunchBootstrap {
             return descriptor.availability(request, context)
           }
         },
-        asyncHandler: descriptor.asyncHandler, handler: descriptor.handler)
+        asyncHandler: graph.panels.scopedHandler(descriptor.asyncHandler, for: descriptor.id),
+        handler: descriptor.handler)
     })
   }
 }
