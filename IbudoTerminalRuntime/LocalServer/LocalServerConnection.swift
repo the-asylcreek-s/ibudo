@@ -59,15 +59,21 @@ final class LocalServerConnection: @unchecked Sendable {
 
   /// The pending stream has no reader yet and hello is its only outstanding request.
   func readHello() async throws -> Data {
-    send(["op": "hello"])
+    try await readReply(to: ["op": "hello"])
+  }
+
+  /// For control connections with no background reader and one outstanding request.
+  func readReply(to request: [String: String]) async throws -> Data {
+    try Task.checkCancellation()
+    send(request)
     return try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async { [self] in
-        continuation.resume(with: Result { try readHelloFrame() })
+        continuation.resume(with: Result { try readReplyFrame() })
       }
     }
   }
 
-  private func readHelloFrame() throws -> Data {
+  private func readReplyFrame() throws -> Data {
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     var frame = Data()
     var buffer = [UInt8](repeating: 0, count: 4096)

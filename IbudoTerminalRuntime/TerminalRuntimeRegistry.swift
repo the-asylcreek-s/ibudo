@@ -16,6 +16,7 @@ struct PendingSSHRemoteCWDTransition {
 
 @MainActor
 public final class TerminalRuntimeRegistry {
+  public var deferUserCloseToLayout: ((PaneContentID) -> Bool)?
   internal let imagePasteCoordinator = SSHImagePasteCoordinator()
   internal let adapter: TerminalRuntimeAdapter
   internal let pasteboard: TerminalPasteboard

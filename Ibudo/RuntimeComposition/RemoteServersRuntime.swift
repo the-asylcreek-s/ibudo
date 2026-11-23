@@ -486,7 +486,7 @@ final class RemoteServersRuntime {
           },
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
-          })
+          }, serverConnection: .forwarded(forwarded))
         entries[row.id]?.graph?.retire()
         graph.ownsDisplayedGit = { [weak self, weak graph] in
           guard let self, let graph else { return false }
