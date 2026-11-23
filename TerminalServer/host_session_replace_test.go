@@ -17,8 +17,13 @@ import (
 
 func sessionRead(t *testing.T, h *hostServices) sessionReadResult {
 	t.Helper()
+	return sessionReadPayload(t, h, "{}")
+}
+
+func sessionReadPayload(t *testing.T, h *hostServices, payload string) sessionReadResult {
+	t.Helper()
 	var output bytes.Buffer
-	if _, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader("{}"), &output, ""); code != "" {
+	if _, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader(payload), &output, ""); code != "" {
 		t.Fatal(code)
 	}
 	var result sessionReadResult
@@ -30,7 +35,7 @@ func sessionRead(t *testing.T, h *hostServices) sessionReadResult {
 
 func sessionReplace(t *testing.T, h *hostServices, previous string, snapshot sessionSnapshot) (sessionReplaceResult, uint64, string) {
 	t.Helper()
-	data, err := json.Marshal(sessionReplaceRequest{previous, snapshot})
+	data, err := json.Marshal(sessionReplaceRequest{ExpectedSessionRevision: previous, Snapshot: snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +66,7 @@ func TestSessionConcurrentReplacementsPublishOnlyOneChange(t *testing.T) {
 	h.invalidate() // Other services publish on the same host cursor.
 	sessionSQL(t, h, "INSERT INTO session_reset_terminals VALUES ('preserve')")
 	sessionSQL(t, h, "CREATE TABLE unrelated(id TEXT); INSERT INTO unrelated VALUES ('preserve')")
-	input, _ := json.Marshal(sessionReplaceRequest{initial.SessionRevision, initial.Snapshot})
+	input, _ := json.Marshal(sessionReplaceRequest{ExpectedSessionRevision: initial.SessionRevision, Snapshot: initial.Snapshot})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	waiter := make(chan hostResponse, 1)
@@ -131,7 +136,7 @@ func TestSessionReplaceRollbackRemovedTabsAndLegacyWrites(t *testing.T) {
 		t.Fatal(code)
 	}
 	sessionSQL(t, h, "DROP TRIGGER reject_session_write")
-	input, _ := json.Marshal(sessionReplaceRequest{initial.SessionRevision, next})
+	input, _ := json.Marshal(sessionReplaceRequest{ExpectedSessionRevision: initial.SessionRevision, Snapshot: next})
 	if _, code := h.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), failingSessionOutput{}, ""); code != "storage_unavailable" {
 		t.Fatal(code)
 	}
@@ -156,7 +161,11 @@ func TestSessionReplaceRollbackRemovedTabsAndLegacyWrites(t *testing.T) {
 
 func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
 	h := sessionFixture(t)
-	initial := sessionRead(t, h)
+	const lineageRead = `{"includeLineage":true}`
+	initial := sessionReadPayload(t, h, lineageRead)
+	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.binding.DatabaseGeneration || initial.Lineage.ResetCounter != 0 {
+		t.Fatal(initial.Lineage)
+	}
 	restarted := &hostServices{identity: hostIdentity{h.identity.ServerID, "restarted"}, storage: h.storage, changed: make(chan struct{})}
 	if _, _, code := sessionReplace(t, restarted, initial.SessionRevision, initial.Snapshot); code != "session_conflict" {
 		t.Fatal(code)
@@ -174,6 +183,9 @@ func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
 	}
 	if err := h.storage.bind(context.Background(), generation); err != nil {
 		t.Fatal(err)
+	}
+	if read := sessionReadPayload(t, h, lineageRead); read.Lineage == nil || read.Lineage.DatabaseGeneration != generation.DatabaseGeneration {
+		t.Fatal(read.Lineage)
 	}
 	if _, _, code := sessionReplace(t, h, initial.SessionRevision, initial.Snapshot); code != "session_conflict" {
 		t.Fatal(code)
@@ -207,7 +219,7 @@ func TestSessionLargeReplaceThroughExchange(t *testing.T) {
 	payload := strings.Repeat("opaque payload ", hostPayloadLimit/10)
 	next.Windows = []sessionWindow{{"window", "base", sessionRow{payload, "now"}}}
 	next.Workspaces = []sessionWorkspace{{"base", "window", new(1), sessionRow{"{}", "now"}}}
-	input, err := json.Marshal(sessionReplaceRequest{initial.SessionRevision, next})
+	input, err := json.Marshal(sessionReplaceRequest{ExpectedSessionRevision: initial.SessionRevision, Snapshot: next})
 	if err != nil || len(input) <= hostPayloadLimit {
 		t.Fatal("invalid large fixture", err)
 	}

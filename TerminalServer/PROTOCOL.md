@@ -178,7 +178,7 @@ The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.
 Missing identity is created at startup; malformed identity fails startup.
 The epoch is the existing terminal `serverID`, which retains its process-local
-meaning. Services never attach, create, or write terminal replay state.
+meaning. Host service connections do not attach as terminal viewers.
 
 After the handshake, requests include the complete expected `identity`.
 Clients validate version, echoed request ID, installation and epoch before using
@@ -235,12 +235,42 @@ SQLite timestamp string. The session revision is opaque and specific to
 the bound database generation and server process. The receipt's revision
 is the host cursor for `changes.wait`.
 
+`server.info` advertises `sessionLayoutCleanup: true` when the server supports
+live layout editing. Live editing requires this capability on the server and
+the new build on both apps.
+
+With this capability, a staged `read` can send `{"includeLineage":true}` to
+add `lineage: {databaseGeneration,resetCounter}` to its result.
+`databaseGeneration` is the string from the bound database. `resetCounter`
+is an unsigned 64-bit integer that starts at zero each server epoch and
+advances only on a committed layout reset. Compare the generation and reset
+counter with the server identity to detect a reset even if a later replace
+repopulated the layout before the next read. A read with `{}` omits lineage.
+
 The staged `replace` command accepts `{expectedSessionRevision,snapshot}` and
 returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It validates
 row structure and compares the revision inside the SQLite write transaction.
 A stale revision returns `session_conflict` without changing rows or publishing
 an invalidation. A successful commit advances both the session revision and
 the host cursor. Reset intents and other tables stay outside the replacement.
+
+Include `removedTerminalIDs` in the staged replace payload to opt in to owner
+cleanup. Send an array of unique terminal ID strings, or `[]` to assert that
+the edit removes no ordinary terminals. Order has no effect. IDs must be
+nonempty, at most 256 bytes, and contain no NUL, CR, or LF. A malformed array
+(including `null`) returns `invalid_request`. The server compares the supplied
+set to ordinary terminal pane IDs (`kind: "terminal"`) in the previous
+committed rows that are absent from the new pane rows, or that keep their ID
+under a different kind. Managed SSH terminals
+are excluded and keep their existing close path. A set mismatch returns
+`session_removal_mismatch`. A stale revision still returns `session_conflict`.
+
+After committing, the server fences those IDs against attach for the current
+epoch and requests termination through the existing terminal close path before
+publishing the layout change. The shell may still be exiting when the waiter wakes.
+A refused write leaves terminal state alone. Recovering or resubmitting the same
+exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
+replace behavior. Both modes return the same result and receipt shapes.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns the same result shape as `replace`. It clears the layout and queues
