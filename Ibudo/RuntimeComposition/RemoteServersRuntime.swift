@@ -114,10 +114,7 @@ final class RemoteServersRuntime {
       let entry = entries[row.id]
       let status = entry?.status ?? Self.status(for: row)
       let workspaces =
-        status == .connected
-        ? (entry?.graph?.workspaceStore.workspaces ?? []).map {
-          WorkspaceSwitcherSection.Workspace(id: $0.id, name: $0.name, isDefault: $0.isDefault)
-        } : []
+        status == .connected ? entry?.graph?.switcherModel.local.workspaces ?? [] : []
       return WorkspaceSwitcherSection(
         id: row.installationID, name: row.displayName, status: status, workspaces: workspaces)
     }
@@ -227,7 +224,7 @@ final class RemoteServersRuntime {
       return WorkspaceSwitcherModel(
         local: local.local, remotes: remotes, selectedItem: local.selectedItem)
     }
-    let selected = graph.workspaceStore.workspaceSwitcherModel().selectedItem.map { item in
+    let selected = graph.switcherModel.selectedItem.map { item in
       WorkspaceSwitcherItem(
         id: ServerResourceReference(serverID: graph.serverID, resourceID: item.id.resourceID),
         index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault)

@@ -531,6 +531,42 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, created.workspaceTabID)
   }
 
+  // Renaming a workspace changes neither the selection nor the tab strip, so the switcher has
+  // nothing else to tell it that the rows changed.
+  func testRenamingARemoteWorkspaceInvalidatesTheSwitcher() async throws {
+    let owner = ServerIdentity(serverID: "mini-installation", epoch: "old")
+    let rows = ServerSessionSnapshot(rows: try SessionRestoreFixture.validTwoTabRows())
+    let remote = SessionPersistenceTransport(
+      replies: [.layout("first", rows), .mutation("created"), .mutation("renamed")],
+      identity: owner)
+    let viewer = SessionPersistenceTransport(replies: [])
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      try await Self.load(remote, epoch: epoch)
+    }
+    configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    runtime.apply(try listing(UUID(), owner: owner), identity: viewer.identity)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(runtime.graph(for: owner.serverID))
+    // The default workspace cannot be renamed.
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace.create")))
+    let workspaceID = try XCTUnwrap(runtime.workspaceSections.first?.workspaces.last?.id)
+
+    let invalidated = expectation(description: "The switcher rows are asked for again")
+    withObservationTracking {
+      _ = runtime.switcherModel(local: .placeholder)
+    } onChange: {
+      invalidated.fulfill()
+    }
+    assertSuccess(
+      graph.dispatch(
+        ActionRequest(
+          id: "workspace.rename",
+          payload: ["workspace_id": .string(workspaceID.rawValue), "name": .string("Renamed")])))
+    await fulfillment(of: [invalidated], timeout: 1)
+
+    XCTAssertEqual(runtime.workspaceSections.first?.workspaces.last?.name, "Renamed")
+  }
+
   func testQuittingWithAnUntouchedEmptyRemoteLayoutDoesNotReplaceIt() async throws {
     let empty = ServerSessionSnapshot(
       windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])

@@ -43,6 +43,7 @@ final class ForwardedWorkspaceGraph {
     bonsplitSurfaceRegistry: surfaceRegistry,
     selectedWorkspaceContext: workspaceStore.selectedWorkspaceActionContext,
     workspaceContextForTabID: workspaceStore.workspaceActionContext(containingTabID:),
+    workspaceSwitcherModelProvider: { [workspaceStore] in workspaceStore.workspaceSwitcherModel() },
     dispatchAction: { [weak self] request, confirmation in
       self?.dispatch(request, confirmation: confirmation) ?? .unavailable(Self.offlineAction)
     })
@@ -184,6 +185,12 @@ final class ForwardedWorkspaceGraph {
   }
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
+
+  // The stores are not observable. Reading the projection's copy makes the switcher ask for
+  // the rows again after a rename, which changes neither the selection nor the tab strip.
+  var switcherModel: WorkspaceSwitcherModel {
+    projection.workspaceSwitcherModel ?? workspaceStore.workspaceSwitcherModel()
+  }
 
   func focusSelectedPane() {
     guard let tab = workspaceStore.selectedTabStore.selectedTab,
