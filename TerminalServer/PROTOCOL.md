@@ -214,8 +214,9 @@ are base64-encoded with a 32 KiB raw limit. The receipt carries
 with status on the same ID. Release completed operations after reading them.
 
 The staged `read` command accepts `{}` and returns
-`{sessionRevision,snapshot}`. The snapshot contains ordered `windows`,
-`workspaces`, `workspaceTabs`, `paneTabs` and `layoutSnapshots` arrays.
+`{sessionRevision,snapshot,resetTerminals}`. The snapshot contains ordered
+`windows`, `workspaces`, `workspaceTabs`, `paneTabs` and `layoutSnapshots`
+arrays. `resetTerminals` contains stored cleanup keys ordered by ID.
 Each row carries its existing IDs, structural fields, payload text and
 SQLite timestamp string. The session revision is opaque and specific to
 the bound database generation and server process. The receipt's revision
@@ -228,8 +229,7 @@ A stale revision returns `session_conflict` without changing rows or publishing
 an invalidation. A successful commit advances both the session revision and
 the host cursor. Reset intents and other tables stay outside the replacement.
 
-`read` also includes `resetTerminals`, an array of stored cleanup keys ordered
-by ID. The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
+The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns the same result shape as `replace`. It clears the layout and queues
 the supplied keys in one revision-checked transaction. Duplicate keys are ignored.
 `acknowledgeReset` accepts `{resetTerminals}` and returns `{}`. It deletes the
