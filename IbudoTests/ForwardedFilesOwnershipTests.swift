@@ -294,6 +294,32 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     }
   }
 
+  func testQueuedPaletteEnterDoesNotOpenAFileFromTheNextDirectory() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/needle-before.txt": "before", "/moved/needle-after.txt": "after"],
+      paused: ["files.page"])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods, remoteAdapter: adapter)
+    let palette = local.commandPaletteController
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("needle")
+    let scanStarted = try await owner.waitForRequests(["files.page"])
+    XCTAssertTrue(scanStarted)
+    palette.runSelected()
+
+    adapter.emitMetadata("files-terminal", .workingDirectory("file://owner/moved"))
+    await owner.resumeRequests()
+    try await waitForFiles {
+      palette.flatRows.filter { $0.kind == .file }.map(\.title) == ["needle-after.txt"]
+    }
+    XCTAssertTrue(palette.isOpen)
+    XCTAssertEqual(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+        .compactMap { $0.filePreviewContext?.location.path }, [])
+  }
+
   func testPaletteConfirmationCannotSurviveLeavingAndReturningToTheOwner() async throws {
     try await checkPaletteCloseConfirmation(switchWithinGraph: false)
   }

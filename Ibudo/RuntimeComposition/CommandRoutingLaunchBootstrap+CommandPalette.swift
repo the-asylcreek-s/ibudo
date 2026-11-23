@@ -298,7 +298,10 @@ extension CommandRoutingLaunchBootstrap {
         },
         searchSourceIdentity: {
           if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
-            return runtime.paletteWorkspaceIdentity
+            // A queued Enter must not carry over to results from another directory.
+            return AnyHashable([
+              runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
+            ])
           }
           return sourceIdentity()
         },

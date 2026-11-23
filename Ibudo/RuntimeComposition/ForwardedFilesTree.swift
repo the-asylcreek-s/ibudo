@@ -147,6 +147,8 @@ final class ForwardedFilesTree {
     querySnapshot = nil
   }
 
+  var rootPath: String? { target?.rootPath }
+
   private var model: FileTreeRuntimeModel? {
     visibleTarget.flatMap { store.model(for: $0.workspaceTabID) }
   }
