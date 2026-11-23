@@ -1,4 +1,5 @@
 import AppKit
+import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCore
 import IbudoDiagnostics
@@ -367,7 +368,19 @@ enum BrowserRuntimeComposition {
     inputs: RuntimeLaunchInputs.Browser,
     foundation: RuntimeLaunchFoundationAssembly
   ) -> BrowserRuntimeAssembly {
-    let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: foundation.traceRecorder)
+    makeAssembly(inputs: inputs, trace: foundation.traceRecorder) { paneID, context in
+      updateContext(
+        paneID: paneID, browserContext: context, workspaceStore: foundation.workspaceStore(),
+        surfaceRegistry: foundation.surfaceRegistry,
+        persistence: foundation.persistenceSchedulingReference.coordinator)
+    }
+  }
+
+  static func makeAssembly(
+    inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
+    contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
+  ) -> BrowserRuntimeAssembly {
+    let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)
     let externalURLOpener = BrowserExternalURLOpener(
       openURL: inputs.externalOpenURL,
       record: diagnostics.recordExternalHandoff)
@@ -378,16 +391,8 @@ enum BrowserRuntimeComposition {
         externalOpener: externalURLOpener.openFromPageContent,
         confirmInPlaceRedirect: externalURLOpener.confirmInPlaceRedirect
       ),
-      diagnostics: { event in
-        recordRuntimeTraceEvent(event, runtimeTraceRecorder: foundation.traceRecorder)
-      },
-      contextDidUpdate: { paneID, browserContext in
-        updateContext(
-          paneID: paneID,
-          browserContext: browserContext,
-          foundation: foundation
-        )
-      }
+      diagnostics: { event in recordRuntimeTraceEvent(event, runtimeTraceRecorder: trace) },
+      contextDidUpdate: contextDidUpdate
     )
     return BrowserRuntimeAssembly(
       externalURLOpener: externalURLOpener,
@@ -398,17 +403,17 @@ enum BrowserRuntimeComposition {
       pasteboardCopyResult: inputs.pasteboardCopyResult,
       runtimeFocusSuppressionOverride: inputs.runtimeFocusSuppressionOverride,
       focusRetryScheduler: inputs.focusRetryScheduler,
-      runtimeTraceRecorder: foundation.traceRecorder
+      runtimeTraceRecorder: trace
     )
   }
 
-  private static func updateContext(
-    paneID: PaneContentID,
-    browserContext: BrowserPaneContext,
-    foundation: RuntimeLaunchFoundationAssembly
+  static func updateContext(
+    paneID: PaneContentID, browserContext: BrowserPaneContext, workspaceStore: WorkspaceStore,
+    surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
+    persistence: SessionPersistenceCoordinator?
   ) {
     guard
-      let owner = foundation.workspaceStore().workspace(containingPaneContentID: paneID),
+      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
       let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
       let pane = tab.paneContents.first(where: { $0.id == paneID }),
@@ -428,11 +433,11 @@ enum BrowserRuntimeComposition {
     else {
       return
     }
-    foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
+    surfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
     if refreshesViewMenu {
-      foundation.surfaceRegistry.refreshViewMenuAvailability()
+      surfaceRegistry.refreshViewMenuAvailability()
     }
-    foundation.persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
+    persistence?.scheduleDebouncedWrite(
       reason: "browser.metadata"
     )
   }

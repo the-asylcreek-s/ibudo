@@ -12,7 +12,7 @@ extension TerminalRuntimeRegistry {
   }
 
   /// Called by the existing managed connection refresh loop after helper projection.
-  public func refreshManagedSSHTools(for paneID: PaneContentID) async {
+  public func refreshManagedSSHTools(for paneID: PaneContentID, deliversComments: Bool = true) async {
     guard let resource = managedSSHResource(for: paneID),
       let capability = sshRemoteCapabilitySnapshots[paneID], capability.state == .ready,
       let sessionID = capability.sessionID,
@@ -62,6 +62,7 @@ extension TerminalRuntimeRegistry {
       } else {
         clearRemoteToolSnapshot(for: paneID)
       }
+      guard deliversComments else { return }
       for id in read.comments.prefix(8) {
         // Reserve before claim and before the local side effect. A lost receipt cannot replay it.
         guard managedSSHRemoteTools.states[paneID]?.reserveComment(id) == true else { continue }
