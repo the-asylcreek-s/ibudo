@@ -1,0 +1,359 @@
+import AppKit
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+import XCTest
+import os
+
+@testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
+
+extension ForwardedFilesOwnershipTests {
+  func testRemotePalettePastesSnippetIntoOwnerTerminal() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let adapter = PalettePasteAdapter()
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedWorkspacePanels.snippetsMethods.union(
+        ForwardedWorkspacePanels.snippetReadMethods),
+      remoteAdapter: adapter)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    graph.focusSelectedPane()
+    try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
+    let palette = await openForwardedPalette(viewer, query: "Owner snippet")
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(row.kind, .snippet)
+    XCTAssertEqual(row.primaryAction.actionID, "snippet.paste")
+    XCTAssertEqual(row.secondaryActions.filter(\.enabled).compactMap(\.actionID), ["snippet.copy"])
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
+    XCTAssertFalse(palette.isOpen)
+    XCTAssertEqual(adapter.pastes.map(\.pane), ["files-terminal"])
+    XCTAssertEqual(adapter.pastes.map(\.text), ["body"])
+  }
+
+  func testRemotePaletteCopiesAndEditsOwnerSnippets() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedWorkspacePanels.snippetsMethods
+        .union(ForwardedWorkspacePanels.snippetReadMethods)
+        .union(["snippets.update"]))
+    try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    for (title, id) in [("Copy", ActionID("snippet.copy")), ("Edit", "snippet.edit")] {
+      let palette = await openForwardedPalette(viewer, query: "Owner snippet")
+      XCTAssertTrue(
+        palette.selectedRow?.secondaryActions.contains { $0.actionID == id && $0.enabled } == true)
+      palette.openActionList()
+      palette.updateActionListQuery(title)
+      palette.runActionListSelected()
+      await palette.waitForPendingDispatchForTesting()
+      if let feedback = palette.feedback { return XCTFail(feedback) }
+      XCTAssertFalse(palette.isOpen)
+    }
+    XCTAssertEqual(NSPasteboard.general.string(forType: .string), "body")
+    XCTAssertEqual(
+      graph.panels.snippetEditor.editor,
+      .editing("same-snippet", title: "Owner snippet", body: "body"))
+  }
+
+  func testRemotePaletteRefreshesAndCopiesFromSelectedPreview() async throws {
+    let path = "/repo/owner.txt"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+        .mutation("preview"),
+      ],
+      files: [path: "owner bytes"])
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "file_preview.open", payload: ["path": .string(path)])),
+      .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    let pane = try XCTUnwrap(graph.actionContext().selectedPane)
+    XCTAssertEqual(pane.kind, .filePreview)
+    try await waitForFiles {
+      guard case .text = graph.files.previews.model(for: pane.id)?.content else { return false }
+      return true
+    }
+    let model = try XCTUnwrap(graph.files.previews.model(for: pane.id))
+    model.updateSelection(FilePreviewSelection(range: 0..<5))
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    for (id, copied) in [
+      (ActionID("file_preview.copy_path"), path),
+      ("file_preview.copy_selection", "owner"),
+      ("file_preview.refresh", nil),
+    ] {
+      if copied == nil { await owner.addFile(path) }
+      let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+      let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
+      let row = palette.flatRows[index]
+      XCTAssertEqual(row.primaryAction.payload ?? [:], [:])
+      palette.runRow(at: index, renderedRowID: row.id)
+      await palette.waitForPendingDispatchForTesting()
+      if let feedback = palette.feedback {
+        XCTFail("\(id): \(feedback)")
+        palette.close()
+        continue
+      }
+      XCTAssertFalse(palette.isOpen)
+      if let copied {
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), copied)
+      } else {
+        try await waitForFiles {
+          guard case .text(let content) = model.content else { return false }
+          return content.text == "owner"
+        }
+      }
+    }
+  }
+
+  func testRemotePaletteRefreshesAndFiltersTheOwnerFilesPanel() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+        .mutation("files"),
+      ],
+      files: ["/repo/owner.txt": "owner bytes"])
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar")),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar")))
+    try await waitForFiles {
+      graph.files.tree.presentation().state.rootContext?.rootPath == "/repo"
+    }
+    let filters = graph.files.tree.presentation().state.filters
+    for id: ActionID in [
+      "file_tree.toggle_dotfiles", "file_tree.toggle_noise", "file_tree.refresh",
+    ] {
+      let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+      let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
+      palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+      await palette.waitForPendingDispatchForTesting()
+      if let feedback = palette.feedback {
+        XCTFail("\(id): \(feedback)")
+        palette.close()
+        continue
+      }
+      XCTAssertFalse(palette.isOpen)
+    }
+    let updated = graph.files.tree.presentation().state.filters
+    XCTAssertNotEqual(updated.showHiddenDotfiles, filters.showHiddenDotfiles)
+    XCTAssertNotEqual(updated.showStaticNoise, filters.showStaticNoise)
+  }
+
+  func testRemotePaletteRefusesQueuedPasteAfterTabChanges() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+        .mutation("tab"),
+      ],
+      snippetTitle: "Owner snippet")
+    let adapter = PalettePasteAdapter()
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedWorkspacePanels.snippetsMethods.union(
+        ForwardedWorkspacePanels.snippetReadMethods),
+      remoteAdapter: adapter)
+    let firstTab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "workspace_tab.create")),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    let secondTab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    XCTAssertNotEqual(firstTab, secondTab)
+    func selectTab(_ id: WorkspaceTabID) {
+      XCTAssertEqual(
+        graph.dispatch(
+          ActionRequest(
+            id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id.rawValue)])),
+        .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")))
+    }
+    selectTab(firstTab)
+    try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
+    let palette = await openForwardedPalette(viewer, query: "Owner snippet")
+    XCTAssertEqual(palette.selectedRow?.primaryAction.actionID, "snippet.paste")
+    let requestsBefore = await owner.snippetRequests
+    palette.runSelected()
+    selectTab(secondTab)
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertEqual(graph.actionContext().workspaceTab?.id, secondTab)
+    XCTAssertTrue(adapter.pastes.isEmpty)
+    let requestsAfter = await owner.snippetRequests
+    XCTAssertEqual(requestsAfter, requestsBefore)
+  }
+
+  func testRemotePaletteTargetsSelectedTerminalPane() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+      .mutation("maximize"), .mutation("restore"), .mutation("split-right"),
+      .mutation("split-down"), .mutation("close"),
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(graph.actionContext().workspaceTab?.id)
+    let store = graph.workspaceStore.selectedTabStore
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "pane.rename", payload: ["title": .string("Owner pane")])),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    for id: ActionID in [
+      "pane.clear_title", "pane.toggle_maximize", "pane.toggle_maximize",
+      "pane.focus_right", "pane.focus_left", "pane.split_right", "pane.split_down",
+      "pane.close",
+    ] {
+      // Make each directional command available even if its predecessor fails.
+      let pane: PaneContentID = id == "pane.focus_left" ? "other-terminal" : "files-terminal"
+      XCTAssertEqual(
+        graph.claimFocus(pane, in: tab), .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+      let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+      let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
+      palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+      await palette.waitForPendingDispatchForTesting()
+      if let feedback = palette.feedback {
+        XCTFail("\(id.rawValue): \(feedback)")
+        palette.close()
+        continue
+      }
+      XCTAssertFalse(palette.isOpen)
+    }
+    XCTAssertEqual(graph.actionContext().workspaceTab?.id, tab)
+    XCTAssertEqual(store.selectedTab?.paneContents.count, 3)
+  }
+
+  func testRemotePaletteCopiesSelectedBrowserURL() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+      .mutation("browser"),
+    ])
+    let (viewer, graph) = try await makeRuntime(owner: owner)
+    let store = graph.workspaceStore.selectedTabStore
+    let url = try XCTUnwrap(URL(string: "about:blank"))
+    guard
+      case .created(let pane) = store.createBrowserPane(
+        context: BrowserPaneContext(currentURL: url, profileID: .default))
+    else { return XCTFail("Could not seed the forwarded browser pane") }
+    XCTAssertEqual(
+      graph.claimFocus(pane, in: store.selectedTabID, realizeFocus: false),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+    let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "browser.copy_url" })
+    palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+    if let feedback = palette.feedback { return XCTFail(feedback) }
+    XCTAssertFalse(palette.isOpen)
+    XCTAssertEqual(NSPasteboard.general.string(forType: .string), url.absoluteString)
+  }
+
+  func testRemotePaletteKeepsViewerSettingsDispatchWindowOnly() async throws {
+    let lines = OSAllocatedUnfairLock(initialState: [String]())
+    let trace = RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } })
+    let (viewer, graph) = try await makeRuntime(runtimeTraceRecorder: trace)
+    XCTAssertNotNil(graph.actionContext().commandDeliveryTargetPane)
+    XCTAssertNil(viewer.settingsConfiguration)
+    let palette = await openForwardedPalette(viewer, query: "Open Settings")
+    XCTAssertEqual(palette.selectedRow?.actionID, "settings.open")
+    palette.runSelected()
+    XCTAssertFalse(palette.isOpen)
+    let dispatch = try XCTUnwrap(
+      lines.withLock { values in
+        values.first {
+          $0.contains("\"name\":\"action.dispatch\"")
+            && $0.contains("\"action.id\":\"settings.open\"")
+        }
+      })
+    XCTAssertTrue(dispatch.contains("\"context.window_id\":\"main-window\""))
+    XCTAssertFalse(dispatch.contains("\"context.workspace_tab_id\""))
+    XCTAssertFalse(dispatch.contains("\"context.pane_id\""))
+  }
+
+  func testLocalPaletteKeepsItsOwnTabAndPaneForDispatch() async throws {
+    let lines = OSAllocatedUnfairLock(initialState: [String]())
+    let trace = RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } })
+    let (viewer, _) = try await makeRuntime(runtimeTraceRecorder: trace)
+    viewer.remoteServers.activateLocal()
+    XCTAssertNil(viewer.settingsConfiguration)
+    let context = viewer.activeActionContext(focusedWindowID: "main-window")
+    XCTAssertNotNil(context.workspaceTab)
+    XCTAssertNotNil(context.commandDeliveryTargetPane)
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(ActionRequest(id: "command_palette.open"), context: context),
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    let palette = viewer.commandPaletteController
+    palette.updateQuery("Open Settings")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.actionID, "settings.open")
+    palette.runSelected()
+    XCTAssertFalse(palette.isOpen)
+    let dispatch = try XCTUnwrap(
+      lines.withLock { values in
+        values.first {
+          $0.contains("\"name\":\"action.dispatch\"")
+            && $0.contains("\"action.id\":\"settings.open\"")
+        }
+      })
+    XCTAssertTrue(dispatch.contains("\"context.workspace_tab_id\""))
+    XCTAssertTrue(dispatch.contains("\"context.pane_id\""))
+  }
+
+  private func openForwardedPalette(
+    _ viewer: IbudoRuntime, query: String, reopen: Bool = false
+  ) async -> CommandPaletteController {
+    func open() {
+      XCTAssertEqual(
+        viewer.actionDispatcher.dispatch(
+          ActionRequest(id: "command_palette.open"),
+          context: viewer.activeActionContext(focusedWindowID: "main-window")),
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    }
+    open()
+    // A palette that already owns focus offers actions from the forwarded pane and panel.
+    if reopen { open() }
+    let palette = viewer.commandPaletteController
+    XCTAssertTrue(palette.isOpen)
+    XCTAssertEqual(palette.openedContext, ActionContextSnapshot(focusedWindowID: "main-window"))
+    palette.updateQuery(query)
+    await palette.waitForPendingSearchForTesting()
+    return palette
+  }
+}
+
+@MainActor
+private final class PalettePasteAdapter: TerminalRuntimeAdapter,
+  TerminalClipboardPasteDeliveringAdapter
+{
+  private let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+  private(set) var pastes: [(pane: PaneContentID, text: String)] = []
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    adapter.prepare(request)
+  }
+  func hostView(for pane: PaneContentID) -> NSView { adapter.hostView(for: pane) }
+  func focus(_ pane: PaneContentID) {}
+  func blur(_ pane: PaneContentID) {}
+  func resize(_ pane: PaneContentID, to size: CGSize, scale: CGFloat) {}
+  func close(_ pane: PaneContentID, reason: TerminalCloseReason) -> TerminalClosePolicyResult {
+    .closed(pane)
+  }
+  func destroy(_ pane: PaneContentID) {}
+  func debugSnapshot(for pane: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
+  func pasteFromClipboard(to pane: PaneContentID) -> Bool {
+    guard let text = NSPasteboard.general.string(forType: .string) else { return false }
+    pastes.append((pane, text))
+    return true
+  }
+}

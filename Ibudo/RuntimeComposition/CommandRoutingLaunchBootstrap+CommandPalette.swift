@@ -405,22 +405,30 @@ extension CommandRoutingLaunchBootstrap {
       return controller
     }
 
+    private func actionContext(
+      for request: ActionRequest,
+      openedContext: ActionContextSnapshot,
+      target: RemoteServersRuntime.ActionTarget?
+    ) -> ActionContextSnapshot {
+      guard case .forwarded(let graph) = target else { return openedContext }
+      let id = inputs.registry.canonicalID(for: request.id)
+      let windowID = openedContext.focusedWindowID
+      guard !RemoteServersRuntime.appWideActionIDs.contains(id),
+        graph.actionRegistry.contains(id: id)
+      else { return ActionContextSnapshot(focusedWindowID: windowID) }
+
+      // The controller has checked the graph, workspace, and tab captured on open.
+      // Resolve the owner's pane context here, separately from viewer focus capture.
+      return graph.actionContext(focusedWindowID: windowID)
+    }
+
     private func dispatchWithConfirmation(
       _ request: ActionRequest,
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
       let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
-      let dispatchContext: ActionContextSnapshot
-      if case .forwarded(let graph) = target, context.workspaceTab == nil,
-        request.id == "file_preview.open" || request.id == "file_tree.copy_path"
-          || request.id == "file_tree.copy_relative_path"
-      {
-        // Opening the palette on a forwarded workspace captures only the window for local focus.
-        dispatchContext = graph.actionContext(focusedWindowID: context.focusedWindowID)
-      } else {
-        dispatchContext = context
-      }
+      let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
         isSecretInsertion
@@ -470,6 +478,8 @@ extension CommandRoutingLaunchBootstrap {
         return nil
       }
 
+      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
         isSecretInsertion
@@ -485,15 +495,14 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: context, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
-      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
       let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
       return try await RemoteServersRuntime.$actionTarget.withValue(target) {
         do {
           let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
             request,
-            context: context,
+            context: dispatchContext,
             runtime: trace.commandRoutingRuntime,
             source: "command_palette",
             confirmation: confirmation,
