@@ -23,6 +23,42 @@ HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 # Named after the app (IbudoServer, IbudoDebugServer) so Activity Monitor tells them apart.
 NAME="${EXECUTABLE_NAME}Server"
 SERVER="$HELPERS/$NAME.app"
+AGENTS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+LABEL="$PRODUCT_BUNDLE_IDENTIFIER.server-at-login"
+AGENT="$AGENTS/$LABEL.plist"
+PROGRAM="Contents/Helpers/$NAME.app/Contents/MacOS/$NAME"
+NAMESPACE="${IBUDO_STORAGE_NAMESPACE:?The login agent needs the app storage namespace}"
+if [[ "$NAMESPACE" != *[![:space:]]* || "$NAMESPACE" == */* || "$NAMESPACE" == "." || "$NAMESPACE" == ".." ]]; then
+  echo "error: IBUDO_STORAGE_NAMESPACE must be a storage directory name." >&2
+  exit 1
+fi
+mkdir -p "$AGENTS"
+AGENT_DRAFT="$TARGET_TEMP_DIR/$LABEL.plist"
+cat > "$AGENT_DRAFT" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>BundleProgram</key>
+  <string>$PROGRAM</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$PROGRAM</string>
+    <string>--ensure-at-login</string>
+    <string>--storage-namespace</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+EOF
+/usr/bin/plutil -insert ProgramArguments.3 -string "$NAMESPACE" "$AGENT_DRAFT"
+if ! cmp -s "$AGENT_DRAFT" "$AGENT"; then
+  cp "$AGENT_DRAFT" "$AGENT"
+fi
+
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [[ -n "$IDENTITY" ]] || IDENTITY=-
 ICON="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/AppIcon.icns"

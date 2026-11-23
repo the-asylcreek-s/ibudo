@@ -68,15 +68,16 @@ struct AddRemoteServerSheet: View {
     .task { await loadProfiles() }
     .task(id: attempt) {
       guard attempt != nil, let selection else { return }
+      let profile = profiles?.first { $0.id == selection }
+      let targetName = profile.map { $0.displayName.isEmpty ? $0.address : $0.displayName }
       do {
-        let profile = profiles?.first { $0.id == selection }
-        let targetName = profile.map { $0.displayName.isEmpty ? $0.address : $0.displayName }
         try await runtime.add(profileID: selection, targetName: targetName)
         try Task.checkCancellation()
         dismiss()
       } catch {
         guard !Task.isCancelled else { return }
-        failure = error as? RemoteServerExplanation ?? RemoteServerExplanation(error: error)
+        failure =
+          error as? RemoteServerExplanation ?? RemoteServerExplanation(error: error, remoteName: targetName)
         attempt = nil
       }
     }
@@ -148,7 +149,8 @@ struct RemoteServerDetailsSheet: View {
           Task {
             defer { retrying = false }
             do { try await runtime.retry(serverID: initialRow.installationID) } catch {
-              failure = RemoteServerExplanation(error: error)
+              failure = RemoteServerExplanation(
+                error: error, remoteName: row?.displayName ?? initialRow.displayName)
             }
           }
         }

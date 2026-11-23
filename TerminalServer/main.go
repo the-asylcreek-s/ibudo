@@ -835,15 +835,36 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
+func runServerEnsure(socket, dir string, restart bool) {
+	id, outdated, err := ensureServer(socket, dir, restart)
+	if errors.Is(err, errIncompatible) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(id)
+	if outdated {
+		fmt.Println("outdated")
+	}
+}
+
 func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
+	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server after GUI setup")
+	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
+	if *ensureAtLogin {
+		ensureServerAtLogin(*namespace)
+		return
+	}
 	if *selfCheck {
 		if err := checkServerState(*dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -866,18 +887,7 @@ func main() {
 		return
 	}
 	if *ensure || *restart {
-		id, outdated, err := ensureServer(*socket, *dir, *restart)
-		if errors.Is(err, errIncompatible) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(3)
-		}
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println(id)
-		if outdated {
-			fmt.Println("outdated")
-		}
+		runServerEnsure(*socket, *dir, *restart)
 		return
 	}
 	if *socket == "" || *dir == "" {
