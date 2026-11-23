@@ -1,7 +1,6 @@
 import AppKit
 import Darwin
 import Foundation
-import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
@@ -12,6 +11,7 @@ import IbudoStorage
 import XCTest
 import os
 
+@testable import IbudoAppShell
 @testable import IbudoTerminalRuntime
 
 @MainActor
@@ -305,6 +305,86 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertFalse(socket.operations.contains("terminate"))
   }
 
+  func testPaletteConnectOpensManagedSSHOnlyOnTheProfileOwner() async throws {
+    let processState = FilesFixtureProcessState()
+    defer { processState.restore() }
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let viewer = ViewerPaneService()
+    let local = try makeLocal(rows, service: viewer)
+    let localPanes = local.workspaceTabStore.selectedTab?.paneContents
+    let owner = OwnerPaneService(rows: rows, listsProfiles: true)
+    let socket = try TerminalAttachFixture(owner: owner.identity)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(
+        .init(
+          socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+          expectedEpoch: owner.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let loaded = try await load(owner)
+    let servers = RemoteServersRuntime(client: .init(transport: viewer)) { _, _ in loaded }
+    local.remoteServers = servers
+    servers.configureWorkspaceLoading(
+      viewStateRoot: makeViewStateRoot(), configuration: nil, trace: trace,
+      adapter: { _ in adapter })
+    let listing = try JSONDecoder().decode(
+      RemoteServersSnapshot.self,
+      from: JSONSerialization.data(withJSONObject: [
+        "local": ["hostname": "viewer", "protocolVersion": 3],
+        "servers": [
+          [
+            "id": UUID().uuidString, "profileID": OwnerPaneService.profileID.uuidString,
+            "displayName": "Owner", "installationID": owner.identity.serverID,
+            "status": "connected",
+            "endpoint": ["socketPath": socket.path, "epoch": owner.identity.epoch],
+          ]
+        ],
+      ]))
+    servers.apply(listing, identity: .init(serverID: "viewer", epoch: "viewer-epoch"))
+    try await wait("connected graph") {
+      servers.connectedGraph(for: owner.identity.serverID) != nil
+    }
+    let graph = try XCTUnwrap(servers.connectedGraph(for: owner.identity.serverID))
+    defer { graph.retire() }
+    XCTAssertSuccess(
+      servers.dispatchSwitcherAction(
+        .select(
+          .init(
+            serverID: graph.serverID,
+            resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+        confirmation: .none))
+    try await wait("owner profiles") {
+      if case .loaded(let snapshot) = graph.panels.profiles.snapshot {
+        return snapshot.validProfiles.contains { $0.id == OwnerPaneService.profileID }
+      }
+      return false
+    }
+
+    let palette = local.commandPaletteController
+    defer { if palette.isOpen { palette.close() } }
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("Fixture owner")
+    await palette.waitForPendingSearchForTesting()
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(row.primaryAction.actionID, "ssh.connect_profile")
+    XCTAssertEqual(
+      row.primaryAction.payload?["profile_id"], .string(OwnerPaneService.profileID.uuidString))
+    XCTAssertTrue(row.primaryAction.enabled)
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    try await wait("managed pane on owner") {
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
+        $0.sshTerminalContext?.serverResource?.owner == owner.identity
+      } == true
+    }
+    let profileReads = await owner.profileReads
+    let connects = await owner.connected
+    let viewerRequests = await viewer.methods
+    XCTAssertGreaterThan(profileReads, 0)
+    XCTAssertEqual(connects, 1)
+    XCTAssertEqual(viewerRequests, [])
+    XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)
+  }
+
   private func makeLocal(
     _ rows: SessionRowSnapshot, service: ViewerPaneService = ViewerPaneService()
   ) throws -> IbudoRuntime {
@@ -412,6 +492,8 @@ private actor OwnerPaneService: ServerServiceTransport {
   private(set) var connected = 0
   private(set) var closed = 0
   private(set) var connectionReads = 0
+  private(set) var profileReads = 0
+  private let listsProfiles: Bool
 
   private struct Operation {
     let method: String
@@ -424,7 +506,8 @@ private actor OwnerPaneService: ServerServiceTransport {
   private var closeReply: CheckedContinuation<Void, Never>?
   var hasHeldCloseReply: Bool { closeReply != nil }
 
-  init(rows: SessionRowSnapshot, pauseCloseReply: Bool = false) {
+  init(rows: SessionRowSnapshot, pauseCloseReply: Bool = false, listsProfiles: Bool = false) {
+    self.listsProfiles = listsProfiles
     self.pauseCloseReply = pauseCloseReply
     let replies =
       [.layout("initial", ServerSessionSnapshot(rows: rows))]
@@ -457,7 +540,13 @@ private actor OwnerPaneService: ServerServiceTransport {
 
     let result: [String: Any]
     if method == "server.info" {
-      result = Self.info()
+      var info = Self.info()
+      if listsProfiles {
+        let methods = Set(info["methods"] as? [String] ?? [])
+        let profileMethods = await ForwardedWorkspacePanels.profilesMethods
+        info["methods"] = Array(methods.union(profileMethods))
+      }
+      result = info
     } else {
       XCTAssertEqual(
         call["identity"] as? [String: String],
@@ -519,11 +608,15 @@ private actor OwnerPaneService: ServerServiceTransport {
   private func submit(_ id: String, _ operation: Operation) throws -> Data {
     let input = try jsonObject(operation.input)
     switch operation.method {
-    case "ssh.profiles.read":
-      XCTAssertEqual(input["id"] as? String, Self.profileID.uuidString)
+    case "ssh.profiles.read", "ssh.profiles.list":
       let profile = try SSHProfile(
         id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
         address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+      if operation.method == "ssh.profiles.list" {
+        return try JSONEncoder().encode(SSHProfileReadResult.valid(profile)) + Data([10])
+      }
+      profileReads += 1
+      XCTAssertEqual(input["id"] as? String, Self.profileID.uuidString)
       return try JSONSerialization.data(withJSONObject: [
         "profile": JSONSerialization.jsonObject(
           with: JSONEncoder().encode(

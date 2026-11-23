@@ -54,8 +54,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     if panels.supports(ForwardedWorkspacePanels.profilesMethods),
       case .loaded(let snapshot) = panels.profiles.snapshot
     {
-      // Managed SSH will enable this row when ssh.connect_profile is routed by the graph.
-      rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: false)
+      let connect: ActionID = "ssh.connect_profile"
+      let allowsConnect = graph.actionRegistry.contains(id: connect) && graph.actionRefusal(connect) == nil
+      rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
         .rows(context: context)
     }
     return rows

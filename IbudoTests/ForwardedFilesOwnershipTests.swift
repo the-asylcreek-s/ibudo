@@ -416,7 +416,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 }
 
 @MainActor
-private struct FilesFixtureProcessState {
+struct FilesFixtureProcessState {
   private let app = NSApplication.shared
   private let windows = NSApplication.shared.windows
   private let keyWindow = NSApplication.shared.keyWindow
