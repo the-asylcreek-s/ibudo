@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -137,13 +138,17 @@ func TestRestartRefusesSpoofedPID(t *testing.T) {
 			if err != nil {
 				return
 			}
-			var r request
-			_ = json.NewDecoder(conn).Decode(&r)
-			_ = json.NewEncoder(conn).Encode(event{
-				Type: "hello", ProtocolVersion: protocolVersion - 1,
-				ServerPID: owner.Process.Pid, ServerID: "forwarded-server",
-			})
-			conn.Close()
+			go func() {
+				defer conn.Close()
+				var r request
+				_ = json.NewDecoder(conn).Decode(&r)
+				_ = json.NewEncoder(conn).Encode(event{
+					Type: "hello", ProtocolVersion: protocolVersion - 1,
+					ServerPID: owner.Process.Pid, ServerID: "forwarded-server",
+				})
+				// Stay connected so the peer check reads a live socket, not a closed one.
+				_, _ = io.Copy(io.Discard, conn)
+			}()
 		}
 	}()
 
