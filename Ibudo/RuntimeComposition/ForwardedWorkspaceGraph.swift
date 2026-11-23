@@ -31,6 +31,7 @@ final class ForwardedWorkspaceGraph {
   private let lifecycle: WorkspaceTabTraceRecorder
   private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   private let restoredWindow: RestoredSessionWindow?
+  private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
   private var retired = false
   private var suspended = false
@@ -86,7 +87,8 @@ final class ForwardedWorkspaceGraph {
     terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
     terminalExitRouter: terminalExitRouter, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
     paneKeyboardFocusState: focus,
-    workspaceProjectionInvalidationObserver: { [weak self] in self?.projection.refresh() })
+    workspaceProjectionInvalidationObserver: { [weak self] in self?.projection.refresh() },
+    terminateDetachedForwardedTerminal: terminateDetachedTerminal)
 
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
@@ -121,6 +123,9 @@ final class ForwardedWorkspaceGraph {
     lastPaneExitPolicy = configuration?.config.terminal.whenLastPaneExits ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
+    terminateDetachedTerminal = { paneID in
+      (adapter as? TerminalChildTerminatingAdapter)?.terminateChild(paneID)
+    }
     terminalBootstrap = TerminalRuntimeBootstrap(
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,

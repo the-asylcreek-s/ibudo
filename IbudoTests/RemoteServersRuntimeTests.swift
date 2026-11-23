@@ -53,6 +53,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       return try await Self.load(reads == 1 ? first : next, epoch: epoch)
     }
     var adapters: [RecordingClosePolicyTerminalRuntimeAdapter] = []
+    var terminations: [PaneContentID] = []
     configure(runtime) { connection in
       guard case .forwarded = connection else {
         XCTFail("A remote graph must use a forwarded connection")
@@ -60,6 +61,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       }
       let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
       adapter.onTerminate = { _ in XCTFail("Retiring a graph terminated a shell") }
+      adapter.onTerminate = { terminations.append($0) }
       adapters.append(adapter)
       return adapter
     }
@@ -124,6 +126,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.graph(for: remoteID))
     XCTAssertNil(runtime.activeServerID)
     XCTAssertNil(runtime.activeGraph)
+    XCTAssertTrue(terminations.isEmpty)
     XCTAssertTrue(runtime.workspaceSections.isEmpty)
     XCTAssertEqual(Set(adapters[2].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
     let localCalls = await viewer.submissions
@@ -271,6 +274,85 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertTrue(matched === remote)
   }
 
+  func testRemoteDeletionConfirmsAndTerminatesOnlyItsOrdinaryTerminals() async throws {
+    let rows = try twoWorkspaceRows()
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("online", ServerSessionSnapshot(rows: rows)),
+      .layout("reconnected", ServerSessionSnapshot(rows: rows)),
+      .mutation("deleted"),
+    ])
+    let localTransport = LocalRequestSpy()
+    let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: .init(transport: localTransport)),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
+        .plan(from: rows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
+    let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    local.remoteServers = servers
+    let remoteAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    configure(servers) { _ in remoteAdapter }
+    let savedID = UUID()
+    let localIdentity = ServerIdentity(serverID: "local", epoch: "local-process")
+    let owner = transport.identity
+    let project = ServerResourceReference(serverID: owner.serverID, resourceID: "project")
+    var remoteTerminations: [PaneContentID] = []
+    var localTerminations: [PaneContentID] = []
+    remoteAdapter.onTerminate = { remoteTerminations.append($0) }
+    localAdapter.onTerminate = { localTerminations.append($0) }
+
+    servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    assertSuccess(servers.dispatchSwitcherAction(.select(project), confirmation: .none))
+    servers.apply(
+      try listing(savedID, owner: owner, connected: false), identity: localIdentity)
+    XCTAssertEqual(
+      servers.dispatchSwitcherAction(.delete(project), confirmation: .none),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    let offlineGraph = try XCTUnwrap(servers.activeGraph)
+    let delete = ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("project")])
+    XCTAssertEqual(
+      local.actionDispatcher.dispatch(delete, context: offlineGraph.actionContext()),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertTrue(remoteTerminations.isEmpty)
+    XCTAssertTrue(localTerminations.isEmpty)
+    XCTAssertEqual(offlineGraph.workspaceStore.selectedWorkspaceID, "project")
+
+    servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(servers.activeGraph)
+    // The row still exists even though the terminal has no renderer or live registry entry.
+    graph.terminalRuntimeRegistry.destroy("detached-pane")
+    let busy = ActionConfirmationPrompt(
+      id: "busy-terminal", title: "Close terminal?", message: "A job is running.",
+      destructive: true)
+    remoteAdapter.closeResults["project-pane"] = .requiresConfirmation(busy)
+    let base = ServerResourceReference(serverID: owner.serverID, resourceID: "base")
+    guard case .unavailable = servers.dispatchSwitcherAction(.delete(base), confirmation: .none) else {
+      return XCTFail("The remote default workspace must be protected")
+    }
+    guard case .requiresConfirmation(let prompt) = servers.dispatchSwitcherAction(
+      .delete(project), confirmation: .none
+    ) else { return XCTFail("The remote busy terminal must require confirmation") }
+    XCTAssertTrue(remoteTerminations.isEmpty)
+    assertSuccess(servers.dispatchSwitcherAction(.delete(project), confirmation: .confirmed(prompt.id)))
+    XCTAssertEqual(Set(remoteTerminations), ["project-pane", "detached-pane"])
+    XCTAssertEqual(remoteTerminations.count, 2)
+    XCTAssertTrue(localTerminations.isEmpty)
+    XCTAssertEqual(graph.workspaceStore.workspaces.map(\.id), ["base"])
+    XCTAssertEqual(local.workspaceStore.workspaces.map(\.id), ["base", "project"])
+    try await graph.sessionWriter.finishSaving()
+    let localCalls = await localTransport.requests
+    let saved = await transport.submissions.last?.snapshot
+    XCTAssertEqual(localCalls, 0)
+    XCTAssertEqual(saved?.workspaces.map(\.id), ["base"])
+  }
+
   private func twoWorkspaceRows() throws -> SessionRowSnapshot {
     try SessionRestoreFixture.rows(
       workspaceRows: [
@@ -287,12 +369,14 @@ final class RemoteServersRuntimeTests: XCTestCase {
       panes: [
         SessionRestoreFixture.panePayload(id: "base-pane", tabID: "tab-a"),
         SessionRestoreFixture.panePayload(id: "project-pane", tabID: "tab-b"),
+        SessionRestoreFixture.panePayload(id: "detached-pane", tabID: "tab-b"),
       ],
       layouts: [
         SessionRestoreFixture.layoutPayload(
           tabID: "tab-a", paneIDs: ["base-pane"], slotIDs: ["slot-a"]),
         SessionRestoreFixture.layoutPayload(
-          tabID: "tab-b", paneIDs: ["project-pane"], slotIDs: ["slot-b"]),
+          tabID: "tab-b", paneIDs: ["project-pane", "detached-pane"],
+          slotIDs: ["slot-b", "slot-c"]),
       ])
   }
 
