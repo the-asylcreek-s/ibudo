@@ -481,6 +481,12 @@ extension IbudoRuntime {
     reason: FocusTransitionReason,
     scheduleFileWatchReconcile: Bool = true
   ) -> ActionDispatchResult {
+    guard remoteServers.activeGraph == nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This Mac's workspace is not displayed.",
+          diagnosticCode: "local_workspace_not_displayed"))
+    }
     guard
       let tabID = explicitTabID ?? paneOwner(for: paneID)?.workspaceTabID
         ?? context.workspaceTab?.id

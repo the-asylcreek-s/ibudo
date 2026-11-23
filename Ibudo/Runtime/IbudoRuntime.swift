@@ -54,6 +54,7 @@ final class IbudoRuntime {
     AppShellRouteContextProvider.focusTransitionCoordinator =
       graph == nil ? focusTransitionCoordinator : nil
     if let graph {
+      focusTransitionCoordinator.invalidatePendingFocus()
       if let window { graph.terminalRuntimeRegistry.bindMainWindow(window) }
       graph.focusSelectedPane()
     } else if let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,

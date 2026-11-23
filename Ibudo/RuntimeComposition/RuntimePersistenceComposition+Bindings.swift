@@ -504,6 +504,7 @@ extension RuntimePersistenceComposition {
     _ request: ActionRequest, runtime: IbudoRuntime, tracing: ActionDispatchTraceContext,
     confirmation: ActionDispatchConfirmation = .none
   ) async -> ActionDispatchResult? {
+    guard runtime.remoteServers.activeGraph == nil else { return nil }
     guard
       let result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
         request, context: runtime.currentActionContext(focusedWindowID: "main-window"),
