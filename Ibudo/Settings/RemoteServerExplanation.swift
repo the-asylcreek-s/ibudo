@@ -28,7 +28,10 @@ struct RemoteServerExplanation {
           "Connect once in a terminal to verify and accept the host key. Then retry."
         )
       case "key_login_required":
-        ("This Mac could not sign in with a key.", "Set up key login for this SSH profile, then retry.")
+        (
+          "This Mac could not sign in with a key.",
+          "Set up key login for this SSH profile, then retry."
+        )
       case "ssh_failed":
         (
           "The connection could not be made.",
@@ -51,9 +54,15 @@ struct RemoteServerExplanation {
       case "connection_lost":
         ("The connection was lost.", "Make sure the other Mac is reachable, then retry.")
       case "registry_unavailable":
-        ("The server list is unavailable.", "Try again. If the problem persists, restart Ibudo on this Mac.")
+        (
+          "The server list is unavailable.",
+          "Try again. If the problem persists, restart Ibudo on this Mac."
+        )
       case "local_owner_required":
-        ("This window cannot change the server list.", "Open Ibudo directly on this Mac and try again.")
+        (
+          "This window cannot change the server list.",
+          "Open Ibudo directly on this Mac and try again."
+        )
       default:
         ("The server request could not be completed.", "Try again from Servers in Settings.")
       }

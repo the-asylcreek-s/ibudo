@@ -143,8 +143,9 @@ struct RemoteServerDetailsSheet: View {
           failure = nil
           Task {
             defer { retrying = false }
-            do { try await runtime.retry(initialRow.id) }
-            catch { failure = RemoteServerExplanation(error: error) }
+            do { try await runtime.retry(initialRow.id) } catch {
+              failure = RemoteServerExplanation(error: error)
+            }
           }
         }
         .keyboardShortcut(.defaultAction)
@@ -168,8 +169,8 @@ private struct RemoteServerExplanationView: View {
   }
 }
 
-private extension RemoteServerPhase {
-  var title: String {
+extension RemoteServerPhase {
+  fileprivate var title: String {
     switch self {
     case .connect: "Connect"
     case .findServer: "Find server"

@@ -73,12 +73,13 @@ struct ServersSettingsView: View {
     }
   }
 
-  private func change(_ row: RemoteServerRow, operation: @escaping @MainActor () async throws -> Void) {
+  private func change(
+    _ row: RemoteServerRow, operation: @escaping @MainActor () async throws -> Void
+  ) {
     guard pending.insert(row.id).inserted else { return }
     Task {
       defer { pending.remove(row.id) }
-      do { try await operation() }
-      catch { failure = RemoteServerExplanation(error: error) }
+      do { try await operation() } catch { failure = RemoteServerExplanation(error: error) }
     }
   }
 

@@ -50,11 +50,14 @@ final class RemoteServersServiceTests: XCTestCase {
         response["revision"] = 8
         response["result"] = [
           "local": ["hostname": "local", "protocolVersion": 3],
-          "servers": [[
-            "id": UUID().uuidString, "profileID": Self.profileID.uuidString,
-            "displayName": "Remote", "installationID": "remote-installation",
-            "status": "connected", "endpoint": ["socketPath": "/forward/socket", "epoch": "remote-epoch"],
-          ]],
+          "servers": [
+            [
+              "id": UUID().uuidString, "profileID": Self.profileID.uuidString,
+              "displayName": "Remote", "installationID": "remote-installation",
+              "status": "connected",
+              "endpoint": ["socketPath": "/forward/socket", "epoch": "remote-epoch"],
+            ]
+          ],
         ]
       case "servers.add":
         XCTAssertEqual(payload["profileID"] as? String, Self.profileID.uuidString)

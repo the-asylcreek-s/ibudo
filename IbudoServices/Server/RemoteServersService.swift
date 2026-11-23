@@ -23,7 +23,8 @@ public actor RemoteServersService {
   public func add(profileID: UUID, identity: ServerIdentity) async throws -> RemoteServerRow {
     try await client.execute(
       method: "servers.add", payload: Add(profileID: profileID), identity: identity,
-      timeout: 30, returning: RemoteServerRow.self).value
+      timeout: 30, returning: RemoteServerRow.self
+    ).value
   }
 
   public func retry(id: UUID, identity: ServerIdentity) async throws {
