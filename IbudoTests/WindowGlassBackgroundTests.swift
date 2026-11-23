@@ -76,19 +76,15 @@ final class WindowGlassBackgroundTests: XCTestCase {
     XCTAssertEqual(hostingView.rootView.workspaceTabStripModel.selectedTabID, "tab-1")
 
     modelProviderState.switcherModel = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "base",
-          index: 1,
           name: "base",
-          isSelected: false,
           isDefault: true
         ),
-        WorkspaceSwitcherItem(
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: true,
           isDefault: false
         ),
       ],

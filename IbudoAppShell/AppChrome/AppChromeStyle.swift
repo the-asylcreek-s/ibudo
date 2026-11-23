@@ -28,6 +28,7 @@ enum AppChromeStyle {
   static let workspaceSwitcherMaximumWidth: CGFloat = 224
   static let workspaceSwitcherIndexWidth: CGFloat = 18
   static let workspaceSwitcherChevronWidth: CGFloat = 12
+  static let workspaceSwitcherStatusDotSize: CGFloat = 6
   static let workspaceSwitcherItemSpacing: CGFloat = 7
   static let workspaceSwitcherHorizontalPadding: CGFloat = 8
   static let workspaceSwitcherPopoverWidth: CGFloat = 240
@@ -109,18 +110,20 @@ enum AppChromeStyle {
       return workspaceSwitcherButtonWidth(title: "Workspace", includesIndex: false)
     }
 
-    return workspaceSwitcherButtonWidth(title: selectedItem.name, includesIndex: true)
+    let serverName = model.selectedSection.id == model.local.id ? nil : model.selectedSection.name
+    return workspaceSwitcherButtonWidth(
+      title: selectedItem.name, includesIndex: true, serverName: serverName
+    )
   }
 
-  static func workspaceSwitcherButtonWidth(title: String, includesIndex: Bool) -> CGFloat {
-    let titleWidth = (title as NSString).size(
-      withAttributes: [
-        .font: IbudoTheme.uiFont(
-          size: 12,
-          weight: .medium
-        )
-      ]
-    ).width
+  static func workspaceSwitcherButtonWidth(
+    title: String, includesIndex: Bool, serverName: String? = nil
+  ) -> CGFloat {
+    let serverWidth =
+      serverName.map {
+        workspaceSwitcherTextWidth($0) + workspaceSwitcherStatusDotSize + 2
+          * workspaceSwitcherItemSpacing
+      } ?? 0
     let indexWidth = includesIndex ? workspaceSwitcherIndexWidth : 0
     let indexSpacing = includesIndex ? workspaceSwitcherItemSpacing : 0
     let fixedWidth =
@@ -129,12 +132,24 @@ enum AppChromeStyle {
       + indexSpacing
       + workspaceSwitcherItemSpacing
       + workspaceSwitcherChevronWidth
-    let desiredWidth = ceil(titleWidth + fixedWidth)
+    let desiredWidth = ceil(workspaceSwitcherTextWidth(title) + serverWidth + fixedWidth)
 
     return min(
       workspaceSwitcherMaximumWidth,
       max(workspaceSwitcherMinimumWidth, desiredWidth)
     )
+  }
+
+  private static func workspaceSwitcherTextWidth(_ title: String) -> CGFloat {
+    (title as NSString).size(
+      withAttributes: [
+        .font: IbudoTheme.uiFont(
+          size: 12,
+          weight: .medium
+        )
+      ]
+    ).width
+
   }
 
   static func titlebarAccessoryWidth(

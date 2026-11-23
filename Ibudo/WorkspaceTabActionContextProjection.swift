@@ -188,14 +188,8 @@ extension WorkspaceTabStore {
 extension WorkspaceStore {
   func workspaceSwitcherModel() -> WorkspaceSwitcherModel {
     WorkspaceSwitcherModel(
-      items: workspaces.map {
-        WorkspaceSwitcherItem(
-          id: $0.id,
-          index: $0.displayIndex,
-          name: $0.name,
-          isSelected: $0.id == selectedWorkspaceID,
-          isDefault: $0.isDefault
-        )
+      localWorkspaces: workspaces.map {
+        WorkspaceSwitcherSection.Workspace(id: $0.id, name: $0.name, isDefault: $0.isDefault)
       },
       selectedWorkspaceID: selectedWorkspaceID
     )
