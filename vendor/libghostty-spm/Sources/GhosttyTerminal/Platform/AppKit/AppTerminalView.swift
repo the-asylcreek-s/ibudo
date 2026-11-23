@@ -76,6 +76,12 @@
             core.resizeThrottleInterval = milliseconds.map { max(0, $0) / 1000 }
         }
 
+        /// An optional policy evaluated on the clipboard callback's thread before a read.
+        public var clipboardReadPolicy: (@Sendable () -> Bool)? {
+            get { core.bridge.clipboardReadPolicy }
+            set { core.bridge.clipboardReadPolicy = newValue }
+        }
+
         var surface: TerminalSurface? {
             core.surface
         }

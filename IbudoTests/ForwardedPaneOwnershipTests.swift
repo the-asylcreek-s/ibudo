@@ -19,6 +19,114 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
 
+  func testForwardedClipboardAndDropDeliverTextButNeverViewerFiles() async throws {
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
+    let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(.init(
+        socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+        expectedEpoch: owner.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let graph = try makeGraph(await load(owner), adapter: adapter)
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    let ordinary = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .terminal })
+    let connect = ActionRequest(id: "ssh.connect_profile", payload: [
+      "profile_id": .string(OwnerPaneService.profileID.uuidString)
+    ])
+    XCTAssertSuccess(try await graph.dispatchAsync(connect))
+    let managed = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal })
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let drag = ClipboardTestDrag()
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    let path = URL(fileURLWithPath: "/viewer/Test File.txt")
+
+    for pane in [ordinary, managed] {
+      try await wait("terminal prepared for \(pane.kind)") { adapter.handles[pane.id] != nil }
+      let handle = try XCTUnwrap(adapter.handles[pane.id])
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+        styleMask: [.borderless], backing: .buffered, defer: true)
+      window.contentView?.addSubview(handle.view)
+      handle.view.frame = try XCTUnwrap(window.contentView?.bounds)
+      defer { handle.view.removeFromSuperview() }
+      try await wait("ready for clipboard input in \(pane.kind)") {
+        handle.localServerSession?.acceptsInput == true
+      }
+
+      NSPasteboard.general.clearContents()
+      XCTAssertTrue(NSPasteboard.general.writeObjects([path as NSURL]))
+      XCTAssertTrue(drag.draggingPasteboard.writeObjects([path as NSURL]))
+      handle.view.paste(nil)
+      _ = handle.view.performBindingAction("paste_from_clipboard")
+      XCTAssertEqual(handle.view.draggingEntered(drag), [])
+      XCTAssertFalse(handle.view.performDragOperation(drag))
+
+      drag.draggingPasteboard.clearContents()
+      XCTAssertTrue(drag.draggingPasteboard.setData(Data(), forType: .png))
+      XCTAssertEqual(handle.view.draggingEntered(drag), [])
+      drag.draggingPasteboard.clearContents()
+      XCTAssertTrue(drag.draggingPasteboard.setString("drop-sentinel", forType: .string))
+      // A copy that offers text and an image delivers the text.
+      XCTAssertTrue(drag.draggingPasteboard.setData(Data([0]), forType: .png))
+      XCTAssertEqual(handle.view.draggingEntered(drag), .copy)
+      XCTAssertTrue(handle.view.performDragOperation(drag))
+
+      XCTAssertTrue(clipboard.writeString("paste-sentinel"))
+      XCTAssertTrue(NSPasteboard.general.setData(Data([0]), forType: .png))
+      XCTAssertEqual(NSPasteboard.general.string(forType: .string), "paste-sentinel")
+      handle.view.paste(nil)
+      let terminalID = try XCTUnwrap(handle.localServerSession?.terminalID)
+      try await wait("clipboard input in \(pane.kind)") {
+        socket.input(for: terminalID).hasSuffix("paste-sentinel")
+      }
+      XCTAssertEqual(socket.input(for: terminalID), "drop-sentinelpaste-sentinel", "\(pane.kind)")
+      drag.draggingPasteboard.clearContents()
+    }
+  }
+
+  func testThisMacClipboardAndDropStillDeliverFinderPaths() async throws {
+    let received = OSAllocatedUnfairLock(initialState: Data())
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: "/dev/null")
+    let paneID = PaneContentID("local")
+    _ = adapter.prepare(.init(
+      workspaceTabID: "local-tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let handle = try XCTUnwrap(adapter.handles[paneID])
+    // Capture terminal input in memory before attaching the view, without launching a helper.
+    handle.localServerSession?.retire()
+    handle.localServerSession = nil
+    let view = handle.view
+    var configuration = view.configuration
+    configuration.backend = .inMemory(.init(
+      write: { bytes in received.withLock { $0.append(bytes) } }, resize: { _ in }))
+    view.configuration = configuration
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.contentView?.addSubview(view)
+    view.frame = try XCTUnwrap(window.contentView?.bounds)
+    defer { view.removeFromSuperview() }
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let drag = ClipboardTestDrag()
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    let path = URL(fileURLWithPath: "/viewer/Test.txt")
+    NSPasteboard.general.clearContents()
+    XCTAssertTrue(NSPasteboard.general.writeObjects([path as NSURL]))
+    XCTAssertTrue(drag.draggingPasteboard.writeObjects([path as NSURL]))
+    view.paste(nil)
+    XCTAssertEqual(view.draggingEntered(drag), .copy)
+    XCTAssertTrue(view.performDragOperation(drag))
+    try await wait("both This Mac paths") {
+      received.withLock { String(decoding: $0, as: UTF8.self) } == path.path + path.path
+    }
+  }
+
   func testRetiredGraphIgnoresQueuedBrowserPreparationFailure() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let graph = try makeGraph(await load(owner))
@@ -585,7 +693,7 @@ private actor ViewerPaneService: ServerServiceTransport {
   }
 }
 
-private actor OwnerPaneService: ServerServiceTransport {
+actor OwnerPaneService: ServerServiceTransport {
   static let profileID = UUID()
   static let connectionID = UUID().uuidString
   static let generation = UUID().uuidString
@@ -775,129 +883,5 @@ private actor OwnerPaneService: ServerServiceTransport {
       "id": id, "state": op.output == nil ? "staging" : "completed", "received": op.input.count,
       "size": op.output?.count ?? 0, "revision": 1,
     ]
-  }
-}
-
-private func jsonObject(_ data: Data) throws -> [String: Any] {
-  try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-}
-
-private func serviceResponse(
-  _ call: [String: Any], owner: ServerIdentity, result: [String: Any]
-) throws -> Data {
-  try JSONSerialization.data(withJSONObject: [
-    "type": "service",
-    "service": [
-      "id": XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
-      "identity": ["serverID": owner.serverID, "epoch": owner.epoch], "result": result,
-    ] as [String: Any],
-  ])
-}
-
-/// The production stream must send hello before attach. The fixture never starts a terminal or SSH.
-private final class TerminalAttachFixture: Sendable {
-  private struct Cues {
-    var attachFrames: [Data] = []
-    var operations: [String] = []
-    var detaches = 0
-  }
-  private let cues = OSAllocatedUnfairLock(initialState: Cues())
-  private let listener: DispatchSourceRead
-  let path: String
-  let owner: ServerIdentity
-  var attaches: [[String: Any]] {
-    cues.withLock { $0.attachFrames }.compactMap { try? jsonObject($0) }
-  }
-  var operations: [String] { cues.withLock { $0.operations } }
-  var detaches: Int { cues.withLock { $0.detaches } }
-
-  init(owner: ServerIdentity) throws {
-    let path = "/tmp/ibudo-pane-\(UUID().uuidString).sock"
-    self.path = path
-    self.owner = owner
-    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { throw POSIXError(.EIO) }
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-    let length = socklen_t(address.sun_len)
-    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
-    let bound = withUnsafePointer(to: &address) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        Darwin.bind(fd, $0, length)
-      }
-    }
-    guard bound == 0, Darwin.listen(fd, 16) == 0 else {
-      Darwin.close(fd)
-      throw POSIXError(.EIO)
-    }
-    listener = DispatchSource.makeReadSource(fileDescriptor: fd)
-    listener.setEventHandler { [weak self] in
-      let connection = Darwin.accept(fd, nil, nil)
-      guard connection >= 0 else { return }
-      DispatchQueue.global().async {
-        defer { Darwin.close(connection) }
-        try? self?.serve(connection)
-      }
-    }
-    listener.setCancelHandler { [path] in
-      Darwin.close(fd)
-      Darwin.unlink(path)
-    }
-    listener.activate()
-  }
-
-  deinit { listener.cancel() }
-
-  private func serve(_ fd: Int32) throws {
-    var timeout = timeval(tv_sec: 3, tv_usec: 0)
-    var noSignal: Int32 = 1
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-    var verified = false
-    var attached = false
-    defer { if attached { cues.withLock { $0.detaches += 1 } } }
-    while let line = readLine(fd) {
-      let frame = try jsonObject(line)
-      if let call = frame["service"] as? [String: Any] {
-        XCTAssertEqual(call["method"] as? String, "server.info")
-        try send(serviceResponse(call, owner: owner, result: OwnerPaneService.info()), to: fd)
-        return
-      }
-      let op = try XCTUnwrap(frame["op"] as? String)
-      cues.withLock { $0.operations.append(op) }
-      switch op {
-      case "hello":
-        verified = true
-        try send(
-          JSONSerialization.data(withJSONObject: [
-            "type": "hello", "serverID": owner.epoch, "protocolVersion": 3,
-          ]), to: fd)
-      case "list":
-        try send(Data(#"{"type":"list"}"#.utf8), to: fd)
-        return
-      case "attach":
-        XCTAssertTrue(verified)
-        attached = true
-        cues.withLock { $0.attachFrames.append(line) }
-      default: break
-      }
-    }
-  }
-
-  private func readLine(_ fd: Int32) -> Data? {
-    var line = Data()
-    var byte: UInt8 = 0
-    while Darwin.read(fd, &byte, 1) == 1 {
-      if byte == 10 { return line }
-      line.append(byte)
-    }
-    return nil
-  }
-
-  private func send(_ line: Data, to fd: Int32) throws {
-    let frame = line + Data([10])
-    let written = frame.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-    guard written == frame.count else { throw POSIXError(.EIO) }
   }
 }

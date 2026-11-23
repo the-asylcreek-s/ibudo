@@ -2,11 +2,16 @@ import AppKit
 import Foundation
 import GhosttyTerminal
 import IbudoCore
+import UniformTypeIdentifiers
 
 @MainActor
 final class IbudoGhosttyTerminalView: TerminalView {
   private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
+  private let isForwarded: Bool
+  private static let transferUnavailable =
+    "File, image and rich-text transfers are unavailable in remote workspaces. You can paste plain text."
+
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
 
   init(
@@ -16,7 +21,14 @@ final class IbudoGhosttyTerminalView: TerminalView {
   ) {
     self.paneContentID = paneContentID
     self.adapter = adapter
+    isForwarded = !adapter.serverConnection.isLocal
     super.init(frame: frame)
+    if isForwarded {
+      // Ghostty then rejects file drops and drops text instead of staging an image.
+      acceptsFileDrops = false
+      // Ghostty bindings can reach the clipboard without using AppKit's paste action.
+      clipboardReadPolicy = { !Self.refusesTransfer(from: .general) }
+    }
   }
 
   @available(*, unavailable)
@@ -57,13 +69,41 @@ final class IbudoGhosttyTerminalView: TerminalView {
 
   override func keyDown(with event: NSEvent) {
     guard !Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) else { return }
-    if Self.isImagePasteKey(event), adapter?.imagePasteHandler?(paneContentID) == true { return }
+    if Self.isImagePasteKey(event), handleSpecialPaste() { return }
     super.keyDown(with: event)
   }
 
   override func paste(_ sender: Any?) {
-    if adapter?.imagePasteHandler?(paneContentID) == true { return }
+    if handleSpecialPaste() { return }
     super.paste(sender)
+  }
+
+  private func handleSpecialPaste() -> Bool {
+    if !isForwarded { return adapter?.imagePasteHandler?(paneContentID) == true }
+    guard Self.refusesTransfer(from: .general) else { return false }
+    presentTransferUnavailable()
+    return true
+  }
+
+  private nonisolated static func refusesTransfer(from pasteboard: NSPasteboard) -> Bool {
+    let types = pasteboard.types ?? []
+    if types.contains(.fileURL) { return true }
+    if types.contains(.URL),
+      let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
+      urls.contains(where: \.isFileURL) { return true }
+    // Text is delivered even when the same copy also offers an image or rich text.
+    if pasteboard.string(forType: .string)?.isEmpty == false { return false }
+    return types.contains { type in
+      type == .rtf || type == .rtfd || type == .html
+        || UTType(type.rawValue)?.conforms(to: .image) == true
+    }
+  }
+
+  private func presentTransferUnavailable() {
+    guard let window, window.isVisible, window.attachedSheet == nil else { return }
+    let alert = NSAlert()
+    alert.messageText = Self.transferUnavailable
+    alert.beginSheetModal(for: window)
   }
 
   static func isImagePasteKey(_ event: NSEvent) -> Bool {
