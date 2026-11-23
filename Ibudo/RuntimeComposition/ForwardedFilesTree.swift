@@ -18,6 +18,7 @@ final class ForwardedFilesTree {
   private var scan: LocalFileSearchIndexResult?
   @ObservationIgnored private var lastPaletteSearchSession: Int?
   @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
+  @ObservationIgnored private var watchSearchRefreshTask: Task<Void, Never>?
   @ObservationIgnored private var watchTask: Task<Void, Never>?
   @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
   @ObservationIgnored private var queryTask: Task<Void, Never>?
@@ -107,7 +108,7 @@ final class ForwardedFilesTree {
         else { return }
         guard case .event = item else { continue }
         // The first replay closes the gap between listing and subscription.
-        if hasBaseline || scan != nil { invalidateSearchResults() }
+        if hasBaseline || scan != nil || indexTask != nil { scheduleWatchedSearchRefresh() }
         hasBaseline = true
         await model.revalidateRootAndExpandedDirectories()
       }
@@ -135,6 +136,22 @@ final class ForwardedFilesTree {
     if let previousQuery { updateSearch(previousQuery.query, identity: previousQuery.identity) }
   }
 
+  private func scheduleWatchedSearchRefresh() {
+    guard watchSearchRefreshTask == nil, scan != nil || indexTask != nil else { return }
+    watchSearchRefreshTask = Task { [weak self, indexTask] in
+      _ = await indexTask?.value
+      try? await Task.sleep(for: .seconds(1))
+      guard !Task.isCancelled, let self else { return }
+      watchSearchRefreshTask = nil
+      scan = nil
+      if let snapshot = querySnapshot, !snapshot.query.normalizedText.isEmpty {
+        updateSearch(snapshot.query, identity: snapshot.identity, preservingResults: true)
+      } else {
+        querySnapshot = nil
+      }
+    }
+  }
+
   private static func sameRoot(
     _ current: FileTreeRuntimeTarget?, _ next: FileTreeRuntimeTarget?
   ) -> Bool {
@@ -144,6 +161,8 @@ final class ForwardedFilesTree {
 
   private func clearSearch() {
     searchGeneration = UUID()
+    watchSearchRefreshTask?.cancel()
+    watchSearchRefreshTask = nil
     indexTask?.cancel()
     indexTask = nil
     scan = nil
@@ -187,11 +206,19 @@ final class ForwardedFilesTree {
   }
 
   func updateSearch(_ query: FileSearchQuery, identity: FileTreePanelSearchIdentity) {
+    updateSearch(query, identity: identity, preservingResults: false)
+  }
+
+  private func updateSearch(
+    _ query: FileSearchQuery, identity: FileTreePanelSearchIdentity, preservingResults: Bool
+  ) {
     guard !Task.isCancelled, searchIdentity == identity else { return }
     queryTask?.cancel()
-    querySnapshot = FileTreePanelSearchSnapshot(
-      identity: identity, status: scan?.status ?? .queued, query: query, results: [],
-      isSearching: !query.normalizedText.isEmpty)
+    if !preservingResults {
+      querySnapshot = FileTreePanelSearchSnapshot(
+        identity: identity, status: scan?.status ?? .queued, query: query, results: [],
+        isSearching: !query.normalizedText.isEmpty)
+    }
     guard !query.normalizedText.isEmpty else { return }
     queryTask = Task { [weak self] in
       guard let self, let index = await index(for: identity.workspaceTabID),
@@ -229,14 +256,18 @@ final class ForwardedFilesTree {
       let request = LocalFileSearchIndexRequest(
         workspaceID: target.workspaceID, workspaceTabID: tabID, rootPath: target.rootPath,
         sourcePaneContentID: target.sourcePaneContentID, budget: Self.scanBudget)
-      task = Task { [service] in await service.rebuild(request) }
+      task = Task { [weak self, service] in
+        let result = await service.rebuild(request)
+        if let self, generation == searchGeneration {
+          indexTask = nil
+          scan = result
+        }
+        return result
+      }
       indexTask = task
     }
     let result = await task.value
-    guard generation == searchGeneration else { return nil }
-    indexTask = nil
-    scan = result
-    return Task.isCancelled ? nil : result
+    return !Task.isCancelled && generation == searchGeneration ? result : nil
   }
 
   func actions() -> FileTreeActionHandlers {
