@@ -47,6 +47,11 @@ final class SessionViewStateStore {
     _ = persist()
   }
 
+  func clearAfterReset() {
+    state = SessionViewState()
+    persist()
+  }
+
   private func read() -> SessionViewState? {
     do {
       let saved = try JSONDecoder().decode(SessionViewState.self, from: Data(contentsOf: fileURL))

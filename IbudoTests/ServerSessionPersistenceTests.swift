@@ -102,24 +102,54 @@ final class ServerSessionPersistenceTests: XCTestCase {
   }
 
   func testResetReadsAndDerivesKeysAgainAfterOneConflict() async throws {
-    let transport = SessionPersistenceTransport(
-      replies: [.read("old", terminal: "older-pane"), .conflict,
-                .read("new", terminal: "newer-pane"), .mutation("reset")])
-    let writer = try makeWriter(transport)
-    try await writer.reset()
-    let submissions = await transport.submissions
-    XCTAssertEqual(submissions.map(\.method), ["read", "reset", "read", "reset"])
-    XCTAssertEqual(submissions.compactMap(\.revision), ["old", "new"])
-    XCTAssertEqual(submissions.compactMap(\.resetTerminals), [["older-pane"], ["newer-pane"]])
+    for rejected in [false, true] {
+      let transport = SessionPersistenceTransport(
+        replies: [
+          .read("old", terminal: "older-pane"), .conflict,
+          .read("new", terminal: "newer-pane"), rejected ? .conflict : .mutation("reset"),
+        ])
+      let root = makeViewStateRoot()
+      let serverID = transport.identity.serverID
+      let viewState = SessionViewStateStore(root: root, serverID: serverID)
+      let legacy = try SessionRestoreFixture.validTwoTabRows()
+      XCTAssertEqual(viewState.load(legacy), legacy)
+      let writer = try makeWriter(transport, viewState: viewState)
+      do {
+        try await writer.reset()
+        XCTAssertFalse(rejected)
+      } catch ServerServiceError.remote("session_conflict", _) {
+        XCTAssertTrue(rejected)
+      }
+
+      let submissions = await transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read", "reset", "read", "reset"])
+      XCTAssertEqual(submissions.compactMap(\.revision), ["old", "new"])
+      XCTAssertEqual(submissions.compactMap(\.resetTerminals), [["older-pane"], ["newer-pane"]])
+      let reopened = SessionViewStateStore(root: root, serverID: serverID).load(legacy)
+      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: reopened, restoreOnStartup: .lastSession)
+      XCTAssertEqual(plan.window?.isFullscreen, rejected)
+      XCTAssertEqual(
+        plan.workspaces.first?.tabs.first?.sidebarState.modeWidths[.git],
+        rejected ? 320 : nil)
+    }
   }
 
   func testConfirmedResetDispatchUsesTheServer() async throws {
     let transport = SessionPersistenceTransport(
       replies: [.read("current", terminal: "terminal"), .mutation("reset")])
     let database = try StorageTestFixture.migratedDatabase()
+    let root = makeViewStateRoot()
+    let serverID = transport.identity.serverID
+    let viewState = SessionViewStateStore(root: root, serverID: serverID)
+    let otherServer = SessionViewStateStore(root: root, serverID: "other")
+    let legacy = try SessionRestoreFixture.validTwoTabRows()
+    XCTAssertEqual(viewState.load(legacy), legacy)
+    XCTAssertEqual(otherServer.load(legacy), legacy)
+
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
-      serverSessionPersistence: makeWriter(transport, database: database))
+      serverSessionPersistence: makeWriter(transport, database: database, viewState: viewState))
     let request = ActionRequest(id: "diagnostics.reset_session_restore")
     let dispatcher = runtime.commandRoutingRuntime.dispatcher
     let context = runtime.currentActionContext(focusedWindowID: "window")
@@ -137,6 +167,18 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let after = await transport.submissions
     XCTAssertEqual(after.map(\.method), ["read", "reset"])
     XCTAssertEqual(after.last?.resetTerminals, ["terminal"])
+
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/repo")
+    let resetPlan = try planner.plan(
+      from: SessionViewStateStore(root: root, serverID: serverID).load(legacy),
+      restoreOnStartup: .lastSession)
+    let otherPlan = try planner.plan(
+      from: SessionViewStateStore(root: root, serverID: "other").load(legacy),
+      restoreOnStartup: .lastSession)
+    XCTAssertNil(resetPlan.window?.frame)
+    XCTAssertEqual(
+      resetPlan.workspaces.first?.tabs.first?.sidebarState, RightSidebarTabState())
+    XCTAssertEqual(otherPlan, try planner.plan(from: legacy, restoreOnStartup: .lastSession))
   }
 
   func testAppRootsKeepSeparateWorkspaceAndTabSelectionOnTheSameLayout() async throws {

@@ -95,6 +95,7 @@ final class ServerSessionPersistence {
     } catch ServerServiceError.remote("session_conflict", _) {
       try await resetCurrentRows()
     }
+    viewState?.clearAfterReset()
   }
 
   private func resetCurrentRows() async throws {
