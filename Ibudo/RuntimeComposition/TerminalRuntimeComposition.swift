@@ -107,7 +107,8 @@ extension TerminalRuntimeBootstrap {
         service: service, registry: launchAssembly.registryAssembly.registry,
         workspaceStore: { workspaceStoreReference.resolved() },
         persist: {
-          foundation.persistenceSchedulingReference.coordinator?.writeNow(reason: "ssh.connection")
+          await foundation.persistenceSchedulingReference.coordinator?
+            .writeNowAndWait(reason: "ssh.connection")
             == true
         },
         didUpdate: { pane, tabID in

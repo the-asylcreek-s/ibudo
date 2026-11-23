@@ -10,7 +10,11 @@ import Observation
 final class ServerSessionPersistence {
   private struct Write {
     let snapshot: SessionRowSnapshot
-    let complete: @MainActor (Result<Void, Error>) -> Void
+    let completions: [@MainActor (Result<Void, Error>) -> Void]
+
+    @MainActor func complete(_ result: Result<Void, Error>) {
+      for completion in completions { completion(result) }
+    }
   }
 
   private let service: ServerSessionService
@@ -32,16 +36,27 @@ final class ServerSessionPersistence {
   func enqueue(
     _ snapshot: SessionRowSnapshot, complete: @escaping @MainActor (Result<Void, Error>) -> Void
   ) -> Bool {
-    guard !failed, !resetting, !finishing else { return false }
-    pending = Write(snapshot: snapshot, complete: complete)
+    guard !failed, !resetting, !finishing else {
+      complete(.failure(CancellationError()))
+      return false
+    }
+    // The newer capture covers every caller waiting on the superseded pending capture.
+    pending = Write(snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
     if worker == nil {
       worker = Task { await drain() }
     }
     return true
   }
 
-  func fail() {
+  func fail(_ error: Error) {
     failed = true
+    discardPending(error)
+  }
+
+  private func discardPending(_ error: Error) {
+    let write = pending
+    pending = nil
+    write?.complete(.failure(error))
   }
 
   func finishSaving(timeout: Duration = .seconds(2)) async throws {
@@ -49,7 +64,7 @@ final class ServerSessionPersistence {
     let deadline = ContinuousClock.now.advanced(by: timeout)
     while worker != nil || resetting {
       guard ContinuousClock.now < deadline, !Task.isCancelled else {
-        fail()
+        fail(ServerServiceError.timeout)
         throw ServerServiceError.timeout
       }
       try? await Task.sleep(for: .milliseconds(25))
@@ -64,9 +79,8 @@ final class ServerSessionPersistence {
     defer { resetting = false }
 
     // Only a mutation already in flight may finish ahead of this explicit reset.
-    pending = nil
+    discardPending(CancellationError())
     await worker?.value
-    pending = nil
     do {
       try await resetCurrentRows()
     } catch ServerServiceError.remote("session_conflict", _) {
@@ -92,8 +106,7 @@ final class ServerSessionPersistence {
         accept(reply)
         write.complete(.success(()))
       } catch {
-        failed = true
-        pending = pending ?? write
+        fail(error)
         write.complete(.failure(error))
         return
       }

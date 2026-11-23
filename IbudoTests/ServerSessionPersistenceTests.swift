@@ -28,13 +28,59 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let writer = try makeWriter(transport)
     XCTAssertTrue(writer.enqueue(rows("first")) { _ in })
     await transport.waitForFirstSubmit()
-    XCTAssertTrue(writer.enqueue(rows("pending")) { _ in })
+    var failures = 0
+    XCTAssertTrue(writer.enqueue(rows("pending")) { result in
+      if case .failure = result { failures += 1 }
+    })
     await transport.resumeFirstSubmit()
     try await writer.finishSaving()
     XCTAssertTrue(writer.failed)
-    XCTAssertFalse(writer.enqueue(rows("later")) { _ in })
+    XCTAssertFalse(writer.enqueue(rows("later")) { result in
+      if case .failure = result { failures += 1 }
+    })
+    XCTAssertEqual(failures, 2)
     let methods = await transport.submissions.map(\.method)
     XCTAssertEqual(methods, ["replace"])
+  }
+
+  func testPendingCompletionsFollowTheNewerSaveOrFailWhenDroppedByReset() async throws {
+    for reset in [false, true] {
+      let replies: [SessionPersistenceTransport.Reply] = reset
+        ? [.mutation("second"), .read("second", terminal: "pane"), .mutation("reset")]
+        : [.mutation("second"), .mutation("third")]
+      let transport = SessionPersistenceTransport(replies: replies, pauseFirstSubmit: true)
+      let writer = try makeWriter(transport)
+      XCTAssertTrue(writer.enqueue(rows("first")) { _ in })
+      await transport.waitForFirstSubmit()
+
+      var successes: [Bool] = []
+      let completed = expectation(description: "Both pending completions are delivered")
+      completed.expectedFulfillmentCount = 2
+      completed.assertForOverFulfill = true
+      for payload in ["superseded", "latest"] {
+        XCTAssertTrue(writer.enqueue(rows(payload)) { result in
+          successes.append((try? result.get()) != nil)
+          completed.fulfill()
+        })
+      }
+
+      if reset {
+        let resetTask = Task { try await writer.reset() }
+        await fulfillment(of: [completed], timeout: 2)
+        await transport.resumeFirstSubmit()
+        try await resetTask.value
+      } else {
+        XCTAssertTrue(successes.isEmpty)
+        await transport.resumeFirstSubmit()
+        try await writer.finishSaving()
+        await fulfillment(of: [completed], timeout: 2)
+      }
+
+      XCTAssertEqual(successes, [!reset, !reset])
+      let submissions = await transport.submissions
+      XCTAssertEqual(submissions.map(\.method), reset ? ["replace", "read", "reset"] : ["replace", "replace"])
+      XCTAssertEqual(submissions.compactMap(\.windowPayload), reset ? ["first"] : ["first", "latest"])
+    }
   }
 
   func testResetReadsAndDerivesKeysAgainAfterOneConflict() async throws {
@@ -95,7 +141,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
   }
 }
 
-private actor SessionPersistenceTransport: ServerServiceTransport {
+actor SessionPersistenceTransport: ServerServiceTransport {
   enum Reply: Sendable {
     case mutation(String)
     case read(String, terminal: String)

@@ -268,6 +268,24 @@ final class SessionPersistenceCoordinator {
     return true
   }
 
+  func writeNowAndWait(reason: String) async -> Bool {
+    guard serverSessionPersistence != nil else { return writeNow(reason: reason) }
+    guard shouldWriteOrTraceSkip(reason: reason),
+      let snapshot = captureSnapshot(reason: reason)
+    else { return false }
+
+    return await withCheckedContinuation { continuation in
+      if write(reason: reason, snapshot: snapshot, complete: { result in
+        switch result {
+        case .success: continuation.resume(returning: true)
+        case .failure: continuation.resume(returning: false)
+        }
+      }) {
+        cancelPendingDebouncedWrite(supersededBy: reason)
+      }
+    }
+  }
+
   func flush(reason: String = "flush") {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
@@ -509,13 +527,16 @@ final class SessionPersistenceCoordinator {
       )
     } catch {
       traceWriteFailure(reason: reason, error: error)
-      serverSessionPersistence?.fail()
+      serverSessionPersistence?.fail(error)
       return nil
     }
   }
 
   @discardableResult
-  private func write(reason: String, snapshot: SessionRowSnapshot) -> Bool {
+  private func write(
+    reason: String, snapshot: SessionRowSnapshot,
+    complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
+  ) -> Bool {
     let startedAt = Date()
     if let serverSessionPersistence {
       return serverSessionPersistence.enqueue(snapshot) { [weak self] result in
@@ -525,6 +546,7 @@ final class SessionPersistenceCoordinator {
         case .failure(let error):
           self?.traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
         }
+        complete?(result)
       }
     }
     guard let sessionStore else { return false }
