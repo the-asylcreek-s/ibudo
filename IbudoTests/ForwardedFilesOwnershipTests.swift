@@ -15,7 +15,7 @@ import XCTest
 
 @MainActor
 final class ForwardedFilesOwnershipTests: XCTestCase {
-  private static var fileMethods: Set<String> {
+  static var fileMethods: Set<String> {
     ["files.list", "files.page", "files.search", "files.watch", "files.stat", "files.read"]
   }
 
@@ -629,7 +629,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     }
   }
 
-  private static func workspaceRows(secondPane: Bool = false) throws -> SessionRowSnapshot {
+  static func workspaceRows(secondPane: Bool = false) throws -> SessionRowSnapshot {
     let tab: WorkspaceTabID = "files-tab"
     let pane: PaneContentID = "files-terminal"
     return try SessionRestoreFixture.rows(
@@ -648,14 +648,15 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       ])
   }
 
-  private func makeRuntime(
+  func makeRuntime(
     viewer: FilesOwnerFixture = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
     owner: FilesOwnerFixture? = nil, methods: Set<String> = [],
     reconnect: (owner: FilesOwnerFixture, methods: Set<String>)? = nil,
     liveLayout: Bool = false,
-    remoteAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
+    remoteAdapter: any TerminalRuntimeAdapter = RecordingClosePolicyTerminalRuntimeAdapter(),
     postDispatchObserver: ActionPostDispatchObserver? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false }
   ) async throws -> (IbudoRuntime, ForwardedWorkspaceGraph) {
     let processState = FilesFixtureProcessState()
@@ -667,6 +668,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .server(ServerFilesService(client: localClient)),
       configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: runtimeTraceRecorder,
       confirmPaletteAction: confirmPaletteAction,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: localClient),
@@ -734,7 +736,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       ]))
   }
 
-  private func waitForFiles(_ predicate: () -> Bool) async throws {
+  func waitForFiles(_ predicate: @escaping () -> Bool) async throws {
     for _ in 0..<200 {
       if predicate() { return }
       try await Task.sleep(for: .milliseconds(10))
@@ -789,7 +791,7 @@ struct FilesFixtureProcessState {
   }
 }
 
-private actor FilesOwnerFixture: ServerServiceTransport {
+actor FilesOwnerFixture: ServerServiceTransport {
   let identity: ServerIdentity
   private let session: SessionPersistenceTransport
   private var files: [String: String]

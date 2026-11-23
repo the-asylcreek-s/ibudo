@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -8,6 +7,8 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class ForwardedGitOwnershipTests: XCTestCase {
@@ -108,6 +109,42 @@ final class ForwardedGitOwnershipTests: XCTestCase {
       dispatcher.dispatch(ActionRequest(id: "git.stage_all"), context: graph.actionContext()),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
     try await remote.waitForWatchCancellation()
+  }
+
+  func testRemotePaletteRunsCommandsAgainstTheOwnerRepository() async throws {
+    let processState = FilesFixtureProcessState()
+    addTeardownBlock { @MainActor in processState.restore() }
+    let fixture = try await makeLocalGitFixture()
+    let viewer = fixture.runtime
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil { graph.actionContext().repo?.root == "/repo" }
+    let palette = viewer.commandPaletteController
+    defer { if palette.isOpen { palette.close() } }
+
+    for id: ActionID in ["git.refresh", "git.open_changes"] {
+      assertSuccess(viewer.actionDispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: viewer.activeActionContext(focusedWindowID: "main-window")))
+      XCTAssertNil(palette.openedContext?.workspaceTab)
+      if id == "git.refresh" {
+        // Reopening while the palette owns focus includes the Git panel commands.
+        assertSuccess(viewer.actionDispatcher.dispatch(
+          ActionRequest(id: "command_palette.open"),
+          context: viewer.activeActionContext(focusedWindowID: "main-window")))
+      }
+      let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
+      palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
+      if let feedback = palette.feedback {
+        XCTFail("\(id.rawValue): \(feedback)")
+        palette.close()
+        continue
+      }
+      XCTAssertFalse(palette.isOpen)
+    }
+    XCTAssertTrue(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains { $0.kind == .changes }
+        == true)
   }
 
   func testGitAndChangesOpenPreviewsUsingOwnerBytes() async throws {

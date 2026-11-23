@@ -571,7 +571,10 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     }
     let graph = try XCTUnwrap(servers.activeGraph)
     await graph.panels.profiles.waitForPendingLoadForTesting()
-    palette.open(context: graph.actionContext())
+    XCTAssertSuccess(local.actionDispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: local.activeActionContext(focusedWindowID: "main-window")))
+    XCTAssertNil(palette.openedContext?.workspaceTab)
     palette.updateQuery("Fixture owner")
     await palette.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(palette.selectedRow)
@@ -581,6 +584,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertTrue(row.primaryAction.enabled)
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
+    if let feedback = palette.feedback { return XCTFail(feedback) }
     try await wait("managed pane on owner") {
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
         $0.sshTerminalContext?.serverResource?.owner == owner.identity
