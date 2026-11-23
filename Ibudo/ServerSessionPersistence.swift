@@ -165,9 +165,11 @@ final class ServerSessionPersistence {
       pending = nil
       do {
         // If the rows cannot be stripped they are sent as captured: a view-state problem must
-        // not stop layout saves.
+        // not stop layout saves. A forwarded queue strips even without a saved record, so this
+        // app's selection and focus never reach another Mac's layout.
         let stripped =
-          usesLocalViewState ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
+          isForwarded || usesLocalViewState
+          ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
         let comparison =
           isForwarded || stripped != nil
           ? (try? SessionViewStateRows.sharedContent(write.snapshot)) : nil
