@@ -104,6 +104,21 @@ struct PerServerConnectionTests {
   }
 
   @MainActor
+  @Test func detachedListGivesUpOnASilentPeer() async throws {
+    let peer = try ForwardedPeer()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "terminal", cwd: nil, environment: [:])
+    try await peer.answerInfo()
+    let listFD = try await peer.accept()
+    defer { close(listFD) }
+    try await peer.answerHello(listFD)
+    #expect(try await readFrame(listFD)?.op == "list")
+    // No reply: the client closes the stream itself.
+    #expect(try await readFrame(listFD) == nil)
+    withExtendedLifetime(session) {}
+  }
+
+  @MainActor
   @Test func forwardedRuntimeRefusesViewerOwnedSSHProcessBeforeCreatingAGeneration() {
     let endpoint = ServerConnection.Forwarded(
       socketPath: "/nonexistent/ibudo-forward-test.sock", pinnedServerID: "server")

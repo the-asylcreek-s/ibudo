@@ -121,6 +121,8 @@ final class LocalServerTerminalSession {
         }
       }, ended: {})
     probe.send(["op": "list"])
+    // A peer that accepts `list` and never answers must not keep the socket and its reader.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 2) { probe.stop() }
   }
 
   func attachSurface() {
