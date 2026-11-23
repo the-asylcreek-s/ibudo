@@ -18,6 +18,7 @@ struct LocalControlResolvedTarget {
 struct LocalControlTargetResolver {
   let workspaceStore: WorkspaceStore
   let identity: LocalControlRuntimeIdentity
+  var confirmationOwner: LocalControlConfirmationBinding.Owner = .local
   var terminalContextProviders: @MainActor () -> TerminalContextProviderStoreSnapshot = {
     TerminalContextProviderStore().snapshot()
   }

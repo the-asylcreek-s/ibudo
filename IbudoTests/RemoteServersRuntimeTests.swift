@@ -207,6 +207,87 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   func testLocalControlUsesActiveWorkspaceNumbersAndOwningTabIDs() async throws {
+    let (local, remote, endpoint) = try await localControlFixture()
+    let identity = local.localControlRuntimeIdentity
+    XCTAssertEqual(remote.tabStripModel.selectedTabID, "tab-b")
+    XCTAssertEqual(local.selectedWorkspaceTabStore.selectedTabID, "tab-a")
+
+    let requests: [(String, String, WorkspaceID)] = [
+      ("workspace.next", "workspace:active", "base"),
+      ("workspace.select", "workspace:#2", "project"),
+      ("workspace.previous", "workspace:active", "base"),
+      ("workspace.previous", "workspace:active", "project"),
+    ]
+    for (id, selector, expected) in requests {
+      let request = LocalControlEndpointTests.request(
+        address: [
+          "workspace": selector, "origin_workspace": "workspace:base",
+          "origin_workspace_tab": "tab:tab-a", "app_boot_id": identity.appBootID,
+          "context_generation": identity.contextGeneration,
+        ],
+        intent: ["kind": "action.run", "action_id": id])
+      let data = try JSONSerialization.data(withJSONObject: request)
+      let response = try await JSONDecoder.localControl.decode(
+        LocalControlResponse.self, from: endpoint.handleAsync(data))
+      XCTAssertTrue(response.ok, "\(id): \(String(describing: response.error))")
+      XCTAssertEqual(remote.workspaceStore.selectedWorkspaceID, expected)
+      XCTAssertEqual(local.workspaceStore.selectedWorkspaceID, "base")
+    }
+    let localTabs = local.selectedWorkspaceTabStore
+    guard case .created(let localOnlyTab) = localTabs.createTab() else {
+      return XCTFail("Could not create a local-only tab")
+    }
+    localTabs.selectTab("tab-a")
+    XCTAssertNil(remote.workspaceStore.workspace(containingTabID: localOnlyTab))
+    let request = LocalControlEndpointTests.request(
+      address: [
+        "workspace_tab": LocalControlHandle.tab(localOnlyTab.rawValue).rawValue,
+        "origin_workspace": "workspace:base", "origin_workspace_tab": "tab:tab-a",
+        "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
+      ],
+      intent: ["kind": "action.run", "action_id": "workspace_tab.select"])
+    let data = try JSONSerialization.data(withJSONObject: request)
+    let response = try await JSONDecoder.localControl.decode(
+      LocalControlResponse.self, from: endpoint.handleAsync(data))
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(localTabs.selectedTabID, localOnlyTab)
+    XCTAssertEqual(remote.tabStripModel.selectedTabID, "tab-b")
+    XCTAssertTrue(local.remoteServers.activeGraph === remote)
+  }
+
+  func testLocalControlDeleteConfirmationIsBoundToServerOwner() async throws {
+    let (local, remote, endpoint) = try await localControlFixture()
+    let identity = local.localControlRuntimeIdentity
+    let address: [String: Any] = [
+      "workspace": "workspace:project", "workspace_tab": "tab:tab-b",
+      "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
+    ]
+    var intent = ["kind": "action.run", "action_id": "workspace.delete"]
+    let request = LocalControlEndpointTests.request(address: address, intent: intent)
+    let data = try JSONSerialization.data(withJSONObject: request)
+    let challenge = try await JSONDecoder.localControl.decode(
+      LocalControlResponse.self, from: endpoint.handleAsync(data))
+    XCTAssertTrue(challenge.ok)
+    XCTAssertEqual(challenge.data?["status"], .string("confirmation_required"))
+    guard case .string(let token) = challenge.data?["confirmation_token"] else {
+      return XCTFail("Missing confirmation token")
+    }
+
+    local.remoteServers.activateLocal()
+    intent["confirmation_token"] = token
+    let replay = LocalControlEndpointTests.request(address: address, intent: intent)
+    let replayData = try JSONSerialization.data(withJSONObject: replay)
+    let response = try await JSONDecoder.localControl.decode(
+      LocalControlResponse.self, from: endpoint.handleAsync(replayData))
+    XCTAssertEqual(response.error?.code, .invalidConfirmation)
+    XCTAssertEqual(response.error?.diagnosticCode, "confirmation_token_mismatch")
+    XCTAssertEqual(local.workspaceStore.workspaces.map(\.id), ["base", "project"])
+    XCTAssertEqual(remote.workspaceStore.workspaces.map(\.id), ["base", "project"])
+  }
+
+  private func localControlFixture() async throws -> (
+    IbudoRuntime, ForwardedWorkspaceGraph, LocalControlEndpoint
+  ) {
     let rows = try twoWorkspaceRows()
     let transport = SessionPersistenceTransport(replies: [
       .layout("remote", ServerSessionSnapshot(rows: rows))
@@ -233,8 +314,6 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let remote = try XCTUnwrap(servers.graph(for: transport.identity.serverID))
     let second = ServerResourceReference(serverID: remote.serverID, resourceID: "project")
     assertSuccess(servers.dispatchSwitcherAction(.select(second), confirmation: .none))
-    XCTAssertEqual(remote.tabStripModel.selectedTabID, "tab-b")
-    XCTAssertEqual(local.selectedWorkspaceTabStore.selectedTabID, "tab-a")
 
     let identity = local.localControlRuntimeIdentity
     let endpoint = LocalControlEndpoint(
@@ -246,32 +325,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
         dispatcher: local.actionDispatcher),
       traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: trace, identity: identity),
       remoteServers: { servers })
-    let requests: [(String, String, WorkspaceID)] = [
-      ("workspace.next", "workspace:active", "base"),
-      ("workspace.select", "workspace:#2", "project"),
-      ("workspace.previous", "workspace:active", "base"),
-      ("workspace.previous", "workspace:active", "project"),
-    ]
-    for (id, selector, expected) in requests {
-      let request = LocalControlEndpointTests.request(
-        address: [
-          "workspace": selector, "origin_workspace": "workspace:base",
-          "origin_workspace_tab": "tab:tab-a", "app_boot_id": identity.appBootID,
-          "context_generation": identity.contextGeneration,
-        ],
-        intent: ["kind": "action.run", "action_id": id])
-      let data = try JSONSerialization.data(withJSONObject: request)
-      let response = try await JSONDecoder.localControl.decode(
-        LocalControlResponse.self, from: endpoint.handleAsync(data))
-      XCTAssertTrue(response.ok, "\(id): \(String(describing: response.error))")
-      XCTAssertEqual(remote.workspaceStore.selectedWorkspaceID, expected)
-      XCTAssertEqual(local.workspaceStore.selectedWorkspaceID, "base")
-    }
-    let matched = servers.localControlGraph(
-      for: try JSONDecoder.localControl.decode(
-        LocalControlAddress.self, from: Data(#"{"workspace_tab":"tab:tab-b"}"#.utf8)),
-      local: local.workspaceStore)
-    XCTAssertTrue(matched === remote)
+    return (local, remote, endpoint)
   }
 
   func testRemoteDeletionConfirmsAndTerminatesOnlyItsOrdinaryTerminals() async throws {

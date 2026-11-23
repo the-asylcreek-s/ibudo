@@ -64,6 +64,7 @@ extension IbudoRuntime {
     window.makeKeyAndOrderFront(nil)
     if originExists, let origin, let workspaceID = origin.workspaceID,
        let tabID = origin.eventOrigin.workspaceTabID {
+      remoteServers.activateLocal()
       let context = currentActionContextSnapshot(focusedWindowID: String(window.windowNumber))
       _ = actionDispatcher.dispatch(ActionRequest(id: "workspace.select",
         payload: ["workspace_id": .string(workspaceID.rawValue)]), context: context)

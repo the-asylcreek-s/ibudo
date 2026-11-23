@@ -67,7 +67,8 @@ struct LocalControlEndpoint {
     var scoped = self
     scoped.workspaceStore = graph.workspaceStore
     scoped.bridge.resolver = LocalControlTargetResolver(
-      workspaceStore: graph.workspaceStore, identity: identity)
+      workspaceStore: graph.workspaceStore, identity: identity,
+      confirmationOwner: .forwarded(graph.serverID))
     scoped.contextPreflight = nil
     return (scoped, .forwarded(graph))
   }
