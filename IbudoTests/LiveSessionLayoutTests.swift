@@ -1,0 +1,385 @@
+import Foundation
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
+import XCTest
+
+@MainActor
+final class LiveSessionLayoutTests: XCTestCase {
+  func testOwnSaveWakesObserverWithoutInstallingOverNewerViewerEdit() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      try await fixture.waitForWaits([1])
+      await fixture.transport.pauseNextReadPage()
+      await fixture.transport.wakeAfterNextWrite()
+      await fixture.transport.enqueueReply(.mutation("mine"))
+      _ = fixture.store.renameWorkspace("feature", name: "My saved edit")
+      let saved = await fixture.coordinator.writeNowAndWait(reason: "test_edit")
+      XCTAssertTrue(saved)
+      try await eventually { await fixture.transport.readPagePaused }
+      _ = fixture.store.renameWorkspace("feature", name: "My next edit")
+      await fixture.transport.resumeReadPage()
+      try await fixture.waitForWaits([1, 2])
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "My next edit")
+      try await fixture.stop()
+      let submissions = await fixture.transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read", "replace", "read"])
+      XCTAssertEqual(submissions.compactMap(\.revision), ["initial"])
+    }
+  }
+
+  func testTimeoutAndTwoForeignCommitsKeepSelectionAndDropOldCapture() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      let workspaceID = fixture.store.selectedWorkspaceID
+      let tabs = fixture.store.selectedTabStore
+      _ = tabs.selectTab("tab-a")
+      _ = tabs.selectPaneContent("pane-b", in: "tab-a")
+      try await fixture.waitForWaits([1])
+      await fixture.transport.finishWait()
+      try await fixture.waitForWaits([1, 1])
+      let before = await fixture.transport.submissions
+      XCTAssertEqual(before.map(\.method), ["read"])
+
+      _ = fixture.store.renameWorkspace("feature", name: "Stale pending capture")
+      fixture.coordinator.scheduleDebouncedWrite(reason: "old_geometry", delay: 60)
+      await fixture.transport.pauseNextReadPage()
+      try await fixture.publish("First host edit", revision: "first")
+      try await eventually { await fixture.transport.readPagePaused }
+      try await fixture.publish("Second host edit", revision: "second")
+      await fixture.transport.resumeReadPage()
+      // The first read page envelope already reports cursor 3. Its receipt still belongs to 2.
+      try await fixture.waitForWaits([1, 1, 2, 3])
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Second host edit")
+      XCTAssertEqual(fixture.store.selectedWorkspaceID, workspaceID)
+      XCTAssertTrue(fixture.store.selectedTabStore === tabs)
+      XCTAssertEqual(tabs.selectedTabID, "tab-a")
+      XCTAssertEqual(tabs.selectedTab?.focusState.selectedPaneContentID, "pane-b")
+
+      fixture.coordinator.flush(reason: "test_stale_capture")
+      try await fixture.stop()
+      let submissions = await fixture.transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read", "read", "read"])
+      XCTAssertEqual(submissions.compactMap(\.includeLineage), [true, true, true])
+      if forwarded {
+        XCTAssertTrue(try SessionStore(database: fixture.viewer.database).currentSessionRows().windows.isEmpty)
+      }
+    }
+  }
+
+  func testRetiredGraphIgnoresReadAlreadyInFlight() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      try await fixture.waitForWaits([1])
+      await fixture.transport.pauseNextReadPage()
+      try await fixture.publish("Late reply", revision: "late")
+      try await eventually { await fixture.transport.readPagePaused }
+      try fixture.retireRemoteGraph()
+      try await fixture.stop()
+      await fixture.transport.resumeReadPage()
+      try await eventually { await !fixture.transport.readPagePaused }
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
+      let waits = await fixture.transport.waits
+      XCTAssertEqual(waits, [1])
+    }
+  }
+
+  func testEndpointReplacementRejectsReadFromPreviousConnection() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    try await fixture.waitForWaits([1])
+    await fixture.transport.pauseNextReadPage()
+    try await fixture.publish("Old endpoint reply", revision: "old-connection")
+    try await eventually { await fixture.transport.readPagePaused }
+    try await fixture.publish("New endpoint layout", revision: "new-connection")
+    try fixture.replaceRemoteEndpoint()
+    try await fixture.waitForWaits([1, 3])
+    await fixture.transport.resumeReadPage()
+    try await eventually { await !fixture.transport.readPagePaused }
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
+    XCTAssertEqual(fixture.remote?.graph(for: fixture.transport.identity.serverID)?
+      .workspaceStore.workspaces.last?.name, "New endpoint layout")
+    try await fixture.stop()
+  }
+
+  func testChangedLocalEpochRejectsPagedReadAndStopsWriter() async throws {
+    let fixture = try await Fixture(forwarded: false)
+    try await fixture.waitForWaits([1])
+    await fixture.transport.pauseNextReadPage()
+    try await fixture.publish("Previous epoch reply", revision: "old-epoch")
+    try await eventually { await fixture.transport.readPagePaused }
+    await fixture.transport.replaceEpoch()
+    await fixture.transport.resumeReadPage()
+    try await eventually { fixture.writer.failed }
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
+    try await fixture.stop()
+  }
+
+  func testLineageChangeStopsLocalWriterAndReloadsForwardedGraph() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      try await fixture.waitForWaits([1])
+      let afterReset = try renamedLayout(fixture.rows, "After reset")
+      let reset = SessionPersistenceTransport.Reply.layout("reset", afterReset, resetCounter: 1)
+      if forwarded {
+        await fixture.transport.enqueueReply(reset)
+      }
+      await fixture.transport.publishLayout(reset)
+      if forwarded {
+        try await eventually {
+          fixture.remote?.graph(for: fixture.transport.identity.serverID)?
+            .workspaceStore.workspaces.last?.name == "After reset"
+        }
+      } else {
+        try await eventually { fixture.writer.failed }
+      }
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
+      try await fixture.stop()
+    }
+  }
+
+  func testConnectionDropUsesPinnedCursorLocallyAndFreshReadOnForward() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      try await fixture.waitForWaits([1])
+      let afterDrop = try renamedLayout(fixture.rows, "While disconnected")
+      await fixture.transport.dropConnection(
+        with: .layout("reconnected", afterDrop, resetCounter: 0))
+      try await fixture.waitForWaits(forwarded ? [1, 2] : [1, 1, 2])
+      if let remote = fixture.remote {
+        XCTAssertEqual(remote.graph(for: fixture.transport.identity.serverID)?
+          .workspaceStore.workspaces.last?.name, "While disconnected")
+        XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
+      } else {
+        XCTAssertEqual(fixture.store.workspaces.last?.name, "While disconnected")
+      }
+      try await fixture.stop()
+    }
+  }
+
+  func testLegacyServerLoadsWithoutObservingOrRequestingLineage() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded, liveLayout: false)
+      try await fixture.publish("Host edit", revision: "foreign")
+      await fixture.transport.enqueueReply(.mutation("unused"))
+      let saved = await fixture.coordinator.writeNowAndWait(reason: "test_legacy")
+      XCTAssertTrue(saved)
+      try await fixture.stop()
+      let waits = await fixture.transport.waits
+      let submissions = await fixture.transport.submissions
+      XCTAssertTrue(waits.isEmpty)
+      XCTAssertEqual(submissions.map(\.method), ["read"])
+      XCTAssertNil(submissions.first?.includeLineage)
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Feature")
+    }
+  }
+
+  func testOlderReadCannotUndoWriteAcknowledgedDuringPaging() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      try await fixture.waitForWaits([1])
+      await fixture.transport.pauseNextReadPage()
+      let equivalent = try SessionViewStateRows.stripped(fixture.rows)
+      await fixture.transport.publishLayout(.layout(
+        "initial", ServerSessionSnapshot(rows: equivalent), resetCounter: 0))
+      try await eventually { await fixture.transport.readPagePaused }
+      await fixture.transport.wakeAfterNextWrite()
+      await fixture.transport.enqueueReply(.mutation("mine"))
+      _ = fixture.store.renameWorkspace("feature", name: "New commit")
+      let saved = await fixture.coordinator.writeNowAndWait(reason: "new_commit")
+      XCTAssertTrue(saved)
+      await fixture.transport.resumeReadPage()
+      try await fixture.waitForWaits([1, 1, 3])
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "New commit")
+      try await fixture.stop()
+      let submissions = await fixture.transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read", "read", "replace", "read"])
+    }
+  }
+
+  func testOwnConflictStopsObservationWithoutInstallingLateReply() async throws {
+    let fixture = try await Fixture(forwarded: false)
+    try await fixture.waitForWaits([1])
+    await fixture.transport.pauseNextReadPage()
+    try await fixture.publish("Foreign edit", revision: "foreign")
+    try await eventually { await fixture.transport.readPagePaused }
+    await fixture.transport.enqueueReply(.conflict)
+    _ = fixture.store.renameWorkspace("feature", name: "Conflicting edit")
+    let saved = await fixture.coordinator.writeNowAndWait(reason: "test_conflict")
+    XCTAssertFalse(saved)
+    XCTAssertTrue(fixture.writer.failed)
+    await fixture.transport.resumeReadPage()
+    try await eventually { await !fixture.transport.readPagePaused }
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Conflicting edit")
+    try await fixture.stop()
+  }
+
+  func testEquivalentRowsAdvanceBaseWithoutDroppingPendingEdit() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      try await fixture.waitForWaits([1])
+      _ = fixture.store.renameWorkspace("feature", name: "Pending edit")
+      fixture.coordinator.scheduleDebouncedWrite(reason: "pending_edit", delay: 60)
+      let rows = try SessionViewStateRows.stripped(fixture.rows)
+      await fixture.transport.publishLayout(.layout(
+        "equivalent", ServerSessionSnapshot(rows: rows), resetCounter: 0))
+      try await fixture.waitForWaits([1, 2])
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Pending edit")
+      await fixture.transport.enqueueReply(.mutation("saved"))
+      fixture.coordinator.flush(reason: "test_advanced_base")
+      try await fixture.stop()
+      let submissions = await fixture.transport.submissions
+      XCTAssertEqual(submissions.map(\.method), ["read", "read", "replace"])
+      XCTAssertEqual(submissions.compactMap(\.revision), ["equivalent"])
+    }
+  }
+
+  @MainActor
+  private struct Fixture {
+    let rows: SessionRowSnapshot
+    let transport: SessionPersistenceTransport
+    let viewer: IbudoRuntime
+    let remote: RemoteServersRuntime?
+    let store: WorkspaceStore
+    let writer: ServerSessionPersistence
+    let coordinator: SessionPersistenceCoordinator
+    let projection: WorkspaceTabActionContextProjection?
+    let root: URL
+    let viewerIdentity = ServerIdentity(serverID: "viewer", epoch: "viewer-epoch")
+    let savedServerID = UUID()
+
+    init(forwarded: Bool, liveLayout: Bool = true) async throws {
+      let rows = try liveLayoutRows()
+      self.rows = rows
+      let transport = SessionPersistenceTransport(
+        replies: [.layout("initial", ServerSessionSnapshot(rows: rows),
+                          resetCounter: liveLayout ? 0 : nil)])
+      self.transport = transport
+      root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let client = ServerServiceClient(transport: transport)
+      let service = ServerSessionService(
+        client: client, identity: transport.identity, supportsLiveLayout: liveLayout)
+      let localServer = LocalServerService(socketPath: "/nonexistent/ibudo-live-local.sock")
+      let database = try StorageTestFixture.migratedDatabase()
+      let viewState = SessionViewStateStore(root: root, serverID: transport.identity.serverID)
+      let loaded = forwarded ? nil : try await service.read()
+      let plan = try loaded.map {
+        try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+          from: viewState.load($0.value.snapshot.storageRows), restoreOnStartup: .lastSession)
+      }
+      let localWriter = loaded.map {
+        ServerSessionPersistence(
+          service: service, revision: $0.value.sessionRevision,
+          owner: .local(removedTabCleanup: nil), viewState: viewState)
+      }
+      let viewer = try RuntimeLaunchBootstrap.runtime(
+        localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,
+        restorePlan: plan, serverSessionPersistence: localWriter,
+        windowMetadataProvider: {
+          SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
+        },
+        terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
+      self.viewer = viewer
+      if let loaded, let localWriter {
+        let projection = WorkspaceTabActionContextProjection(
+          workspaceTabStore: viewer.workspaceStore.selectedTabStore,
+          bonsplitSurfaceRegistry: viewer.bonsplitWorkspaceTabSurfaceRegistry,
+          onSessionLayoutChanged: {
+            viewer.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+          })
+        self.projection = projection
+        remote = nil
+        store = viewer.workspaceStore
+        writer = localWriter
+        coordinator = try XCTUnwrap(viewer.sessionPersistenceCoordinator)
+        viewer.observeLocalSessionLayout(loaded, projection: projection, defaultTerminalCWD: "/repo")
+      } else {
+        let runtime = RemoteServersRuntime(client: localServer.client) { _, epoch in
+          let info = try JSONDecoder().decode(ServerInfo.self, from: Data("""
+            {"hostname":"host","home":"/repo","os":"darwin","hostDefaults":true,
+             "sessionLayoutCleanup":\(liveLayout),"methods":\(Self.encodedMethods)}
+            """.utf8))
+          let handshake = ServerHandshake(
+            info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 99))
+          let loaded = try await ServerSessionService.loadForwarded(
+            client: client, handshake: handshake, expectedEpoch: epoch)
+          return (handshake, loaded.service, loaded.layout)
+        }
+        viewer.remoteServers = runtime
+        remote = runtime
+        projection = nil
+        runtime.configureWorkspaceLoading(
+          viewStateRoot: root, configuration: nil, trace: viewer.runtimeTraceRecorder,
+          adapter: { _ in RecordingSessionRestoreTerminalAdapter() })
+        runtime.apply(
+          try Self.listing(owner: transport.identity, id: savedServerID), identity: viewerIdentity)
+        try await eventually { runtime.graph(for: transport.identity.serverID) != nil }
+        let graph = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+        graph.isDisplayed = true
+        store = graph.workspaceStore
+        writer = graph.sessionWriter
+        coordinator = graph.sessionPersistenceCoordinator
+      }
+    }
+
+    func publish(_ name: String, revision: String) async throws {
+      await transport.publishLayout(.layout(revision, try renamedLayout(rows, name), resetCounter: 0))
+    }
+
+    func waitForWaits(_ cursors: [UInt64]) async throws {
+      try await eventually { await transport.waits == cursors }
+    }
+
+    func stop() async throws {
+      try await writer.finishSaving()
+      try retireRemoteGraph()
+      try? FileManager.default.removeItem(at: root)
+    }
+
+    func retireRemoteGraph() throws {
+      if let remote {
+        remote.apply(try Self.listing(owner: nil, id: savedServerID), identity: viewerIdentity)
+      }
+    }
+
+    func replaceRemoteEndpoint() throws {
+      try XCTUnwrap(remote).apply(
+        try Self.listing(owner: transport.identity, id: savedServerID, socket: "/fixture/new.sock"),
+        identity: viewerIdentity)
+    }
+
+    private static var encodedMethods: String {
+      get throws {
+        String(decoding: try JSONEncoder().encode(ServerSessionService.methods.sorted()), as: UTF8.self)
+      }
+    }
+
+    private static func listing(
+      owner: ServerIdentity?, id: UUID, socket: String = "/fixture/live.sock"
+    ) throws -> RemoteServersSnapshot {
+      let servers: [[String: Any]] = owner.map { owner in
+        [[
+          "id": id.uuidString, "profileID": UUID().uuidString,
+          "installationID": owner.serverID, "displayName": "Host", "status": "connected",
+          "endpoint": ["socketPath": socket, "epoch": owner.epoch],
+        ]]
+      } ?? []
+      return try JSONDecoder().decode(
+        RemoteServersSnapshot.self, from: JSONSerialization.data(withJSONObject: [
+          "local": ["hostname": "viewer", "protocolVersion": 3], "servers": servers,
+        ]))
+    }
+  }
+}
+
+@MainActor
+private func eventually(
+  _ file: StaticString = #filePath, _ line: UInt = #line, _ condition: () async -> Bool
+) async throws {
+  for _ in 0..<200 {
+    if await condition() { return }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  _ = try XCTUnwrap(nil as Bool?, "Timed out waiting for fixture", file: file, line: line)
+}

@@ -74,7 +74,7 @@ public enum ServerConnection: Sendable {
 
     public func loadSession(expectedEpoch: String) async throws -> (
       handshake: ServerHandshake, service: ServerSessionService,
-      layout: ServerSessionService.ReadResult
+      layout: ServerServiceResult<ServerSessionService.ReadResult>
     ) {
       guard self.expectedEpoch == nil || self.expectedEpoch == expectedEpoch else {
         throw ServerServiceError.staleIdentity

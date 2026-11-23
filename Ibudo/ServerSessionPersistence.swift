@@ -25,10 +25,14 @@ final class ServerSessionPersistence {
   private let service: ServerSessionService
   private let owner: Owner
   private let viewState: SessionViewStateStore?
-  private var revision: String
+  private(set) var revision: String
+  // Runtime captures can normalize rows on restore. Compare incoming reads to the committed rows.
   private var sharedBaseline: SessionRowSnapshot?
+  private var observedSharedRows: SessionRowSnapshot?
   private var pending: Write?
   private var worker: Task<Void, Never>?
+  private var observation: Task<Void, Never>?
+  private var settlingForObservation = false
   private var resetting = false
   private var finishing = false
   private(set) var failed = false
@@ -51,7 +55,9 @@ final class ServerSessionPersistence {
 
   private var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
 
-  var comparesSharedLayout: Bool { isForwarded || usesLocalViewState }
+  var comparesSharedLayout: Bool { service.supportsLiveLayout || isForwarded || usesLocalViewState }
+
+  var canObserveLayout: Bool { !failed && !suspended && !finishing }
 
   private var isForwarded: Bool {
     if case .forwarded = owner { return true }
@@ -83,10 +89,69 @@ final class ServerSessionPersistence {
     }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(snapshot: snapshot, completions: (pending?.completions ?? []) + [complete])
-    if worker == nil {
-      worker = Task { await drain() }
-    }
+    startWorker()
     return true
+  }
+
+  func observeLayout(
+    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
+    coordinator: SessionPersistenceCoordinator,
+    isCurrent: @escaping @MainActor () -> Bool,
+    install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
+    reload: (@MainActor (Error) -> Void)?
+  ) {
+    guard service.supportsLiveLayout, let lineage = loaded.value.lineage,
+      canObserveLayout, observation == nil
+    else { return }
+    observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
+    observation = SessionLayoutObserver.start(
+      service: service, cursor: loaded.cursor, lineage: lineage, coordinator: coordinator,
+      isCurrent: isCurrent, install: install, reload: reload)
+  }
+
+  func stopObservingLayout() {
+    observation?.cancel()
+    observation = nil
+  }
+
+  /// Returns false when a newer write settled during the read and a fresh read is needed.
+  func reconcileObservedLayout(
+    _ read: ServerSessionService.ReadResult, previousRevision: String,
+    isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
+  ) async throws -> Bool {
+    if read.sessionRevision == revision { return true }
+    settlingForObservation = true
+    defer {
+      settlingForObservation = false
+      startWorker()
+    }
+    await worker?.value
+    try Task.checkCancellation()
+    guard canObserveLayout, isCurrent() else { throw CancellationError() }
+    if read.sessionRevision == revision { return true }
+    guard revision == previousRevision, !resetting else { return false }
+
+    let rows = read.snapshot.storageRows
+    let sharedRows = try SessionViewStateRows.sharedContent(rows)
+    if sharedRows != observedSharedRows {
+      let stripped = try SessionViewStateRows.stripped(rows)
+      discardPending(CancellationError())
+      try install(stripped)
+      observedSharedRows = sharedRows
+    }
+    revision = read.sessionRevision
+    return true
+  }
+
+  func captureViewerState(_ snapshot: SessionRowSnapshot) {
+    viewState?.capture(snapshot)
+  }
+
+  private func startWorker() {
+    guard worker == nil, pending != nil, !settlingForObservation, !resetting,
+      !failed, !suspended
+    else { return }
+    worker = Task { await drain() }
   }
 
   /// The old queue never resumes. Install a new queue using a fresh authoritative read.
@@ -96,6 +161,7 @@ final class ServerSessionPersistence {
   }
 
   func fail(_ error: Error) {
+    stopObservingLayout()
     switch owner {
     case .local:
       failed = true
@@ -109,6 +175,7 @@ final class ServerSessionPersistence {
 
   private func suspend(_ error: Error) {
     suspended = true
+    stopObservingLayout()
     worker?.cancel()
     discardPending(error)
   }
@@ -121,6 +188,7 @@ final class ServerSessionPersistence {
 
   func finishSaving(timeout: Duration = .seconds(2)) async throws {
     finishing = true
+    stopObservingLayout()
     let deadline = ContinuousClock.now.advanced(by: timeout)
     while worker != nil || resetting {
       guard ContinuousClock.now < deadline, !Task.isCancelled else {
@@ -149,6 +217,7 @@ final class ServerSessionPersistence {
     }
     sharedBaseline = nil
     viewState?.clearAfterReset()
+    stopObservingLayout()
   }
 
   private func resetCurrentRows() async throws {
@@ -161,15 +230,16 @@ final class ServerSessionPersistence {
 
   private func drain() async {
     defer { worker = nil }
-    while !failed, !suspended, let write = pending {
+    while !failed, !suspended, !settlingForObservation, !resetting, let write = pending {
       pending = nil
       do {
-        // If the rows cannot be stripped they are sent as captured: a view-state problem must
-        // not stop layout saves. A forwarded queue strips even without a saved record, so this
-        // app's selection and focus never reach another Mac's layout.
-        let stripped =
-          isForwarded || usesLocalViewState
-          ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
+        // Only the legacy path falls back to captured rows if it cannot strip view state.
+        let stripped: SessionRowSnapshot?
+        if service.supportsLiveLayout {
+          stripped = try SessionViewStateRows.stripped(write.snapshot)
+        } else {
+          stripped = comparesSharedLayout ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
+        }
         let comparison =
           isForwarded || stripped != nil
           ? (try? SessionViewStateRows.sharedContent(write.snapshot)) : nil
@@ -183,6 +253,7 @@ final class ServerSessionPersistence {
         guard !suspended else { throw ServerServiceError.disconnected }
         accept(reply)
         sharedBaseline = comparison
+        observedSharedRows = comparison
         write.complete(.success(()))
       } catch {
         fail(error)

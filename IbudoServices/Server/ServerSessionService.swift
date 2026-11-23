@@ -7,33 +7,42 @@ public struct ServerSessionService: Sendable {
 
   private let exchange: ServerExchange
   private let allowsReset: Bool
+  public let supportsLiveLayout: Bool
 
   public var serverID: String { exchange.identity.serverID }
   public var client: ServerServiceClient { exchange.client }
   public var identity: ServerIdentity { exchange.identity }
 
-  public init(client: ServerServiceClient, identity: ServerIdentity) {
-    self.init(client: client, identity: identity, allowsReset: true)
+  public init(
+    client: ServerServiceClient, identity: ServerIdentity, supportsLiveLayout: Bool = false
+  ) {
+    self.init(
+      client: client, identity: identity, allowsReset: true, supportsLiveLayout: supportsLiveLayout)
   }
 
-  private init(client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool) {
+  private init(
+    client: ServerServiceClient, identity: ServerIdentity, allowsReset: Bool, supportsLiveLayout: Bool
+  ) {
     exchange = ServerExchange(namespace: "session", client: client, identity: identity)
     self.allowsReset = allowsReset
+    self.supportsLiveLayout = supportsLiveLayout
   }
 
   /// Use only with the handshake verified by the forwarded connection.
   public static func loadForwarded(
     client: ServerServiceClient, handshake: ServerHandshake, expectedEpoch: String
-  ) async throws -> (service: ServerSessionService, layout: ReadResult) {
+  ) async throws -> (service: ServerSessionService, layout: ServerServiceResult<ReadResult>) {
     let identity = handshake.cursor.identity
     guard identity.epoch == expectedEpoch else { throw ServerServiceError.staleIdentity }
     guard handshake.info.hostDefaults == true, methods.isSubset(of: handshake.info.methods)
     else { throw ServerServiceError.unsupported }
 
     let bound = try client.bound(to: identity)
-    let service = ServerSessionService(client: bound, identity: identity, allowsReset: false)
-    let layout = try await service.read().value
-    guard layout.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
+    let service = ServerSessionService(
+      client: bound, identity: identity, allowsReset: false,
+      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
+    let layout = try await service.read()
+    guard layout.value.resetTerminals.isEmpty else { throw ForwardedLayoutError.ownerResetPending }
     return (service, layout)
   }
 
@@ -57,7 +66,13 @@ public struct ServerSessionService: Sendable {
   }
 
   public func read() async throws -> ServerServiceResult<ReadResult> {
-    try await exchange.execute("read", payload: Empty(), mutation: false, returning: ReadResult.self)
+    let result = try await exchange.execute(
+      "read", payload: Read(includeLineage: supportsLiveLayout ? true : nil),
+      mutation: false, returning: ReadResult.self)
+    guard !supportsLiveLayout || result.value.lineage != nil else {
+      throw ServerServiceError.invalidResponse
+    }
+    return result
   }
 
   public func replace(
@@ -101,6 +116,12 @@ public struct ServerSessionService: Sendable {
     public let sessionRevision: String
     public let snapshot: ServerSessionSnapshot
     public let resetTerminals: [String]
+    public let lineage: Lineage?
+  }
+
+  public struct Lineage: Decodable, Equatable, Sendable {
+    public let databaseGeneration: String
+    public let resetCounter: UInt64
   }
 
   public struct MutationResult: Decodable, Sendable {
@@ -114,6 +135,7 @@ public struct ServerSessionService: Sendable {
   }
 
   private struct Empty: Codable, Sendable {}
+  private struct Read: Encodable, Sendable { let includeLineage: Bool? }
   private struct Replace: Encodable, Sendable {
     let expectedSessionRevision: String
     let snapshot: ServerSessionSnapshot

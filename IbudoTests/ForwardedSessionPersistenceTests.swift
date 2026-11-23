@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -9,6 +10,61 @@ import XCTest
 
 @MainActor
 final class ForwardedSessionPersistenceTests: XCTestCase {
+  func testInactiveGraphInstallsHostLayoutWithoutSavingOrMovingSelection() async throws {
+    let rows = try liveLayoutRows()
+    let transport = SessionPersistenceTransport(
+      replies: [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: 0)])
+    let local = SessionPersistenceTransport(
+      replies: [], identity: ServerIdentity(serverID: "viewer", epoch: "viewer-epoch"))
+    let viewerDB = try StorageTestFixture.migratedDatabase()
+    let viewer = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/ibudo-live-viewer.sock"),
+      filesServices: .localFixture, configuration: nil, database: viewerDB,
+      serverSessionPersistence: ServerSessionPersistence(
+        service: .init(client: .init(transport: local), identity: local.identity),
+        revision: "viewer", owner: .local(removedTabCleanup: nil)),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
+    let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
+      try await self.loadLayout(transport, expectedEpoch: epoch, liveLayout: true)
+    }
+    viewer.remoteServers = runtime
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    runtime.configureWorkspaceLoading(
+      viewStateRoot: root, configuration: nil, trace: viewer.runtimeTraceRecorder,
+      adapter: { _ in RecordingSessionRestoreTerminalAdapter() })
+    runtime.apply(try listing([transport.identity]), identity: local.identity)
+    for _ in 0..<200 {
+      if runtime.graph(for: transport.identity.serverID) != nil { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let graph = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+    let workspaceID = graph.workspaceStore.selectedWorkspaceID
+    let tabs = graph.workspaceStore.selectedTabStore
+    let tabID = tabs.selectedTabID
+    let paneID = tabs.selectedTab?.focusState.selectedPaneContentID
+    XCTAssertFalse(graph.isDisplayed)
+    let edit = try renamedLayout(rows, "Changed on host")
+    await transport.publishLayout(.layout("foreign", edit, resetCounter: 0))
+    for _ in 0..<200 {
+      if graph.workspaceStore.workspaces.last?.name == "Changed on host" { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(graph.workspaceStore.workspaces.last?.name, "Changed on host")
+    XCTAssertTrue(runtime.graph(for: transport.identity.serverID) === graph)
+    XCTAssertEqual(graph.workspaceStore.selectedWorkspaceID, workspaceID)
+    XCTAssertTrue(graph.workspaceStore.selectedTabStore === tabs)
+    XCTAssertEqual(tabs.selectedTabID, tabID)
+    XCTAssertEqual(tabs.selectedTab?.focusState.selectedPaneContentID, paneID)
+    await runtime.finishWorkspaceSaving()
+    await transport.finishWait()
+    let localSubmissions = await local.submissions
+    let remoteSubmissions = await transport.submissions
+    XCTAssertEqual(remoteSubmissions.map(\.method), ["read", "read"])
+    XCTAssertTrue(localSubmissions.isEmpty)
+    XCTAssertTrue(try SessionStore(database: viewerDB).currentSessionRows().windows.isEmpty)
+  }
+
   func testIdenticalIDsUseIndependentRevisionsAndLeaveViewerRowsAlone() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let snapshot = ServerSessionSnapshot(rows: rows)
@@ -298,16 +354,17 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
   ) async throws -> Load {
     let result = try await loadLayout(
       transport, hostDefaults: hostDefaults, methods: methods, expectedEpoch: expectedEpoch)
-    return (result.service, result.layout.sessionRevision)
+    return (result.service, result.layout.value.sessionRevision)
   }
 
   private func loadLayout(
     _ transport: SessionPersistenceTransport, hostDefaults: Bool = true,
-    methods: [String] = Array(ServerSessionService.methods), expectedEpoch: String? = nil
+    methods: [String] = Array(ServerSessionService.methods), expectedEpoch: String? = nil,
+    liveLayout: Bool = false
   ) async throws -> RemoteServersRuntime.LayoutLoad {
     let metadata: [String: Any] = [
       "hostname": "mini", "home": "/remote", "os": "darwin",
-      "methods": methods, "hostDefaults": hostDefaults,
+      "methods": methods, "hostDefaults": hostDefaults, "sessionLayoutCleanup": liveLayout,
     ]
     let info = try JSONDecoder().decode(
       ServerInfo.self, from: JSONSerialization.data(withJSONObject: metadata))
@@ -327,4 +384,36 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       service: loaded.service, revision: loaded.revision,
       owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState)
   }
+}
+
+@MainActor
+func renamedLayout(_ rows: SessionRowSnapshot, _ name: String) throws -> ServerSessionSnapshot {
+  var edited = rows
+  let index = try XCTUnwrap(edited.workspaces.indices.last)
+  let row = edited.workspaces[index]
+  var payload = try XCTUnwrap(
+    JSONSerialization.jsonObject(with: Data(row.payload.utf8)) as? [String: Any])
+  payload["name"] = name
+  edited.workspaces[index] = SessionWorkspaceRow(
+    id: row.id, windowID: row.windowID, position: row.position,
+    payload: String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self),
+    updatedAt: row.updatedAt)
+  return ServerSessionSnapshot(rows: edited)
+}
+
+func liveLayoutRows() throws -> SessionRowSnapshot {
+  var rows = try SessionRestoreFixture.validTwoTabRows()
+  let feature = try SessionRestoreFixture.rows(
+    workspaceRows: [SessionRestoreFixture.workspaceRow(
+      id: "feature", position: 2, name: "Feature", selectedTabID: "tab-feature")],
+    tabs: [SessionRestoreFixture.tabPayload(id: "tab-feature")],
+    tabWorkspaceIDs: ["feature"],
+    panes: [SessionRestoreFixture.panePayload(id: "pane-feature", tabID: "tab-feature")],
+    layouts: [SessionRestoreFixture.layoutPayload(
+      tabID: "tab-feature", paneIDs: ["pane-feature"], slotIDs: ["slot-feature"])])
+  rows.workspaces += feature.workspaces
+  rows.workspaceTabs += feature.workspaceTabs
+  rows.paneTabs += feature.paneTabs
+  rows.layoutSnapshots += feature.layoutSnapshots
+  return rows
 }

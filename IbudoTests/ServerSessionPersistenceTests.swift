@@ -9,6 +9,39 @@ import XCTest
 
 @MainActor
 final class ServerSessionPersistenceTests: XCTestCase {
+  func testWindowResizeDoesNotReplaceUnchangedLayout() async throws {
+    let transport = SessionPersistenceTransport(replies: [.mutation("second")])
+    let database = try StorageTestFixture.migratedDatabase()
+    let viewState = SessionViewStateStore(root: makeViewStateRoot(), serverID: transport.identity.serverID)
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: viewState.load(rows), restoreOnStartup: .lastSession)
+    let writer = try makeWriter(transport, database: database, viewState: viewState)
+    let scheduler = TestSessionPersistenceScheduler()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/session-resize-ibudo-test.sock"),
+      filesServices: .localFixture, configuration: nil, database: database,
+      restorePlan: plan, serverSessionPersistence: writer,
+      sessionPersistenceScheduler: scheduler,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
+    var geometryCallbacks = 0
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceStore.selectedTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      onSessionLayoutChanged: {
+        geometryCallbacks += 1
+        runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+      })
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    surface.controller.setContainerFrame(.init(x: 0, y: 0, width: 960, height: 640))
+    surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
+    XCTAssertEqual(geometryCallbacks, 1)
+    scheduler.runScheduled()
+    try await writer.finishSaving()
+    let submissions = await transport.submissions
+    XCTAssertTrue(submissions.isEmpty)
+  }
+
   func testRestoredWorkspacesUseTheExplicitLocalConnection() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let source = try makeWriter(SessionPersistenceTransport(replies: []), database: database)
@@ -439,7 +472,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   enum Reply: Sendable {
     case mutation(String, removedTabs: [String] = [])
     case read(String, terminal: String)
-    case layout(String, ServerSessionSnapshot, resetTerminals: [String] = [])
+    case layout(
+      String, ServerSessionSnapshot, resetTerminals: [String] = [], resetCounter: UInt64? = nil)
     case unavailable(String)
     case conflict
 
@@ -460,9 +494,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
 
     func encoded() throws -> Data {
-      if case .layout(let revision, let snapshot, let resetTerminals) = self {
+      if case .layout(let revision, let snapshot, let resetTerminals, let resetCounter) = self {
         return try JSONEncoder().encode(LayoutReply(
-          sessionRevision: revision, snapshot: snapshot, resetTerminals: resetTerminals))
+          sessionRevision: revision, snapshot: snapshot, resetTerminals: resetTerminals,
+          lineage: resetCounter.map { LayoutReply.Lineage(resetCounter: $0) }))
       }
       return try JSONSerialization.data(withJSONObject: object)
     }
@@ -476,9 +511,14 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
 
     private struct LayoutReply: Encodable {
+      struct Lineage: Encodable {
+        let databaseGeneration = "fixture-db"
+        let resetCounter: UInt64
+      }
       let sessionRevision: String
       let snapshot: ServerSessionSnapshot
       let resetTerminals: [String]
+      let lineage: Lineage?
     }
   }
 
@@ -487,7 +527,17 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     let revision: String?
     let resetTerminals: [String]?
     let snapshot: ServerSessionSnapshot?
+    let includeLineage: Bool?
     var windowPayload: String? { snapshot?.windows.first?.payload }
+  }
+
+  private struct Exchange {
+    let method: String
+    var state = "staging"
+    var input = Data()
+    var output = Data()
+    var failure: String?
+    var revision: UInt64
   }
 
   let identity: ServerIdentity
@@ -496,12 +546,44 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private(set) var submissions: [Submission] = []
   private var waitingForSubmit: CheckedContinuation<Void, Never>?
   private var firstSubmit: CheckedContinuation<Void, Never>?
-  private var id = ""
-  private var method = ""
-  private var state = "staging"
-  private var input = Data()
-  private var output = Data()
-  private var failure: String?
+  private var exchanges: [String: Exchange] = [:]
+  private var revision: UInt64 = 1
+  private var replacementEpoch: String?
+  private(set) var waits: [UInt64] = []
+  private var waiter: CheckedContinuation<UInt64, Error>?
+  private var pauseNextRead = false
+  private var readPage: CheckedContinuation<Void, Never>?
+  private var publishOwnWrite = false
+  private(set) var readPagePaused = false
+
+  func pauseNextReadPage() { pauseNextRead = true }
+  func resumeReadPage() {
+    readPage?.resume()
+    readPage = nil
+  }
+
+  func wakeAfterNextWrite() { publishOwnWrite = true }
+
+  func enqueueReply(_ reply: Reply) { replies.append(reply) }
+
+  func replaceEpoch() { replacementEpoch = "replacement-epoch" }
+
+  func publishLayout(_ reply: Reply) {
+    replies.append(reply)
+    revision += 1
+    finishWait()
+  }
+
+  func finishWait() {
+    waiter?.resume(returning: revision)
+    waiter = nil
+  }
+
+  func dropConnection(with reply: Reply? = nil) {
+    waiter?.resume(throwing: ServerServiceError.disconnected)
+    waiter = nil
+    if let reply { publishLayout(reply) }
+  }
 
   init(
     replies: [Reply], pauseFirstSubmit: Bool = false,
@@ -535,26 +617,43 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       return try envelopeReply(
         requestID, result: ["hostname": "mini", "home": "/remote-home", "os": "darwin",
                             "methods": Array(ServerSessionService.methods), "hostDefaults": true])
-    case "session.exchange.begin":
+    case "changes.wait":
+      let after = try XCTUnwrap(payload["after"] as? UInt64)
+      waits.append(after)
+      let next = if revision > after { revision } else {
+        try await withTaskCancellationHandler {
+          try await withCheckedThrowingContinuation { waiter = $0 }
+        } onCancel: {
+          Task { await self.dropConnection() }
+        }
+      }
+      return try envelopeReply(requestID, result: [:], revision: next)
+    default: break
+    }
+    let id: String
+    var exchange: Exchange
+    if operation == "session.exchange.begin" {
       id = UUID().uuidString
-      method = try XCTUnwrap(payload["method"] as? String)
-      state = "staging"
-      input = Data()
-      output = Data()
-      failure = nil
+      exchange = Exchange(method: try XCTUnwrap(payload["method"] as? String), revision: revision)
+    } else {
+      id = try XCTUnwrap(payload["id"] as? String)
+      exchange = try XCTUnwrap(exchanges[id])
+    }
+    switch operation {
+    case "session.exchange.begin": break
     case "session.exchange.append":
       let data = try XCTUnwrap(payload["data"] as? String)
-      input.append(try XCTUnwrap(Data(base64Encoded: data)))
+      exchange.input.append(try XCTUnwrap(Data(base64Encoded: data)))
     case "session.exchange.submit":
-      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: exchange.input) as? [String: Any])
       let snapshot = try body["snapshot"].map {
         try JSONDecoder().decode(
           ServerSessionSnapshot.self, from: JSONSerialization.data(withJSONObject: $0))
       }
       submissions.append(Submission(
-        method: method, revision: body["expectedSessionRevision"] as? String,
+        method: exchange.method, revision: body["expectedSessionRevision"] as? String,
         resetTerminals: body["resetTerminals"] as? [String],
-        snapshot: snapshot))
+        snapshot: snapshot, includeLineage: body["includeLineage"] as? Bool))
       if pauseFirstSubmit && submissions.count == 1 {
         await withCheckedContinuation {
           firstSubmit = $0
@@ -564,29 +663,44 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       }
       let reply = try XCTUnwrap(replies.first)
       replies.removeFirst()
-      output = try reply.encoded()
-      failure = reply.error
-      state = "completed"
+      if publishOwnWrite, case .mutation(let committed, _) = reply, let snapshot {
+        publishOwnWrite = false
+        publishLayout(.layout(committed, snapshot, resetCounter: 0))
+      }
+      exchange.output = try reply.encoded()
+      exchange.failure = reply.error
+      exchange.state = "completed"
+      exchange.revision = revision
     case "session.exchange.page":
+      if exchange.method == "read", pauseNextRead {
+        pauseNextRead = false
+        readPagePaused = true
+        await withCheckedContinuation { readPage = $0 }
+        readPagePaused = false
+      }
       return try envelopeReply(
-        requestID, result: ["id": id, "offset": 0, "size": output.count,
-                            "data": output.base64EncodedString()])
+        requestID, result: ["id": id, "offset": 0, "size": exchange.output.count,
+                            "data": exchange.output.base64EncodedString()], revision: revision)
     case "session.exchange.release":
-      break
+      exchanges[id] = nil
+    case "session.exchange.status": break
     default: throw ServerServiceError.unsupported
     }
+    if operation != "session.exchange.release" { exchanges[id] = exchange }
     var receipt: [String: Any] = [
-      "id": id, "state": state, "received": input.count, "size": output.count, "revision": 1,
+      "id": id, "state": exchange.state, "received": exchange.input.count,
+      "size": exchange.output.count, "revision": exchange.revision,
     ]
-    receipt["error"] = failure
+    receipt["error"] = exchange.failure
     return try envelopeReply(requestID, result: receipt)
   }
 
-  private func envelopeReply(_ id: String, result: [String: Any]) throws -> Data {
+  private func envelopeReply(_ id: String, result: [String: Any], revision: UInt64 = 1) throws -> Data {
     try JSONSerialization.data(withJSONObject: [
       "type": "service",
-      "service": ["id": id, "version": 1, "revision": 1, "result": result,
-                  "identity": ["serverID": identity.serverID, "epoch": identity.epoch]],
+      "service": ["id": id, "version": 1, "revision": revision, "result": result,
+                  "identity": ["serverID": identity.serverID,
+                               "epoch": replacementEpoch ?? identity.epoch]],
     ])
   }
 }

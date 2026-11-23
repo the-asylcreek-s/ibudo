@@ -195,6 +195,22 @@ final class ForwardedWorkspaceGraph {
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
 
+  func observeLayout(
+    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
+    isCurrent: @escaping @MainActor () -> Bool, reload: @escaping @MainActor (Error) -> Void
+  ) {
+    sessionPersistenceCoordinator.observeLayout(loaded: loaded, isCurrent: isCurrent, install: {
+      [weak self] rows in
+      guard let self else { throw CancellationError() }
+      let installed = try AppShellRestorer.installAuthoritativeLayout(
+        rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
+        defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed)
+      for pane in installed.insertedPanes {
+        terminalBootstrap.prepare(pane.content, in: pane.tabID)
+      }
+    }, reload: reload)
+  }
+
   // The stores are not observable. Reading the projection's copy makes the switcher ask for
   // the rows again after a rename, which changes neither the selection nor the tab strip.
   var switcherModel: WorkspaceSwitcherModel {
