@@ -81,6 +81,15 @@ enum SessionViewStateRows {
         windowID: row.windowID, selectedTabID: selected)
     }
 
+    // A legacy window names the base workspace's tab itself. Rows saved later carry a base
+    // workspace row, which reads its selection from here.
+    if rows.workspaces.isEmpty, let window = decoded.window,
+      let selected = window.legacySelectedWorkspaceTabID
+    {
+      result.workspaces["base"] = SessionViewState.Workspace(
+        windowID: window.id, selectedTabID: selected)
+    }
+
     let panesByTab = Dictionary(grouping: decoded.panes, by: \.workspaceTabID)
     for tab in decoded.tabs {
       let id = tab.id.rawValue

@@ -583,6 +583,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       ])
     let original = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
     let state = SessionViewStateRows.extract(legacy)
+    XCTAssertEqual(state.workspaces["base"]?.selectedTabID, "tab-b")
     var shared = try SessionViewStateRows.stripped(legacy)
     let neutral = try planner.plan(from: shared, restoreOnStartup: .lastSession)
 
