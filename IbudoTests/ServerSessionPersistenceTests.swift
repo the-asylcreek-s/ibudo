@@ -9,19 +9,19 @@ import XCTest
 
 @MainActor
 final class ServerSessionPersistenceTests: XCTestCase {
-  func testRestoredWorkspacesUseTheLayoutSourceConnection() throws {
+  func testRestoredWorkspacesUseTheExplicitLocalConnection() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let source = try makeWriter(SessionPersistenceTransport(replies: []), database: database)
-    let other = LocalServerService(socketPath: "/nonexistent/other-ibudo-test.sock")
+    let localServer = LocalServerService(socketPath: "/nonexistent/other-ibudo-test.sock")
     let plan = try RuntimeLaunchBootstrapSessionRestoreTests.plannedRestore(
       restoreOnStartup: .lastSession)
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      localServer: other, filesServices: .localFixture, configuration: nil, database: database,
+      localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,
       restorePlan: plan, serverSessionPersistence: source,
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
 
-    XCTAssertTrue(runtime.localServer === source.localServer)
+    XCTAssertTrue(runtime.localServer === localServer)
     XCTAssertEqual(adapter.prepareRequests.map(\.workspaceTabID), ["tab-a", "tab-a", "tab-b"])
   }
 
@@ -152,6 +152,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let writer = try makeWriter(transport, database: database, viewState: viewState)
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
       filesServices: .localFixture, configuration: nil, database: database,
       restorePlan: restorePlan, serverSessionPersistence: writer,
       terminalRuntimeAdapterFactory: { _, _, _ in adapter })
@@ -273,6 +274,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     let scheduler = TestSessionPersistenceScheduler()
     let adapter = RecordingSessionRestoreTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
       filesServices: .localFixture, configuration: nil, database: database,
       restorePlan: restorePlan, serverSessionPersistence: writer,
       windowMetadataProvider: {
@@ -416,11 +418,11 @@ final class ServerSessionPersistenceTests: XCTestCase {
   ) throws
     -> ServerSessionPersistence
   {
-    ServerSessionPersistence(
-      localServer: LocalServerService(socketPath: "/nonexistent/session-source-ibudo-test.sock"),
+    let database = try database ?? StorageTestFixture.migratedDatabase()
+    return ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "first", database: try database ?? StorageTestFixture.migratedDatabase(),
+      revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup),
       viewState: viewState)
   }
 
@@ -435,25 +437,49 @@ final class ServerSessionPersistenceTests: XCTestCase {
 
 actor SessionPersistenceTransport: ServerServiceTransport {
   enum Reply: Sendable {
-    case mutation(String)
+    case mutation(String, removedTabs: [String] = [])
     case read(String, terminal: String)
+    case layout(String, ServerSessionSnapshot, resetTerminals: [String] = [])
+    case unavailable(String)
     case conflict
 
     var object: [String: Any] {
       switch self {
-      case .mutation(let revision):
-        ["sessionRevision": revision, "removedTabs": []]
+      case .mutation(let revision, let removedTabs):
+        ["sessionRevision": revision, "removedTabs": removedTabs.map {
+          ["workspaceID": "base", "tabID": $0]
+        }]
       case .read(let revision, let terminal):
         ["sessionRevision": revision, "resetTerminals": [], "snapshot": [
           "windows": [], "workspaces": [], "workspaceTabs": [], "layoutSnapshots": [],
           "paneTabs": [["id": terminal, "workspaceTabID": "tab", "position": 0,
                         "kind": "terminal", "payload": "{}", "updatedAt": ""]],
         ]]
-      case .conflict: [:]
+      case .layout, .unavailable, .conflict: [:]
       }
     }
 
-    var error: String? { if case .conflict = self { "session_conflict" } else { nil } }
+    func encoded() throws -> Data {
+      if case .layout(let revision, let snapshot, let resetTerminals) = self {
+        return try JSONEncoder().encode(LayoutReply(
+          sessionRevision: revision, snapshot: snapshot, resetTerminals: resetTerminals))
+      }
+      return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    var error: String? {
+      switch self {
+      case .conflict: "session_conflict"
+      case .unavailable(let code): code
+      default: nil
+      }
+    }
+
+    private struct LayoutReply: Encodable {
+      let sessionRevision: String
+      let snapshot: ServerSessionSnapshot
+      let resetTerminals: [String]
+    }
   }
 
   struct Submission: Sendable {
@@ -464,7 +490,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     var windowPayload: String? { snapshot?.windows.first?.payload }
   }
 
-  let identity = ServerIdentity(serverID: "owner", epoch: "epoch")
+  let identity: ServerIdentity
   private let pauseFirstSubmit: Bool
   private var replies: [Reply]
   private(set) var submissions: [Submission] = []
@@ -477,7 +503,11 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var output = Data()
   private var failure: String?
 
-  init(replies: [Reply], pauseFirstSubmit: Bool = false) {
+  init(
+    replies: [Reply], pauseFirstSubmit: Bool = false,
+    identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch")
+  ) {
+    self.identity = identity
     self.replies = replies
     self.pauseFirstSubmit = pauseFirstSubmit
   }
@@ -498,6 +528,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     let payload = try XCTUnwrap(request["payload"] as? [String: Any])
     let requestID = try XCTUnwrap(request["id"] as? String)
     let operation = try XCTUnwrap(request["method"] as? String)
+    let owner = try XCTUnwrap(request["identity"] as? [String: String])
+    XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
     switch operation {
     case "session.exchange.begin":
       id = UUID().uuidString
@@ -528,7 +560,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       }
       let reply = try XCTUnwrap(replies.first)
       replies.removeFirst()
-      output = try JSONSerialization.data(withJSONObject: reply.object)
+      output = try reply.encoded()
       failure = reply.error
       state = "completed"
     case "session.exchange.page":

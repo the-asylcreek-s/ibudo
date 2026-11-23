@@ -31,7 +31,7 @@ struct RuntimeLaunchWorkspaceStoreInputs {
   let defaultTerminalCWD: String
   let workspaceTabLifecycleRecorder: WorkspaceTabTraceRecorder
   let runtimeTraceRecorder: RuntimeTraceRecorder
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: ActivityEventStore?
 }
 
 @MainActor
@@ -161,7 +161,7 @@ enum AppShellRestorer {
     )
   }
 
-  private static func restoredWorkspaceRecords(
+  static func restoredWorkspaceRecords(
     from restorePlan: SessionRestorePlan
   ) -> [RestoredWorkspaceRecord]? {
     let records = restorePlan.workspaces.compactMap(restoredWorkspaceRecord)
@@ -205,7 +205,7 @@ enum AppShellRestorer {
           ?? .null,
       ]
     )
-    _ = try? inputs.activityEventStore.append(
+    _ = try? inputs.activityEventStore?.append(
       ActivityEventDraft(
         category: .storage,
         eventType: "storage.session.restore_apply.failed",
@@ -280,7 +280,7 @@ enum AppShellRestorer {
         "pane_content_id": paneContentIDAttribute,
       ]
     )
-    _ = try? inputs.activityEventStore.append(
+    _ = try? inputs.activityEventStore?.append(
       ActivityEventDraft(
         category: .ssh,
         eventType: "ssh.restore.context.invalid",

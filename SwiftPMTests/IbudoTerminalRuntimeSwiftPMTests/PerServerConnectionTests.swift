@@ -47,6 +47,26 @@ struct PerServerConnectionTests {
     #expect(await peer.socket.acceptConnection(timeoutMilliseconds: 100) == -1)
   }
 
+  @Test func graphEpochMismatchStopsBeforeOpeningAViewer() async throws {
+    let peer = try ForwardedPeer(epoch: "replacement")
+    let endpoint = ServerConnection.Forwarded(
+      socketPath: peer.socket.path, pinnedServerID: peer.installation, expectedEpoch: "original")
+    let attempt = Task {
+      let stream = try await ServerConnection.forwarded(endpoint).openTerminalStream()
+      stream.send(["op": "attach", "terminalID": "shared-terminal"])
+      stream.stop()
+    }
+    try await peer.answerInfo()
+    let fd = await peer.socket.acceptConnection(timeoutMilliseconds: 100)
+    if fd >= 0 {
+      defer { close(fd) }
+      try await peer.answerHello(fd)
+      #expect(try await readFrame(fd) == nil)
+    }
+    await #expect(throws: ServerServiceError.staleIdentity) { try await attempt.value }
+    #expect(fd == -1)
+  }
+
   @Test(arguments: [true, false])
   func rejectsChangedEpochOrProtocol(changeEpoch: Bool) async throws {
     let peer = try ForwardedPeer()
