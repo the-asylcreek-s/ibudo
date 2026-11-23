@@ -26,6 +26,7 @@ final class WorkspacePaneRuntimeCoordinator {
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+  private let terminateDetachedForwardedTerminal: (@MainActor (PaneContentID) -> Void)?
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
   private var workspaceDeletionAttempts: [WorkspaceID: WorkspaceDeletionAttempt] = [:]
@@ -38,7 +39,8 @@ final class WorkspacePaneRuntimeCoordinator {
     terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     paneKeyboardFocusState: PaneKeyboardFocusState,
-    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
+    terminateDetachedForwardedTerminal: (@MainActor (PaneContentID) -> Void)? = nil
   ) {
     self.workspaceStore = workspaceStore
     self.workspaceRuntimeAccess = workspaceRuntimeAccess
@@ -48,6 +50,7 @@ final class WorkspacePaneRuntimeCoordinator {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.paneKeyboardFocusState = paneKeyboardFocusState
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
+    self.terminateDetachedForwardedTerminal = terminateDetachedForwardedTerminal
   }
 
   var selectedWorkspaceTabStore: WorkspaceTabStore {
@@ -332,7 +335,9 @@ final class WorkspacePaneRuntimeCoordinator {
     }
 
     for paneID in terminalPaneIDs {
-      _ = terminalRuntimeRegistry.commitUserClose(paneID)
+      if !terminalRuntimeRegistry.commitUserClose(paneID) {
+        terminateDetachedForwardedTerminal?(paneID)
+      }
       terminalRuntimeRegistry.destroy(paneID)
       removeTerminalContextProviders(paneID)
     }
@@ -402,7 +407,11 @@ final class WorkspacePaneRuntimeCoordinator {
     let plannedPaneIDs = Set(plan.paneContentIDs)
     return workspace.tabStore.tabs
       .flatMap(\.paneContents)
-      .filter { plannedPaneIDs.contains($0.id) && $0.kind.isTerminalLike }
+      .filter { pane in
+        let canClose =
+          terminateDetachedForwardedTerminal == nil ? pane.kind.isTerminalLike : pane.kind == .terminal
+        return plannedPaneIDs.contains(pane.id) && canClose
+      }
       .map(\.id)
   }
 
@@ -472,6 +481,12 @@ extension IbudoRuntime {
     reason: FocusTransitionReason,
     scheduleFileWatchReconcile: Bool = true
   ) -> ActionDispatchResult {
+    guard remoteServers.activeGraph == nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This Mac's workspace is not displayed.",
+          diagnosticCode: "local_workspace_not_displayed"))
+    }
     guard
       let tabID = explicitTabID ?? paneOwner(for: paneID)?.workspaceTabID
         ?? context.workspaceTab?.id

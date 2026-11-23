@@ -31,6 +31,7 @@ final class ForwardedWorkspaceGraph {
   private let lifecycle: WorkspaceTabTraceRecorder
   private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   private let restoredWindow: RestoredSessionWindow?
+  private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
   private var retired = false
   private var suspended = false
@@ -86,7 +87,8 @@ final class ForwardedWorkspaceGraph {
     terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
     terminalExitRouter: terminalExitRouter, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
     paneKeyboardFocusState: focus,
-    workspaceProjectionInvalidationObserver: { [weak self] in self?.projection.refresh() })
+    workspaceProjectionInvalidationObserver: { [weak self] in self?.projection.refresh() },
+    terminateDetachedForwardedTerminal: terminateDetachedTerminal)
 
   private(set) var actionRegistry: ActionRegistry
   private(set) lazy var sessionPersistenceCoordinator = SessionPersistenceCoordinator(
@@ -121,6 +123,9 @@ final class ForwardedWorkspaceGraph {
     lastPaneExitPolicy = configuration?.config.terminal.whenLastPaneExits ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
+    terminateDetachedTerminal = { paneID in
+      (adapter as? TerminalChildTerminatingAdapter)?.terminateChild(paneID)
+    }
     terminalBootstrap = TerminalRuntimeBootstrap(
       registry: terminalRuntimeRegistry, defaultTerminalCWD: home,
       runtimeTraceRecorder: trace, configuration: configuration,
@@ -179,6 +184,13 @@ final class ForwardedWorkspaceGraph {
   }
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
+
+  func focusSelectedPane() {
+    guard let tab = workspaceStore.selectedTabStore.selectedTab,
+      let pane = tab.focusState.selectedPaneContentID
+    else { return }
+    _ = claimFocus(pane, in: tab.id)
+  }
 
   func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     var context = runtimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
@@ -242,6 +254,22 @@ final class ForwardedWorkspaceGraph {
       sessionPersistenceCoordinator.scheduleWrite(reason: request.id.rawValue)
     }
     projection.refresh()
+    switch request.id {
+    case "workspace.select", "workspace.next", "workspace.previous", "workspace.create",
+      "workspace.delete", "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous",
+      "workspace_tab.goto", "workspace_tab.create", "workspace_tab.close":
+      if isDisplayed { focusSelectedPane() }
+    default: break
+    }
+  }
+
+  var isDisplayed = false {
+    didSet {
+      if !isDisplayed {
+        surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
+          false)
+      }
+    }
   }
 
   func actionRefusal(_ id: ActionID) -> ActionUnavailable? {
@@ -280,8 +308,14 @@ final class ForwardedWorkspaceGraph {
       {
         return missing
       }
-    case "workspace.next": _ = workspaceStore.selectNextWorkspace()
-    case "workspace.previous": _ = workspaceStore.selectPreviousWorkspace()
+    case "workspace.next", "workspace.previous":
+      switch WorkspaceActionHandlers.adjacentWorkspaceID(
+        in: workspaceStore, from: workspaceID ?? workspaceStore.selectedWorkspaceID,
+        offset: request.id == "workspace.next" ? 1 : -1
+      ) {
+      case .success(let id): workspaceStore.selectWorkspace(id)
+      case .failure(let unavailable): return .unavailable(unavailable)
+      }
     case "workspace.rename":
       guard let workspaceID, let name,
         case .renamed = workspaceActions.renameWorkspace(workspaceID, name: name)
@@ -317,7 +351,7 @@ final class ForwardedWorkspaceGraph {
     _ = store.selectPaneContent(paneID, in: tabID)
     focus.claim(paneID: paneID, tabID: tabID)
     surfaceRegistry.surface(for: tabID)?.setKeyboardFocusedPaneContentID(paneID)
-    if realizeFocus, pane.kind == .terminal,
+    if realizeFocus, isDisplayed, pane.kind == .terminal,
       sessionPersistenceCoordinator.acceptsStructuralActions
     {
       terminalRuntimeRegistry.focus(paneID)
@@ -335,7 +369,10 @@ final class ForwardedWorkspaceGraph {
     guard !retired else { return nil }
     let store = workspaceStore.selectedTabStore
     guard let tab = store.selectedTab else { return nil }
-    if let existing = surfaceRegistry.surface(for: tab.id) { return existing }
+    if let existing = surfaceRegistry.surface(for: tab.id) {
+      existing.setActive(true)
+      return existing
+    }
 
     let placeholder: (PaneContentRenderRequest) -> AnyView = { _ in
       AnyView(Text(Self.unsupportedAction.reason).frame(maxWidth: .infinity, maxHeight: .infinity))

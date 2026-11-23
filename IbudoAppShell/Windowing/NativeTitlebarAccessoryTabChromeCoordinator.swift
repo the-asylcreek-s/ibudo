@@ -15,6 +15,9 @@ private let nativeTitlebarSideTabStripWidthRatio: CGFloat = 0.95
 private struct AppManagedTitlebarAccessoryRenderConfiguration {
   let workspaceSwitcherModel: @MainActor () -> WorkspaceSwitcherModel
   let workspaceTabStripModel: @MainActor () -> WorkspaceTabStripModel
+  let workspaceGraphID: @MainActor () -> UUID?
+  let dispatchRemoteWorkspaceAction:
+    (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
   let dispatchWorkspaceAction:
     @MainActor (
       ActionRequest,
@@ -49,6 +52,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     backgroundColor: NSColor,
     workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel,
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel,
+    workspaceGraphID: @escaping @MainActor () -> UUID? = { nil },
+    dispatchRemoteWorkspaceAction:
+      (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)? =
+      nil,
     dispatchWorkspaceAction:
       @escaping @MainActor (
         ActionRequest,
@@ -68,6 +75,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     renderConfiguration = AppManagedTitlebarAccessoryRenderConfiguration(
       workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel,
+      workspaceGraphID: workspaceGraphID,
+      dispatchRemoteWorkspaceAction: dispatchRemoteWorkspaceAction,
       dispatchWorkspaceAction: dispatchWorkspaceAction,
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
       onDragCancelled: onDragCancelled
@@ -117,6 +126,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       workspaceTabStripModel: renderConfiguration.workspaceTabStripModel(),
       dispatchWorkspaceAction: renderConfiguration.dispatchWorkspaceAction,
       dispatchWorkspaceTabAction: renderConfiguration.dispatchWorkspaceTabAction,
+      workspaceGraphID: renderConfiguration.workspaceGraphID(),
+      dispatchRemoteWorkspaceAction: renderConfiguration.dispatchRemoteWorkspaceAction,
       onDragCancelled: renderConfiguration.onDragCancelled
     )
 

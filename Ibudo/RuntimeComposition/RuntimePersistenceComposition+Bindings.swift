@@ -241,6 +241,7 @@ extension RuntimePersistenceComposition {
     let postDispatchObserver = composeActionPostDispatchObservers(
       providedPostDispatchObserver,
       { request, result in
+        guard runtimeReference.runtime?.remoteServers.actionGraph == nil else { return }
         coordinator.recordDispatch(request: request, result: result)
         if case .succeeded(let receipt) = result,
           receipt.actionID.rawValue == "workspace_tab.select"
@@ -503,6 +504,7 @@ extension RuntimePersistenceComposition {
     _ request: ActionRequest, runtime: IbudoRuntime, tracing: ActionDispatchTraceContext,
     confirmation: ActionDispatchConfirmation = .none
   ) async -> ActionDispatchResult? {
+    guard runtime.remoteServers.activeGraph == nil else { return nil }
     guard
       let result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
         request, context: runtime.currentActionContext(focusedWindowID: "main-window"),

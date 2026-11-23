@@ -2,13 +2,22 @@ import Foundation
 import IbudoCore
 
 public struct LocalControlConfirmationBinding: Equatable, Sendable {
+  public enum Owner: Equatable, Sendable {
+    case local
+    case forwarded(String)
+  }
+
+  let owner: Owner
   let request: ActionRequest
   let target: [String: String]
   let appBootID: String
   let generation: Int
 
-  public init(request: ActionRequest, target: [String: String], appBootID: String, generation: Int)
-  {
+  public init(
+    request: ActionRequest, target: [String: String], appBootID: String, generation: Int,
+    owner: Owner = .local
+  ) {
+    self.owner = owner
     self.request = request
     self.target = target
     self.appBootID = appBootID
@@ -16,7 +25,7 @@ public struct LocalControlConfirmationBinding: Equatable, Sendable {
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.request.id == rhs.request.id && lhs.target == rhs.target
+    lhs.owner == rhs.owner && lhs.request.id == rhs.request.id && lhs.target == rhs.target
       && lhs.appBootID == rhs.appBootID && lhs.generation == rhs.generation
       && exactPayload(lhs.request.payload) == exactPayload(rhs.request.payload)
   }
@@ -68,7 +77,7 @@ public struct LocalControlConfirmations: Sendable {
     now: ContinuousClock.Instant = ContinuousClock.now
   ) -> UUID {
     challenges = challenges.filter { _, challenge in
-      challenge.binding.request.id != binding.request.id
+      challenge.binding.owner != binding.owner || challenge.binding.request.id != binding.request.id
         || challenge.binding.target != binding.target
     }
     if challenges.count >= Self.capacity,

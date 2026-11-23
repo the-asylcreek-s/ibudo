@@ -1,14 +1,61 @@
 import Foundation
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import Observation
+import os
 
 @MainActor @Observable
 final class RemoteServersRuntime {
+  enum ActionTarget: Sendable {
+    case local
+    case forwarded(ForwardedWorkspaceGraph)
+  }
+
+  @TaskLocal nonisolated static var actionTarget: ActionTarget?
+
+  static let appWideActionIDs: Set<ActionID> = [
+    "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
+    "servers.add",
+  ]
+
+  var actionGraph: ForwardedWorkspaceGraph? {
+    switch Self.actionTarget {
+    case .none: activeGraph
+    case .local: nil
+    case .forwarded(let graph): graph
+    }
+  }
+
+  func actionRoute(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) -> ActionDispatcher.Route? {
+    guard let graph = actionGraph, !Self.appWideActionIDs.contains(request.id) else { return nil }
+    return ActionDispatcher.Route(
+      dispatch: { confirmation in
+        MainActor.assumeIsolated {
+          graph.dispatch(request, context: context, confirmation: confirmation)
+        }
+      },
+      dispatchAsync: { confirmation in
+        try await graph.dispatchAsync(request, context: context, confirmation: confirmation)
+      },
+      availability: {
+        MainActor.assumeIsolated {
+          guard graph.actionRegistry.contains(id: request.id) else {
+            return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
+          }
+          return ActionDispatcher(registry: graph.actionRegistry).availability(
+            request, context: context)
+        }
+      })
+  }
+
   typealias LayoutLoad = (
     handshake: ServerHandshake, service: ServerSessionService,
     layout: ServerSessionService.ReadResult
@@ -34,6 +81,21 @@ final class RemoteServersRuntime {
   private let profilesService: ServerSSHService
   private(set) var snapshot: RemoteServersSnapshot?
   private(set) var loadFailed = false
+  @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
+    didSet { updateDisplayedFlag() }
+  }
+  private(set) var activeServerID: String? {
+    didSet {
+      updateDisplayedFlag()
+      if let oldValue { graph(for: oldValue)?.isDisplayed = false }
+      activeGraph?.isDisplayed = true
+    }
+  }
+  private func updateDisplayedFlag() {
+    let isDisplayed = activeServerID != nil
+    displayedFlag?.withLock { $0 = isDisplayed }
+  }
+
   private var identity: ServerIdentity?
   private var entries: [UUID: Entry] = [:]
   private var observer: Task<Void, Never>?
@@ -41,16 +103,18 @@ final class RemoteServersRuntime {
   private var isQuitting = false
 
   private let loadLayout: LayoutLoader
-  private var graphConfiguration: (
-    viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
-    trace: RuntimeTraceRecorder, adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter
-  )?
+  private var graphConfiguration:
+    (
+      viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
+      trace: RuntimeTraceRecorder, adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter
+    )?
 
   var workspaceSections: [WorkspaceSwitcherSection] {
     (snapshot?.servers ?? []).map { row in
       let entry = entries[row.id]
       let status = entry?.status ?? Self.status(for: row)
-      let workspaces = status == .connected
+      let workspaces =
+        status == .connected
         ? (entry?.graph?.workspaceStore.workspaces ?? []).map {
           WorkspaceSwitcherSection.Workspace(id: $0.id, name: $0.name, isDefault: $0.isDefault)
         } : []
@@ -66,10 +130,116 @@ final class RemoteServersRuntime {
     return entries[row.id]?.graph
   }
 
+  func localControlGraph(
+    for address: LocalControlAddress?, local: WorkspaceStore
+  ) -> ForwardedWorkspaceGraph? {
+    func containsTarget(_ store: WorkspaceStore) -> Bool {
+      if let raw = address?.pane, case .pane(let id)? = try? LocalControlHandle.parse(raw) {
+        return store.workspace(containingPaneContentID: PaneContentID(id)) != nil
+      }
+      if let raw = address?.workspaceTab, case .tab(let id)? = try? LocalControlHandle.parse(raw) {
+        return store.workspace(containingTabID: WorkspaceTabID(id)) != nil
+      }
+      return false
+    }
+    let active = activeGraph
+    if containsTarget(active?.workspaceStore ?? local) { return active }
+    let remoteMatches = entries.values.compactMap(\.graph).filter {
+      containsTarget($0.workspaceStore)
+    }
+    if containsTarget(local) { return remoteMatches.isEmpty ? nil : active }
+    return remoteMatches.count == 1 ? remoteMatches[0] : active
+  }
+
+  var activeGraph: ForwardedWorkspaceGraph? {
+    activeServerID.flatMap(graph(for:))
+  }
+
+  func connectedGraph(for serverID: String) -> ForwardedWorkspaceGraph? {
+    guard let row = snapshot?.servers.first(where: { $0.installationID == serverID }),
+      let entry = entries[row.id], entry.status == .connected
+    else { return nil }
+    return entry.graph
+  }
+
+  func activateLocal() {
+    activeServerID = nil
+  }
+
+  func dispatchSwitcherAction(
+    _ action: WorkspaceSwitcherAction, confirmation: ActionDispatchConfirmation
+  ) -> ActionDispatchResult {
+    let serverID: String
+    let request: ActionRequest
+    let activates: Bool
+    switch action {
+    case .retry(let id):
+      guard workspaceSections.contains(where: { $0.id == id }) else {
+        return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+      }
+      Task { try? await retry(serverID: id) }
+      return .succeeded(ActionDispatchReceipt(actionID: "servers.retry"))
+    case .select(let target):
+      serverID = target.serverID
+      request = ActionRequest(
+        id: "workspace.select",
+        payload: [
+          "workspace_id": .string(target.resourceID)
+        ])
+      activates = true
+    case .create(let id):
+      serverID = id
+      request = ActionRequest(id: "workspace.create")
+      activates = true
+    case .rename(let target, let name):
+      serverID = target.serverID
+      request = ActionRequest(
+        id: "workspace.rename",
+        payload: [
+          "workspace_id": .string(target.resourceID),
+          "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ])
+      activates = false
+    case .delete(let target):
+      serverID = target.serverID
+      request = ActionRequest(
+        id: "workspace.delete",
+        payload: [
+          "workspace_id": .string(target.resourceID)
+        ])
+      activates = false
+    case .addServer:
+      return .unavailable(ForwardedWorkspaceGraph.unsupportedAction)
+    }
+    guard let graph = connectedGraph(for: serverID) else {
+      return .unavailable(ForwardedWorkspaceGraph.offlineAction)
+    }
+    let result = graph.dispatch(request, confirmation: confirmation)
+    if activates, case .succeeded = result, activeServerID != serverID {
+      activeServerID = serverID
+    }
+    return result
+  }
+
+  func switcherModel(local: WorkspaceSwitcherModel) -> WorkspaceSwitcherModel {
+    let remotes = workspaceSections
+    guard let graph = activeGraph else {
+      return WorkspaceSwitcherModel(
+        local: local.local, remotes: remotes, selectedItem: local.selectedItem)
+    }
+    let selected = graph.workspaceStore.workspaceSwitcherModel().selectedItem.map { item in
+      WorkspaceSwitcherItem(
+        id: ServerResourceReference(serverID: graph.serverID, resourceID: item.id.resourceID),
+        index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault)
+    }
+    return WorkspaceSwitcherModel(local: local.local, remotes: remotes, selectedItem: selected)
+  }
+
   init(
-    client: ServerServiceClient,
+    client: ServerServiceClient, displayedFlag: OSAllocatedUnfairLock<Bool>? = nil,
     loadLayout: @escaping LayoutLoader = { try await $0.loadSession(expectedEpoch: $1) }
   ) {
+    self.displayedFlag = displayedFlag
     self.loadLayout = loadLayout
     service = RemoteServersService(client: client)
     profilesService = ServerSSHService(client: client)
@@ -124,6 +294,10 @@ final class RemoteServersRuntime {
 
   func apply(_ listing: RemoteServersSnapshot, identity: ServerIdentity) {
     guard !isQuitting else { return }
+    if let activeServerID, !listing.servers.contains(where: { $0.installationID == activeServerID })
+    {
+      activateLocal()
+    }
     snapshot = listing
     self.identity = identity
 
@@ -185,8 +359,10 @@ final class RemoteServersRuntime {
           expectedEpoch: endpoint.epoch)
         let loaded = try await loadLayout(forwarded, endpoint.epoch)
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
-        guard loaded.handshake.cursor.identity == ServerIdentity(
-          serverID: endpoint.installationID, epoch: endpoint.epoch),
+        guard
+          loaded.handshake.cursor.identity
+            == ServerIdentity(
+              serverID: endpoint.installationID, epoch: endpoint.epoch),
           loaded.service.serverID == endpoint.installationID
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
@@ -212,6 +388,7 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           })
         entries[row.id]?.graph?.retire()
+        graph.isDisplayed = activeServerID == row.installationID
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
       } catch {
@@ -277,6 +454,9 @@ final class RemoteServersRuntime {
   func remove(_ id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
     try await service.remove(id: id, identity: identity)
+    if snapshot?.servers.first(where: { $0.id == id })?.installationID == activeServerID {
+      activateLocal()
+    }
     removeEntry(id)
   }
 

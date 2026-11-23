@@ -266,17 +266,41 @@ extension CommandRoutingLaunchBootstrap {
 
     func makeController() -> CommandPaletteController {
       CommandPaletteController(
-        searchRows: readySections,
-        searchRowsAsync: searchRowsAsync,
-        searchSourceIdentity: { sourceIdentity() },
+        searchRows: { query in
+          guard let graph = inputs.runtimeReference.runtime?.remoteServers.activeGraph else {
+            return readySections(query)
+          }
+          let context = rootSearchContext(graph.actionContext(focusedWindowID: "main-window"))
+          return RootSearchEngine().search(
+            query, rows: actionSource.rows(context: context),
+            usage: inputs.usageScoreCache.scores, context: context, limit: 50
+          ).sections
+        },
+        searchRowsAsync: { query, trigger, publish in
+          guard inputs.runtimeReference.runtime?.remoteServers.activeGraph == nil else { return }
+          await searchRowsAsync(query, trigger: trigger, publish: publish)
+        },
+        searchSourceIdentity: {
+          if let graph = inputs.runtimeReference.runtime?.remoteServers.activeGraph {
+            return graph.id
+          }
+          return sourceIdentity()
+        },
         searchTrace: recordSearchPublication,
-        dispatchWithConfirmation: dispatchWithConfirmation,
+        dispatchWithConfirmation: { request, context, confirmation in
+          dispatchWithConfirmation(
+            request, context: currentDispatchContext(context), confirmation: confirmation)
+        },
         needsDispatchContextPreflight: { request, context in
-          trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+          if inputs.runtimeReference.runtime?.remoteServers.activeGraph != nil {
+            return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+          }
+          return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
             || (inputs.runtimeReference.runtime?
               .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
         },
         dispatchContextPreflight: { request, context in
+          if inputs.runtimeReference.runtime?.remoteServers.activeGraph != nil { return context }
           if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
           {
             guard let runtime = inputs.runtimeReference.runtime else {
@@ -295,7 +319,10 @@ extension CommandRoutingLaunchBootstrap {
           }
           return await runtime.contextForCwdSensitiveAction(from: context)
         },
-        dispatchAfterPreflightWithConfirmation: dispatchAfterPreflight,
+        dispatchAfterPreflightWithConfirmation: { request, context, confirmation in
+          try await dispatchAfterPreflight(
+            request, context: currentDispatchContext(context), confirmation: confirmation)
+        },
         restoreFocusBeforeAsyncDispatch: { request, _, handle in
           guard SSHSecretInsertionActionID.contains(request.id) else {
             return .notRequired
@@ -349,6 +376,11 @@ extension CommandRoutingLaunchBootstrap {
       )
     }
 
+    private func currentDispatchContext(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
+      inputs.runtimeReference.runtime?.remoteServers.activeGraph?
+        .actionContext(focusedWindowID: context.focusedWindowID) ?? context
+    }
+
     private func dispatchWithConfirmation(
       _ request: ActionRequest,
       context: ActionContextSnapshot,
@@ -385,8 +417,10 @@ extension CommandRoutingLaunchBootstrap {
       if !isSecretInsertion {
         trace.postDispatchObserver?(request, result)
       }
-      selectionSpan?.finish(status: result.traceStatus, attributes: ComposerActionReporting.contains(request.id)
-        ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
+      selectionSpan?.finish(
+        status: result.traceStatus,
+        attributes: ComposerActionReporting.contains(request.id)
+          ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
       return result
     }
 
@@ -416,27 +450,32 @@ extension CommandRoutingLaunchBootstrap {
           attributes: ComposerActionReporting.attributes(
             request, context: context, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
-      do {
-        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: trace.commandRoutingRuntime,
-          source: "command_palette",
-          confirmation: confirmation,
-          tracing: traceContext
-        )
-        if !isSecretInsertion {
-          trace.postDispatchObserver?(request, result)
+      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      return try await RemoteServersRuntime.$actionTarget.withValue(target) {
+        do {
+          let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request,
+            context: context,
+            runtime: trace.commandRoutingRuntime,
+            source: "command_palette",
+            confirmation: confirmation,
+            tracing: traceContext
+          )
+          if !isSecretInsertion {
+            trace.postDispatchObserver?(request, result)
+          }
+          selectionSpan?.finish(
+            status: result.traceStatus,
+            attributes: ComposerActionReporting.contains(request.id)
+              ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
+          return result
+        } catch is CancellationError {
+          selectionSpan?.cancel()
+          throw CancellationError()
+        } catch {
+          selectionSpan?.fail(error: error)
+          throw error
         }
-        selectionSpan?.finish(status: result.traceStatus, attributes: ComposerActionReporting.contains(request.id)
-        ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
-        return result
-      } catch is CancellationError {
-        selectionSpan?.cancel()
-        throw CancellationError()
-      } catch {
-        selectionSpan?.fail(error: error)
-        throw error
       }
     }
 

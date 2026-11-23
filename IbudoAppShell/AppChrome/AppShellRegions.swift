@@ -52,8 +52,10 @@ struct WorkspaceTabStripView: View {
       Color.clear
         .frame(width: leadingInset)
 
-      WorkspaceTabDragStrip(model: model, dispatchAction: dispatchAction, onDragCancelled: onDragCancelled)
-        .frame(maxWidth: .infinity)
+      WorkspaceTabDragStrip(
+        model: model, dispatchAction: dispatchAction, onDragCancelled: onDragCancelled
+      )
+      .frame(maxWidth: .infinity)
 
       Button {
         _ = model.createTab(dispatch: dispatchAction)
@@ -84,12 +86,16 @@ struct TitlebarWorkspaceNavigationView: View {
   let dispatchWorkspaceAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
 
+  var workspaceGraphID: UUID?
+  var dispatchRemoteWorkspaceAction:
+    ((WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
   var onDragCancelled: (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
 
   var body: some View {
     HStack(spacing: 0) {
       WorkspaceSwitcherView(
         model: workspaceSwitcherModel,
+        dispatchRemoteAction: dispatchRemoteWorkspaceAction,
         dispatchAction: dispatchWorkspaceAction
       )
 
@@ -99,6 +105,7 @@ struct TitlebarWorkspaceNavigationView: View {
         leadingInset: 0,
         onDragCancelled: { onDragCancelled(workspaceSwitcherModel.selectedWorkspaceID, $0) }
       )
+      .id(workspaceGraphID)
     }
     .frame(height: AppChromeStyle.tabStripHeight)
   }

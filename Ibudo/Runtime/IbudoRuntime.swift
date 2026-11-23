@@ -11,6 +11,7 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import Observation
+import os
 import SwiftUI
 
 @MainActor
@@ -37,7 +38,41 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
-  lazy var remoteServers = RemoteServersRuntime(client: localServer.client)
+  var remoteServers: RemoteServersRuntime {
+    didSet {
+      guard oldValue !== remoteServers else { return }
+      remoteServers.displayedFlag = oldValue.displayedFlag
+      oldValue.displayedFlag = nil
+    }
+  }
+  let localGraphID = UUID()
+
+  var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
+
+  func activeActionContext(focusedWindowID: String?) -> ActionContextSnapshot {
+    if let graph = remoteServers.activeGraph {
+      return graph.actionContext(focusedWindowID: focusedWindowID)
+    }
+    return currentActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func focusActiveWorkspace(in window: NSWindow?) {
+    let graph = remoteServers.activeGraph
+    AppShellRouteContextProvider.focusTransitionCoordinator =
+      graph == nil ? focusTransitionCoordinator : nil
+    if let graph {
+      focusTransitionCoordinator.invalidatePendingFocus()
+      if let window { graph.terminalRuntimeRegistry.bindMainWindow(window) }
+      graph.focusSelectedPane()
+    } else if let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
+      let tab = selectedWorkspaceTabStore.selectedTab
+    {
+      _ = focusPaneKeyboardOwner(
+        pane, tabID: tab.id, context: currentActionContext(focusedWindowID: "main-window"),
+        reason: .paneFocusAction)
+    }
+  }
+
   let localServer: LocalServerService
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
@@ -190,6 +225,7 @@ final class IbudoRuntime {
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
   init(
     localServer: LocalServerService,
+    remoteDisplayed: OSAllocatedUnfairLock<Bool>,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     activityEventStore: ActivityEventStore,
@@ -264,6 +300,7 @@ final class IbudoRuntime {
   ) {
     let terminalReference = TerminalToolRuntimeReference()
     self.localServer = localServer
+    remoteServers = RemoteServersRuntime(client: localServer.client, displayedFlag: remoteDisplayed)
     self.configuration = configuration
     self.database = database
     self.activityEventStore = activityEventStore

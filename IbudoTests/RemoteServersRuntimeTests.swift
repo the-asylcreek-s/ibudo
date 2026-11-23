@@ -53,6 +53,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       return try await Self.load(reads == 1 ? first : next, epoch: epoch)
     }
     var adapters: [RecordingClosePolicyTerminalRuntimeAdapter] = []
+    var terminations: [PaneContentID] = []
     configure(runtime) { connection in
       guard case .forwarded = connection else {
         XCTFail("A remote graph must use a forwarded connection")
@@ -60,6 +61,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       }
       let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
       adapter.onTerminate = { _ in XCTFail("Retiring a graph terminated a shell") }
+      adapter.onTerminate = { terminations.append($0) }
       adapters.append(adapter)
       return adapter
     }
@@ -67,12 +69,15 @@ final class RemoteServersRuntimeTests: XCTestCase {
     runtime.apply(try listing(savedID, owner: old), identity: viewer.identity)
     try await waitUntil { runtime.workspaceSections.first?.status == .connected }
     let previous = try XCTUnwrap(runtime.graph(for: remoteID))
+    let selected = ServerResourceReference(serverID: remoteID, resourceID: "base")
+    assertSuccess(runtime.dispatchSwitcherAction(.select(selected), confirmation: .none))
+    XCTAssertTrue(runtime.activeGraph === previous)
     let surface = try XCTUnwrap(previous.selectedSurface())
     XCTAssertEqual(adapters[0].prepareRequests.first?.remoteCWD, "/repo")
     XCTAssertTrue(adapters[0].prepareRequests.allSatisfy { $0.environment.isEmpty })
 
     runtime.apply(try listing(savedID, owner: old, connected: false), identity: viewer.identity)
-    XCTAssertTrue(runtime.graph(for: remoteID) === previous)
+    XCTAssertTrue(runtime.activeGraph === previous)
     XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
     XCTAssertTrue(runtime.workspaceSections.first?.workspaces.isEmpty == true)
     XCTAssertEqual(
@@ -97,6 +102,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     try await waitUntil { runtime.workspaceSections.first?.status == .connected }
     let reconnected = try XCTUnwrap(runtime.graph(for: remoteID))
     XCTAssertNotEqual(reconnected.id, previous.id)
+    XCTAssertTrue(runtime.activeGraph === reconnected)
     XCTAssertEqual(reconnected.tabStripModel.selectedTabID, "tab-b")
     XCTAssertEqual(Set(adapters[0].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
     XCTAssertTrue(adapters[0].closeRequests.isEmpty)
@@ -118,6 +124,9 @@ final class RemoteServersRuntimeTests: XCTestCase {
 
     runtime.apply(try listing(nil, owner: old), identity: viewer.identity)
     XCTAssertNil(runtime.graph(for: remoteID))
+    XCTAssertNil(runtime.activeServerID)
+    XCTAssertNil(runtime.activeGraph)
+    XCTAssertTrue(terminations.isEmpty)
     XCTAssertTrue(runtime.workspaceSections.isEmpty)
     XCTAssertEqual(Set(adapters[2].destroyedPaneContentIDs), ["pane-a", "pane-b", "pane-c"])
     let localCalls = await viewer.submissions
@@ -139,6 +148,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("renamed"),
     ])
     let localTransport = LocalRequestSpy()
+    let settingsOpened = expectation(description: "Settings uses the app handler")
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
@@ -148,28 +158,36 @@ final class RemoteServersRuntimeTests: XCTestCase {
         openCommandPalette: ShellActionHandlers.unavailable.openCommandPalette,
         copyActionContext: ShellActionHandlers.unavailable.copyActionContext,
         openSettings: { _ in
-          XCTFail("Forwarded dispatch reached the local Settings handler")
+          settingsOpened.fulfill()
           return .succeeded(ActionDispatchReceipt(actionID: "settings.open"))
         }))
     let localDispatcher = local.commandRoutingRuntime.dispatcher
     let runtime = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
       try await Self.load(transport, epoch: epoch)
     }
+    local.remoteServers = runtime
     configure(runtime) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
     runtime.apply(
       try listing(UUID(), owner: transport.identity),
       identity: ServerIdentity(serverID: "local", epoch: "local-process"))
     try await waitUntil { runtime.workspaceSections.first?.status == .connected }
     let remote = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+    assertSuccess(
+      runtime.dispatchSwitcherAction(
+        .select(ServerResourceReference(serverID: remote.serverID, resourceID: "base")),
+        confirmation: .none))
     let localSidebarBefore = local.workspaceTabStore.selectedTab?.sidebarState
     let remoteSidebarBefore = remote.workspaceStore.selectedTabStore.selectedTab?.sidebarState
 
-    for id: ActionID in [
-      "settings.open", "workspace_tab.toggle_files_sidebar", "ssh.connect_profile",
-    ] {
+    assertSuccess(
+      localDispatcher.dispatch(
+        ActionRequest(id: "settings.open"), context: remote.actionContext()))
+    await fulfillment(of: [settingsOpened], timeout: 1)
+
+    for id: ActionID in ["workspace_tab.toggle_files_sidebar", "ssh.connect_profile"] {
       XCTAssertTrue(localDispatcher.registry.contains(id: id))
       XCTAssertFalse(remote.actionRegistry.contains(id: id))
-      let result = try await remote.dispatchAsync(
+      let result = try await localDispatcher.dispatchAsync(
         ActionRequest(id: id), context: remote.actionContext())
       XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
     }
@@ -186,6 +204,298 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let saved = await transport.submissions.last?.snapshot
     let browser = saved?.paneTabs.first(where: { $0.id == terminalRow.id })
     XCTAssertEqual(browser?.kind, PaneKind.browser.rawValue)
+  }
+
+  func testOffMainDispatchRefusesDisplayedOrExplicitRemoteGraph() async throws {
+    let (local, remote, _) = try await localControlFixture()
+    let dispatcher = local.actionDispatcher
+    let request = ActionRequest(id: "workspace_tab.create")
+    let context = remote.actionContext()
+    let localTabs = local.selectedWorkspaceTabStore.tabs.map(\.id)
+    let remoteTabs = remote.tabStripModel
+    let unavailable = ActionUnavailable(
+      reason: "Workspace actions must run on the main thread.",
+      diagnosticCode: "workspace_runtime_off_main_thread")
+
+    let (result, availability, localAvailability) = await Task.detached {
+      (
+        dispatcher.dispatch(request, context: context),
+        dispatcher.availability(request, context: context),
+        RemoteServersRuntime.$actionTarget.withValue(.local) {
+          dispatcher.availability(request, context: context)
+        }
+      )
+    }.value
+    XCTAssertEqual(result, .unavailable(unavailable))
+    XCTAssertEqual(availability, .unavailable(unavailable))
+    XCTAssertEqual(localAvailability, .available)
+
+    local.remoteServers.activateLocal()
+    let explicitRemote = await Task.detached {
+      RemoteServersRuntime.$actionTarget.withValue(.forwarded(remote)) {
+        dispatcher.dispatch(request, context: context)
+      }
+    }.value
+    XCTAssertEqual(explicitRemote, .unavailable(unavailable))
+    XCTAssertEqual(local.selectedWorkspaceTabStore.tabs.map(\.id), localTabs)
+    XCTAssertEqual(remote.tabStripModel, remoteTabs)
+  }
+
+  func testLocalControlUsesActiveWorkspaceNumbersAndOwningTabIDs() async throws {
+    let (local, remote, endpoint) = try await localControlFixture()
+    let identity = local.localControlRuntimeIdentity
+    XCTAssertEqual(remote.tabStripModel.selectedTabID, "tab-b")
+    XCTAssertEqual(local.selectedWorkspaceTabStore.selectedTabID, "tab-a")
+
+    let requests: [(String, String, WorkspaceID)] = [
+      ("workspace.next", "workspace:active", "base"),
+      ("workspace.select", "workspace:#2", "project"),
+      ("workspace.previous", "workspace:active", "base"),
+      ("workspace.previous", "workspace:active", "project"),
+    ]
+    for (id, selector, expected) in requests {
+      let request = LocalControlEndpointTests.request(
+        address: [
+          "workspace": selector, "origin_workspace": "workspace:base",
+          "origin_workspace_tab": "tab:tab-a", "app_boot_id": identity.appBootID,
+          "context_generation": identity.contextGeneration,
+        ],
+        intent: ["kind": "action.run", "action_id": id])
+      let data = try JSONSerialization.data(withJSONObject: request)
+      let response = try await JSONDecoder.localControl.decode(
+        LocalControlResponse.self, from: endpoint.handleAsync(data))
+      XCTAssertTrue(response.ok, "\(id): \(String(describing: response.error))")
+      XCTAssertEqual(remote.workspaceStore.selectedWorkspaceID, expected)
+      XCTAssertEqual(local.workspaceStore.selectedWorkspaceID, "base")
+    }
+    let localTabs = local.selectedWorkspaceTabStore
+    guard case .created(let localOnlyTab) = localTabs.createTab() else {
+      return XCTFail("Could not create a local-only tab")
+    }
+    localTabs.selectTab("tab-a")
+    XCTAssertNil(remote.workspaceStore.workspace(containingTabID: localOnlyTab))
+    let request = LocalControlEndpointTests.request(
+      address: [
+        "workspace_tab": LocalControlHandle.tab(localOnlyTab.rawValue).rawValue,
+        "origin_workspace": "workspace:base", "origin_workspace_tab": "tab:tab-a",
+        "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
+      ],
+      intent: ["kind": "action.run", "action_id": "workspace_tab.select"])
+    let data = try JSONSerialization.data(withJSONObject: request)
+    let response = try await JSONDecoder.localControl.decode(
+      LocalControlResponse.self, from: endpoint.handleAsync(data))
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(localTabs.selectedTabID, localOnlyTab)
+    XCTAssertEqual(remote.tabStripModel.selectedTabID, "tab-b")
+    XCTAssertTrue(local.remoteServers.activeGraph === remote)
+  }
+
+  func testLocalControlDeleteConfirmationIsBoundToServerOwner() async throws {
+    let (local, remote, endpoint) = try await localControlFixture()
+    let identity = local.localControlRuntimeIdentity
+    let address: [String: Any] = [
+      "workspace": "workspace:project", "workspace_tab": "tab:tab-b",
+      "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
+    ]
+    var intent = ["kind": "action.run", "action_id": "workspace.delete"]
+    let request = LocalControlEndpointTests.request(address: address, intent: intent)
+    let data = try JSONSerialization.data(withJSONObject: request)
+    let challenge = try await JSONDecoder.localControl.decode(
+      LocalControlResponse.self, from: endpoint.handleAsync(data))
+    XCTAssertTrue(challenge.ok)
+    XCTAssertEqual(challenge.data?["status"], .string("confirmation_required"))
+    guard case .string(let token) = challenge.data?["confirmation_token"] else {
+      return XCTFail("Missing confirmation token")
+    }
+
+    local.remoteServers.activateLocal()
+    intent["confirmation_token"] = token
+    let replay = LocalControlEndpointTests.request(address: address, intent: intent)
+    let replayData = try JSONSerialization.data(withJSONObject: replay)
+    let response = try await JSONDecoder.localControl.decode(
+      LocalControlResponse.self, from: endpoint.handleAsync(replayData))
+    XCTAssertEqual(response.error?.code, .invalidConfirmation)
+    XCTAssertEqual(response.error?.diagnosticCode, "confirmation_token_mismatch")
+    XCTAssertEqual(local.workspaceStore.workspaces.map(\.id), ["base", "project"])
+    XCTAssertEqual(remote.workspaceStore.workspaces.map(\.id), ["base", "project"])
+  }
+
+  func testLocalTerminalExitKeepsRemoteFocusUntilReturningToThisMac() async throws {
+    let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (local, remote, _) = try await localControlFixture(localAdapter: localAdapter)
+    let localSurface = try TerminalRuntimeClosePolicyTests.selectedSurface(local)
+    let localFocusBeforeExit = localAdapter.focusedPaneContentIDs
+    local.focusActiveWorkspace(in: nil)
+    XCTAssertEqual(remote.actionContext().keyboardOwnerPane?.id, "project-pane")
+
+    localAdapter.emitProcessExit("base-pane", status: .exited(code: 0))
+
+    let replacement = try XCTUnwrap(
+      local.selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    XCTAssertNotEqual(replacement, "base-pane")
+    XCTAssertEqual(localAdapter.prepareRequests.last?.paneContentID, replacement)
+    XCTAssertEqual(TerminalRuntimeClosePolicyTests.surfacePaneContentIDs(localSurface), [replacement])
+    XCTAssertEqual(localAdapter.focusedPaneContentIDs, localFocusBeforeExit)
+    XCTAssertNotEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
+    XCTAssertEqual(remote.actionContext().keyboardOwnerPane?.id, "project-pane")
+    XCTAssertEqual(remote.terminalRuntimeRegistry.focusedPaneID, "project-pane")
+
+    local.remoteServers.activateLocal()
+    local.focusActiveWorkspace(in: nil)
+
+    XCTAssertEqual(localAdapter.focusedPaneContentIDs.last, replacement)
+    XCTAssertEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
+  }
+
+  private func localControlFixture(
+    localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init()
+  ) async throws -> (
+    IbudoRuntime, ForwardedWorkspaceGraph, LocalControlEndpoint
+  ) {
+    let rows = try twoWorkspaceRows()
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: rows))
+    ])
+    let localTransport = LocalRequestSpy()
+    let trace = RuntimeTraceRecorder(lineSink: { _ in })
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: .init(transport: localTransport)),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
+        .plan(from: rows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
+    let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    local.remoteServers = servers
+    configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
+    servers.apply(
+      try listing(UUID(), owner: transport.identity),
+      identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let remote = try XCTUnwrap(servers.graph(for: transport.identity.serverID))
+    let second = ServerResourceReference(serverID: remote.serverID, resourceID: "project")
+    assertSuccess(servers.dispatchSwitcherAction(.select(second), confirmation: .none))
+
+    let identity = local.localControlRuntimeIdentity
+    let endpoint = LocalControlEndpoint(
+      identity: identity, workspaceStore: local.workspaceStore, bundleID: "com.ibudo.tests",
+      pid: getpid(),
+      bridge: LocalControlDispatchBridge(
+        resolver: LocalControlTargetResolver(
+          workspaceStore: local.workspaceStore, identity: identity),
+        dispatcher: local.actionDispatcher),
+      traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: trace, identity: identity),
+      remoteServers: { servers })
+    return (local, remote, endpoint)
+  }
+
+  func testRemoteDeletionConfirmsAndTerminatesOnlyItsOrdinaryTerminals() async throws {
+    let rows = try twoWorkspaceRows()
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("online", ServerSessionSnapshot(rows: rows)),
+      .layout("reconnected", ServerSessionSnapshot(rows: rows)),
+      .mutation("deleted"),
+    ])
+    let localTransport = LocalRequestSpy()
+    let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let local = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: .init(transport: localTransport)),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
+        .plan(from: rows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
+    let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
+      try await Self.load(transport, epoch: epoch)
+    }
+    local.remoteServers = servers
+    let remoteAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    configure(servers) { _ in remoteAdapter }
+    let savedID = UUID()
+    let localIdentity = ServerIdentity(serverID: "local", epoch: "local-process")
+    let owner = transport.identity
+    let project = ServerResourceReference(serverID: owner.serverID, resourceID: "project")
+    var remoteTerminations: [PaneContentID] = []
+    var localTerminations: [PaneContentID] = []
+    remoteAdapter.onTerminate = { remoteTerminations.append($0) }
+    localAdapter.onTerminate = { localTerminations.append($0) }
+
+    servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    assertSuccess(servers.dispatchSwitcherAction(.select(project), confirmation: .none))
+    servers.apply(
+      try listing(savedID, owner: owner, connected: false), identity: localIdentity)
+    XCTAssertEqual(
+      servers.dispatchSwitcherAction(.delete(project), confirmation: .none),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    let offlineGraph = try XCTUnwrap(servers.activeGraph)
+    let delete = ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("project")])
+    XCTAssertEqual(
+      local.actionDispatcher.dispatch(delete, context: offlineGraph.actionContext()),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertTrue(remoteTerminations.isEmpty)
+    XCTAssertTrue(localTerminations.isEmpty)
+    XCTAssertEqual(offlineGraph.workspaceStore.selectedWorkspaceID, "project")
+
+    servers.apply(try listing(savedID, owner: owner), identity: localIdentity)
+    try await waitUntil { servers.workspaceSections.first?.status == .connected }
+    let graph = try XCTUnwrap(servers.activeGraph)
+    // The row still exists even though the terminal has no renderer or live registry entry.
+    graph.terminalRuntimeRegistry.destroy("detached-pane")
+    let busy = ActionConfirmationPrompt(
+      id: "busy-terminal", title: "Close terminal?", message: "A job is running.",
+      destructive: true)
+    remoteAdapter.closeResults["project-pane"] = .requiresConfirmation(busy)
+    let base = ServerResourceReference(serverID: owner.serverID, resourceID: "base")
+    guard case .unavailable = servers.dispatchSwitcherAction(.delete(base), confirmation: .none) else {
+      return XCTFail("The remote default workspace must be protected")
+    }
+    guard case .requiresConfirmation(let prompt) = servers.dispatchSwitcherAction(
+      .delete(project), confirmation: .none
+    ) else { return XCTFail("The remote busy terminal must require confirmation") }
+    XCTAssertTrue(remoteTerminations.isEmpty)
+    assertSuccess(servers.dispatchSwitcherAction(.delete(project), confirmation: .confirmed(prompt.id)))
+    XCTAssertEqual(Set(remoteTerminations), ["project-pane", "detached-pane"])
+    XCTAssertEqual(remoteTerminations.count, 2)
+    XCTAssertTrue(localTerminations.isEmpty)
+    XCTAssertEqual(graph.workspaceStore.workspaces.map(\.id), ["base"])
+    XCTAssertEqual(local.workspaceStore.workspaces.map(\.id), ["base", "project"])
+    try await graph.sessionWriter.finishSaving()
+    let localCalls = await localTransport.requests
+    let saved = await transport.submissions.last?.snapshot
+    XCTAssertEqual(localCalls, 0)
+    XCTAssertEqual(saved?.workspaces.map(\.id), ["base"])
+  }
+
+  private func twoWorkspaceRows() throws -> SessionRowSnapshot {
+    try SessionRestoreFixture.rows(
+      workspaceRows: [
+        SessionRestoreFixture.workspaceRow(
+          id: "base", position: 1, name: "base", isDefault: true, selectedTabID: "tab-a"),
+        SessionRestoreFixture.workspaceRow(
+          id: "project", position: 2, name: "Project", selectedTabID: "tab-b"),
+      ],
+      tabs: [
+        SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "base-pane"),
+        SessionRestoreFixture.tabPayload(id: "tab-b", focusedPaneID: "project-pane"),
+      ],
+      tabWorkspaceIDs: ["base", "project"],
+      panes: [
+        SessionRestoreFixture.panePayload(id: "base-pane", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(id: "project-pane", tabID: "tab-b"),
+        SessionRestoreFixture.panePayload(id: "detached-pane", tabID: "tab-b"),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["base-pane"], slotIDs: ["slot-a"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-b", paneIDs: ["project-pane", "detached-pane"],
+          slotIDs: ["slot-b", "slot-c"]),
+      ])
   }
 
   func testQuittingWithAnUntouchedEmptyRemoteLayoutDoesNotReplaceIt() async throws {
@@ -219,8 +529,12 @@ final class RemoteServersRuntimeTests: XCTestCase {
 
   func testRemoveDiscardsAnInFlightLayoutRead() async throws {
     let transport = SessionPersistenceTransport(
-      replies: [.layout("remote", ServerSessionSnapshot(
-        windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: []))],
+      replies: [
+        .layout(
+          "remote",
+          ServerSessionSnapshot(
+            windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: []))
+      ],
       pauseFirstSubmit: true)
     let viewer = Stub()
     let readFinished = expectation(description: "The removed row's read has finished")

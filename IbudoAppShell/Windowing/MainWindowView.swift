@@ -28,6 +28,8 @@ public struct MainWindowView: View {
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
+  private let workspaceGraphID: UUID?
+  private let workspaceActionsAvailable: Bool
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
@@ -93,6 +95,8 @@ public struct MainWindowView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,
+    workspaceGraphID: UUID? = nil,
+    workspaceActionsAvailable: Bool = true,
     sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
@@ -250,6 +254,8 @@ public struct MainWindowView: View {
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
+    self.workspaceGraphID = workspaceGraphID
+    self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -325,6 +331,8 @@ public struct MainWindowView: View {
           dispatchComposerAction: dispatchComposerAction,
           recordComposerFocusTrace: recordComposerFocusTrace,
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
+          workspaceGraphID: workspaceGraphID,
+          workspaceActionsAvailable: workspaceActionsAvailable,
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
           fileTreePanelPresentation: fileTreePanelPresentation,

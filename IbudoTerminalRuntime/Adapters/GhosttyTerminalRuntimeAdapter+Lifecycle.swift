@@ -91,14 +91,27 @@ extension GhosttyTerminalRuntimeAdapter {
 
   public func terminateChild(_ paneContentID: PaneContentID) {
     guard let handle = handles[paneContentID], handle.isLive else {
+      terminateDetachedForwardedTerminal(paneContentID)
       return
     }
 
     handle.stateBeforeClose = handle.state
     handle.state = .closing
-    handle.localServerSession?.terminate()
+    if let session = handle.localServerSession {
+      session.terminate()
+    } else {
+      terminateDetachedForwardedTerminal(paneContentID)
+    }
     handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
+  }
+
+  private func terminateDetachedForwardedTerminal(_ paneContentID: PaneContentID) {
+    guard !serverConnection.isLocal else { return }
+    serverConnection.withDetachedTerminalStream { stream in
+      stream.send(["op": "terminate", "terminalID": paneContentID.rawValue])
+      stream.stop()
+    }
   }
 
   public func cancelClose(_ paneContentID: PaneContentID) {

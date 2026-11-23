@@ -34,7 +34,7 @@ typealias LocalControlAsyncActionRunner =
 
 @MainActor
 struct LocalControlDispatchBridge {
-  let resolver: LocalControlTargetResolver
+  var resolver: LocalControlTargetResolver
   let dispatcher: ActionDispatcher
   private let runAction: LocalControlActionRunner
   private let runActionAsync: LocalControlAsyncActionRunner
@@ -269,7 +269,8 @@ struct LocalControlDispatchBridge {
       request: ActionRequest(id: canonicalID, payload: request.payload),
       target: target.canonicalTargetHandles,
       appBootID: resolver.identity.appBootID,
-      generation: resolver.identity.contextGeneration
+      generation: resolver.identity.contextGeneration,
+      owner: resolver.confirmationOwner
     )
     if let challenge, !challenge.matches(binding) {
       return .failure(

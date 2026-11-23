@@ -7,6 +7,26 @@ public enum ActionDispatchConfirmation: Equatable, Sendable {
 }
 
 public struct ActionDispatcher: Sendable {
+  public struct Route: Sendable {
+    public let dispatch: @Sendable (ActionDispatchConfirmation) -> ActionDispatchResult
+    public let dispatchAsync:
+      @MainActor @Sendable (ActionDispatchConfirmation) async throws -> ActionDispatchResult
+    public let availability: @Sendable () -> ActionAvailability
+
+    public init(
+      dispatch: @escaping @Sendable (ActionDispatchConfirmation) -> ActionDispatchResult,
+      dispatchAsync:
+        @escaping @MainActor @Sendable (ActionDispatchConfirmation) async throws
+        -> ActionDispatchResult,
+      availability: @escaping @Sendable () -> ActionAvailability
+    ) {
+      self.dispatch = dispatch
+      self.dispatchAsync = dispatchAsync
+      self.availability = availability
+    }
+  }
+
+  private let route: (@Sendable (ActionRequest, ActionContextSnapshot) -> Route?)?
   public let registry: ActionRegistry
   public let availabilityRejectionObserver:
     (@Sendable (ActionRequest, ActionContextSnapshot, ActionUnavailable) -> Void)?
@@ -15,8 +35,10 @@ public struct ActionDispatcher: Sendable {
     registry: ActionRegistry,
     availabilityRejectionObserver: (
       @Sendable (ActionRequest, ActionContextSnapshot, ActionUnavailable) -> Void
-    )? = nil
+    )? = nil,
+    route: (@Sendable (ActionRequest, ActionContextSnapshot) -> Route?)? = nil
   ) {
+    self.route = route
     self.registry = registry
     self.availabilityRejectionObserver = availabilityRejectionObserver
   }
@@ -26,6 +48,7 @@ public struct ActionDispatcher: Sendable {
     context: ActionContextSnapshot,
     confirmation: ActionDispatchConfirmation = .none
   ) -> ActionDispatchResult {
+    if let route = route?(request, context) { return route.dispatch(confirmation) }
     switch prepare(
       request,
       context: context,
@@ -46,6 +69,9 @@ public struct ActionDispatcher: Sendable {
     confirmation: ActionDispatchConfirmation = .none,
     execute: @escaping ActionDispatchExecutor = { operation in operation() }
   ) async throws -> ActionDispatchResult {
+    if let route = route?(request, context) {
+      return try await route.dispatchAsync(confirmation)
+    }
     switch prepare(
       request,
       context: context,
@@ -130,6 +156,7 @@ public struct ActionDispatcher: Sendable {
   public func availability(_ request: ActionRequest, context: ActionContextSnapshot)
     -> ActionAvailability
   {
+    if let route = route?(request, context) { return route.availability() }
     switch registry.validate(request) {
     case .invalid(let failure):
       return .unavailable(Self.invalidPayloadUnavailable(failure))

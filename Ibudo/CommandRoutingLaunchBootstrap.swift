@@ -86,6 +86,7 @@ struct CommandRoutingRuntime {
   let shortcutMap: EffectiveShortcutMap
   let router: ShortcutRouter
   let dispatcher: ActionDispatcher
+  let captureWorkspaceActionTarget: @MainActor () -> RemoteServersRuntime.ActionTarget?
   let keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator
   let leaderRoutingState: CommandRoutingLeaderRoutingState
   let leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling
@@ -100,6 +101,8 @@ struct CommandRoutingRuntime {
     shortcutMap: EffectiveShortcutMap,
     router: ShortcutRouter,
     dispatcher: ActionDispatcher,
+    captureWorkspaceActionTarget: @escaping @MainActor () -> RemoteServersRuntime.ActionTarget? =
+      { nil },
     keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator,
     leaderRoutingState: CommandRoutingLeaderRoutingState = CommandRoutingLeaderRoutingState(),
     leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
@@ -113,6 +116,7 @@ struct CommandRoutingRuntime {
     self.shortcutMap = shortcutMap
     self.router = router
     self.dispatcher = dispatcher
+    self.captureWorkspaceActionTarget = captureWorkspaceActionTarget
     self.keyboardDispatchDeduplicator = keyboardDispatchDeduplicator
     self.leaderRoutingState = leaderRoutingState
     self.leaderTimeoutScheduler = leaderTimeoutScheduler
@@ -162,6 +166,8 @@ enum CommandRoutingLaunchBootstrap {
     configuration: ConfigurationBootstrapResult?,
     registry: ActionRegistry,
     dispatcher: ActionDispatcher? = nil,
+    captureWorkspaceActionTarget: @escaping @MainActor () -> RemoteServersRuntime.ActionTarget? =
+      { nil },
     leaderRoutingState: CommandRoutingLeaderRoutingState = CommandRoutingLeaderRoutingState(),
     leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
     actionObservationSuppressor: ActionObservationSuppressor? = nil,
@@ -182,6 +188,7 @@ enum CommandRoutingLaunchBootstrap {
       shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: dispatcher ?? ActionDispatcher(registry: registry),
+      captureWorkspaceActionTarget: captureWorkspaceActionTarget,
       keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator(),
       leaderRoutingState: leaderRoutingState,
       leaderTimeoutScheduler: leaderTimeoutScheduler,
@@ -637,54 +644,57 @@ enum CommandRoutingLaunchBootstrap {
       return
     }
 
+    let target = RemoteServersRuntime.actionTarget ?? runtime.captureWorkspaceActionTarget()
     Task { @MainActor in
-      let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
-      let result: ActionDispatchResult
-      do {
-        let initialResult = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: runtime,
-          source: source,
-          tracing: tracing)
-        if case .requiresConfirmation(let prompt) = initialResult,
-          confirmAction(prompt, request, context)
-        {
-          result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+      await RemoteServersRuntime.$actionTarget.withValue(target) {
+        let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+        let result: ActionDispatchResult
+        do {
+          let initialResult = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
             request,
             context: context,
             runtime: runtime,
             source: source,
-            confirmation: .confirmed(prompt.id),
             tracing: tracing)
-        } else {
-          result = initialResult
-        }
-      } catch is CancellationError {
-        return
-      } catch {
-        result =
-          isSecretInsertion
-          ? .unavailable(
-            ActionUnavailable(
-              reason: "SSH secret insertion could not be completed.",
-              diagnosticCode: "ssh_secret_insertion_unavailable"))
-          : .failed(
-            ActionDispatchFailure(
-              message: "The action could not be completed.",
-              diagnostic: ActionDispatchDiagnostic(
-                actionID: request.id,
-                domain: .system,
-                severity: .error,
-                recovery: .retryable,
+          if case .requiresConfirmation(let prompt) = initialResult,
+            confirmAction(prompt, request, context)
+          {
+            result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+              request,
+              context: context,
+              runtime: runtime,
+              source: source,
+              confirmation: .confirmed(prompt.id),
+              tracing: tracing)
+          } else {
+            result = initialResult
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          result =
+            isSecretInsertion
+            ? .unavailable(
+              ActionUnavailable(
+                reason: "SSH secret insertion could not be completed.",
+                diagnosticCode: "ssh_secret_insertion_unavailable"))
+            : .failed(
+              ActionDispatchFailure(
                 message: "The action could not be completed.",
-                diagnosticCode: "async_action_dispatch_failed")))
-      }
-      if isSecretInsertion {
-        guard let message = SSHSecretInsertionFeedback.message(for: result) else { return }
-        runtime.announceSSHSecretInsertion(message)
-      } else {
-        postDispatchObserver?(request, result)
+                diagnostic: ActionDispatchDiagnostic(
+                  actionID: request.id,
+                  domain: .system,
+                  severity: .error,
+                  recovery: .retryable,
+                  message: "The action could not be completed.",
+                  diagnosticCode: "async_action_dispatch_failed")))
+        }
+        if isSecretInsertion {
+          guard let message = SSHSecretInsertionFeedback.message(for: result) else { return }
+          runtime.announceSSHSecretInsertion(message)
+        } else {
+          postDispatchObserver?(request, result)
+        }
       }
     }
   }
@@ -727,6 +737,9 @@ extension CommandRoutingLaunchBootstrap {
     persistence: RuntimeLaunchPersistenceAssembly,
     runtimeSpan: RuntimeTraceSpan
   ) throws -> CommandRoutingLaunchRuntimeAssembly {
+    let runtimeReference = foundation.runtimeReference
+    let registry = actions.registryAssembly.registry
+    let appDispatcher = ActionDispatcher(registry: registry)
     let dispatcher = ActionDispatcher(
       registry: actions.registryAssembly.registry,
       availabilityRejectionObserver: { request, context, unavailable in
@@ -769,6 +782,43 @@ extension CommandRoutingLaunchBootstrap {
             store: persistence.workspaceTabStore
           )
         }
+      },
+      route: { request, context in
+        // Production command routing accesses the window graph on the main actor.
+        guard Thread.isMainThread else {
+          switch RemoteServersRuntime.actionTarget {
+          case .local: return nil
+          case .none:
+            guard runtimeReference.remoteDisplayed.withLock({ $0 }) else { return nil }
+          case .forwarded: break
+          }
+          let unavailable = ActionUnavailable(
+            reason: "Workspace actions must run on the main thread.",
+            diagnosticCode: "workspace_runtime_off_main_thread")
+          return ActionDispatcher.Route(
+            dispatch: { _ in .unavailable(unavailable) },
+            dispatchAsync: { _ in .unavailable(unavailable) },
+            availability: { .unavailable(unavailable) })
+        }
+        return MainActor.assumeIsolated {
+          let canonical = ActionRequest(
+            id: registry.canonicalID(for: request.id), payload: request.payload)
+          guard let servers = runtimeReference.runtime?.remoteServers else { return nil }
+          if canonical.id == "command_palette.open", servers.actionGraph != nil {
+            // The palette's local focus coordinator must never capture a forwarded pane ID.
+            let appContext = ActionContextSnapshot(focusedWindowID: context.focusedWindowID)
+            return ActionDispatcher.Route(
+              dispatch: {
+                appDispatcher.dispatch(canonical, context: appContext, confirmation: $0)
+              },
+              dispatchAsync: {
+                try await appDispatcher.dispatchAsync(
+                  canonical, context: appContext, confirmation: $0)
+              },
+              availability: { appDispatcher.availability(canonical, context: appContext) })
+          }
+          return servers.actionRoute(canonical, context: context)
+        }
       }
     )
     let commandRuntime = try foundation.traceRecorder.withSpan(
@@ -780,6 +830,12 @@ extension CommandRoutingLaunchBootstrap {
         configuration: inputs.core.configuration,
         registry: actions.registryAssembly.registry,
         dispatcher: dispatcher,
+        captureWorkspaceActionTarget: {
+          if let graph = runtimeReference.runtime?.remoteServers.activeGraph {
+            return .forwarded(graph)
+          }
+          return .local
+        },
         actionObservationSuppressor: persistence.actionObservationSuppressor,
         sshSecretInsertionAnnouncer: SSHSecretInsertionFeedback.announce
       )
