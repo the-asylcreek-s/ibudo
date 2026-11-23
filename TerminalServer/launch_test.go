@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -169,6 +170,7 @@ func TestScrollbackLineLimitTrimsHistory(t *testing.T) {
 
 func TestHostDefaultsLaunch(t *testing.T) {
 	s := testServer(t)
+	s.resourcesRoot = t.TempDir()
 	s.lost = map[string]bool{"recreate-lost": true}
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -219,6 +221,46 @@ printf '\nDIRECTORIES:%s|%s\n' "$HOME" "$PWD"
 				t.Fatalf("inherited control environment reached the shell: %q", output)
 			}
 		})
+	}
+}
+
+func TestHostDefaultsLaunchReportsWorkingDirectory(t *testing.T) {
+	s := testServer(t)
+	s.resourcesRoot = t.TempDir()
+	integration := filepath.Join("shell-integration", "zsh")
+	if err := os.CopyFS(filepath.Join(s.resourcesRoot, integration), os.DirFS(filepath.Join("..", "Ibudo", integration))); err != nil {
+		t.Fatal(err)
+	}
+	zdotdir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ZDOTDIR", zdotdir)
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("LOGIN_STARTUP", "")
+	const prompt = "ibudo-test-prompt> "
+	if err := os.WriteFile(filepath.Join(zdotdir, ".zprofile"), []byte("export LOGIN_STARTUP=loaded\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectTest(t, s)
+	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "osc7", HostDefaults: true, CWD: cwd})
+	c.kind(t, "snapshot")
+	// A new prompt delivers the report as live output even if attach raced the first prompt.
+	c.send(t, request{Op: "input", Data: []byte("PS1='" + prompt + "'; printf '\\nSTARTUP:%s\\n' \"$LOGIN_STARTUP\"\r")})
+	var output strings.Builder
+	c.until(t, func(e event) bool {
+		output.Write(e.Data)
+		_, after, ok := strings.Cut(output.String(), "\nSTARTUP:")
+		return ok && strings.Contains(after, prompt)
+	})
+	if !strings.Contains(output.String(), "\nSTARTUP:loaded\r\n") {
+		t.Fatalf("login startup did not run: %q", output.String())
+	}
+	report := regexp.MustCompile("\\x1b\\]7;kitty-shell-cwd://[^/]+" + regexp.QuoteMeta(cwd) + "\\x07")
+	if !report.MatchString(output.String()) {
+		t.Fatalf("missing OSC 7 report for %s in %q", cwd, output.String())
 	}
 }
 
