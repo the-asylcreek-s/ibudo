@@ -1,9 +1,12 @@
 import AppKit
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoStorage
 import IbudoTerminalRuntime
+import SwiftUI
 import XCTest
 
+@testable import Bonsplit
 @testable import IbudoAppShell
 
 @MainActor
@@ -287,6 +290,158 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertEqual(mountedSplit.ratio, 0.05, accuracy: 0.000001)
     mounted.splitTabBar(mounted.controller, didChangeGeometry: mounted.controller.layoutSnapshot())
     XCTAssertEqual(sharedWrites, 0)
+  }
+
+
+  func testHostedLaunchRestoreKeepsDividerRatio() throws {
+    try assertHostedRestoredDivider(.launch)
+  }
+
+  func testHostedPassiveTopologyRebuildKeepsDividerRatioWithoutSaving() throws {
+    try assertHostedRestoredDivider(.topologyRebuild)
+  }
+
+  func testHostedFirstMountAfterInstallKeepsDividerRatioWithoutSaving() throws {
+    try assertHostedRestoredDivider(.firstMount)
+  }
+
+  func testHostedInteractiveSplitRequestsEntryAnimationAndOpensAtHalf() throws {
+    let viewer = WorkspaceStore(defaultTerminalCWD: "/repo")
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let pane = try XCTUnwrap(viewer.selectedTabStore.selectedTab?.paneContents.first)
+    surface.controller.configuration.appearance.enableAnimations = true
+    let window = mount(surface)
+    defer { window.close() }
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: pane.id), .succeeded)
+    guard case .split(let split) = surface.controller.internalController.rootNode else {
+      return XCTFail("Expected an interactive split")
+    }
+    XCTAssertEqual(split.animationOrigin, .fromSecond)
+    XCTAssertEqual(split.dividerPosition, 0.5)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+    XCTAssertNil(split.animationOrigin)
+    XCTAssertEqual(try dividerRatio(in: surface), 0.5, accuracy: 0.000001)
+    XCTAssertEqual(try nativeDividerRatio(in: window), 0.5, accuracy: 0.015)
+  }
+
+  private enum HostedRestorePath: String {
+    case launch
+    case topologyRebuild
+    case firstMount
+  }
+
+  private func assertHostedRestoredDivider(_ path: HostedRestorePath) throws {
+    let initial = WorkspaceStore(defaultTerminalCWD: "/repo")
+    let rows = try splitRows(from: initial)
+    let viewer: WorkspaceStore
+    if path == .launch {
+      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: rows, restoreOnStartup: .lastSession
+      )
+      viewer = WorkspaceStore(
+        restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+        selectedWorkspaceID: try XCTUnwrap(plan.selectedWorkspaceID)
+      )
+    } else {
+      viewer = initial
+    }
+    var sharedWrites = 0
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: viewer.selectedTabStore, onSessionLayoutChanged: { sharedWrites += 1 }
+    )
+    let registry = TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    var window: NSWindow?
+    defer { window?.close() }
+
+    if path == .topologyRebuild {
+      let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+      window = mount(surface)
+      XCTAssertEqual(surface.ibudoPaneCount, 1)
+    }
+    let writesBeforeInstall = sharedWrites
+    if path != .launch {
+      _ = try AppShellRestorer.installAuthoritativeLayout(
+        rows, in: viewer, projection: projection, terminalRegistry: registry,
+        defaultTerminalCWD: "/repo", isGraphActive: true
+      )
+    }
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(try dividerRatio(in: surface), 0.25, accuracy: 0.000001)
+    if window == nil {
+      window = mount(surface)
+    }
+    let mountedWindow = try XCTUnwrap(window)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+    let mountRatio = try dividerRatio(in: surface)
+    let mountWrites = sharedWrites - writesBeforeInstall
+    mountedWindow.setContentSize(NSSize(width: 950, height: 600))
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+    let ratio = try dividerRatio(in: surface)
+    let nativeRatio = try nativeDividerRatio(in: mountedWindow)
+    let writes = sharedWrites - writesBeforeInstall
+    print("Hosted \(path.rawValue) after mount: ratio=\(mountRatio) callbacks=\(mountWrites); "
+      + "after resize: ratio=\(ratio) nativeRatio=\(nativeRatio) callbacks=\(writes)")
+    XCTAssertEqual(mountRatio, 0.25, accuracy: 0.000001)
+    XCTAssertEqual(ratio, 0.25, accuracy: 0.000001)
+    XCTAssertEqual(nativeRatio, 0.25, accuracy: 0.015)
+    if path != .launch {
+      XCTAssertEqual(writes, 0)
+    }
+  }
+
+  private func splitRows(from viewer: WorkspaceStore) throws -> SessionRowSnapshot {
+    let tabs = viewer.selectedTabStore
+    var tab = try XCTUnwrap(tabs.selectedTab)
+    let first = try XCTUnwrap(tab.layoutState.slotRecords.first)
+    let reserved = tabs.reservePlaceholderPaneIdentity(inheritingFrom: first.selectedContentID)
+    let now = Date()
+    tab.paneContents.append(reserved.paneContent)
+    tab.layoutState.root = .split(SerializedSplitLayoutBranch(
+      id: UUID().uuidString, axis: .horizontal, ratio: 0.25,
+      first: .leaf(slotID: first.id), second: .leaf(slotID: reserved.slotID)
+    ))
+    tab.layoutState.slotRecords.append(PaneSlotRecord(
+      id: reserved.slotID, contentIDs: [reserved.paneContent.id],
+      selectedContentID: reserved.paneContent.id, createdAt: now, updatedAt: now
+    ))
+    let writer = WorkspaceTabStore(restoredTabs: [tab], selectedTabID: tab.id)
+    return try SessionSnapshotProjection().snapshot(from: writer, selectedWindowID: "window", now: now)
+  }
+
+  private func mount(_ surface: BonsplitWorkspaceTabSurface) -> NSWindow {
+    let view = NSHostingView(rootView: BonsplitPaneLayoutView(surface: surface))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.makeKeyAndOrderFront(nil)
+    return window
+  }
+
+  private func dividerRatio(in surface: BonsplitWorkspaceTabSurface) throws -> Double {
+    let ratio: Double? = if case .split(let split) = surface.currentLayoutSnapshot().root {
+      split.ratio
+    } else {
+      nil
+    }
+    return try XCTUnwrap(ratio, "Expected a split in the hosted fixture")
+  }
+
+  private func nativeDividerRatio(in window: NSWindow) throws -> CGFloat {
+    func findSplit(in view: NSView) -> NSSplitView? {
+      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(findSplit(in:)).first
+    }
+    let view = try XCTUnwrap(window.contentView)
+    let split = try XCTUnwrap(findSplit(in: view))
+    let first = try XCTUnwrap(split.arrangedSubviews.first)
+    let available = split.bounds.width - split.dividerThickness
+    XCTAssertGreaterThan(available, 0)
+    return first.frame.width / available
   }
 
 }
