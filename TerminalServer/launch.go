@@ -26,6 +26,10 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	env := make(map[string]string)
 	for _, entry := range launchEnv {
 		key, value, _ := strings.Cut(entry, "=")
+		// A server started from an Ibudo shell inherits that pane's control identity.
+		if r.HostDefaults && strings.HasPrefix(key, "IBUDO_") {
+			continue
+		}
 		env[key] = value
 	}
 	if r.Environment != nil {
@@ -50,7 +54,7 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	}
 	// Local-control requests from a shell must name the server that started it: unlike the app,
 	// that server outlives every launch the shell is attached to.
-	if _, ok := env[serverIDEnvironmentKey]; ok && !r.HostDefaults {
+	if _, ok := env[serverIDEnvironmentKey]; ok {
 		env[serverIDEnvironmentKey] = s.id
 	}
 	entries := make([]string, 0, len(env))

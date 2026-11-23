@@ -183,7 +183,10 @@ func TestHostDefaultsLaunch(t *testing.T) {
 	t.Setenv("SHELL", "")
 	t.Setenv("HOST_DEFAULTS_MARKER", "from-server")
 	t.Setenv("TERM", "viewer-independent")
+	t.Setenv("IBUDO_APP_BOOT_ID", "inherited-boot")
+	t.Setenv("IBUDO_SOCKET_PATH", "/inherited.sock")
 	profile := `printf '\nDEFAULTS:%s|%s|%s|%s\n' "$HOST_DEFAULTS_MARKER" "$TERM" "$COLORTERM" "$TERM_PROGRAM"
+printf '\nCONTROL:%s|%s|\n' "$IBUDO_APP_BOOT_ID" "$IBUDO_SOCKET_PATH"
 printf '\nDIRECTORIES:%s|%s\n' "$HOME" "$PWD"
 `
 	if err := os.WriteFile(filepath.Join(home, ".zprofile"), []byte(profile), 0600); err != nil {
@@ -211,6 +214,9 @@ printf '\nDIRECTORIES:%s|%s\n' "$HOME" "$PWD"
 			})
 			if !strings.Contains(output, "DEFAULTS:from-server|xterm-256color|truecolor|ghostty") {
 				t.Fatalf("unexpected login environment: %q", output)
+			}
+			if !strings.Contains(output, "CONTROL:||") {
+				t.Fatalf("inherited control environment reached the shell: %q", output)
 			}
 		})
 	}
