@@ -24,6 +24,7 @@ final class IbudoGhosttyTerminalView: TerminalView {
     isForwarded = !adapter.serverConnection.isLocal
     super.init(frame: frame)
     if isForwarded {
+      // Ghostty then rejects file drops and drops text instead of staging an image.
       acceptsFileDrops = false
       // Ghostty bindings can reach the clipboard without using AppKit's paste action.
       clipboardReadPolicy = { !Self.refusesTransfer(from: .general) }
@@ -84,40 +85,18 @@ final class IbudoGhosttyTerminalView: TerminalView {
     return true
   }
 
-  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-    guard isForwarded, Self.refusesTransfer(from: sender.draggingPasteboard) else {
-      return super.draggingEntered(sender)
-    }
-    NSAccessibility.post(
-      element: self, notification: .announcementRequested,
-      userInfo: [.announcement: Self.transferUnavailable])
-    return []
-  }
-
-  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-    if isForwarded, Self.refusesTransfer(from: sender.draggingPasteboard) { return [] }
-    return super.draggingUpdated(sender)
-  }
-
-  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-    if isForwarded, Self.refusesTransfer(from: sender.draggingPasteboard) {
-      presentTransferUnavailable()
-      return false
-    }
-    return super.performDragOperation(sender)
-  }
-
   private nonisolated static func refusesTransfer(from pasteboard: NSPasteboard) -> Bool {
     let types = pasteboard.types ?? []
     if types.contains(.fileURL) { return true }
     if types.contains(.URL),
       let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
       urls.contains(where: \.isFileURL) { return true }
-    if types.contains(where: { UTType($0.rawValue)?.conforms(to: .image) == true }) {
-      return true
+    // Text is delivered even when the same copy also offers an image or rich text.
+    if pasteboard.string(forType: .string)?.isEmpty == false { return false }
+    return types.contains { type in
+      type == .rtf || type == .rtfd || type == .html
+        || UTType(type.rawValue)?.conforms(to: .image) == true
     }
-    // Rich text can supply its plain-text representation through the usual paste binding.
-    return !types.contains(.string) && types.contains { $0 == .rtf || $0 == .rtfd || $0 == .html }
   }
 
   private func presentTransferUnavailable() {

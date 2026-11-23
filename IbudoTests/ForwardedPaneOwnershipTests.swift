@@ -71,10 +71,14 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       XCTAssertEqual(handle.view.draggingEntered(drag), [])
       drag.draggingPasteboard.clearContents()
       XCTAssertTrue(drag.draggingPasteboard.setString("drop-sentinel", forType: .string))
+      // A copy that offers text and an image delivers the text.
+      XCTAssertTrue(drag.draggingPasteboard.setData(Data([0]), forType: .png))
       XCTAssertEqual(handle.view.draggingEntered(drag), .copy)
       XCTAssertTrue(handle.view.performDragOperation(drag))
 
       XCTAssertTrue(clipboard.writeString("paste-sentinel"))
+      XCTAssertTrue(NSPasteboard.general.setData(Data([0]), forType: .png))
+      XCTAssertEqual(NSPasteboard.general.string(forType: .string), "paste-sentinel")
       handle.view.paste(nil)
       let terminalID = try XCTUnwrap(handle.localServerSession?.terminalID)
       try await wait("clipboard input in \(pane.kind)") {
