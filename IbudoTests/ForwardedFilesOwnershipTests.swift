@@ -7,6 +7,8 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import Observation
+import os
 import XCTest
 
 @testable import IbudoAppShell
@@ -21,12 +23,13 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let rows = try Self.workspaceRows()
     let owner = FilesOwnerFixture(
       replies: [
-        .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("preview"),
+        .layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("files"), .mutation("preview"),
       ], files: ["/repo/owner-only.txt": "owner bytes"])
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
     let (local, remote) = try await makeRuntime(
       viewer: viewer, owner: owner, methods: Self.fileMethods)
+    _ = try XCTUnwrap(remote.selectedSurface())
     let shown = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
@@ -34,9 +37,17 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
         .contains { $0.entry.absolutePath == "/repo/owner-only.txt" }
     }
-    let result = local.actionDispatcher.dispatch(
-      ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo/owner-only.txt")]),
-      context: remote.actionContext())
+    let identity = try XCTUnwrap(local.fileTreePanelPresentation().searchSnapshot?.identity)
+    let state = FileTreePanelViewState(searchQuery: "owner-only")
+    func panel() -> FileTreePanelModel {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation())
+    }
+    local.updateFileTreePanelSearchQuery(state.searchQueryRequest(model: panel()), expectedIdentity: identity)
+    try await waitForFiles { !panel().visibleSearchRows(for: state).isEmpty }
+    let row = try XCTUnwrap(panel().visibleSearchRows(for: state).first)
+    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      panel().primaryOpenRequest(for: row), context: local.activeActionContext(focusedWindowID: "main-window"),
+      runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
     guard case .succeeded = result else { return XCTFail("Owner preview refused: \(result)") }
     let tab = try XCTUnwrap(remote.workspaceStore.selectedTabStore.selectedTab)
     XCTAssertEqual(
@@ -53,14 +64,38 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 
   func testRemoteFilesIgnoreTheViewerDecoy() async throws {
     let rows = try Self.workspaceRows()
+    let root = "/Users/asyl/ibd5-fixture/repo"
+    let path = root + "/README.md"
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("files")],
-      files: ["/repo/decoy.txt": "owner contents"])
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0),
+        .mutation("new-tab"), .mutation("preview"),
+      ],
+      files: [path: "owner contents"])
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"),
-      files: ["/repo/decoy.txt": "viewer"])
+      files: [path: "viewer"])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (local, remote) = try await makeRuntime(
-      viewer: viewer, owner: owner, methods: Self.fileMethods)
+      viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true, remoteAdapter: adapter)
+    XCTAssertTrue(remote.sessionPersistenceCoordinator.replaysLayoutAction("workspace_tab.create"))
+    let invalidated = OSAllocatedUnfairLock(initialState: false)
+    let filesOrigin = withObservationTracking {
+      // The window captures the Files origin alongside the workspace switcher model.
+      _ = remote.switcherModel
+      return local.paletteWorkspaceIdentity
+    } onChange: {
+      invalidated.withLock { $0 = true }
+    }
+    let created = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      ActionRequest(id: "workspace_tab.create"),
+      context: local.activeActionContext(focusedWindowID: "main-window"),
+      runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
+    guard case .succeeded = created else { return XCTFail("Tab creation refused: \(created)") }
+    XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
+    _ = try XCTUnwrap(remote.selectedSurface())
+    let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
+    adapter.emitMetadata(paneID, .workingDirectory("file://owner\(root)"))
     let result = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = result else { return XCTFail("Files refused: \(result)") }
@@ -70,12 +105,25 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let row = try XCTUnwrap(
       FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows.first)
     XCTAssertEqual(row.entry.byteSize, "owner contents".utf8.count)
-    XCTAssertEqual(local.fileTreePanelPresentation().state.rootContext?.rootPath, "/repo")
-    _ = try XCTUnwrap(remote.selectedSurface())
+    XCTAssertEqual(local.fileTreePanelPresentation().state.rootContext?.rootPath, root)
     let model = FileTreePanelModel(presentation: local.fileTreePanelPresentation())
-    let opened = local.actionDispatcher.dispatch(
-      model.openPreviewRequest(for: row), context: remote.actionContext())
+    var state = FileTreePanelViewState()
+    guard case .dispatch(let request) = state.primaryAction(rowID: row.id, model: model) else {
+      return XCTFail("Click did not produce a preview request")
+    }
+    XCTAssertEqual(request, model.openPreviewRequest(for: row))
+    let renderedFilesOrigin = invalidated.withLock { $0 } ? local.paletteWorkspaceIdentity : filesOrigin
+    guard local.paletteWorkspaceIdentity == renderedFilesOrigin else {
+      let ownerRequests = await owner.fileRequests
+      XCTAssertFalse(ownerRequests.contains("files.stat"))
+      return XCTFail("New tab's Files row is visible, but the window's Files origin is still the old tab")
+    }
+    let opened = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      request, context: local.activeActionContext(focusedWindowID: "main-window"),
+      runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
     guard case .succeeded = opened else { return XCTFail("Preview refused: \(opened)") }
+    let didStat = try await owner.waitForRequests(["files.stat"])
+    XCTAssertTrue(didStat, "Preview click did not reach the owner's stat endpoint")
     try await waitForFiles {
       remote.workspaceStore.selectedTabStore.selectedTab?.paneContents
         .contains { $0.kind == .filePreview } == true
@@ -104,6 +152,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
     let (local, remote) = try await makeRuntime(
       viewer: viewer, owner: owner, methods: Self.fileMethods.subtracting(["files.list", "files.watch"]))
+    _ = try XCTUnwrap(remote.selectedSurface())
     let palette = local.commandPaletteController
     palette.open(context: remote.actionContext())
     palette.updateQuery("owner-needle")
@@ -533,6 +582,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run")),
     owner: FilesOwnerFixture? = nil, methods: Set<String> = [],
     reconnect: (owner: FilesOwnerFixture, methods: Set<String>)? = nil,
+    liveLayout: Bool = false,
     remoteAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = { _ in false }
@@ -560,6 +610,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
         from: JSONSerialization.data(withJSONObject: [
           "hostname": "owner", "home": "/remote-home", "os": "darwin",
           "methods": Array(ServerSessionService.methods.union(methods)), "hostDefaults": true,
+          "sessionLayoutCleanup": liveLayout,
         ]))
       let handshake = ServerHandshake(
         info: info, cursor: ServerChangeCursor(identity: owner.identity, revision: 1))
