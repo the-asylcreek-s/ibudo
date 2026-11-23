@@ -124,16 +124,17 @@ final class ServerSessionPersistence {
     while !failed, let write = pending {
       pending = nil
       do {
+        // If the rows cannot be stripped they are sent as captured: a view-state problem must
+        // not stop layout saves.
+        let stripped =
+          usesLocalViewState ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
         let comparison =
-          usesLocalViewState
-          ? try SessionViewStateRows.sharedContent(write.snapshot) : nil
+          stripped == nil ? nil : (try? SessionViewStateRows.sharedContent(write.snapshot))
         if let comparison, comparison == sharedBaseline {
           write.complete(.success(()))
           continue
         }
-        let rows =
-          comparison == nil
-          ? write.snapshot : try SessionViewStateRows.stripped(write.snapshot)
+        let rows = stripped ?? write.snapshot
         let reply = try await service.replace(
           ServerSessionSnapshot(rows: rows), expectedRevision: revision)
         accept(reply)
