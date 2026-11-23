@@ -174,9 +174,7 @@ final class ForwardedWorkspaceGraph {
     for workspace in workspaceStore.workspaces {
       terminalBootstrap.prepareExistingTerminals(in: workspace.tabStore)
     }
-    if plan.preservesExistingRowsOnFreshStartup {
-      sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
-    }
+    sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
     sessionPersistenceCoordinator.finishStartupPreservation()
   }
 

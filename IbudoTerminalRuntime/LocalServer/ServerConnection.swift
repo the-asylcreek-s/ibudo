@@ -56,11 +56,13 @@ public enum ServerConnection: Sendable {
   public struct Forwarded: Sendable {
     private let socketPath: String
     private let pinnedServerID: String
+    private let expectedEpoch: String?
     private let client: ServerServiceClient
 
-    public init(socketPath: String, pinnedServerID: String) {
+    public init(socketPath: String, pinnedServerID: String, expectedEpoch: String? = nil) {
       self.socketPath = socketPath
       self.pinnedServerID = pinnedServerID
+      self.expectedEpoch = expectedEpoch
       client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
     }
 
@@ -84,6 +86,9 @@ public enum ServerConnection: Sendable {
       -> (stream: LocalServerConnection, handshake: ServerHandshake)
     {
       let handshake = try await client.handshake(expectedServerID: pinnedServerID)
+      guard expectedEpoch == nil || handshake.cursor.identity.epoch == expectedEpoch else {
+        throw ServerServiceError.staleIdentity
+      }
       try Task.checkCancellation()
       let stream = try LocalServerConnection(path: socketPath, nonblockingConnect: true)
       return try await withTaskCancellationHandler {

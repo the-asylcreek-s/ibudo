@@ -49,7 +49,14 @@ final class ServerSessionPersistence {
     return !suspended && !finishing
   }
 
-  var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
+  private var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
+
+  var comparesSharedLayout: Bool { isForwarded || usesLocalViewState }
+
+  private var isForwarded: Bool {
+    if case .forwarded = owner { return true }
+    return false
+  }
 
   func seedSharedBaseline(_ snapshot: SessionRowSnapshot) {
     sharedBaseline = try? SessionViewStateRows.sharedContent(snapshot)
@@ -162,7 +169,8 @@ final class ServerSessionPersistence {
         let stripped =
           usesLocalViewState ? (try? SessionViewStateRows.stripped(write.snapshot)) : nil
         let comparison =
-          stripped == nil ? nil : (try? SessionViewStateRows.sharedContent(write.snapshot))
+          isForwarded || stripped != nil
+          ? (try? SessionViewStateRows.sharedContent(write.snapshot)) : nil
         if let comparison, comparison == sharedBaseline {
           write.complete(.success(()))
           continue

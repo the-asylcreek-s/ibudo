@@ -188,6 +188,63 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(browser?.kind, PaneKind.browser.rawValue)
   }
 
+  func testQuittingWithAnUntouchedEmptyRemoteLayoutDoesNotReplaceIt() async throws {
+    let empty = ServerSessionSnapshot(
+      windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [])
+    for blocksViewState in [false, true] {
+      let transport = SessionPersistenceTransport(replies: [.layout("empty", empty)])
+      let viewer = LocalRequestSpy()
+      let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+        try await Self.load(transport, epoch: epoch)
+      }
+      let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      if blocksViewState { try Data().write(to: root) }
+      runtime.configureWorkspaceLoading(
+        viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+        adapter: { _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+      runtime.apply(
+        try listing(UUID(), owner: transport.identity),
+        identity: ServerIdentity(serverID: "local", epoch: "local-process"))
+      try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+      let graph = try XCTUnwrap(runtime.graph(for: transport.identity.serverID))
+      XCTAssertEqual(graph.workspaceStore.workspaces.count, 1)
+
+      await runtime.finishWorkspaceSaving()
+
+      let submissions = await transport.submissions.map(\.method)
+      XCTAssertEqual(submissions, ["read"])
+    }
+  }
+
+  func testRemoveDiscardsAnInFlightLayoutRead() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [.layout("remote", ServerSessionSnapshot(
+        windows: [], workspaces: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: []))],
+      pauseFirstSubmit: true)
+    let viewer = Stub()
+    let readFinished = expectation(description: "The removed row's read has finished")
+    let runtime = RemoteServersRuntime(client: .init(transport: viewer)) { _, epoch in
+      defer { readFinished.fulfill() }
+      return try await Self.load(transport, epoch: epoch)
+    }
+    configure(runtime) { _ in
+      XCTFail("The removed row's load attempted to build a graph")
+      return RecordingClosePolicyTerminalRuntimeAdapter()
+    }
+    let id = UUID()
+    runtime.apply(
+      try listing(id, owner: transport.identity),
+      identity: ServerIdentity(serverID: "local", epoch: "process"))
+    await transport.waitForFirstSubmit()
+
+    try await runtime.remove(id)
+    XCTAssertNotEqual(runtime.workspaceSections.first?.status, .loading)
+    await transport.resumeFirstSubmit()
+    await fulfillment(of: [readFinished], timeout: 5)
+    XCTAssertNil(runtime.graph(for: transport.identity.serverID))
+  }
+
   private func configure(
     _ runtime: RemoteServersRuntime,
     adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter
@@ -295,6 +352,9 @@ final class RemoteServersRuntimeTests: XCTestCase {
         waitRevisions.append(try XCTUnwrap(payload["after"] as? NSNumber).uint64Value)
         if revision == 9 { try await Task.sleep(for: .seconds(30)) }
         revision = 9
+        replyRevision = revision
+        result = [:]
+      case "servers.remove":
         replyRevision = revision
         result = [:]
       case "servers.add":

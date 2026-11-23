@@ -129,10 +129,7 @@ final class RemoteServersRuntime {
 
     let savedIDs = Set(listing.servers.map(\.id))
     for id in Set(entries.keys).subtracting(savedIDs) {
-      let removed = entries.removeValue(forKey: id)
-      removed?.loading?.cancel()
-      removed?.graph?.suspend()
-      removed?.graph?.retire()
+      removeEntry(id)
     }
 
     for row in listing.servers {
@@ -184,7 +181,8 @@ final class RemoteServersRuntime {
       guard let self else { return }
       do {
         let forwarded = ServerConnection.Forwarded(
-          socketPath: endpoint.socketPath, pinnedServerID: endpoint.installationID)
+          socketPath: endpoint.socketPath, pinnedServerID: endpoint.installationID,
+          expectedEpoch: endpoint.epoch)
         let loaded = try await loadLayout(forwarded, endpoint.epoch)
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
         guard loaded.handshake.cursor.identity == ServerIdentity(
@@ -279,5 +277,13 @@ final class RemoteServersRuntime {
   func remove(_ id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
     try await service.remove(id: id, identity: identity)
+    removeEntry(id)
+  }
+
+  private func removeEntry(_ id: UUID) {
+    let removed = entries.removeValue(forKey: id)
+    removed?.loading?.cancel()
+    removed?.graph?.suspend()
+    removed?.graph?.retire()
   }
 }
