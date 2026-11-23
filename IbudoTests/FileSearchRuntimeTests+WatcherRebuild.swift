@@ -50,6 +50,41 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(snapshot.records.map(\.relativePath), ["rebuilt.swift"])
   }
 
+  func testWatchChangesAllowLocalSearchToPublishBeforeOneFollowUp() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    await harness.suspendRebuild(rootPath: "/workspace")
+    let store = harness.store()
+    defer { store.stop() }
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.waitForScanStartCount(1)
+    let firstRoot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1")?.root)
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/workspace",
+      sourcePaneContentID: "pane-1")
+    for _ in 0..<3 { store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed") }
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.root, firstRoot)
+    await harness.releaseRebuild(rootPath: "/workspace")
+    await harness.waitForTraceName("file.search.index_completed")
+    let published = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(published.root, firstRoot)
+    XCTAssertEqual(published.records.map(\.relativePath), ["rebuilt.swift"])
+    let scansAtPublication = await harness.scanStartRootPaths()
+    XCTAssertEqual(scansAtPublication.count, 1)
+
+    store.markActiveRootStaleAndRebuild(scope: scope, reason: "changed")
+    await harness.waitForScanCount(2, timeout: .seconds(2))
+    let finalScans = await harness.scanStartRootPaths()
+    XCTAssertEqual(finalScans.count, 2)
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.root.indexGeneration, firstRoot.indexGeneration.next())
+  }
+
   func testWatcherEventForActiveMatchingRootMarksStaleAndEnqueuesRebuild() async throws {
     let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")

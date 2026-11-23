@@ -465,6 +465,54 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertFalse(requests.contains("files.watch"))
   }
 
+  func testWatchChangesAllowForwardedSearchToPublishBeforeOneFollowUp() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/matching-first.txt": "owner"], paused: ["files.page"])
+    await owner.notifyFileChange()
+    let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    defer { local.remoteServers.activateLocal() }
+    let shown = graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
+
+    func listCount() async -> Int { await owner.fileRequests.filter { $0 == "files.list" }.count }
+    func searchCount() async -> Int { await owner.fileRequests.filter { $0 == "files.search" }.count }
+    let baseline = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(baseline)
+    for _ in 0..<200 {
+      if await listCount() >= 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let baselineListings = await listCount()
+    XCTAssertEqual(baselineListings, 2)
+
+    let identity = try XCTUnwrap(local.fileTreePanelPresentation().searchSnapshot?.identity)
+    local.updateFileTreePanelSearchQuery(FileSearchQuery(rawText: "matching"), expectedIdentity: identity)
+    let paging = try await owner.waitForRequests(["files.page"])
+    XCTAssertTrue(paging)
+    for count in 3...5 {
+      await owner.notifyFileChange()
+      for _ in 0..<200 {
+        if await listCount() >= count { break }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let listings = await listCount()
+      XCTAssertEqual(listings, count)
+    }
+    let scansWhilePaging = await searchCount()
+    XCTAssertEqual(scansWhilePaging, 1)
+
+    await owner.resumeRequests()
+    try await waitForFiles { local.fileTreePanelPresentation().searchSnapshot?.results.count == 1 }
+    let scansAtPublication = await searchCount()
+    XCTAssertEqual(scansAtPublication, 1)
+    await owner.addFile("/repo/matching-second.txt")
+    await owner.notifyFileChange()
+    try await waitForFiles { local.fileTreePanelPresentation().searchSnapshot?.results.count == 2 }
+    let finalScans = await searchCount()
+    XCTAssertEqual(finalScans, 2)
+  }
+
   func testReopeningPaletteRetriesFailedScanWhileFilesIsWatching() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
@@ -800,6 +848,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private(set) var requests: [String] = []
   var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
   var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
+  private var watchRevision: UInt64 = 0
   private var watchCancelled = false
   private var failFirstSearch: Bool
 
@@ -816,6 +865,8 @@ actor FilesOwnerFixture: ServerServiceTransport {
     self.paused = paused
     self.failFirstSearch = failFirstSearch
   }
+
+  func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
 
@@ -883,11 +934,18 @@ actor FilesOwnerFixture: ServerServiceTransport {
         return ["path": file, "kind": "file", "size": body.utf8.count]
       }
     case "files.watch":
-      do { try await Task.sleep(for: .seconds(30)) } catch {
-        watchCancelled = true
+      do {
+        guard watchRevision > 0 else {
+          try await Task.sleep(for: .seconds(30))
+          throw ServerServiceError.disconnected
+        }
+        let after = try XCTUnwrap(payload["after"] as? UInt64)
+        while after == watchRevision { try await Task.sleep(for: .milliseconds(10)) }
+        result = ["after": watchRevision, "changed": after != 0]
+      } catch {
+        watchCancelled = Task.isCancelled
         throw error
       }
-      throw ServerServiceError.disconnected
     case "files.stat", "files.read":
       let path = try XCTUnwrap(payload["path"] as? String)
       let data = Data(try XCTUnwrap(files[path]).utf8)

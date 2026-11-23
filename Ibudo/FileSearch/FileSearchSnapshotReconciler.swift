@@ -417,12 +417,18 @@ final class FileSearchSnapshotReconciler {
     activeRebuilds[root.workspaceTabID]?.root == root
   }
 
-  func finishRebuild(root: FileSearchRootIdentity, token: Int) {
+  func activeRebuildTask(for root: FileSearchRootIdentity) -> Task<Void, Never>? {
+    guard hasActiveRebuild(for: root) else { return nil }
+    return scanTasks[root.workspaceTabID]
+  }
+
+  func finishRebuild(root: FileSearchRootIdentity, token: Int) -> Bool {
     guard activeRebuilds[root.workspaceTabID]?.token == token else {
-      return
+      return false
     }
     activeRebuilds[root.workspaceTabID] = nil
     scanTasks[root.workspaceTabID] = nil
+    return true
   }
 
   func shouldRebuild(status: FileSearchIndexStatus) -> Bool {

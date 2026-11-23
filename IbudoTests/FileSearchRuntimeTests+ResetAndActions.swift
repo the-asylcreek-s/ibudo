@@ -457,9 +457,11 @@ extension FileSearchRuntimeTests {
       ),
       reason: "changed"
     )
-    await harness.waitForScanCount(2)
+    await harness.waitForScanCount(2, timeout: .seconds(2))
     await harness.drain()
 
+    let scans = await harness.scanRootPaths()
+    XCTAssertEqual(scans.count, 2)
     let watcherActivityEventTypes = await harness.activityEventTypes()
     XCTAssertEqual(
       watcherActivityEventTypes,

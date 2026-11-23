@@ -18,6 +18,8 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored private var selectedWorkspaceTabID: WorkspaceTabID?
   @ObservationIgnored private var searchTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var staleMarkerTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var watchRebuildTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var rebuildCompletedAt: [WorkspaceTabID: ContinuousClock.Instant] = [:]
   @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
 
   init(
@@ -515,6 +517,26 @@ final class FileSearchRuntimeStore {
     else {
       return
     }
+    let tabID = treeScope.workspaceTabID
+    guard watchRebuildTasks[tabID] == nil else { return }
+    let rebuild = snapshotReconciler.activeRebuildTask(for: current)
+    let resumeAt = rebuildCompletedAt[tabID]?.advanced(by: .seconds(1)) ?? .now
+    if rebuild != nil || resumeAt > .now {
+      watchRebuildTasks[tabID] = Task { [weak self] in
+        let deadline: ContinuousClock.Instant
+        if let rebuild {
+          await rebuild.value
+          deadline = .now.advanced(by: .seconds(1))
+        } else {
+          deadline = resumeAt
+        }
+        try? await ContinuousClock().sleep(until: deadline)
+        guard !Task.isCancelled, let self else { return }
+        watchRebuildTasks[tabID] = nil
+        markActiveRootStaleAndRebuild(scope: scope, reason: reason)
+      }
+      return
+    }
     let summary = snapshotReconciler.summary(model.status, count: model.records.count)
     let oldRoot = current
     staleMarkerTasks[treeScope.workspaceTabID]?.cancel()
@@ -621,8 +643,11 @@ final class FileSearchRuntimeStore {
       searchCurrentRoot: { [self] tabID, query in
         searchCurrentRoot(tabID: tabID, query: query)
       },
-      finishRebuild: { [weak snapshotReconciler] root, token in
-        snapshotReconciler?.finishRebuild(root: root, token: token)
+      finishRebuild: { [weak self] root, token in
+        guard let self, snapshotReconciler.finishRebuild(root: root, token: token) else {
+          return
+        }
+        rebuildCompletedAt[root.workspaceTabID] = .now
       }
     )
     snapshotReconciler.startRebuild(activeRebuild, state: state)
@@ -721,6 +746,8 @@ final class FileSearchRuntimeStore {
   private func cancelAll() {
     for tabID in Set(searchTasks.keys)
       .union(staleMarkerTasks.keys)
+      .union(watchRebuildTasks.keys)
+      .union(rebuildCompletedAt.keys)
       .union(activeSearches.keys)
       .union(snapshotReconciler.activeTabIDs)
     {
@@ -737,6 +764,9 @@ final class FileSearchRuntimeStore {
     searchTasks[tabID] = nil
     staleMarkerTasks[tabID]?.cancel()
     staleMarkerTasks[tabID] = nil
+    watchRebuildTasks[tabID]?.cancel()
+    watchRebuildTasks[tabID] = nil
+    rebuildCompletedAt[tabID] = nil
   }
 
   private func unavailableReason(from context: ActionContextSnapshot) -> FileSearchUnavailableReason
