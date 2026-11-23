@@ -1,0 +1,12 @@
+Replay the reported PWD without its C string terminator.
+
+--- a/src/terminal/formatter.zig
++++ b/src/terminal/formatter.zig
+@@ -522,5 +522,4 @@
+             // Emit present working directory using OSC 7
+-            if (self.extra.pwd) {
+-                const pwd = self.terminal.pwd.items;
+-                if (pwd.len > 0) try writer.print("\x1b]7;{s}\x1b\\", .{pwd});
++            if (self.extra.pwd) {
++                if (self.terminal.getPwd()) |pwd| try writer.print("\x1b]7;{s}\x1b\\", .{pwd});
+             }
