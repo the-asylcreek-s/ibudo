@@ -18,6 +18,15 @@ detaches the viewer; it does not terminate the shell.
   snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
+  With `hostDefaults: true`, an existing terminal keeps its process. Creation
+  uses the serving process's environment, without its `IBUDO_` variables, and
+  its `SHELL` as a login shell (default `/bin/zsh`). The server sets `HOME` from `os.UserHomeDir`,
+  `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=ghostty`.
+  The shell starts in that home unless `cwd` is an absolute path to an
+  existing directory on the server. This flag can be combined with `recreate`.
+  Client `environment`, `command`, and managed attachments are rejected with
+  this flag before creating a terminal. Omitting the flag preserves existing
+  attach behavior.
   The server records created IDs in `terminals.json` in its state directory
   until they are terminated, adding `exitCode` once a shell exits. A
   replacement server treats every recorded ID without an exit code as lost:
@@ -158,8 +167,12 @@ on a fresh connection selects service mode:
 The server sends one newline-delimited reply, then closes the connection:
 
 ```json
-{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"]}}}
+{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"],"hostDefaults":true}}}
 ```
+
+`server.info` advertises `hostDefaults: true` when the server supports
+host-owned launches. Forwarded terminal clients require this capability before
+attaching. The terminal protocol version remains 3.
 
 The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.

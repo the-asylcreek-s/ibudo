@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import GhosttyTerminal
 import IbudoCore
 import Testing
 
@@ -75,6 +76,166 @@ struct PerServerConnectionTests {
       await #expect(throws: ServerServiceError.timeout) { try await attempt.value }
     }
     #expect(try await readFrame(fd) == nil)
+  }
+
+  @MainActor
+  @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+  func silentForwardedPeerGoesOfflineWithoutContactingLocal(afterSnapshot: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let local = try PrivateSocketPeer()
+    let paneID = PaneContentID("shared-terminal")
+    let localSession = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: local.path)),
+      terminalID: paneID.rawValue,
+      cwd: nil, environment: [:])
+    let localFD = await local.acceptConnection()
+    try #require(localFD >= 0)
+    defer { close(localFD) }
+    #expect(try await readFrame(localFD)?.op == "list")
+    try send(
+      ["type": "list", "terminals": [["terminalID": paneID.rawValue, "pid": 41]]], to: localFD)
+    #expect(try await readFrame(localFD) == nil)
+
+    var reconnectAction: (() -> Void)?
+    var reconnectRequests: [PaneContentID] = []
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(peer.endpoint),
+      makeServerStatusView: { _, title, action in
+        if title == "Reconnect" { reconnectAction = action }
+        return NSView()
+      })
+    adapter.forwardedReconnectHandler = { reconnectRequests.append($0) }
+    // A marked remote path does not have to exist in the viewer's filesystem.
+    let remoteCWD = afterSnapshot ? "/fixture/remote-only" : nil
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0,
+        requestedCWD: "/", environment: ["IBUDO_SOCKET_PATH": "/viewer.sock"],
+        remoteCWD: remoteCWD))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    defer {
+      session.retire()
+      localSession.retire()
+    }
+    try await peer.finishDetachedList()
+
+    attachSurface(adapter, paneID: paneID, session: session)
+    try await peer.answerInfo()
+    let fd = try await peer.accept(timeoutSeconds: 25)
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    let attach = try #require(try await readFrame(fd))
+    #expect(attach.op == "attach")
+    #expect(attach.terminalID == paneID.rawValue)
+    #expect(attach.hostDefaults == true)
+    #expect(attach.cwd == remoteCWD)
+    #expect(attach.environment == nil)
+    #expect(attach.command == nil)
+    #expect(!session.acceptsInput)
+
+    if afterSnapshot {
+      try send(["type": "snapshot", "data": "", "pid": 42], to: fd)
+      #expect(try await readFrame(fd)?.op == "status")
+      #expect(session.acceptsInput)
+      // The peer still emits output while ignoring the outstanding status poll.
+      try send(["type": "output", "data": "eA=="], to: fd)
+    }
+    #expect(try await readFrame(fd) == nil)
+    #expect(adapter.forwardedTerminalStatus(for: paneID) == .offline)
+    #expect(!session.acceptsInput)
+    let reconnect = try #require(reconnectAction)
+    reconnect()
+    #expect(reconnectRequests == [paneID])
+    #expect(await local.acceptConnection(timeoutMilliseconds: 100) == -1)
+
+    // The background retry attaches the same terminal on a new stream.
+    try await peer.answerInfo()
+    let retryFD = try await peer.accept(timeoutSeconds: 25)
+    defer { close(retryFD) }
+    try await peer.answerHello(retryFD)
+    #expect(try await readFrame(retryFD)?.terminalID == paneID.rawValue)
+    #expect(!session.acceptsInput)
+    try send(["type": "snapshot", "data": "", "pid": 42], to: retryFD)
+    #expect(try await readFrame(retryFD)?.op == "status")
+    #expect(session.acceptsInput)
+    #expect(adapter.forwardedTerminalStatus(for: paneID) == nil)
+  }
+
+  @MainActor
+  @Test func serverWithoutHostDefaultsRefusesAttach() async throws {
+    let peer = try ForwardedPeer()
+    let paneID = PaneContentID("terminal")
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(peer.endpoint), makeServerStatusView: { _, _, _ in NSView() })
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    defer { session.retire() }
+    try await peer.finishDetachedList()
+
+    attachSurface(adapter, paneID: paneID, session: session)
+    try await peer.answerInfo(hostDefaults: nil)
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    #expect(try await readFrame(fd) == nil)
+    // The viewer stream is closed without attach, and the app gets a distinct update status.
+    for _ in 0..<100 where adapter.forwardedTerminalStatus(for: paneID) == nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(adapter.forwardedTerminalStatus(for: paneID) == .updateRequired)
+    #expect(!session.acceptsInput)
+  }
+
+  @MainActor
+  @Test func failedForwardedLaunchCanBeRetried() async throws {
+    let peer = try ForwardedPeer()
+    let paneID = PaneContentID("terminal")
+    var retry: (() -> Void)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(peer.endpoint),
+      makeServerStatusView: { _, title, action in
+        if title == "Retry" { retry = action }
+        return NSView()
+      })
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    defer { session.retire() }
+    try await peer.finishDetachedList()
+
+    attachSurface(adapter, paneID: paneID, session: session)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    #expect(try await readFrame(fd)?.op == "attach")
+    try send(["type": "error", "message": "command not found"], to: fd)
+    #expect(try await readFrame(fd) == nil)
+    #expect(adapter.forwardedTerminalStatus(for: paneID) == .launchFailed("command not found"))
+
+    let retryAction = try #require(retry)
+    retryAction()
+    try await peer.answerInfo()
+    let retryFD = try await peer.accept()
+    defer { close(retryFD) }
+    try await peer.answerHello(retryFD)
+    #expect(try await readFrame(retryFD)?.op == "attach")
+  }
+
+  @MainActor
+  private func attachSurface(
+    _ adapter: GhosttyTerminalRuntimeAdapter, paneID: PaneContentID,
+    session: LocalServerTerminalSession
+  ) {
+    adapter.terminalDidAttachSurface(paneID)
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 0, heightPixels: 0,
+        cellWidthPixels: 0, cellHeightPixels: 0))
+    session.acknowledge(columns: 80, rows: 24)
   }
 
   @MainActor
@@ -169,34 +330,47 @@ private struct ForwardedPeer {
     self.epoch = epoch
   }
 
-  func accept() async throws -> Int32 {
+  func accept(timeoutSeconds: Int = 5) async throws -> Int32 {
     let fd = await socket.acceptConnection()
     try #require(fd >= 0)
-    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+    var timeout = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
     var enabled: Int32 = 1
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
     return fd
   }
 
-  func answerInfo() async throws {
+  func finishDetachedList() async throws {
+    try await answerInfo()
+    let fd = try await accept()
+    defer { close(fd) }
+    try await answerHello(fd)
+    #expect(try await readFrame(fd)?.op == "list")
+    try send(["type": "list"], to: fd)
+    #expect(try await readFrame(fd) == nil)
+  }
+
+  func answerInfo(hostDefaults: Bool? = true) async throws {
     let fd = try await accept()
     defer { close(fd) }
     let request = try #require(try await readFrame(fd))
     #expect(request.op == "service")
     let service = try #require(request.service)
     #expect(service.method == "server.info")
-    try send([
-      "type": "service",
-      "service": [
-        "version": 1, "id": service.id, "revision": 0,
-        "identity": ["serverID": installation, "epoch": epoch],
-        "result": [
-          "hostname": installation, "home": "/fixture", "os": "darwin",
-          "methods": ["server.info"], "directOwnerGUI": false,
+    var info: [String: Any] = [
+      "hostname": installation, "home": "/fixture", "os": "darwin",
+      "methods": ["server.info"], "directOwnerGUI": false,
+    ]
+    info["hostDefaults"] = hostDefaults
+    try send(
+      [
+        "type": "service",
+        "service": [
+          "version": 1, "id": service.id, "revision": 0,
+          "identity": ["serverID": installation, "epoch": epoch],
+          "result": info,
         ] as [String: Any],
-      ] as [String: Any],
-    ], to: fd)
+      ], to: fd)
   }
 
   func answerHello(_ fd: Int32, epoch override: String? = nil, version: Int = 3) async throws {
@@ -214,6 +388,10 @@ private struct Frame: Decodable, Sendable {
   let op: String
   let terminalID: String?
   let service: Service?
+  let hostDefaults: Bool?
+  let cwd: String?
+  let environment: [String: String]?
+  let command: [String: String]?
 }
 
 private func readFrame(_ fd: Int32) async throws -> Frame? {
@@ -222,7 +400,7 @@ private func readFrame(_ fd: Int32) async throws -> Frame? {
       continuation.resume(with: Result {
         var line = Data()
         var byte: UInt8 = 0
-        while line.count < 4096 {
+        while line.count < 16 * 1024 {
           let count = Darwin.read(fd, &byte, 1)
           if count < 0 && errno == EINTR { continue }
           if count < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

@@ -2,6 +2,12 @@ import Foundation
 import IbudoCore
 import IbudoServices
 
+public enum ForwardedTerminalError: LocalizedError, Equatable, Sendable {
+  case updateRequired
+
+  public var errorDescription: String? { "Update Ibudo on the remote server." }
+}
+
 /// The endpoint a terminal session uses for its entire lifetime.
 public enum ServerConnection: Sendable {
   case local(LocalServerService)
@@ -14,8 +20,14 @@ public enum ServerConnection: Sendable {
 
   func openTerminalStream() async throws -> LocalServerConnection {
     switch self {
-    case .local(let server): try LocalServerConnection(path: server.socketPath)
-    case .forwarded(let endpoint): try await endpoint.openVerifiedStream().stream
+    case .local(let server): return try LocalServerConnection(path: server.socketPath)
+    case .forwarded(let endpoint):
+      let verified = try await endpoint.openVerifiedStream()
+      guard verified.handshake.info.hostDefaults == true else {
+        verified.stream.stop()
+        throw ForwardedTerminalError.updateRequired
+      }
+      return verified.stream
     }
   }
 
@@ -29,9 +41,9 @@ public enum ServerConnection: Sendable {
     case .local(let server):
       if let stream = try? LocalServerConnection(path: server.socketPath) { use(stream) }
       return nil
-    case .forwarded:
+    case .forwarded(let endpoint):
       return Task {
-        guard let stream = try? await openTerminalStream() else { return }
+        guard let stream = try? await endpoint.openVerifiedStream().stream else { return }
         guard !Task.isCancelled else {
           stream.stop()
           return
