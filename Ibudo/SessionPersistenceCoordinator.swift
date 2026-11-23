@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -85,6 +86,19 @@ struct SessionPersistenceWriteSnapshot {
 
 @MainActor
 final class SessionPersistenceCoordinator {
+  @TaskLocal private static var replayRequest: ActionRequest?
+  var onLayoutRetryRefused: ((String) -> Void)?
+
+  static var replayingAcknowledgedClose: Bool {
+    if case .bool(true)? = replayRequest?.payload["managed_close_acknowledged"] { return true }
+    return false
+  }
+
+  static func replayID(_ key: String) -> String? {
+    if case .string(let id)? = replayRequest?.payload[key] { return id }
+    return nil
+  }
+
   private let sessionStore: SessionPersistenceStore?
   private let serverSessionPersistence: ServerSessionPersistence?
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
@@ -217,6 +231,83 @@ final class SessionPersistenceCoordinator {
     }
   }
 
+  func replaysLayoutAction(_ id: ActionID) -> Bool {
+    serverSessionPersistence?.canReplayActions == true
+      && SessionLayoutActionReplay.supports(id)
+  }
+
+  func dispatchLayoutAction(
+    _ request: ActionRequest, context: ActionContextSnapshot,
+    perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    let record = layoutActionRecorder(request, context: context, replay: perform)
+    let result = withActionMediatedObservationSuppression(for: request) { perform(request, context) }
+    record(result)
+    return result
+  }
+
+  func layoutActionRecorder(
+    _ request: ActionRequest, context: ActionContextSnapshot, acknowledgedClose: Bool = false,
+    replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  ) -> (ActionDispatchResult) -> Void {
+    let workspaceStore = writeSnapshotProvider().workspaceStore
+    let previousPanes = Set(workspaceStore?.workspaces.flatMap {
+      $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
+    } ?? [])
+    let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
+    return { [weak self] result in
+      guard let self else { return }
+      guard case .succeeded = result,
+        let snapshot = captureSnapshot(reason: request.id.rawValue)
+      else { return }
+      var replayRequest = SessionLayoutActionReplay.addCreationIDs(
+        to: request, previousPanes: previousPanes, store: workspaceStore)
+      if acknowledgedClose, confirmed != nil {
+        var payload = replayRequest.payload
+        payload["managed_close_acknowledged"] = .bool(true)
+        replayRequest = ActionRequest(id: replayRequest.id, payload: payload)
+      }
+      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: { [weak self] in
+        guard let self else { throw CancellationError() }
+        if let confirmed, let current = SessionLayoutActionReplay.closeContents(
+          request, context: context, store: workspaceStore)
+        {
+          if current.isEmpty { return nil }
+          guard current.isSubset(of: confirmed) else {
+            throw ServerServiceError.remote(
+              code: "session_retry_refused", message: "The target gained a tab or pane. Confirm the close again.")
+          }
+        }
+        try SessionLayoutActionReplay.validateCreation(replayRequest, context: context, store: workspaceStore)
+        let replay = Self.$replayRequest.withValue(replayRequest) {
+          withActionMediatedObservationSuppression(for: request) { perform(request, context) }
+        }
+        switch replay {
+        case .succeeded:
+          return captureSnapshot(reason: request.id.rawValue)
+        case .unavailable(let reason):
+          throw ServerServiceError.remote(code: "session_retry_refused", message: reason.reason)
+        case .failed(let error):
+          throw ServerServiceError.remote(code: "session_retry_refused", message: error.message)
+        case .requiresConfirmation:
+          throw ServerServiceError.remote(
+            code: "session_retry_refused", message: "The layout changed. Confirm the edit again.")
+        }
+      }, complete: { [weak self] result in
+        guard case .failure(ServerServiceError.remote(let code, let message)) = result,
+          ["session_conflict", "session_retry_refused"].contains(code)
+        else { return }
+        self?.onLayoutRetryRefused?(message)
+        guard !LocalTerminalServer.isRunningUnderXCTest else { return }
+        Task { await ImagePasteNotificationService.shared.notifyCloseFailure(message: message) }
+      })
+      if saved {
+        suppressNextSessionMutationWrite(actionID: request.id)
+        cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
+      }
+    }
+  }
+
   func scheduleWrite(reason: String) {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
@@ -345,13 +436,19 @@ final class SessionPersistenceCoordinator {
     return try await writer.reconcileObservedLayout(
       read, previousRevision: previousRevision, isCurrent: isCurrent
     ) { rows in
-      try withApplyingRestore(when: true) {
-        cancelPendingDebouncedWrite(supersededBy: "observed_layout")
-        try install(rows)
-        if let snapshot = captureSnapshot(reason: "observed_layout") {
-          writer.seedSharedBaseline(snapshot)
-          writer.captureViewerState(snapshot)
-        }
+      try installSessionLayout(rows, perform: install)
+    }
+  }
+
+  func installSessionLayout(
+    _ rows: SessionRowSnapshot, perform install: (SessionRowSnapshot) throws -> Void
+  ) throws {
+    try withApplyingRestore(when: true) {
+      cancelPendingDebouncedWrite(supersededBy: "observed_layout")
+      try install(rows)
+      if let snapshot = captureSnapshot(reason: "observed_layout") {
+        serverSessionPersistence?.seedSharedBaseline(snapshot)
+        serverSessionPersistence?.captureViewerState(snapshot)
       }
     }
   }
@@ -476,6 +573,9 @@ final class SessionPersistenceCoordinator {
     guard notification.persistsSession || isDurableSessionAction(receipt.actionID) else {
       return
     }
+    for id in notification.removedTerminalPaneIDs {
+      serverSessionPersistence?.recordOrdinaryRemoval(id)
+    }
     switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
@@ -596,11 +696,12 @@ final class SessionPersistenceCoordinator {
   @discardableResult
   private func write(
     reason: String, snapshot: SessionRowSnapshot,
+    retry: (() throws -> SessionRowSnapshot?)? = nil,
     complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
   ) -> Bool {
     let startedAt = Date()
     if let serverSessionPersistence {
-      return serverSessionPersistence.enqueue(snapshot) { [weak self] result in
+      return serverSessionPersistence.enqueue(snapshot, retry: retry) { [weak self] result in
         switch result {
         case .success:
           self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)

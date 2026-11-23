@@ -31,6 +31,29 @@ public enum ServerConnection: Sendable {
     }
   }
 
+  public func terminateDetached(_ terminalID: String, identity: ServerIdentity) async throws {
+    let endpoint: Forwarded
+    switch self {
+    case .local(let server):
+      endpoint = Forwarded(
+        socketPath: server.socketPath, pinnedServerID: identity.serverID,
+        expectedEpoch: identity.epoch)
+    case .forwarded(let forwarded):
+      guard forwarded.matches(identity) else { throw ServerServiceError.staleIdentity }
+      endpoint = forwarded
+    }
+    let verified = try await endpoint.openVerifiedStream()
+    defer { verified.stream.stop() }
+    let data = try await verified.stream.readReply(to: ["op": "terminate", "terminalID": terminalID])
+    struct Reply: Decodable {
+      let type: String
+      let terminalID: String
+    }
+    let reply = try JSONDecoder().decode(Reply.self, from: data)
+    guard reply.terminalID == terminalID, reply.type == "terminated" || reply.type == "missing"
+    else { throw ServerServiceError.invalidResponse }
+  }
+
   /// Local close keeps its synchronous enqueue. A forward must verify before enqueuing anything.
   @MainActor
   @discardableResult

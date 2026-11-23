@@ -484,7 +484,7 @@ final class RemoteServersRuntime {
           },
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
-          })
+          }, serverConnection: .forwarded(forwarded))
         entries[row.id]?.graph?.retire()
         graph.isDisplayed = activeServerID == row.installationID
         entries[row.id]?.graph = graph

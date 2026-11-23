@@ -178,6 +178,7 @@ extension TerminalRuntimeRegistry {
 
   @discardableResult
   public func commitUserClose(_ paneContentID: PaneContentID) -> Bool {
+    if deferUserCloseToLayout?(paneContentID) == true { return true }
     guard var entry = entries[paneContentID], entry.userClosePreflightAccepted,
       entry.userClosePreflightIdentity
         == userClosePreflightIdentity(for: paneContentID, entry: entry)

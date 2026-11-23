@@ -158,7 +158,7 @@ final class ForwardedWorkspaceGraph {
     onWriteFailure: @escaping (Error) -> Void, onOffline: @escaping @MainActor () -> Void,
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
-    paneContentIDGenerator: PaneContentIDGenerator = .uuid()
+    paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil
   ) throws {
     serverID = service.serverID
     self.handshake = handshake
@@ -182,6 +182,8 @@ final class ForwardedWorkspaceGraph {
     sessionWriter = ServerSessionPersistence(
       service: service, revision: layout.sessionRevision,
       owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState)
+    sessionWriter.bindTerminalLifecycle(
+      bootstrap: terminalBootstrap, registry: terminalRuntimeRegistry, connection: serverConnection)
     let plan = try SessionRestorePlanner(defaultTerminalCWD: home).plan(
       from: viewState.load(layout.snapshot.storageRows), restoreOnStartup: .lastSession)
     restoredWindow = plan.window
@@ -281,6 +283,16 @@ final class ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
+    if sessionPersistenceCoordinator.replaysLayoutAction(request.id) {
+      let result = sessionPersistenceCoordinator.dispatchLayoutAction(
+        request, context: context ?? actionContext()
+      ) { [weak self] request, context in
+        guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
+        return replayLayoutAction(request, context: context, confirmation: confirmation)
+      }
+      didDispatch(request, result: result)
+      return result
+    }
     let result = sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
       for: request
     ) {
@@ -304,8 +316,16 @@ final class ForwardedWorkspaceGraph {
     guard actionRegistry.contains(id: request.id) else {
       return .unavailable(Self.unsupportedAction)
     }
+    let context = context ?? actionContext()
+    let record = sessionPersistenceCoordinator.replaysLayoutAction(request.id)
+      ? sessionPersistenceCoordinator.layoutActionRecorder(
+        request, context: context, acknowledgedClose: true
+      ) { [weak self] request, context in
+        guard let self, servicesAvailable else { return .unavailable(Self.offlineAction) }
+        return replayLayoutAction(request, context: context, confirmation: confirmation)
+      } : nil
     let result = try await ActionDispatcher(registry: actionRegistry).dispatchAsync(
-      request, context: context ?? actionContext(), confirmation: confirmation
+      request, context: context, confirmation: confirmation
     ) { [self] operation in
       if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
       return sessionPersistenceCoordinator.withActionMediatedObservationSuppression(
@@ -316,7 +336,20 @@ final class ForwardedWorkspaceGraph {
       }
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+    record?(result)
     didDispatch(request, result: result)
+    return result
+  }
+
+  private func replayLayoutAction(
+    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
+  ) -> ActionDispatchResult {
+    let perform = {
+      ActionDispatcher(registry: self.actionRegistry).dispatch(
+        request, context: context, confirmation: confirmation)
+    }
+    let result = request.id == "pane.close" ? withRoutedPaneClose(perform: perform) : perform()
+    projection.refresh()
     return result
   }
 
@@ -530,7 +563,12 @@ final class ForwardedWorkspaceGraph {
     let tabID = tab.id
     let surface = BonsplitWorkspaceTabSurface(
       workspaceTabID: tabID, layoutState: tab.layoutState, paneContents: tab.paneContents,
-      reservePane: { store.reservePlaceholderPaneIdentity(for: tabID, inheritingFrom: $0) },
+      reservePane: {
+        store.reservePlaceholderPaneIdentity(
+          for: tabID, inheritingFrom: $0,
+          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
+          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) })
+      },
       applySnapshot: { [weak self] snapshot, pane in
         guard let self, sessionPersistenceCoordinator.acceptsStructuralActions else {
           return .rejected(Self.offlineAction.diagnosticCode)

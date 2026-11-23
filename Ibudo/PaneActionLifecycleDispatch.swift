@@ -48,11 +48,12 @@ extension PaneActionHandlers {
         reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
     }
 
+    let newPaneID = SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) }
     let result: WorkspaceTabLocalTerminalCreateResult
     if let surface = surfaceForTab(tabID),
       let pane = store.reserveLocalTerminalPaneContent(
         inheritingFrom: paneID,
-        in: tabID
+        in: tabID, paneID: newPaneID
       )
     {
       switch surface.performAppendPaneContent(pane) {
@@ -62,7 +63,7 @@ extension PaneActionHandlers {
         result = .layoutRejected(reason)
       }
     } else {
-      result = store.createLocalTerminalPane(inheritingFrom: paneID, in: tabID)
+      result = store.createLocalTerminalPane(inheritingFrom: paneID, in: tabID, paneID: newPaneID)
     }
 
     switch result {

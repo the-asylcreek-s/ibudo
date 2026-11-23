@@ -528,6 +528,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     let resetTerminals: [String]?
     let snapshot: ServerSessionSnapshot?
     let includeLineage: Bool?
+    let removedTerminalIDs: [String]?
     var windowPayload: String? { snapshot?.windows.first?.payload }
   }
 
@@ -561,6 +562,9 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var nextPausedPageMethod: String?
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
+  private var loseReplaceReply = false
+  private(set) var committedTerminalRemovals: [String] = []
+  private(set) var recoveredReplaces = 0
   private(set) var pausedPageMethod: String?
   private(set) var didCancelWait = false
   var readPagePaused: Bool { pausedPageMethod == "read" }
@@ -577,6 +581,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   func wakeAfterNextWrite() { publishOwnWrite = true }
 
   func enqueueReply(_ reply: Reply) { replies.append(reply) }
+
+  func setReplies(_ replies: [Reply]) { self.replies = replies }
+
+  func loseNextReplaceReply() { loseReplaceReply = true }
 
   func replaceEpoch() { replacementEpoch = "replacement-epoch" }
 
@@ -733,7 +741,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       submissions.append(Submission(
         method: exchange.method, revision: body["expectedSessionRevision"] as? String,
         resetTerminals: body["resetTerminals"] as? [String],
-        snapshot: snapshot, includeLineage: body["includeLineage"] as? Bool))
+        snapshot: snapshot, includeLineage: body["includeLineage"] as? Bool,
+        removedTerminalIDs: body["removedTerminalIDs"] as? [String]))
       if pauseFirstSubmit && submissions.count == 1 {
         await withCheckedContinuation {
           firstSubmit = $0
@@ -751,6 +760,14 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       exchange.failure = reply.error
       exchange.state = "completed"
       exchange.revision = revision
+      if exchange.method == "replace", case .mutation = reply {
+        committedTerminalRemovals += body["removedTerminalIDs"] as? [String] ?? []
+        if loseReplaceReply {
+          loseReplaceReply = false
+          exchanges[id] = exchange
+          throw ServerServiceError.disconnected
+        }
+      }
     case "session.exchange.page", "snippets.exchange.page", "ssh.exchange.page":
       if operation == "session.exchange.page", exchange.method == nextPausedPageMethod {
         nextPausedPageMethod = nil
@@ -766,7 +783,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       if operation == "snippets.exchange.release", exchange.method == "list" {
         snippetListReleased = true
       }
-    case "session.exchange.status", "snippets.exchange.status", "ssh.exchange.status": break
+    case "session.exchange.status", "snippets.exchange.status", "ssh.exchange.status":
+      if exchange.method == "replace" { recoveredReplaces += 1 }
     default: throw ServerServiceError.unsupported
     }
     if !operation.hasSuffix(".exchange.release") { exchanges[id] = exchange }

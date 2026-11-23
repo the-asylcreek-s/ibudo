@@ -15,6 +15,8 @@ final class ManagedSSHConnectionRuntime {
   private let didPrepare: (PaneContentID) -> Void
   private let deliversToolComments: Bool
   private var tasks: [PaneContentID: Task<Void, Never>] = [:]
+  private var acknowledgedResourceCloses: Set<ServerSSHConnectionResource> = []
+  private var acknowledgedPendingCloses: Set<ServerSSHPendingConnection> = []
 
   init(
     service: ServerSSHService, registry: TerminalRuntimeRegistry,
@@ -202,9 +204,13 @@ final class ManagedSSHConnectionRuntime {
 
   private func closeConnection(_ context: SSHTerminalPaneContext) async throws {
     if let resource = context.serverResource {
+      guard !acknowledgedResourceCloses.contains(resource) else { return }
       try await service.closeConnectionForRemoval(resource)
+      acknowledgedResourceCloses.insert(resource)
     } else if let pending = context.pendingServerConnection {
+      guard !acknowledgedPendingCloses.contains(pending) else { return }
       try await service.closePendingConnection(pending)
+      acknowledgedPendingCloses.insert(pending)
     }
   }
 
