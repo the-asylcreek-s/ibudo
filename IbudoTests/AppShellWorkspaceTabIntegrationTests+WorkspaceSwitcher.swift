@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -367,6 +368,74 @@ extension AppShellWorkspaceTabIntegrationTests {
       projection.workspaceSwitcherModel?.items.map(\.name), ["base", "Feature", "Docs"])
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedWorkspaceID, "workspace-1")
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedItem?.name, "Feature")
+  }
+
+  func testWorkspaceSwitcherRefreshesInactiveWorkspaceNameFromRenameSheet() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Workspace 2")
+    _ = runtime.selectWorkspace("base")
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      workspaceSwitcherModelProvider: { runtime.workspaceStore.workspaceSwitcherModel() }
+    )
+    let controller = WindowAppearanceController(recorder: InMemoryLifecycleRecorder())
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    controller.apply(
+      to: window,
+      workspaceSwitcherModel: { projection.workspaceSwitcherModel ?? .placeholder },
+      workspaceTabStripModel: { projection.model }
+    )
+    let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.first)
+    let hostingView = try XCTUnwrap(
+      accessory.view as? NSHostingView<TitlebarWorkspaceNavigationView>
+    )
+    XCTAssertEqual(
+      hostingView.rootView.workspaceSwitcherModel.items.map(\.name),
+      [
+        "base", "Workspace 2",
+      ])
+
+    let sheet = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 280, height: 100),
+      styleMask: [.titled], backing: .buffered, defer: false
+    )
+    window.beginSheet(sheet)
+    defer { window.endSheet(sheet) }
+    XCTAssertTrue(sheet.sheetParent === window)
+    let observer = makeWorkspaceTabDispatchObserver(
+      projectionProvider: { projection },
+      onProjectionRefresh: {
+        controller.refreshAppManagedTitlebarAccessory(for: sheet)
+      }
+    )
+    let result = hostingView.rootView.workspaceSwitcherModel.perform(
+      .rename(localWorkspace("workspace-1"), name: "renamed146"), confirmation: .none
+    ) { request, confirmation in
+      let result = projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
+        runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
+      }
+      observer(request, result)
+      return result
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.rename")))
+    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.name), ["base", "renamed146"])
+    XCTAssertEqual(hostingView.rootView.workspaceSwitcherModel.selectedWorkspaceID, "base")
+    XCTAssertEqual(
+      hostingView.rootView.workspaceSwitcherModel.items.map(\.name),
+      [
+        "base", "renamed146",
+      ])
   }
 
   func testWorkspaceSwitcherDeletePromptCancelLeavesRuntimeProjectionStateUnchanged() throws {
