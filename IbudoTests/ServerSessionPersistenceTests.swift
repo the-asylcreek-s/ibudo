@@ -492,6 +492,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
 
   let identity: ServerIdentity
   private let pauseFirstSubmit: Bool
+  private let pauseSnippetRead: Bool
   private var replies: [Reply]
   private(set) var submissions: [Submission] = []
   private var waitingForSubmit: CheckedContinuation<Void, Never>?
@@ -511,11 +512,12 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   init(
     replies: [Reply], pauseFirstSubmit: Bool = false,
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
-    snippetTitle: String? = nil
+    snippetTitle: String? = nil, pauseSnippetRead: Bool = false
   ) {
     self.identity = identity
     self.replies = replies
     self.pauseFirstSubmit = pauseFirstSubmit
+    self.pauseSnippetRead = pauseSnippetRead
     self.snippetTitle = snippetTitle
   }
 
@@ -582,7 +584,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       state = "completed"
     case "snippets.exchange.submit":
       let body = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
-      if pauseFirstSubmit && !snippetObservationStarted {
+      if (pauseFirstSubmit && !snippetObservationStarted) || (pauseSnippetRead && method == "read") {
         await withCheckedContinuation {
           firstSubmit = $0
           waitingForSubmit?.resume()

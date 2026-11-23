@@ -121,17 +121,19 @@ extension CommandRoutingLaunchBootstrap {
       }
       handlers.asyncHandler = { request, context, confirmation, _ in
         if request.id == "snippet.edit" {
+          let owner = runtimeReference.runtime?.workspaceServicesIdentity
           let originalTab = context.workspaceTab?.id
           let originalWorkspace = context.workspace?.id
           let result = await server.dispatch(request, context: context, confirmation: confirmation)
           { snippet in
-            let effects = makeEffects(snippet)
-            // The canonical editor is delivered only while its captured tab still owns the intent.
-            let current = runtimeReference.runtime?.currentActionContext()
-            guard current?.workspaceTab?.id == originalTab,
-              current?.workspace?.id == originalWorkspace
+            guard let runtime = runtimeReference.runtime,
+              runtime.workspaceServicesIdentity == owner
             else { return .unavailable }
-            return effects
+            let current = runtime.currentActionContext()
+            guard current.workspaceTab?.id == originalTab,
+              current.workspace?.id == originalWorkspace
+            else { return .unavailable }
+            return makeEffects(snippet)
           }
           return result
         }

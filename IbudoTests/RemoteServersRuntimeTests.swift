@@ -351,7 +351,8 @@ final class RemoteServersRuntimeTests: XCTestCase {
   private func localControlFixture(
     localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
     localTransport: LocalRequestSpy = .init(), remoteTransport: SessionPersistenceTransport? = nil,
-    methods: Set<String> = []
+    methods: Set<String> = [], snippetsService: (any ServerSnippetsServing)? = nil,
+    openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in }
   ) async throws -> (
     IbudoRuntime, ForwardedWorkspaceGraph, LocalControlEndpoint
   ) {
@@ -362,12 +363,12 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let trace = RuntimeTraceRecorder(lineSink: { _ in })
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
+      database: StorageTestFixture.migratedDatabase(), openSnippetEditor: openSnippetEditor,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: localTransport)),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/local-home")
         .plan(from: rows, restoreOnStartup: .lastSession),
-      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
+      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter }, snippetsService: snippetsService)
     let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
       try await Self.load(transport, epoch: epoch, methods: Array(methods))
     }
@@ -491,6 +492,36 @@ final class RemoteServersRuntimeTests: XCTestCase {
     let remoteWrites = await remoteTransport.snippetWrites
     XCTAssertEqual(localWrites, [])
     XCTAssertEqual(remoteWrites, ["Edited remote"])
+  }
+
+  func testLateLocalSnippetEditDoesNotOpenAfterSwitchingToRemote() async throws {
+    let transport = SessionPersistenceTransport(
+      replies: [], identity: .init(serverID: "local", epoch: "local-process"),
+      snippetTitle: "Local", pauseSnippetRead: true)
+    let intent = SnippetsPanelEditIntentState()
+    let (local, remote, _) = try await localControlFixture(
+      snippetsService: ServerSnippetsService(client: .init(transport: transport)),
+      openSnippetEditor: intent.open)
+    let servers = local.remoteServers
+    servers.activateLocal()
+    await transport.waitForSnippetObservation()
+
+    let tab = local.selectedWorkspaceTabStore
+    let originalSidebar = tab.selectedTab?.sidebarState
+    let context = local.currentActionContext()
+    let edit = Task {
+      try await local.actionDispatcher.dispatchAsync(
+        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("same-snippet")]),
+        context: context)
+    }
+    await transport.waitForFirstSubmit()
+    assertSuccess(servers.dispatchSwitcherAction(
+      .select(.init(serverID: remote.serverID, resourceID: "base")), confirmation: .none))
+    await transport.resumeFirstSubmit()
+    _ = try await edit.value
+
+    XCTAssertNil(intent.editor)
+    XCTAssertEqual(tab.selectedTab?.sidebarState, originalSidebar)
   }
 
   private static let snippetMethods = [
