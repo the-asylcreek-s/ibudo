@@ -305,6 +305,10 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     try assertHostedRestoredDivider(.firstMount)
   }
 
+  func testHostedResizeAfterUnchangedInstallDoesNotSave() throws {
+    try assertHostedRestoredDivider(.unchangedInstall)
+  }
+
   func testHostedInteractiveSplitRequestsEntryAnimationAndOpensAtHalf() throws {
     let viewer = WorkspaceStore(defaultTerminalCWD: "/repo")
     let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
@@ -330,13 +334,14 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     case launch
     case topologyRebuild
     case firstMount
+    case unchangedInstall
   }
 
   private func assertHostedRestoredDivider(_ path: HostedRestorePath) throws {
     let initial = WorkspaceStore(defaultTerminalCWD: "/repo")
     let rows = try splitRows(from: initial)
     let viewer: WorkspaceStore
-    if path == .launch {
+    if path == .launch || path == .unchangedInstall {
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
         from: rows, restoreOnStartup: .lastSession
       )
@@ -359,6 +364,10 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
       let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
       window = mount(surface)
       XCTAssertEqual(surface.ibudoPaneCount, 1)
+    }
+    if path == .unchangedInstall {
+      window = mount(try XCTUnwrap(projection.selectedBonsplitSurface()))
+      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
     }
     let writesBeforeInstall = sharedWrites
     if path != .launch {

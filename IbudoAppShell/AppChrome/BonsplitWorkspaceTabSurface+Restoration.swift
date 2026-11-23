@@ -60,11 +60,8 @@ extension BonsplitWorkspaceTabSurface {
       setKeyboardFocusedPaneContentID(nil)
     }
     knownSlotRecordsByID = Dictionary(uniqueKeysWithValues: layout.slotRecords.map { ($0.id, $0) })
-    let installedRoot = currentLayoutSnapshot().root
-    if !sameTopology || installedRoot != current.root {
-      // Rehosting can report geometry after this call, even when no divider moved.
-      installedGeometryRoot = installedRoot
-    }
+    // Rehosting or a window resize can report geometry after this call, even when no divider moved.
+    installedGeometryRoot = currentLayoutSnapshot().root
     if !sameTopology && controller.isInteractive {
       repairVisibleTerminalHostsAfterLayout()
     }
