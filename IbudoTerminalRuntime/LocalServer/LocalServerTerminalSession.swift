@@ -39,6 +39,7 @@ final class LocalServerTerminalSession {
   private var snapshotTooLarge = false
   private var recreate = false
   private var statusTask: Task<Void, Never>?
+  private var detachedProbe: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
   private var receivedSnapshot = false
@@ -86,10 +87,21 @@ final class LocalServerTerminalSession {
   /// A pane that is not attached must still confirm a running job when closed. A failed probe keeps
   /// the current, conservative state.
   private func probeStatus() {
-    // An unreachable server has no shell to protect, so never spawn one here.
-    guard let probe = try? serverConnection.openTerminalStream() else { return }
-    let terminalID = terminalID
+    guard !retired, !terminating else { return }
     let expectedGeneration = generation
+    detachedProbe?.cancel()
+    detachedProbe = serverConnection.withDetachedTerminalStream { [weak self] probe in
+      guard let self, generation == expectedGeneration, !terminating, !retired else {
+        probe.stop()
+        return
+      }
+      probeStatus(on: probe, generation: expectedGeneration)
+    }
+  }
+
+  private func probeStatus(on probe: LocalServerConnection, generation expectedGeneration: Int) {
+    // A detached probe never starts a helper or attaches a terminal.
+    let terminalID = terminalID
     probe.start(
       receive: { [weak self] line in
         probe.stop()
@@ -177,15 +189,18 @@ final class LocalServerTerminalSession {
       return
     }
     // An explicit close must also work between renderer attachments.
-    if let control = try? serverConnection.openTerminalStream() {
+    connectionTask?.cancel()
+    let terminalID = terminalID
+    serverConnection.withDetachedTerminalStream { control in
       control.start(receive: { _ in }, ended: {})
-      control.send(request)
+      // Close remains committed even if renderer disposal retires the session during verification.
+      control.send(["op": "terminate", "terminalID": terminalID])
       control.stop()
     }
   }
 
   func startNewShell() {
-    guard lost, managedResource == nil else { return }
+    guard lost, managedResource == nil, serverConnection.isLocal else { return }
     lost = false
     recreate = true
     onConnectionStatus?(nil)
@@ -221,10 +236,10 @@ final class LocalServerTerminalSession {
         }
       }
       do {
-        try await serverConnection.ensureAvailable()
+        if case .local(let server) = serverConnection { try await server.ensureRunning() }
         guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached
         else { return }
-        connectToServer()
+        await connectToServer(token: token)
       } catch {
         guard !Task.isCancelled, startupToken == token else { return }
         onConnectionStatus?("Local server unavailable. Retrying…\n\(error.localizedDescription)")
@@ -233,14 +248,22 @@ final class LocalServerTerminalSession {
     }
   }
 
-  private func connectToServer() {
-    guard connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid else { return }
-    guard let hostConfiguration = controller?.resolvedHostConfiguration else {
-      onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
-      return
-    }
+  private func connectToServer(token: UUID) async {
     do {
-      let client = try serverConnection.openTerminalStream()
+      let client = try await serverConnection.openTerminalStream()
+      guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
+        connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid
+      else {
+        client.stop()
+        return
+      }
+      guard let hostConfiguration = controller?.resolvedHostConfiguration else {
+        client.stop()
+        onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
+        return
+      }
+      detachedProbe?.cancel()
+      detachedProbe = nil
       generation += 1
       let expectedGeneration = generation
       connection = client
@@ -265,7 +288,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
-            onConnectionStatus?("Reconnecting to local server…")
+            onConnectionStatus?(reconnectingMessage)
             retryConnection()
           }
         })
@@ -282,7 +305,7 @@ final class LocalServerTerminalSession {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
         ]
-      } else {
+      } else if serverConnection.isLocal {
         request["environment"] = environment.merging(hostConfiguration.environment) {
           _, configured in configured
         }
@@ -313,7 +336,11 @@ final class LocalServerTerminalSession {
         }
       }
     } catch {
-      onConnectionStatus?("Local server disconnected. Reconnecting…")
+      guard !Task.isCancelled, startupToken == token else { return }
+      let message = serverConnection.isLocal
+        ? "Local server disconnected. Reconnecting…"
+        : "Remote server unavailable. Retrying…\n\(error.localizedDescription)"
+      onConnectionStatus?(message)
       retryConnection()
     }
   }
@@ -337,12 +364,18 @@ final class LocalServerTerminalSession {
     connectionTask = nil
     statusTask?.cancel()
     statusTask = nil
+    detachedProbe?.cancel()
+    detachedProbe = nil
     retryTask?.cancel()
     retryTask = nil
     connection?.stop()
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+  }
+
+  private var reconnectingMessage: String {
+    serverConnection.isLocal ? "Reconnecting to local server…" : "Reconnecting to remote server…"
   }
 
   func receive(_ line: Data) {
@@ -357,8 +390,14 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "lost" {
-      // Like a production relaunch, replace the shell that ended with a previous server.
       disconnect()
+      guard serverConnection.isLocal else {
+        lost = true
+        busy = false
+        onConnectionStatus?("The remote shell is no longer available.")
+        return
+      }
+      // Like a production relaunch, replace the shell that ended with a previous server.
       recreate = true
       connectWhenReady()
       return
@@ -385,7 +424,7 @@ final class LocalServerTerminalSession {
       }
       if event["code"] as? String == "attach_retry" {
         disconnect()
-        onConnectionStatus?("Reconnecting to local server…")
+        onConnectionStatus?(reconnectingMessage)
         retryConnection()
         return
       }

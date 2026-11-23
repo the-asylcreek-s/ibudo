@@ -234,6 +234,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   public func prepareSSHTerminal(
     _ request: SSHTerminalLaunchRequest
   ) -> TerminalAdapterPrepareResult {
+    guard serverConnection.isLocal else {
+      return .failed(TerminalRuntimeFailure(
+        code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
+    }
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }
