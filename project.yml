@@ -424,6 +424,7 @@ targets:
       - path: IbudoTests
         excludes:
           - PassiveSessionLayoutInstallTests.swift
+          - LiveSessionLayoutTests.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerModelTests.swift
@@ -666,6 +667,7 @@ targets:
           - ServerSnippetsRuntimeTests.swift
           - RemoteServersRuntimeTests.swift
           - ForwardedFilesOwnershipTests.swift
+          - ForwardedPaneOwnershipTests.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -793,6 +795,7 @@ targets:
     platform: macOS
     sources:
       - IbudoTests/PassiveSessionLayoutInstallTests.swift
+      - IbudoTests/LiveSessionLayoutTests.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerModelTests.swift
@@ -1033,6 +1036,7 @@ targets:
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/RemoteServersRuntimeTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
+      - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift

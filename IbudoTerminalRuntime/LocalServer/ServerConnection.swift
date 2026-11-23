@@ -72,9 +72,13 @@ public enum ServerConnection: Sendable {
       return verified.handshake
     }
 
+    func matches(_ identity: ServerIdentity) -> Bool {
+      pinnedServerID == identity.serverID && expectedEpoch == identity.epoch
+    }
+
     public func loadSession(expectedEpoch: String) async throws -> (
       handshake: ServerHandshake, service: ServerSessionService,
-      layout: ServerSessionService.ReadResult
+      layout: ServerServiceResult<ServerSessionService.ReadResult>
     ) {
       guard self.expectedEpoch == nil || self.expectedEpoch == expectedEpoch else {
         throw ServerServiceError.staleIdentity

@@ -74,7 +74,10 @@ final class IbudoRuntime {
       graph == nil ? focusTransitionCoordinator : nil
     if let graph {
       focusTransitionCoordinator.invalidatePendingFocus()
-      if let window { graph.terminalRuntimeRegistry.bindMainWindow(window) }
+      if let window {
+        graph.terminalRuntimeRegistry.bindMainWindow(window)
+        graph.browserCoordinator.bindMainWindow(window)
+      }
       graph.focusSelectedPane()
     } else if workspaceServices.isLocal,
       let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,

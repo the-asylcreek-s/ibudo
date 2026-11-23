@@ -165,6 +165,14 @@ struct IbudoApp: App {
           }
           let context = currentActionContext()
           if !runtime.workspaceServices.isLocal {
+            if request.id == "workspace_tab.close",
+              let result = dispatchCloseActionIfAsync(
+                request, context: context, runtime: runtime, source: "workspace_tab_strip",
+                tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+                refresh: {})
+            {
+              return result
+            }
             return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
               request, context: context, runtime: runtime.commandRoutingRuntime,
               source: "workspace_tab_strip",
@@ -406,7 +414,14 @@ struct IbudoApp: App {
               default: break
               }
             }
-            return runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+            let result = runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+            if case .delete = action, result == .unavailable(ForwardedWorkspaceGraph.offlineAction) {
+              Task {
+                await ImagePasteNotificationService.shared.notifyCloseFailure(
+                  message: ForwardedWorkspaceGraph.offlineAction.reason)
+              }
+            }
+            return result
           },
           onWorkspaceTabDragCancelled: { workspaceID, event in
             guard let runtime else { return }

@@ -45,6 +45,7 @@ func dispatchCloseActionIfAsync(
     runtime.actionDispatcher.requiresAsyncDispatch(request)
   else { return nil }
   let target = runtime.remoteServers.routedActionTarget
+  let workspaceIdentity = runtime.workspaceServicesIdentity
   Task { @MainActor in
     await RemoteServersRuntime.$actionTarget.withValue(target) {
       let result: ActionDispatchResult
@@ -68,6 +69,7 @@ func dispatchCloseActionIfAsync(
             diagnosticCode: "managed_close_unconfirmed"))
       }
       observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+      guard runtime.workspaceServicesIdentity == workspaceIdentity else { return }
       refresh()
       switch result {
       case .unavailable(let unavailable):

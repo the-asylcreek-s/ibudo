@@ -25,13 +25,13 @@ enum LocalTerminalServer {
   static func readSession(
     afterCleaningUp service: ServerSessionService, on localServer: LocalServerService
   ) async throws
-    -> ServerSessionService.ReadResult
+    -> ServerServiceResult<ServerSessionService.ReadResult>
   {
-    let loaded = try await service.read().value
-    let keys = loaded.resetTerminals
+    let loaded = try await service.read()
+    let keys = loaded.value.resetTerminals
     guard !keys.isEmpty else { return loaded }
     let pending = try SessionResetTerminalIntent.pending(
-      in: loaded.snapshot.storageRows.paneTabs, keys: keys)
+      in: loaded.value.snapshot.storageRows.paneTabs, keys: keys)
     if !pending.isEmpty {
       let ids = pending.map(\.storedKey)
       try await Task.detached {
@@ -40,7 +40,7 @@ enum LocalTerminalServer {
     }
     // Once every close has succeeded, the original list contains only closed or obsolete keys.
     try await service.acknowledgeReset(keys)
-    return try await service.read().value
+    return try await service.read()
   }
 
   /// Tests run on the headless adapter, so they never start or attach to a server.

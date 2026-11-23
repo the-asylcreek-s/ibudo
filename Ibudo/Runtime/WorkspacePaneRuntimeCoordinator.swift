@@ -27,6 +27,7 @@ final class WorkspacePaneRuntimeCoordinator {
   private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   private let terminateDetachedForwardedTerminal: (@MainActor (PaneContentID) -> Void)?
+  private let requiresManagedSSHDeletionConfirmation: Bool
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
   private var workspaceDeletionAttempts: [WorkspaceID: WorkspaceDeletionAttempt] = [:]
@@ -40,7 +41,8 @@ final class WorkspacePaneRuntimeCoordinator {
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     paneKeyboardFocusState: PaneKeyboardFocusState,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
-    terminateDetachedForwardedTerminal: (@MainActor (PaneContentID) -> Void)? = nil
+    terminateDetachedForwardedTerminal: (@MainActor (PaneContentID) -> Void)? = nil,
+    requiresManagedSSHDeletionConfirmation: Bool = false
   ) {
     self.workspaceStore = workspaceStore
     self.workspaceRuntimeAccess = workspaceRuntimeAccess
@@ -50,6 +52,7 @@ final class WorkspacePaneRuntimeCoordinator {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.paneKeyboardFocusState = paneKeyboardFocusState
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
+    self.requiresManagedSSHDeletionConfirmation = requiresManagedSSHDeletionConfirmation
     self.terminateDetachedForwardedTerminal = terminateDetachedForwardedTerminal
   }
 
@@ -130,7 +133,7 @@ final class WorkspacePaneRuntimeCoordinator {
     case .result(let result): return result
     case .ready(let attempt):
       let plan = attempt.plan
-      if let paneID = managedSSHPaneIDs(in: plan).first {
+      if let paneID = managedSSHPaneIDs(in: id).first {
         return unconfirmedManagedClose(plan, paneID: paneID)
       }
       return commitDeletion(
@@ -145,7 +148,8 @@ final class WorkspacePaneRuntimeCoordinator {
     confirmation: ActionDispatchConfirmation,
     removeTerminalContextProviders: @MainActor (PaneContentID) -> Void,
     didActivateSelectedWorkspace: @MainActor () -> Void,
-    didDeleteWorkspace: @MainActor () -> Void
+    didDeleteWorkspace: @MainActor () -> Void,
+    canCommit: @MainActor () -> Bool = { true }
   ) async -> WorkspaceDeletionRuntimeResult {
     let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
     if let busy = deletionInProgressResult(id) { return busy }
@@ -155,7 +159,7 @@ final class WorkspacePaneRuntimeCoordinator {
     case .ready(let prepared): attempt = prepared
     }
     let plan = attempt.plan
-    let paneIDs = managedSSHPaneIDs(in: plan)
+    let paneIDs = managedSSHPaneIDs(in: id)
     let targets = Set(plan.paneContentIDs)
     closeState?.begin(.workspace, covering: targets, managedPaneIDs: paneIDs)
     defer { closeState?.end(.workspace, covering: targets, managedPaneIDs: paneIDs) }
@@ -172,7 +176,7 @@ final class WorkspacePaneRuntimeCoordinator {
       } catch {
         return unconfirmedManagedClose(plan, paneID: firstPaneID, error: error)
       }
-      guard selectedWorkspaceID == workspaceStore.selectedWorkspaceID,
+      guard canCommit(), selectedWorkspaceID == workspaceStore.selectedWorkspaceID,
         deletionPlanIsCurrent(plan),
         tabs.allSatisfy({ ManagedSSHExplicitClose.layoutIsCurrent($0, in: store) })
       else {
@@ -203,11 +207,11 @@ final class WorkspacePaneRuntimeCoordinator {
     return closeState.coveredPaneIDs.isEmpty ? nil : .closeInProgress
   }
 
-  private func managedSSHPaneIDs(in plan: WorkspaceDeletionPlan) -> Set<PaneContentID> {
+  func managedSSHPaneIDs(in workspaceID: WorkspaceID) -> Set<PaneContentID> {
     let panes =
-      workspaceStore.workspaces.first { $0.id == plan.workspaceID }?.tabStore.tabs
+      workspaceStore.workspaces.first { $0.id == workspaceID }?.tabStore.tabs
       .flatMap(\.paneContents) ?? []
-    return terminalRuntimeBootstrap.managedSSHPaneIDs(in: Set(plan.paneContentIDs))
+    return terminalRuntimeBootstrap.managedSSHPaneIDs(in: Set(panes.map(\.id)))
       .union(ManagedSSHExplicitClose.persistedPaneIDs(in: panes))
   }
 
@@ -314,6 +318,16 @@ final class WorkspacePaneRuntimeCoordinator {
           )))
     }
 
+    if requiresManagedSSHDeletionConfirmation, case .none = terminalConfirmation,
+      !managedSSHPaneIDs(in: plan.workspaceID).isEmpty
+    {
+      return .result(.requiresConfirmation(ActionConfirmationPrompt(
+        id: attempt.confirmationPrefix + "managed-ssh",
+        title: "Delete Workspace?",
+        message: "This ends the managed SSH sessions in this workspace.",
+        destructive: true)))
+    }
+
     return .ready(attempt)
   }
 
@@ -328,6 +342,8 @@ final class WorkspacePaneRuntimeCoordinator {
       return .stalePlan(plan.workspaceID)
     }
     let terminalPaneIDs = terminalPaneIDs(in: plan)
+    let managedViewers = terminateDetachedForwardedTerminal == nil
+      ? [] : managedSSHPaneIDs(in: plan.workspaceID)
     let commitResult = workspaceStore.commitDeletionClosingTabs(plan)
     guard case .deleted = commitResult else {
       resetDeletionState(for: plan.workspaceID)
@@ -340,6 +356,9 @@ final class WorkspacePaneRuntimeCoordinator {
       }
       terminalRuntimeRegistry.destroy(paneID)
       removeTerminalContextProviders(paneID)
+    }
+    for paneID in managedViewers {
+      terminalRuntimeRegistry.destroy(paneID)
     }
     clearDeletionState(for: plan.workspaceID)
     return finishDeletion(

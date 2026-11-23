@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 
 @MainActor
@@ -310,12 +311,54 @@ final class SessionPersistenceCoordinator {
   var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
 
   func finishSavingForAppTermination() async {
+    serverSessionPersistence?.stopObservingLayout()
     flushForAppTermination()
     do {
       try await serverSessionPersistence?.finishSaving()
     } catch {
       traceWriteFailure(reason: "app_termination", error: error)
     }
+  }
+
+  func observeLayout(
+    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
+    isCurrent: @escaping @MainActor () -> Bool = { true },
+    install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
+    reload: (@MainActor (Error) -> Void)? = nil
+  ) {
+    serverSessionPersistence?.observeLayout(
+      loaded: loaded, coordinator: self, isCurrent: isCurrent, install: install, reload: reload)
+  }
+
+  var observedLayoutRevision: String? {
+    guard let writer = serverSessionPersistence, writer.canObserveLayout else { return nil }
+    return writer.revision
+  }
+
+  func reconcileObservedLayout(
+    _ read: ServerSessionService.ReadResult, previousRevision: String,
+    isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
+  ) async throws -> Bool {
+    guard let writer = serverSessionPersistence, writer.canObserveLayout else {
+      throw CancellationError()
+    }
+    return try await writer.reconcileObservedLayout(
+      read, previousRevision: previousRevision, isCurrent: isCurrent
+    ) { rows in
+      try withApplyingRestore(when: true) {
+        cancelPendingDebouncedWrite(supersededBy: "observed_layout")
+        try install(rows)
+        if let snapshot = captureSnapshot(reason: "observed_layout") {
+          writer.seedSharedBaseline(snapshot)
+          writer.captureViewerState(snapshot)
+        }
+      }
+    }
+  }
+
+  func failObservedLayout(_ error: Error) {
+    serverSessionPersistence?.fail(error)
+    traceWriteFailure(reason: "observe_layout", error: error)
   }
 
   func beginApplyingRestore() {
