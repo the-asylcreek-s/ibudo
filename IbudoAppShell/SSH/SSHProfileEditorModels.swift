@@ -428,17 +428,15 @@ public final class SSHProfileEditorState {
   }
 
   public func credentialSaveRequest() throws -> SSHProfileEditorCredentialSaveRequest? {
-    guard !credentialSaveRebaseUnavailable else { return nil }
+    guard !credentialSaveRebaseUnavailable, let credentials else { return nil }
     let draft = try form.validatedDraft()
-    let credentialRequest =
-      try credentials?.coordinationRequest()
-      ?? SSHCredentialCoordinationRequest(mutations: [])
+    let credentialRequest = try credentials.coordinationRequest()
     switch operation {
     case .create:
       return SSHProfileEditorCredentialSaveRequest(
         operation: .create(draft: draft),
         credentials: credentialRequest,
-        administratorUsesLogin: credentials?.administratorUsesLogin ?? false)
+        administratorUsesLogin: credentials.administratorUsesLogin)
     case .edit(let profileID, let expectedRevision, _):
       return SSHProfileEditorCredentialSaveRequest(
         operation: .update(
@@ -446,7 +444,7 @@ public final class SSHProfileEditorState {
           expectedRevision: expectedRevision,
           draft: draft),
         credentials: credentialRequest,
-        administratorUsesLogin: credentials?.administratorUsesLogin ?? false)
+        administratorUsesLogin: credentials.administratorUsesLogin)
     case .recovery:
       return nil
     }

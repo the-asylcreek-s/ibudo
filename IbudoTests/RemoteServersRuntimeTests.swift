@@ -1,5 +1,5 @@
 import Foundation
-import IbudoAppShell
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -349,15 +349,16 @@ final class RemoteServersRuntimeTests: XCTestCase {
   }
 
   private func localControlFixture(
-    localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init()
+    localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
+    localTransport: LocalRequestSpy = .init(), remoteTransport: SessionPersistenceTransport? = nil,
+    methods: Set<String> = []
   ) async throws -> (
     IbudoRuntime, ForwardedWorkspaceGraph, LocalControlEndpoint
   ) {
     let rows = try twoWorkspaceRows()
-    let transport = SessionPersistenceTransport(replies: [
+    let transport = remoteTransport ?? SessionPersistenceTransport(replies: [
       .layout("remote", ServerSessionSnapshot(rows: rows))
     ])
-    let localTransport = LocalRequestSpy()
     let trace = RuntimeTraceRecorder(lineSink: { _ in })
     let local = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
@@ -368,7 +369,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
         .plan(from: rows, restoreOnStartup: .lastSession),
       terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
     let servers = RemoteServersRuntime(client: .init(transport: localTransport)) { _, epoch in
-      try await Self.load(transport, epoch: epoch)
+      try await Self.load(transport, epoch: epoch, methods: Array(methods))
     }
     local.remoteServers = servers
     configure(servers) { _ in RecordingClosePolicyTerminalRuntimeAdapter() }
@@ -391,6 +392,44 @@ final class RemoteServersRuntimeTests: XCTestCase {
       traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: trace, identity: identity),
       remoteServers: { servers })
     return (local, remote, endpoint)
+  }
+
+  func testRemoteSSHProfileEditorSaveCreatesOnlyOnOwner() async throws {
+    let localTransport = LocalRequestSpy()
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try twoWorkspaceRows()))
+    ])
+    let (local, remote, _) = try await localControlFixture(
+      localTransport: localTransport, remoteTransport: transport,
+      methods: ForwardedWorkspacePanels.profilesMethods)
+    await remote.panels.profiles.waitForPendingLoadForTesting()
+    let context = remote.actionContext()
+    assertSuccess(local.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.open_create_profile_modal"), context: context))
+    let state = remote.panels.profileState
+    let editor = try XCTUnwrap(state.editor)
+    editor.form.displayName = "Remote profile"
+    editor.form.address = "fixture.invalid"
+    let shell = AppShellView(
+      currentActionContext: { context },
+      workspaceActionsAvailable: false,
+      sshProfilesPanelState: state,
+      dispatchAsyncSSHAction: { request, context, confirmation in
+        try await local.actionDispatcher.dispatchAsync(
+          request, context: context, confirmation: confirmation)
+      },
+      authorizeSSHCredentialSave: { _, _ in
+        XCTFail("Remote profile save attempted viewer credential authorization")
+        return .rejected
+      })
+
+    await shell.saveSSHProfile(try editor.actionRequest(), editor: editor)?.value
+
+    XCTAssertNil(state.editor)
+    let remoteCreates = await transport.profileCreates
+    let localRequests = await localTransport.requests
+    XCTAssertEqual(remoteCreates, ["Remote profile"])
+    XCTAssertEqual(localRequests, 0)
   }
 
   func testSnippetPanelSwitchDiscardsLateLocalRowsAndEditsOnlyTheOwner() async throws {

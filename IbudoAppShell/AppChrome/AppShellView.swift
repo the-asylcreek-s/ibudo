@@ -703,19 +703,7 @@ struct AppShellView: View {
     if let editor = sshProfilesPanelState.editor {
       SSHProfileEditorView(
         editor: editor,
-        save: { request in
-          if let credentialRequest = try? editor.credentialSaveRequest() {
-            beginSSHCredentialSave(
-              credentialRequest,
-              currentDraft: editor.authorizationCurrentDraft,
-              submission: editor.submission)
-            return
-          }
-          Task { @MainActor in
-            try? await sshProfilesPanelState.dispatchAsync(
-              request, context: currentActionContext(), using: dispatchAsyncSSHAction)
-          }
-        },
+        save: { request in _ = saveSSHProfile(request, editor: editor) },
         cancel: {
           sshProfilesPanelState.cancelEditor()
         },
@@ -744,6 +732,21 @@ struct AppShellView: View {
       )
     }
   }
+  func saveSSHProfile(
+    _ request: ActionRequest, editor: SSHProfileEditorState
+  ) -> Task<Void, Never>? {
+    if let credentialRequest = try? editor.credentialSaveRequest() {
+      beginSSHCredentialSave(
+        credentialRequest, currentDraft: editor.authorizationCurrentDraft,
+        submission: editor.submission)
+      return nil
+    }
+    return Task { @MainActor in
+      try? await sshProfilesPanelState.dispatchAsync(
+        request, context: currentActionContext(), using: dispatchAsyncSSHAction)
+    }
+  }
+
   private var sshCredentialSaveConfirmationPresented: Binding<Bool> {
     Binding {
       sshProfilesPanelState.pendingCredentialSaveConfirmation != nil
