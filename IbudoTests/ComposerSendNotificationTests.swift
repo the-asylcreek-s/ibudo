@@ -55,3 +55,26 @@ final class ComposerSendNotificationTests: XCTestCase {
     }
   }
 }
+
+@MainActor
+final class WorkspaceActionNotificationTests: XCTestCase {
+  func testFailureIsSuppressedWhenWorkspaceChangesDuringSettingsRead() async {
+    for bannersEnabled in [false, true] {
+      var isShowing = true
+      let service = ImagePasteNotificationService(client: .init(
+        authorization: { .authorized },
+        requestAuthorization: { XCTFail("Workspace failures do not request permission"); return false },
+        add: { _ in XCTFail("Posted a banner for a hidden workspace") },
+        canPresentBanner: {
+          await Task.yield()
+          isShowing = false
+          return bannersEnabled
+        }))
+
+      await service.notifyCloseFailure(message: "The close could not be confirmed.",
+        isStillShown: { isShowing },
+        fallback: { _ in XCTFail("Showed an alert for a hidden workspace") })
+      XCTAssertFalse(isShowing)
+    }
+  }
+}

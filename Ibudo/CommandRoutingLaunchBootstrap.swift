@@ -647,7 +647,7 @@ enum CommandRoutingLaunchBootstrap {
     let target = RemoteServersRuntime.actionTarget ?? runtime.captureWorkspaceActionTarget()
     let shownWorkspace = runtime.captureWorkspaceActionTarget()
     // Prompts and refusals for a workspace that is no longer showing are dropped.
-    let isStillShown = {
+    let isStillShown: @MainActor () -> Bool = {
       shownWorkspace?.isSameOwner(as: runtime.captureWorkspaceActionTarget()) ?? true
     }
     Task { @MainActor in
@@ -695,7 +695,14 @@ enum CommandRoutingLaunchBootstrap {
                   diagnosticCode: "async_action_dispatch_failed")))
         }
         // A refused secret shortcut is announced and shown: the banner can be silenced by Focus.
-        if isStillShown() { reportRemoteWorkspaceRefusal(result, target: target) }
+        if isStillShown() {
+          reportRemoteWorkspaceRefusal(result, target: target) { reason in
+            Task {
+              await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(
+                message: reason, isStillShown: isStillShown)
+            }
+          }
+        }
         if isSecretInsertion {
           guard let message = SSHSecretInsertionFeedback.message(for: result) else { return }
           runtime.announceSSHSecretInsertion(message)

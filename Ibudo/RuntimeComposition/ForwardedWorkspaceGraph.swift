@@ -636,9 +636,7 @@ final class ForwardedWorkspaceGraph {
   // The local projection's surface callbacks mutate stores directly. Bind the same surface
   // to this graph's gate so native drag, split and close gestures cannot bypass dispatch.
   func selectedSurface(
-    showCloseFailure: @escaping @MainActor (String) async -> Void = {
-      await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
-    }
+    showCloseFailure: (@MainActor (String) async -> Void)? = nil
   ) -> BonsplitWorkspaceTabSurface? {
     // The stores are not observable. Reading the projection makes the view that asks for
     // the surface ask again whenever this graph's tab or workspace selection changes.
@@ -748,7 +746,12 @@ final class ForwardedWorkspaceGraph {
         if request.id == "pane.close" {
           CommandRoutingLaunchBootstrap.reportRemoteWorkspaceRefusal(result, target: .forwarded(self)) { message in
             Task { @MainActor [weak self] in
-              guard let self, isDisplayed, !retired else { return }
+              guard let self else { return }
+              let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
+              guard isStillShown() else { return }
+              let showCloseFailure = showCloseFailure ?? { message in
+                await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
+              }
               await showCloseFailure(message)
             }
           }
@@ -936,6 +939,8 @@ final class ForwardedWorkspaceGraph {
     let context = actionContext()
     Task { @MainActor [weak self] in
       guard let self else { return }
+      let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
+      let message: String
       do {
         var result = try await dispatchAsync(request, context: context, confirmation: confirmation)
         if case .requiresConfirmation(let prompt) = result, isDisplayed,
@@ -944,19 +949,16 @@ final class ForwardedWorkspaceGraph {
           result = try await dispatchAsync(
             request, context: context, confirmation: .confirmed(prompt.id))
         }
-        guard isDisplayed, !retired else { return }
         switch result {
-        case .unavailable(let reason):
-          await ImagePasteNotificationService.shared.notifyCloseFailure(message: reason.reason)
-        case .failed(let failure):
-          await ImagePasteNotificationService.shared.notifyCloseFailure(message: failure.message)
-        default: break
+        case .unavailable(let reason): message = reason.reason
+        case .failed(let failure): message = failure.message
+        default: return
         }
       } catch {
-        guard isDisplayed, !retired else { return }
-        await ImagePasteNotificationService.shared.notifyCloseFailure(
-          message: "The close could not be confirmed. Try again.")
+        message = "The close could not be confirmed. Try again."
       }
+      guard isStillShown() else { return }
+      await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
     }
     return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }
