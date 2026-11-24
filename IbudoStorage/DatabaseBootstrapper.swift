@@ -115,7 +115,8 @@ public struct DatabaseBootstrapper {
   }
 
   static func shouldVacuum(pageCount: Int, freePages: Int, pageSize: Int) -> Bool {
-    let maximumLiveBytes = 512 * 1024 * 1024
+    // A one-off VACUUM took about 7 seconds at 1 GB live. Cap the launch delay.
+    let maximumLiveBytes = 1024 * 1024 * 1024
     return freePages > pageCount / 2 && pageSize > 0
       && pageCount - freePages <= maximumLiveBytes / pageSize
   }

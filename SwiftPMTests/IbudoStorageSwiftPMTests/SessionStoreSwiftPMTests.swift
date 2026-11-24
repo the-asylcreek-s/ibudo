@@ -171,7 +171,7 @@ struct SessionStoreSwiftPMTests {
   }
 
   @Test
-  func databaseSummaryReportsSessionRowCounts() throws {
+  func diagnosticsReportsSessionRowCounts() async throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
@@ -179,10 +179,8 @@ struct SessionStoreSwiftPMTests {
     let snapshot = SessionRowSnapshot.fixture()
 
     try store.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
-    let summary = try DatabaseSummaryStore(database: result.database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let summary = try await DatabaseSummaryStore(database: result.database)
+      .diagnostics(recoveryState: .opened)
 
     #expect(summary.rowCounts["session_windows"] == 1)
     #expect(summary.rowCounts["session_workspaces"] == 1)
@@ -213,7 +211,7 @@ struct SessionStoreSwiftPMTests {
   }
 
   @Test
-  func resetSessionRestoreClearsOnlySessionTables() throws {
+  func resetSessionRestoreClearsOnlySessionTables() async throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let bootstrapResult = try bootstrapper.bootstrap()
@@ -221,17 +219,12 @@ struct SessionStoreSwiftPMTests {
     let store = SessionStore(database: database)
     try seedAllKnownNonSessionTables(database)
     try store.replaceCurrentSession(.fixture(), updatedAt: Date(timeIntervalSince1970: 1))
-    let summaryBeforeReset = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let diagnostics = DatabaseSummaryStore(database: database)
+    let summaryBeforeReset = try await diagnostics.diagnostics(recoveryState: .opened)
 
     try store.resetSessionRestore()
     let stored = try store.currentSessionRows()
-    let summaryAfterReset = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let summaryAfterReset = try await diagnostics.diagnostics(recoveryState: .opened)
 
     #expect(stored.windows.isEmpty)
     #expect(stored.workspaces.isEmpty)

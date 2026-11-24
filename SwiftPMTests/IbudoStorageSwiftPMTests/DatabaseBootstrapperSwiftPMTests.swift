@@ -9,7 +9,7 @@ struct DatabaseBootstrapperSwiftPMTests {
   @Test
   func automaticVacuumCapsLiveBytes() {
     let pageSize = 4096
-    let livePageLimit = 512 * 1024 * 1024 / pageSize
+    let livePageLimit = 1024 * 1024 * 1024 / pageSize
     #expect(DatabaseBootstrapper.shouldVacuum(
       pageCount: 3 * livePageLimit, freePages: 2 * livePageLimit, pageSize: pageSize))
     #expect(!DatabaseBootstrapper.shouldVacuum(

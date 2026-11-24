@@ -9,10 +9,7 @@ enum StorageLaunchBootstrap {
   ) -> DatabaseBootstrapResult {
     do {
       let result = try bootstrapper.bootstrap()
-      let summary = try DatabaseSummaryStore(database: result.database).summary(
-        databaseURL: result.databaseURL,
-        recoveryState: result.recoveryState
-      )
+      let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
       let detail = summaryDetail(summary)
 
       switch result.recoveryState {
@@ -34,7 +31,7 @@ enum StorageLaunchBootstrap {
       "schema_version=\(summary.schemaVersion)",
       "applied_migrations=\(summary.appliedMigrationVersions.count)",
       "pending_migrations=\(summary.pendingMigrationVersions.count)",
-      "tables=\(summary.rowCounts.count)",
+      "tables=\(summary.tableCount)",
     ].joined(separator: " ")
   }
 

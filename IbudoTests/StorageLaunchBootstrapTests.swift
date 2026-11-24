@@ -6,15 +6,12 @@ import XCTest
 @testable import IbudoStorage
 
 final class StorageLaunchBootstrapTests: XCTestCase {
-  func testSummaryDetailDoesNotExposeDatabasePath() {
+  func testSummaryDetailReportsSchemaMigrationsAndTableCount() {
     let summary = DatabaseSummary(
-      databaseURL: URL(
-        fileURLWithPath: "/Users/example/Library/Application Support/Ibudo/ibudo.sqlite"),
       schemaVersion: 1,
       appliedMigrationVersions: [1],
       pendingMigrationVersions: [],
-      rowCounts: ["schema_migrations": 1, "session_windows": 0],
-      recoveryState: .opened
+      tableCount: 2
     )
 
     let detail = StorageLaunchBootstrap.summaryDetail(summary)
@@ -23,8 +20,6 @@ final class StorageLaunchBootstrapTests: XCTestCase {
       detail,
       "schema_version=1 applied_migrations=1 pending_migrations=0 tables=2"
     )
-    XCTAssertFalse(detail.contains("/Users/example"))
-    XCTAssertFalse(detail.contains("Application Support"))
   }
 
   func testFailureDetailDoesNotExposeDatabasePath() {
@@ -49,12 +44,10 @@ final class StorageLaunchBootstrapTests: XCTestCase {
     let traceRecorder = RuntimeTraceRecorder(lineSink: { sink.enqueue($0) })
     let recorder = DiagnosticLifecycleRecorder(traceRecorder: traceRecorder)
     let summary = DatabaseSummary(
-      databaseURL: URL(fileURLWithPath: "/tmp/ibudo.sqlite"),
       schemaVersion: 1,
       appliedMigrationVersions: [1],
       pendingMigrationVersions: [],
-      rowCounts: ["schema_migrations": 1],
-      recoveryState: .opened
+      tableCount: 1
     )
 
     recorder.record(
