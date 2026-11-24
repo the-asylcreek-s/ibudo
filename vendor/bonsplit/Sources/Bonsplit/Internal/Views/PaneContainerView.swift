@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Drop zone positions for creating splits
 public enum DropZone: Equatable {
@@ -312,25 +311,17 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
 
   // MARK: - Drop Zones Layer
 
-  @ViewBuilder
   private func dropZonesLayer(size: CGSize) -> some View {
-    // Why: SwiftUI state propagation for `isTabDragActive` can lag behind the
-    // actual AppKit drag lifecycle (especially over portal-hosted terminals),
-    // causing a drag to start while this view is still non-hit-testable.
-    // The drop layer therefore stays always available for `.tabTransfer`.
-    ZStack {
-      Color.clear
-        .onDrop(
-          of: [.tabTransfer],
-          delegate: UnifiedPaneDropDelegate(
-            size: size,
-            pane: pane,
-            controller: controller,
-            bonsplitController: bonsplitController,
-            activeDropZone: $activeDropZone,
-            dropLifecycle: $dropLifecycle
-          ))
-    }
+    // Keep the destination mounted while SwiftUI catches up to a tab drag.
+    // Native registration lets AppKit skip it for drags destined for pane content.
+    PaneTabDropLayer(delegate: UnifiedPaneDropDelegate(
+      size: size,
+      pane: pane,
+      controller: controller,
+      bonsplitController: bonsplitController,
+      activeDropZone: $activeDropZone,
+      dropLifecycle: $dropLifecycle
+    ))
   }
 
   // MARK: - Empty Pane View
@@ -671,7 +662,8 @@ extension NSView {
 
 // MARK: - Unified Pane Drop Delegate
 
-struct UnifiedPaneDropDelegate: DropDelegate {
+@MainActor
+struct UnifiedPaneDropDelegate {
   let size: CGSize
   let pane: PaneState
   let controller: SplitViewController
@@ -699,8 +691,8 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     }
   }
 
-  private func effectiveZone(for info: DropInfo) -> DropZone {
-    let defaultZone = zoneForLocation(info.location)
+  private func effectiveZone(at location: CGPoint) -> DropZone {
+    let defaultZone = zoneForLocation(location)
     guard let draggedTab = controller.activeDragTab ?? controller.draggingTab,
       let sourcePaneId = controller.activeDragSourcePaneId ?? controller.dragSourcePaneId
     else {
@@ -743,14 +735,9 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     return nil
   }
 
-  func performDrop(info: DropInfo) -> Bool {
-    if !Thread.isMainThread {
-      return DispatchQueue.main.sync {
-        performDrop(info: info)
-      }
-    }
-
-    let zone = effectiveZone(for: info)
+  func performDrop(at location: CGPoint, pasteboard: NSPasteboard) -> Bool {
+    guard pasteboard.types?.contains(PaneTabDropView.transferType) == true else { return false }
+    let zone = effectiveZone(at: location)
     #if DEBUG
       dlog(
         "pane.drop pane=\(pane.id.id.uuidString.prefix(5)) zone=\(zone) "
@@ -765,7 +752,7 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     guard let draggedTab = controller.activeDragTab ?? controller.draggingTab,
       let sourcePaneId = controller.activeDragSourcePaneId ?? controller.dragSourcePaneId
     else {
-      guard let transfer = decodeTransfer(from: info),
+      guard let transfer = decodeTransfer(from: pasteboard),
         transfer.isFromCurrentProcess
       else {
         return false
@@ -898,9 +885,9 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     return false
   }
 
-  func dropEntered(info: DropInfo) {
+  func dropEntered(at location: CGPoint) {
     dropLifecycle = .hovering
-    let zone = effectiveZone(for: info)
+    let zone = effectiveZone(at: location)
     activeDropZone = zone
     #if DEBUG
       dlog(
@@ -911,7 +898,7 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     #endif
   }
 
-  func dropExited(info: DropInfo) {
+  func dropExited() {
     dropLifecycle = .idle
     activeDropZone = nil
     #if DEBUG
@@ -919,23 +906,15 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     #endif
   }
 
-  func dropUpdated(info: DropInfo) -> DropProposal? {
-    // Guard against dropUpdated firing after performDrop/dropExited
-    guard dropLifecycle == .hovering else {
-      #if DEBUG
-        dlog("pane.dropUpdated.skip pane=\(pane.id.id.uuidString.prefix(5)) reason=lifecycle_idle")
-      #endif
-      return DropProposal(operation: .move)
-    }
-    let zone = effectiveZone(for: info)
+  func dropUpdated(at location: CGPoint) {
+    let zone = effectiveZone(at: location)
     activeDropZone = zone
     #if DEBUG
       dlog("pane.dropUpdated pane=\(pane.id.id.uuidString.prefix(5)) zone=\(zone)")
     #endif
-    return DropProposal(operation: .move)
   }
 
-  func validateDrop(info: DropInfo) -> Bool {
+  func validateDrop(pasteboard: NSPasteboard) -> Bool {
     // Reject drops on inactive workspaces whose views are kept alive in a ZStack.
     guard controller.isInteractive else {
       #if DEBUG
@@ -946,8 +925,7 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     // The custom UTType alone is sufficient — only Bonsplit tab drags produce it.
     // Do NOT gate on draggingTab != nil: @Observable changes from createItemProvider
     // may not have propagated to the drop delegate yet, causing false rejections.
-    let hasType = info.hasItemsConforming(to: [.tabTransfer])
-    guard hasType else { return false }
+    guard pasteboard.types?.contains(PaneTabDropView.transferType) == true else { return false }
 
     // Local drags use in-memory state and are always same-process.
     if controller.activeDragTab != nil || controller.draggingTab != nil {
@@ -955,7 +933,7 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     }
 
     // External drags (another Bonsplit controller) must include a payload from this process.
-    guard let transfer = decodeTransfer(from: info),
+    guard let transfer = decodeTransfer(from: pasteboard),
       transfer.isFromCurrentProcess
     else {
       return false
@@ -965,7 +943,7 @@ struct UnifiedPaneDropDelegate: DropDelegate {
       let hasActive = controller.activeDragTab != nil
       dlog(
         "pane.validateDrop pane=\(pane.id.id.uuidString.prefix(5)) "
-          + "allowed=\(hasType ? 1 : 0) hasDrag=\(hasDrag ? 1 : 0) hasActive=\(hasActive ? 1 : 0)"
+          + "allowed=1 hasDrag=\(hasDrag ? 1 : 0) hasActive=\(hasActive ? 1 : 0)"
       )
     #endif
     return true
@@ -980,9 +958,8 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     return transfer
   }
 
-  private func decodeTransfer(from info: DropInfo) -> TabTransferData? {
-    let pasteboard = NSPasteboard(name: .drag)
-    let type = NSPasteboard.PasteboardType(UTType.tabTransfer.identifier)
+  private func decodeTransfer(from pasteboard: NSPasteboard) -> TabTransferData? {
+    let type = PaneTabDropView.transferType
     if let data = pasteboard.data(forType: type),
       let transfer = try? JSONDecoder().decode(TabTransferData.self, from: data)
     {
