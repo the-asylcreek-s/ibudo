@@ -243,6 +243,8 @@ type server struct {
 	terminals    map[string]*terminal
 	connections  map[net.Conn]bool
 	cancelledIDs map[string]bool
+	// Live shells remain here after their panes close so shutdown can wait for them.
+	children map[*terminal]struct{}
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
@@ -381,8 +383,12 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	}
 	created = true
 	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
-	go s.read(t)
+	if s.children == nil {
+		s.children = make(map[*terminal]struct{})
+	}
+	s.children[t] = struct{}{}
 	s.terminals[id] = t
+	go s.read(t)
 	return t, nil
 }
 
@@ -420,6 +426,7 @@ func (s *server) read(t *terminal) {
 	t.release()
 	t.mu.Unlock()
 	s.mu.Lock()
+	delete(s.children, t)
 	// A pane the app closed exits through SIGHUP; that is not a failure.
 	intentional := s.cancelledIDs[t.id]
 	if t.managed != nil && !intentional {
@@ -991,9 +998,13 @@ func main() {
 		for conn := range s.connections {
 			conn.Close()
 		}
-		for _, t := range s.terminals {
+		for t := range s.children {
 			t.mu.Lock()
-			t.terminate()
+			if s.terminals[t.id] == t {
+				t.terminate()
+			} else {
+				t.terminateClosedLocked()
+			}
 			t.mu.Unlock()
 		}
 		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.

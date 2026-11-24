@@ -57,9 +57,9 @@ func (t *terminal) terminate() {
 
 // running reports whether any terminal's shell is still alive. Requires s.mu.
 func (s *server) running() bool {
-	for _, t := range s.terminals {
+	for t := range s.children {
 		t.mu.Lock()
-		alive := t.cmd != nil && !t.exited
+		alive := !t.exited
 		t.mu.Unlock()
 		if alive {
 			return true
