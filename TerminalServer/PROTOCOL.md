@@ -117,9 +117,10 @@ When the columns or rows change, the server queues a `status` for the requester
 and each other attached viewer before queuing any subsequent output events.
 The previous owner also receives a `status` when a claim keeps the same grid.
 These events can share an output sequence number, so apply them in arrival
-order. If the owner detaches or disconnects with exactly one viewer left, that
-viewer becomes owner and gets a `status` at the current grid. If several
-remain, the terminal keeps its grid and has no owner until a viewer claims it.
+order. If the owner detaches or disconnects and several viewers remain, the
+terminal keeps its grid and has no owner until a viewer claims it. Whenever a
+terminal without an owner is down to one viewer, that viewer becomes owner and
+gets a `status` at the current grid.
 
 Errors use `type: "error"` and `message`. A failed attach leaves the connection
 unattached. An invalid appearance is a plain error. Attach can return

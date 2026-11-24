@@ -236,4 +236,22 @@ func TestSizeOwnerLeaves(t *testing.T) {
 		b.output(t, "R01-080\r")
 		assertSizeOwnerPrompt(t, c, 80, 1)
 	})
+
+	t.Run("last viewer of an ownerless terminal is promoted", func(t *testing.T) {
+		a, _, _, attach := sizeOwnerFixture(t)
+		b, _, _ := attach(100)
+		c, _, _ := attach(100)
+		a.send(t, request{Op: "detach"})
+		a.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			var reply event
+			if err := a.decoder.Decode(&reply); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.conn.Close()
+		assertSizeOwnerReply(t, readSizeOwnerReply(t, b, "status"), 100, true)
+	})
 }

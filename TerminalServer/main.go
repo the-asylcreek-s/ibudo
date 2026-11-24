@@ -633,11 +633,12 @@ func (s *server) handle(conn net.Conn) {
 			delete(t.viewers, v)
 			if t.sizeOwner == v {
 				t.sizeOwner = nil
-				if len(t.viewers) == 1 {
-					for remaining := range t.viewers {
-						t.sizeOwner = remaining
-						remaining.send(t.status(remaining))
-					}
+			}
+			// A lone viewer always owns, also when the owner left earlier.
+			if t.sizeOwner == nil && len(t.viewers) == 1 {
+				for remaining := range t.viewers {
+					t.sizeOwner = remaining
+					remaining.send(t.status(remaining))
 				}
 			}
 			t.mu.Unlock()
