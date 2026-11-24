@@ -7,6 +7,63 @@ import XCTest
 
 @MainActor
 final class GhosttyHostResizeOrderingTests: XCTestCase {
+  func testHostedViewCanKeepAnExactGridInSmallerAndLargerPanes() throws {
+    _ = NSApplication.shared
+    let bounds = NSRect(x: 0, y: 0, width: 800, height: 500)
+    let pane = NSView(frame: bounds)
+    pane.clipsToBounds = true
+    let window = NSWindow(
+      contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = pane
+    let controller = TerminalController(configSource: .generated("""
+      window-padding-x = 7,3
+      window-padding-y = 11,4
+      window-padding-balance = true
+      """))
+    let probe = HostResizeQueryProbe()
+    let session = InMemoryTerminalSession(
+      write: { probe.receive($0) }, resize: { probe.resize($0) })
+    probe.session = session
+    let view = AppTerminalView(frame: bounds)
+    view.configuration = .init(backend: .inMemory(session))
+    view.controller = controller
+    pane.addSubview(view)
+    defer {
+      view.releaseSurface()
+      window.close()
+    }
+    let surface = try XCTUnwrap(view.surface)
+    let target = try XCTUnwrap(view.viewSize(forColumns: 73, rows: 19))
+    settle()
+    probe.reset()
+
+    func applyGrid(_ phase: String) throws {
+      let target = try XCTUnwrap(view.viewSize(forColumns: 73, rows: 19))
+      view.frame = NSRect(origin: CGPoint(x: 0, y: pane.bounds.maxY - target.height), size: target)
+      view.fitToSize()
+      let grid = try XCTUnwrap(surface.size())
+      XCTAssertEqual(grid.columns, 73, phase)
+      XCTAssertEqual(grid.rows, 19, phase)
+      XCTAssertEqual(view.frame.maxY, pane.bounds.maxY)
+      XCTAssertEqual(view.gridMetrics(forViewSize: target), grid)
+    }
+    for factor in [0.5, 1.5] {
+      pane.setFrameSize(NSSize(width: target.width * factor, height: target.height * factor))
+      try applyGrid("Pane size factor \(factor)")
+    }
+    XCTAssertTrue(surface.performBindingAction("increase_font_size:2"))
+    try applyGrid("Font size change")
+    let alternateScale: CGFloat = window.backingScaleFactor == 2 ? 1 : 2
+    view.core.scaleFactor = { alternateScale }
+    view.fitToSize()
+    try applyGrid("Backing scale change")
+    settle()
+    XCTAssertEqual(probe.viewports.last?.columns, 73)
+    XCTAssertEqual(probe.viewports.last?.rows, 19)
+    assertReplies(probe, phase: "fixed grid")
+  }
+
   func testSizeQueriesMatchPublishedHostResizeAcrossLayoutChanges() throws {
     _ = NSApplication.shared
     let view = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))

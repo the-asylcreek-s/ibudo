@@ -128,6 +128,7 @@ final class TerminalHostContainerView: NSView {
     self.isFocused = isFocused
     self.isVisible = isVisible
     super.init(frame: .zero)
+    clipsToBounds = true
     repairCoordinator.register(self)
     installHost(for: paneContentID)
     routeFocusPresentationIfNeeded()
@@ -237,6 +238,7 @@ final class TerminalHostContainerView: NSView {
     nextHostedView.autoresizingMask = [.width, .height]
     addSubview(nextHostedView)
     hostedView = nextHostedView
+    applyHostedFrame()
     lastResize = nil
     routeResizeIfNeeded()
     routeRenderingVisibility()
@@ -267,7 +269,38 @@ final class TerminalHostContainerView: NSView {
   }
 
   private func applyHostedFrame() {
-    hostedView?.frame = bounds
+    guard let hostedView, hostedViewIsAttached else { return }
+    if let terminalView = hostedView as? any TerminalPaneHostView {
+      terminalView.updatePaneFrame(bounds, flipped: isFlipped)
+    } else {
+      hostedView.frame = bounds
+    }
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard let hostedView, hostedViewIsAttached,
+      let terminalView = hostedView as? any TerminalPaneHostView
+    else {
+      super.mouseDown(with: event)
+      return
+    }
+    terminalView.claimSizeForUserInput()
+    window?.makeFirstResponder(hostedView)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    claimSizeFromHostedTerminal()
+    super.rightMouseDown(with: event)
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    claimSizeFromHostedTerminal()
+    super.otherMouseDown(with: event)
+  }
+
+  private func claimSizeFromHostedTerminal() {
+    guard hostedViewIsAttached else { return }
+    (hostedView as? any TerminalPaneHostView)?.claimSizeForUserInput()
   }
 
   private func routeResizeIfNeeded() {

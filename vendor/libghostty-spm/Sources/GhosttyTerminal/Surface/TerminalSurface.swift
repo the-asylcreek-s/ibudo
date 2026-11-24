@@ -292,6 +292,18 @@ public final class TerminalSurface {
 
     // MARK: - Size Query
 
+    func gridPaddingPixels() -> (width: UInt32, height: UInt32)? {
+        #if GHOSTTY_HOST_CONFIGURATION
+            guard let surface else { return nil }
+            var width: UInt32 = 0
+            var height: UInt32 = 0
+            ghostty_surface_grid_padding(surface, &width, &height)
+            return (width, height)
+        #else
+            return nil
+        #endif
+    }
+
     func size() -> TerminalGridMetrics? {
         guard let s = surface else {
             TerminalDebugLog.log(.metrics, "surface size query ignored: missing surface")

@@ -113,11 +113,15 @@ Apply output frames in arrival order.
 Each terminal has at most one size owner. Viewer `status` and `snapshot` events
 include a boolean `sizeOwner` that is true only for the recipient that owns the
 size. The status entries returned by `list` omit this viewer-specific field.
+Older servers omit `sizeOwner`; clients should use plain resizes as before.
 When the columns or rows change, the server queues a `status` for the requester
 and each other attached viewer before queuing any subsequent output events.
 The previous owner also receives a `status` when a claim keeps the same grid.
-These events can share an output sequence number, so apply them in arrival
-order. If the owner detaches or disconnects and several viewers remain, the
+Status events describe the current grid and owner when queued. They are not
+acknowledgments tied to specific requests, and a slow viewer may receive only
+the latest coalesced status. Grid observations can share an output sequence
+number. Apply them in arrival order, including a snapshot's grid before its
+bytes. If the owner detaches or disconnects and several viewers remain, the
 terminal keeps its grid and has no owner until a viewer claims it. Whenever a
 terminal without an owner is down to one viewer, that viewer becomes owner and
 gets a `status` at the current grid.
