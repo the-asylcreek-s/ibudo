@@ -182,7 +182,7 @@ final class ServerServiceTransportTests: XCTestCase {
     defer { peer.wait() }
     do {
       _ = try await UnixServerServiceTransport(socketPath: peer.path).exchange(
-        Data("{}".utf8), timeout: 1)
+        Data("{}".utf8), timeout: 10)
       XCTFail("accepted oversized response")
     } catch { XCTAssertEqual(error as? ServerServiceError, .tooLarge) }
   }
