@@ -298,7 +298,7 @@ public struct FileSearchIndexStore: Sendable {
         let snapshot = try recordSnapshotForRoot(root, limit: limit, db: db)
         switch snapshot.status {
         case .queued, .indexing, .failed:
-          if limit > 0, snapshot.batch?.root != root,
+          if limit > 0,
             let completed = try Row.fetchOne(
               db,
               sql: """

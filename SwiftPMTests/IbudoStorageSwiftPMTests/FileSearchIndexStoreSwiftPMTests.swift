@@ -543,9 +543,9 @@ struct FileSearchIndexStoreSwiftPMTests {
     #expect(snapshot.records.map(\.absolutePath) == ["/tmp.swift"])
   }
 
-  @Test(arguments: [FileSearchIndexStatus.queued, .indexing(.init(indexedCount: 1))])
+  @Test(arguments: [FileSearchIndexStatus.queued, .indexing(.init(indexedCount: 1))], [false, true])
   func latestSnapshotRetainsCompletedRecordsWhileCurrentGenerationIsPending(
-    status: FileSearchIndexStatus
+    status: FileSearchIndexStatus, replacementRecordsWritten: Bool
   ) throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
@@ -567,6 +567,11 @@ struct FileSearchIndexStoreSwiftPMTests {
       generation: queuedRoot.indexGeneration,
       contentRevision: queuedRoot.contentRevision
     )
+    if replacementRecordsWritten {
+      let replacement = try record(
+        rootPath: "/repo", relativePath: "Replacement.swift", generation: queuedRoot.indexGeneration)
+      try store.replaceRecords(root: queuedRoot, generation: queuedRoot.indexGeneration, records: [replacement])
+    }
 
     let snapshot = try store.latestSnapshotForRootScope(
       rootContext: try rootContext(path: "/repo"),
