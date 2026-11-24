@@ -111,6 +111,47 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
     XCTAssertEqual(model.remotes[1].accessibilityTitle, "book, Update Ibudo on book")
   }
 
+  func testConfirmingRemoteDeleteAfterServerGoesOfflineReportsRefusalAndClosesSheet() throws {
+    let workspace = reference("mini", "scratch")
+    let graphID = UUID()
+    let connected = WorkspaceSwitcherSection(
+      id: "mini", name: "mini", status: .connected,
+      workspaces: [.init(id: "scratch", name: "scratch", isDefault: false)], graphID: graphID)
+    let action = WorkspaceSwitcherAction.delete(workspace, graphID: graphID)
+    let prompt = ActionConfirmationPrompt(
+      id: "busy-terminal", title: "Delete?", message: "Terminal running", destructive: true)
+    let offline = ActionUnavailable(
+      reason: "Remote server offline. Reconnect to change its layout.",
+      diagnosticCode: "remote_workspace_offline")
+    let dispatchLocal: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult = {
+      _, _ in
+      XCTFail("Remote deletion reached the local dispatcher")
+      return .unavailable(offline)
+    }
+    var state = WorkspaceSwitcherViewState()
+    let initial = model(remotes: [connected]).perform(
+      action, dispatchRemote: { _, _ in .requiresConfirmation(prompt) },
+      dispatchLocal: dispatchLocal)
+    state.finishDelete(workspace: workspace, graphID: graphID, result: initial)
+    let pending = try XCTUnwrap(state.confirmation)
+
+    let refreshed = model(remotes: [section("mini", status: .offline)])
+    XCTAssertFalse(refreshed.items.contains { $0.id == workspace })
+    let result = refreshed.perform(
+      .delete(pending.workspace, graphID: pending.graphID),
+      confirmation: .confirmed(pending.prompt.id),
+      dispatchRemote: { submitted, confirmation in
+        XCTAssertEqual(submitted, action)
+        XCTAssertEqual(confirmation, .confirmed(prompt.id))
+        return .unavailable(offline)
+      },
+      dispatchLocal: dispatchLocal)
+    state.finishDelete(workspace: pending.workspace, graphID: pending.graphID, result: result)
+
+    XCTAssertEqual(result, .unavailable(offline))
+    XCTAssertNil(state.confirmation)
+  }
+
   func testCreateAndRetryUseTheServerFromTheirMenuEntry() {
     let online = section("mini", workspaces: ["base"])
     let offline = section("book", status: .offline)
