@@ -219,29 +219,34 @@ func ensureServerWith(socketPath, stateDir, executable string, restart bool, che
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
-	hello, err := probeServer(socketPath)
-	if restart && (err == nil || errors.Is(err, errIncompatible)) {
-		if running, conn, err := connectServer(socketPath); err == nil {
-			defer conn.Close()
-			peerPID := localPeerPID(conn)
-			replacementNeeded := !serverCompatible(running) || outdated(running)
-			if !replacementNeeded && peerPID == running.ServerPID {
-				currentBundle := ownerGUIForExecutable(executable)
-				runningBundle := ownerGUIForExecutable(localProcessExecutable(peerPID))
-				replacementNeeded = currentBundle != "" && runningBundle != "" && currentBundle != runningBundle
+	hello, conn, err := connectServer(socketPath)
+	if err == nil {
+		defer conn.Close()
+		compatible := serverCompatible(hello)
+		if !restart {
+			if !compatible {
+				return "", false, errIncompatible
 			}
-			if !replacementNeeded {
-				return running.ServerID, false, nil
-			}
-			if err := check(stateDir, deadline); err != nil {
-				return "", false, err
-			}
-			if localPeerPID(conn) != running.ServerPID {
-				return "", false, errors.New("refusing to restart: server PID does not match the local socket peer")
-			}
-			if err = stopServer(running.ServerPID, deadline); err != nil {
-				return "", false, err
-			}
+			return hello.ServerID, outdated(hello), nil
+		}
+		peerPID := localPeerPID(conn)
+		replacementNeeded := !compatible || outdated(hello)
+		if !replacementNeeded && peerPID == hello.ServerPID {
+			currentBundle := ownerGUIForExecutable(executable)
+			runningBundle := ownerGUIForExecutable(localProcessExecutable(peerPID))
+			replacementNeeded = currentBundle != "" && runningBundle != "" && currentBundle != runningBundle
+		}
+		if !replacementNeeded {
+			return hello.ServerID, false, nil
+		}
+		if err := check(stateDir, deadline); err != nil {
+			return "", false, err
+		}
+		if localPeerPID(conn) != hello.ServerPID {
+			return "", false, errors.New("refusing to restart: server PID does not match the local socket peer")
+		}
+		if err := stopServer(hello.ServerPID, deadline); err != nil {
+			return "", false, err
 		}
 		hello, err = probeServer(socketPath)
 	}

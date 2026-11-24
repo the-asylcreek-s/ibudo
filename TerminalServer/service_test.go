@@ -49,6 +49,43 @@ func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
 	}
 }
 
+func TestRestartReusesHelloFromCurrentServer(t *testing.T) {
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// A valid reply is available only on the first connection.
+		listener.Close()
+		var r request
+		if json.NewDecoder(conn).Decode(&r) == nil {
+			_ = json.NewEncoder(conn).Encode(event{
+				Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(),
+				ServerID: "current", Build: buildID,
+			})
+		}
+	}()
+
+	id, outdated, err := ensureServerWith(socket, dir, "", true, func(string, time.Time) error {
+		t.Fatal("ran replacement preflight for the current server")
+		return nil
+	}, func(string, string, time.Time) (string, bool, error) {
+		t.Fatal("tried to launch after receiving a current server's hello")
+		return "", false, nil
+	})
+	if id != "current" || outdated || err != nil {
+		t.Fatalf("restart returned id=%q, outdated=%v, err=%v", id, outdated, err)
+	}
+}
+
 func TestEnsureServerFromAnotherBundle(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		name := "plain start"
