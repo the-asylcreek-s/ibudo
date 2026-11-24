@@ -226,7 +226,16 @@ final class SessionPersistenceCoordinator {
     guard isDurableSessionAction(receipt.actionID) else {
       return
     }
-    switch writeDurableReplacement(reason: request.id.rawValue) {
+    let reason = request.id.rawValue
+    var retry: ServerSessionPersistence.Retry?
+    if receipt.actionID == "pane.rename" || receipt.actionID == "pane.clear_title" {
+      // The install keeps unsaved titles on surviving panes. Capture them on the new layout.
+      retry = .init(prepare: {}, shouldPerform: { true }, perform: { [weak self] in
+        guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
+        return snapshot
+      })
+    }
+    switch writeDurableReplacement(reason: reason, retry: retry) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
     case .skippedNonBaseSnapshot, .skipped:
@@ -423,6 +432,10 @@ final class SessionPersistenceCoordinator {
     serverSessionPersistence?.savedTerminalDirectories ?? [:]
   }
 
+  var savedPaneTitles: [PaneContentID: String] {
+    serverSessionPersistence?.savedPaneTitles ?? [:]
+  }
+
   func finishSavingForAppTermination() async {
     serverSessionPersistence?.stopObservingLayout()
     flushForAppTermination()
@@ -469,8 +482,8 @@ final class SessionPersistenceCoordinator {
       cancelPendingDebouncedWrite(supersededBy: "observed_layout")
       try install(rows)
       if let snapshot = captureSnapshot(reason: "observed_layout") {
-        // Keep restore normalization, but leave any retained local directory pending a save.
-        serverSessionPersistence?.seedSharedBaseline(snapshot, terminalDirectoriesFrom: rows)
+        // Keep restore normalization while leaving retained local pane edits pending a save.
+        serverSessionPersistence?.seedSharedBaseline(snapshot, paneStateFrom: rows)
         serverSessionPersistence?.captureViewerState(snapshot)
       }
     }
@@ -629,7 +642,9 @@ final class SessionPersistenceCoordinator {
   }
 
   @discardableResult
-  private func writeDurableReplacement(reason: String) -> DurableReplacementWriteResult {
+  private func writeDurableReplacement(
+    reason: String, retry: ServerSessionPersistence.Retry? = nil
+  ) -> DurableReplacementWriteResult {
     guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
@@ -648,7 +663,7 @@ final class SessionPersistenceCoordinator {
     {
       return .skipped
     }
-    guard write(reason: reason, snapshot: rowSnapshot) else {
+    guard write(reason: reason, snapshot: rowSnapshot, retry: retry) else {
       return .skipped
     }
     finishStartupPreservation()
@@ -958,6 +973,8 @@ struct DurableSessionActionPolicy {
     "pane.split_right",
     "pane.split_down",
     "pane.close",
+    "pane.rename",
+    "pane.clear_title",
     "pane.focus",
     "pane.focus_in_slot",
     "pane.focus_left",

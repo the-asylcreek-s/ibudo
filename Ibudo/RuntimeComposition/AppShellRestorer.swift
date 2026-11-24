@@ -57,7 +57,8 @@ enum AppShellRestorer {
     terminalRegistry: TerminalRuntimeRegistry,
     defaultTerminalCWD: String,
     isGraphActive: Bool,
-    savedTerminalDirectories: [PaneContentID: String] = [:]
+    savedTerminalDirectories: [PaneContentID: String] = [:],
+    savedPaneTitles: [PaneContentID: String] = [:]
   ) throws -> InstalledSessionLayout {
     let plan = try SessionRestorePlanner(
       defaultTerminalCWD: defaultTerminalCWD, usesReportedCWDForRelaunch: false
@@ -81,7 +82,8 @@ enum AppShellRestorer {
     })
     let before = layoutPanes(in: workspaceStore)
     workspaceStore.installRestoredWorkspaces(
-      records, savedTerminalDirectories: savedTerminalDirectories, now: rows.updatedAt)
+      records, savedTerminalDirectories: savedTerminalDirectories, savedPaneTitles: savedPaneTitles,
+      now: rows.updatedAt)
     let after = layoutPanes(in: workspaceStore)
     let oldKinds = Dictionary(uniqueKeysWithValues: before.map { ($0.content.id, $0.content.kind) })
     let newKinds = Dictionary(uniqueKeysWithValues: after.map { ($0.content.id, $0.content.kind) })

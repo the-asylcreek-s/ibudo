@@ -141,7 +141,8 @@ public final class WorkspaceTabStore {
   }
 
   internal func installRestoredTabs(
-    _ records: [WorkspaceTabRecord], savedTerminalDirectories: [PaneContentID: String]
+    _ records: [WorkspaceTabRecord], savedTerminalDirectories: [PaneContentID: String],
+    savedPaneTitles: [PaneContentID: String]
   ) {
     precondition(!records.isEmpty)
     let incomingIDs = Set(records.map(\.id))
@@ -156,7 +157,8 @@ public final class WorkspaceTabStore {
     tabs = records.map { record in
       guard let previous = existing[record.id] else { return record }
       return preservingPresentation(
-        of: previous, in: record, savedTerminalDirectories: savedTerminalDirectories)
+        of: previous, in: record, savedTerminalDirectories: savedTerminalDirectories,
+        savedPaneTitles: savedPaneTitles)
     }
     let sshIDs = Set(tabs.flatMap(\.paneContents).filter { $0.kind == .sshTerminal }.map(\.id))
     sshRemoteCapabilityGenerations = sshRemoteCapabilityGenerations.filter { sshIDs.contains($0.key) }
@@ -169,7 +171,7 @@ public final class WorkspaceTabStore {
 
   private func preservingPresentation(
     of previous: WorkspaceTabRecord, in record: WorkspaceTabRecord,
-    savedTerminalDirectories: [PaneContentID: String]
+    savedTerminalDirectories: [PaneContentID: String], savedPaneTitles: [PaneContentID: String]
   ) -> WorkspaceTabRecord {
     var tab = record
     tab.composerState = previous.composerState
@@ -182,7 +184,8 @@ public final class WorkspaceTabStore {
     for index in tab.paneContents.indices {
       if let previousPane = previousPanes[tab.paneContents[index].id] {
         tab.paneContents[index].preserveViewerState(
-          from: previousPane, savedTerminalDirectory: savedTerminalDirectories[previousPane.id])
+          from: previousPane, savedTerminalDirectory: savedTerminalDirectories[previousPane.id],
+          savedPaneTitle: savedPaneTitles[previousPane.id])
       }
     }
     tab.maximizedPaneContentID = previous.maximizedPaneContentID.flatMap {

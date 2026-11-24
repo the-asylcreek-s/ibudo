@@ -37,6 +37,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let controller = surface.controller
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: surviving), .succeeded)
+    _ = tabStore.renamePaneContent(surviving, in: tabID, title: "Saved pane title")
     let removed = try XCTUnwrap(tabStore.selectedTab?.paneContents.first { $0.id != surviving }?.id)
     let survivingHost = terminalRegistry.hostView(for: surviving)
     let removedContainer = TerminalHostContainerView(
@@ -59,6 +60,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
       selectedWorkspaceID: viewer.selectedWorkspaceID
     )
     _ = writer.selectedTabStore.closePaneContent(removed, in: tabID)
+    _ = writer.selectedTabStore.renamePaneContent(surviving, in: tabID, title: "Peer pane title")
     _ = writer.renameWorkspace(workspaceID, name: "Renamed", now: now)
     let rows = try snapshots.snapshot(from: writer, selectedWindowID: "window", now: now)
     let writesBeforeInstall = sharedWrites
@@ -67,13 +69,18 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
 
     let installed = try AppShellRestorer.installAuthoritativeLayout(
       rows, in: viewer, projection: projection, terminalRegistry: terminalRegistry,
-      defaultTerminalCWD: "/repo", isGraphActive: true
+      defaultTerminalCWD: "/repo", isGraphActive: true,
+      savedPaneTitles: SessionViewStateRows.paneTitles(in: initial)
     )
 
     XCTAssertEqual(installed.removedPanes.map(\.content.id), [removed])
     XCTAssertTrue(installed.insertedPanes.isEmpty)
     XCTAssertEqual(viewer.selectedWorkspace?.name, "Renamed")
     XCTAssertEqual(tabStore.selectedTab?.effectiveTitle, "Viewer label")
+    let survivingTab = try XCTUnwrap(controller.allTabIds.first {
+      surface.placeholderItem(for: $0)?.id == surviving
+    })
+    XCTAssertEqual(controller.tab(survivingTab)?.title, "Peer pane title")
     XCTAssertEqual(tabStore.selectedTab?.focusState.selectedPaneContentID, surviving)
     XCTAssertEqual(projection.viewMenuAvailabilityRevision, projectionRevision + 1)
     XCTAssertTrue(surfaces.surface(for: tabID) === surface)

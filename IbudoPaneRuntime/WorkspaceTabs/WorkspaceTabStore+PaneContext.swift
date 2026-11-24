@@ -191,10 +191,12 @@ extension WorkspaceTabStore {
 
 extension PaneContentRecord {
   mutating func preserveViewerState(
-    from previous: PaneContentRecord, savedTerminalDirectory: String?
+    from previous: PaneContentRecord, savedTerminalDirectory: String?, savedPaneTitle: String?
   ) {
     guard kind == previous.kind else { return }
-    titleOverride = titleOverride ?? previous.titleOverride
+    if previous.titleOverride != savedPaneTitle {
+      titleOverride = previous.titleOverride
+    }
 
     if let live = previous.terminalContext {
       if live.reportedCWD != savedTerminalDirectory {
