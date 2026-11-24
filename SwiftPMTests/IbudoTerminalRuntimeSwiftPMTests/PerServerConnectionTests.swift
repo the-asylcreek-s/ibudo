@@ -330,6 +330,47 @@ struct PerServerConnectionTests {
 
   @MainActor
   @Test(requiresPatchedGhosttyKit)
+  func replacementShellUsesCurrentForwardedPaneDirectory() async throws {
+    let peer = try ForwardedPeer()
+    let paneID = PaneContentID("terminal")
+    var startNewShell: (() -> Void)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(peer.endpoint),
+      makeServerStatusView: { _, title, action in
+        if title == "Start New Shell" { startNewShell = action }
+        return NSView()
+      })
+    let originalDirectory = "/original"
+    let currentDirectory = "/moved"
+    adapter.forwardedShellCWDProvider = { id in id == paneID ? currentDirectory : nil }
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: paneID, paneIndex: 0,
+        requestedCWD: originalDirectory, remoteCWD: originalDirectory))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    defer { session.retire() }
+    try await peer.finishDetachedList()
+
+    attachSurface(adapter, paneID: paneID, session: session)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    #expect(try await readFrame(fd)?.cwd == originalDirectory)
+    try send(["type": "lost"], to: fd)
+    #expect(try await readFrame(fd) == nil)
+
+    let start = try #require(startNewShell)
+    start()
+    try await peer.answerInfo()
+    let replacementFD = try await peer.accept()
+    defer { close(replacementFD) }
+    try await peer.answerHello(replacementFD)
+    #expect(try await readFrame(replacementFD)?.cwd == currentDirectory)
+  }
+
+  @MainActor
+  @Test(requiresPatchedGhosttyKit)
   func failedForwardedLaunchCanBeRetried() async throws {
     let peer = try ForwardedPeer()
     let paneID = PaneContentID("terminal")

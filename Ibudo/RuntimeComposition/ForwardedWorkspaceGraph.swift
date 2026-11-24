@@ -27,7 +27,6 @@ final class ForwardedWorkspaceGraph {
 
   var ownsDisplayedGit: @MainActor () -> Bool = { false }
   private(set) var git: ForwardedGitRuntime?
-  private var ownerReportedDirectories: [PaneContentID: String] = [:]
 
   let id = UUID()
   let serverID: String
@@ -108,12 +107,15 @@ final class ForwardedWorkspaceGraph {
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
     onSessionMetadataChanged: { [weak self] in
-      guard let self, !retired, sessionPersistenceCoordinator.acceptsStructuralActions else {
-        return
-      }
-      sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "terminal.title")
+      guard let self, servicesAvailable else { return }
+      sessionPersistenceCoordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
     },
     onProjectionInvalidated: { [weak self] in self?.projection.refresh() },
+    onTerminalWorkingDirectoryReported: { [weak self] _, _, didMutateStore in
+      guard let self, didMutateStore else { return }
+      git?.scheduleReconcile()
+      files.reconcile()
+    },
     syncVisiblePaneContent: { [surfaceRegistry] tab, pane in
       surfaceRegistry.surface(for: tab)?.updatePaneContent(pane)
     })
@@ -193,8 +195,8 @@ final class ForwardedWorkspaceGraph {
       owner: .forwarded(onWriteFailure: onWriteFailure), viewState: viewState)
     sessionWriter.bindTerminalLifecycle(
       bootstrap: terminalBootstrap, registry: terminalRuntimeRegistry, connection: serverConnection)
-    let plan = try SessionRestorePlanner(defaultTerminalCWD: home).plan(
-      from: viewState.load(layout.snapshot.storageRows), restoreOnStartup: .lastSession)
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: home, usesReportedCWDForRelaunch: false)
+      .plan(from: viewState.load(layout.snapshot.storageRows), restoreOnStartup: .lastSession)
     restoredWindow = plan.window
     let launchState = AppShellRestorer.makeWorkspaceStoreLaunchState(
       RuntimeLaunchWorkspaceStoreInputs(
@@ -208,19 +210,12 @@ final class ForwardedWorkspaceGraph {
     bindManagedSSH()
 
     terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
-      guard let self, !retired, sessionPersistenceCoordinator.acceptsStructuralActions else {
-        return
-      }
+      guard let self, servicesAvailable else { return }
       switch signal {
       case .title: terminalMetadata.handle(signal, for: paneID)
       case .workingDirectory(let report):
-        let path = ownerReportedDirectory(report)
-        guard report.isEmpty || path != nil, ownerReportedDirectories[paneID] != path else {
-          return
-        }
-        ownerReportedDirectories[paneID] = path
-        git?.scheduleReconcile()
-        files.reconcile()
+        guard let path = ownerReportedDirectory(report) else { return }
+        terminalMetadata.recordAcceptedWorkingDirectory(path, for: paneID)
       default: break
       }
     }
@@ -239,6 +234,10 @@ final class ForwardedWorkspaceGraph {
         if status == .offline { onOffline() }
       }
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
+      ghostty.forwardedShellCWDProvider = { [workspaceStore] paneID in
+        workspaceStore.workspace(containingPaneContentID: paneID)?.tabStore
+          .terminalPaneLocation(for: paneID)?.effectiveCWD
+      }
     }
     if launchState.initialTerminalLaunchMode == .deferRestoredSession,
       let records = AppShellRestorer.restoredWorkspaceRecords(from: plan)
@@ -313,7 +312,7 @@ final class ForwardedWorkspaceGraph {
 
   func ownerDirectory(for pane: PaneContentRecord) -> (path: String?, source: TerminalContextCWDSource)? {
     guard pane.kind == .terminal, let stored = pane.terminalContext else { return nil }
-    let reported = ownerReportedDirectories[pane.id] ?? stored.reportedCWD
+    let reported = stored.reportedCWD
     let cwd = [reported, stored.requestedCWD, handshake.info.home].compactMap { $0 }
       .first { $0.hasPrefix("/") && !$0.utf8.contains(0) }
     return (cwd, cwd == reported ? .shellReported : .requested)

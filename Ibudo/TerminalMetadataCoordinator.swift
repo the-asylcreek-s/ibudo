@@ -160,16 +160,7 @@ final class TerminalMetadataCoordinator {
     }
     switch policy.acceptWorkingDirectory(cwd) {
     case .accepted(let acceptedCWD):
-      let ownerStore = store(for: paneContentID)
-      let didMutateStore = ownerStore.recordTerminalReportedCWD(acceptedCWD, for: paneContentID)
-      terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
-        snapshot.reportedCWD = acceptedCWD
-      }
-      if didMutateStore {
-        onSessionMetadataChanged()
-      }
-      onTerminalWorkingDirectoryReported(paneContentID, acceptedCWD, didMutateStore)
-      recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
+      recordAcceptedWorkingDirectory(acceptedCWD, for: paneContentID)
     case .ignored(let reason):
       recordTrace(
         "terminal.metadata.cwd_ignored",
@@ -177,6 +168,18 @@ final class TerminalMetadataCoordinator {
         metadataAttributes: ["terminal_metadata_ignore_reason": reason]
       )
     }
+  }
+
+  func recordAcceptedWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
+    let didMutateStore = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
+    terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
+      snapshot.reportedCWD = cwd
+    }
+    if didMutateStore {
+      onSessionMetadataChanged()
+    }
+    onTerminalWorkingDirectoryReported(paneContentID, cwd, didMutateStore)
+    recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
   }
 
   private func handleTitle(_ title: String, for paneContentID: PaneContentID) {
