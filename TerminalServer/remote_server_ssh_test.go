@@ -202,3 +202,36 @@ func TestRemoteSSHReportsSafeDiscoveryFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteSSHReportsConfigForwardFailure(t *testing.T) {
+	for _, fixture := range []struct{ name, stderr, code string }{
+		{"busy local port", "bind [127.0.0.1]:18080: Address already in use\r\n" +
+			"channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n" +
+			"Could not request local forwarding.\r\n", "ssh_config_forward_failed"},
+		{"refused remote port", "Error: remote port forwarding failed for listen port 18080\r\n", "ssh_config_forward_failed"},
+		{"Ibudo socket", "unix_listener: cannot bind to path $SOCKET: Address already in use\r\n" +
+			"Could not request local forwarding.\r\n", "ssh_failed"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			directory := t.TempDir()
+			socket := filepath.Join(directory, "s")
+			executable := filepath.Join(directory, "ssh")
+			stderr := strings.ReplaceAll(fixture.stderr, "$SOCKET", socket)
+			script := "#!/bin/sh\nprintf '%s' " + sshShellQuote(stderr) + " >&2\nexit 255\n"
+			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			process, err := startRemoteSSH(ctx, executable, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(process.stop)
+			_, failure := waitForRemoteSSH(ctx, socket, process)
+			if want := (remoteServerFailure{fixture.code, "connect"}); failure != want {
+				t.Fatalf("got %+v, want %+v", failure, want)
+			}
+		})
+	}
+}

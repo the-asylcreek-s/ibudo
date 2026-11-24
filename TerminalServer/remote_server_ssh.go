@@ -120,9 +120,15 @@ func remoteSSHFailure(stderr, fallback string) string {
 	case strings.Contains(stderr, "open failed: connect failed: Connection refused"),
 		strings.Contains(stderr, "open failed: connect failed: No such file or directory"):
 		return "server_not_running"
-	default:
-		return fallback
 	}
+	// Ibudo requests a local Unix socket, so TCP listeners and remote forwards come from SSH config.
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if strings.HasPrefix(line, "channel_setup_fwd_listener_tcpip: cannot listen to port: ") ||
+			strings.HasPrefix(line, "Error: remote port forwarding failed for listen ") {
+			return "ssh_config_forward_failed"
+		}
+	}
+	return fallback
 }
 
 func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
