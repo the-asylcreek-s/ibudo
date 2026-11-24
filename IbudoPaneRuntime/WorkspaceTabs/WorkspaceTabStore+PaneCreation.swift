@@ -8,11 +8,7 @@ extension WorkspaceTabStore {
     paneID: PaneContentID? = nil, slotID reservedSlotID: PaneSlotID? = nil
   ) -> ReservedPanePlaceholder {
     let targetTabID = tabID ?? selectedTabID
-    let availableSlotID = reservedSlotID.flatMap { slotID in
-      let tab = tabs.first { $0.id == targetTabID }
-      return tab?.layoutState.slotRecords.contains { $0.id == slotID } == true ? nil : slotID
-    }
-    let slotID = availableSlotID ?? PaneSlotID("slot-\(nextPaneSlotIndex)")
+    let slotID = reservedSlotID ?? PaneSlotID("slot-\(nextPaneSlotIndex)")
     nextPaneSlotIndex += 1
     let paneContent = makeLocalTerminalPaneContent(
       inheritingFrom: sourcePaneContentID,

@@ -60,8 +60,13 @@ enum SessionLayoutActionReplay {
     } else if request.id != "workspace.create" {
       guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) })
         ?? context.workspaceTab?.id,
-        store.workspace(containingTabID: tabID) != nil
+        let owner = store.workspace(containingTabID: tabID),
+        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID })
       else { throw refusal }
+      if request.id == "pane.split_right" || request.id == "pane.split_down",
+        let slotID = value("new_slot_id", request),
+        tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slotID })
+      { throw refusal }
     }
   }
 
