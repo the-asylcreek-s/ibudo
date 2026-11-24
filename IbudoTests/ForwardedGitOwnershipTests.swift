@@ -13,7 +13,7 @@ import XCTest
 @MainActor
 final class ForwardedGitOwnershipTests: XCTestCase {
   func testForwardedGitUsesOwnerAtSameRoot() async throws {
-    let fixture = try await makeLocalGitFixture()
+    let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let localRuntime = fixture.runtime
     let runtime = fixture.servers
     let local = fixture.local
@@ -377,13 +377,14 @@ final class ForwardedGitOwnershipTests: XCTestCase {
   }
 
   private func makeLocalGitFixture(
-    ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil
+    ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil, ownerReportsDirectory: Bool = false
   ) async throws -> LocalGitFixture {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = ServerIdentity(serverID: "mini", epoch: "owner-process")
     let viewer = ServerIdentity(serverID: "viewer", epoch: "viewer-process")
     let session = SessionPersistenceTransport(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")]
+        + (ownerReportsDirectory ? [.mutation("directory")] : [])
         + (ownerPreviewText == nil ? [] : [.mutation("preview")]),
       identity: owner)
     let remote = GitOwnerFixture(
