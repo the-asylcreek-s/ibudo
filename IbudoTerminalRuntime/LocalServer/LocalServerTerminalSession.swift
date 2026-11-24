@@ -41,7 +41,8 @@ final class LocalServerTerminalSession {
   private var proposedSize: (grid: Grid, cells: CellSize)?
   private(set) var presentationGrid: Grid?
   var onPresentationGridChanged: (() -> Void)?
-  private var waitingForGrid: (grid: Grid, finish: (Bool) -> Void)?
+  private var waitingForGrid: (timeout: Task<Void, Never>, finish: (Bool) -> Void)?
+  private var gridWaitBypassedFor: Grid?
   private var surfaceAttached = false
   private var retired = false
   private var terminating = false
@@ -175,10 +176,8 @@ final class LocalServerTerminalSession {
   func acknowledge(columns: Int, rows: Int) {
     let grid = Grid(columns: columns, rows: rows)
     acknowledgedGrid = grid
-    if waitingForGrid?.grid == grid, let waitingForGrid {
-      self.waitingForGrid = nil
-      waitingForGrid.finish(true)
-    }
+    if gridWaitBypassedFor == grid { gridWaitBypassedFor = nil }
+    finishWaitingForGrid(deliver: true)
     if connection != nil, presentationGrid == nil {
       sendResize(grid)
     } else if connection == nil {
@@ -480,14 +479,21 @@ final class LocalServerTerminalSession {
   }
 
   private func resetSizeOwnership() {
-    waitingForGrid?.finish(false)
-    waitingForGrid = nil
+    finishWaitingForGrid(deliver: false)
+    gridWaitBypassedFor = nil
     sizeOwner = nil
     proposedSize = nil
     if presentationGrid != nil {
       presentationGrid = nil
       onPresentationGridChanged?()
     }
+  }
+
+  private func finishWaitingForGrid(deliver: Bool) {
+    guard let waitingForGrid else { return }
+    self.waitingForGrid = nil
+    waitingForGrid.timeout.cancel()
+    waitingForGrid.finish(deliver)
   }
 
   private var reconnectingMessage: String {
@@ -593,22 +599,40 @@ final class LocalServerTerminalSession {
     if type == "snapshot" || type == "status" {
       let previousGrid = presentationGrid
       applySizeObservation(event)
+      if presentationGrid != previousGrid { gridWaitBypassedFor = nil }
       if presentationGrid != previousGrid, let onPresentationGridChanged {
         // Finish bytes from the previous grid before asking AppKit to resize.
         let eventGeneration = generation
         memory.waitForPendingOutput()
+        // A detach closes this stream. Its replacement starts with a fresh snapshot.
         guard generation == eventGeneration, surfaceAttached else { return }
         onPresentationGridChanged()
       }
     }
     if (wasFollowing || presentationGrid != nil), onPresentationGridChanged != nil,
-      let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid
+      let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid,
+      gridWaitBypassedFor != expectedGrid
     {
-      // The reader stays backpressured until Ghostty's IO thread has taken the
-      // resize. That callback runs under the same lock as output parsing.
+      // Ghostty can coalesce this resize with a newer one. Either callback
+      // confirms the IO thread took a resize under the output parser's lock.
       deferred = true
-      waitingForGrid = (expectedGrid, { [weak self] ready in
-        if ready { self?.receiveOutput(event, type: type) }
+      let timeout = Task { @MainActor [weak self] in
+        // Allow plenty of time for Ghostty's 25 ms coalescing window, then
+        // release the reader even if the view never reports a resize.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        if let self {
+          finishWaitingForGrid(deliver: true)
+        } else {
+          delivered()
+        }
+      }
+      waitingForGrid = (timeout, { [weak self] ready in
+        if ready, let self {
+          // Keep subsequent frames moving while this grid remains unresolved.
+          if acknowledgedGrid != expectedGrid { gridWaitBypassedFor = expectedGrid }
+          receiveOutput(event, type: type)
+        }
         delivered()
       })
       return

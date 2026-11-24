@@ -288,6 +288,21 @@ final class TerminalHostContainerView: NSView {
     window?.makeFirstResponder(hostedView)
   }
 
+  override func rightMouseDown(with event: NSEvent) {
+    claimSizeFromHostedTerminal()
+    super.rightMouseDown(with: event)
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    claimSizeFromHostedTerminal()
+    super.otherMouseDown(with: event)
+  }
+
+  private func claimSizeFromHostedTerminal() {
+    guard hostedViewIsAttached else { return }
+    (hostedView as? any TerminalPaneHostView)?.claimSizeForUserInput()
+  }
+
   private func routeResizeIfNeeded() {
     let size = bounds.size
     guard size.width > 0, size.height > 0 else {

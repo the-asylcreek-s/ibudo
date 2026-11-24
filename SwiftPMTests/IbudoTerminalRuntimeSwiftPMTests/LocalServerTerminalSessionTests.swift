@@ -8,7 +8,8 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
-  @Test func snapshotWaitsForTheReportedGrid() throws {
+  @Test(arguments: [60, 70])
+  func snapshotWaitsForTheSurfaceToAcknowledgeAResize(columns: Int) {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
       terminalID: "shared", cwd: nil, environment: [:])
@@ -25,10 +26,31 @@ struct LocalServerTerminalSessionTests {
     ) { delivered = true }
     #expect(applied == [.init(columns: 60, rows: 20)])
     #expect(!session.acceptsInput && !delivered)
-    session.acknowledge(columns: 80, rows: 24)
-    #expect(!session.acceptsInput && !delivered)
-    session.acknowledge(columns: 60, rows: 20)
+    session.acknowledge(columns: columns, rows: 20)
     #expect(session.acceptsInput && delivered)
+    delivered = false
+    session.receive(Data(#"{"type":"output","data":"eQ=="}"#.utf8)) { delivered = true }
+    #expect(delivered)
+  }
+
+  @Test func snapshotIsDeliveredWithoutAResizeAcknowledgement() async throws {
+    let session = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      terminalID: "shared", cwd: nil, environment: [:])
+    defer { session.retire() }
+    session.attachSurface()
+    session.acknowledge(columns: 80, rows: 24)
+    session.onPresentationGridChanged = {}
+    var deliveries = 0
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":false,"cols":60,"rows":20,"data":"eA=="}"#.utf8)
+    ) { deliveries += 1 }
+    #expect(!session.acceptsInput && deliveries == 0)
+    try await waitUntil { session.acceptsInput && deliveries == 1 }
+    session.receive(Data(#"{"type":"output","data":"eQ=="}"#.utf8)) { deliveries += 1 }
+    #expect(deliveries == 2)
+    session.acknowledge(columns: 60, rows: 20)
+    #expect(deliveries == 2)
   }
 
   @Test func recreateUsesThePanesCurrentDirectory() throws {

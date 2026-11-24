@@ -21,6 +21,7 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
   private var paneBounds: NSRect?
   private var paneIsFlipped = false
+  private var handlingKeyDown = false
   private var serverSession: LocalServerTerminalSession? {
     adapter?.handles[paneContentID]?.localServerSession
   }
@@ -82,7 +83,15 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
     guard !Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) else { return }
     claimSizeForUserInput()
     if Self.isImagePasteKey(event), handleSpecialPaste() { return }
+    let wasHandlingKeyDown = handlingKeyDown
+    handlingKeyDown = true
+    defer { handlingKeyDown = wasHandlingKeyDown }
     super.keyDown(with: event)
+  }
+
+  override func insertText(_ string: Any, replacementRange: NSRange) {
+    if !handlingKeyDown { claimSizeForUserInput() }
+    super.insertText(string, replacementRange: replacementRange)
   }
 
   override func paste(_ sender: Any?) {
