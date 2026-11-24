@@ -102,6 +102,35 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(snapshot.records, [])
   }
 
+  func testFailedSQLiteReloadRetryKeepsStaleRecordsBeforeAnyQueryIsAccepted() async throws {
+    let fixture = try WatchReloadFixture()
+    defer { fixture.cleanup() }
+    try fixture.seedCompleted()
+    let replacement = fixture.replacement
+    try fixture.store.upsertRootStatus(
+      root: replacement, status: .queued, generation: replacement.indexGeneration,
+      contentRevision: replacement.contentRevision)
+    let failed = expectation(description: "Reload retry published failure")
+    let runtime = FileSearchRuntimeStore(
+      indexStore: fixture.store,
+      rebuildIndex: { Self.failedWatchScan($0) },
+      traceRecorder: RuntimeTraceRecorder(lineSink: { line in
+        if line.contains("\"name\":\"file.search.index_failed\"") { failed.fulfill() }
+      }))
+    defer { runtime.stop() }
+    await fixture.selectRoot(in: runtime)
+    await fulfillment(of: [failed], timeout: 5)
+
+    let snapshot = try XCTUnwrap(runtime.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.root, replacement)
+    XCTAssertFalse(snapshot.hasAcceptedQueryPresentation)
+    XCTAssertEqual(snapshot.status, .stale(.init(indexedCount: 1)))
+    XCTAssertEqual(snapshot.records.map(\.relativePath), ["Cached.swift"])
+    XCTAssertEqual(
+      try fixture.store.recordsForRoot(root: replacement, limit: 10).status,
+      .failed(.failedIndexing, nil))
+  }
+
   nonisolated private static func failedWatchScan(
     _ request: LocalFileSearchIndexRequest
   ) -> LocalFileSearchIndexResult {
@@ -418,8 +447,7 @@ extension FileSearchRuntimeTests {
 
     let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
     XCTAssertEqual(snapshot.records.map(\.relativePath), ["README.md"])
-    XCTAssertEqual(
-      snapshot.status, .failed(.failedIndexing, FileSearchIndexSummary(indexedCount: 1)))
+    XCTAssertEqual(snapshot.status, .stale(.init(indexedCount: 1)))
     let activities = await harness.activityDraftsSnapshot()
     let activity = try XCTUnwrap(activities.first)
     XCTAssertEqual(activities.map(\.eventType), ["file_search.rebuild.failed"])
@@ -484,6 +512,7 @@ extension FileSearchRuntimeTests {
 @MainActor
 private struct WatchReloadFixture {
   let directory: URL
+  private let database: AppDatabase
   let store: FileSearchIndexStore
   let context: FileTreeRootContext
   let root: FileSearchRootIdentity
@@ -493,7 +522,7 @@ private struct WatchReloadFixture {
     directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-watch-reload-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let database = try AppDatabase.open(at: directory.appendingPathComponent("search.sqlite"))
+    database = try AppDatabase.open(at: directory.appendingPathComponent("search.sqlite"))
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     store = FileSearchIndexStore(database: database)
     context = try fileTreeRootContext(rootPath: directory.path)
@@ -525,6 +554,7 @@ private struct WatchReloadFixture {
   }
 
   func cleanup() {
+    try? database.close()
     try? FileManager.default.removeItem(at: directory)
   }
 }
