@@ -425,6 +425,8 @@ public struct WorkspaceSwitcherViewState: Equatable, Sendable {
     case .succeeded:
       confirmation = nil
       isPopoverPresented = false
+    case .unavailable(let refusal) where refusal.diagnosticCode == "remote_workspace_offline":
+      confirmation = nil
     case .failed, .unavailable:
       break
     }
@@ -628,7 +630,16 @@ public struct WorkspaceSwitcherModel: Equatable, Sendable {
         diagnosticCode: "workspace_switcher_action_unavailable"
       )
     )
-    guard canPerform(action) else { return unavailable }
+    guard canPerform(action) else {
+      // An offline server has no rows. Let the runtime reject the pending confirmation.
+      if case .delete(let workspace, _) = action, case .confirmed = confirmation,
+        workspace.serverID != local.id,
+        !remotes.contains(where: { $0.id == workspace.serverID && $0.status == .connected })
+      {
+        return dispatchRemote?(action, confirmation) ?? unavailable
+      }
+      return unavailable
+    }
     if let request = localRequest(for: action) {
       return dispatchLocal(request, confirmation)
     }
