@@ -1054,6 +1054,7 @@ targets:
       - IbudoTests/ForwardedGitOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
+      - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
@@ -1253,7 +1254,6 @@ targets:
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/ServerSnippetsRuntimeTests.swift
-      - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift

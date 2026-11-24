@@ -164,7 +164,13 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 
 func startShutdownServer(t *testing.T, socket string) *exec.Cmd {
 	t.Helper()
+	return startShutdownServerWithExecutable(t, socket, os.Args[0])
+}
+
+func startShutdownServerWithExecutable(t *testing.T, socket, executable string) *exec.Cmd {
+	t.Helper()
 	cmd := shutdownServerCommand(context.Background(), socket)
+	cmd.Path = executable
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {

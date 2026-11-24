@@ -51,7 +51,7 @@ final class LocalServerStartup {
   }
 
   func restart() {
-    run {
+    run(afterOwnerRestart: phase == .ownedByAnotherCopy) {
       try await self.restartServer()
       for invalidate in self.didRestart { invalidate() }
       return nil
@@ -63,7 +63,10 @@ final class LocalServerStartup {
     run { nil }
   }
 
-  private func run(_ reach: @escaping () async throws -> LocalServerStartupPhase?) {
+  private func run(
+    afterOwnerRestart: Bool = false,
+    _ reach: @escaping () async throws -> LocalServerStartupPhase?
+  ) {
     guard task == nil else { return }
     phase = .starting
     task = Task {
@@ -84,8 +87,9 @@ final class LocalServerStartup {
         phase = .sessionRestartRequired
       } catch is LocalServerService.IncompatibleServer {
         phase = .incompatible
-      } catch ServerServiceError.remote(_, let message) {
-        phase = .failed(message)
+      } catch ServerServiceError.remote(let code, let message) {
+        phase = code == "local_owner_required" && !afterOwnerRestart
+          ? .ownedByAnotherCopy : .failed(message)
       } catch ServerServiceError.timeout {
         phase = .failed("The local server did not respond in time.")
       } catch ServerServiceError.disconnected {
