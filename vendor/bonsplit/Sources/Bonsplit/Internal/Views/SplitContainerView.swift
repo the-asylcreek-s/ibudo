@@ -3,6 +3,10 @@ import AppKit
 
 private var splitContainerProgrammaticSyncDepth = 0
 
+private protocol SplitDividerTracking: NSSplitViewDelegate {
+    func trackDividerDrag(_ track: () -> Void)
+}
+
 private class ThemedSplitView: NSSplitView {
     var customDividerColor: NSColor?
 
@@ -11,6 +15,15 @@ private class ThemedSplitView: NSSplitView {
     }
 
     override var isOpaque: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let tracker = delegate as? SplitDividerTracking else {
+            super.mouseDown(with: event)
+            return
+        }
+        // AppKit handles mouse-up inside its divider tracking loop.
+        tracker.trackDividerDrag { super.mouseDown(with: event) }
+    }
 }
 
 #if DEBUG
@@ -446,7 +459,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
 
     // MARK: - Coordinator
 
-    class Coordinator: NSObject, NSSplitViewDelegate {
+    class Coordinator: NSObject, SplitDividerTracking {
         var splitState: SplitState
         private var splitStateId: UUID
         private var minimumPaneWidth: CGFloat
@@ -464,6 +477,8 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         var isSyncingProgrammatically = false
         /// Track if user is actively dragging the divider
         var isDragging = false
+        private var isTrackingDivider = false
+        private var didMoveDivider = false
         /// Track child node types to detect structural changes
         var firstNodeType: SplitNode.NodeType
         var secondNodeType: SplitNode.NodeType
@@ -507,6 +522,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 initialDividerApplyAttempts = 0
                 isAnimating = false
                 isDragging = false
+                didMoveDivider = false
                 firstNodeType = newState.first.nodeType
                 secondNodeType = newState.second.nodeType
                 return
@@ -514,6 +530,28 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
 
             // Same split node; keep reference updated anyway.
             splitState = newState
+        }
+
+        func trackDividerDrag(_ track: () -> Void) {
+            isTrackingDivider = true
+            didMoveDivider = false
+            track()
+            isTrackingDivider = false
+            isDragging = false
+            guard didMoveDivider else { return }
+            didMoveDivider = false
+#if DEBUG
+            dlog("divider.dragEnd split=\(splitState.id.uuidString.prefix(5))")
+#endif
+            onGeometryChange?(false)
+        }
+
+        func updateDraggedDividerPosition(_ position: CGFloat) {
+            lastAppliedPosition = position
+            guard splitState.dividerPosition != position else { return }
+            didMoveDivider = true
+            splitState.dividerPosition = position
+            onGeometryChange?(true)
         }
 
         private func splitTotalSize(in splitView: NSSplitView) -> CGFloat {
@@ -818,14 +856,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                     normalizedPosition = 0.5
                 }
 
-                // Check if drag ended (mouse up)
                 let wasDragging = isDragging && leftDown
-                if let event = NSApp.currentEvent, event.type == .leftMouseUp {
-#if DEBUG
-                    dlog("divider.dragEnd split=\(splitState.id.uuidString.prefix(5))")
-#endif
-                    isDragging = false
-                }
 
                 // Only update the model when the user is actively dragging. For other resizes
                 // (window resizes, view reparenting, pane↔split structural updates), the model's
@@ -843,7 +874,9 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                     // Deferring to the next runloop turn would allow the transient frame to propagate
                     // through SwiftUI layout → ghostty terminal resize → reflow, causing content shifts.
                     self.syncPosition(statePosition, in: splitView)
-                    self.onGeometryChange?(false)
+                    if !isTrackingDivider {
+                        self.onGeometryChange?(false)
+                    }
                     return
                 }
 
@@ -855,10 +888,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                     "divider.dragUpdate split=\(splitState.id.uuidString.prefix(5)) normalized=\(String(format: "%.3f", normalizedPosition)) px=\(Int(dividerPosition.rounded())) available=\(Int(availableSize.rounded()))"
                 )
 #endif
-                self.splitState.dividerPosition = normalizedPosition
-                self.lastAppliedPosition = normalizedPosition
-                // Notify geometry change with drag state
-                self.onGeometryChange?(wasDragging)
+                updateDraggedDividerPosition(normalizedPosition)
             }
         }
 
