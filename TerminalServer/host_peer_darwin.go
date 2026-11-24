@@ -5,6 +5,7 @@ package main
 #include <Security/Security.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <bsm/audit.h>
+#include <libproc.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <stdlib.h>
@@ -224,6 +225,14 @@ func localPeerPID(conn *net.UnixConn) int {
 		return 0
 	}
 	return pid
+}
+
+func localProcessExecutable(pid int) string {
+	var path [C.PROC_PIDPATHINFO_MAXSIZE]C.char
+	if C.proc_pidpath(C.int(pid), unsafe.Pointer(&path[0]), C.uint32_t(len(path))) <= 0 {
+		return ""
+	}
+	return C.GoString(&path[0])
 }
 
 // LOCAL_PEERTOKEN identifies the socket owner, not each message sender. Evaluate

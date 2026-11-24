@@ -49,6 +49,68 @@ func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
 	}
 }
 
+func TestEnsureServerFromAnotherBundle(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "plain start"
+		if restart {
+			name = "explicit restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := serverProcessTestDir(t)
+			socket := filepath.Join(dir, "s")
+			ownerExecutable := filepath.Join(dir, "A.app/Contents/Helpers/IbudoServer.app/Contents/MacOS/IbudoServer")
+			replacementExecutable := filepath.Join(dir, "B.app/Contents/Helpers/IbudoServer.app/Contents/MacOS/IbudoServer")
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(executable)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{ownerExecutable, replacementExecutable} {
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owner := startShutdownServerWithExecutable(t, socket, ownerExecutable)
+			before, err := greet(socket)
+			if err != nil || before.Build != buildID || before.Replaced {
+				t.Fatalf("expected a running server of the same build: %+v, %v", before, err)
+			}
+
+			wantPID := owner.Process.Pid
+			checked, launched := false, false
+			id, outdated, err := ensureServerWith(socket, dir, replacementExecutable, restart, func(string, time.Time) error {
+				checked = true
+				return nil
+			}, func(socket, _ string, _ time.Time) (string, bool, error) {
+				launched = true
+				if err := syscall.Kill(owner.Process.Pid, 0); !errors.Is(err, syscall.ESRCH) {
+					t.Fatalf("old owner did not exit: %v", err)
+				}
+				replacement := startShutdownServerWithExecutable(t, socket, replacementExecutable)
+				wantPID = replacement.Process.Pid
+				hello, err := greet(socket)
+				return hello.ServerID, false, err
+			})
+			if err != nil || outdated || id == "" {
+				t.Fatalf("startup returned id=%q, outdated=%v, err=%v", id, outdated, err)
+			}
+			if checked != restart || launched != restart {
+				t.Fatalf("restart=%v, replacement checked=%v, replacement launched=%v", restart, checked, launched)
+			}
+			after, err := greet(socket)
+			if err != nil || after.ServerPID != wantPID || after.ServerID != id {
+				t.Fatalf("expected server PID %d and ID %q: %+v, %v", wantPID, id, after, err)
+			}
+		})
+	}
+}
+
 func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
 	for _, name := range []string{"ledger read failure", "corrupt ledger recovery"} {
 		t.Run(name, func(t *testing.T) {
@@ -86,7 +148,7 @@ func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
 			savedBuild := buildID
 			buildID = "replacement"
 			t.Cleanup(func() { buildID = savedBuild })
-			id, outdated, err := ensureServerWith(socket, dir, true, func(dir string, deadline time.Time) error {
+			id, outdated, err := ensureServerWith(socket, dir, candidate, true, func(dir string, deadline time.Time) error {
 				return runServerSelfCheck(candidate, dir, deadline)
 			}, func(socket, _ string, _ time.Time) (string, bool, error) {
 				if failing {
@@ -153,7 +215,7 @@ func TestRestartRefusesSpoofedPID(t *testing.T) {
 	}()
 
 	checked := false
-	_, _, err = ensureServerWith(socket, dir, true, func(string, time.Time) error {
+	_, _, err = ensureServerWith(socket, dir, "", true, func(string, time.Time) error {
 		checked = true
 		return nil
 	}, func(string, string, time.Time) (string, bool, error) {

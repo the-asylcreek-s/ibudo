@@ -68,10 +68,14 @@ func probeServer(path string) (event, error) {
 	if err != nil {
 		return event{}, err
 	}
-	if response.ProtocolVersion != protocolVersion || response.ServerID == "" {
+	if !serverCompatible(response) {
 		return event{}, errIncompatible
 	}
 	return response, nil
+}
+
+func serverCompatible(hello event) bool {
+	return hello.ProtocolVersion == protocolVersion && hello.ServerID != ""
 }
 
 // stopServer ends a running server, and with it every shell it owns.
@@ -174,13 +178,13 @@ func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
 }
 
 // ensureServer returns the ID of the server it found or started, and whether that
-// server was built from other sources than this helper or its executable was replaced. With restart, a server
-// that is outdated or incompatible is stopped and replaced instead.
+// server was built from other sources than this helper or its executable was replaced.
+// A restart replaces outdated servers, incompatible servers, and servers from another app bundle.
 func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
-	return ensureServerWith(socketPath, stateDir, restart, func(dir string, deadline time.Time) error {
-		executable, err := os.Executable()
-		if err != nil {
-			return err
+	executable, executableErr := os.Executable()
+	return ensureServerWith(socketPath, stateDir, executable, restart, func(dir string, deadline time.Time) error {
+		if executableErr != nil {
+			return executableErr
 		}
 		// A replacement that cannot launch must not stop the running owner.
 		if _, err := serverBundle(executable); err != nil {
@@ -190,7 +194,7 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 	}, launchServer)
 }
 
-func ensureServerWith(socketPath, stateDir string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
+func ensureServerWith(socketPath, stateDir, executable string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -216,9 +220,19 @@ func ensureServerWith(socketPath, stateDir string, restart bool, check func(stri
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
 	hello, err := probeServer(socketPath)
-	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
+	if restart && (err == nil || errors.Is(err, errIncompatible)) {
 		if running, conn, err := connectServer(socketPath); err == nil {
 			defer conn.Close()
+			peerPID := localPeerPID(conn)
+			replacementNeeded := !serverCompatible(running) || outdated(running)
+			if !replacementNeeded && peerPID == running.ServerPID {
+				currentBundle := ownerGUIForExecutable(executable)
+				runningBundle := ownerGUIForExecutable(localProcessExecutable(peerPID))
+				replacementNeeded = currentBundle != "" && runningBundle != "" && currentBundle != runningBundle
+			}
+			if !replacementNeeded {
+				return running.ServerID, false, nil
+			}
 			if err := check(stateDir, deadline); err != nil {
 				return "", false, err
 			}

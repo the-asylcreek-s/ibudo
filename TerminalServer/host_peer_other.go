@@ -8,3 +8,5 @@ import "net"
 func authenticateHostPeer(net.Conn) hostPeerAuthorization { return hostPeerAuthorization{} }
 
 func localPeerPID(*net.UnixConn) int { return 0 }
+
+func localProcessExecutable(int) string { return "" }
