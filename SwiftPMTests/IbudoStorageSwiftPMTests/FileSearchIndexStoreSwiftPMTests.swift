@@ -280,7 +280,7 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
-  func clearAllFileSearchRecordsRemovesOnlyDerivedFileSearchRows() throws {
+  func clearAllFileSearchRecordsRemovesOnlyDerivedFileSearchRows() async throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
@@ -293,16 +293,11 @@ struct FileSearchIndexStoreSwiftPMTests {
     try store.replaceRecords(root: root, generation: generation, records: [
       try record(rootPath: "/repo", relativePath: "A.swift", generation: generation)
     ])
-    let before = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let diagnostics = DatabaseSummaryStore(database: database)
+    let before = try await diagnostics.diagnostics(recoveryState: .opened)
 
     try store.clearAllFileSearchRecords()
-    let after = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let after = try await diagnostics.diagnostics(recoveryState: .opened)
 
     #expect(after.rowCounts["file_tree_index"] == 0)
     #expect(after.rowCounts["search_records"] == 0)
