@@ -39,15 +39,18 @@ func dispatchCloseActionIfAsync(
   refresh: @escaping @MainActor () -> Void,
   confirmAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool =
     RuntimeLaunchBootstrap.confirmAction,
-  showFailure: @escaping @MainActor (String) async -> Void = {
-    await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
-  }
+  showFailure: (@MainActor (String) async -> Void)? = nil
 ) -> ActionDispatchResult? {
   guard ["pane.close", "workspace_tab.close", "workspace.delete"].contains(request.id.rawValue),
     runtime.actionDispatcher.requiresAsyncDispatch(request)
   else { return nil }
   let target = runtime.remoteServers.routedActionTarget
   let workspaceIdentity = runtime.workspaceServicesIdentity
+  let isStillShown: @MainActor () -> Bool = { runtime.workspaceServicesIdentity == workspaceIdentity }
+  let showFailure = showFailure ?? { message in
+    await ImagePasteNotificationService.shared.notifyCloseFailure(
+      message: message, isStillShown: isStillShown)
+  }
   // The switcher can address a workspace that is not showing; its confirmation belongs to that request.
   let targetsShownWorkspace = target.isSameOwner(as: runtime.remoteServers.workspaceActionTarget)
   Task { @MainActor in
@@ -59,7 +62,7 @@ func dispatchCloseActionIfAsync(
           source: source, confirmation: confirmation, tracing: tracing)
         // A confirmation for a workspace that is no longer showing is dropped, not shown over another server's.
         if case .requiresConfirmation(let prompt) = initial,
-          !targetsShownWorkspace || runtime.workspaceServicesIdentity == workspaceIdentity,
+          !targetsShownWorkspace || isStillShown(),
           confirmAction(prompt)
         {
           result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -75,7 +78,7 @@ func dispatchCloseActionIfAsync(
             diagnosticCode: "managed_close_unconfirmed"))
       }
       observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
-      guard runtime.workspaceServicesIdentity == workspaceIdentity else { return }
+      guard isStillShown() else { return }
       refresh()
       switch result {
       case .unavailable(let unavailable):
