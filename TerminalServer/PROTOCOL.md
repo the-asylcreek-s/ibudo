@@ -339,6 +339,7 @@ reason codes can appear in a saved row where applicable.
 | `host_key` | OpenSSH reported failure to verify the host key. |
 | `key_login_required` | OpenSSH reported failed noninteractive authentication. |
 | `ssh_failed` | Connection, discovery, forwarding, or the initial handshake failed without a more specific diagnosis. |
+| `ssh_config_forward_failed` | OpenSSH exited unsuccessfully and reported a failed local TCP listener or a refused remote forward from the host's SSH config. |
 | `server_not_running` | Discovery found no socket, or OpenSSH reported a refused or missing remote Unix socket. |
 | `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
 | `remote_version_lower` | The remote has the lower version in the first failed comparison. |

@@ -192,7 +192,7 @@ func TestRemoteServersHostService(t *testing.T) {
 func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 	for _, fixture := range remoteVersionFixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			fake, _, versions := fakeRemoteSSH(t)
+			fake, _, versions := fakeRemoteSSH(t, "")
 			setVersions := func(terminal, host int) {
 				t.Helper()
 				if err := os.WriteFile(versions, fmt.Appendf(nil, "%d %d", terminal, host), 0600); err != nil {
