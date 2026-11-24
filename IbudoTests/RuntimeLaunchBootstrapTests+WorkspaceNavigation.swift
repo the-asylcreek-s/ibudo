@@ -121,6 +121,39 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
   }
 
+  func testWorkspaceSelectionChangesFocusToTheSelectedPane() throws {
+    let runtime = try Self.runtime()
+    let baseWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let baseStore = runtime.selectedWorkspaceTabStore
+    _ = baseStore.createTab()
+    let basePaneID = try XCTUnwrap(baseStore.selectedTab?.focusState.selectedPaneContentID)
+
+    func dispatch(_ id: ActionID, payload: [String: ActionPayload] = [:]) {
+      let result = runtime.actionDispatcher.dispatch(
+        ActionRequest(id: id, payload: payload),
+        context: runtime.currentActionContext(focusedWindowID: "main-window")
+      )
+      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: id)))
+    }
+
+    dispatch("workspace.create", payload: ["name": .string("Feature")])
+    let featureWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let featurePaneID = try XCTUnwrap(
+      runtime.selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, featurePaneID)
+
+    dispatch("workspace.select", payload: ["workspace_id": .string(baseWorkspaceID.rawValue)])
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, basePaneID)
+    dispatch("workspace.next")
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, featurePaneID)
+    dispatch("workspace.previous")
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, basePaneID)
+
+    dispatch("workspace.next")
+    dispatch("workspace.delete", payload: ["workspace_id": .string(featureWorkspaceID.rawValue)])
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, basePaneID)
+  }
+
   func testWorkspaceNavigationRejectsStaleCapturedContextAndSingleWorkspace() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
