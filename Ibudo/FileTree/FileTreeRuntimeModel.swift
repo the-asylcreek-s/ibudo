@@ -145,7 +145,7 @@ final class FileTreeRuntimeModel {
       guard hasSameLoadIdentity(as: rootContext) else {
         return rootResult.accepted
       }
-      guard shouldRevalidateCachedExpandedDirectory(path: directoryPath) else {
+      guard shouldRevalidateExpandedDirectory(path: directoryPath) else {
         continue
       }
       _ = await loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
@@ -258,15 +258,16 @@ final class FileTreeRuntimeModel {
     )
   }
 
-  private func shouldRevalidateCachedExpandedDirectory(path: String) -> Bool {
-    guard
-      currentRequestIdentities[path] == nil,
-      isExpandedDirectoryPath(path),
-      case .loaded = state.directoryStates[path]
-    else {
+  private func shouldRevalidateExpandedDirectory(path: String) -> Bool {
+    guard currentRequestIdentities[path] == nil, isExpandedDirectoryPath(path) else {
       return false
     }
-    return true
+    switch state.directoryStates[path] {
+    case nil, .loaded:
+      return true
+    default:
+      return false
+    }
   }
 
   @discardableResult

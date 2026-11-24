@@ -420,6 +420,33 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 		!slices.Contains(next.InvalidatedDirectories, "Collapsed/Deep/Temporary") {
 		t.Fatalf("deep mkdir should report precise paths: %+v %s", next, code)
 	}
+
+	cursor = next.After
+	destination := filepath.Join(deep, "Renamed")
+	if err := os.Rename(expanded, destination); err != nil {
+		t.Fatal(err)
+	}
+	var directories []string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		next, code = watch(cursor, time.Until(deadline))
+		if code == "cancelled" {
+			break
+		}
+		if code != "" || !next.Changed || next.Directories == nil || next.After <= cursor {
+			t.Fatalf("directory rename watch: %+v %s", next, code)
+		}
+		t.Logf("directory rename reported directories %v and invalidated subtrees %v",
+			next.Directories, next.InvalidatedDirectories)
+		cursor = next.After
+		directories = append(directories, next.Directories...)
+		oldSide := slices.Contains(directories, ".") || slices.Contains(directories, "Expanded")
+		newSide := slices.Contains(directories, "Collapsed/Deep") || slices.Contains(directories, "Collapsed/Deep/Renamed")
+		if oldSide && newSide {
+			return
+		}
+	}
+	t.Fatalf("directory rename should cover both sides: %v", directories)
 }
 
 func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {
