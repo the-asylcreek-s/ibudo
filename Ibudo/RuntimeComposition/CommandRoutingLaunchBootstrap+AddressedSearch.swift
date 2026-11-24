@@ -50,7 +50,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       cached.root.rootPath == root, cached.root.sourcePaneContentID == pane.id,
       !cached.records.isEmpty
     {
-      return cached
+      return (cached.root, cached.records)
     }
 
     guard !query.normalized.isEmpty else { return nil }

@@ -248,10 +248,12 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
 public struct RootSearchSection: Equatable, Sendable {
   public let title: String
   public let rows: [RootSearchRow]
+  public let note: String?
 
-  public init(title: String, rows: [RootSearchRow]) {
+  public init(title: String, rows: [RootSearchRow], note: String? = nil) {
     self.title = title
     self.rows = rows
+    self.note = note
   }
 }
 
