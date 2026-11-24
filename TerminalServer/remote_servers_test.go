@@ -178,7 +178,9 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatalf("offline: %+v", offline)
 	}
 	second := nextAttempt()
-	waitStatus("connected")
+	if reconnected := waitStatus("connected"); reconnected.Color != "#FFFFFF" {
+		t.Fatalf("color lost on reconnect: %+v", reconnected)
+	}
 
 	registry.close()
 	<-second.closed

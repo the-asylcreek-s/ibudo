@@ -186,8 +186,12 @@ on a fresh connection selects service mode:
 The server sends one newline-delimited reply, then closes the connection:
 
 ```json
-{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"],"hostDefaults":true}}}
+{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"deviceKind":"mini","hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"],"hostDefaults":true}}}
 ```
+
+`deviceKind` is optional: `laptop`, `desktop`, `mini`, `studio`, `pro`, or
+`server`, read once at startup from the macOS IORegistry `product-name`
+(`server` elsewhere or when unknown).
 
 `server.info` advertises `hostDefaults: true` when the server supports
 host-owned launches. Forwarded terminal clients require this capability before
@@ -305,21 +309,25 @@ as opaque text and leaves terminal closing to the app.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-and `servers.remove`. All four require the expected local host identity.
-Any peer can list. The three mutations require the direct signed owner GUI.
+`servers.remove`, and `servers.setColor`. All five require the expected local
+host identity. Any peer can list. The four mutations require the direct signed
+owner GUI.
 Send these requests to the viewing Mac's local server.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `servers.list` | `{}` | `{"local":{"hostname":"book","protocolVersion":3,"build":"..."},"servers":[row]}`. Build is optional. An empty registry returns `"servers":[]`. |
+| `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>"}` | A saved row. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt or for an absent row succeeds without starting another attempt. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
+| `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 
 Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
-Optional fields are `profileLabel` and `target` from the most recently loaded
-SSH profile, and `hostname`, `protocolVersion`, and `build` from the last
-verified probe in this process. Status is `connecting`, `connected`, or
+Optional fields are `color` (`#RRGGBB`, owner GUI only), `profileLabel` and
+`target` from the most recently loaded SSH profile, and `hostname`,
+`protocolVersion`, `build`, and `deviceKind` from the last verified probe in
+this process. A row gets the least-used default colour on its first successful
+connection and keeps it across reconnects. Status is `connecting`, `connected`, or
 `offline`. Offline rows have `reason: {"code":"..."}`. A connecting row can
 retain its last offline reason. Only connected rows have
 `endpoint: {"socketPath":"<absolute local path>","epoch":"<remote process ID>"}`.
@@ -376,7 +384,8 @@ forward forces `ClearAllForwardings=no` to keep its `-L`, so forwards from the
 SSH config also open on it. A socket path containing `:`, `\` or `${` is refused.
 
 The daemon writes version 1 `remote-servers.json` in its state directory.
-It persists only row ID, profile ID, display name, and installation ID. A
+It persists only row ID, profile ID, display name, installation ID, and
+colour. A
 malformed or unreadable file leaves this registry unavailable. The daemon
 reloads saved rows at startup and retries with increasing delays up to 30
 seconds. While connected, it uses fresh Unix connections for `hello` and
