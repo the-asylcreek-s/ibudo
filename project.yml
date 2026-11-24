@@ -427,6 +427,7 @@ targets:
           - PassiveSessionLayoutInstallTests.swift
           - ServerLoginStartupTests.swift
           - LiveSessionLayoutTests.swift
+          - LiveSessionLayoutTests+ConcurrentSplits.swift
           - LiveSessionLayoutTests+PaneDirectories.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
@@ -806,6 +807,7 @@ targets:
       - IbudoTests/PassiveSessionLayoutInstallTests.swift
       - IbudoTests/ServerLoginStartupTests.swift
       - IbudoTests/LiveSessionLayoutTests.swift
+      - IbudoTests/LiveSessionLayoutTests+ConcurrentSplits.swift
       - IbudoTests/LiveSessionLayoutTests+PaneDirectories.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift

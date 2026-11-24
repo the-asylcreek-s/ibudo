@@ -964,7 +964,7 @@ final class LiveSessionLayoutTests: XCTestCase {
 }
 
 @MainActor
-private func eventually(
+func eventually(
   _ file: StaticString = #filePath, _ line: UInt = #line, _ condition: () async -> Bool
 ) async throws {
   for _ in 0..<200 {
