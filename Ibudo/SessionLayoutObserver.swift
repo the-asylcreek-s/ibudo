@@ -77,6 +77,8 @@ extension IbudoRuntime {
         reconcileBrowserRuntimes()
         scheduleDiffRuntimeReconcile()
         scheduleFileTreeRuntimeReconcile()
+        // An installed directory can move the focused terminal to another repository.
+        scheduleGitFocusedRepoRuntimeReconcile()
       })
   }
 }

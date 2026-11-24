@@ -271,6 +271,7 @@ final class ForwardedWorkspaceGraph {
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
+      git?.scheduleReconcile()
       files.reconcile()
     }, reload: reload)
   }
