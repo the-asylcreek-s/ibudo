@@ -174,6 +174,21 @@ final class FileTreeRuntimeModel {
     await loadResult(directoryPath: path, forFileWatch: true).loadedSuccessfully
   }
 
+  func invalidateDirectoryListings(for event: LocalFileWatchEvent) {
+    guard !event.invalidatedDirectories.isEmpty else { return }
+    let paths = state.directoryStates.keys.filter(event.invalidatesDirectory(at:))
+    for path in paths {
+      state.directoryStates[path] = nil
+      state.refreshIdentities[path] = nil
+      state.refreshFailures[path] = nil
+      currentRequestIdentities[path] = nil
+      if path == state.rootContext?.rootPath {
+        state.directoryState = .idle
+      }
+    }
+    presentationRetention.invalidateListings(where: event.invalidatesDirectory(at:))
+  }
+
   func close() {
     isClosed = true
     target = nil
@@ -200,33 +215,9 @@ final class FileTreeRuntimeModel {
     let directories = [path] + expandedDirectoryPathsForReload().filter { $0.hasPrefix(path + "/") }
     for directory in directories {
       guard hasSameLoadIdentity(as: rootContext) else { return }
-      guard isExpandedDirectoryPath(directory), shouldLoadExpandedDirectory(path: directory) else {
-        continue
-      }
+      guard isExpandedDirectoryPath(directory) else { continue }
+      // A pending request may have read the directory before it was collapsed.
       _ = await loadResult(directoryPath: directory, forFileWatch: hasAcceptedListing(at: directory))
-    }
-  }
-
-  @discardableResult
-  func shouldLoadExpandedDirectory(path: String) -> Bool {
-    guard let rootContext = state.rootContext else {
-      return false
-    }
-    let directoryPath: String
-    do {
-      directoryPath = try FileTreePolicy.validateLocalAbsolutePath(path)
-      guard try FileTreePolicy.isLexicallyContained(path: directoryPath, root: rootContext.rootPath)
-      else {
-        return false
-      }
-    } catch {
-      return false
-    }
-    switch state.directoryStates[directoryPath] {
-    case nil, .idle, .failed, .unavailable, .loaded:
-      return currentRequestIdentities[directoryPath] == nil
-    case .loading:
-      return false
     }
   }
 

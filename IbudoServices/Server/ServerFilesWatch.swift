@@ -18,6 +18,7 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
           let after: UInt64
           let changed: Bool
           let directories: [String]?
+          let invalidatedDirectories: [String]?
         }
         var after: UInt64 = 0
         var previousOwner: ServerIdentity?
@@ -41,9 +42,11 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
             {
               let root = scope.watchRootPath
               let prefix = root == "/" ? root : root + "/"
+              let absolutePath: (String) -> String = { $0 == "." ? root : prefix + $0 }
               continuation.yield(.rawEvent(
                 scope: scope, kind: .directoryChanges,
-                changedPaths: directories.map { $0 == "." ? root : prefix + $0 }))
+                changedPaths: directories.map(absolutePath),
+                invalidatedDirectories: (change.invalidatedDirectories ?? []).map(absolutePath)))
             } else if after == 0 || change.changed {
               let path: String
               switch scope {

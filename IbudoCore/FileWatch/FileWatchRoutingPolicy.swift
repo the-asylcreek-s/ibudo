@@ -146,7 +146,12 @@ public enum FileWatchRoutingPolicy {
     let directoryPaths: [String]
 
     if event.kind == .directoryChanges {
-      directoryPaths = event.changedPaths.filter { path in
+      let invalidatedExpandedDirectories: [String] = event.invalidatedDirectories.isEmpty
+        ? [] : panelState.expandedEntryIDs.compactMap { entryID in
+          let path = absolutePath(rootPath: scope.rootPath, entryID: entryID)
+          return event.invalidatesDirectory(at: path) ? path : nil
+        }
+      directoryPaths = (event.changedPaths + invalidatedExpandedDirectories).filter { path in
         path == scope.rootPath || FileTreePolicy.isExpandedDirectoryPath(
           path, rootPath: scope.rootPath, expandedEntryIDs: panelState.expandedEntryIDs)
       }.sorted()

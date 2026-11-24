@@ -49,6 +49,9 @@ final class ServerFilesServiceTests: XCTestCase {
         let after = payload["after"] as! Int
         var reply: [String: Any] = ["after": after + 1, "changed": after != 0]
         reply["directories"] = watchedDirectories
+        if watchedDirectories?.contains("Expanded") == true {
+          reply["invalidatedDirectories"] = ["Expanded"]
+        }
         value = reply
       default: throw ServerServiceError.unsupported
       }
@@ -121,6 +124,7 @@ final class ServerFilesServiceTests: XCTestCase {
       XCTAssertEqual(baseline.kind, .rescan)
       XCTAssertEqual(change.kind, directories == nil ? .rescan : .directoryChanges)
       XCTAssertEqual(change.changedPaths, directories?.map { $0 == "." ? "/owner" : "/owner/" + $0 } ?? ["/owner"])
+      XCTAssertEqual(change.invalidatedDirectories, directories?.contains("Expanded") == true ? ["/owner/Expanded"] : [])
     }
   }
 

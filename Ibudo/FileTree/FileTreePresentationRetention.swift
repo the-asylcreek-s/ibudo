@@ -18,6 +18,15 @@ struct FileTreePresentationRetention {
     rootSnapshots[rootPath] != nil
   }
 
+  mutating func invalidateListings(where isInvalidated: (String) -> Bool) {
+    for (rootPath, snapshot) in rootSnapshots {
+      for directoryPath in snapshot.directoryListings.keys where isInvalidated(directoryPath) {
+        rootSnapshots[rootPath]?.directoryListings[directoryPath] = nil
+        rootSnapshots[rootPath]?.refreshFailures[directoryPath] = nil
+      }
+    }
+  }
+
   mutating func retain(state: FileTreePanelState, rootContext: FileTreeRootContext) {
     var directoryListings: [String: FileTreeDirectoryListing] = [:]
     for (directoryPath, directoryState) in state.directoryStates

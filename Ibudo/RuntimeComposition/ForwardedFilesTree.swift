@@ -113,6 +113,7 @@ final class ForwardedFilesTree {
         hasBaseline = true
         if event.kind == .directoryChanges {
           let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: model.state)
+          model.invalidateDirectoryListings(for: event)
           for key in decision.refreshKeys {
             guard !Task.isCancelled else { return }
             await model.refreshForFileWatch(path: key.directoryPath)

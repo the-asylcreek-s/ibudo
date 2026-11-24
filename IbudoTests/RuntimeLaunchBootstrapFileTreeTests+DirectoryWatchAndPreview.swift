@@ -406,6 +406,53 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(pathsAfterWatch.last, child.path)
   }
 
+  func testDirectoryReplacementRefreshesExpandedDescendantWithUnchangedPath() async throws {
+    let fixture = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: fixture) }
+    let root = fixture.appendingPathComponent("Root")
+    let sources = root.appendingPathComponent("Sources")
+    let nested = sources.appendingPathComponent("Nested")
+    let replacement = fixture.appendingPathComponent("Replacement")
+    let replacementNested = replacement.appendingPathComponent("Nested")
+    for folder in [nested, replacementNested] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    try Data().write(to: nested.appendingPathComponent("old.txt"))
+    try Data().write(to: replacementNested.appendingPathComponent("new.txt"))
+    let watcher = RuntimeFileWatchStarter(order: RuntimeFileWatchOrderRecorder())
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      defaultTerminalCWD: root.path,
+      localFileWatchStarter: { scope in await watcher.start(scope) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    await runtime.reconcileFileWatchSubscriptions()
+    let started = await watcher.waitForStartedCount(1)
+    let scope = try XCTUnwrap(started.last)
+    let model = try XCTUnwrap(runtime.fileTreeRuntimeStore.model(for: tabID))
+    model.toggleExpansion("Sources")
+    await model.loadOpenedDirectory(path: sources.path)
+    model.toggleExpansion("Sources/Nested")
+    await model.loadOpenedDirectory(path: nested.path)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[nested.path]), ["old.txt"])
+
+    try FileManager.default.moveItem(at: sources, to: fixture.appendingPathComponent("Original"))
+    try FileManager.default.moveItem(at: replacement, to: sources)
+    try await watcher.emit(
+      .directoryChanges, changedPaths: [root.path, sources.path],
+      invalidatedDirectories: [sources.path], scope: scope)
+    let refreshed = await waitUntil {
+      loadedEntryNames(in: model.state.directoryStates[nested.path]) == ["new.txt"]
+    }
+    XCTAssertTrue(refreshed)
+    XCTAssertEqual(model.state.expandedEntryIDs, ["Sources", "Sources/Nested"])
+  }
+
   func testWatchRescanInvalidatesFilesPresentationOnlyWhenRowsChange() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -683,12 +730,14 @@ private actor RuntimeFileWatchStarter {
   func emit(
     _ kind: LocalFileWatchEventKind,
     changedPaths: [String],
+    invalidatedDirectories: [String] = [],
     scope: LocalFileWatchScope
   ) async throws {
     let event = try LocalFileWatchEvent(
       scope: scope,
       kind: kind,
       changedPaths: changedPaths,
+      invalidatedDirectories: invalidatedDirectories,
       generation: .initial
     )
     continuations[scope]?.yield(.event(event))

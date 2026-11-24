@@ -12,7 +12,8 @@ public enum LocalFileWatchSourceItem: Sendable {
   case rawEvent(
     scope: LocalFileWatchScope,
     kind: LocalFileWatchEventKind,
-    changedPaths: [String]
+    changedPaths: [String],
+    invalidatedDirectories: [String] = []
   )
   case failure(LocalFileWatchFailure)
 }
@@ -41,13 +42,14 @@ public struct LocalFileWatchService: Sendable {
         var generation = LocalFileWatchGeneration.initial
         for await item in sourceStream {
           switch item {
-          case .rawEvent(let scope, let kind, let changedPaths):
+          case .rawEvent(let scope, let kind, let changedPaths, let invalidatedDirectories):
             do {
               generation = generation.next()
               let event = try LocalFileWatchEvent(
                 scope: scope,
                 kind: kind,
                 changedPaths: changedPaths,
+                invalidatedDirectories: invalidatedDirectories,
                 generation: generation,
                 emittedAt: Date()
               )

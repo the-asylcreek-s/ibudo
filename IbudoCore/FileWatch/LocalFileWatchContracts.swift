@@ -228,6 +228,7 @@ public struct LocalFileWatchEvent: Sendable, Codable, Equatable, Hashable {
   public let scope: LocalFileWatchScope
   public let kind: LocalFileWatchEventKind
   public let changedPaths: [String]
+  public let invalidatedDirectories: [String]
   public let generation: LocalFileWatchGeneration
   public let emittedAt: Date?
 
@@ -235,6 +236,7 @@ public struct LocalFileWatchEvent: Sendable, Codable, Equatable, Hashable {
     scope: LocalFileWatchScope,
     kind: LocalFileWatchEventKind,
     changedPaths: [String],
+    invalidatedDirectories: [String] = [],
     generation: LocalFileWatchGeneration,
     emittedAt: Date? = nil
   ) throws {
@@ -243,14 +245,24 @@ public struct LocalFileWatchEvent: Sendable, Codable, Equatable, Hashable {
     self.changedPaths = try changedPaths.map { changedPath in
       try LocalFileWatchPathPolicy.validateEventPath(changedPath, in: scope)
     }
+    self.invalidatedDirectories = try invalidatedDirectories.map {
+      try LocalFileWatchPathPolicy.validateEventPath($0, in: scope)
+    }
     self.generation = generation
     self.emittedAt = emittedAt
+  }
+
+  public func invalidatesDirectory(at path: String) -> Bool {
+    invalidatedDirectories.contains {
+      LocalFileWatchPathPolicy.isLexicallyContained(path: path, root: $0)
+    }
   }
 
   private enum CodingKeys: String, CodingKey {
     case scope
     case kind
     case changedPaths
+    case invalidatedDirectories
     case generation
     case emittedAt
   }
@@ -262,6 +274,8 @@ public struct LocalFileWatchEvent: Sendable, Codable, Equatable, Hashable {
       scope: try container.decode(LocalFileWatchScope.self, forKey: .scope),
       kind: try container.decode(LocalFileWatchEventKind.self, forKey: .kind),
       changedPaths: try container.decode([String].self, forKey: .changedPaths),
+      invalidatedDirectories: try container.decodeIfPresent(
+        [String].self, forKey: .invalidatedDirectories) ?? [],
       generation: try container.decode(LocalFileWatchGeneration.self, forKey: .generation),
       emittedAt: try container.decodeIfPresent(Date.self, forKey: .emittedAt)
     )

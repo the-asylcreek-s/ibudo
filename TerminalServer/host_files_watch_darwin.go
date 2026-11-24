@@ -28,12 +28,35 @@ typedef struct {
  int rescan;
  size_t directory_count;
  char *directories[64];
+ unsigned char invalidated[64];
 } FilesWatch;
 static int files_implicates(const char *path, const char *target) {
  if (!target) return 0;
  size_t length=strlen(path);
  return strcmp(path,target)==0 || (strncmp(path,target,length)==0 && target[length]=='/');
 }
+static void files_add_directory(FilesWatch *watch, const char *path, size_t length, int invalidate) {
+ if (watch->rescan) return;
+ for (size_t i = 0; i < watch->directory_count; i++) {
+  if (strlen(watch->directories[i]) == length && strncmp(watch->directories[i], path, length) == 0) {
+   if (invalidate) watch->invalidated[i] = 1;
+   return;
+  }
+ }
+ if (watch->directory_count == sizeof(watch->directories) / sizeof(watch->directories[0])) {
+  watch->rescan = 1;
+  return;
+ }
+ char *directory = strndup(path, length);
+ if (!directory) {
+  watch->rescan = 1;
+  return;
+ }
+ size_t index = watch->directory_count++;
+ watch->directories[index] = directory;
+ watch->invalidated[index] = invalidate;
+}
+
 static void files_record_directory(FilesWatch *watch, const char *path, FSEventStreamEventFlags flags) {
  if (watch->rescan) return;
  if (flags & (kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped |
@@ -58,19 +81,10 @@ static void files_record_directory(FilesWatch *watch, const char *path, FSEventS
   return;
  }
  size_t length = separator == path ? 1 : (size_t)(separator - path);
- for (size_t i = 0; i < watch->directory_count; i++) {
-  if (strlen(watch->directories[i]) == length && strncmp(watch->directories[i], path, length) == 0) return;
+ files_add_directory(watch, path, length, 0);
+ if (entry_changed && (flags & kFSEventStreamEventFlagItemIsDir)) {
+  files_add_directory(watch, path, strlen(path), 1);
  }
- if (watch->directory_count == sizeof(watch->directories) / sizeof(watch->directories[0])) {
-  watch->rescan = 1;
-  return;
- }
- char *directory = strndup(path, length);
- if (!directory) {
-  watch->rescan = 1;
-  return;
- }
- watch->directories[watch->directory_count++] = directory;
 }
 static void files_callback(ConstFSEventStreamRef stream, void *info, size_t count, void *paths, const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[]) {
  FilesWatch *watch=info;
@@ -141,7 +155,7 @@ import (
 )
 
 func waitHostFiles(ctx context.Context, path string, after uint64) (any, string) {
-	return waitHostFilesTarget(ctx, path, "", "", after, nil, true)
+	return waitHostFilesTarget(ctx, path, "", "", after, nil, false)
 }
 
 func waitHostFilesTarget(ctx context.Context, path, target, alias string, after uint64, exclusions []string, collectDirectories bool) (any, string) {
@@ -168,11 +182,13 @@ func waitHostFilesTarget(ctx context.Context, path, target, alias string, after 
 	defer C.files_free(watch)
 	finish := func() (any, string) {
 		snapshot := C.files_stop(watch)
+		directories, invalidated := filesWatchDirectories(watch, path)
 		return struct {
-			After       uint64   `json:"after"`
-			Changed     bool     `json:"changed"`
-			Directories []string `json:"directories"`
-		}{uint64(snapshot.revision), snapshot.changed != 0, filesWatchDirectories(watch, path)}, ""
+			After                  uint64   `json:"after"`
+			Changed                bool     `json:"changed"`
+			Directories            []string `json:"directories"`
+			InvalidatedDirectories []string `json:"invalidatedDirectories,omitempty"`
+		}{uint64(snapshot.revision), snapshot.changed != 0, directories, invalidated}, ""
 	}
 	deadline := time.NewTimer(24 * time.Second)
 	defer deadline.Stop()
@@ -197,23 +213,26 @@ func waitHostFilesTarget(ctx context.Context, path, target, alias string, after 
 
 // Nil requests a full rescan. An empty list carries a search invalidation
 // without any listing changes.
-func filesWatchDirectories(watch *C.FilesWatch, root string) []string {
+func filesWatchDirectories(watch *C.FilesWatch, root string) (paths, invalidated []string) {
 	if watch.collect_directories == 0 || watch.rescan != 0 {
-		return nil
+		return nil, nil
 	}
-	paths := make([]string, 0, int(watch.directory_count))
+	paths = make([]string, 0, int(watch.directory_count))
 	if watch.directory_count == 0 {
-		return paths
+		return paths, nil
 	}
 	root = filesWatchDiskPath(root)
-	for _, directory := range watch.directories[:int(watch.directory_count)] {
+	for index, directory := range watch.directories[:int(watch.directory_count)] {
 		relative, err := filepath.Rel(root, C.GoString(directory))
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return nil
+			return nil, nil
 		}
 		paths = append(paths, relative)
+		if watch.invalidated[index] != 0 {
+			invalidated = append(invalidated, relative)
+		}
 	}
-	return paths
+	return paths, invalidated
 }
 
 // FSEvents reports on-disk names. Keep symlink components in the alias so

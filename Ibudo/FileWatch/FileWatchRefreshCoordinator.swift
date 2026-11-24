@@ -45,6 +45,7 @@ final class FileWatchRefreshCoordinator {
 
   private let startWatching: StartWatching
   private let treeRefresh: TreeRefresh
+  private let invalidateTreeListings: TreeEventConsumed
   private let previewRefresh: PreviewRefresh
   private let treeEventConsumed: TreeEventConsumed
   private let watchStarted: WatchStarted
@@ -68,6 +69,7 @@ final class FileWatchRefreshCoordinator {
     scheduler: any FileWatchCoalescerScheduler = TaskFileWatchScheduler(),
     treeRefresh: @escaping TreeRefresh,
     previewRefresh: @escaping PreviewRefresh,
+    invalidateTreeListings: @escaping TreeEventConsumed = { _, _ in },
     treeEventConsumed: @escaping TreeEventConsumed = { _, _ in },
     watchStarted: @escaping WatchStarted = { _ in },
     trace: @escaping Trace = { _, _, _ in },
@@ -75,6 +77,7 @@ final class FileWatchRefreshCoordinator {
   ) {
     self.startWatching = startWatching
     self.treeRefresh = treeRefresh
+    self.invalidateTreeListings = invalidateTreeListings
     self.previewRefresh = previewRefresh
     self.treeEventConsumed = treeEventConsumed
     self.watchStarted = watchStarted
@@ -481,6 +484,9 @@ final class FileWatchRefreshCoordinator {
         return
       }
       let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: currentTreePanelState)
+      if !event.invalidatedDirectories.isEmpty {
+        invalidateTreeListings(scope, event)
+      }
       if decision.refreshKeys.isEmpty, event.kind == .directoryChanges {
         treeEventConsumed(scope, event)
         return
