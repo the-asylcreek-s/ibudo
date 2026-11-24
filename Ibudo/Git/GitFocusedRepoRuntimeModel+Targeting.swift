@@ -16,8 +16,16 @@ extension GitFocusedRepoTarget {
       && workspaceTabID == other.workspaceTabID
       && sourcePaneContentID == other.sourcePaneContentID
       && localCWD == other.localCWD
-      && cwdSource == other.cwdSource
+      && cwdSource.matchesGitDirectorySource(other.cwdSource)
       && terminalProviderGeneration == other.terminalProviderGeneration
+  }
+}
+
+extension TerminalContextCWDSource {
+  func matchesGitDirectorySource(_ other: Self) -> Bool {
+    self == other
+      || (self == .shellReported && other == .requested)
+      || (self == .requested && other == .shellReported)
   }
 }
 
