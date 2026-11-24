@@ -11,7 +11,6 @@ import XCTest
 
 extension CommandRoutingLaunchBootstrapTests {
   func testUnavailableBrowserShortcutPassesThroughToAppKit() throws {
-    _ = NSApplication.shared
     let actionID = ActionID("browser.back")
     let dispatchCount = DispatchCounter()
     let descriptor = ActionDescriptor(
