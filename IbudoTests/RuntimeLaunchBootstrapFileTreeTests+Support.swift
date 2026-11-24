@@ -5,9 +5,22 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
+import Observation
+import Synchronization
 import XCTest
 
 @testable import IbudoAppShell
+
+final class FileTreePublicationProbe: Sendable {
+  private let count = Mutex(0)
+
+  @MainActor
+  init(_ read: () -> Void) {
+    withObservationTracking(read, onChange: { [self] in count.withLock { $0 += 1 } })
+  }
+
+  var invalidations: Int { count.withLock { $0 } }
+}
 
 extension RuntimeLaunchBootstrapFileTreeTests {
   nonisolated func localProvider(workingDirectory: String) -> NvimTerminalContextProviderSnapshot {

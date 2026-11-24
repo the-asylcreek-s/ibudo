@@ -406,6 +406,71 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertEqual(pathsAfterWatch.last, child.path)
   }
 
+  func testWatchRescanInvalidatesFilesPresentationOnlyWhenRowsChange() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let watcher = RuntimeFileWatchStarter(order: RuntimeFileWatchOrderRecorder())
+    let trace = TraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: trace.enqueue),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileWatchStarter: { scope in await watcher.start(scope) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    await runtime.reconcileFileWatchSubscriptions()
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let scopes = await watcher.waitForStartedCount(1)
+    let scope = try XCTUnwrap(scopes.last)
+    let initialIndexSettled = await waitUntil {
+      !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
+    }
+    XCTAssertTrue(initialIndexSettled)
+    trace.clear()
+
+    let tree = FileTreePublicationProbe { _ = runtime.fileTreePanelPresentation() }
+    let search = FileTreePublicationProbe {
+      _ = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+    }
+    let git = FileTreePublicationProbe {
+      _ = runtime.gitFocusedRepoRuntimeStore.model(for: tabID)?.state
+      _ = nativeWorkspaceTabGitPanelTransientState(tabID: tabID, runtime: runtime)
+    }
+    let context = FileTreePublicationProbe {
+      _ = runtime.activeActionContext(focusedWindowID: "main-window")
+    }
+    try await watcher.emit(.rescan, changedPaths: [directory.path], scope: scope)
+    let refreshed = await waitUntil { trace.contains(#""name":"file.watch.refresh_completed""#) }
+    XCTAssertTrue(refreshed)
+    await runtime.drainFileWatchRefreshCoordinator()
+    XCTAssertEqual(tree.invalidations, 0, "An unchanged rescan invalidated Files presentation")
+    XCTAssertEqual(search.invalidations, 0, "A paced watch event invalidated search state")
+
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertTrue(trace.contains(#""reconciliation.disposition":"reused""#))
+    await runtime.reconcileGitFocusedRepoRuntime()
+    _ = runtime.activeActionContext(focusedWindowID: "main-window")
+    XCTAssertEqual(search.invalidations, 0, "Reusing the search snapshot invalidated search state")
+    XCTAssertEqual(git.invalidations, 0, "Stable Git reconcile invalidated Git state")
+    XCTAssertEqual(context.invalidations, 0, "Stable terminal context invalidated its dependencies")
+
+    let changed = FileTreePublicationProbe { _ = runtime.fileTreePanelPresentation() }
+    let file = directory.appendingPathComponent("new.txt")
+    try Data().write(to: file)
+    try await watcher.emit(.rescan, changedPaths: [file.path], scope: scope)
+    let updated = await waitUntil {
+      FileTreePanelModel(presentation: runtime.fileTreePanelPresentation()).visibleRows
+        .map(\.entry.name) == ["new.txt"]
+    }
+    XCTAssertTrue(updated, "A watched file appeared after the one-second test window")
+    XCTAssertEqual(changed.invalidations, 1)
+  }
+
   func testWatcherTreeRefreshFailureFromRuntimeModelRecordsWatcherDiagnostics() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -666,6 +731,47 @@ extension LocalFileWatchScope {
     case .previewPane(let scope):
       return "preview:\(scope.paneID.rawValue):\(scope.watchedFilePath)"
     }
+  }
+}
+
+extension ForwardedFilesOwnershipTests {
+  func testForwardedWatchKeepsIdenticalListingQuiet() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      files: ["/repo/existing.txt": "owner"])
+    await owner.notifyFileChange()
+    let (local, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    defer { local.remoteServers.activateLocal() }
+    let shown = graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+    guard case .succeeded = shown else { return XCTFail("Files refused: \(shown)") }
+
+    func waitForListings(_ count: Int) async throws -> Bool {
+      for _ in 0..<100 {
+        if await owner.fileRequests.filter({ $0 == "files.list" }).count >= count { return true }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      return false
+    }
+
+    let baselineRequested = try await waitForListings(2)
+    XCTAssertTrue(baselineRequested)
+    let tree = FileTreePublicationProbe { _ = local.fileTreePanelPresentation() }
+    await owner.notifyFileChange()
+    let unchangedRequested = try await waitForListings(3)
+    XCTAssertTrue(unchangedRequested)
+    await owner.notifyFileChange()
+    // The watch consumer reloads serially, so this request follows the unchanged reload.
+    let followUpRequested = try await waitForListings(4)
+    XCTAssertTrue(followUpRequested)
+    XCTAssertEqual(tree.invalidations, 0, "An unchanged forwarded rescan invalidated Files")
+
+    await owner.addFile("/repo/new.txt")
+    await owner.notifyFileChange()
+    let changed = await waitUntil {
+      FileTreePanelModel(presentation: local.fileTreePanelPresentation()).visibleRows
+        .map(\.entry.name) == ["existing.txt", "new.txt"]
+    }
+    XCTAssertTrue(changed, "A watched owner file appeared after the one-second test window")
   }
 }
 

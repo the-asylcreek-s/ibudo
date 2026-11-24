@@ -111,7 +111,7 @@ final class ForwardedFilesTree {
         // The first replay closes the gap between listing and subscription.
         if hasBaseline || scan != nil || indexTask != nil { scheduleWatchedSearchRefresh() }
         hasBaseline = true
-        await model.revalidateRootAndExpandedDirectories()
+        await model.revalidateRootAndExpandedDirectories(forFileWatch: true)
       }
     }
   }
