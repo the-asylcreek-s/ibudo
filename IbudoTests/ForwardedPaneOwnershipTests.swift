@@ -19,6 +19,30 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
 
+  func testOfflinePaneTabCloseReportsFailureAndKeepsTab() async throws {
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
+    let graph = try makeGraph(await load(owner))
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    graph.suspend()
+
+    let feedback = expectation(description: "offline pane tab close reports its failure")
+    var messages: [String] = []
+    let surface = try XCTUnwrap(graph.selectedSurface { message in
+      messages.append(message)
+      feedback.fulfill()
+    })
+    let tabs = surface.controller.allTabIds
+    let tab = try XCTUnwrap(tabs.first)
+    let pane = try XCTUnwrap(surface.paneID(for: tab))
+    let requestClose = try XCTUnwrap(surface.controller.onTabCloseRequest)
+    XCTAssertFalse(requestClose(tab, pane))
+
+    await fulfillment(of: [feedback], timeout: 2)
+    XCTAssertEqual(messages, [ForwardedWorkspaceGraph.offlineAction.reason])
+    XCTAssertEqual(surface.controller.allTabIds, tabs)
+  }
+
   func testForwardedClipboardAndDropDeliverTextButNeverViewerFiles() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)

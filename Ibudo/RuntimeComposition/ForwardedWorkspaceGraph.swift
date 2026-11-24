@@ -635,7 +635,11 @@ final class ForwardedWorkspaceGraph {
 
   // The local projection's surface callbacks mutate stores directly. Bind the same surface
   // to this graph's gate so native drag, split and close gestures cannot bypass dispatch.
-  func selectedSurface() -> BonsplitWorkspaceTabSurface? {
+  func selectedSurface(
+    showCloseFailure: @escaping @MainActor (String) async -> Void = {
+      await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
+    }
+  ) -> BonsplitWorkspaceTabSurface? {
     // The stores are not observable. Reading the projection makes the view that asks for
     // the surface ask again whenever this graph's tab or workspace selection changes.
     _ = projection.model
@@ -739,8 +743,17 @@ final class ForwardedWorkspaceGraph {
         self?.files.reconcile()
       },
       dispatchAction: { [weak self] request, confirmation in
-        self?.dispatchSurfaceAction(request, confirmation: confirmation)
-          ?? .unavailable(Self.offlineAction)
+        guard let self else { return .unavailable(Self.offlineAction) }
+        let result = dispatchSurfaceAction(request, confirmation: confirmation)
+        if request.id == "pane.close" {
+          CommandRoutingLaunchBootstrap.reportRemoteWorkspaceRefusal(result, target: .forwarded(self)) { message in
+            Task { @MainActor [weak self] in
+              guard let self, isDisplayed, !retired else { return }
+              await showCloseFailure(message)
+            }
+          }
+        }
+        return result
       },
       confirmAction: { prompt, _ in RuntimeLaunchBootstrap.confirmAction(prompt) },
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
