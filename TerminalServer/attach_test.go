@@ -139,8 +139,8 @@ func TestSharedTerminalBroadcastsGridChanges(t *testing.T) {
 	attach.Cols, attach.Rows = 100, 30
 	second.send(t, attach)
 	second.kind(t, "snapshot")
-	expectSize(second, 100, 30)
-	expectSize(first, 100, 30)
+	expectSize(second, 80, 24)
+	expectNoExtraStatus(first)
 	expectNoExtraStatus(second)
 
 	resize := request{Op: "resize", Cols: 90, Rows: 25}

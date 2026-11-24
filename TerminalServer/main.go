@@ -49,6 +49,7 @@ type request struct {
 	ScrollbackLimitLines *uint64 `json:"scrollbackLimitLines"`
 	Recreate             bool    `json:"recreate,omitempty"`
 	HostDefaults         bool    `json:"hostDefaults,omitempty"`
+	Claim                bool    `json:"claim,omitempty"`
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
@@ -67,6 +68,7 @@ type event struct {
 	Sequence        uint64           `json:"sequence"`
 	Cols            int              `json:"cols,omitempty"`
 	Rows            int              `json:"rows,omitempty"`
+	SizeOwner       *bool            `json:"sizeOwner,omitempty"`
 	Code            string           `json:"code,omitempty"`
 	Message         string           `json:"message,omitempty"`
 	Busy            bool             `json:"busy"`
@@ -177,7 +179,7 @@ func (v *viewer) resync() ([]event, error) {
 	var events []event
 	// A released terminal has exited, so its deferred events are all that remain.
 	if t.emu != nil {
-		snapshot, err := t.snapshotEvent("lagging_viewer")
+		snapshot, err := t.snapshotEvent("lagging_viewer", t.sizeOwner == v)
 		if err != nil {
 			return nil, err
 		}
@@ -203,6 +205,7 @@ type terminal struct {
 	cmd             *exec.Cmd
 	emu             *emulator
 	viewers         map[*viewer]bool
+	sizeOwner       *viewer
 	exited          bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
@@ -219,6 +222,13 @@ func (t *terminal) release() {
 
 func (t *terminal) event(kind string, data []byte) event {
 	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+}
+
+// Requires t.mu. Size ownership is relative to the receiving viewer.
+func (t *terminal) status(v *viewer) event {
+	status := t.event("status", nil)
+	status.SizeOwner = new(t.sizeOwner == v)
+	return status
 }
 
 type server struct {
@@ -484,12 +494,13 @@ func winsize(r request, cols, rows int) *pty.Winsize {
 	}
 }
 
-// resize applies the request's grid and notifies the other viewers. Requires t.mu.
-func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
+// resize applies the request's grid and reports whether to announce a new grid.
+// Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int) bool {
 	changed := t.cols != cols || t.rows != rows
 	t.cols, t.rows = cols, rows
 	if t.emu == nil {
-		return
+		return false
 	}
 	cellWidth, cellHeight := cellSize(r)
 	t.emu.resize(cols, rows, cellWidth, cellHeight)
@@ -499,14 +510,7 @@ func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
 			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
 		})
 	}
-	if changed {
-		status := t.event("status", nil)
-		for viewer := range t.viewers {
-			if viewer != requester {
-				viewer.send(status)
-			}
-		}
-	}
+	return changed
 }
 
 // A handler panic must not take every live shell down with the process.
@@ -627,6 +631,15 @@ func (s *server) handle(conn net.Conn) {
 		if t != nil {
 			t.mu.Lock()
 			delete(t.viewers, v)
+			if t.sizeOwner == v {
+				t.sizeOwner = nil
+				if len(t.viewers) == 1 {
+					for remaining := range t.viewers {
+						t.sizeOwner = remaining
+						remaining.send(t.status(remaining))
+					}
+				}
+			}
 			t.mu.Unlock()
 		}
 		close(done)
@@ -728,8 +741,11 @@ func (s *server) handle(conn net.Conn) {
 					continue
 				}
 			}
-			target.resize(r, cols, rows, v)
-			snapshot, err := target.snapshotEvent("attach")
+			firstViewer := len(target.viewers) == 0
+			if firstViewer {
+				target.resize(r, cols, rows)
+			}
+			snapshot, err := target.snapshotEvent("attach", firstViewer)
 			if err != nil {
 				v.send(snapshotError(err, "attach_retry"))
 				target.mu.Unlock()
@@ -737,12 +753,15 @@ func (s *server) handle(conn net.Conn) {
 			}
 
 			t = target
+			if firstViewer {
+				t.sizeOwner = v
+			}
 			v.send(snapshot)
 			v.mu.Lock()
 			v.term = t
 			v.mu.Unlock()
 			t.viewers[v] = true
-			v.send(t.event("status", nil))
+			v.send(t.status(v))
 			t.mu.Unlock()
 			continue
 		}
@@ -796,15 +815,26 @@ func (s *server) handle(conn net.Conn) {
 					for viewer := range t.viewers {
 						viewer.send(update)
 					}
-					v.send(t.event("status", nil))
+					v.send(t.status(v))
 				}
 			}
 		case "resize":
-			cols, rows := dimensions(r.Cols, r.Rows)
-			t.resize(r, cols, rows, v)
-			v.send(t.event("status", nil))
+			previousOwner := t.sizeOwner
+			if r.Claim {
+				t.sizeOwner = v
+			}
+			if t.sizeOwner == v {
+				cols, rows := dimensions(r.Cols, r.Rows)
+				changed := t.resize(r, cols, rows)
+				for peer := range t.viewers {
+					if peer != v && (changed || peer == previousOwner) {
+						peer.send(t.status(peer))
+					}
+				}
+			}
+			v.send(t.status(v))
 		case "status":
-			v.send(t.event("status", nil))
+			v.send(t.status(v))
 		case "context":
 			if t.emu == nil {
 				v.send(event{Type: "error", Message: "terminal closed"})
@@ -820,7 +850,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "snapshot":
 			if t.emu != nil {
-				snapshot, err := t.snapshotEvent("snapshot_request")
+				snapshot, err := t.snapshotEvent("snapshot_request", t.sizeOwner == v)
 				if err != nil {
 					v.send(snapshotError(err, ""))
 				} else {
