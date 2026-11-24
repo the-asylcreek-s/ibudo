@@ -1,6 +1,13 @@
 // swift-tools-version: 6.0
 
+import Foundation
 import PackageDescription
+
+// Match the framework selection in the vendored Ghostty package.
+let hasPatchedGhosttyKit = FileManager.default.fileExists(
+  atPath: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("vendor/libghostty-spm/BinaryTarget/GhosttyKit.xcframework").path
+)
 
 let package = Package(
   name: "Ibudo",
@@ -148,7 +155,8 @@ let package = Package(
     .testTarget(
       name: "IbudoTerminalRuntimeSwiftPMTests",
       dependencies: ["IbudoCore", "IbudoTerminalRuntime", "IbudoServices"],
-      path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests"),
+      path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests",
+      swiftSettings: hasPatchedGhosttyKit ? [.define("GHOSTTY_HOST_CONFIGURATION")] : []),
     .testTarget(
       name: "IbudoBrowserRuntimeSwiftPMTests",
       dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoBrowserRuntime"],
