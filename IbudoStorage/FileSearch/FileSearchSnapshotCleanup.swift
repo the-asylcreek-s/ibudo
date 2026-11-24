@@ -152,7 +152,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
                 AND (\(order))
             )
             """
-          if case .backlog = scope { return "\(Self.closedTab) OR \(superseded)" }
+          if case .backlog = scope { return "\(Self.closedTab) OR \(Self.closedPane) OR \(superseded)" }
           return superseded
         }
       case .records:
@@ -202,6 +202,13 @@ public struct FileSearchSnapshotCleanup: Sendable {
       NOT EXISTS (
         SELECT 1 FROM session_workspace_tabs t
         WHERE t.id = old.workspace_tab_id AND t.workspace_id = old.workspace_id
+      )
+      """
+
+    private static let closedPane = """
+      NOT EXISTS (
+        SELECT 1 FROM session_pane_tabs p
+        WHERE p.id = old.source_pane_content_id AND p.workspace_tab_id = old.workspace_tab_id
       )
       """
   }

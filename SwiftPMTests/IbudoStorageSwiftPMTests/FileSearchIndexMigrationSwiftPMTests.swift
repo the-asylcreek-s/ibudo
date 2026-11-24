@@ -506,6 +506,10 @@ struct FileSearchIndexMigrationSwiftPMTests {
           """,
         arguments: ["tab-1", "window-1", "workspace-1", 0, "{}", "2026-01-01T00:00:00Z"]
       )
+      try db.execute(sql: """
+        INSERT INTO session_pane_tabs (id, workspace_tab_id, position, kind, payload, updated_at)
+        VALUES ('pane-1', 'tab-1', 0, 'terminal', '{}', '2026-01-01T00:00:00Z')
+        """)
       try db.execute(
         sql: "INSERT INTO snippets (id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
         arguments: ["snippet-1", "Snippet", "Body", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
