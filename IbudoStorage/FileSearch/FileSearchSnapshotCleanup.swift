@@ -45,7 +45,8 @@ public struct FileSearchSnapshotCleanup: Sendable {
   private func sweep(scope: Scope) async throws {
     for table in Table.allCases {
       // Amortize record-deletion commits while releasing the queue between bounded batches.
-      let limit = table == .records ? 4_096 : 64
+      // Measured on an idle Mac: 2,048 rows hold the shared queue about 50 ms per batch; 4,096 held it 380-570 ms.
+      let limit = table == .records ? 2_048 : 64
       var cursor: [DatabaseValue]?
       while true {
         try Task.checkCancellation()
