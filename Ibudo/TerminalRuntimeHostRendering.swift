@@ -245,8 +245,8 @@ final class TerminalHostContainerView: NSView {
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()
     }
-    nextHostedView.frame = bounds
     nextHostedView.autoresizingMask = [.width, .height]
+    applyHostedFrame(to: nextHostedView)
     addSubview(nextHostedView)
     hostedView = nextHostedView
     applyHostedFrame()
@@ -281,6 +281,10 @@ final class TerminalHostContainerView: NSView {
 
   private func applyHostedFrame() {
     guard let hostedView, hostedViewIsAttached else { return }
+    applyHostedFrame(to: hostedView)
+  }
+
+  private func applyHostedFrame(to hostedView: NSView) {
     if let terminalView = hostedView as? any TerminalPaneHostView {
       terminalView.updatePaneFrame(bounds, flipped: isFlipped)
     } else {
