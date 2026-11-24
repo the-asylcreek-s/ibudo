@@ -155,7 +155,9 @@ extension CommandPaletteController {
       }
       guard let self, searchState.generation == generation else { return }
       searchState.task = nil
-      if !query.normalized.isEmpty, flatRows.isEmpty {
+      if !query.normalized.isEmpty, flatRows.isEmpty,
+        results.sections.allSatisfy({ $0.note == nil })
+      {
         publishSearchSections([], preservingSelection: true)
       }
       searchState.pendingPrimaryActivation = false

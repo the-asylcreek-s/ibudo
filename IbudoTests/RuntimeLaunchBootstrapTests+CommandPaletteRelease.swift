@@ -7,6 +7,58 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
+  func testPaletteReportsLimitedFileSearchEvenWithoutMatches() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let fileURL = rootURL.appendingPathComponent("NeedleFile.swift")
+    try Data().write(to: fileURL)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+    let context = runtime.currentActionContext()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let root = try FileTreeRootContext(
+      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
+      rootPath: rootURL.path,
+      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
+    let store = runtime.fileSearchRuntimeStore
+    await store.reconcileSelectedTab(
+      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
+      liveTabIDs: [tabID])
+    let settled = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let snapshot = try XCTUnwrap(settled)
+    let model = try XCTUnwrap(store.model(for: tabID))
+    let records = model.rootSearchCandidateRecordSnapshot()
+    let palette = runtime.commandPaletteController
+
+    palette.open(context: context)
+    palette.updateQuery("NeedleFile")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
+    XCTAssertNil(palette.renderModel.feedback)
+
+    model.publishStored(
+      root: snapshot.root,
+      status: .limited(FileSearchIndexSummary(indexedCount: 1, limitReasons: [.recordCount])),
+      records: records)
+    palette.refreshResultsIfOpen()
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
+    XCTAssertEqual(palette.renderModel.feedback, "Index limited. Some files were not searched.")
+    XCTAssertEqual(
+      palette.renderModel.selecting(0, feedback: "File unavailable.").feedback,
+      "Index limited. Some files were not searched. File unavailable.")
+
+    palette.updateQuery("zzzz-nonexistent-file")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.isEmpty)
+    XCTAssertEqual(palette.renderModel.feedback, "Index limited. Some files were not searched.")
+  }
+
   func testOpenPaletteFileSearchObservationReleasesRuntimeStore() async throws {
     let rootURL = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: rootURL) }

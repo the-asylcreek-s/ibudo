@@ -44,7 +44,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin
     else { return }
-    _ = publish(result.sections, "files")
+    _ = publish(addingFileSearchNote(to: result.sections, status: index.status), "files")
   }
 
   private func forwardedRows(
@@ -93,11 +93,24 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50
     ).sections
-    return CommandPaletteGitBranchCache.materialize(
+    let materialized = CommandPaletteGitBranchCache.materialize(
       sections, snapshot: searchSources.branches, context: captured,
       availability: { request, context in
         trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
       })
+    let status = captured.workspaceTab.flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)?.status
+    }
+    return addingFileSearchNote(to: materialized, status: status)
+  }
+
+  private func addingFileSearchNote(
+    to sections: [RootSearchSection], status: FileSearchIndexStatus?
+  ) -> [RootSearchSection] {
+    guard status?.isLimited == true else { return sections }
+    return sections + [
+      RootSearchSection(title: "Files", rows: [], note: "Index limited. Some files were not searched.")
+    ]
   }
 
   func recordSearchPublication(
@@ -225,11 +238,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return true
       }
       let materializeStart = clock.now
-      let materialized = CommandPaletteGitBranchCache.materialize(
+      let materializedSections = CommandPaletteGitBranchCache.materialize(
         sections, snapshot: searchSources.branches, context: captured,
         availability: { request, context in
           trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
         })
+      let materialized = addingFileSearchNote(to: materializedSections, status: fileSnapshot?.status)
       materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
       if publish(materialized, completion.phase) {
         finalSections = materialized

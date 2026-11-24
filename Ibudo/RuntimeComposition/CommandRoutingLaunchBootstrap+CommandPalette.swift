@@ -668,12 +668,14 @@ final class FileSearchPaletteObservation {
     let modelID: ObjectIdentifier?
     let root: FileSearchRootIdentity?
     let records: [FileSearchRecord]
+    let isLimited: Bool
 
     func snapshotInputsDiffer(from other: Value) -> Bool {
       capturedTabID != other.capturedTabID
         || modelID != other.modelID
         || root != other.root
         || records != other.records
+        || isLimited != other.isLimited
     }
   }
 
@@ -701,6 +703,7 @@ final class FileSearchPaletteObservation {
       _ = controller.openedContext
       _ = trackedModel?.rootIdentity
       _ = trackedModel?.rootSearchCandidateRecordCache
+      _ = trackedModel?.status
     } onChange: {
       Task { @MainActor [self] in
         let currentValue = value(model: currentModel())
@@ -730,8 +733,16 @@ final class FileSearchPaletteObservation {
       capturedTabID: controller?.openedContext?.workspaceTab?.id,
       modelID: model.map(ObjectIdentifier.init),
       root: model?.rootIdentity,
-      records: model?.rootSearchCandidateRecordCache ?? []
+      records: model?.rootSearchCandidateRecordCache ?? [],
+      isLimited: model?.status.isLimited == true
     )
+  }
+}
+
+extension FileSearchIndexStatus {
+  var isLimited: Bool {
+    if case .limited = self { return true }
+    return false
   }
 }
 
