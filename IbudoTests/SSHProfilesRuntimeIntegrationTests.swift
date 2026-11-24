@@ -795,9 +795,10 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       sshLaunchAttemptDiagnosticRecorder: recordLaunchAttemptDiagnostic,
       restorePlan: restorePlan,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/tmp/ibudo-ssh-profiles",
+      defaultTerminalCWD: "/var/tmp/ibudo-ssh-profiles",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       workspaceIDGenerator: .deterministic(prefix: "workspace"),
+      localSnippetStore: SnippetStore(database: database),
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
     )
   }
