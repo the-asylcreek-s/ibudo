@@ -13,7 +13,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
-    let context = rootSearchContext(graph.actionContext(focusedWindowID: "main-window"))
+    let context = rootSearchContext(
+      graph.actionContext(focusedWindowID: "main-window"), forwarded: true)
     return RootSearchEngine().search(
       query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
       context: context, limit: 50).sections
@@ -35,7 +36,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       runtime.paletteWorkspaceIdentity == origin, !Task.isCancelled
     else { return }
 
-    let context = rootSearchContext(captured)
+    let context = rootSearchContext(captured, forwarded: true)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
       usage: inputs.usageScoreCache.scores, fileRoot: index.rootIdentity,
@@ -297,14 +298,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       sourceAvailable: { runtime.composerCommentSourceIsAvailable($0, tabID: tabID) })
   }
 
-  func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
-    RootSearchContext(
+  func rootSearchContext(
+    _ capturedContext: ActionContextSnapshot, forwarded: Bool = false
+  ) -> RootSearchContext {
+    let controller = inputs.controllerReference.controller
+    let owner = controller?.openedCapturedOwner
+    // Forwarded panes live outside the viewer's focus coordinator, which receives a window-only snapshot.
+    let searchOwner = forwarded && owner == .some(.none) ? nil : owner
+    return RootSearchContext(
       capturedActionContext: capturedContext,
       activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
-        capturedOwner: inputs.controllerReference.controller?.openedCapturedOwner,
-        context: capturedContext
+        capturedOwner: searchOwner, context: capturedContext
       ),
-      paletteOpen: inputs.controllerReference.controller?.isOpen == true
+      paletteOpen: controller?.isOpen == true
     )
   }
 

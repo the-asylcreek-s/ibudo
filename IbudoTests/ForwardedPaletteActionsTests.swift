@@ -10,6 +10,72 @@ import os
 @testable import IbudoTerminalRuntime
 
 extension ForwardedFilesOwnershipTests {
+  func testFirstRemotePaletteOpenOffersCloseForFocusedTerminal() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+    ])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (viewer, graph) = try await makeRuntime(owner: owner, remoteAdapter: adapter)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    viewer.focusActiveWorkspace(in: nil)
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, "files-terminal")
+    XCTAssertEqual(graph.actionContext().keyboardOwnerPane?.id, "files-terminal")
+    XCTAssertEqual(
+      viewer.actionDispatcher.availability(
+        ActionRequest(id: "pane.close"), context: graph.actionContext()),
+      .available)
+
+    let palette = await openForwardedPalette(viewer, query: "Close Pane")
+    XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
+    XCTAssertEqual(palette.selectedRow?.shortcutLabel, "cmd-w")
+  }
+
+  func testRemoteTerminalShortcutsFocusAndCloseOwnerPane() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),
+      .mutation("close"),
+    ])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (viewer, graph) = try await makeRuntime(owner: owner, remoteAdapter: adapter)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    viewer.focusActiveWorkspace(in: nil)
+    let currentActionContext = AppShellRouteContextProvider.currentActionContext
+    AppShellRouteContextProvider.currentActionContext = {
+      viewer.activeActionContext(focusedWindowID: "main-window")
+    }
+    defer { AppShellRouteContextProvider.currentActionContext = currentActionContext }
+    let runtime = viewer.commandRoutingRuntime
+
+    func dispatch(
+      _ characters: String, keyCode: UInt16, flags: NSEvent.ModifierFlags,
+      actionID: ActionID, paneID: PaneContentID
+    ) throws {
+      let event = try XCTUnwrap(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+        characters: characters, charactersIgnoringModifiers: characters,
+        isARepeat: false, keyCode: keyCode))
+      let key = try XCTUnwrap(ShortcutEventAdapter.keyEvent(from: event))
+      let route = AppShellRouteContextProvider.routeContext(for: event)
+      XCTAssertTrue(route.terminalFocused)
+      XCTAssertEqual(route.actionContext.keyboardOwnerPane?.id, paneID)
+      XCTAssertEqual(
+        CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+          event: event, keyEvent: key, runtime: runtime, routeContext: route),
+        .dispatch(ActionRequest(id: actionID), route.actionContext))
+    }
+
+    try dispatch("\u{F703}", keyCode: 124, flags: [.command, .option],
+      actionID: "pane.focus_right", paneID: "files-terminal")
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, "other-terminal")
+    try dispatch("w", keyCode: 13, flags: [.command],
+      actionID: "pane.close", paneID: "other-terminal")
+    try await waitForFiles {
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.map(\.id) == ["files-terminal"]
+    }
+    XCTAssertTrue(adapter.closeRequests.contains { $0.paneContentID == "other-terminal" })
+  }
+
   func testRemotePalettePastesSnippetIntoOwnerTerminal() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
@@ -89,6 +155,11 @@ extension ForwardedFilesOwnershipTests {
     let model = try XCTUnwrap(graph.files.previews.model(for: pane.id))
     model.updateSelection(FilePreviewSelection(range: 0..<5))
 
+    let closePalette = await openForwardedPalette(viewer, query: "Close Pane")
+    XCTAssertEqual(closePalette.selectedRow?.actionID, "pane.close")
+    XCTAssertNil(closePalette.selectedRow?.shortcutLabel)
+    closePalette.close()
+
     let clipboard = AppKitTerminalPasteboard()
     let original = try XCTUnwrap(clipboard.snapshot())
     defer { XCTAssertTrue(clipboard.restore(original)) }
@@ -98,7 +169,7 @@ extension ForwardedFilesOwnershipTests {
       ("file_preview.refresh", nil),
     ] {
       if copied == nil { await owner.addFile(path) }
-      let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+      let palette = await openForwardedPalette(viewer, query: "")
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       let row = palette.flatRows[index]
       XCTAssertEqual(row.primaryAction.payload ?? [:], [:])
@@ -244,7 +315,7 @@ extension ForwardedFilesOwnershipTests {
     for id: ActionID in [
       "file_tree.toggle_dotfiles", "file_tree.toggle_noise", "file_tree.refresh",
     ] {
-      let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+      let palette = await openForwardedPalette(viewer, query: "")
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
       await palette.waitForPendingDispatchForTesting()
@@ -322,7 +393,7 @@ extension ForwardedFilesOwnershipTests {
       let pane: PaneContentID = id == "pane.focus_left" ? "other-terminal" : "files-terminal"
       XCTAssertEqual(
         graph.claimFocus(pane, in: tab), .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
-      let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+      let palette = await openForwardedPalette(viewer, query: "")
       let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == id }, id.rawValue)
       palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
       await palette.waitForPendingDispatchForTesting()
@@ -378,7 +449,7 @@ extension ForwardedFilesOwnershipTests {
     _ = try XCTUnwrap(graph.selectedSurface())
     _ = graph.claimFocus("pane-a", in: "tab-a")
     XCTAssertEqual(graph.actionContext().selectedPane?.id, "pane-a")
-    let palette = await openForwardedPalette(viewer, query: "Close Pane", reopen: true)
+    let palette = await openForwardedPalette(viewer, query: "Close Pane")
     XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
     let identity = viewer.paletteWorkspaceIdentity
     onConfirm = { [weak viewer, weak graph] in
@@ -412,7 +483,7 @@ extension ForwardedFilesOwnershipTests {
     let clipboard = AppKitTerminalPasteboard()
     let original = try XCTUnwrap(clipboard.snapshot())
     defer { XCTAssertTrue(clipboard.restore(original)) }
-    let palette = await openForwardedPalette(viewer, query: "", reopen: true)
+    let palette = await openForwardedPalette(viewer, query: "")
     let index = try XCTUnwrap(palette.flatRows.firstIndex { $0.actionID == "browser.copy_url" })
     palette.runRow(at: index, renderedRowID: palette.flatRows[index].id)
     if let feedback = palette.feedback { return XCTFail(feedback) }
@@ -472,18 +543,13 @@ extension ForwardedFilesOwnershipTests {
   }
 
   private func openForwardedPalette(
-    _ viewer: IbudoRuntime, query: String, reopen: Bool = false
+    _ viewer: IbudoRuntime, query: String
   ) async -> CommandPaletteController {
-    func open() {
-      XCTAssertEqual(
-        viewer.actionDispatcher.dispatch(
-          ActionRequest(id: "command_palette.open"),
-          context: viewer.activeActionContext(focusedWindowID: "main-window")),
-        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
-    }
-    open()
-    // A palette that already owns focus offers actions from the forwarded pane and panel.
-    if reopen { open() }
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: viewer.activeActionContext(focusedWindowID: "main-window")),
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
     let palette = viewer.commandPaletteController
     XCTAssertTrue(palette.isOpen)
     XCTAssertEqual(palette.openedContext, ActionContextSnapshot(focusedWindowID: "main-window"))
