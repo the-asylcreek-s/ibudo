@@ -37,6 +37,8 @@ func dispatchCloseActionIfAsync(
   confirmation: ActionDispatchConfirmation = .none, runtime: IbudoRuntime,
   source: String, tracing: ActionDispatchTraceContext,
   refresh: @escaping @MainActor () -> Void,
+  confirmAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool =
+    RuntimeLaunchBootstrap.confirmAction,
   showFailure: @escaping @MainActor (String) async -> Void = {
     await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
   }
@@ -46,6 +48,8 @@ func dispatchCloseActionIfAsync(
   else { return nil }
   let target = runtime.remoteServers.routedActionTarget
   let workspaceIdentity = runtime.workspaceServicesIdentity
+  // The switcher can address a workspace that is not showing; its confirmation belongs to that request.
+  let targetsShownWorkspace = target.isSameOwner(as: runtime.remoteServers.workspaceActionTarget)
   Task { @MainActor in
     await RemoteServersRuntime.$actionTarget.withValue(target) {
       let result: ActionDispatchResult
@@ -53,8 +57,10 @@ func dispatchCloseActionIfAsync(
         let initial = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
           request, context: context, runtime: runtime.commandRoutingRuntime,
           source: source, confirmation: confirmation, tracing: tracing)
+        // A confirmation for a workspace that is no longer showing is dropped, not shown over another server's.
         if case .requiresConfirmation(let prompt) = initial,
-          RuntimeLaunchBootstrap.confirmAction(prompt)
+          !targetsShownWorkspace || runtime.workspaceServicesIdentity == workspaceIdentity,
+          confirmAction(prompt)
         {
           result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
             request, context: context, runtime: runtime.commandRoutingRuntime,

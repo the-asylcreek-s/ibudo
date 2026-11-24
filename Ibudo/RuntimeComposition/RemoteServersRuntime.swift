@@ -21,6 +21,15 @@ final class RemoteServersRuntime {
       if case .local = self { return true }
       return false
     }
+
+    func isSameOwner(as other: WorkspaceServices?) -> Bool {
+      switch (self, other) {
+      case (.local, .local): true
+      case (.forwarded(let graph), .forwarded(let otherGraph)): graph === otherGraph
+      case (.unavailable(let serverID), .unavailable(let otherServerID)): serverID == otherServerID
+      default: false
+      }
+    }
   }
 
   typealias ActionTarget = WorkspaceServices
