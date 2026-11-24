@@ -74,6 +74,7 @@ final class WindowGlassBackgroundTests: XCTestCase {
       accessory.view as? NSHostingView<TitlebarWorkspaceNavigationView>
     )
     XCTAssertEqual(hostingView.rootView.workspaceTabStripModel.selectedTabID, "tab-1")
+    let originalWidth = accessory.preferredContentSize.width
 
     modelProviderState.switcherModel = WorkspaceSwitcherModel(
       localWorkspaces: [
@@ -84,7 +85,7 @@ final class WindowGlassBackgroundTests: XCTestCase {
         ),
         .init(
           id: "workspace-1",
-          name: "Feature",
+          name: String(repeating: "Long workspace name ", count: 12),
           isDefault: false
         ),
       ],
@@ -101,9 +102,10 @@ final class WindowGlassBackgroundTests: XCTestCase {
 
     XCTAssertEqual(hostingView.rootView.workspaceSwitcherModel.selectedWorkspaceID, "workspace-1")
     XCTAssertEqual(hostingView.rootView.workspaceTabStripModel.selectedTabID, "tab-2")
+    XCTAssertEqual(accessory.preferredContentSize.width, originalWidth)
     XCTAssertEqual(
       accessory.preferredContentSize.width,
-      AppChromeStyle.workspaceSwitcherButtonWidth(model: modelProviderState.switcherModel)
+      AppChromeStyle.workspaceSwitcherMaximumWidth
         + AppChromeStyle.workspaceTabMinimumWidth
         + AppChromeStyle.workspaceTabAddButtonWidth
     )

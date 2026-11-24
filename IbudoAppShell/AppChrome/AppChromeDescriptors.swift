@@ -504,15 +504,20 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
   public let name: String
   public let status: Status
   public let workspaces: [Workspace]
+  public let deviceKind: ServerDeviceKind
+  public let color: RemoteServerColor?
   public let graphID: UUID?
 
   public init(
-    id: String, name: String, status: Status, workspaces: [Workspace] = [], graphID: UUID? = nil
+    id: String, name: String, status: Status, workspaces: [Workspace] = [], graphID: UUID? = nil,
+    deviceKind: ServerDeviceKind = .server, color: RemoteServerColor? = nil
   ) {
     self.id = id
     self.name = name
     self.status = status
     self.workspaces = workspaces
+    self.deviceKind = deviceKind
+    self.color = color
     self.graphID = graphID
   }
 

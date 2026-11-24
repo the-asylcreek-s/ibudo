@@ -141,7 +141,6 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     }
     updateTitlebarSideTabStripSize(
       for: window,
-      workspaceSwitcherModel: rootView.workspaceSwitcherModel,
       workspaceTabStripModel: rootView.workspaceTabStripModel
     )
     renderedRootView = rootView
@@ -196,7 +195,6 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
           guard let rootView = self.renderedRootView else { return }
           self.updateTitlebarSideTabStripSize(
             for: window,
-            workspaceSwitcherModel: rootView.workspaceSwitcherModel,
             workspaceTabStripModel: rootView.workspaceTabStripModel
           )
         }
@@ -211,7 +209,6 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
           guard let rootView = self.renderedRootView else { return }
           self.updateTitlebarSideTabStripSize(
             for: window,
-            workspaceSwitcherModel: rootView.workspaceSwitcherModel,
             workspaceTabStripModel: rootView.workspaceTabStripModel
           )
         }
@@ -221,12 +218,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
 
   private func updateTitlebarSideTabStripSize(
     for window: NSWindow,
-    workspaceSwitcherModel: WorkspaceSwitcherModel,
     workspaceTabStripModel: WorkspaceTabStripModel
   ) {
     let size = Self.titlebarSideTabStripSize(
       for: window,
-      workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel
     )
     hostingView?.frame.size = size
@@ -235,12 +230,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
 
   private static func titlebarSideTabStripSize(
     for window: NSWindow,
-    workspaceSwitcherModel: WorkspaceSwitcherModel,
     workspaceTabStripModel: WorkspaceTabStripModel
   ) -> NSSize {
     let maximumWidth = floor(window.frame.width * nativeTitlebarSideTabStripWidthRatio)
     let contentWidth = AppChromeStyle.titlebarAccessoryWidth(
-      workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel,
       maximumWidth: maximumWidth
     )

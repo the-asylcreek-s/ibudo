@@ -21,6 +21,7 @@ type savedRemoteServer struct {
 	ProfileID      string `json:"profileID"`
 	DisplayName    string `json:"displayName"`
 	InstallationID string `json:"installationID"`
+	Color          string `json:"color,omitempty"`
 }
 
 type remoteServerEndpoint struct {
@@ -32,6 +33,7 @@ type remoteServerVersion struct {
 	Hostname        string `json:"hostname,omitempty"`
 	ProtocolVersion int    `json:"protocolVersion,omitempty"`
 	Build           string `json:"build,omitempty"`
+	DeviceKind      string `json:"deviceKind,omitempty"`
 }
 
 type remoteServerReason struct {
@@ -105,9 +107,11 @@ func newRemoteServers(dir, installation string, invalidate func() uint64, loadPr
 	}
 	saved, err := loadRemoteServers(r.path, installation)
 	r.unavailable = err != nil
+	r.mu.Lock()
 	for _, entry := range saved {
 		r.start(remoteServerRow{savedRemoteServer: entry, Status: "connecting"}, nil)
 	}
+	r.mu.Unlock()
 	return r
 }
 
@@ -215,7 +219,10 @@ func (r *remoteServers) connectAndSave(ctx context.Context, profileID string, pe
 	if err != nil {
 		return remoteServerRow{}, remoteServerFailure{"registry_unavailable", "checkVersion"}
 	}
-	row := remoteServerRow{savedRemoteServer: savedRemoteServer{id, profileID, link.info.Hostname, link.info.InstallationID}}
+	row := remoteServerRow{savedRemoteServer: savedRemoteServer{
+		ID: id, ProfileID: profileID, DisplayName: link.info.Hostname,
+		InstallationID: link.info.InstallationID, Color: r.nextColor(),
+	}}
 	row.setProfile(profile)
 	row.setConnected(link)
 	if saveRemoteServers(r.path, append(r.savedRows(""), row.savedRemoteServer)) != nil {
@@ -281,7 +288,7 @@ func (r *remoteServers) remove(id string) string {
 	return ""
 }
 
-// Start is called while holding mu, or before the registry is returned at startup.
+// Start is called while holding mu.
 func (r *remoteServers) start(row remoteServerRow, link *remoteServerLink) {
 	ctx, cancel := context.WithCancel(r.ctx)
 	entry := &remoteServerEntry{row, make(chan struct{}, 1), cancel, make(chan struct{})}
@@ -305,6 +312,12 @@ func (r *remoteServers) publish(ctx context.Context, entry *remoteServerEntry, r
 			default:
 			}
 		}
+		// The supervisor keeps its own runtime row across reconnects.
+		// Preferences may have changed while the connection was in flight.
+		if row.Status == "connected" && entry.row.Color == "" {
+			_ = r.saveColor(entry, r.nextColor())
+		}
+		row.savedRemoteServer = entry.row.savedRemoteServer
 		entry.row = row
 		r.invalidate()
 	}

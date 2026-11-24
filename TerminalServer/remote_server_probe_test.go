@@ -44,6 +44,8 @@ func TestRemoteServerProbe(t *testing.T) {
 	good := goodRemoteProbeFrames()
 	fixtures := []remoteProbeFixture{
 		{"compatible", "", good},
+		{"device kind", "", remoteProbeFrames{good.hello,
+			strings.Replace(good.info, `"hostname":"fixture"`, `"hostname":"fixture","deviceKind":"studio"`, 1)}},
 		{"terminal takes precedence", remoteServerVersionLower, versionedRemoteProbeFrames(protocolVersion-1, hostProtocolVersion+1)},
 		{"host error envelope", remoteViewerVersionLower, remoteProbeFrames{good.hello, fmt.Sprintf(
 			`{"type":"service","service":{"version":%d,"id":"remote-probe","error":{"code":"incompatible"}}}`+"\n", hostProtocolVersion+1)}},
@@ -77,6 +79,15 @@ func TestRemoteServerProbe(t *testing.T) {
 			if code == "" && (probe.InstallationID != testRemoteInstallation || probe.Epoch != testRemoteEpoch ||
 				probe.Hostname != "fixture" || probe.ProtocolVersion != protocolVersion || probe.Build != "fixture") {
 				t.Fatalf("unexpected probe: %+v", probe)
+			}
+			if code == "" {
+				wantKind := ""
+				if fixture.name == "device kind" {
+					wantKind = "studio"
+				}
+				if probe.DeviceKind != wantKind {
+					t.Fatalf("device kind = %q, want %q", probe.DeviceKind, wantKind)
+				}
 			}
 		})
 	}

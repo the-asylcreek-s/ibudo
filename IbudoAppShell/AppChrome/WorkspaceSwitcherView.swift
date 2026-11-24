@@ -25,42 +25,17 @@ struct WorkspaceSwitcherView: View {
   }
 
   var body: some View {
-    let selectedItem = model.selectedItem
-    let width = AppChromeStyle.workspaceSwitcherButtonWidth(model: model)
-
     Button {
       state.isPopoverPresented.toggle()
     } label: {
       HStack(spacing: AppChromeStyle.workspaceSwitcherItemSpacing) {
-        if let selectedItem {
-          Text("\(selectedItem.index)")
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-            .frame(
-              width: AppChromeStyle.workspaceSwitcherIndexWidth,
-              height: AppChromeStyle.workspaceSwitcherIndexWidth
-            )
-            .background(AppChromeStyle.disabledControlFill)
-            .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-
-          Text(selectedItem.name)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          Text("Workspace")
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if model.selectedItem != nil || model.selectedSection.id != model.local.id {
+          WorkspaceSwitcherChip(index: model.selectedItem?.index, style: model.chipStyle)
         }
-
-        if model.selectedSection.id != model.local.id {
-          HStack(spacing: AppChromeStyle.workspaceSwitcherItemSpacing) {
-            WorkspaceSwitcherStatusDot(status: model.selectedSection.status)
-            Text(model.selectedSection.name)
-              .lineLimit(1)
-              .foregroundStyle(AppChromeStyle.secondaryText)
-          }
-        }
+        Text(model.selectedItem?.name ?? "Workspace")
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .frame(maxWidth: .infinity, alignment: .leading)
 
         Image(systemName: "chevron.down")
           .font(.system(size: 9, weight: .semibold))
@@ -70,7 +45,7 @@ struct WorkspaceSwitcherView: View {
       .foregroundStyle(AppChromeStyle.primaryText)
       .padding(.horizontal, AppChromeStyle.workspaceSwitcherHorizontalPadding)
       .frame(
-        width: width,
+        width: AppChromeStyle.workspaceSwitcherMaximumWidth,
         height: AppChromeStyle.tabStripHeight
       )
       .contentShape(Rectangle())
@@ -189,6 +164,60 @@ struct WorkspaceSwitcherView: View {
   }
 }
 
+enum WorkspaceSwitcherChipStyle: Equatable {
+  case local
+  case filled(RemoteServerColor?)
+  case outlined(RemoteServerColor?)
+}
+
+extension WorkspaceSwitcherModel {
+  var chipStyle: WorkspaceSwitcherChipStyle {
+    if selectedSection.id == local.id { return .local }
+    let color = selectedSection.color
+    return selectedSection.status == .connected ? .filled(color) : .outlined(color)
+  }
+}
+
+private struct WorkspaceSwitcherChip: View {
+  let index: Int?
+  let style: WorkspaceSwitcherChipStyle
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+    Text(index.map(String.init) ?? "")
+      .foregroundStyle(textColor)
+      .frame(
+        width: AppChromeStyle.workspaceSwitcherIndexWidth,
+        height: AppChromeStyle.workspaceSwitcherIndexWidth
+      )
+      .background(fill, in: shape)
+      .overlay {
+        if case .outlined(let color) = style {
+          shape.strokeBorder(
+            color?.swiftUIColor ?? AppChromeStyle.secondaryText,
+            style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+        }
+      }
+      .accessibilityHidden(true)
+  }
+
+  private var fill: Color {
+    switch style {
+    case .local: AppChromeStyle.disabledControlFill
+    case .filled(let color): color?.swiftUIColor ?? AppChromeStyle.disabledControlFill
+    case .outlined: .clear
+    }
+  }
+
+  private var textColor: Color {
+    switch style {
+    case .local, .filled(nil): AppChromeStyle.tertiaryText
+    case .filled(.some(let color)): color.usesDarkText ? .black : .white
+    case .outlined: AppChromeStyle.secondaryText
+    }
+  }
+}
+
 private struct WorkspaceSwitcherRow: View {
   let item: WorkspaceSwitcherItem
   let isHighlighted: Bool
@@ -288,7 +317,12 @@ private struct WorkspaceSwitcherMenu: View {
         highlight: highlight, enabled: model.canCreateOnSelectedServer
       )
       .accessibilityLabel("Create Workspace, \(model.selectedSection.accessibilityTitle)")
-      footerButton("Add Server…", entry: .footerAction(.addServer), highlight: highlight)
+      Divider()
+
+      footerButton(
+        "Add Server…", icon: ServerDeviceKind.server.symbolName,
+        entry: .footerAction(.addServer), highlight: highlight
+      )
     }
     .padding(.vertical, 6)
     .frame(width: AppChromeStyle.workspaceSwitcherPopoverWidth)
@@ -327,6 +361,8 @@ private struct WorkspaceSwitcherMenu: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 4) {
+        Image(systemName: section.deviceKind.symbolName)
+          .accessibilityHidden(true)
         if section.id != model.local.id {
           WorkspaceSwitcherStatusDot(status: section.status)
         }
@@ -394,7 +430,7 @@ private struct WorkspaceSwitcherMenu: View {
 
   private func footerButton(
     _ title: String,
-    icon: String? = nil,
+    icon: String,
     entry: WorkspaceSwitcherMenuEntry,
     highlight: WorkspaceSwitcherMenuEntry?,
     enabled: Bool = true
@@ -403,12 +439,16 @@ private struct WorkspaceSwitcherMenu: View {
       activate(entry.action)
     } label: {
       HStack(spacing: 8) {
-        Spacer(minLength: 0)
-        if let icon { Image(systemName: icon) }
+        Image(systemName: icon)
+          .frame(width: AppChromeStyle.toolbarIconSize, alignment: .leading)
+          .accessibilityHidden(true)
         Text(title)
-        Spacer(minLength: 0)
       }
-      .frame(height: AppChromeStyle.workspaceSwitcherRowHeight)
+      .padding(.horizontal, 10)
+      .frame(
+        maxWidth: .infinity, minHeight: AppChromeStyle.workspaceSwitcherRowHeight,
+        alignment: .leading
+      )
       .background(
         highlight == entry ? AppChromeStyle.selectedTabFill : Color.clear,
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
@@ -416,7 +456,6 @@ private struct WorkspaceSwitcherMenu: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .padding(.horizontal, 8)
     .disabled(!enabled)
     .pointingHandCursor()
     .onHover { if $0 && enabled { highlightedEntry = entry } }

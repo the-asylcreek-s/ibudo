@@ -1,4 +1,5 @@
 import AppKit
+import IbudoCore
 import SwiftUI
 
 enum AppChromeStyle {
@@ -24,7 +25,6 @@ enum AppChromeStyle {
   static let workspaceTabMinimumWidth: CGFloat = 100
   static let workspaceTabAddButtonWidth: CGFloat = 52
   static let workspaceTabTitleFontSize: CGFloat = 13
-  static let workspaceSwitcherMinimumWidth: CGFloat = 118
   static let workspaceSwitcherMaximumWidth: CGFloat = 224
   static let workspaceSwitcherIndexWidth: CGFloat = 18
   static let workspaceSwitcherChevronWidth: CGFloat = 12
@@ -105,54 +105,7 @@ enum AppChromeStyle {
     return max(workspaceTabMinimumWidth, ceil(titleWidth + horizontalPadding))
   }
 
-  static func workspaceSwitcherButtonWidth(model: WorkspaceSwitcherModel) -> CGFloat {
-    guard let selectedItem = model.selectedItem else {
-      return workspaceSwitcherButtonWidth(title: "Workspace", includesIndex: false)
-    }
-
-    let serverName = model.selectedSection.id == model.local.id ? nil : model.selectedSection.name
-    return workspaceSwitcherButtonWidth(
-      title: selectedItem.name, includesIndex: true, serverName: serverName
-    )
-  }
-
-  static func workspaceSwitcherButtonWidth(
-    title: String, includesIndex: Bool, serverName: String? = nil
-  ) -> CGFloat {
-    let serverWidth =
-      serverName.map {
-        workspaceSwitcherTextWidth($0) + workspaceSwitcherStatusDotSize + 2
-          * workspaceSwitcherItemSpacing
-      } ?? 0
-    let indexWidth = includesIndex ? workspaceSwitcherIndexWidth : 0
-    let indexSpacing = includesIndex ? workspaceSwitcherItemSpacing : 0
-    let fixedWidth =
-      (workspaceSwitcherHorizontalPadding * 2)
-      + indexWidth
-      + indexSpacing
-      + workspaceSwitcherItemSpacing
-      + workspaceSwitcherChevronWidth
-    let desiredWidth = ceil(workspaceSwitcherTextWidth(title) + serverWidth + fixedWidth)
-
-    return min(
-      workspaceSwitcherMaximumWidth,
-      max(workspaceSwitcherMinimumWidth, desiredWidth)
-    )
-  }
-
-  private static func workspaceSwitcherTextWidth(_ title: String) -> CGFloat {
-    (title as NSString).size(
-      withAttributes: [
-        .font: IbudoTheme.uiFont(
-          size: 12,
-          weight: .medium
-        )
-      ]
-    ).width
-  }
-
   static func titlebarAccessoryWidth(
-    workspaceSwitcherModel: WorkspaceSwitcherModel = .placeholder,
     workspaceTabStripModel: WorkspaceTabStripModel,
     maximumWidth: CGFloat
   ) -> CGFloat {
@@ -165,7 +118,7 @@ enum AppChromeStyle {
         )
     }
     let contentWidth =
-      workspaceSwitcherButtonWidth(model: workspaceSwitcherModel)
+      workspaceSwitcherMaximumWidth
       + tabWidth
       + workspaceTabAddButtonWidth
 
@@ -214,5 +167,11 @@ struct AppShellRightSidebarSizing: Equatable {
     minimumWidth = AppChromeStyle.rightSidebarMinimumWidth
     idealWidth = AppChromeStyle.rightSidebarIdealWidth
     maximumWidth = AppChromeStyle.rightSidebarMaximumWidth(maximumBudget: maximumBudget)
+  }
+}
+
+extension RemoteServerColor {
+  public var swiftUIColor: Color {
+    Color(.sRGB, red: red, green: green, blue: blue)
   }
 }

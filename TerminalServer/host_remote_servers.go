@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"strings"
 )
 
 func (h *hostServices) startRemoteServers(dir, socket string) {
@@ -58,14 +59,23 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		rows, code := h.remoteServers.list()
+		var palette []string
+		if directOwnerGUI(ctx) {
+			palette = remoteServerPalette[:]
+		} else {
+			for i := range rows {
+				rows[i].Color = ""
+			}
+		}
 		hostname, _ := os.Hostname()
 		if hostname == "" {
 			hostname = "localhost"
 		}
 		return struct {
-			Local   remoteServerVersion `json:"local"`
-			Servers []remoteServerRow   `json:"servers"`
-		}{remoteServerVersion{hostname, protocolVersion, buildID}, rows}, remoteServerFailure{code: code}
+			ColorPalette []string            `json:"colorPalette,omitempty"`
+			Local        remoteServerVersion `json:"local"`
+			Servers      []remoteServerRow   `json:"servers"`
+		}{palette, remoteServerVersion{hostname, protocolVersion, buildID, h.deviceKind}, rows}, remoteServerFailure{code: code}
 	case "servers.add":
 		var request struct {
 			ProfileID string `json:"profileID"`
@@ -74,6 +84,15 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		return h.remoteServers.add(ctx, request.ProfileID)
+	case "servers.setColor":
+		var request struct {
+			ID    string `json:"id"`
+			Color string `json:"color"`
+		}
+		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) || !validRemoteServerColor(request.Color) {
+			return nil, remoteServerFailure{code: "invalid_request"}
+		}
+		return struct{}{}, remoteServerFailure{code: h.remoteServers.setColor(request.ID, strings.ToUpper(request.Color))}
 	default:
 		var request struct {
 			ID string `json:"id"`

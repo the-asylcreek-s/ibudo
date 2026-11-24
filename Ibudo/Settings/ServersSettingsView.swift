@@ -1,4 +1,5 @@
 import AppKit
+import IbudoAppShell
 import IbudoCore
 import SwiftUI
 
@@ -12,7 +13,7 @@ struct ServersSettingsView: View {
   @State private var loginStartup: ServerLoginStartup?
 
   var body: some View {
-    Section("This Mac") {
+    Section {
       if let local = runtime.snapshot?.local {
         LabeledContent("Hostname", value: local.hostname)
         LabeledContent("Protocol version", value: String(local.protocolVersion))
@@ -24,6 +25,10 @@ struct ServersSettingsView: View {
       if let loginStartup {
         loginControl(loginStartup)
       }
+    } header: {
+      Label(
+        "This Mac",
+        systemImage: ServerDeviceKind(reported: runtime.snapshot?.local.deviceKind).symbolName)
     }
     .onAppear {
       if loginStartup == nil {
@@ -99,6 +104,18 @@ struct ServersSettingsView: View {
   private func serverRow(_ row: RemoteServerRow) -> some View {
     LabeledContent {
       HStack {
+        if let palette = runtime.snapshot?.colorPalette?.compactMap(RemoteServerColor.init(hex:)),
+          !palette.isEmpty
+        {
+          ServerColorControl(
+            serverName: row.displayName,
+            color: row.color.flatMap(RemoteServerColor.init(hex:)),
+            palette: palette
+          ) { color in
+            change(row) { try await runtime.setColor(color, for: row.id) }
+          }
+          .disabled(pending.contains(row.id))
+        }
         if row.status == .offline || runtime.explanation(for: row) != nil {
           Button(row.status == .connected ? "Unavailable" : row.status.title) { details = row }
             .accessibilityHint("Show connection details")
@@ -112,7 +129,7 @@ struct ServersSettingsView: View {
       }
     } label: {
       VStack(alignment: .leading, spacing: 3) {
-        Text(row.displayName)
+        Label(row.displayName, systemImage: ServerDeviceKind(reported: row.deviceKind).symbolName)
         Text(row.profileLabel.map { "SSH profile: \($0)" } ?? "SSH profile unavailable")
           .foregroundStyle(.secondary)
         Text(row.protocolVersion.map { "Protocol version \($0)" } ?? "Protocol version unavailable")
@@ -137,6 +154,68 @@ struct ServersSettingsView: View {
     Binding(
       get: { value.wrappedValue != nil },
       set: { if !$0 { value.wrappedValue = nil } })
+  }
+}
+
+private struct ServerColorControl: View {
+  let serverName: String
+  let color: RemoteServerColor?
+  let palette: [RemoteServerColor]
+  let save: (RemoteServerColor) -> Void
+  @State private var isPresented = false
+  @State private var draft = Color.clear
+
+  var body: some View {
+    Button {
+      draft = color?.swiftUIColor ?? palette.first?.swiftUIColor ?? .gray
+      isPresented.toggle()
+    } label: {
+      HStack(spacing: 5) {
+        Circle()
+          .fill(color?.swiftUIColor ?? Color.clear)
+          .overlay { Circle().strokeBorder(.secondary, lineWidth: 1) }
+          .frame(width: 12, height: 12)
+        Text("Colour")
+      }
+    }
+    .accessibilityLabel("Colour for \(serverName)")
+    .popover(isPresented: $isPresented) {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 6) {
+          ForEach(palette, id: \.hex) { preset in
+            Button {
+              draft = preset.swiftUIColor
+            } label: {
+              Circle()
+                .fill(preset.swiftUIColor)
+                .overlay {
+                  if preset == draftColor {
+                    Circle().strokeBorder(Color.primary, lineWidth: 2)
+                  }
+                }
+                .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Preset \(preset.hex)")
+            .accessibilityAddTraits(preset == draftColor ? .isSelected : [])
+          }
+        }
+        ColorPicker("Custom colour", selection: $draft, supportsOpacity: false)
+        Button("Save") {
+          guard let draftColor else { return }
+          save(draftColor)
+          isPresented = false
+        }
+        .disabled(draftColor == nil || draftColor == color)
+      }
+      .padding(12)
+    }
+  }
+
+  private var draftColor: RemoteServerColor? {
+    guard let rgb = NSColor(draft).usingColorSpace(.extendedSRGB) else { return nil }
+    return RemoteServerColor(
+      red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
   }
 }
 
