@@ -20,11 +20,13 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
       }
       let clock = ContinuousClock()
       let longestTransaction = OSAllocatedUnfairLock(initialState: Duration.zero)
+      let transactions = OSAllocatedUnfairLock(initialState: 0)
       try await database.queue.writeWithoutTransaction { db in
         var transactionStarted: ContinuousClock.Instant?
         db.trace(options: [.statement, .profile]) { event in
           if case .statement(let statement) = event, statement.sql == "BEGIN IMMEDIATE TRANSACTION" {
             transactionStarted = clock.now
+            transactions.withLock { $0 += 1 }
           }
           if case .profile(let statement, _) = event, statement.sql == "COMMIT TRANSACTION",
             let started = transactionStarted
@@ -55,15 +57,15 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
       let elapsed = start.duration(to: clock.now).components
       let rate = Double(count) / (Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
       let longest = longestTransaction.withLock { $0 }
-      print("Backlog cleanup: \(Int(rate)) rows/s, longest write transaction \(longest)")
+      let batches = transactions.withLock { $0 }
+      print("Backlog cleanup: \(Int(rate)) rows/s, \(batches) transactions, longest \(longest)")
       #expect(try await database.queue.read { db in
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 0
       })
       #expect(interleaved)
       #expect(longest > .zero)
-      // 64-row batches measured about 6,000 rows/s and 4,096-row batches about 60,000 on an idle Mac.
-      // The floor sits between them with headroom for a loaded machine.
-      #expect(rate >= 20_000)
+      // Only cleanup opens immediate transactions here. 64-row batches needed 3,125 of them for these rows.
+      #expect(batches < count / 500)
     }
   }
 
@@ -106,12 +108,11 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
 
         let clock = ContinuousClock()
         let started = clock.now
-        var remaining = try await recordCount(database, generation: 2)
+        var (remaining, backlog) = try await recordCounts(database)
         while remaining > 0 && started.duration(to: clock.now) < .seconds(30) {
           try await Task.sleep(for: .milliseconds(20))
-          remaining = try await recordCount(database, generation: 2)
+          (remaining, backlog) = try await recordCounts(database)
         }
-        let backlog = try await recordCount(database, generation: 1)
         let elapsed = started.duration(to: clock.now)
         print("Replacement cleanup: \(remaining) superseded rows and \(backlog) backlog rows after \(elapsed)")
         #expect(remaining == 0)
@@ -171,14 +172,18 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
     }
   }
 
-  private func recordCount(_ database: AppDatabase, generation: Int) async throws -> Int {
+  /// Rows left of the superseded generation 2 and of the older generation 1, from one read.
+  private func recordCounts(_ database: AppDatabase) async throws -> (superseded: Int, backlog: Int) {
     try await database.queue.read { db in
-      try Int.fetchOne(db, sql: """
-        SELECT COUNT(*) FROM search_records
-        WHERE workspace_id = 'workspace-1' AND workspace_tab_id = 'tab-1'
-          AND root_path = '/repo' AND source_pane_content_id = 'pane-1'
-          AND root_generation = 1 AND index_generation = ?
-        """, arguments: [generation]) ?? 0
+      let count = { (generation: Int) in
+        try Int.fetchOne(db, sql: """
+          SELECT COUNT(*) FROM search_records
+          WHERE workspace_id = 'workspace-1' AND workspace_tab_id = 'tab-1'
+            AND root_path = '/repo' AND source_pane_content_id = 'pane-1'
+            AND root_generation = 1 AND index_generation = ?
+          """, arguments: [generation]) ?? 0
+      }
+      return (try count(2), try count(1))
     }
   }
 }
