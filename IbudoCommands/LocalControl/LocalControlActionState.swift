@@ -4,7 +4,7 @@ import IbudoCore
 public struct LocalControlConfirmationBinding: Equatable, Sendable {
   public enum Owner: Equatable, Sendable {
     case local
-    case forwarded(String)
+    case forwarded(serverID: String, graphID: UUID)
   }
 
   let owner: Owner

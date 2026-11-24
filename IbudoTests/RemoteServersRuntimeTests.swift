@@ -293,36 +293,6 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertTrue(local.remoteServers.activeGraph === remote)
   }
 
-  func testLocalControlDeleteConfirmationIsBoundToServerOwner() async throws {
-    let (local, remote, endpoint) = try await localControlFixture()
-    let identity = local.localControlRuntimeIdentity
-    let address: [String: Any] = [
-      "workspace": "workspace:project", "workspace_tab": "tab:tab-b",
-      "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
-    ]
-    var intent = ["kind": "action.run", "action_id": "workspace.delete"]
-    let request = LocalControlEndpointTests.request(address: address, intent: intent)
-    let data = try JSONSerialization.data(withJSONObject: request)
-    let challenge = try await JSONDecoder.localControl.decode(
-      LocalControlResponse.self, from: endpoint.handleAsync(data))
-    XCTAssertTrue(challenge.ok)
-    XCTAssertEqual(challenge.data?["status"], .string("confirmation_required"))
-    guard case .string(let token) = challenge.data?["confirmation_token"] else {
-      return XCTFail("Missing confirmation token")
-    }
-
-    local.remoteServers.activateLocal()
-    intent["confirmation_token"] = token
-    let replay = LocalControlEndpointTests.request(address: address, intent: intent)
-    let replayData = try JSONSerialization.data(withJSONObject: replay)
-    let response = try await JSONDecoder.localControl.decode(
-      LocalControlResponse.self, from: endpoint.handleAsync(replayData))
-    XCTAssertEqual(response.error?.code, .invalidConfirmation)
-    XCTAssertEqual(response.error?.diagnosticCode, "confirmation_token_mismatch")
-    XCTAssertEqual(local.workspaceStore.workspaces.map(\.id), ["base", "project"])
-    XCTAssertEqual(remote.workspaceStore.workspaces.map(\.id), ["base", "project"])
-  }
-
   func testLocalTerminalExitKeepsRemoteFocusUntilReturningToThisMac() async throws {
     let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (local, remote, _) = try await localControlFixture(localAdapter: localAdapter)
@@ -656,7 +626,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(saved?.workspaces.map(\.id), ["base"])
   }
 
-  private func twoWorkspaceRows() throws -> SessionRowSnapshot {
+  func twoWorkspaceRows() throws -> SessionRowSnapshot {
     try SessionRestoreFixture.rows(
       workspaceRows: [
         SessionRestoreFixture.workspaceRow(
@@ -897,7 +867,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     return (handshake, loaded.service, loaded.layout)
   }
 
-  private func listing(
+  func listing(
     _ id: UUID?, owner: ServerIdentity, connected: Bool = true,
     socket: String = "/fixture/first.sock", reason: String? = nil
   ) throws -> RemoteServersSnapshot {
@@ -919,7 +889,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
         ]))
   }
 
-  private func waitUntil(_ predicate: () -> Bool) async throws {
+  func waitUntil(_ predicate: @escaping () -> Bool) async throws {
     for _ in 0..<200 {
       if predicate() { return }
       try await Task.sleep(for: .milliseconds(10))
