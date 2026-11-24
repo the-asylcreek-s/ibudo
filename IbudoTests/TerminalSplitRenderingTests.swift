@@ -38,7 +38,7 @@ final class TerminalSplitRenderingTests: XCTestCase {
       window.close()
       adapter.releaseSurfaces()
     }
-    window.orderBack(nil)
+    window.orderFrontRegardless()
     RunLoop.current.run(until: Date().addingTimeInterval(0.4))
 
     let topView = try XCTUnwrap(adapter.views[top])
