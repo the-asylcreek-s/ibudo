@@ -289,7 +289,7 @@ final class SessionPersistenceCoordinator {
               code: "session_retry_refused", message: "The target gained a tab or pane. Confirm the close again.")
           }
         }
-        try SessionLayoutActionReplay.validateCreation(replayRequest, context: context, store: workspaceStore)
+        try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }

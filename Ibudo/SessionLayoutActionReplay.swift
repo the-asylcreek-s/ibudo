@@ -44,10 +44,18 @@ enum SessionLayoutActionReplay {
     return request
   }
 
-  static func validateCreation(
+  static func validateTarget(
     _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?
   ) throws {
-    guard creationIDs.contains(request.id), let store else { return }
+    guard let store else { return }
+    if request.id == "workspace.rename",
+      let workspaceID = value("workspace_id", request) ?? context.workspace?.id.rawValue,
+      !store.workspaces.contains(where: { $0.id.rawValue == workspaceID })
+    {
+      throw ServerServiceError.remote(
+        code: "session_retry_refused", message: "The workspace is no longer available.")
+    }
+    guard creationIDs.contains(request.id) else { return }
     let refusal = ServerServiceError.remote(
       code: "session_retry_refused", message: "The layout changed. Try creating the pane again.")
     guard let paneID = value("new_pane_id", request),

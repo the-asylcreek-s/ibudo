@@ -4,6 +4,50 @@ import IbudoServices
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testRenameRefusesDeletedWorkspaceAndStillSavesQueuedRename() async throws {
+    var initial = try liveLayoutRows()
+    let surviving = try SessionRestoreFixture.rows(
+      workspaceRows: [SessionRestoreFixture.workspaceRow(
+        id: "surviving", position: 3, name: "Surviving", selectedTabID: "tab-surviving")],
+      tabs: [SessionRestoreFixture.tabPayload(id: "tab-surviving")],
+      tabWorkspaceIDs: ["surviving"],
+      panes: [SessionRestoreFixture.panePayload(id: "pane-surviving", tabID: "tab-surviving")],
+      layouts: [SessionRestoreFixture.layoutPayload(
+        tabID: "tab-surviving", paneIDs: ["pane-surviving"], slotIDs: ["slot-surviving"])])
+    initial.workspaces += surviving.workspaces
+    initial.workspaceTabs += surviving.workspaceTabs
+    initial.paneTabs += surviving.paneTabs
+    initial.layoutSnapshots += surviving.layoutSnapshots
+    var peer = initial
+    peer.workspaces.removeAll { $0.id == "feature" }
+    peer.workspaceTabs.removeAll { $0.workspaceID == "feature" }
+    peer.paneTabs.removeAll { $0.workspaceTabID == "tab-feature" }
+    peer.layoutSnapshots.removeAll { $0.workspaceTabID == "tab-feature" }
+
+    let fixture = try await Fixture(forwarded: true, initialRows: initial)
+    var refusals: [String] = []
+    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", .init(rows: peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+
+    fixture.dispatchRename("Rename deleted workspace")
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatch(ActionRequest(id: "workspace.rename", payload: [
+      "workspace_id": .string("surviving"), "name": .string("Queued rename"),
+    ]))
+    await fixture.transport.resumeReadPage()
+    try await eventually { !refusals.isEmpty }
+    try await fixture.stop()
+
+    XCTAssertEqual(refusals, ["The workspace is no longer available."])
+    XCTAssertFalse(fixture.store.workspaces.contains { $0.id == "feature" })
+    XCTAssertEqual(fixture.store.workspaces.first { $0.id == "surviving" }?.name, "Queued rename")
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
+  }
+
   func testRefusedSplitDoesNotReplayQueuedDragIntoPeerSlot() async throws {
     let peer = try await Fixture(forwarded: true)
     let peerGraph = try XCTUnwrap(peer.remote?.graph(for: peer.transport.identity.serverID))
