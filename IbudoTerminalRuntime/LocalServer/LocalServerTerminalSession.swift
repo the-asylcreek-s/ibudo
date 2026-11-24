@@ -41,7 +41,7 @@ final class LocalServerTerminalSession {
   private var proposedSize: (grid: Grid, cells: CellSize)?
   private(set) var presentationGrid: Grid?
   var onPresentationGridChanged: (() -> Void)?
-  private var waitingForGrid: (timeout: Task<Void, Never>, finish: (Bool) -> Void)?
+  private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
   private var gridWaitBypassedFor: Grid?
   private var surfaceAttached = false
   private var retired = false
@@ -177,7 +177,7 @@ final class LocalServerTerminalSession {
     let grid = Grid(columns: columns, rows: rows)
     acknowledgedGrid = grid
     if gridWaitBypassedFor == grid { gridWaitBypassedFor = nil }
-    finishWaitingForGrid(deliver: true)
+    if waitingForGrid?.grid == grid { finishWaitingForGrid(deliver: true) }
     if connection != nil, presentationGrid == nil {
       sendResize(grid)
     } else if connection == nil {
@@ -613,12 +613,11 @@ final class LocalServerTerminalSession {
       let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid,
       gridWaitBypassedFor != expectedGrid
     {
-      // Ghostty can coalesce this resize with a newer one. Either callback
-      // confirms the IO thread took a resize under the output parser's lock.
+      // Only a matching callback confirms the parser reached the intended grid.
       deferred = true
       let timeout = Task { @MainActor [weak self] in
-        // Allow plenty of time for Ghostty's 25 ms coalescing window, then
-        // release the reader even if the view never reports a resize.
+        // Ghostty coalesces resizes over 25 ms and may skip the expected grid.
+        // Bound the wait in case the matching callback never arrives.
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
         if let self {
@@ -627,7 +626,7 @@ final class LocalServerTerminalSession {
           delivered()
         }
       }
-      waitingForGrid = (timeout, { [weak self] ready in
+      waitingForGrid = (expectedGrid, timeout, { [weak self] ready in
         if ready, let self {
           // Keep subsequent frames moving while this grid remains unresolved.
           if acknowledgedGrid != expectedGrid { gridWaitBypassedFor = expectedGrid }

@@ -8,8 +8,7 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
-  @Test(arguments: [60, 70])
-  func snapshotWaitsForTheSurfaceToAcknowledgeAResize(columns: Int) {
+  @Test func snapshotWaitsForTheSurfaceToAcknowledgeTheExpectedGrid() {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
       terminalID: "shared", cwd: nil, environment: [:])
@@ -26,7 +25,9 @@ struct LocalServerTerminalSessionTests {
     ) { delivered = true }
     #expect(applied == [.init(columns: 60, rows: 20)])
     #expect(!session.acceptsInput && !delivered)
-    session.acknowledge(columns: columns, rows: 20)
+    session.acknowledge(columns: 70, rows: 20)
+    #expect(!session.acceptsInput && !delivered)
+    session.acknowledge(columns: 60, rows: 20)
     #expect(session.acceptsInput && delivered)
     delivered = false
     session.receive(Data(#"{"type":"output","data":"eQ=="}"#.utf8)) { delivered = true }
