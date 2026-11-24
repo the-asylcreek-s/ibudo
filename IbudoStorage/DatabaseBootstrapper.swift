@@ -59,10 +59,6 @@ public struct DatabaseBootstrapper {
     databaseURL: URL,
     recoveryState: DatabaseRecoveryState
   ) throws -> DatabaseBootstrapResult {
-    // A writable SQLite connection can checkpoint a WAL when it closes.
-    if FileManager.default.fileExists(atPath: databaseURL.path) {
-      try migrationRunner.checkCompatibility(at: databaseURL)
-    }
     let database = try AppDatabase.open(at: databaseURL)
     let migrationResult: MigrationResult
     do {

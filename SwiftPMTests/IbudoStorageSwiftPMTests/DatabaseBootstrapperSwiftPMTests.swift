@@ -86,6 +86,7 @@ struct DatabaseBootstrapperSwiftPMTests {
       _ = try bootstrapper.bootstrap()
       Issue.record("Opened a database from a newer Ibudo")
     } catch {
+      #expect(error is NewerDatabaseSchemaError)
       #expect(
         error.localizedDescription
           == "This database is from a newer version of Ibudo. Update Ibudo to open it.")
@@ -110,5 +111,55 @@ struct DatabaseBootstrapperSwiftPMTests {
     #expect(reopened.schemaVersion == initial.schemaVersion)
     #expect(reopened.appliedMigrations.isEmpty)
     #expect(reopened.recoveryState == .opened)
+  }
+
+  @Test
+  func bootstrapRecoversHotRollbackJournal() throws {
+    let directory = StorageTestFixture.temporaryDirectoryURL()
+    let fileManager = FileManager.default
+    defer { try? fileManager.removeItem(at: directory) }
+    let sourceURL = directory.appendingPathComponent("source.sqlite")
+    let crashURL = directory.appendingPathComponent("crash.sqlite")
+    let source = try DatabaseBootstrapper(pathResolver: .testing(databaseURL: sourceURL))
+      .bootstrap()
+    try source.database.queue.write { db in
+      try db.execute(
+        sql: """
+          CREATE TABLE recovery_fixture (value TEXT);
+          INSERT INTO recovery_fixture VALUES ('committed');
+          WITH RECURSIVE pages(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM pages WHERE n < 64)
+          INSERT INTO recovery_fixture SELECT printf('%03000d', n) FROM pages;
+          """)
+    }
+    let committed = try Data(contentsOf: sourceURL)
+    let journalURL = URL(fileURLWithPath: crashURL.path + "-journal")
+
+    try source.database.queue.writeWithoutTransaction { db in
+      try db.execute(sql: "PRAGMA cache_size = 4; PRAGMA cache_spill = 4")
+      try db.inTransaction {
+        // Force dirty pages to spill before taking the on-disk snapshot of the interrupted write.
+        try db.execute(
+          sql: """
+            UPDATE recovery_fixture SET value = 'uncommitted' WHERE rowid = 1;
+            UPDATE recovery_fixture SET value = replace(value, '0', 'x') WHERE rowid > 1;
+            """)
+        try fileManager.copyItem(at: sourceURL, to: crashURL)
+        try fileManager.copyItem(
+          at: URL(fileURLWithPath: sourceURL.path + "-journal"), to: journalURL)
+        return .rollback
+      }
+    }
+
+    let interrupted = try Data(contentsOf: crashURL)
+    try #require(interrupted != committed)
+    let result = try DatabaseBootstrapper(pathResolver: .testing(databaseURL: crashURL)).bootstrap()
+
+    #expect(result.recoveryState == .opened)
+    #expect(result.schemaVersion == source.schemaVersion)
+    let value = try result.database.queue.read { db in
+      try String.fetchOne(db, sql: "SELECT value FROM recovery_fixture WHERE rowid = 1")
+    }
+    #expect(value == "committed")
+    #expect(!fileManager.fileExists(atPath: journalURL.path))
   }
 }

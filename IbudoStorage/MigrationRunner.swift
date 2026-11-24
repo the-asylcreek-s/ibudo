@@ -14,18 +14,6 @@ public struct MigrationRunner {
     self.migrations = migrations.sorted { $0.version < $1.version }
   }
 
-  func checkCompatibility(at databaseURL: URL) throws {
-    var configuration = Configuration()
-    configuration.readonly = true
-    configuration.busyMode = .timeout(5)
-    let queue = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
-    try queue.read { db in
-      guard try db.tableExists("schema_migrations") else { return }
-      let version = try Int.fetchOne(db, sql: "SELECT MAX(version) FROM schema_migrations") ?? 0
-      try checkCompatibility(appliedVersion: version)
-    }
-  }
-
   public func migrate(_ database: AppDatabase) throws -> MigrationResult {
     var result: MigrationResult?
     try database.queue.inTransaction { db in
