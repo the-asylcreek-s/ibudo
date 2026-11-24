@@ -133,8 +133,8 @@ enum AppDiagnosticsBootstrap {
     ),
     recorder: AppLifecycleRecording,
     runtimeTraceRecorder: RuntimeTraceRecorder
-  ) -> DatabaseBootstrapResult {
-    bootstrapStorageWithTrace(
+  ) throws -> DatabaseBootstrapResult {
+    try bootstrapStorageWithTrace(
       bootstrapper: bootstrapper,
       recorder: recorder,
       runtimeTraceRecorder: runtimeTraceRecorder
@@ -147,11 +147,17 @@ enum AppDiagnosticsBootstrap {
     ),
     recorder: AppLifecycleRecording,
     runtimeTraceRecorder: RuntimeTraceRecorder
-  ) -> TracedStorageBootstrap {
+  ) throws -> TracedStorageBootstrap {
     let span = runtimeTraceRecorder.startSpan(name: "startup.storage", category: .startup)
-    let storage = StorageLaunchBootstrap.bootstrap(bootstrapper: bootstrapper, recorder: recorder)
-    span.finish(status: .succeeded)
-    return TracedStorageBootstrap(result: storage, traceContext: span.context)
+    do {
+      let storage = try StorageLaunchBootstrap.bootstrap(
+        bootstrapper: bootstrapper, recorder: recorder)
+      span.finish(status: .succeeded)
+      return TracedStorageBootstrap(result: storage, traceContext: span.context)
+    } catch {
+      span.finish(status: .failed)
+      throw error
+    }
   }
 
   static func pruneRuntimeTraceStorage(
