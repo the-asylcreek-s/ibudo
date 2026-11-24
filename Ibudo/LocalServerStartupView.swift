@@ -84,6 +84,8 @@ final class LocalServerStartup {
         phase = .sessionRestartRequired
       } catch is LocalServerService.IncompatibleServer {
         phase = .incompatible
+      } catch ServerServiceError.remote(code: "local_owner_required", message: _) {
+        phase = .ownedByAnotherCopy
       } catch ServerServiceError.remote(_, let message) {
         phase = .failed(message)
       } catch ServerServiceError.timeout {

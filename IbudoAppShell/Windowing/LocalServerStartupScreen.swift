@@ -9,6 +9,7 @@ public enum LocalServerStartupPhase: Equatable, Sendable {
   /// The running server cannot be used until it is restarted.
   case incompatible
   case sessionRestartRequired
+  case ownedByAnotherCopy
 }
 
 /// Startup content uses the same native theme and glass renderer as the workspace.
@@ -75,6 +76,10 @@ public struct LocalServerStartupScreen: View {
           Button("Restart Server", action: restart)
         case .incompatible:
           Text("The local server is from another version of Ibudo and can't be used.")
+          detail(restartConsequence)
+          Button("Restart Server", action: restart)
+        case .ownedByAnotherCopy:
+          Text("The local server belongs to another copy of Ibudo.")
           detail(restartConsequence)
           Button("Restart Server", action: restart)
         }

@@ -1,7 +1,7 @@
 import IbudoAppShell
+import IbudoCore
 import XCTest
 
-@testable import IbudoDebug
 @testable import IbudoTerminalRuntime
 
 @MainActor
@@ -52,6 +52,29 @@ final class LocalServerStartupTests: XCTestCase {
     await settle { startup.phase == nil }
     XCTAssertNil(startup.phase)
     XCTAssertEqual(calls, ["ensure", "restart", "invalidate", "bind", "refresh profiles"])
+  }
+
+  func testStorageBindingOwnedByAnotherCopyRequiresRestart() async {
+    var calls: [String] = []
+    let message = "Storage binding requires the direct owning GUI."
+    let startup = LocalServerStartup(
+      ensureRunning: { false },
+      restartServer: { calls.append("restart") })
+    startup.begin(prepareWorkspace: {
+      calls.append("bind")
+      if calls == ["bind"] {
+        throw ServerServiceError.remote(code: "local_owner_required", message: message)
+      }
+    })
+
+    await settle { startup.phase != .starting }
+    XCTAssertEqual(startup.phase, .ownedByAnotherCopy)
+    XCTAssertEqual(calls, ["bind"])
+
+    startup.restart()
+    await settle { startup.phase == nil }
+    XCTAssertNil(startup.phase)
+    XCTAssertEqual(calls, ["bind", "restart", "bind"])
   }
 
   func testBindingFailureKeepsWorkspaceClosedAndRetryBindsAgain() async {
