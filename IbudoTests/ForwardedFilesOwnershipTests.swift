@@ -69,7 +69,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let owner = FilesOwnerFixture(
       replies: [
         .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0),
-        .mutation("new-tab"), .mutation("preview"),
+        .mutation("new-tab"), .mutation("preview"), .mutation("directory"),
       ],
       files: [path: "owner contents"])
     let viewer = FilesOwnerFixture(
@@ -566,7 +566,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 
   func testOwnerDirectoryReportRetargetsFilesAndAnOpenPalette() async throws {
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("directory")],
       files: ["/repo/needle-before.txt": "before", "/moved/needle-after.txt": "after"])
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (local, graph) = try await makeRuntime(
@@ -593,7 +593,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
 
   func testQueuedPaletteEnterDoesNotOpenAFileFromTheNextDirectory() async throws {
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("directory")],
       files: ["/repo/needle-before.txt": "before", "/moved/needle-after.txt": "after"],
       paused: ["files.page"])
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()

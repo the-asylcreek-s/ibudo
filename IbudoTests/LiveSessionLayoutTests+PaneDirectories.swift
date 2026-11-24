@@ -38,21 +38,57 @@ extension LiveSessionLayoutTests {
     try await b.stop()
   }
 
-  func testUnsavedDirectorySurvivesPassiveInstallAndIsSavedOnNextCapture() async throws {
-    let a = try await Fixture(forwarded: false)
-    let b = try await Fixture(forwarded: true)
-    XCTAssertTrue(try b.directoryTabStore().recordTerminalReportedCWD("/b", for: "pane-feature"))
-    _ = a.store.renameWorkspace("feature", name: "A's rename")
-    let savedByA = try await a.saveDirectoryLayout(revision: "a")
-    try await b.observeDirectoryLayout(savedByA, revision: "a", waits: [1, 2])
-    XCTAssertEqual(try b.reportedDirectory(), "/b")
+  func testPendingDirectoryReportIsSavedAfterPassiveInstall() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(forwarded: true, adapter: adapter)
+    addTeardownBlock { @MainActor in try await fixture.stop() }
+    try await fixture.waitForWaits([1])
+    adapter.emitMetadata("pane-feature", .workingDirectory("file://host/retained"))
+    fixture.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata", delay: 60)
+    await fixture.transport.publishLayout(.layout(
+      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
 
-    let savedByB = try await b.saveDirectoryLayout(revision: "b")
-    XCTAssertEqual(try savedDirectory(in: savedByB), "/b")
-    try await a.observeDirectoryLayout(savedByB, revision: "b", waits: [1, 2])
-    XCTAssertEqual(try a.reportedDirectory(), "/b")
-    try await a.stop()
-    try await b.stop()
+    try await eventually { fixture.writer.revision == "saved" }
+    XCTAssertEqual(try fixture.reportedDirectory(), "/retained")
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.compactMap(\.revision), ["peer"])
+    XCTAssertEqual(try savedDirectory(in: XCTUnwrap(writes.last?.snapshot)), "/retained")
+  }
+
+  func testPassiveInstallWithoutLocalEditsSchedulesNoWrite() async throws {
+    let scheduler = TestSessionPersistenceScheduler()
+    let fixture = try await Fixture(forwarded: false, localScheduler: scheduler)
+    try await fixture.waitForWaits([1])
+    let scheduledBefore = scheduler.scheduleInvocationCount
+    try await fixture.publish("Peer rename", revision: "peer")
+    try await fixture.waitForWaits([1, 2])
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
+    XCTAssertEqual(scheduler.scheduleInvocationCount, scheduledBefore)
+    scheduler.runScheduled()
+    try await fixture.stop()
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(writes.isEmpty)
+  }
+
+  func testConflictingDirectoryWriteIsSavedAfterPeerInstall() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(forwarded: true, adapter: adapter)
+    addTeardownBlock { @MainActor in try await fixture.stop() }
+    try await fixture.waitForWaits([1])
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout(
+      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    adapter.emitMetadata("pane-feature", .workingDirectory("file://host/retained"))
+    fixture.coordinator.flush(reason: "terminal.metadata")
+
+    try await eventually { fixture.writer.revision == "saved" }
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
+    XCTAssertEqual(try savedDirectory(in: XCTUnwrap(writes.last?.snapshot)), "/retained")
   }
 
   func testDifferentPaneDirectoriesConvergeWithoutFurtherWrites() async throws {

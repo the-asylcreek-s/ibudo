@@ -803,7 +803,8 @@ final class LiveSessionLayoutTests: XCTestCase {
 
     init(
       forwarded: Bool, liveLayout: Bool = true, adapter: RecordingClosePolicyTerminalRuntimeAdapter? = nil,
-      initialRows: SessionRowSnapshot? = nil
+      initialRows: SessionRowSnapshot? = nil,
+      localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
       self.rows = rows
@@ -834,6 +835,7 @@ final class LiveSessionLayoutTests: XCTestCase {
         windowMetadataProvider: {
           SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
         },
+        sessionPersistenceScheduler: localScheduler,
         terminalRuntimeAdapterFactory: { _, _, _ in
           if let adapter { return adapter }
           return RecordingSessionRestoreTerminalAdapter()
