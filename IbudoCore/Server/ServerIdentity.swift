@@ -36,6 +36,7 @@ public struct ServerInfo: Decodable, Sendable {
   public let hostname: String
   public let home: String
   public let os: String
+  public let deviceKind: String?
   public let methods: [String]
   public let directOwnerGUI: Bool?
   public let hostDefaults: Bool?

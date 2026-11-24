@@ -25,6 +25,8 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let id: UUID
   public let profileID: UUID
   public let displayName: String
+  public let color: String?
+  public let deviceKind: String?
   public let installationID: String
   public let status: RemoteServerStatus
   public let reason: RemoteServerReason?
@@ -39,10 +41,69 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
 public struct RemoteServersSnapshot: Decodable, Sendable {
   public struct Local: Decodable, Sendable {
     public let hostname: String
+    public let deviceKind: String?
     public let protocolVersion: Int
     public let build: String?
   }
 
   public let local: Local
   public let servers: [RemoteServerRow]
+  public let colorPalette: [String]?
+}
+
+public enum ServerDeviceKind: String, Sendable {
+  case laptop
+  case desktop
+  case mini
+  case studio
+  case pro
+  case server
+
+  public init(reported: String?) {
+    self = reported.flatMap(Self.init(rawValue:)) ?? .server
+  }
+
+  public var symbolName: String {
+    switch self {
+    case .laptop: "macbook"
+    case .desktop: "desktopcomputer"
+    case .mini: "macmini"
+    case .studio: "macstudio"
+    case .pro: "macpro.gen3"
+    case .server: "server.rack"
+    }
+  }
+}
+
+public struct RemoteServerColor: Equatable, Sendable {
+  private let rgb: UInt32
+
+  public init?(hex: String) {
+    guard hex.utf8.count == 7, hex.hasPrefix("#"),
+      hex.dropFirst().allSatisfy({ $0.isASCII && $0.isHexDigit }),
+      let rgb = UInt32(hex.dropFirst(), radix: 16)
+    else { return nil }
+    self.rgb = rgb
+  }
+
+  public init(red: Double, green: Double, blue: Double) {
+    func byte(_ component: Double) -> UInt32 {
+      UInt32((min(max(component, 0), 1) * 255).rounded())
+    }
+    rgb = (byte(red) << 16) | (byte(green) << 8) | byte(blue)
+  }
+
+  public var hex: String { String(format: "#%06X", rgb) }
+  public var red: Double { Double((rgb >> 16) & 255) / 255 }
+  public var green: Double { Double((rgb >> 8) & 255) / 255 }
+  public var blue: Double { Double(rgb & 255) / 255 }
+
+  public var usesDarkText: Bool {
+    func linear(_ component: Double) -> Double {
+      component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+    }
+    let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    // Choose whichever of black or white has the higher WCAG contrast ratio.
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05)
+  }
 }

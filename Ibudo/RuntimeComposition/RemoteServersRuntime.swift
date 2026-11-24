@@ -164,7 +164,9 @@ final class RemoteServersRuntime {
         status == .connected ? entry?.graph?.switcherModel.local.workspaces ?? [] : []
       return WorkspaceSwitcherSection(
         id: row.installationID, name: row.displayName, status: status, workspaces: workspaces,
-        graphID: entry?.graph?.id)
+        graphID: entry?.graph?.id,
+        deviceKind: ServerDeviceKind(reported: row.deviceKind),
+        color: row.color.flatMap(RemoteServerColor.init(hex:)))
     }
   }
 
@@ -329,22 +331,26 @@ final class RemoteServersRuntime {
   }
 
   func switcherModel(local: WorkspaceSwitcherModel) -> WorkspaceSwitcherModel {
+    let localSection = WorkspaceSwitcherSection(
+      id: local.local.id, name: local.local.name, status: local.local.status,
+      workspaces: local.local.workspaces, graphID: local.local.graphID,
+      deviceKind: ServerDeviceKind(reported: snapshot?.local.deviceKind))
     let remotes = workspaceSections
     guard let activeServerID else {
       return WorkspaceSwitcherModel(
-        local: local.local, remotes: remotes, selectedItem: local.selectedItem)
+        local: localSection, remotes: remotes, selectedItem: local.selectedItem)
     }
-    guard let graph = activeGraph else {
-      return WorkspaceSwitcherModel(
-        local: local.local, remotes: remotes, selectedItem: nil, selectedServerID: activeServerID)
+    let selected = activeGraph.flatMap { graph in
+      graph.switcherModel.selectedItem.map { item in
+        WorkspaceSwitcherItem(
+          id: ServerResourceReference(serverID: activeServerID, resourceID: item.id.resourceID),
+          index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault,
+          graphID: graph.id)
+      }
     }
-    let selected = graph.switcherModel.selectedItem.map { item in
-      WorkspaceSwitcherItem(
-        id: ServerResourceReference(serverID: graph.serverID, resourceID: item.id.resourceID),
-        index: item.index, name: item.name, isSelected: true, isDefault: item.isDefault,
-        graphID: graph.id)
-    }
-    return WorkspaceSwitcherModel(local: local.local, remotes: remotes, selectedItem: selected)
+    return WorkspaceSwitcherModel(
+      local: localSection, remotes: remotes, selectedItem: selected,
+      selectedServerID: activeServerID)
   }
 
   init(
@@ -596,6 +602,11 @@ final class RemoteServersRuntime {
       }
       throw error
     }
+  }
+
+  func setColor(_ color: RemoteServerColor, for id: UUID) async throws {
+    guard let identity else { throw ServerServiceError.disconnected }
+    try await service.setColor(color.hex, id: id, identity: identity)
   }
 
   func retry(_ id: UUID) async throws {
