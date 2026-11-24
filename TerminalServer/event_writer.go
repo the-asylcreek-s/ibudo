@@ -13,8 +13,9 @@ var snapshotFrameBudget = 60 << 20
 var errSnapshotTooLarge = errors.New("Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")
 
 // Requires t.mu. Measure the entire NDJSON frame before allocating replay data.
-func (t *terminal) snapshotEvent(cause string) (event, error) {
+func (t *terminal) snapshotEvent(cause string, sizeOwner bool) (event, error) {
 	e := t.event("snapshot", nil)
+	e.SizeOwner = &sizeOwner
 	e.snapshotCause = cause
 	metadata, err := json.Marshal(e)
 	if err != nil {

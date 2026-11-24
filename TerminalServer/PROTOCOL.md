@@ -9,8 +9,12 @@ detaches the viewer; it does not terminate the shell.
   `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
   size reports; both are zero without them), optional
   `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
-  PTY; an existing ID reattaches the same PTY. Startup cwd/environment
-  apply only on creation, as does optional `scrollbackLimit`: Ghostty's
+  PTY. An existing ID reattaches the same PTY. When a terminal has no attached
+  viewers, the next attach takes ownership and applies its requested grid.
+  Further attachments use the current grid. A successful attach sends a
+  `snapshot` followed by a `status`, both carrying the grid and the attaching
+  viewer's `sizeOwner`. Startup cwd/environment apply only on creation, as
+  does optional `scrollbackLimit`: Ghostty's
   `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
   10,000,000, and optional `scrollbackLimitLines`: Ghostty's
   `scrollback-limit-lines`, with no line limit when omitted. Whichever limit is
@@ -35,12 +39,15 @@ detaches the viewer; it does not terminate the shell.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
   nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
-- `input`: base64 `data`, delivered to the attached PTY.
-- `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
+- `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
+- `resize`: `cols`, `rows`, optional `cellWidth`, `cellHeight`, and boolean `claim`.
+  The attached viewer can resize if it owns the size or sends `claim: true`,
+  which transfers ownership to it. Other requests to resize leave the grid,
+  PTY, and emulator untouched. Every resize replies with the current `status`.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
-- `status`: current identity, dimensions, process state, and `busy` (foreground
-  process group differs from shell group). This is an observation, not a lock
-  against a job starting after the response.
+- `status`: current identity, dimensions, process state, `busy` (foreground
+  process group differs from shell group), and `sizeOwner` for the attached viewer.
+  This is an observation, not a lock against a job starting after the response.
 - `context`: attached Ghostty terminal only. Returns a `context` event with the
   usual identity/sequence and a `context` object containing `text` (active screen
   only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
@@ -103,9 +110,16 @@ terminal into one frame with up to 64 KiB of raw data. The frame carries the
 sequence of the last included chunk, so output sequence numbers can skip values.
 Apply output frames in arrival order.
 
-The most recent `attach` or `resize` sets the shared terminal grid. When its
-columns or rows change, the server also pushes a `status` event with the new
-dimensions to the other attached viewers. The requester gets its usual reply.
+Each terminal has at most one size owner. Viewer `status` and `snapshot` events
+include a boolean `sizeOwner` that is true only for the recipient that owns the
+size. The status entries returned by `list` omit this viewer-specific field.
+When the columns or rows change, the server queues a `status` for the requester
+and each other attached viewer before queuing any subsequent output events.
+The previous owner also receives a `status` when a claim keeps the same grid.
+These events can share an output sequence number, so apply them in arrival
+order. If the owner detaches or disconnects with exactly one viewer left, that
+viewer becomes owner and gets a `status` at the current grid. If several
+remain, the terminal keeps its grid and has no owner until a viewer claims it.
 
 Errors use `type: "error"` and `message`. A failed attach leaves the connection
 unattached. An invalid appearance is a plain error. Attach can return
