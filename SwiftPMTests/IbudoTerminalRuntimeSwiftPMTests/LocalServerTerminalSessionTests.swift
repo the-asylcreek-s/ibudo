@@ -8,6 +8,29 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
+  @Test func snapshotWaitsForTheReportedGrid() throws {
+    let session = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      terminalID: "shared", cwd: nil, environment: [:])
+    defer { session.retire() }
+    session.attachSurface()
+    session.acknowledge(columns: 80, rows: 24)
+    var applied: [LocalServerTerminalSession.Grid] = []
+    session.onPresentationGridChanged = { [weak session] in
+      if let grid = session?.presentationGrid { applied.append(grid) }
+    }
+    var delivered = false
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":false,"cols":60,"rows":20,"data":"eA=="}"#.utf8)
+    ) { delivered = true }
+    #expect(applied == [.init(columns: 60, rows: 20)])
+    #expect(!session.acceptsInput && !delivered)
+    session.acknowledge(columns: 80, rows: 24)
+    #expect(!session.acceptsInput && !delivered)
+    session.acknowledge(columns: 60, rows: 20)
+    #expect(session.acceptsInput && delivered)
+  }
+
   @Test func recreateUsesThePanesCurrentDirectory() throws {
     let current = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-recreate-cwd-\(UUID().uuidString)").path

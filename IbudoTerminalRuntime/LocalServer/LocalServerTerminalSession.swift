@@ -37,6 +37,11 @@ final class LocalServerTerminalSession {
   private var connection: LocalServerConnection?
   private var requestedGrid: Grid?
   private var acknowledgedGrid: Grid?
+  private var sizeOwner: Bool?
+  private var proposedSize: (grid: Grid, cells: CellSize)?
+  private(set) var presentationGrid: Grid?
+  var onPresentationGridChanged: (() -> Void)?
+  private var waitingForGrid: (grid: Grid, finish: (Bool) -> Void)?
   private var surfaceAttached = false
   private var retired = false
   private var terminating = false
@@ -57,7 +62,7 @@ final class LocalServerTerminalSession {
   private var queryFilter = LocalServerQueryFilter()
   private var receivedSnapshot = false
 
-  private struct Grid: Equatable {
+  struct Grid: Equatable {
     let columns: Int
     let rows: Int
   }
@@ -156,10 +161,13 @@ final class LocalServerTerminalSession {
   func resizeRequested(_ size: TerminalGridMetrics) {
     requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
     let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
-    if cells != cellSize {
-      cellSize = cells
+    let cellsChanged = cells != cellSize
+    cellSize = cells
+    if presentationGrid != nil {
+      proposePaneGridIfFollowing()
+    } else if cellsChanged, let acknowledgedGrid {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
-      if let acknowledgedGrid { sendResize(acknowledgedGrid) }
+      sendResize(acknowledgedGrid)
     }
     connectWhenReady()
   }
@@ -167,18 +175,38 @@ final class LocalServerTerminalSession {
   func acknowledge(columns: Int, rows: Int) {
     let grid = Grid(columns: columns, rows: rows)
     acknowledgedGrid = grid
-    if connection != nil {
+    if waitingForGrid?.grid == grid, let waitingForGrid {
+      self.waitingForGrid = nil
+      waitingForGrid.finish(true)
+    }
+    if connection != nil, presentationGrid == nil {
       sendResize(grid)
-    } else {
+    } else if connection == nil {
       connectWhenReady()
     }
   }
 
-  private func sendResize(_ grid: Grid) {
-    connection?.send([
+  /// Called at the user input entry point, before Ghostty can write to the stream.
+  func claimSizeForUserInput() {
+    guard acceptsInput, sizeOwner == false, let requestedGrid else { return }
+    sendResize(requestedGrid, claim: true)
+  }
+
+  private func proposePaneGridIfFollowing() {
+    guard sizeOwner == true, let requestedGrid, requestedGrid != presentationGrid else { return }
+    sendResize(requestedGrid)
+  }
+
+  private func sendResize(_ grid: Grid, claim: Bool = false) {
+    guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else { return }
+    if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize { return }
+    proposedSize = (grid, cellSize)
+    var request: [String: Any] = [
       "op": "resize", "cols": grid.columns, "rows": grid.rows,
       "cellWidth": cellSize.width, "cellHeight": cellSize.height,
-    ])
+    ]
+    if claim { request["claim"] = true }
+    connection.send(request)
   }
 
   func detachSurface() {
@@ -302,9 +330,11 @@ final class LocalServerTerminalSession {
           // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
           let delivered = DispatchSemaphore(value: 0)
           Task { @MainActor [weak self] in
-            defer { delivered.signal() }
-            guard let self, generation == expectedGeneration else { return }
-            receive(line)
+            guard let self, generation == expectedGeneration else {
+              delivered.signal()
+              return
+            }
+            receive(line) { delivered.signal() }
           }
           delivered.wait()
         },
@@ -320,6 +350,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
+            resetSizeOwnership()
             onConnectionStatus?(reconnectingMessage)
             retryConnection()
           }
@@ -445,13 +476,27 @@ final class LocalServerTerminalSession {
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+    resetSizeOwnership()
+  }
+
+  private func resetSizeOwnership() {
+    waitingForGrid?.finish(false)
+    waitingForGrid = nil
+    sizeOwner = nil
+    proposedSize = nil
+    if presentationGrid != nil {
+      presentationGrid = nil
+      onPresentationGridChanged?()
+    }
   }
 
   private var reconnectingMessage: String {
     serverConnection.isLocal ? "Reconnecting to local server…" : "Reconnecting to remote server…"
   }
 
-  func receive(_ line: Data) {
+  func receive(_ line: Data, delivered: @escaping () -> Void = {}) {
+    var deferred = false
+    defer { if !deferred { delivered() } }
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
@@ -544,6 +589,58 @@ final class LocalServerTerminalSession {
       feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
       return
     }
+    let wasFollowing = presentationGrid != nil
+    if type == "snapshot" || type == "status" {
+      let previousGrid = presentationGrid
+      applySizeObservation(event)
+      if presentationGrid != previousGrid, let onPresentationGridChanged {
+        // Finish bytes from the previous grid before asking AppKit to resize.
+        let eventGeneration = generation
+        memory.waitForPendingOutput()
+        guard generation == eventGeneration, surfaceAttached else { return }
+        onPresentationGridChanged()
+      }
+    }
+    if (wasFollowing || presentationGrid != nil), onPresentationGridChanged != nil,
+      let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid
+    {
+      // The reader stays backpressured until Ghostty's IO thread has taken the
+      // resize. That callback runs under the same lock as output parsing.
+      deferred = true
+      waitingForGrid = (expectedGrid, { [weak self] ready in
+        if ready { self?.receiveOutput(event, type: type) }
+        delivered()
+      })
+      return
+    }
+    receiveOutput(event, type: type)
+  }
+
+  private func applySizeObservation(_ event: [String: Any]) {
+    let previouslyFollowing = presentationGrid != nil
+    sizeOwner = event["sizeOwner"] as? Bool
+    guard let sizeOwner, let columns = event["cols"] as? Int, let rows = event["rows"] as? Int,
+      columns > 0, rows > 0
+    else {
+      presentationGrid = nil
+      return
+    }
+    let grid = Grid(columns: columns, rows: rows)
+    if !sizeOwner {
+      proposedSize = nil
+      presentationGrid = grid
+    } else if previouslyFollowing, requestedGrid != grid {
+      // A reconnect can be promoted at the old owner's grid. Keep parsing at
+      // that grid until the server reports the newly proposed pane size.
+      presentationGrid = grid
+      proposePaneGridIfFollowing()
+    } else {
+      if previouslyFollowing { proposedSize = (grid, cellSize) }
+      presentationGrid = nil
+    }
+  }
+
+  private func receiveOutput(_ event: [String: Any], type: String) {
     guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else {
       return
     }

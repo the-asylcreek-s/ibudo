@@ -235,6 +235,64 @@ struct PerServerConnectionTests {
   }
 
   @MainActor
+  @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+  func sharedTerminalOnlyResizesWhenItOwnsTheGrid(legacy: Bool) async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared",
+      cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    let initial = TerminalGridMetrics(
+      columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+      cellWidthPixels: 10, cellHeightPixels: 20)
+    session.attachSurface()
+    session.resizeRequested(initial)
+    session.acknowledge(columns: 80, rows: 24)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    let ownerField = legacy ? "" : #","sizeOwner":false"#
+    session.receive(Data(("{\"type\":\"snapshot\",\"data\":\"\",\"cols\":80,\"rows\":24" + ownerField + "}").utf8))
+    let pane = TerminalGridMetrics(
+      columns: 60, rows: 20, widthPixels: 600, heightPixels: 400,
+      cellWidthPixels: 10, cellHeightPixels: 20)
+    session.resizeRequested(pane)
+    session.acknowledge(columns: 60, rows: 20)
+    session.memory.sendInput(Data("emulator".utf8))
+    var frames = try await readUntilTerminalInput(fd)
+    #expect(frames.map(\.op) == (legacy ? ["resize", "input"] : ["input"]))
+    #expect(frames.first?.claim == nil)
+    if !legacy {
+      let promotion = Data(#"{"type":"status","sizeOwner":true,"cols":80,"rows":24}"#.utf8)
+      session.receive(promotion)
+      session.receive(promotion)
+      session.memory.sendInput(Data("next".utf8))
+      frames = try await readUntilTerminalInput(fd)
+      #expect(frames.map(\.op) == ["resize", "input"])
+      #expect(frames.first?.cols == 60)
+      #expect(frames.first?.rows == 20)
+      #expect(frames.first?.claim == nil)
+
+      session.receive(Data(#"{"type":"status","sizeOwner":false,"cols":80,"rows":24}"#.utf8))
+      session.claimSizeForUserInput()
+      session.memory.sendInput(Data("user".utf8))
+      frames = try await readUntilTerminalInput(fd)
+      #expect(frames.map(\.op) == ["resize", "input"])
+      #expect(frames.first?.claim == true)
+      #expect(frames.first?.cols == 60)
+      #expect(frames.first?.rows == 20)
+    }
+  }
+
+  @MainActor
   @Test func serverWithoutHostDefaultsRefusesAttach() async throws {
     let peer = try ForwardedPeer()
     let paneID = PaneContentID("terminal")
@@ -465,6 +523,19 @@ private struct Frame: Decodable, Sendable {
   let cwd: String?
   let environment: [String: String]?
   let command: [String: String]?
+  let cols: Int?
+  let rows: Int?
+  let claim: Bool?
+}
+
+private func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {
+  var frames: [Frame] = []
+  while let frame = try await readFrame(fd) {
+    if frame.op == "status" { continue }
+    frames.append(frame)
+    if frame.op == "input" { break }
+  }
+  return frames
 }
 
 private func readFrame(_ fd: Int32) async throws -> Frame? {

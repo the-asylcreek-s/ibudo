@@ -5,7 +5,13 @@ import IbudoCore
 import UniformTypeIdentifiers
 
 @MainActor
-final class IbudoGhosttyTerminalView: TerminalView {
+public protocol TerminalPaneHostView: AnyObject {
+  func updatePaneFrame(_ bounds: NSRect, flipped: Bool)
+  func claimSizeForUserInput()
+}
+
+@MainActor
+final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
   private let isForwarded: Bool
@@ -13,6 +19,11 @@ final class IbudoGhosttyTerminalView: TerminalView {
     "File, image and rich-text transfers are unavailable in remote workspaces. You can paste plain text."
 
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
+  private var paneBounds: NSRect?
+  private var paneIsFlipped = false
+  private var serverSession: LocalServerTerminalSession? {
+    adapter?.handles[paneContentID]?.localServerSession
+  }
 
   init(
     frame: NSRect,
@@ -69,13 +80,58 @@ final class IbudoGhosttyTerminalView: TerminalView {
 
   override func keyDown(with event: NSEvent) {
     guard !Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) else { return }
+    claimSizeForUserInput()
     if Self.isImagePasteKey(event), handleSpecialPaste() { return }
     super.keyDown(with: event)
   }
 
   override func paste(_ sender: Any?) {
+    claimSizeForUserInput()
     if handleSpecialPaste() { return }
     super.paste(sender)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    claimSizeForUserInput()
+    super.mouseDown(with: event)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    claimSizeForUserInput()
+    super.rightMouseDown(with: event)
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    claimSizeForUserInput()
+    super.otherMouseDown(with: event)
+  }
+
+  func claimSizeForUserInput() {
+    serverSession?.claimSizeForUserInput()
+  }
+
+  func updatePaneFrame(_ bounds: NSRect, flipped: Bool) {
+    paneBounds = bounds
+    paneIsFlipped = flipped
+    applyPaneFrame()
+  }
+
+  func applyPaneFrame() {
+    guard let paneBounds else { return }
+    var target = paneBounds
+    if let grid = serverSession?.presentationGrid,
+      let size = viewSize(forColumns: grid.columns, rows: grid.rows)
+    {
+      autoresizingMask = []
+      target.size = size
+      if !paneIsFlipped { target.origin.y = paneBounds.maxY - size.height }
+      if let metrics = gridMetrics(forViewSize: paneBounds.size) {
+        serverSession?.resizeRequested(metrics)
+      }
+    } else {
+      autoresizingMask = [.width, .height]
+    }
+    if frame != target { frame = target }
   }
 
   private func handleSpecialPaste() -> Bool {
@@ -137,6 +193,7 @@ final class IbudoGhosttyTerminalView: TerminalView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    applyPaneFrame()
     adapter?.scheduleDeferredResize(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
@@ -183,6 +240,7 @@ final class IbudoGhosttyTerminalView: TerminalView {
   func applyDeferredResizeFromAdapter() {
     layoutSubtreeIfNeeded()
     fitToSize()
+    applyPaneFrame()
     retrySurfaceCreationIfReady()
   }
 }
@@ -240,6 +298,10 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   func terminalDidResize(_ size: TerminalGridMetrics) {
     guard isCurrent else { return }
     viewState?.terminalDidResize(size)
+    if let handle, handle.localServerSession?.presentationGrid != nil {
+      adapter?.scheduleDeferredResize(for: handle.paneContentID)
+      return
+    }
     handle?.localServerSession?.resizeRequested(size)
   }
 

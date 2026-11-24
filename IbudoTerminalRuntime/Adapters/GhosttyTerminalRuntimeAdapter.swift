@@ -195,6 +195,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handle.localServerSession = localServerSession
+    localServerSession.onPresentationGridChanged = { [weak terminalView] in
+      terminalView?.applyPaneFrame()
+    }
     if !local, managedResource == nil {
       // Ghostty's presentation callback filters OSC 7 by the viewer's hostname.
       localServerSession.onForwardedWorkingDirectory = { [weak self] uri in
@@ -505,7 +508,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     _ = handle.surfaceReadiness.recordResize(size: size, scale: scale)
-    handle.view.setFrameSize(size)
+    if let terminalView = handle.view as? IbudoGhosttyTerminalView {
+      let origin = terminalView.superview?.bounds.origin ?? terminalView.frame.origin
+      terminalView.updatePaneFrame(
+        NSRect(origin: origin, size: size), flipped: terminalView.superview?.isFlipped ?? false)
+    } else {
+      handle.view.setFrameSize(size)
+    }
     handle.view.fitToSize()
     scheduleDeferredResize(for: paneContentID)
     scheduleSurfaceCreationRetryIfReady(for: paneContentID)
@@ -544,6 +553,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return false
     }
 
+    handle.localServerSession?.claimSizeForUserInput()
     return Self.deliverClipboardPaste(
       to: paneContentID,
       invokeBinding: handle.view.performBindingAction
@@ -585,7 +595,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       key,
       to: paneContentID,
       sendKeyEvent: { event in
-        handle.view.sendKey(
+        handle.localServerSession?.claimSizeForUserInput()
+        return handle.view.sendKey(
           appKitKeyCode: event.keyCode,
           modifiers: event.modifiers.ghosttyModifiers
         )
