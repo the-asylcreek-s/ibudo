@@ -208,6 +208,46 @@ func shutdownClient(t *testing.T, socket string) *wireClient {
 	return &wireClient{conn, json.NewEncoder(conn), json.NewDecoder(conn)}
 }
 
+func TestServerShutdownReapsClosedTerminal(t *testing.T) {
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	server := startShutdownServer(t, socket)
+	pane, control := shutdownClient(t, socket), shutdownClient(t, socket)
+	pane.send(t, request{
+		Op: "attach", Backend: "ghostty", TerminalID: "closing",
+		Command: &launchCommand{Kind: "direct", Arguments: []string{
+			"/bin/bash", "-c", `trap '' HUP; printf 'HUP ignored\n'; exec -a ibd156-hangup-test /bin/sleep 20`,
+		}},
+	})
+	snapshot := pane.kind(t, "snapshot")
+	pid := snapshot.PID
+	if pid <= 0 {
+		t.Fatalf("invalid terminal PID %d", pid)
+	}
+	reaped := false
+	t.Cleanup(func() {
+		if !reaped {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if !bytes.Contains(snapshot.Data, []byte("HUP ignored")) {
+		pane.output(t, "HUP ignored")
+	}
+
+	control.send(t, request{Op: "terminate", TerminalID: "closing"})
+	control.kind(t, "terminated")
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("terminal died during hangup grace: %v", err)
+	}
+	if err := stopServer(server.Process.Pid, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("closed terminal %d survived server shutdown: kill(0) = %v", pid, err)
+	}
+	reaped = true
+}
+
 func TestServerShutdownPreservesAttachedPanes(t *testing.T) {
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(signal.String(), func(t *testing.T) {
