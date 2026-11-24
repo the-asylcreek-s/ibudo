@@ -7,24 +7,8 @@ import Testing
 @Suite struct ManagedSSHRemoteToolSwiftPMTests {
   @MainActor @Test(arguments: ["already_claimed", "missing_operation"])
   func expectedCommentClaimRaceDoesNotClearValidTools(code: String) async throws {
-    let registry = TerminalRuntimeRegistry(adapter: RecordingTerminalRuntimeAdapter())
     let pane: PaneContentID = "viewer-pane"
-    let generation = SSHCapabilityConnectionGeneration()
-    let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "fixture.invalid")
-      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
-    registry.sshRemoteCWDBindings[pane] = .init(
-      processGeneration: SSHProcessGeneration(), channel: nil,
-      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), capabilityEnvironment: [:],
-      managedResource: resource)
-    registry.sshRemoteCapabilityGenerations[pane] = generation
-    let helper = try JSONDecoder().decode(
-      ServerSSHHelperSnapshot.self,
-      from:
-        Data(
-          #"{"generation":"helper","sessionID":"session","state":"ready","capabilities":["control","filesystem.transport","remote_tool.ingress"]}"#
-            .utf8))
-    registry.sshRemoteCapabilitySnapshots[pane] = SSHRemoteCapabilitySnapshot(
-      ownerHelper: helper, paneContentID: pane, generation: generation)
+    let registry = try readyRegistry(for: pane)
     let bridge = ManagedSSHRemoteToolBridge(resource: resource, sessionID: "session", paneID: pane)
     let read = ServerSSHToolRead(
       snapshot: RemoteToolSnapshotEvent(
@@ -41,6 +25,55 @@ import Testing
     await registry.refreshManagedSSHTools(for: pane)
     #expect(registry.remoteToolSnapshot(for: pane)?.registrations.count == 1)
     #expect(registry.managedSSHRemoteTools.states[pane]?.consumed["comment"] != nil)
+  }
+
+  @MainActor @Test func idleManagedSSHPollsOnlyPublishToolPresenceChanges() async throws {
+    let pane: PaneContentID = "viewer-pane"
+    let registry = try readyRegistry(for: pane)
+    var transitions: [Bool] = []
+    registry.bindRemoteToolTransitionHandler { _, snapshot in
+      transitions.append(snapshot != nil)
+    }
+    let empty = ServerSSHToolRead(
+      snapshot: nil, comments: [], snapshotReceivedAt: nil, snapshotAgeMilliseconds: nil)
+    let bridge = ManagedSSHRemoteToolBridge(resource: resource, sessionID: "session", paneID: pane)
+    let registered = ServerSSHToolRead(
+      snapshot: RemoteToolSnapshotEvent(
+        address: bridge.ownerAddress, revision: 1, registrations: [nvim(bridge.ownerAddress)]),
+      comments: [], snapshotReceivedAt: Int64(Date().timeIntervalSince1970 * 1_000),
+      snapshotAgeMilliseconds: 0)
+
+    for read in [empty, empty, registered, registered, empty, empty] {
+      registry.bindManagedSSHTools(
+        ManagedSSHRemoteToolOperations(
+          read: { _, _ in read },
+          claim: { _, _, _, _ in throw ServerServiceError.unsupported },
+          reply: { _, _, _, _, _ in }, action: { _, _, _ in throw ServerServiceError.unsupported }))
+      await registry.refreshManagedSSHTools(for: pane)
+    }
+
+    #expect(transitions == [true, false])
+  }
+
+  @MainActor private func readyRegistry(for pane: PaneContentID) throws -> TerminalRuntimeRegistry {
+    let registry = TerminalRuntimeRegistry(adapter: RecordingTerminalRuntimeAdapter())
+    let generation = SSHCapabilityConnectionGeneration()
+    let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "fixture.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    registry.sshRemoteCWDBindings[pane] = .init(
+      processGeneration: SSHProcessGeneration(), channel: nil,
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), capabilityEnvironment: [:],
+      managedResource: resource)
+    registry.sshRemoteCapabilityGenerations[pane] = generation
+    let helper = try JSONDecoder().decode(
+      ServerSSHHelperSnapshot.self,
+      from:
+        Data(
+          #"{"generation":"helper","sessionID":"session","state":"ready","capabilities":["control","filesystem.transport","remote_tool.ingress"]}"#
+            .utf8))
+    registry.sshRemoteCapabilitySnapshots[pane] = SSHRemoteCapabilitySnapshot(
+      ownerHelper: helper, paneContentID: pane, generation: generation)
+    return registry
   }
 
   private let resource = ServerSSHConnectionResource(
