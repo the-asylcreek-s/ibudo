@@ -142,10 +142,8 @@ extension TerminalRuntimeRegistry {
 
   internal func clearRemoteToolSnapshot(for paneContentID: PaneContentID) {
     pendingRemoteToolSnapshots[paneContentID] = nil
-    if remoteToolSnapshots[paneContentID] != nil {
-      remoteToolTransitionRevisions[paneContentID, default: 0] &+= 1
-    }
-    remoteToolSnapshots[paneContentID] = nil
+    guard remoteToolSnapshots.removeValue(forKey: paneContentID) != nil else { return }
+    remoteToolTransitionRevisions[paneContentID, default: 0] &+= 1
     remoteToolTransitionHandler?(paneContentID, nil)
   }
 }
