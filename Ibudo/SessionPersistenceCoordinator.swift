@@ -403,6 +403,10 @@ final class SessionPersistenceCoordinator {
 
   var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
 
+  var savedTerminalDirectories: [PaneContentID: String] {
+    serverSessionPersistence?.savedTerminalDirectories ?? [:]
+  }
+
   func finishSavingForAppTermination() async {
     serverSessionPersistence?.stopObservingLayout()
     flushForAppTermination()
@@ -449,7 +453,8 @@ final class SessionPersistenceCoordinator {
       cancelPendingDebouncedWrite(supersededBy: "observed_layout")
       try install(rows)
       if let snapshot = captureSnapshot(reason: "observed_layout") {
-        serverSessionPersistence?.seedSharedBaseline(snapshot)
+        // Keep restore normalization, but leave any retained local directory pending a save.
+        serverSessionPersistence?.seedSharedBaseline(snapshot, terminalDirectoriesFrom: rows)
         serverSessionPersistence?.captureViewerState(snapshot)
       }
     }

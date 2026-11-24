@@ -76,8 +76,15 @@ final class ServerSessionPersistence {
     return false
   }
 
-  func seedSharedBaseline(_ snapshot: SessionRowSnapshot) {
-    sharedBaseline = try? SessionViewStateRows.sharedContent(snapshot)
+  func seedSharedBaseline(
+    _ snapshot: SessionRowSnapshot, terminalDirectoriesFrom incoming: SessionRowSnapshot? = nil
+  ) {
+    sharedBaseline = try? SessionViewStateRows.sharedContent(
+      snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) })
+  }
+
+  var savedTerminalDirectories: [PaneContentID: String] {
+    sharedBaseline.map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
   }
 
   func matchesSharedBaseline(_ snapshot: SessionRowSnapshot) -> Bool {

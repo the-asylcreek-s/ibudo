@@ -137,8 +137,22 @@ enum SessionViewStateRows {
     try applying(state, to: rows)
   }
 
-  static func sharedContent(_ rows: SessionRowSnapshot) throws -> SessionRowSnapshot {
-    var result = try applying(nil, to: rows.withUpdatedAt(.distantPast), comparing: true)
+  static func terminalDirectories(in rows: SessionRowSnapshot) -> [PaneContentID: String] {
+    var directories: [PaneContentID: String] = [:]
+    for row in rows.paneTabs where row.kind == PaneKind.terminal.rawValue {
+      let payload = (try? JSONSerialization.jsonObject(with: Data(row.payload.utf8))) as? JSON
+      let context = payload?["terminalContext"] as? JSON
+      directories[PaneContentID(row.id)] = context?["reportedCWD"] as? String
+    }
+    return directories
+  }
+
+  static func sharedContent(
+    _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil
+  ) throws -> SessionRowSnapshot {
+    var result = try applying(
+      nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
+      terminalDirectories: terminalDirectories)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
     result.workspaceTabs.sort { $0.id < $1.id }
@@ -148,7 +162,8 @@ enum SessionViewStateRows {
   }
 
   private static func applying(
-    _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false
+    _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
+    terminalDirectories: [PaneContentID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = rows
     let workspacesByWindow = Dictionary(grouping: rows.workspaces, by: \.windowID)
@@ -240,6 +255,12 @@ enum SessionViewStateRows {
         row.payload, versions: [1: SessionPanePayloadV1.self],
         recovering: state != nil, comparing: comparing
       ) { json in
+        if let terminalDirectories, row.kind == PaneKind.terminal.rawValue,
+          var terminal = json["terminalContext"] as? JSON
+        {
+          terminal["reportedCWD"] = terminalDirectories[PaneContentID(row.id)]
+          json["terminalContext"] = terminal
+        }
         if var preview = json["filePreviewContext"] as? JSON {
           let view = state?.previews[row.id].flatMap {
             $0.tabID == row.workspaceTabID && row.kind == PaneKind.filePreview.rawValue ? $0 : nil

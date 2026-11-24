@@ -90,7 +90,7 @@ final class LiveSessionLayoutTests: XCTestCase {
       _ = try AppShellRestorer.installAuthoritativeLayout(
         rows, in: fixture.store, projection: projection,
         terminalRegistry: fixture.viewer.terminalRuntimeRegistry, defaultTerminalCWD: "/repo",
-        isGraphActive: true)
+        isGraphActive: true, savedTerminalDirectories: fixture.coordinator.savedTerminalDirectories)
     }
     try await fixture.stop()
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
@@ -764,7 +764,7 @@ final class LiveSessionLayoutTests: XCTestCase {
   }
 
   @MainActor
-  private struct Fixture {
+  struct Fixture {
     let rows: SessionRowSnapshot
     let transport: SessionPersistenceTransport
     let viewer: IbudoRuntime

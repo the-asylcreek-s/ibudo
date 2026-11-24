@@ -63,7 +63,8 @@ extension IbudoRuntime {
         guard let self, let projection else { throw CancellationError() }
         let installed = try AppShellRestorer.installAuthoritativeLayout(
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
-          defaultTerminalCWD: defaultTerminalCWD, isGraphActive: remoteServers.activeGraph == nil)
+          defaultTerminalCWD: defaultTerminalCWD, isGraphActive: remoteServers.activeGraph == nil,
+          savedTerminalDirectories: sessionPersistenceCoordinator?.savedTerminalDirectories ?? [:])
         for pane in installed.removedPanes {
           removeTerminalContextProviders(for: pane.content.id)
           releaseBrowserRuntime(for: pane.content.id)

@@ -190,15 +190,20 @@ extension WorkspaceTabStore {
 }
 
 extension PaneContentRecord {
-  mutating func preserveViewerState(from previous: PaneContentRecord) {
+  mutating func preserveViewerState(
+    from previous: PaneContentRecord, savedTerminalDirectory: String?
+  ) {
     guard kind == previous.kind else { return }
     titleOverride = titleOverride ?? previous.titleOverride
 
     if let live = previous.terminalContext {
-      terminalContext?.reportedCWD = live.reportedCWD
+      if live.reportedCWD != savedTerminalDirectory {
+        terminalContext?.reportedCWD = live.reportedCWD
+      }
       terminalContext?.shellIntegrationStatus = live.shellIntegrationStatus
     }
     if let live = previous.sshTerminalContext, var restored = sshTerminalContext {
+      // SSH reports are viewer-local and never enter session rows.
       restored.reportedRemoteCWD = live.reportedRemoteCWD
       restored.processState = live.processState
       restored.startupProgress = live.startupProgress

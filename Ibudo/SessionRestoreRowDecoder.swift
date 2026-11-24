@@ -277,8 +277,8 @@ extension SessionRestoreRowDecoder {
       }
       if usesReportedCWDForRelaunch {
         context.requestedCWD = context.reportedCWD ?? context.requestedCWD
+        context.reportedCWD = nil
       }
-      context.reportedCWD = nil
       context.shellIntegrationStatus = .requested
       context.environmentOverrides = SessionEnvironmentSanitizer.sanitized(
         payload.sanitizedEnvironmentOverrides
