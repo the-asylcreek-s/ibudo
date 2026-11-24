@@ -39,6 +39,7 @@ final class LocalServerTerminalSession {
   private var acknowledgedGrid: Grid?
   private var sizeOwner: Bool?
   private var proposedSize: (grid: Grid, cells: CellSize)?
+  // A server that reports size ownership orders grid changes for every viewer.
   private(set) var presentationGrid: Grid?
   var onPresentationGridChanged: (() -> Void)?
   private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
@@ -165,7 +166,7 @@ final class LocalServerTerminalSession {
     let cellsChanged = cells != cellSize
     cellSize = cells
     if presentationGrid != nil {
-      proposePaneGridIfFollowing()
+      proposePaneGridIfOwner()
     } else if cellsChanged, let acknowledgedGrid {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
       sendResize(acknowledgedGrid)
@@ -191,8 +192,8 @@ final class LocalServerTerminalSession {
     sendResize(requestedGrid, claim: true)
   }
 
-  private func proposePaneGridIfFollowing() {
-    guard sizeOwner == true, let requestedGrid, requestedGrid != presentationGrid else { return }
+  private func proposePaneGridIfOwner() {
+    guard sizeOwner == true, let requestedGrid else { return }
     sendResize(requestedGrid)
   }
 
@@ -392,6 +393,7 @@ final class LocalServerTerminalSession {
       }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
       if !serverConnection.isLocal { watchForwardedReplies(generation: expectedGeneration) }
+      proposedSize = (requestedGrid, cellSize)
       client.send(request)
       statusTask?.cancel()
       statusTask = Task { @MainActor [weak self] in
@@ -595,7 +597,7 @@ final class LocalServerTerminalSession {
       feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
       return
     }
-    let wasFollowing = presentationGrid != nil
+    let wasUsingServerGrid = presentationGrid != nil
     if type == "snapshot" || type == "status" {
       let previousGrid = presentationGrid
       applySizeObservation(event)
@@ -609,7 +611,7 @@ final class LocalServerTerminalSession {
         onPresentationGridChanged()
       }
     }
-    if (wasFollowing || presentationGrid != nil), onPresentationGridChanged != nil,
+    if (wasUsingServerGrid || presentationGrid != nil), onPresentationGridChanged != nil,
       let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid,
       gridWaitBypassedFor != expectedGrid
     {
@@ -640,7 +642,6 @@ final class LocalServerTerminalSession {
   }
 
   private func applySizeObservation(_ event: [String: Any]) {
-    let previouslyFollowing = presentationGrid != nil
     sizeOwner = event["sizeOwner"] as? Bool
     guard let sizeOwner, let columns = event["cols"] as? Int, let rows = event["rows"] as? Int,
       columns > 0, rows > 0
@@ -648,18 +649,11 @@ final class LocalServerTerminalSession {
       presentationGrid = nil
       return
     }
-    let grid = Grid(columns: columns, rows: rows)
-    if !sizeOwner {
-      proposedSize = nil
-      presentationGrid = grid
-    } else if previouslyFollowing, requestedGrid != grid {
-      // A reconnect can be promoted at the old owner's grid. Keep parsing at
-      // that grid until the server reports the newly proposed pane size.
-      presentationGrid = grid
-      proposePaneGridIfFollowing()
+    presentationGrid = Grid(columns: columns, rows: rows)
+    if sizeOwner {
+      proposePaneGridIfOwner()
     } else {
-      if previouslyFollowing { proposedSize = (grid, cellSize) }
-      presentationGrid = nil
+      proposedSize = nil
     }
   }
 
