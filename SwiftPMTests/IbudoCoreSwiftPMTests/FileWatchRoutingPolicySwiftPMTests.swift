@@ -48,6 +48,34 @@ struct FileWatchRoutingPolicySwiftPMTests {
   }
 
   @Test
+  func changedDirectoriesMatchOnlyRootAndVisibleExpandedDirectories() throws {
+    let state = try panelState(
+      root: "/tmp/project",
+      loadedDirectories: [
+        "/tmp/project", "/tmp/project/Sources", "/tmp/project/Tests", "/tmp/project/Tests/Deep",
+      ],
+      expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Tests/Deep"]
+    )
+    let event = try treeEvent(
+      kind: .directoryChanges,
+      changedPaths: [
+        "/tmp/project", "/tmp/project/Sources", "/tmp/project/Tests", "/tmp/project/Tests/Deep",
+        "/tmp/project/Sources/Nested",
+      ]
+    )
+    let changesBelowListedDirectories = try treeEvent(
+      kind: .directoryChanges,
+      changedPaths: ["/tmp/project/Sources/Nested", "/tmp/project/Tests/Deep"])
+    let expectedKeys = [try treeKey("/tmp/project"), try treeKey("/tmp/project/Sources")]
+
+    #expect(
+      FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state).refreshKeys == expectedKeys)
+    #expect(
+      FileWatchRoutingPolicy.routeTreeEvent(changesBelowListedDirectories, panelState: state)
+        .refreshKeys.isEmpty)
+  }
+
+  @Test
   func treeRootChangedOrUnknownRoutesLikeBroadRescan() throws {
     let state = try panelState(
       root: "/tmp/project",

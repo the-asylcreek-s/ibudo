@@ -76,9 +76,9 @@ final class FileTreeRuntimeStore {
       if validated.isDirectory {
         let isExpanded = validated.model.state.expandedEntryIDs.contains(validated.entryID)
         validated.model.toggleExpansion(validated.entryID)
-        if !isExpanded, validated.model.shouldLoadExpandedDirectory(path: validated.path) {
+        if !isExpanded {
           Task { @MainActor in
-            await validated.model.refresh(path: validated.path)
+            await validated.model.loadOpenedDirectory(path: validated.path)
           }
         }
         return .succeeded

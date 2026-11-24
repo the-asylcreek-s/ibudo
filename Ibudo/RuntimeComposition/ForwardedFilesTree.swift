@@ -107,11 +107,24 @@ final class ForwardedFilesTree {
       for await item in subscription.items {
         guard !Task.isCancelled, let self, store.model(for: visible.workspaceTabID) === model
         else { return }
-        guard case .event = item else { continue }
+        guard case .event(let event) = item else { continue }
         // The first replay closes the gap between listing and subscription.
         if hasBaseline || scan != nil || indexTask != nil { scheduleWatchedSearchRefresh() }
         hasBaseline = true
-        await model.revalidateRootAndExpandedDirectories(forFileWatch: true)
+        if event.kind == .directoryChanges {
+          let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: model.state)
+          model.invalidateDirectoryListings(for: event)
+          for key in decision.refreshKeys {
+            guard !Task.isCancelled else { return }
+            // An earlier refresh may have pruned this folder, for example when its branch was deleted.
+            guard key.directoryPath == model.state.rootContext?.rootPath
+              || model.isExpandedDirectoryPath(key.directoryPath)
+            else { continue }
+            await model.refreshForFileWatch(path: key.directoryPath)
+          }
+        } else {
+          await model.revalidateRootAndExpandedDirectories(forFileWatch: true)
+        }
       }
     }
   }

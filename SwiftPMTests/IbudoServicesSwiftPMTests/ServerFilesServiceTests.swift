@@ -10,7 +10,11 @@ final class ServerFilesServiceTests: XCTestCase {
     var epoch = "epoch"
     var methods: [String] = []
     let unavailable: Bool
-    init(unavailable: Bool = false) { self.unavailable = unavailable }
+    let watchedDirectories: [String]?
+    init(unavailable: Bool = false, watchedDirectories: [String]? = nil) {
+      self.unavailable = unavailable
+      self.watchedDirectories = watchedDirectories
+    }
     func changeOwner() { installation = "other" }
     func changeEpoch() { epoch = "next" }
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
@@ -40,6 +44,15 @@ final class ServerFilesServiceTests: XCTestCase {
             "kind": "file", "size": 5, "offset": 0,
             "data": Data("hi".utf8).base64EncodedString(), "revision": "revision", "hasMore": false,
           ] as [String: Any]
+      case "files.watch":
+        let payload = service["payload"] as! [String: Any]
+        let after = payload["after"] as! Int
+        var reply: [String: Any] = ["after": after + 1, "changed": after != 0]
+        reply["directories"] = watchedDirectories
+        if watchedDirectories?.contains("Expanded") == true {
+          reply["invalidatedDirectories"] = ["Expanded"]
+        }
+        value = reply
       default: throw ServerServiceError.unsupported
       }
       return try JSONSerialization.data(withJSONObject: [
@@ -93,6 +106,26 @@ final class ServerFilesServiceTests: XCTestCase {
       _ = try await service.read(root: "/root", path: "/root/file", offset: 0, identity: owner)
       XCTFail("Accepted inconsistent length")
     } catch { XCTAssertEqual(error as? ServerServiceError, .invalidResponse) }
+  }
+
+  func testTreeWatchHandlesBothPreciseAndLegacyReplies() async throws {
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: "workspace", workspaceTabID: "tab", rootPath: "/owner", sourcePaneContentID: "pane")
+    for directories: [String]? in [nil, [], [".", "Expanded"]] {
+      let service = ServerFilesService(
+        client: ServerServiceClient(transport: Transport(watchedDirectories: directories)))
+      let subscription = await LocalFileWatchService(source: ServerFilesWatchSource(service: service))
+        .startWatching(scope)
+      defer { subscription.stop() }
+      var items = subscription.items.makeAsyncIterator()
+      guard case .event(let baseline) = await items.next(),
+        case .event(let change) = await items.next()
+      else { return XCTFail("Missing watch events") }
+      XCTAssertEqual(baseline.kind, .rescan)
+      XCTAssertEqual(change.kind, directories == nil ? .rescan : .directoryChanges)
+      XCTAssertEqual(change.changedPaths, directories?.map { $0 == "." ? "/owner" : "/owner/" + $0 } ?? ["/owner"])
+      XCTAssertEqual(change.invalidatedDirectories, directories?.contains("Expanded") == true ? ["/owner/Expanded"] : [])
+    }
   }
 
   private func request(root: String = "/owner") throws -> LocalFileTreeListRequest {

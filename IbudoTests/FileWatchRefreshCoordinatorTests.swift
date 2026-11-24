@@ -204,6 +204,23 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.treeConsumptions.rootPaths(), ["/workspace"])
   }
 
+  func testChangesBelowCollapsedDirectoriesInvalidateSearchWithoutReloadingTree() async throws {
+    let harness = FileWatchCoordinatorHarness()
+    await harness.watchFilesPanel(
+      try fileTreePanel(rootPath: "/workspace", loadedDirectories: ["/workspace", "/workspace/Lib"]))
+    await harness.events.removeAll()
+    let scopes = await harness.watcher.startedScopes()
+    let scope = try XCTUnwrap(scopes.last)
+
+    try await harness.watcher.emit(.directoryChanges, changedPaths: ["/workspace/Lib"], scope: scope)
+    try await harness.flushWatcherEvents(scope: scope, eventCount: 1)
+    await harness.coordinator.drain()
+
+    let events = await harness.events.values()
+    XCTAssertEqual(events, [])
+    XCTAssertEqual(harness.treeConsumptions.kinds(), [.directoryChanges])
+  }
+
   func testCoalescedEventStormReleasesSupersededEventsBeforeAndAfterRefresh() async throws {
     let scheduler = ManualFileWatchScheduler()
     let harness = FileWatchCoordinatorHarness(scheduler: scheduler)

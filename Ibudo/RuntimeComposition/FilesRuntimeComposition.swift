@@ -170,6 +170,10 @@ enum FilesRuntimeComposition {
       previewRefresh: { [filePreviewRuntimeStore] paneID in
         await filePreviewRuntimeStore.refresh(paneID: paneID)
       },
+      invalidateTreeListings: { [fileTreeRuntimeStore] scope, event in
+        guard case .treeRoot(let tree) = scope else { return }
+        fileTreeRuntimeStore.model(for: tree.workspaceTabID)?.invalidateDirectoryListings(for: event)
+      },
       treeEventConsumed: { [fileSearchRuntimeStore] scope, event in
         fileSearchRuntimeStore.markActiveRootStaleAndRebuild(
           scope: scope,
