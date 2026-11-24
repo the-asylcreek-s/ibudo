@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
@@ -6,6 +7,93 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testBranchSheetSurvivesReportedDirectoryBecomingRequestedAtSamePath() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let subdirectory = repo.appendingPathComponent("child")
+    try FileManager.default.createDirectory(at: subdirectory, withIntermediateDirectories: false)
+    let store = GitFocusedRepoRuntimeStore(
+      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+      repositoryMutationService: GitRepositoryMutationService(operationQueue: GitOperationQueue()),
+      traceRecorder: nil
+    )
+    func actionContext(_ path: String, source: TerminalContextCWDSource) -> ActionContextSnapshot {
+      ActionContextSnapshot(
+        workspace: WorkspaceActionContext(id: "workspace", index: 0, name: "Workspace"),
+        workspaceTab: WorkspaceTabContext(id: "tab", index: 0, title: "Tab"),
+        lastTerminalLikePane: TerminalLikeActionContext(
+          id: "pane",
+          resolvedTerminalContext: ResolvedTerminalContextSnapshot(
+            workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "pane",
+            paneKind: .terminal, resolvedAt: Date(), localCWD: path,
+            providerResourceGeneration: 1, cwdSource: source
+          )
+        )
+      )
+    }
+
+    var reported = actionContext(repo.path, source: .shellReported)
+    _ = await store.reconcileSelectedTab(context: reported, liveTabIDs: ["tab"])
+    let model = try XCTUnwrap(store.model(for: "tab"))
+    defer { model.close() }
+    let resolved = try XCTUnwrap(model.state.resolvedContext)
+    reported.repo = RepoActionContext(
+      root: resolved.repoRoot, contextGeneration: resolved.contextGeneration)
+    model.presentBranchWorkflow(
+      .rename(GitCurrentBranchTarget(
+        repositoryID: resolved.repositoryID, fullRefName: "refs/heads/main")),
+      capturedContext: reported
+    )
+    let presentation = try XCTUnwrap(model.branchPresentation)
+
+    _ = NSApplication.shared
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
+      styleMask: [.titled], backing: .buffered, defer: false
+    )
+    defer { parent.orderOut(nil) }
+    let coordinator = GitBranchInputModalCoordinator(
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      restoreFocus: { _ in },
+      isValid: { store.actionContext($0.context, matches: model) }
+    )
+    let sheet = Task {
+      await coordinator.present(
+        GitBranchInputModalRequest(presentation: presentation, origin: .panel),
+        parentWindow: parent)
+    }
+    defer { coordinator.shutdown() }
+    let opened = await waitUntilGitContext { parent.attachedSheet != nil }
+    guard opened else { return XCTFail("Expected the branch sheet to attach") }
+    coordinator.inputForTesting?.stringValue = "typed-branch"
+
+    var requested = actionContext(repo.path, source: .requested)
+    let reportedTarget = try XCTUnwrap(
+      store.target(from: reported, workspaceID: "workspace", workspaceTabID: "tab"))
+    let requestedTarget = try XCTUnwrap(
+      store.target(from: requested, workspaceID: "workspace", workspaceTabID: "tab"))
+    XCTAssertTrue(reportedTarget.hasSameRetargetIdentity(as: requestedTarget))
+    let didRetarget = await store.reconcileSelectedTab(context: requested, liveTabIDs: ["tab"])
+    XCTAssertFalse(didRetarget)
+    requested.repo = reported.repo
+    XCTAssertTrue(store.actionContext(requested, matches: model))
+    coordinator.invalidateIfNeeded()
+    XCTAssertNotNil(parent.attachedSheet)
+    XCTAssertEqual(coordinator.inputForTesting?.stringValue, "typed-branch")
+    XCTAssertEqual(model.branchPresentation, presentation)
+
+    let moved = actionContext(subdirectory.path, source: .requested)
+    let movedTarget = try XCTUnwrap(
+      store.target(from: moved, workspaceID: "workspace", workspaceTabID: "tab"))
+    XCTAssertFalse(requestedTarget.hasSameRetargetIdentity(as: movedTarget))
+    let didMove = await store.reconcileSelectedTab(context: moved, liveTabIDs: ["tab"])
+    XCTAssertTrue(didMove)
+    coordinator.invalidateIfNeeded()
+    let outcome = await sheet.value
+    XCTAssertEqual(outcome, .invalidated)
+    XCTAssertNil(parent.attachedSheet)
+  }
+
   func testRunningBranchMutationSurvivesRemovedTabAndCompletesThroughReplacementModel()
     async throws
   {
