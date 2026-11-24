@@ -282,6 +282,27 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await fixture.stop()
   }
 
+  func testReplayedTabCreationKeepsLaterTabSelectionAndFocus() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout(
+      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+    fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
+    let created = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatch(ActionRequest(id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-b")]))
+    XCTAssertEqual(graph.actionContext().keyboardOwnerPane?.id, "pane-c")
+    await fixture.transport.resumeReadPage()
+    try await eventually { fixture.writer.revision == "saved" }
+    XCTAssertTrue(fixture.store.selectedTabStore.tabs.contains { $0.id == created.id })
+    XCTAssertEqual(fixture.store.selectedTabStore.selectedTabID, "tab-b")
+    XCTAssertEqual(graph.actionContext().keyboardOwnerPane?.id, "pane-c")
+    try await fixture.stop()
+  }
+
   func testRenameRetriesOnceOverPeerReorder() async throws {
     for forwarded in [false, true] {
       let fixture = try await Fixture(forwarded: forwarded)

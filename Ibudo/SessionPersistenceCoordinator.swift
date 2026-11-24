@@ -87,6 +87,7 @@ struct SessionPersistenceWriteSnapshot {
 @MainActor
 final class SessionPersistenceCoordinator {
   @TaskLocal private static var replayRequest: ActionRequest?
+  @TaskLocal static var selectCreatedTabOnReplay = true
   var onLayoutRetryRefused: ((String) -> Void)?
 
   static var replayingAcknowledgedClose: Bool {
@@ -269,7 +270,18 @@ final class SessionPersistenceCoordinator {
         payload["managed_close_acknowledged"] = .bool(true)
         replayRequest = ActionRequest(id: replayRequest.id, payload: payload)
       }
-      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: { [weak self] in
+      let tabStore = request.id == "workspace_tab.create"
+        ? workspaceStore?.workspaces.first { $0.id == context.workspace?.id }?.tabStore : nil
+      let workspaceSelection = workspaceStore?.selectedWorkspaceID
+      let tabSelection = tabStore?.selectedTabID
+      let paneSelection = tabStore?.selectedTab?.focusState.selectedPaneContentID
+      var selectCreatedTab = true
+      let retry = ServerSessionPersistence.Retry(prepare: {
+        guard let tabStore else { return }
+        selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
+          && tabStore.selectedTabID == tabSelection
+          && tabStore.selectedTab?.focusState.selectedPaneContentID == paneSelection
+      }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
         if let confirmed, let current = SessionLayoutActionReplay.closeContents(
           request, context: context, store: workspaceStore)
@@ -282,7 +294,9 @@ final class SessionPersistenceCoordinator {
         }
         try SessionLayoutActionReplay.validateCreation(replayRequest, context: context, store: workspaceStore)
         let replay = Self.$replayRequest.withValue(replayRequest) {
-          withActionMediatedObservationSuppression(for: request) { perform(request, context) }
+          Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
+            withActionMediatedObservationSuppression(for: request) { perform(request, context) }
+          }
         }
         switch replay {
         case .succeeded:
@@ -295,7 +309,8 @@ final class SessionPersistenceCoordinator {
           throw ServerServiceError.remote(
             code: "session_retry_refused", message: "The layout changed. Confirm the edit again.")
         }
-      }, complete: { [weak self] result in
+      })
+      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] result in
         guard case .failure(ServerServiceError.remote(let code, let message)) = result,
           ["session_conflict", "session_retry_refused"].contains(code)
         else { return }
@@ -703,7 +718,7 @@ final class SessionPersistenceCoordinator {
   @discardableResult
   private func write(
     reason: String, snapshot: SessionRowSnapshot,
-    retry: (() throws -> SessionRowSnapshot?)? = nil,
+    retry: ServerSessionPersistence.Retry? = nil,
     complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
   ) -> Bool {
     let startedAt = Date()

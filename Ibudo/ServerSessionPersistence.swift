@@ -10,8 +10,13 @@ import os
 @MainActor
 @Observable
 final class ServerSessionPersistence {
+  struct Retry {
+    let prepare: () -> Void
+    let perform: () throws -> SessionRowSnapshot?
+  }
+
   private struct Action {
-    let replay: (() throws -> SessionRowSnapshot?)?
+    let retry: Retry?
     let complete: @MainActor (Result<Void, Error>) -> Void
   }
 
@@ -146,7 +151,7 @@ final class ServerSessionPersistence {
 
   @discardableResult
   func enqueue(
-    _ snapshot: SessionRowSnapshot, retry: (() throws -> SessionRowSnapshot?)? = nil,
+    _ snapshot: SessionRowSnapshot, retry: Retry? = nil,
     complete: @escaping @MainActor (Result<Void, Error>) -> Void
   ) -> Bool {
     guard !failed, !resetting, !finishing else {
@@ -161,7 +166,7 @@ final class ServerSessionPersistence {
     }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(
-      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(replay: retry, complete: complete)])
+      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(retry: retry, complete: complete)])
     startWorker()
     return true
   }
@@ -396,12 +401,14 @@ final class ServerSessionPersistence {
     let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
     let eligible = preparedOrdinaryIDs
     do {
+      // Installing the peer layout can displace a selection that exists only in optimistic rows.
+      for action in actions { action.retry?.prepare() }
       try installLayout(read, perform: install)
       var replayedSnapshot: SessionRowSnapshot?
       let results = actions.map { action -> Result<Void, Error> in
-        guard let replay = action.replay else { return .failure(CancellationError()) }
+        guard let retry = action.retry else { return .failure(CancellationError()) }
         do {
-          if let snapshot = try replay() { replayedSnapshot = snapshot }
+          if let snapshot = try retry.perform() { replayedSnapshot = snapshot }
           return .success(())
         } catch {
           return .failure(error)
