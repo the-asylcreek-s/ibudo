@@ -55,7 +55,8 @@ struct TerminalFileExportTests {
         let environment = ProcessInfo.processInfo.environment
         let temporaryDirectory = URL(fileURLWithPath: environment["TMPDIR"] ?? environment["TMP"] ?? "/tmp")
             .resolvingSymlinksInPath().standardizedFileURL
-        try #require(directory.deletingLastPathComponent().path == temporaryDirectory.path)
+        let exportParent = directory.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        try #require(exportParent.path == temporaryDirectory.path)
         try #require(file.lastPathComponent == "screen.txt")
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(text.contains("screen export marker"))
