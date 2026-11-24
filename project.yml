@@ -429,6 +429,7 @@ targets:
           - LiveSessionLayoutTests.swift
           - LiveSessionLayoutTests+ConcurrentSplits.swift
           - LiveSessionLayoutTests+PaneDirectories.swift
+          - LiveSessionLayoutTests+ReplayFailures.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerModelTests.swift
@@ -809,6 +810,7 @@ targets:
       - IbudoTests/LiveSessionLayoutTests.swift
       - IbudoTests/LiveSessionLayoutTests+ConcurrentSplits.swift
       - IbudoTests/LiveSessionLayoutTests+PaneDirectories.swift
+      - IbudoTests/LiveSessionLayoutTests+ReplayFailures.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerModelTests.swift

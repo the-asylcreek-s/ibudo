@@ -281,18 +281,20 @@ final class SessionPersistenceCoordinator {
         selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
           && tabStore.selectedTabID == tabSelection
           && tabStore.selectedTab?.focusState.selectedPaneContentID == paneSelection
-      }, perform: { [weak self] in
-        guard let self else { throw CancellationError() }
+      }, shouldPerform: {
         if let confirmed, let current = SessionLayoutActionReplay.closeContents(
           request, context: context, store: workspaceStore)
         {
-          if current.isEmpty { return nil }
+          if current.isEmpty { return false }
           guard current.isSubset(of: confirmed) else {
             throw ServerServiceError.remote(
               code: "session_retry_refused", message: "The target gained a tab or pane. Confirm the close again.")
           }
         }
         try SessionLayoutActionReplay.validateCreation(replayRequest, context: context, store: workspaceStore)
+        return true
+      }, perform: { [weak self] in
+        guard let self else { throw CancellationError() }
         let replay = Self.$replayRequest.withValue(replayRequest) {
           Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
             withActionMediatedObservationSuppression(for: request) { perform(request, context) }
@@ -300,7 +302,8 @@ final class SessionPersistenceCoordinator {
         }
         switch replay {
         case .succeeded:
-          return captureSnapshot(reason: request.id.rawValue)
+          guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
+          return snapshot
         case .unavailable(let reason):
           throw ServerServiceError.remote(code: "session_retry_refused", message: reason.reason)
         case .failed(let error):

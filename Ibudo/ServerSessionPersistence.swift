@@ -12,7 +12,8 @@ import os
 final class ServerSessionPersistence {
   struct Retry {
     let prepare: () -> Void
-    let perform: () throws -> SessionRowSnapshot?
+    let shouldPerform: () throws -> Bool
+    let perform: () throws -> SessionRowSnapshot
   }
 
   private struct Action {
@@ -405,14 +406,24 @@ final class ServerSessionPersistence {
       for action in actions { action.retry?.prepare() }
       try installLayout(read, perform: install)
       var replayedSnapshot: SessionRowSnapshot?
-      let results = actions.map { action -> Result<Void, Error> in
-        guard let retry = action.retry else { return .failure(CancellationError()) }
-        do {
-          if let snapshot = try retry.perform() { replayedSnapshot = snapshot }
+      let results: [Result<Void, Error>]
+      do {
+        results = try actions.map { action in
+          guard let retry = action.retry else { return .failure(CancellationError()) }
+          do {
+            guard try retry.shouldPerform() else { return .success(()) }
+          } catch {
+            return .failure(error)
+          }
+          replayedSnapshot = try retry.perform()
           return .success(())
-        } catch {
-          return .failure(error)
         }
+      } catch {
+        // A replay can fail after applying part of an action to the live stores.
+        try installLayout(read, perform: install)
+        await cleanUncommittedTerminals(eligible)
+        for action in actions { action.complete(.failure(error)) }
+        return
       }
       if let replayedSnapshot {
         do {
