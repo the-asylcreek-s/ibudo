@@ -57,6 +57,14 @@ extension RuntimeLaunchBootstrapTests {
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
     XCTAssertEqual(palette.renderModel.feedback, "Index limited. Some files were not searched.")
+
+    for query in ["", " \n "] {
+      palette.updateQuery("NeedleFile")
+      palette.updateQuery(query)
+      XCTAssertNil(palette.renderModel.feedback)
+      await palette.waitForPendingSearchForTesting()
+      XCTAssertNil(palette.renderModel.feedback)
+    }
   }
 
   func testOpenPaletteFileSearchObservationReleasesRuntimeStore() async throws {
