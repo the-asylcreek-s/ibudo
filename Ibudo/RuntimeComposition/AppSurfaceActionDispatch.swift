@@ -37,6 +37,8 @@ func dispatchCloseActionIfAsync(
   confirmation: ActionDispatchConfirmation = .none, runtime: IbudoRuntime,
   source: String, tracing: ActionDispatchTraceContext,
   refresh: @escaping @MainActor () -> Void,
+  confirmAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool =
+    RuntimeLaunchBootstrap.confirmAction,
   showFailure: @escaping @MainActor (String) async -> Void = {
     await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
   }
@@ -54,7 +56,8 @@ func dispatchCloseActionIfAsync(
           request, context: context, runtime: runtime.commandRoutingRuntime,
           source: source, confirmation: confirmation, tracing: tracing)
         if case .requiresConfirmation(let prompt) = initial,
-          RuntimeLaunchBootstrap.confirmAction(prompt)
+          !target.isLocal || runtime.workspaceServices.isLocal,
+          confirmAction(prompt)
         {
           result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
             request, context: context, runtime: runtime.commandRoutingRuntime,

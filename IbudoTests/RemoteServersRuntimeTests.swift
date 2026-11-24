@@ -350,7 +350,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(local.paneKeyboardOwner(in: "tab-a"), replacement)
   }
 
-  private func localControlFixture(
+  func localControlFixture(
     localAdapter: RecordingClosePolicyTerminalRuntimeAdapter = .init(),
     localTransport: LocalRequestSpy = .init(), remoteTransport: SessionPersistenceTransport? = nil,
     methods: Set<String> = [], snippetsService: (any ServerSnippetsServing)? = nil,
@@ -931,7 +931,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     guard case .succeeded = result else { return XCTFail("Action failed: \(result)") }
   }
 
-  private actor LocalRequestSpy: ServerServiceTransport {
+  actor LocalRequestSpy: ServerServiceTransport {
     private(set) var requests = 0
 
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
