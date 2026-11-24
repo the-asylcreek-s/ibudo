@@ -37,10 +37,7 @@ public struct ActionRootSearchSource: Sendable {
         return nil
       }
 
-      let rowContext: ActionContext =
-        descriptor.id == "pane.close" && context.activeContexts.contains(.filePreviewPane)
-        ? .filePreviewPane : descriptor.context
-      guard context.activeContexts.isEmpty || context.activeContexts.contains(rowContext)
+      guard context.activeContexts.isEmpty || context.activeContexts.contains(descriptor.context)
       else {
         return nil
       }
@@ -69,8 +66,8 @@ public struct ActionRootSearchSource: Sendable {
         category: Self.searchCategory(for: descriptor.category),
         typeLabel: RootSearchResultKind.action.typeLabel,
         actionID: descriptor.id,
-        context: rowContext,
-        shortcutLabel: rowContext == descriptor.context ? shortcutLabel(request) : nil,
+        context: descriptor.context,
+        shortcutLabel: shortcutLabel(request),
         primaryAction: RootSearchAction(
           title: "Open Command", actionID: descriptor.id, enabled: true),
         secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)]

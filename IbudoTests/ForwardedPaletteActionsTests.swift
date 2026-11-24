@@ -155,11 +155,6 @@ extension ForwardedFilesOwnershipTests {
     let model = try XCTUnwrap(graph.files.previews.model(for: pane.id))
     model.updateSelection(FilePreviewSelection(range: 0..<5))
 
-    let closePalette = await openForwardedPalette(viewer, query: "Close Pane")
-    XCTAssertEqual(closePalette.selectedRow?.actionID, "pane.close")
-    XCTAssertNil(closePalette.selectedRow?.shortcutLabel)
-    closePalette.close()
-
     let clipboard = AppKitTerminalPasteboard()
     let original = try XCTUnwrap(clipboard.snapshot())
     defer { XCTAssertTrue(clipboard.restore(original)) }
