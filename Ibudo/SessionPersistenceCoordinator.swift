@@ -274,13 +274,11 @@ final class SessionPersistenceCoordinator {
         ? workspaceStore?.workspaces.first { $0.id == context.workspace?.id }?.tabStore : nil
       let workspaceSelection = workspaceStore?.selectedWorkspaceID
       let tabSelection = tabStore?.selectedTabID
-      let paneSelection = tabStore?.selectedTab?.focusState.selectedPaneContentID
       var selectCreatedTab = true
       let retry = ServerSessionPersistence.Retry(prepare: {
         guard let tabStore else { return }
         selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
           && tabStore.selectedTabID == tabSelection
-          && tabStore.selectedTab?.focusState.selectedPaneContentID == paneSelection
       }, shouldPerform: {
         if let confirmed, let current = SessionLayoutActionReplay.closeContents(
           request, context: context, store: workspaceStore)

@@ -4,6 +4,29 @@ import IbudoServices
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testReplayedTabCreationKeepsSelectionWhenAnotherPaneWasOpenedInIt() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout(
+      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+
+    fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
+    let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
+    let pane = try XCTUnwrap(graph.actionContext().keyboardOwnerPane?.id)
+    XCTAssertNotEqual(pane, tab.focusState.selectedPaneContentID)
+    await fixture.transport.resumeReadPage()
+    try await eventually { fixture.writer.revision == "saved" }
+
+    XCTAssertEqual(fixture.store.selectedTabStore.selectedTabID, tab.id)
+    XCTAssertEqual(graph.actionContext().keyboardOwnerPane?.id, pane)
+    try await fixture.stop()
+  }
+
   func testFailedReplayAfterMutationRollsBackTheSettle() async throws {
     let fixture = try await Fixture(forwarded: true)
     let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
