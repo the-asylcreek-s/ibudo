@@ -34,6 +34,8 @@ public struct TerminalSurfaceOptions: Sendable {
     /// untouched.
     public var waitAfterCommand: Bool?
     public var hostPresentedChildExitCodes: Set<UInt32>
+    /// Suppresses bindings that paste the path of an exported screen, history, or selection.
+    public var suppressFileExportPaste: Bool
     public var context: TerminalSurfaceContext
 
     /// Coalescing window for host-driven resizes, in milliseconds. `0`
@@ -58,6 +60,7 @@ public struct TerminalSurfaceOptions: Sendable {
         context: TerminalSurfaceContext = .window,
         resizeThrottleMilliseconds: Double = 0,
         hostPresentedChildExitCodes: Set<UInt32> = [],
+        suppressFileExportPaste: Bool = false,
     ) {
         self.backend = backend
         self.fontSize = fontSize
@@ -67,6 +70,7 @@ public struct TerminalSurfaceOptions: Sendable {
         self.waitAfterCommand = waitAfterCommand
         self.context = context
         self.hostPresentedChildExitCodes = hostPresentedChildExitCodes
+        self.suppressFileExportPaste = suppressFileExportPaste
         self.resizeThrottleMilliseconds = max(0, resizeThrottleMilliseconds)
     }
 
@@ -82,6 +86,7 @@ public struct TerminalSurfaceOptions: Sendable {
             && waitAfterCommand == other.waitAfterCommand
             && context == other.context
             && hostPresentedChildExitCodes == other.hostPresentedChildExitCodes
+            && suppressFileExportPaste == other.suppressFileExportPaste
             && backend.isEquivalent(to: other.backend)
     }
 
