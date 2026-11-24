@@ -87,7 +87,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       store.target(from: moved, workspaceID: "workspace", workspaceTabID: "tab"))
     XCTAssertFalse(requestedTarget.hasSameRetargetIdentity(as: movedTarget))
     let didMove = await store.reconcileSelectedTab(context: moved, liveTabIDs: ["tab"])
-    XCTAssertTrue(didMove)
+    guard didMove else { return XCTFail("Expected a real directory change to retarget") }
     coordinator.invalidateIfNeeded()
     let outcome = await sheet.value
     XCTAssertEqual(outcome, .invalidated)
