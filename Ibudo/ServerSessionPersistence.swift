@@ -10,13 +10,23 @@ import os
 @MainActor
 @Observable
 final class ServerSessionPersistence {
+  struct Retry {
+    let prepare: () -> Void
+    let shouldPerform: () throws -> Bool
+    let perform: () throws -> SessionRowSnapshot
+  }
+
+  private struct Action {
+    let retry: Retry?
+    let complete: @MainActor (Result<Void, Error>) -> Void
+  }
+
   private struct Write {
     let snapshot: SessionRowSnapshot
-    let replays: [() throws -> SessionRowSnapshot?]
-    let completions: [@MainActor (Result<Void, Error>) -> Void]
+    let actions: [Action]
 
     @MainActor func complete(_ result: Result<Void, Error>) {
-      for completion in completions { completion(result) }
+      for action in actions { action.complete(result) }
     }
   }
 
@@ -142,7 +152,7 @@ final class ServerSessionPersistence {
 
   @discardableResult
   func enqueue(
-    _ snapshot: SessionRowSnapshot, retry: (() throws -> SessionRowSnapshot?)? = nil,
+    _ snapshot: SessionRowSnapshot, retry: Retry? = nil,
     complete: @escaping @MainActor (Result<Void, Error>) -> Void
   ) -> Bool {
     guard !failed, !resetting, !finishing else {
@@ -157,8 +167,7 @@ final class ServerSessionPersistence {
     }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(
-      snapshot: snapshot, replays: (pending?.replays ?? []) + (retry.map { [$0] } ?? []),
-      completions: (pending?.completions ?? []) + [complete])
+      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(retry: retry, complete: complete)])
     startWorker()
     return true
   }
@@ -390,21 +399,32 @@ final class ServerSessionPersistence {
   ) async throws {
     let waiting = pending
     pending = nil
-    let writes = [rejected, waiting].compactMap { $0 }
+    let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
     let eligible = preparedOrdinaryIDs
     do {
+      // Installing the peer layout can displace a selection that exists only in optimistic rows.
+      for action in actions { action.retry?.prepare() }
       try installLayout(read, perform: install)
-      let replayable = writes.filter { !$0.replays.isEmpty }
       var replayedSnapshot: SessionRowSnapshot?
+      let results: [Result<Void, Error>]
       do {
-        for replay in replayable.flatMap(\.replays) {
-          if let snapshot = try replay() { replayedSnapshot = snapshot }
+        results = try actions.map { action in
+          guard let retry = action.retry else { return .failure(CancellationError()) }
+          do {
+            guard try retry.shouldPerform() else { return .success(()) }
+          } catch let collision as SessionLayoutActionReplay.SplitSlotCollision {
+            // Queued drags can mistake the peer's slot for the one this split was meant to create.
+            throw collision.refusal
+          } catch {
+            return .failure(error)
+          }
+          replayedSnapshot = try retry.perform()
+          return .success(())
         }
       } catch {
-        // A later action in a coalesced capture may refuse after earlier actions mutated the stores.
         try installLayout(read, perform: install)
         await cleanUncommittedTerminals(eligible)
-        for write in writes { write.complete(.failure(error)) }
+        for action in actions { action.complete(.failure(error)) }
         return
       }
       if let replayedSnapshot {
@@ -416,14 +436,14 @@ final class ServerSessionPersistence {
           try await settleLayout(latest, rejected: nil, perform: install)
           let error = ServerServiceError.remote(
             code: "session_conflict", message: "The layout changed again. Try the edit again.")
-          for write in writes { write.complete(.failure(error)) }
+          for (action, result) in zip(actions, results) {
+            action.complete(result.flatMap { .failure(error) })
+          }
           return
         }
       }
       await cleanUncommittedTerminals(eligible)
-      for write in writes {
-        write.complete(write.replays.isEmpty ? .failure(CancellationError()) : .success(()))
-      }
+      for (action, result) in zip(actions, results) { action.complete(result) }
     } catch {
       waiting?.complete(.failure(error))
       throw error

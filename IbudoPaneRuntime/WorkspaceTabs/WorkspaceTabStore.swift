@@ -225,7 +225,7 @@ public final class WorkspaceTabStore {
 
   public func createTab(
     tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil, slotID: PaneSlotID? = nil,
-    now: Date = Date()
+    select: Bool = true, now: Date = Date()
   ) -> WorkspaceTabCreateResult {
     let displayIndex = tabs.count + 1
     let paneSlotIndex = nextPaneSlotIndex
@@ -242,7 +242,7 @@ public final class WorkspaceTabStore {
     )
     tabs.append(tab)
     reindexTabs()
-    selectedTabID = tab.id
+    if select { selectedTabID = tab.id }
     lifecycleRecorder?.recordCreate(tabID: tab.id)
     return .created(tab.id)
   }
