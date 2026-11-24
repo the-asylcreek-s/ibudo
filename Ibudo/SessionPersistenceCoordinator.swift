@@ -90,6 +90,7 @@ final class SessionPersistenceCoordinator {
   @TaskLocal static var selectCreatedTabOnReplay = true
   var onLayoutRetryRefused: ((String) -> Void)?
 
+  static var isReplayingAction: Bool { replayRequest != nil }
   static var replayingAcknowledgedClose: Bool {
     if case .bool(true)? = replayRequest?.payload["managed_close_acknowledged"] { return true }
     return false

@@ -28,6 +28,7 @@ final class WorkspacePaneRuntimeCoordinator {
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   private let terminateDetachedForwardedTerminal: (@MainActor (PaneContentID) -> Void)?
   private let requiresManagedSSHDeletionConfirmation: Bool
+  var onSelectedWorkspaceChanged: (@MainActor () -> Void)?
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
   private var workspaceDeletionAttempts: [WorkspaceID: WorkspaceDeletionAttempt] = [:]
@@ -95,12 +96,13 @@ final class WorkspacePaneRuntimeCoordinator {
     name: String?,
     didActivateSelectedWorkspace: @MainActor () -> Void
   ) -> WorkspaceStoreCreateResult {
+    let previousWorkspaceID = workspaceStore.selectedWorkspaceID
     let result = workspaceStore.createWorkspace(
       name: name, id: SessionPersistenceCoordinator.replayID("new_workspace_id").map { WorkspaceID($0) },
       tabID: SessionPersistenceCoordinator.replayID("new_tab_id").map { WorkspaceTabID($0) },
       paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
       slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) })
-    activateSelectedWorkspace()
+    activateSelectedWorkspace(previousWorkspaceID: previousWorkspaceID)
     didActivateSelectedWorkspace()
     return result
   }
@@ -109,9 +111,10 @@ final class WorkspacePaneRuntimeCoordinator {
     _ id: WorkspaceID,
     didActivateSelectedWorkspace: @MainActor () -> Void
   ) -> WorkspaceStoreSelectResult {
+    let previousWorkspaceID = workspaceStore.selectedWorkspaceID
     let result = workspaceStore.selectWorkspace(id)
     if case .selected = result {
-      activateSelectedWorkspace()
+      activateSelectedWorkspace(previousWorkspaceID: previousWorkspaceID)
       didActivateSelectedWorkspace()
     }
     return result
@@ -357,6 +360,7 @@ final class WorkspacePaneRuntimeCoordinator {
     let terminalPaneIDs = terminalPaneIDs(in: plan)
     let managedViewers = terminateDetachedForwardedTerminal == nil
       ? [] : managedSSHPaneIDs(in: plan.workspaceID)
+    let previousWorkspaceID = workspaceStore.selectedWorkspaceID
     let commitResult = workspaceStore.commitDeletionClosingTabs(plan)
     guard case .deleted = commitResult else {
       resetDeletionState(for: plan.workspaceID)
@@ -376,6 +380,7 @@ final class WorkspacePaneRuntimeCoordinator {
     clearDeletionState(for: plan.workspaceID)
     return finishDeletion(
       commitResult,
+      previousWorkspaceID: previousWorkspaceID,
       didActivateSelectedWorkspace: didActivateSelectedWorkspace,
       didDeleteWorkspace: didDeleteWorkspace
     )
@@ -383,12 +388,13 @@ final class WorkspacePaneRuntimeCoordinator {
 
   private func finishDeletion(
     _ result: WorkspaceDeletionCommitResult,
+    previousWorkspaceID: WorkspaceID,
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
     switch result {
     case .deleted(let workspaceID, let selectedWorkspaceID):
-      activateSelectedWorkspace()
+      activateSelectedWorkspace(previousWorkspaceID: previousWorkspaceID)
       didActivateSelectedWorkspace()
       didDeleteWorkspace()
       return .deleted(workspaceID, selectedWorkspaceID: selectedWorkspaceID)
@@ -417,7 +423,7 @@ final class WorkspacePaneRuntimeCoordinator {
     terminalExitRouter.handleExit(paneContentID: paneContentID, report: report)
   }
 
-  private func activateSelectedWorkspace() {
+  private func activateSelectedWorkspace(previousWorkspaceID: WorkspaceID) {
     let selectedStore = workspaceStore.selectedTabStore
     terminalRuntimeBootstrap.prepareExistingTerminals(
       in: selectedStore,
@@ -428,6 +434,9 @@ final class WorkspacePaneRuntimeCoordinator {
       activeTabIDs: Set(selectedStore.tabs.map(\.id))
     )
     workspaceProjectionInvalidationObserver?()
+    if workspaceStore.selectedWorkspaceID != previousWorkspaceID {
+      onSelectedWorkspaceChanged?()
+    }
   }
 
   private func terminalPaneIDs(in plan: WorkspaceDeletionPlan) -> [PaneContentID] {

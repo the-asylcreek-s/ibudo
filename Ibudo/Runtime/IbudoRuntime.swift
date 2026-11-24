@@ -98,14 +98,19 @@ final class IbudoRuntime {
         graph.browserCoordinator.bindMainWindow(window)
       }
       graph.focusSelectedPane()
-    } else if workspaceServices.isLocal,
-      let pane = selectedWorkspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
-      let tab = selectedWorkspaceTabStore.selectedTab
-    {
-      _ = focusPaneKeyboardOwner(
-        pane, tabID: tab.id, context: currentActionContext(focusedWindowID: "main-window"),
-        reason: .paneFocusAction)
+    } else {
+      focusSelectedLocalWorkspacePane()
     }
+  }
+
+  private func focusSelectedLocalWorkspacePane() {
+    guard workspaceServices.isLocal,
+      let tab = selectedWorkspaceTabStore.selectedTab,
+      let pane = tab.focusState.selectedPaneContentID
+    else { return }
+    _ = focusPaneKeyboardOwner(
+      pane, tabID: tab.id, context: currentActionContext(focusedWindowID: "main-window"),
+      reason: .paneFocusAction)
   }
 
   let localServer: LocalServerService
@@ -464,6 +469,10 @@ final class IbudoRuntime {
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
     terminalReference.bind(to: self)
+    workspacePaneRuntimeCoordinator.onSelectedWorkspaceChanged = { [weak self] in
+      guard !SessionPersistenceCoordinator.isReplayingAction else { return }
+      self?.focusSelectedLocalWorkspacePane()
+    }
     remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
       fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
     }
