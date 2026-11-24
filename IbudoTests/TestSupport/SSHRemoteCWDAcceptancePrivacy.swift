@@ -46,7 +46,8 @@ extension SSHRemoteCWDAcceptanceFixture {
     let capabilitySessionID = try XCTUnwrap(capabilitySnapshot.sessionID)
     let binding = try XCTUnwrap(registry.sshRemoteCWDBindings[paneID])
     let ingress = try XCTUnwrap(capability.ingressPaths().first)
-    let channel = binding.channel.environmentValue
+    let boundChannel = try XCTUnwrap(binding.channel)
+    let channel = boundChannel.environmentValue
     let channelFields = channel.split(separator: ".").map(String.init)
     XCTAssertEqual(channelFields.count, 3)
     let rawReportPayload =
@@ -96,7 +97,7 @@ extension SSHRemoteCWDAcceptanceFixture {
     try assertAbsent(
       forbidden,
       from: String(reflecting: registry.debugSnapshot(for: paneID))
-        + String(reflecting: binding.channel)
+        + String(reflecting: boundChannel)
         + capability.capabilityInvocationArguments
     )
 
@@ -165,10 +166,9 @@ extension SSHRemoteCWDAcceptanceFixture {
         argv: invocation,
         environment: capability.clientEnvironment
       ))
-    let binding = try XCTUnwrap(registry.sshRemoteCWDBindings[paneID])
-    let channelFields = binding.channel.environmentValue.split(separator: ".").map(String.init)
-    let failureForbidden = forbidden.union(
-      [binding.channel.environmentValue, channelFields[1], channelFields[2]])
+    let channel = try XCTUnwrap(registry.sshRemoteCWDBindings[paneID]?.channel).environmentValue
+    let channelFields = channel.split(separator: ".").map(String.init)
+    let failureForbidden = forbidden.union([channel, channelFields[1], channelFields[2]])
     for _ in 0..<2_000 {
       if registry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .unavailable { break }
       try await Task.sleep(for: .milliseconds(10))

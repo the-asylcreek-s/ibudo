@@ -90,7 +90,7 @@ final class SSHRemoteCWDAcceptanceFixture {
       sessions.append(try await startSession(index: index))
     }
     let channels = try sessions.map {
-      try XCTUnwrap($0.registry.sshRemoteCWDBindings[$0.paneID]?.channel.environmentValue)
+      try XCTUnwrap($0.registry.sshRemoteCWDBindings[$0.paneID]?.channel?.environmentValue)
     }
     XCTAssertEqual(Set(channels).count, sessions.count)
     try await waitForLiveTransportCount(sessions.count * 2)
@@ -203,6 +203,7 @@ final class SSHRemoteCWDAcceptanceFixture {
       session.registry.sshRemoteCapabilitySnapshot(for: session.paneID))
     let oldCWD = try XCTUnwrap(session.registry.sshRemoteCWDSnapshot(for: session.paneID))
     let oldBinding = try XCTUnwrap(session.registry.sshRemoteCWDBindings[session.paneID])
+    let oldChannel = try XCTUnwrap(oldBinding.channel)
     let oldIngress = try XCTUnwrap(capability.ingressPaths().first)
     let oldPublication = try remoteCWDPublication()
     await delay.blockNextRead()
@@ -229,15 +230,12 @@ final class SSHRemoteCWDAcceptanceFixture {
     XCTAssertEqual(replacementPublication.url, oldPublication.url)
     XCTAssertNotEqual(replacementPublication.token, oldPublication.token)
     XCTAssertNotEqual(replacementPublication.target, oldPublication.target)
-    XCTAssertEqual(
-      session.registry.sshRemoteCWDBindings[session.paneID]?.channel.environmentValue,
-      oldBinding.channel.environmentValue
-    )
     let retainedChannel = try XCTUnwrap(
-      session.registry.sshRemoteCWDBindings[session.paneID]?.channel.environmentValue)
+      session.registry.sshRemoteCWDBindings[session.paneID]?.channel?.environmentValue)
+    XCTAssertEqual(retainedChannel, oldChannel.environmentValue)
     XCTAssertEqual(
       retainedChannel.split(separator: ".").last,
-      oldBinding.channel.environmentValue.split(separator: ".").last
+      oldChannel.environmentValue.split(separator: ".").last
     )
     try await waitForIngressRemoval([oldIngress])
     XCTAssertThrowsError(
@@ -254,7 +252,7 @@ final class SSHRemoteCWDAcceptanceFixture {
         processGeneration: oldBinding.processGeneration,
         capabilityGeneration: oldCapability.generation,
         remoteCapabilitySessionID: oldCapability.sessionID,
-        channel: oldBinding.channel,
+        channel: oldChannel,
         launchIdentity: oldBinding.launchIdentity,
         snapshot: oldCWD,
         diagnostic: .accepted
@@ -280,7 +278,7 @@ final class SSHRemoteCWDAcceptanceFixture {
   func assertInvalidAndAdversarialReportOrdering() async throws {
     let session = try await startSession(index: 0)
     let channel = try XCTUnwrap(
-      session.registry.sshRemoteCWDBindings[session.paneID]?.channel.environmentValue)
+      session.registry.sshRemoteCWDBindings[session.paneID]?.channel?.environmentValue)
     let process = session.process
     try process.send("__ibudo_bad_channel='\(unauthenticatedChannel(from: channel))'\n")
     let directory = capability.remoteHomeURL.appendingPathComponent("ordered-cwd")
@@ -393,9 +391,10 @@ final class SSHRemoteCWDAcceptanceFixture {
     let replacementCapability = try XCTUnwrap(
       registry.sshRemoteCapabilitySnapshot(for: paneID))
     let replacementBinding = try XCTUnwrap(registry.sshRemoteCWDBindings[paneID])
+    let replacementChannel = try XCTUnwrap(replacementBinding.channel)
+    let firstChannel = try XCTUnwrap(firstBinding.channel)
     XCTAssertNotEqual(replacement.launch.generation, first.launch.generation)
-    XCTAssertNotEqual(
-      replacementBinding.channel.environmentValue, firstBinding.channel.environmentValue)
+    XCTAssertNotEqual(replacementChannel.environmentValue, firstChannel.environmentValue)
     XCTAssertNotEqual(replacementCapability.generation, firstCapability.generation)
     XCTAssertNotEqual(replacementCapability.sessionID, firstCapability.sessionID)
     XCTAssertEqual(replacementBinding.launchIdentity, replacementIdentity)
@@ -676,7 +675,7 @@ final class SSHRemoteCWDAcceptanceFixture {
     _ = registry.prepareSSHTerminal(preparation)
     let launch = try XCTUnwrap(adapter.request)
     let channel = try XCTUnwrap(
-      registry.sshRemoteCWDBindings[paneID]?.channel.environmentValue
+      registry.sshRemoteCWDBindings[paneID]?.channel?.environmentValue
     )
     XCTAssertNoThrow(try SSHRemoteCWDChannel(environmentValue: channel))
     XCTAssertFalse(launch.argv.arguments.contains(where: { $0.contains(channel) }))
