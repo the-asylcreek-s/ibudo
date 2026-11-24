@@ -29,10 +29,17 @@ extension ServerSSHService {
   {
     guard try await identity() == operation.owner else { throw ServerServiceError.staleIdentity }
     struct Request: Encodable, Sendable { let operationID: String }
-    let snapshot = try await client.execute(
-      method: "ssh.connections.operation", payload: Request(operationID: operation.operationID),
-      identity: operation.owner, returning: ServerSSHConnectionSnapshot.self
-    ).value
+    let snapshot: ServerSSHConnectionSnapshot
+    do {
+      snapshot = try await client.execute(
+        method: "ssh.connections.operation", payload: Request(operationID: operation.operationID),
+        identity: operation.owner, returning: ServerSSHConnectionSnapshot.self
+      ).value
+    } catch ServerServiceError.remote(let code, _) where code == "missing_connection" {
+      // Submit can be acknowledged before the owner writes the ledger. Keep the receipt
+      // until the pane has saved its resource, just as on the original connect path.
+      return try await connectionResult(operation, releaseResult: false)
+    }
     guard snapshot.resource.owner == operation.owner,
       snapshot.resource.operationID == operation.operationID
     else { throw ServerServiceError.staleIdentity }
@@ -48,12 +55,21 @@ extension ServerSSHService {
   /// Resolve the original connect receipt after a lost response without launching again.
   public func connectionResult(operationID: String) async throws -> ServerSSHConnectionSnapshot {
     let owner = try await identity()
-    let exchange = SSHProfileExchange(client: client, identity: owner)
-    let receipt = try await exchange.receipt(id: operationID)
+    return try await connectionResult(
+      ServerSSHPendingConnection(owner: owner, operationID: operationID), releaseResult: true)
+  }
+
+  private func connectionResult(_ operation: ServerSSHPendingConnection, releaseResult: Bool)
+    async throws -> ServerSSHConnectionSnapshot
+  {
+    let exchange = SSHProfileExchange(client: client, identity: operation.owner)
+    let receipt = try await exchange.receipt(id: operation.operationID, waitingForCompletion: true)
     let snapshot = try await exchange.result(
-      receipt, returning: ServerSSHConnectionSnapshot.self
+      receipt, returning: ServerSSHConnectionSnapshot.self, releaseResult: releaseResult
     ).value
-    guard snapshot.resource.owner == owner else { throw ServerServiceError.staleIdentity }
+    guard snapshot.resource.owner == operation.owner,
+      snapshot.resource.operationID == operation.operationID
+    else { throw ServerServiceError.staleIdentity }
     return snapshot
   }
 

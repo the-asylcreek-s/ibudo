@@ -25,13 +25,27 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	}
 	payload, _ := json.Marshal(map[string]any{"profileID": profile.ID, "expectedRevision": profile.Revision})
 	id := sshExchangeStage(t, h, "ssh.connect", payload)
-	submit, _ := json.Marshal(sshExchangeRequest{ID: id})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	reply := h.execute(ctx, hostRequest{Version: 1, ID: "lost", Identity: &h.identity, Method: "ssh.exchange.submit", Payload: submit})
-	if reply.Error == nil || reply.Error.Code != "cancelled" {
-		t.Fatal(reply.Error)
-	}
+	operationPayload, _ := json.Marshal(map[string]string{"operationID": id})
+	func() {
+		// Hold the owner before its profile read so it cannot write the ledger yet.
+		h.storage.mu.Lock()
+		defer h.storage.mu.Unlock()
+		submit, _ := json.Marshal(sshExchangeRequest{ID: id})
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		reply := h.execute(ctx, hostRequest{Version: 1, ID: "lost", Identity: &h.identity, Method: "ssh.exchange.submit", Payload: submit})
+		if reply.Error == nil || reply.Error.Code != "cancelled" {
+			t.Fatal(reply.Error)
+		}
+		if _, code := h.executeSSHConnections(context.Background(), "ssh.connections.operation", operationPayload); code != "missing_connection" {
+			t.Fatalf("pending connect ledger lookup: %q", code)
+		}
+		status := sshExchangeCall(t, h, "status", sshExchangeRequest{ID: id})
+		var receipt sshExchangeReceipt
+		if status.Error != nil || json.Unmarshal(status.Result, &receipt) != nil || receipt.State != "running" {
+			t.Fatalf("pending connect receipt: %s, %v", status.Result, status.Error)
+		}
+	}()
 	data, _ := sshExchangeResult(t, h, id)
 	var accepted sshConnectionSnapshot
 	if err := json.Unmarshal(data, &accepted); err != nil {
@@ -56,7 +70,6 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 		t.Fatal("duplicate owned resource", count, terminals)
 	}
 	h.sshExchanges.expire(id)
-	operationPayload, _ := json.Marshal(map[string]string{"operationID": id})
 	resolved, resolvedCode := h.executeSSHConnections(context.Background(), "ssh.connections.operation", operationPayload)
 	if resolvedCode != "" || resolved.(sshConnectionSnapshot).Resource != accepted.Resource {
 		t.Fatal("expired receipt lost accepted resource", resolvedCode)
