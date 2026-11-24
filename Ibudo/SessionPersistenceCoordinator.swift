@@ -310,6 +310,7 @@ final class SessionPersistenceCoordinator {
         switch replay {
         case .succeeded:
           guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
+          cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
           return snapshot
         case .unavailable(let reason):
           throw ServerServiceError.remote(code: "session_retry_refused", message: reason.reason)
@@ -481,11 +482,11 @@ final class SessionPersistenceCoordinator {
     try withApplyingRestore(when: true) {
       cancelPendingDebouncedWrite(supersededBy: "observed_layout")
       try install(rows)
-      if let snapshot = captureSnapshot(reason: "observed_layout") {
-        // Keep restore normalization while leaving retained local pane edits pending a save.
-        serverSessionPersistence?.seedSharedBaseline(snapshot, paneStateFrom: rows)
-        serverSessionPersistence?.captureViewerState(snapshot)
-      }
+    }
+    if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
+      writer.seedSharedBaseline(snapshot, paneStateFrom: rows)
+      writer.captureViewerState(snapshot)
+      if !writer.matchesSharedBaseline(snapshot) { scheduleDebouncedWrite(reason: "observed_layout") }
     }
   }
 
