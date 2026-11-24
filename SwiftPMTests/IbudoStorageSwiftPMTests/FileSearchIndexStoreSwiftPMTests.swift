@@ -822,25 +822,6 @@ struct FileSearchIndexStoreSwiftPMTests {
     #expect(counts == [1, 1])
   }
 
-  @Test(arguments: [false, true])
-  func latestSnapshotDoesNotSelectOlderCompletion(acrossRootGenerations: Bool) throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = FileSearchIndexStore(database: database)
-    let older = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(acrossRootGenerations ? 3 : 1))
-    let newer = try root(
-      path: "/repo", rootGeneration: FileTreeContextGeneration(acrossRootGenerations ? 8 : 7),
-      indexGeneration: FileSearchIndexGeneration(2))
-    try seedIdentity(older, relativePath: "Older.swift", store: store)
-    try seedIdentity(newer, relativePath: "Newer.swift", store: store)
-    if !acrossRootGenerations { try seedIdentity(older, relativePath: "Older.swift", store: store) }
-    let snapshot = try store.latestSnapshotForRootScope(
-      rootContext: rootContext(path: "/repo"), limit: 10)
-    #expect(snapshot?.root == (acrossRootGenerations ? older : newer))
-    let summary = FileSearchIndexSummary(indexedCount: 1)
-    #expect(snapshot?.status == (acrossRootGenerations ? .stale(summary) : .ready(summary)))
-    #expect(snapshot?.records.map(\.relativePath) == ["Newer.swift"])
-  }
-
   @Test
   func pruningFailurePreservesAcceptedStatusAndPreviousSnapshot() throws {
     let database = try StorageTestFixture.migratedDatabase()
@@ -893,7 +874,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     }
   }
 
-  private func root(
+  func root(
     path: String,
     workspaceTabID: WorkspaceTabID = "tab-1",
     sourcePaneContentID: PaneContentID = "pane-1",
@@ -912,7 +893,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     )
   }
 
-  private func rootContext(
+  func rootContext(
     path: String,
     workspaceTabID: WorkspaceTabID = "tab-1",
     sourcePaneContentID: PaneContentID = "pane-1",
@@ -927,7 +908,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     )
   }
 
-  private func seedIdentity(
+  func seedIdentity(
     _ root: FileSearchRootIdentity,
     relativePath: String,
     store: FileSearchIndexStore

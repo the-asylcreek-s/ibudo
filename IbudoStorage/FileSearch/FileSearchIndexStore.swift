@@ -29,6 +29,10 @@ public struct FileSearchIndexStore: Sendable {
 
   private static let rootScopeWhereSQL = "\(stableRootWhereSQL) AND root_generation = ?"
 
+  private static func crossGenerationOrder(_ row: Row) -> (String, Int) {
+    (row["updated_at"], row["root_generation"])
+  }
+
   private struct RecordSnapshot {
     var status: FileSearchIndexStatus
     var batch: RecordRows?
@@ -284,11 +288,7 @@ public struct FileSearchIndexStore: Sendable {
       )
       let row: Row?
       if let exact, let other {
-        let exactUpdatedAt: String = exact["updated_at"]
-        let otherUpdatedAt: String = other["updated_at"]
-        let otherGeneration: Int = other["root_generation"]
-        row = (otherUpdatedAt, otherGeneration) > (exactUpdatedAt, rootContext.contextGeneration.rawValue)
-          ? other : exact
+        row = Self.crossGenerationOrder(other) > Self.crossGenerationOrder(exact) ? other : exact
       } else {
         row = other ?? exact
       }
@@ -309,13 +309,16 @@ public struct FileSearchIndexStore: Sendable {
                 """,
               arguments: Self.rootScopeArguments(rootContext))
           {
-            // The exact row is the newest identity, so this completion predates it.
-            let previousRoot = try FileSearchIndexRowCodec.rootIdentity(from: completed)
-            let batch = snapshot.batch?.root == previousRoot
-              ? snapshot.batch : try recordsForExactRoot(previousRoot, limit: limit, db: db)
-            if let batch, !batch.rows.isEmpty {
-              let summary = try FileSearchIndexRowCodec.summary(from: completed)
-              return (root, RecordSnapshot(status: .stale(summary), batch: batch))
+            let candidates = [completed, other].compactMap { $0 }
+              .sorted { Self.crossGenerationOrder($0) > Self.crossGenerationOrder($1) }
+            for candidate in candidates {
+              let previousRoot = try FileSearchIndexRowCodec.rootIdentity(from: candidate)
+              let batch = snapshot.batch?.root == previousRoot
+                ? snapshot.batch : try recordsForExactRoot(previousRoot, limit: limit, db: db)
+              if let batch, !batch.rows.isEmpty {
+                let summary = try FileSearchIndexRowCodec.summary(from: candidate)
+                return (root, RecordSnapshot(status: .stale(summary), batch: batch))
+              }
             }
           }
           guard snapshot.batch == nil, let other else { return (root, snapshot) }

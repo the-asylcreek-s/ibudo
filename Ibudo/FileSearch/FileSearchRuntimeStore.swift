@@ -652,8 +652,10 @@ final class FileSearchRuntimeStore {
         guard acceptsActiveRoot(preservingRoot ?? root) else {
           return nil
         }
+        if preservingRoot != nil, case .failed = status {
+          return FileSearchRebuildAppliedState(query: model.query)
+        }
         if let preservingRoot, preservingRoot != root {
-          // A failed watch refresh leaves the last completed index available.
           guard snapshotReconciler.isSearchableStatus(status) else {
             return FileSearchRebuildAppliedState(query: model.query)
           }
