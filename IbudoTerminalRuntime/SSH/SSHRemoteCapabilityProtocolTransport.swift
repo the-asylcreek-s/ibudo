@@ -144,6 +144,10 @@ public actor SSHRemoteCapabilityProtocolTransport {
   #if DEBUG
     var zeroedHandshakeSecretForTesting: Bool { releasedSecretWasZeroed }
 
+    var hasQueuedControlAndRemoteToolFramesForTesting: Bool {
+      queues[.control]?.isEmpty == false && queues[.remoteTool]?.isEmpty == false
+    }
+
     var clientHelloForTesting: RemoteCapabilityClientHello {
       precondition(clientHello != nil)
       return clientHello!
