@@ -13,7 +13,8 @@ public struct FileSearchSnapshotCleanup: Sendable {
   }
 
   public func run(databaseURL: URL, databaseGeneration: String) async {
-    await runOnce(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
+    // A live replacement can be pruned while the launch sweep is still draining old rows.
+    async let backlog: Void = runOnce(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
     for await scope in database.fileSearchCleanupRequests.stream {
       guard !Task.isCancelled else { return }
       do {
@@ -25,6 +26,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
         Self.logDeferred(error)
       }
     }
+    await backlog
   }
 
   func runOnce(databaseURL: URL, databaseGeneration: String) async {
@@ -42,11 +44,13 @@ public struct FileSearchSnapshotCleanup: Sendable {
 
   private func sweep(scope: Scope) async throws {
     for table in Table.allCases {
+      // Amortize record-deletion commits while releasing the queue between bounded batches.
+      let limit = table == .records ? 4_096 : 64
       var cursor: [DatabaseValue]?
       while true {
         try Task.checkCancellation()
         do {
-          guard let next = try pruneBatch(in: table, after: cursor, scope: scope) else { break }
+          guard let next = try pruneBatch(in: table, after: cursor, limit: limit, scope: scope) else { break }
           cursor = next
           try await Task.sleep(for: .milliseconds(1))
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
@@ -65,6 +69,11 @@ public struct FileSearchSnapshotCleanup: Sendable {
     case backlog
     case closedTab(workspace: String, tab: String)
     case root(FileSearchRootIdentity)
+
+    var isRoot: Bool {
+      if case .root = self { return true }
+      return false
+    }
 
     var filter: (sql: String, arguments: StatementArguments) {
       switch self {
@@ -209,20 +218,25 @@ public struct FileSearchSnapshotCleanup: Sendable {
       key = ["root_path", "source_pane_content_id", "root_generation", "index_generation", "content_revision"]
         + (table == .records ? ["id"] : [])
     case .root:
-      key = ["root_generation", "index_generation", "content_revision"] + (table == .records ? ["id"] : [])
+      // The generation index includes rowid, so record batches can follow table page order within a generation.
+      key = ["root_generation", "index_generation", "content_revision"] + (table == .records ? ["rowid"] : [])
     }
 
     // Match the scope index's order so SQLite can stop at LIMIT without sorting the scope.
     let columns = key.joined(separator: ", ")
+    // Older orphaned records of this root may still be draining in the launch sweep.
+    let newestFirst = table == .records && scope.isRoot
+    let order = newestFirst ? key.map { "\($0) DESC" }.joined(separator: ", ") : columns
+    let comparison = newestFirst ? "<" : ">"
     var predicate = filter.sql
     if let cursor {
       let placeholders = key.map { _ in "?" }.joined(separator: ", ")
-      predicate += " AND (\(columns)) > (\(placeholders))"
+      predicate += " AND (\(columns)) \(comparison) (\(placeholders))"
       arguments += StatementArguments(cursor)
     }
     arguments += [limit]
     return (
-      "SELECT rowid, \(columns) FROM \(table.rawValue) AS old WHERE \(predicate) ORDER BY \(columns) LIMIT ?",
+      "SELECT rowid, \(columns) FROM \(table.rawValue) AS old WHERE \(predicate) ORDER BY \(order) LIMIT ?",
       arguments
     )
   }
@@ -239,7 +253,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
 
       var next: [DatabaseValue]?
       try db.inTransaction(.immediate) {
-        let rows = try Row.fetchAll(db, sql: selection.sql, arguments: selection.arguments)
+        let rows = try Row.fetchAll(db.cachedStatement(sql: selection.sql), arguments: selection.arguments)
         guard let last = rows.last else { return .commit }
 
         // Delete only the selected rowids. Newer rows may belong to an in-flight rebuild.
@@ -250,10 +264,14 @@ public struct FileSearchSnapshotCleanup: Sendable {
           arguments += [root.rootGeneration.rawValue, root.indexGeneration.rawValue,
                         root.contentRevision.rawValue]
         }
-        try db.execute(sql: """
+        let deleteSQL = """
           DELETE FROM \(table.rawValue) AS old
           WHERE rowid IN (\(placeholders)) AND updated_at < ? AND (\(table.obsolete(in: scope)))
-          """, arguments: arguments)
+          """
+        // Only cache the fixed-size DELETE. Final batches have varying placeholder counts.
+        let statement = try rows.count == limit
+          ? db.cachedStatement(sql: deleteSQL) : db.makeStatement(sql: deleteSQL)
+        try statement.execute(arguments: arguments)
         next = (1..<last.count).map { last[$0] as DatabaseValue }
         return .commit
       }
