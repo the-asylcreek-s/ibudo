@@ -38,10 +38,14 @@ final class PaneTabDropView: NSView {
   }
 
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    guard delegate.controller.isInteractive, delegate.dropLifecycle == .hovering else {
+    guard delegate.controller.isInteractive,
+      sender.draggingPasteboard.types?.contains(Self.transferType) == true
+    else {
       return []
     }
-    delegate.dropUpdated(at: convert(sender.draggingLocation, from: nil))
+    if delegate.dropLifecycle == .hovering {
+      delegate.dropUpdated(at: convert(sender.draggingLocation, from: nil))
+    }
     return .move
   }
 

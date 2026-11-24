@@ -59,6 +59,9 @@ final class PaneDragRegistrationTests: XCTestCase {
       return true
     }
     XCTAssertEqual(target.draggingEntered(drag), .move)
+    target.draggingExited(drag)
+    XCTAssertEqual(target.draggingUpdated(drag), .move)
+    XCTAssertEqual(target.draggingEntered(drag), .move)
     XCTAssertTrue(target.performDragOperation(drag))
     XCTAssertEqual(request?.tabId, TabID(id: tab.id))
     guard case .split(let targetPane, .up) = request?.destination else {
