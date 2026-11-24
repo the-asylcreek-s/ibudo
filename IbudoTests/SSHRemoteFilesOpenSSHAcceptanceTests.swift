@@ -84,16 +84,16 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
     XCTAssertTrue(registry.focus(paneID))
     let target = try targetForReportedCWD(registry: registry, paneID: paneID)
     let cwd = try XCTUnwrap(registry.sshRemoteCWDSnapshot(for: paneID))
-    let binding = try XCTUnwrap(registry.sshRemoteCWDBindings[paneID])
+    let channel = try XCTUnwrap(registry.sshRemoteCWDBindings[paneID]?.channel).environmentValue
     var forbiddenTraceValues: Set<String> = [
       root.path, changedRoot.path, capability.remoteHomeURL.path,
       capability.installedHelperURL.path, paneID.rawValue,
       cwd.remoteCapabilitySessionID, cwd.reporterInstanceID.rawValue,
-      binding.channel.environmentValue, "text.txt", "binary.dat", "link.txt", "missing.txt",
+      channel, "text.txt", "binary.dat", "link.txt", "missing.txt",
       "fresh.txt", "0123456789\n", "fresh", "127.0.0.1", "ssh-remote-capability-loopback",
     ]
     forbiddenTraceValues.formUnion(
-      binding.channel.environmentValue.split(separator: ".").dropFirst().map(String.init))
+      channel.split(separator: ".").dropFirst().map(String.init))
     if case .profile(let profileID, _, _) = capability.profileIdentity {
       forbiddenTraceValues.insert(profileID.uuidString)
     }
