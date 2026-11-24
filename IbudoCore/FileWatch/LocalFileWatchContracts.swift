@@ -215,6 +215,7 @@ public enum LocalFileWatchEventKind: String, CaseIterable, Sendable, Codable, Eq
   case changed
   case created
   case removed
+  case directoryChanges
   case rescan
   case unknown
 

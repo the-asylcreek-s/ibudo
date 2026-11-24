@@ -147,7 +147,7 @@ func (h *hostServices) executeFiles(ctx context.Context, method string, payload 
 		if req.Path == "" && h.trace != nil {
 			exclusions = fileTreeWatchExclusions(path, filepath.Dir(h.trace.path))
 		}
-		return waitHostFilesTarget(ctx, path, target, alias, *req.After, exclusions)
+		return waitHostFilesTarget(ctx, path, target, alias, *req.After, exclusions, req.Path == "")
 	}
 	return nil, "unsupported_method"
 }

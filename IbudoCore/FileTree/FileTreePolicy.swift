@@ -69,6 +69,27 @@ public enum FileTreePolicy {
     FileTreeEntryID(try relativePath(rootPath: rootPath, absolutePath: absolutePath))
   }
 
+  public static func isExpandedDirectoryPath(
+    _ path: String,
+    rootPath: String,
+    expandedEntryIDs: Set<FileTreeEntryID>
+  ) -> Bool {
+    guard
+      let relativePath = try? relativePath(rootPath: rootPath, absolutePath: path),
+      !relativePath.isEmpty
+    else {
+      return false
+    }
+    var ancestorPath = ""
+    for component in relativePath.split(separator: "/") {
+      ancestorPath = ancestorPath.isEmpty ? String(component) : ancestorPath + "/" + component
+      guard expandedEntryIDs.contains(FileTreeEntryID(ancestorPath)) else {
+        return false
+      }
+    }
+    return true
+  }
+
   public static func displayName(relativePath: String, absolutePath: String) -> String {
     guard !relativePath.isEmpty else {
       return absolutePath == "/" ? "/" : String(absolutePath.split(separator: "/").last ?? "")

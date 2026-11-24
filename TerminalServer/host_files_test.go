@@ -307,6 +307,71 @@ func TestHostFilesWatchReplaysBetweenConnections(t *testing.T) {
 	}
 }
 
+func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
+	root := t.TempDir()
+	expanded := filepath.Join(root, "Expanded")
+	deep := filepath.Join(root, "Collapsed", "Deep")
+	for _, dir := range []string{expanded, deep} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(expanded, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	type change struct {
+		After       uint64
+		Changed     bool
+		Directories []string
+	}
+	watch := func(after uint64, timeout time.Duration) (change, string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		payload, _ := json.Marshal(map[string]any{"root": root, "after": after})
+		result, code := (&hostServices{}).executeFiles(ctx, "files.watch", payload)
+		data, _ := json.Marshal(result)
+		var value change
+		if err := json.Unmarshal(data, &value); code == "" && (err != nil || value.After == 0) {
+			t.Fatalf("watch: %s %s (%v)", code, data, err)
+		}
+		return value, code
+	}
+	baseline, code := watch(0, 2*time.Second)
+	if code != "" {
+		t.Fatal(code)
+	}
+	// FSEvents may assign IDs to the fixture's creations after the baseline.
+	cursor := baseline.After
+	for {
+		next, code := watch(cursor, 500*time.Millisecond)
+		if code == "cancelled" {
+			break
+		}
+		if code != "" || next.After <= cursor {
+			t.Fatalf("drain: %+v %s", next, code)
+		}
+		cursor = next.After
+	}
+	for _, step := range []struct {
+		path, directory string
+	}{
+		{filepath.Join(deep, "log"), "Collapsed/Deep"},
+		{filepath.Join(root, "added"), "."},
+		{file, "Expanded"},
+	} {
+		if err := os.WriteFile(step.path, []byte("new size"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		next, code := watch(cursor, 2*time.Second)
+		if code != "" || !next.Changed || len(next.Directories) != 1 || next.Directories[0] != step.directory {
+			t.Fatalf("directory for %q: got %+v %s, want %q", step.path, next, code, step.directory)
+		}
+		cursor = next.After
+	}
+}
+
 func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "Home")

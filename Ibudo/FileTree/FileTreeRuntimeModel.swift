@@ -193,6 +193,20 @@ final class FileTreeRuntimeModel {
     cacheCurrentPresentation()
   }
 
+  func loadOpenedDirectory(path: String) async {
+    guard let rootContext = state.rootContext else { return }
+    // A collapsed branch does not receive watch refreshes. Revalidate its
+    // listings when they become visible again, keeping cached rows on screen.
+    let directories = [path] + expandedDirectoryPathsForReload().filter { $0.hasPrefix(path + "/") }
+    for directory in directories {
+      guard hasSameLoadIdentity(as: rootContext) else { return }
+      guard isExpandedDirectoryPath(directory), shouldLoadExpandedDirectory(path: directory) else {
+        continue
+      }
+      _ = await loadResult(directoryPath: directory, forFileWatch: hasAcceptedListing(at: directory))
+    }
+  }
+
   @discardableResult
   func shouldLoadExpandedDirectory(path: String) -> Bool {
     guard let rootContext = state.rootContext else {
@@ -209,9 +223,9 @@ final class FileTreeRuntimeModel {
       return false
     }
     switch state.directoryStates[directoryPath] {
-    case nil, .idle, .failed, .unavailable:
+    case nil, .idle, .failed, .unavailable, .loaded:
       return currentRequestIdentities[directoryPath] == nil
-    case .loading, .loaded:
+    case .loading:
       return false
     }
   }
@@ -245,9 +259,10 @@ final class FileTreeRuntimeModel {
   }
 
   func isExpandedDirectoryPath(_ path: String) -> Bool {
-    presentationRetention.isExpandedDirectoryPath(
+    guard let rootPath = state.rootContext?.rootPath else { return false }
+    return FileTreePolicy.isExpandedDirectoryPath(
       path,
-      rootPath: state.rootContext?.rootPath,
+      rootPath: rootPath,
       expandedEntryIDs: state.expandedEntryIDs
     )
   }

@@ -363,6 +363,7 @@ struct LocalFileWatchContractSwiftPMTests {
       "changed",
       "created",
       "removed",
+      "directoryChanges",
       "rescan",
       "unknown",
     ])

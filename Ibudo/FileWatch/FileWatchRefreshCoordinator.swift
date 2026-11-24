@@ -481,6 +481,10 @@ final class FileWatchRefreshCoordinator {
         return
       }
       let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: currentTreePanelState)
+      if decision.refreshKeys.isEmpty, event.kind == .directoryChanges {
+        treeEventConsumed(scope, event)
+        return
+      }
       if !decision.refreshKeys.isEmpty {
         pendingTreeEventRefreshCounts[event, default: 0] += decision.refreshKeys.count
       }
