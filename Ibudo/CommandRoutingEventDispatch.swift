@@ -418,7 +418,8 @@ extension CommandRoutingLaunchBootstrap {
     source: String,
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
     confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
-    postDispatchObserver: ActionPostDispatchObserver? = nil
+    postDispatchObserver: ActionPostDispatchObserver? = nil,
+    showRemoteRefusal: (@MainActor (String) -> Void)? = presentRemoteWorkspaceRefusal
   ) -> ActionDispatchResult {
     let target = RemoteServersRuntime.actionTarget ?? runtime.captureWorkspaceActionTarget()
     return RemoteServersRuntime.$actionTarget.withValue(target) {
@@ -436,6 +437,7 @@ extension CommandRoutingLaunchBootstrap {
       }
 
       guard case .requiresConfirmation(let prompt) = result else {
+        reportRemoteWorkspaceRefusal(result, target: target, show: showRemoteRefusal)
         return result
       }
 
@@ -456,7 +458,24 @@ extension CommandRoutingLaunchBootstrap {
       if !SSHSecretInsertionActionID.contains(request.id) {
         postDispatchObserver?(request, confirmedResult)
       }
+      reportRemoteWorkspaceRefusal(confirmedResult, target: target, show: showRemoteRefusal)
       return confirmedResult
+    }
+  }
+
+  static func reportRemoteWorkspaceRefusal(
+    _ result: ActionDispatchResult, target: RemoteServersRuntime.ActionTarget?,
+    show: (@MainActor (String) -> Void)? = presentRemoteWorkspaceRefusal
+  ) {
+    guard target?.isLocal == false, case .unavailable(let refusal) = result,
+      refusal.isRemoteWorkspaceRefusal
+    else { return }
+    show?(refusal.reason)
+  }
+
+  static func presentRemoteWorkspaceRefusal(_ reason: String) {
+    Task {
+      await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(message: reason)
     }
   }
 

@@ -79,6 +79,25 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(coordinator.activeRestorationCountForTesting, 0)
   }
 
+  func testRemoteRefusalShowsFeedbackForActionThatWouldTransferFocus() {
+    let controller = branchModalController(
+      coordinator: FocusTransitionCoordinator(),
+      dispatch: { _ in
+        .unavailable(ActionUnavailable(
+          reason: "Remote server offline.",
+          diagnosticCode: "remote_workspace_offline"))
+      }
+    )
+
+    controller.open(context: branchModalContext())
+    controller.openActionList()
+    controller.runActionListSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(controller.feedback, "Remote server offline.")
+    XCTAssertNil(controller.claimTransferredFocus())
+  }
+
   func testNewPaletteSessionCancelsClaimedBranchModalFocusTransfer() {
     var restoreReasons: [FocusTransitionReason] = []
     let coordinator = FocusTransitionCoordinator(

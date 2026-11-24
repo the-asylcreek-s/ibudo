@@ -577,7 +577,7 @@ public final class CommandPaletteController {
         focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
       )
     case .unavailable(let unavailable):
-      if restoreFocusAfterFailedTransferDispatch(
+      if !unavailable.isRemoteWorkspaceRefusal, restoreFocusAfterFailedTransferDispatch(
         request: request,
         context: context,
         handle: focusRestorationHandle,

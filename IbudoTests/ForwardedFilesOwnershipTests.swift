@@ -356,16 +356,41 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(local.snippets.map(\.title), ["Owner snippet"])
   }
 
-  func testRemoteWorkspaceCannotOpenTheViewerUploadPicker() async throws {
+  func testRemoteWorkspaceReportsUserRefusalsWithoutOpeningViewerUploadPicker() async throws {
     _ = NSApplication.shared
     let (viewer, graph) = try await makeRuntime()
     let context = graph.actionContext()
     let request = ActionRequest(id: "ssh.upload_files")
+    var messages: [String] = []
+    func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
+      CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+        request, context: context, runtime: viewer.commandRoutingRuntime, source: "menu",
+        showRemoteRefusal: { messages.append($0) })
+    }
     XCTAssertEqual(
-      viewer.actionDispatcher.dispatch(request, context: context),
+      viewer.actionDispatcher.availability(request, context: context),
       .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    XCTAssertTrue(messages.isEmpty)
+    XCTAssertEqual(dispatch(request), .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+    XCTAssertEqual(messages, ["Not available in a remote workspace yet"])
     XCTAssertFalse(viewer.openUploadPicker(context: context))
     XCTAssertNil(viewer.uploadPickerCoordinator)
+
+    graph.suspend()
+    let createTab = ActionRequest(id: "workspace_tab.create")
+    let localTabCount = viewer.selectedWorkspaceTabStore.tabs.count
+    let remoteTabCount = graph.workspaceStore.selectedTabStore.tabs.count
+    XCTAssertEqual(
+      viewer.actionDispatcher.availability(createTab, context: context),
+      .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(messages.count, 1)
+    XCTAssertEqual(dispatch(createTab), .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(messages, [
+      "Not available in a remote workspace yet",
+      "Remote server offline. Reconnect to change its layout.",
+    ])
+    XCTAssertEqual(viewer.selectedWorkspaceTabStore.tabs.count, localTabCount)
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.tabs.count, remoteTabCount)
   }
 
   func testRemotePreviewExternalActionsRefuseAtDispatch() async throws {

@@ -185,11 +185,16 @@ struct IbudoApp: App {
             {
               return result
             }
+            // Panels and automatic focus/activity actions also use this callback.
+            let reportsRemoteRefusal = request.id.rawValue.hasPrefix("workspace_tab.")
+              && request.id != "workspace_tab.show_activity_sidebar"
             return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
               request, context: context, runtime: runtime.commandRoutingRuntime,
               source: "workspace_tab_strip",
               tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
-              confirmAction: { prompt, _, _ in RuntimeLaunchBootstrap.confirmAction(prompt) })
+              confirmAction: { prompt, _, _ in RuntimeLaunchBootstrap.confirmAction(prompt) },
+              showRemoteRefusal: reportsRemoteRefusal
+                ? CommandRoutingLaunchBootstrap.presentRemoteWorkspaceRefusal : nil)
           }
           if let result = dispatchCloseActionIfAsync(
             request, context: context, runtime: runtime, source: "workspace_tab",

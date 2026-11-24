@@ -73,6 +73,17 @@ public struct ActionUnavailable: Equatable, Sendable {
   public let reason: String
   public let diagnosticCode: String
 
+  public var isRemoteWorkspaceRefusal: Bool {
+    switch diagnosticCode {
+    case "remote_workspace_offline", "remote_workspace_unsupported",
+      "remote_workspace_update_required", "remote_workspace_git_unavailable",
+      "workspace_panel_unavailable", "workspace_files_unavailable":
+      true
+    default:
+      false
+    }
+  }
+
   public init(reason: String, diagnosticCode: String) {
     self.reason = reason
     self.diagnosticCode = diagnosticCode

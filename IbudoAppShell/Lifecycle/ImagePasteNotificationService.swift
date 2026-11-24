@@ -111,9 +111,19 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   }
 
   public func notifyCloseFailure(message: String) async {
+    await notifyWorkspaceActionFailure(
+      title: "Could not close", category: "close-action-failure", message: message)
+  }
+
+  public func notifyRemoteActionUnavailable(message: String) async {
+    await notifyWorkspaceActionFailure(
+      title: "Action unavailable", category: "remote-action-unavailable", message: message)
+  }
+
+  private func notifyWorkspaceActionFailure(title: String, category: String, message: String) async {
     let settings = await UNUserNotificationCenter.current().notificationSettings()
     await notifyActionFailure(
-      title: "Could not close", category: "close-action-failure", message: message,
+      title: title, category: category, message: message,
       canPresentBanner: settings.alertSetting == .enabled && settings.alertStyle != .none)
   }
 
@@ -166,7 +176,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     let isUpload = Self.uploadResponse(notification.request.content) != nil
     let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
     let isCloseFailure = notification.request.content.categoryIdentifier == "close-action-failure"
-    completionHandler(isImagePaste || isUpload || isComposerFailure || isCloseFailure ? [.banner, .list] : [])
+    let isRemoteRefusal = notification.request.content.categoryIdentifier == "remote-action-unavailable"
+    completionHandler(
+      isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
+        ? [.banner, .list] : [])
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
