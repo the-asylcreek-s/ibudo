@@ -7,6 +7,16 @@ package main
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/attr.h>
+#include <sys/param.h>
+
+static char *files_disk_name(const char *path) {
+ struct attrlist attrs = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_NAME};
+ struct { uint32_t length; attrreference_t name; char buffer[MAXPATHLEN]; } result;
+ if (getattrlist(path, &attrs, &result, sizeof(result), FSOPT_NOFOLLOW) != 0) return NULL;
+ return strdup((char *)&result.name + result.name.attr_dataoffset);
+}
+
 typedef struct { FSEventStreamRef stream; dispatch_queue_t queue; _Atomic uint64_t revision; _Atomic int changed; char *target; char *alias; } FilesWatch;
 static int files_implicates(const char *path, const char *target) {
  if (!target) return 0;
@@ -67,6 +77,7 @@ static FilesWatchResult files_stop(FilesWatch *watch) {
 import "C"
 import (
 	"context"
+	"path/filepath"
 	"time"
 	"unsafe"
 )
@@ -78,9 +89,9 @@ func waitHostFiles(ctx context.Context, path string, after uint64) (any, string)
 func waitHostFilesTarget(ctx context.Context, path, target, alias string, after uint64, exclusions []string) (any, string) {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
-	ctarget := C.CString(target)
+	ctarget := C.CString(filesWatchDiskPath(target))
 	defer C.free(unsafe.Pointer(ctarget))
-	calias := C.CString(alias)
+	calias := C.CString(filesWatchDiskPath(alias))
 	defer C.free(unsafe.Pointer(calias))
 	var cexclusions []*C.char
 	for _, path := range exclusions {
@@ -124,4 +135,20 @@ func waitHostFilesTarget(ctx context.Context, path, target, alias string, after 
 		case <-tick.C:
 		}
 	}
+}
+
+// FSEvents reports on-disk names. Keep symlink components in the alias so
+// replacing the link wakes the watch, and keep the spelling of missing names.
+func filesWatchDiskPath(path string) string {
+	if path == "" || path == "/" {
+		return path
+	}
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+	name := filepath.Base(path)
+	if diskName := C.files_disk_name(cpath); diskName != nil {
+		name = C.GoString(diskName)
+		C.free(unsafe.Pointer(diskName))
+	}
+	return filepath.Join(filesWatchDiskPath(filepath.Dir(path)), name)
 }

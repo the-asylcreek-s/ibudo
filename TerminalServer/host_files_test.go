@@ -307,6 +307,64 @@ func TestHostFilesWatchReplaysBetweenConnections(t *testing.T) {
 	}
 }
 
+func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "Home")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "home")
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		t.Skip("case-sensitive volume")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	checkWatch := func(t *testing.T, name string, change func()) {
+		t.Helper()
+		req := map[string]any{"root": alias, "path": filepath.Join(alias, name), "after": 0}
+		data, code := filesCall(t, "files.watch", req)
+		var baseline struct{ After uint64 }
+		if err := json.Unmarshal(data, &baseline); code != "" || err != nil || baseline.After == 0 {
+			t.Fatalf("watch baseline: %s %s (%v)", code, data, err)
+		}
+		change()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		req["after"] = baseline.After
+		payload, _ := json.Marshal(req)
+		h := &hostServices{}
+		result, code := h.executeFiles(ctx, "files.watch", payload)
+		data, _ = json.Marshal(result)
+		var next struct{ Changed bool }
+		if err := json.Unmarshal(data, &next); code != "" || err != nil || !next.Changed {
+			t.Fatalf("watch after target change: %s %s (%v)", code, data, err)
+		}
+	}
+	t.Run("missing file", func(t *testing.T) {
+		checkWatch(t, "fixture-ready", func() {
+			path := filepath.Join(root, "fixture-ready")
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Replay the events when the leaf is still absent from disk.
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+	t.Run("existing directory", func(t *testing.T) {
+		path := filepath.Join(root, "Folder")
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		checkWatch(t, "folder", func() {
+			if err := os.Chmod(path, 0750); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+}
+
 func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "target.txt")
