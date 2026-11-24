@@ -412,6 +412,9 @@ final class ServerSessionPersistence {
           guard let retry = action.retry else { return .failure(CancellationError()) }
           do {
             guard try retry.shouldPerform() else { return .success(()) }
+          } catch let collision as SessionLayoutActionReplay.SplitSlotCollision {
+            // Queued drags can mistake the peer's slot for the one this split was meant to create.
+            throw collision.refusal
           } catch {
             return .failure(error)
           }
@@ -419,7 +422,6 @@ final class ServerSessionPersistence {
           return .success(())
         }
       } catch {
-        // A replay can fail after applying part of an action to the live stores.
         try installLayout(read, perform: install)
         await cleanUncommittedTerminals(eligible)
         for action in actions { action.complete(.failure(error)) }

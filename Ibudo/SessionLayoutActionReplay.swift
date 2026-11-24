@@ -4,6 +4,10 @@ import IbudoPaneRuntime
 
 @MainActor
 enum SessionLayoutActionReplay {
+  struct SplitSlotCollision: Error {
+    let refusal: ServerServiceError
+  }
+
   private static let creationIDs: Set<ActionID> = [
     "workspace.create", "workspace_tab.create", "terminal.new_pane", "pane.split_right", "pane.split_down",
   ]
@@ -66,7 +70,7 @@ enum SessionLayoutActionReplay {
       if request.id == "pane.split_right" || request.id == "pane.split_down",
         let slotID = value("new_slot_id", request),
         tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slotID })
-      { throw refusal }
+      { throw SplitSlotCollision(refusal: refusal) }
     }
   }
 
