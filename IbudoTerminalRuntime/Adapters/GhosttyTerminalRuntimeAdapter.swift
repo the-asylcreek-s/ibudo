@@ -37,6 +37,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     (@MainActor (PaneContentID, ForwardedTerminalStatus?) -> Void)?
   /// Requests reconnection of the server owning this adapter.
   public var forwardedReconnectHandler: (@MainActor (PaneContentID) -> Void)?
+  /// Reads the pane's current directory when replacing a lost forwarded shell.
+  public var forwardedShellCWDProvider: (@MainActor (PaneContentID) -> String?)?
   public var observedFocusHandler: TerminalObservedFocusHandler?
   public var workingDirectoryHandler: TerminalWorkingDirectoryHandler?
   public var metadataHandler: TerminalMetadataHandler?
@@ -298,9 +300,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
           session?.retryAttach()
         }
       }
-      return makeStatusView(message, "Start New Shell") { [weak view, weak session] in
+      return makeStatusView(message, "Start New Shell") { [weak self, weak view, weak session] in
         view?.window?.makeFirstResponder(view)
-        session?.startNewShell()
+        guard let session else { return }
+        if let cwd = self?.forwardedShellCWDProvider?(paneContentID) {
+          session.cwd = cwd
+        }
+        session.startNewShell()
       }
     case .snapshotTooLarge:
       return makeStatusView(

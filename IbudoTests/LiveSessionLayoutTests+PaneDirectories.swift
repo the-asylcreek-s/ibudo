@@ -2,9 +2,27 @@ import Foundation
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoTerminalRuntime
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testForwardedDirectoryReportSavesToOwnerLayout() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(forwarded: true, adapter: adapter)
+    addTeardownBlock { @MainActor in try await fixture.stop() }
+    let directory = "/remote-only/project#work?draft"
+    await fixture.transport.enqueueReply(.mutation("directory-saved"))
+
+    adapter.emitMetadata("pane-feature", .workingDirectory("kitty-shell-cwd://host\(directory)"))
+    adapter.emitMetadata("pane-feature", .workingDirectory("file://another-host/untrusted"))
+
+    XCTAssertEqual(try fixture.reportedDirectory(), directory)
+    try await eventually { fixture.writer.revision == "directory-saved" }
+    let submissions = await fixture.transport.submissions
+    let saved = try XCTUnwrap(submissions.first { $0.method == "replace" }?.snapshot)
+    XCTAssertEqual(try savedDirectory(in: saved), directory)
+  }
+
   func testUnattachedPaneKeepsPeerDirectoryOnNextRename() async throws {
     let a = try await Fixture(forwarded: false)
     let b = try await Fixture(forwarded: true)
