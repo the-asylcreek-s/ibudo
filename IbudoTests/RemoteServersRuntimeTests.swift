@@ -551,7 +551,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     for trace in [appActionTraceContext(runtime: local, recorder: recorder), appendThroughShortcut] {
       let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
         request, context: context, runtime: local.commandRoutingRuntime, source: "test",
-        tracing: trace)
+        tracing: trace, showRemoteRefusal: { _ in })
       XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.offlineAction))
     }
     XCTAssertEqual(try local.activityEventStore.recent(limit: 100).map(\.draft.id), before)

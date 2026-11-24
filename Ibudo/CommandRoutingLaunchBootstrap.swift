@@ -430,10 +430,12 @@ enum CommandRoutingLaunchBootstrap {
       return decision
     }
 
-    if request.id.rawValue.hasPrefix("browser."),
-      !runtime.dispatcher.canDispatch(request, context: context)
-    {
-      return .appKitPassthrough
+    if request.id.rawValue.hasPrefix("browser.") {
+      switch runtime.dispatcher.availability(request, context: context) {
+      case .available: break
+      case .unavailable(let refusal) where refusal.isRemoteWorkspaceRefusal: break
+      case .unavailable, .hidden: return .appKitPassthrough
+      }
     }
 
     guard runtime.keyboardDispatchDeduplicator.claim(event: event, keyEvent: keyEvent) else {
@@ -695,6 +697,7 @@ enum CommandRoutingLaunchBootstrap {
         } else {
           postDispatchObserver?(request, result)
         }
+        reportRemoteWorkspaceRefusal(result, target: target)
       }
     }
   }
