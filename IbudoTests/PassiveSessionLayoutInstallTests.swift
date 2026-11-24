@@ -297,6 +297,32 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     try assertHostedRestoredDivider(.launch)
   }
 
+  func testLaunchRestoreKeepsExtremeDividerRatiosAndHonorsPaneMinimum() throws {
+    let initial = WorkspaceStore(defaultTerminalCWD: "/repo")
+    for savedRatio in [0.05, 0.95, 0.01] {
+      let rows = try splitRows(from: initial, ratio: savedRatio)
+      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: rows, restoreOnStartup: .lastSession
+      )
+      let viewer = WorkspaceStore(
+        restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+        selectedWorkspaceID: try XCTUnwrap(plan.selectedWorkspaceID)
+      )
+      let projection = WorkspaceTabActionContextProjection(workspaceTabStore: viewer.selectedTabStore)
+      let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+      XCTAssertEqual(try dividerRatio(in: surface), savedRatio, accuracy: 0.000001)
+
+      let window = mount(surface, width: 1_440)
+      defer { window.close() }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+      let (width, availableWidth) = try nativeDividerGeometry(in: window)
+      let minimum = surface.controller.configuration.appearance.minimumPaneWidth
+      let expectedWidth = min(max(availableWidth * savedRatio, minimum), availableWidth - minimum)
+      XCTAssertEqual(width, expectedWidth, accuracy: 1)
+      XCTAssertEqual(try dividerRatio(in: surface), savedRatio, accuracy: 0.000001)
+    }
+  }
+
   func testHostedPassiveTopologyRebuildKeepsDividerRatioWithoutSaving() throws {
     try assertHostedRestoredDivider(.topologyRebuild)
   }
@@ -401,7 +427,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     }
   }
 
-  private func splitRows(from viewer: WorkspaceStore) throws -> SessionRowSnapshot {
+  private func splitRows(from viewer: WorkspaceStore, ratio: Double = 0.25) throws -> SessionRowSnapshot {
     let tabs = viewer.selectedTabStore
     var tab = try XCTUnwrap(tabs.selectedTab)
     let first = try XCTUnwrap(tab.layoutState.slotRecords.first)
@@ -409,7 +435,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let now = Date()
     tab.paneContents.append(reserved.paneContent)
     tab.layoutState.root = .split(SerializedSplitLayoutBranch(
-      id: UUID().uuidString, axis: .horizontal, ratio: 0.25,
+      id: UUID().uuidString, axis: .horizontal, ratio: ratio,
       first: .leaf(slotID: first.id), second: .leaf(slotID: reserved.slotID)
     ))
     tab.layoutState.slotRecords.append(PaneSlotRecord(
@@ -420,10 +446,10 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     return try SessionSnapshotProjection().snapshot(from: writer, selectedWindowID: "window", now: now)
   }
 
-  private func mount(_ surface: BonsplitWorkspaceTabSurface) -> NSWindow {
+  private func mount(_ surface: BonsplitWorkspaceTabSurface, width: CGFloat = 900) -> NSWindow {
     let view = NSHostingView(rootView: BonsplitPaneLayoutView(surface: surface))
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+      contentRect: NSRect(x: 0, y: 0, width: width, height: 600),
       styleMask: [.titled, .resizable], backing: .buffered, defer: false
     )
     window.isReleasedWhenClosed = false
@@ -442,6 +468,11 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
   }
 
   private func nativeDividerRatio(in window: NSWindow) throws -> CGFloat {
+    let (width, availableWidth) = try nativeDividerGeometry(in: window)
+    return width / availableWidth
+  }
+
+  private func nativeDividerGeometry(in window: NSWindow) throws -> (CGFloat, CGFloat) {
     func findSplit(in view: NSView) -> NSSplitView? {
       (view as? NSSplitView) ?? view.subviews.lazy.compactMap(findSplit(in:)).first
     }
@@ -450,7 +481,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     let first = try XCTUnwrap(split.arrangedSubviews.first)
     let available = split.bounds.width - split.dividerThickness
     XCTAssertGreaterThan(available, 0)
-    return first.frame.width / available
+    return (first.frame.width, available)
   }
 
 

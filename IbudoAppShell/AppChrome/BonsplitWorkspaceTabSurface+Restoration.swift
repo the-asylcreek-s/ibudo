@@ -245,7 +245,7 @@ extension BonsplitWorkspaceTabSurface {
       if let splitID = splitID(
         matchingLeafSlotIDs: branch.first.leafSlotIDs + branch.second.leafSlotIDs
       ) {
-        controller.setDividerPosition(CGFloat(branch.ratio), forSplit: splitID)
+        controller.setDividerPosition(CGFloat(branch.ratio), forSplit: splitID, fromExternal: true)
       }
     }
   }
