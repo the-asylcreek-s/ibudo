@@ -40,11 +40,11 @@ final class IbudoAppLaunch {
   let isRunningUnderXCTest: Bool
   let localServerStartup: LocalServerStartup?
   private let localServer: LocalServerService
-  private let localBinding: ManagedSSHServerBootstrap
   private let launchStartedAt: Date
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
-  private let storageBootstrap: AppDiagnosticsBootstrap.TracedStorageBootstrap
+  private let localStorage:
+    Result<(AppDiagnosticsBootstrap.TracedStorageBootstrap, ManagedSSHServerBootstrap), Error>
 
   init() {
     launchStartedAt = Date()
@@ -77,23 +77,35 @@ final class IbudoAppLaunch {
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
-    storageBootstrap = AppDiagnosticsBootstrap.bootstrapStorageWithTrace(
-      recorder: lifecycleRecorder,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    )
     let localServer = LocalTerminalServer.makeLocalService()
     self.localServer = localServer
-    let localBinding = ManagedSSHServerBootstrap(
-      localServer: localServer, storage: storageBootstrap.result, recorder: lifecycleRecorder)
-    self.localBinding = localBinding
-    localServerStartup = isRunningUnderXCTest ? nil : LocalServerStartup(
-      ensureRunning: localServer.ensureRunning,
-      restartServer: localServer.restart,
-      checkOutdatedServer: localBinding.checkCapabilities)
+    let localStorage = Result {
+      let storage = try AppDiagnosticsBootstrap.bootstrapStorageWithTrace(
+        recorder: lifecycleRecorder, runtimeTraceRecorder: runtimeTraceRecorder)
+      let binding = ManagedSSHServerBootstrap(
+        localServer: localServer, storage: storage.result, recorder: lifecycleRecorder)
+      return (storage, binding)
+    }
+    self.localStorage = localStorage
+    switch localStorage {
+    case .success((_, let binding)):
+      localServerStartup =
+        isRunningUnderXCTest
+        ? nil
+        : LocalServerStartup(
+          ensureRunning: localServer.ensureRunning,
+          restartServer: localServer.restart,
+          checkOutdatedServer: binding.checkCapabilities)
+    case .failure(let error):
+      localServerStartup = LocalServerStartup(
+        ensureRunning: { throw error },
+        restartServer: { throw error })
+    }
   }
 
   func loadFixture(appDelegate: AppDelegate) {
     do {
+      let (storageBootstrap, _) = try localStorage.get()
       try compose(
         rows: SessionStore(database: storageBootstrap.result.database).currentSessionRows(),
         serverSessionPersistence: nil, appDelegate: appDelegate)
@@ -103,6 +115,7 @@ final class IbudoAppLaunch {
   }
 
   func loadWorkspace(appDelegate: AppDelegate) async throws {
+    let (storageBootstrap, localBinding) = try localStorage.get()
     let service = try await localBinding.bindStorage()
     do {
       let loaded = try await LocalTerminalServer.readSession(
@@ -133,6 +146,7 @@ final class IbudoAppLaunch {
     loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil
   ) throws {
     let localServer = self.localServer
+    let (storageBootstrap, localBinding) = try localStorage.get()
     let storage = storageBootstrap.result
     let configuration = configurationBootstrap.result
     let diagnosticsRuntime = self.diagnosticsRuntime

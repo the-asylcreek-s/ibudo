@@ -1,6 +1,12 @@
 import Foundation
 import GRDB
 
+public struct NewerDatabaseSchemaError: LocalizedError {
+  public var errorDescription: String? {
+    "This database is from a newer version of Ibudo. Update Ibudo to open it."
+  }
+}
+
 public struct MigrationRunner {
   private let migrations: [DatabaseMigration]
 
@@ -8,16 +14,29 @@ public struct MigrationRunner {
     self.migrations = migrations.sorted { $0.version < $1.version }
   }
 
+  func checkCompatibility(at databaseURL: URL) throws {
+    var configuration = Configuration()
+    configuration.readonly = true
+    configuration.busyMode = .timeout(5)
+    let queue = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
+    try queue.read { db in
+      guard try db.tableExists("schema_migrations") else { return }
+      let version = try Int.fetchOne(db, sql: "SELECT MAX(version) FROM schema_migrations") ?? 0
+      try checkCompatibility(appliedVersion: version)
+    }
+  }
+
   public func migrate(_ database: AppDatabase) throws -> MigrationResult {
     var result: MigrationResult?
     try database.queue.inTransaction { db in
-      try db.execute(sql: Self.schemaMigrationsSQL)
-
-      let appliedVersions = Set(
-        try Int.fetchAll(
-          db,
-          sql: "SELECT version FROM schema_migrations"
-        ))
+      let appliedVersions: Set<Int>
+      if try db.tableExists("schema_migrations") {
+        appliedVersions = Set(try Int.fetchAll(db, sql: "SELECT version FROM schema_migrations"))
+        try checkCompatibility(appliedVersion: appliedVersions.max() ?? 0)
+      } else {
+        try db.execute(sql: Self.schemaMigrationsSQL)
+        appliedVersions = []
+      }
       let pendingMigrations = migrations.filter { !appliedVersions.contains($0.version) }
 
       for migration in pendingMigrations {
@@ -56,6 +75,12 @@ public struct MigrationRunner {
       return .commit
     }
     return result ?? MigrationResult(schemaVersion: 0, appliedMigrations: [], pendingMigrations: [])
+  }
+
+  private func checkCompatibility(appliedVersion: Int) throws {
+    guard appliedVersion <= (migrations.last?.version ?? 0) else {
+      throw NewerDatabaseSchemaError()
+    }
   }
 
   private static let schemaMigrationsSQL = """

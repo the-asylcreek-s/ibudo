@@ -63,4 +63,52 @@ struct DatabaseBootstrapperSwiftPMTests {
     #expect(try result.database.tableExists("command_usage"))
     #expect(try result.database.tableExists("session_workspaces"))
   }
+
+  @Test
+  func bootstrapRejectsNewerDatabaseWithoutChangingIt() throws {
+    let directory = StorageTestFixture.temporaryDirectoryURL()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("fixture.sqlite")
+    let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
+    let initial = try bootstrapper.bootstrap()
+    let newerVersion = initial.schemaVersion + 1
+    try initial.database.queue.write { db in
+      try db.execute(
+        sql: "INSERT INTO schema_migrations VALUES (?, 'future', 'fixture')",
+        arguments: [newerVersion])
+      try db.execute(sql: "CREATE TABLE future_data (value TEXT)")
+      try db.execute(sql: "INSERT INTO future_data VALUES ('preserve me')")
+    }
+    try initial.database.close()
+    let original = try Data(contentsOf: databaseURL)
+
+    do {
+      _ = try bootstrapper.bootstrap()
+      Issue.record("Opened a database from a newer Ibudo")
+    } catch {
+      #expect(
+        error.localizedDescription
+          == "This database is from a newer version of Ibudo. Update Ibudo to open it.")
+    }
+
+    #expect(try Data(contentsOf: databaseURL) == original)
+    #expect(
+      !FileManager.default.fileExists(atPath: directory.appendingPathComponent("Recovered").path))
+  }
+
+  @Test
+  func bootstrapReopensCurrentDatabase() throws {
+    let directory = StorageTestFixture.temporaryDirectoryURL()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("fixture.sqlite")
+    let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
+    let initial = try bootstrapper.bootstrap()
+    try initial.database.close()
+
+    let reopened = try bootstrapper.bootstrap()
+
+    #expect(reopened.schemaVersion == initial.schemaVersion)
+    #expect(reopened.appliedMigrations.isEmpty)
+    #expect(reopened.recoveryState == .opened)
+  }
 }

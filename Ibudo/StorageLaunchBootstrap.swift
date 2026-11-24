@@ -6,7 +6,7 @@ enum StorageLaunchBootstrap {
   static func bootstrap(
     bootstrapper: DatabaseBootstrapper,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
-  ) -> DatabaseBootstrapResult {
+  ) throws -> DatabaseBootstrapResult {
     do {
       let result = try bootstrapper.bootstrap()
       let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
@@ -22,6 +22,9 @@ enum StorageLaunchBootstrap {
     } catch {
       let detail = failureDetail(error)
       recorder.record(.storageBootstrapFailed(detail))
+      if let error = error as? NewerDatabaseSchemaError {
+        throw error
+      }
       fatalError("Storage bootstrap failed: \(detail)")
     }
   }
