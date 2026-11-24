@@ -298,6 +298,26 @@ public struct FileSearchIndexStore: Sendable {
         let snapshot = try recordSnapshotForRoot(root, limit: limit, db: db)
         switch snapshot.status {
         case .queued, .indexing, .failed:
+          if limit > 0, snapshot.batch?.root != root,
+            let completed = try Row.fetchOne(
+              db,
+              sql: """
+                SELECT * FROM file_tree_index
+                WHERE \(Self.rootScopeWhereSQL) AND status IN ('ready', 'limited', 'stale')
+                ORDER BY \(Self.snapshotOrderSQL)
+                LIMIT 1
+                """,
+              arguments: Self.rootScopeArguments(rootContext))
+          {
+            // The exact row is the newest identity, so this completion predates it.
+            let previousRoot = try FileSearchIndexRowCodec.rootIdentity(from: completed)
+            let batch = snapshot.batch?.root == previousRoot
+              ? snapshot.batch : try recordsForExactRoot(previousRoot, limit: limit, db: db)
+            if let batch, !batch.rows.isEmpty {
+              let summary = try FileSearchIndexRowCodec.summary(from: completed)
+              return (root, RecordSnapshot(status: .stale(summary), batch: batch))
+            }
+          }
           guard snapshot.batch == nil, let other else { return (root, snapshot) }
           row = other
           root = try FileSearchIndexRowCodec.rootIdentity(from: other)

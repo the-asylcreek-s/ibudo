@@ -8,6 +8,112 @@ import XCTest
 
 @MainActor
 extension FileSearchRuntimeTests {
+  func testTabReturnKeepsCompletedSQLiteSnapshotDuringWatchRefresh() async throws {
+    let fixture = try WatchReloadFixture()
+    defer { fixture.cleanup() }
+    try fixture.seedCompleted()
+    let started = expectation(description: "Both watch scans started")
+    started.expectedFulfillmentCount = 2
+    let firstStarted = expectation(description: "First watch scan persisted queued status")
+    firstStarted.assertForOverFulfill = false
+    let store = FileSearchRuntimeStore(
+      indexStore: fixture.store,
+      rebuildIndex: { request in
+        started.fulfill()
+        try? await Task.sleep(for: .seconds(30))
+        return Self.failedWatchScan(request)
+      },
+      traceRecorder: RuntimeTraceRecorder(lineSink: { line in
+        if line.contains("\"name\":\"file.search.index_started\"") { firstStarted.fulfill() }
+      }))
+    defer { store.stop() }
+
+    await fixture.selectRoot(in: store)
+    store.markActiveRootStaleAndRebuild(scope: try fixture.watchScope(), reason: "changed")
+    await fulfillment(of: [firstStarted], timeout: 5)
+    await store.reconcileSelectedTab(
+      context: actionContext(workspaceTabID: "tab-2"), fileTreePanelState: nil,
+      liveTabIDs: ["tab-1", "tab-2"])
+    await fixture.selectRoot(in: store)
+    await fulfillment(of: [started], timeout: 5)
+
+    let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.root, fixture.replacement)
+    XCTAssertEqual(snapshot.status, .stale(.init(indexedCount: 1)))
+    XCTAssertEqual(snapshot.records.map(\.relativePath), ["Cached.swift"])
+    XCTAssertEqual(
+      try fixture.store.recordsForRoot(root: fixture.replacement, limit: 10).status, .queued)
+  }
+
+  func testReloadAfterFailedSQLiteWatchRefreshKeepsCompletedRecordsWhileRetrying() async throws {
+    let fixture = try WatchReloadFixture()
+    defer { fixture.cleanup() }
+    try fixture.seedCompleted()
+    let failed = expectation(description: "Watch refresh persisted failure")
+    let original = FileSearchRuntimeStore(
+      indexStore: fixture.store,
+      rebuildIndex: { Self.failedWatchScan($0) },
+      traceRecorder: RuntimeTraceRecorder(lineSink: { line in
+        if line.contains("\"name\":\"file.search.index_failed\"") { failed.fulfill() }
+      }))
+    defer { original.stop() }
+    await fixture.selectRoot(in: original)
+    original.markActiveRootStaleAndRebuild(scope: try fixture.watchScope(), reason: "changed")
+    await fulfillment(of: [failed], timeout: 5)
+    original.stop()
+
+    let started = expectation(description: "Fresh runtime retry started")
+    let reopened = FileSearchRuntimeStore(
+      indexStore: fixture.store,
+      rebuildIndex: { request in
+        started.fulfill()
+        try? await Task.sleep(for: .seconds(30))
+        return Self.failedWatchScan(request)
+      },
+      traceRecorder: nil)
+    defer { reopened.stop() }
+    await fixture.selectRoot(in: reopened)
+    await fulfillment(of: [started], timeout: 5)
+
+    let snapshot = try XCTUnwrap(reopened.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.root, fixture.replacement)
+    XCTAssertEqual(snapshot.status, .stale(.init(indexedCount: 1)))
+    XCTAssertEqual(snapshot.records.map(\.relativePath), ["Cached.swift"])
+  }
+
+  func testFirstSQLiteIndexReportsIndexingWhileScanRuns() async throws {
+    let fixture = try WatchReloadFixture()
+    defer { fixture.cleanup() }
+    let started = expectation(description: "First scan started")
+    let store = FileSearchRuntimeStore(
+      indexStore: fixture.store,
+      rebuildIndex: { request in
+        started.fulfill()
+        try? await Task.sleep(for: .seconds(30))
+        return Self.failedWatchScan(request)
+      },
+      traceRecorder: nil)
+    defer { store.stop() }
+    await fixture.selectRoot(in: store)
+    await fulfillment(of: [started], timeout: 5)
+
+    let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.status, .indexing(.init()))
+    XCTAssertEqual(snapshot.records, [])
+  }
+
+  nonisolated private static func failedWatchScan(
+    _ request: LocalFileSearchIndexRequest
+  ) -> LocalFileSearchIndexResult {
+    let root = request.rootIdentity!
+    let status = FileSearchIndexStatus.failed(.failedIndexing, nil)
+    return LocalFileSearchIndexResult(
+      rootIdentity: root, records: [], status: status, summary: .init(),
+      diagnostics: FileSearchDiagnostics(
+        rootIdentity: root, status: status, summary: .init(), resultState: .failed,
+        executedOnMainThread: false))
+  }
+
   func testFreshRuntimeLoadsLatestWatcherGeneratedSnapshotForRootScope() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
@@ -373,4 +479,52 @@ extension FileSearchRuntimeTests {
     XCTAssertEqual(searchStartRootPaths, ["/workspace", "/workspace"])
   }
 
+}
+
+@MainActor
+private struct WatchReloadFixture {
+  let directory: URL
+  let store: FileSearchIndexStore
+  let context: FileTreeRootContext
+  let root: FileSearchRootIdentity
+  let replacement: FileSearchRootIdentity
+
+  init() throws {
+    directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-watch-reload-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let database = try AppDatabase.open(at: directory.appendingPathComponent("search.sqlite"))
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    store = FileSearchIndexStore(database: database)
+    context = try fileTreeRootContext(rootPath: directory.path)
+    root = try rootIdentity(from: context)
+    replacement = try FileSearchRootIdentity(
+      workspaceID: root.workspaceID, workspaceTabID: root.workspaceTabID, rootPath: root.rootPath,
+      sourcePaneContentID: root.sourcePaneContentID, rootGeneration: root.rootGeneration,
+      indexGeneration: root.indexGeneration.next(), contentRevision: root.contentRevision.next())
+  }
+
+  func seedCompleted() throws {
+    let cached = try searchRecord(rootPath: root.rootPath, path: root.rootPath + "/Cached.swift")
+    try store.upsertRootStatus(
+      root: root, status: .ready(.init(indexedCount: 1)), generation: root.indexGeneration,
+      contentRevision: root.contentRevision)
+    try store.replaceRecords(root: root, generation: root.indexGeneration, records: [cached])
+  }
+
+  func watchScope() throws -> LocalFileWatchScope {
+    try .treeRoot(
+      workspaceID: root.workspaceID, workspaceTabID: root.workspaceTabID, rootPath: root.rootPath,
+      sourcePaneContentID: root.sourcePaneContentID)
+  }
+
+  func selectRoot(in runtime: FileSearchRuntimeStore) async {
+    await runtime.reconcileSelectedTab(
+      context: actionContext(localCWD: root.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: context), liveTabIDs: ["tab-1", "tab-2"])
+  }
+
+  func cleanup() {
+    try? FileManager.default.removeItem(at: directory)
+  }
 }

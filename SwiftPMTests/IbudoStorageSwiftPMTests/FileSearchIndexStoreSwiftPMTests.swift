@@ -543,8 +543,10 @@ struct FileSearchIndexStoreSwiftPMTests {
     #expect(snapshot.records.map(\.absolutePath) == ["/tmp.swift"])
   }
 
-  @Test
-  func latestSnapshotForRootScopeReturnsNewestQueuedGenerationForRebuildHandling() throws {
+  @Test(arguments: [FileSearchIndexStatus.queued, .indexing(.init(indexedCount: 1))])
+  func latestSnapshotRetainsCompletedRecordsWhileCurrentGenerationIsPending(
+    status: FileSearchIndexStatus
+  ) throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let usableRoot = try root(
@@ -561,7 +563,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     try store.markStale(root: usableRoot, reason: "watch_event")
     try store.upsertRootStatus(
       root: queuedRoot,
-      status: .queued,
+      status: status,
       generation: queuedRoot.indexGeneration,
       contentRevision: queuedRoot.contentRevision
     )
@@ -573,11 +575,11 @@ struct FileSearchIndexStoreSwiftPMTests {
 
     #expect(snapshot?.root == queuedRoot)
     #expect(snapshot?.records.map(\.relativePath) == ["Usable.swift"])
-    #expect(snapshot?.status == .queued)
+    #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
   }
 
   @Test
-  func latestSnapshotForRootScopeReturnsNewestFailedGenerationForFailureHandling() throws {
+  func latestSnapshotRetainsCompletedRecordsWhileCurrentGenerationHasFailed() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let usableRoot = try root(
@@ -606,7 +608,7 @@ struct FileSearchIndexStoreSwiftPMTests {
 
     #expect(snapshot?.root == failedRoot)
     #expect(snapshot?.records.map(\.relativePath) == ["Usable.swift"])
-    #expect(snapshot?.status == .failed(.failedIndexing, nil))
+    #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
   }
 
   @Test
@@ -769,7 +771,7 @@ struct FileSearchIndexStoreSwiftPMTests {
           == ["Accepted.swift"])
       let snapshot = try store.latestSnapshotForRootScope(
         rootContext: rootContext(path: "/repo"), limit: 10)
-      #expect(snapshot?.status == .queued)
+      #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
       #expect(snapshot?.records.map(\.relativePath) == ["Accepted.swift"])
     }
   }
