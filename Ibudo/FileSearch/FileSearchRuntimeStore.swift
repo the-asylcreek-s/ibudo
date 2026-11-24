@@ -258,7 +258,13 @@ final class FileSearchRuntimeStore {
         guard snapshotReconciler.activeRebuildTask(for: workspaceTabID) == nil else {
           return
         }
-        enqueueRebuild(root: root, reason: "reconcile")
+        let preservingRoot: FileSearchRootIdentity?
+        if case .stale = snapshot.status, !snapshot.records.isEmpty {
+          preservingRoot = root
+        } else {
+          preservingRoot = nil
+        }
+        enqueueRebuild(root: root, reason: "reconcile", preservingRoot: preservingRoot)
       }
     }
   }
@@ -619,7 +625,7 @@ final class FileSearchRuntimeStore {
       return
     }
     let root: FileSearchRootIdentity
-    if preservingRoot == nil {
+    if preservingRoot == nil || preservingRoot == requestedRoot {
       watchRebuildTasks[tabID]?.cancel()
       watchRebuildTasks[tabID] = nil
       // An explicit rebuild can replace the watch scan at its already reserved generation.
@@ -646,7 +652,7 @@ final class FileSearchRuntimeStore {
         guard acceptsActiveRoot(preservingRoot ?? root) else {
           return nil
         }
-        if preservingRoot != nil {
+        if let preservingRoot, preservingRoot != root {
           // A failed watch refresh leaves the last completed index available.
           guard snapshotReconciler.isSearchableStatus(status) else {
             return FileSearchRebuildAppliedState(query: model.query)
