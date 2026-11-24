@@ -16,7 +16,7 @@ struct GitHubHTTPTLSSwiftPMTests {
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try process.run()
-    defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
+    defer { Self.stopFixture(process) }
     let ready = directory.appendingPathComponent("port")
     for _ in 0..<100 {
       if FileManager.default.fileExists(atPath: ready.path) { break }
@@ -47,9 +47,27 @@ struct GitHubHTTPTLSSwiftPMTests {
     #expect(evidence == "connect=true;tls_rejected=true;application_bytes=0")
   }
 
+  private static func stopFixture(_ process: Process) {
+    guard process.isRunning else { return }
+    process.terminate()
+    // Foundation's run-loop wait can hang after the async test resumes on another thread.
+    for _ in 0..<10 {
+      guard process.isRunning else { return }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+    if process.isRunning {
+      kill(process.processIdentifier, SIGKILL)
+    }
+  }
+
   private static let fixture = #"""
     import pathlib, socket, ssl, subprocess, sys
     root = pathlib.Path(sys.argv[1])
+    def publish(name, text):
+        temporary = root / (name + '.tmp')
+        temporary.write_text(text)
+        temporary.replace(root / name)
+
     subprocess.run([
         '/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
         '-keyout', str(root / 'key.pem'), '-out', str(root / 'cert.pem'),
@@ -61,7 +79,7 @@ struct GitHubHTTPTLSSwiftPMTests {
     listener.bind(('127.0.0.1', 0))
     listener.listen(1)
     listener.settimeout(10)
-    (root / 'port').write_text(str(listener.getsockname()[1]))
+    publish('port', str(listener.getsockname()[1]))
     connection, _ = listener.accept()
     connection.settimeout(5)
     headers = b''
@@ -82,7 +100,7 @@ struct GitHubHTTPTLSSwiftPMTests {
     finally:
         connection.close()
         listener.close()
-    (root / 'result').write_text(
+    publish('result',
         'connect=' + str(connected).lower() + ';tls_rejected=' + str(rejected).lower()
         + ';application_bytes=' + str(application_bytes))
     """#
