@@ -160,7 +160,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let options = TerminalSurfaceOptions(
       backend: .inMemory(localServerSession.memory),
       workingDirectory: viewerCWD,
-      context: .split
+      context: .split,
+      suppressFileExportPaste: !local || managedResource != nil
     )
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,
@@ -357,7 +358,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       backend: .inMemory(terminalSession),
       workingDirectory: nil,
       context: .split,
-      hostPresentedChildExitCodes: hostPresentedChildExitCodes
+      hostPresentedChildExitCodes: hostPresentedChildExitCodes,
+      suppressFileExportPaste: true
     )
     viewState.configuration = options
 

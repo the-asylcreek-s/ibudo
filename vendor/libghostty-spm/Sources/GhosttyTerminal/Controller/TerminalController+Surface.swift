@@ -173,6 +173,10 @@ extension TerminalController {
             return nil
         }
 
+        #if GHOSTTY_HOST_CONFIGURATION
+            ghostty_surface_set_suppress_file_export_paste(surface, configuration.suppressFileExportPaste)
+        #endif
+
         retain(bridge)
 
         if case let .inMemory(session) = configuration.backend {
