@@ -163,7 +163,7 @@ final class TerminalHostContainerView: NSView {
       registry.setRenderingVisible(false, for: self.paneContentID)
     }
     self.paneContentID = paneContentID
-    installHost(for: paneContentID)
+    installHost(for: paneContentID, takingOwnership: paneChanged && window != nil)
     routeFocusPresentationIfNeeded()
   }
 
@@ -196,11 +196,11 @@ final class TerminalHostContainerView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil {
-      ensureHostedViewAttached()
+      ensureHostedViewAttached(takingOwnership: true)
     }
     routeResizeIfNeeded()
     routeRenderingVisibility()
-    guard window != nil else {
+    guard window != nil, hostedViewIsAttached else {
       focusedPaneContentID = nil
       focusPresentation = nil
       return
@@ -224,13 +224,24 @@ final class TerminalHostContainerView: NSView {
     routeResizeIfNeeded()
   }
 
-  private func installHost(for paneContentID: PaneContentID) {
+  private func installHost(for paneContentID: PaneContentID, takingOwnership: Bool = false) {
     let nextHostedView = registry.hostView(for: paneContentID)
     if hostedView !== nextHostedView {
       focusedPaneContentID = nil
       focusPresentation = nil
+      if hostedViewIsAttached {
+        hostedView?.removeFromSuperview()
+      }
+      hostedView = nil
     }
-    hostedView?.removeFromSuperview()
+    // SwiftUI can update the outgoing host or construct a detached copy after the
+    // replacement has mounted. Only a host entering the window or changing panes
+    // can take the cached terminal from a host that's already mounted.
+    if !takingOwnership, let owner = nextHostedView.superview as? TerminalHostContainerView,
+      owner !== self, owner.window != nil
+    {
+      return
+    }
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()
     }
@@ -261,11 +272,11 @@ final class TerminalHostContainerView: NSView {
     registry.isLive(paneContentID) && hostedView !== registry.hostView(for: paneContentID)
   }
 
-  private func ensureHostedViewAttached() {
+  private func ensureHostedViewAttached(takingOwnership: Bool = false) {
     guard !hostedViewIsAttached || hostedViewNeedsReplacement else {
       return
     }
-    installHost(for: paneContentID)
+    installHost(for: paneContentID, takingOwnership: takingOwnership)
   }
 
   private func applyHostedFrame() {
@@ -305,7 +316,7 @@ final class TerminalHostContainerView: NSView {
 
   private func routeResizeIfNeeded() {
     let size = bounds.size
-    guard size.width > 0, size.height > 0 else {
+    guard hostedViewIsAttached, size.width > 0, size.height > 0 else {
       return
     }
 
@@ -323,6 +334,7 @@ final class TerminalHostContainerView: NSView {
   }
 
   private func routeFocusPresentationIfNeeded() {
+    guard hostedViewIsAttached else { return }
     let desiredPresentation = TerminalHostFocusPresentation(
       paneContentID: paneContentID,
       isFocused: isFocused

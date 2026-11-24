@@ -438,6 +438,7 @@ targets:
           - AppShellBonsplitFocusRealizationTests.swift
           - AppShellBonsplitVisibilityTests.swift
           - GhosttyHostResizeOrderingTests.swift
+          - TerminalSplitRenderingTests.swift
           - WorkspaceTabReorderReportingTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
@@ -853,6 +854,7 @@ targets:
       - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
       - IbudoTests/AppShellBonsplitVisibilityTests.swift
       - IbudoTests/GhosttyHostResizeOrderingTests.swift
+      - IbudoTests/TerminalSplitRenderingTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/AppShellSSHImportReceiptTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
