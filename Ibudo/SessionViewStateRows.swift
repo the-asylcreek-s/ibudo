@@ -147,12 +147,22 @@ enum SessionViewStateRows {
     return directories
   }
 
+  static func paneTitles(in rows: SessionRowSnapshot) -> [PaneContentID: String] {
+    var titles: [PaneContentID: String] = [:]
+    for row in rows.paneTabs {
+      let payload = (try? JSONSerialization.jsonObject(with: Data(row.payload.utf8))) as? JSON
+      titles[PaneContentID(row.id)] = payload?["titleOverride"] as? String
+    }
+    return titles
+  }
+
   static func sharedContent(
-    _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil
+    _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
+    paneTitles: [PaneContentID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = try applying(
       nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
-      terminalDirectories: terminalDirectories)
+      terminalDirectories: terminalDirectories, paneTitles: paneTitles)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
     result.workspaceTabs.sort { $0.id < $1.id }
@@ -163,7 +173,8 @@ enum SessionViewStateRows {
 
   private static func applying(
     _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
-    terminalDirectories: [PaneContentID: String]? = nil
+    terminalDirectories: [PaneContentID: String]? = nil,
+    paneTitles: [PaneContentID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = rows
     let workspacesByWindow = Dictionary(grouping: rows.workspaces, by: \.windowID)
@@ -255,6 +266,9 @@ enum SessionViewStateRows {
         row.payload, versions: [1: SessionPanePayloadV1.self],
         recovering: state != nil, comparing: comparing
       ) { json in
+        if let paneTitles {
+          json["titleOverride"] = paneTitles[PaneContentID(row.id)]
+        }
         if let terminalDirectories, row.kind == PaneKind.terminal.rawValue,
           var terminal = json["terminalContext"] as? JSON
         {

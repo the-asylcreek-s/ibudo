@@ -465,6 +465,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var paneContentID: String
   var kind: String
   var generatedTitle: String
+  var titleOverride: String?
   var lastProgramTitle: String?
   var terminalContext: TerminalPaneContext?
   var sshTerminalContext: SSHTerminalPaneContext?
@@ -484,6 +485,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     paneContentID: String,
     kind: String,
     generatedTitle: String,
+    titleOverride: String? = nil,
     lastProgramTitle: String?,
     terminalContext: TerminalPaneContext?,
     sshTerminalContext: SSHTerminalPaneContext? = nil,
@@ -500,6 +502,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     self.paneContentID = paneContentID
     self.kind = kind
     self.generatedTitle = generatedTitle
+    self.titleOverride = titleOverride
     self.lastProgramTitle = lastProgramTitle
     self.terminalContext = terminalContext
     self.sshTerminalContext = sshTerminalContext
@@ -530,6 +533,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
       paneContentID: pane.id.rawValue,
       kind: pane.kind.rawValue,
       generatedTitle: pane.fallbackTitle,
+      titleOverride: pane.titleOverride,
       lastProgramTitle: pane.terminalContext?.titleMetadata.programTitle
         ?? pane.sshTerminalContext?.titleMetadata.programTitle,
       terminalContext: terminalContext,
@@ -554,6 +558,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     case paneContentID
     case kind
     case generatedTitle
+    case titleOverride
     case lastProgramTitle
     case terminalContext
     case sshTerminalContext
@@ -573,6 +578,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     paneContentID = try container.decode(String.self, forKey: .paneContentID)
     kind = try container.decode(String.self, forKey: .kind)
     generatedTitle = try container.decode(String.self, forKey: .generatedTitle)
+    titleOverride = try container.decodeIfPresent(String.self, forKey: .titleOverride)
     lastProgramTitle = try container.decodeIfPresent(String.self, forKey: .lastProgramTitle)
     terminalContext = try container.decodeIfPresent(
       TerminalPaneContext.self,
@@ -635,6 +641,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     try container.encode(paneContentID, forKey: .paneContentID)
     try container.encode(kind, forKey: .kind)
     try container.encode(generatedTitle, forKey: .generatedTitle)
+    try container.encodeIfPresent(titleOverride, forKey: .titleOverride)
     try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
     try container.encodeIfPresent(terminalContext, forKey: .terminalContext)
     try container.encodeIfPresent(

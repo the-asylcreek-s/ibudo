@@ -267,7 +267,8 @@ final class ForwardedWorkspaceGraph {
       let installed = try AppShellRestorer.installAuthoritativeLayout(
         rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
         defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
-        savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories)
+        savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
+        savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles)
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
@@ -435,9 +436,6 @@ final class ForwardedWorkspaceGraph {
   private func didDispatch(_ request: ActionRequest, result: ActionDispatchResult) {
     guard !retired, case .succeeded = result else { return }
     sessionPersistenceCoordinator.recordDispatch(request: request, result: result)
-    if request.id == "pane.rename" || request.id == "pane.clear_title" {
-      sessionPersistenceCoordinator.scheduleWrite(reason: request.id.rawValue)
-    }
     projection.refresh()
     files.reconcile()
     git?.scheduleReconcile()
