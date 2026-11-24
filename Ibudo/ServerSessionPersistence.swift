@@ -10,13 +10,17 @@ import os
 @MainActor
 @Observable
 final class ServerSessionPersistence {
+  private struct Action {
+    let replay: (() throws -> SessionRowSnapshot?)?
+    let complete: @MainActor (Result<Void, Error>) -> Void
+  }
+
   private struct Write {
     let snapshot: SessionRowSnapshot
-    let replays: [() throws -> SessionRowSnapshot?]
-    let completions: [@MainActor (Result<Void, Error>) -> Void]
+    let actions: [Action]
 
     @MainActor func complete(_ result: Result<Void, Error>) {
-      for completion in completions { completion(result) }
+      for action in actions { action.complete(result) }
     }
   }
 
@@ -157,8 +161,7 @@ final class ServerSessionPersistence {
     }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(
-      snapshot: snapshot, replays: (pending?.replays ?? []) + (retry.map { [$0] } ?? []),
-      completions: (pending?.completions ?? []) + [complete])
+      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(replay: retry, complete: complete)])
     startWorker()
     return true
   }
@@ -390,22 +393,19 @@ final class ServerSessionPersistence {
   ) async throws {
     let waiting = pending
     pending = nil
-    let writes = [rejected, waiting].compactMap { $0 }
+    let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
     let eligible = preparedOrdinaryIDs
     do {
       try installLayout(read, perform: install)
-      let replayable = writes.filter { !$0.replays.isEmpty }
       var replayedSnapshot: SessionRowSnapshot?
-      do {
-        for replay in replayable.flatMap(\.replays) {
+      let results = actions.map { action -> Result<Void, Error> in
+        guard let replay = action.replay else { return .failure(CancellationError()) }
+        do {
           if let snapshot = try replay() { replayedSnapshot = snapshot }
+          return .success(())
+        } catch {
+          return .failure(error)
         }
-      } catch {
-        // A later action in a coalesced capture may refuse after earlier actions mutated the stores.
-        try installLayout(read, perform: install)
-        await cleanUncommittedTerminals(eligible)
-        for write in writes { write.complete(.failure(error)) }
-        return
       }
       if let replayedSnapshot {
         do {
@@ -416,14 +416,14 @@ final class ServerSessionPersistence {
           try await settleLayout(latest, rejected: nil, perform: install)
           let error = ServerServiceError.remote(
             code: "session_conflict", message: "The layout changed again. Try the edit again.")
-          for write in writes { write.complete(.failure(error)) }
+          for (action, result) in zip(actions, results) {
+            action.complete(result.flatMap { .failure(error) })
+          }
           return
         }
       }
       await cleanUncommittedTerminals(eligible)
-      for write in writes {
-        write.complete(write.replays.isEmpty ? .failure(CancellationError()) : .success(()))
-      }
+      for (action, result) in zip(actions, results) { action.complete(result) }
     } catch {
       waiting?.complete(.failure(error))
       throw error

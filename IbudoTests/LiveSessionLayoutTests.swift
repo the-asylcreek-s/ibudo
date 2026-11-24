@@ -121,7 +121,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     try await fixture.stop()
   }
 
-  func testRetriedCloseRefusesPaneAddedToTargetWithoutTerminating() async throws {
+  func testRetriedCloseRefusesAddedPaneAndStillSavesQueuedRename() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     var terminated: [PaneContentID] = []
     adapter.onTerminate = { terminated.append($0) }
@@ -135,12 +135,13 @@ final class LiveSessionLayoutTests: XCTestCase {
     else { return XCTFail("Could not add peer pane") }
     await fixture.transport.enqueueReply(.conflict)
     await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("unexpected-close"))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
     fixture.dispatch(ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-a")]))
-    try await eventually {
-      let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-      return refusal != nil || writes.count > 1
-    }
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatchRename("Queued rename")
+    await fixture.transport.resumeReadPage()
+    try await eventually { refusal != nil }
     XCTAssertNotNil(refusal)
     XCTAssertNotNil(fixture.store.workspace(containingPaneContentID: pane))
     for restoredPane: PaneContentID in ["pane-a", "pane-b"] {
@@ -148,8 +149,10 @@ final class LiveSessionLayoutTests: XCTestCase {
     }
     XCTAssertTrue(terminated.isEmpty)
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.count, 1)
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
     XCTAssertEqual(writes.first?.removedTerminalIDs, ["pane-a", "pane-b"])
+    XCTAssertEqual(writes.last?.removedTerminalIDs, [])
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
     try await fixture.stop()
   }
 
