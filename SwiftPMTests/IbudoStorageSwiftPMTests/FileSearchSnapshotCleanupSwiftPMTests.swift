@@ -150,29 +150,35 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
     }
   }
 
-  @Test
-  func removedPaneRecordsSurviveLaunchUntilTheirTabCloses() async throws {
+  @Test(arguments: [false, true])
+  func removedPaneRecordsArePrunedOnLaunchWhileTheirTabStaysOpen(hasOldMarker: Bool) async throws {
     try await withDatabase { database, url in
       try await seedSession(database)
       let store = FileSearchIndexStore(database: database)
       try setStatus(store, root: root(generation: 1), status: .stale(FileSearchIndexSummary()))
       try await seedRecords(database, generation: 1, count: 1)
+      let survivingRoot = try root(generation: 2, paneID: "pane-2")
+      try setStatus(store, root: survivingRoot, status: .ready(FileSearchIndexSummary()))
+      try await seedRecords(database, generation: 2, count: 1, paneID: "pane-2")
       let session = SessionStore(database: database)
       var saved = try session.currentSessionRows()
       try #require(saved.paneTabs.count == 2)
       saved.paneTabs.removeAll { $0.id == "pane-1" }
       try session.replaceCurrentSession(saved, updatedAt: .now)
 
-      let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: .now.addingTimeInterval(1))
-      await cleanup.runOnce(databaseURL: url, databaseGeneration: "test")
+      if hasOldMarker {
+        try Data("test".utf8).write(to: url.appendingPathExtension("file-search-backlog-v1"))
+      }
+      try database.close()
+      let reopened = try AppDatabase.open(at: url)
+      defer { try? reopened.close() }
+      let cleanup = FileSearchSnapshotCleanup(database: reopened, startedBefore: .now.addingTimeInterval(1))
+      reopened.fileSearchCleanupRequests.continuation.finish()
+      await cleanup.run(databaseURL: url, databaseGeneration: "test")
       #expect(FileSearchSnapshotCleanup.isComplete(databaseURL: url, databaseGeneration: "test"))
-      #expect(try recordGenerations(database) == [1])
-
-      saved.paneTabs.removeAll()
-      saved.workspaceTabs.removeAll()
-      try session.replaceCurrentSession(saved, updatedAt: .now)
-      await runScopedCleanup(database, url: url)
-      #expect(try recordGenerations(database).isEmpty)
+      #expect(try SessionStore(database: reopened).currentSessionRows().workspaceTabs.map(\.id) == ["tab-1"])
+      let remaining = try recordGenerations(reopened)
+      #expect(remaining == [2])
     }
   }
 
@@ -222,10 +228,12 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
     try await run(database, url)
   }
 
-  private func root(generation: Int, rootGeneration: Int = 1) throws -> FileSearchRootIdentity {
+  private func root(
+    generation: Int, rootGeneration: Int = 1, paneID: PaneContentID = "pane-1"
+  ) throws -> FileSearchRootIdentity {
     try FileSearchRootIdentity(
       workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/repo",
-      sourcePaneContentID: "pane-1", rootGeneration: FileTreeContextGeneration(rootGeneration),
+      sourcePaneContentID: paneID, rootGeneration: FileTreeContextGeneration(rootGeneration),
       indexGeneration: FileSearchIndexGeneration(generation))
   }
 
@@ -252,7 +260,8 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
   }
 
   private func seedRecords(
-    _ database: AppDatabase, generation: Int, count: Int, rootGeneration: Int = 1
+    _ database: AppDatabase, generation: Int, count: Int, rootGeneration: Int = 1,
+    paneID: String = "pane-1"
   ) async throws {
     try await database.queue.write { db in
       // Tree scans may insert paths in directory enumeration order, which need not match index order.
@@ -266,11 +275,11 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
           root_generation, index_generation, content_revision, absolute_path, relative_path,
           basename, kind, is_hidden, is_static_noise, normalized_name, normalized_relative_path, updated_at
         )
-        SELECT name, '/repo', 'workspace-1', 'tab-1', 'pane-1', ?3, ?2, 0,
+        SELECT name, '/repo', 'workspace-1', 'tab-1', ?4, ?3, ?2, 0,
                '/repo/' || name, name, name, 'file', 0, 0,
                name, name, '2000-01-01T00:00:00.000Z'
         FROM filenames
-        """, arguments: [count, generation, rootGeneration])
+        """, arguments: [count, generation, rootGeneration, paneID])
     }
   }
 
