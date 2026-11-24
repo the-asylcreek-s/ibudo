@@ -7,6 +7,15 @@ import Testing
 
 @testable import IbudoTerminalRuntime
 
+#if GHOSTTY_HOST_CONFIGURATION
+private let hasPatchedGhosttyKit = true
+#else
+private let hasPatchedGhosttyKit = false
+#endif
+
+private let requiresPatchedGhosttyKit = ConditionTrait.enabled(
+  if: hasPatchedGhosttyKit, "Requires the patched GhosttyKit host configuration export")
+
 struct PerServerConnectionTests {
   @Test(arguments: [true, false])
   func detachedLocalTerminationChecksEpochOnTheCommandStream(sameEpoch: Bool) async throws {
@@ -152,7 +161,7 @@ struct PerServerConnectionTests {
   }
 
   @MainActor
-  @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)), arguments: [true, false])
   func silentForwardedPeerGoesOfflineWithoutContactingLocal(afterSnapshot: Bool) async throws {
     let peer = try ForwardedPeer()
     let local = try PrivateSocketPeer()
@@ -235,7 +244,7 @@ struct PerServerConnectionTests {
   }
 
   @MainActor
-  @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)), arguments: [true, false])
   func sharedTerminalOnlyResizesWhenItOwnsTheGrid(legacy: Bool) async throws {
     let peer = try ForwardedPeer()
     let controller = TerminalController()
@@ -320,7 +329,8 @@ struct PerServerConnectionTests {
   }
 
   @MainActor
-  @Test func failedForwardedLaunchCanBeRetried() async throws {
+  @Test(requiresPatchedGhosttyKit)
+  func failedForwardedLaunchCanBeRetried() async throws {
     let peer = try ForwardedPeer()
     let paneID = PaneContentID("terminal")
     var retry: (() -> Void)?
