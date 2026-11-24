@@ -10,6 +10,30 @@ import XCTest
 
 @MainActor
 final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
+  func testSynchronousRemoteRefusalIsSuppressedAfterDisplayedOwnerChanges() throws {
+    let request = ActionRequest(id: "workspace_tab.create")
+    let refusal = ForwardedWorkspaceGraph.offlineAction
+    let registry = try ActionRegistry(descriptors: [
+      ActionDescriptor(
+        id: request.id, title: "New Tab", category: .system, context: .workspace,
+        payloadSchema: .empty, sideEffects: [], requiresConfirmation: false,
+        recordsActivity: false, availability: { _, _ in .unavailable(refusal) },
+        handler: { _, _, _ in .unavailable(refusal) })
+    ])
+    var displayedOwner: RemoteServersRuntime.ActionTarget = .unavailable(serverID: "first")
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: nil, registry: registry, captureWorkspaceActionTarget: { displayedOwner })
+    var messages: [String] = []
+
+    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      request, context: Self.defaultRouteActionContext, runtime: runtime, source: "test",
+      postDispatchObserver: { _, _ in displayedOwner = .unavailable(serverID: "second") },
+      showRemoteRefusal: { messages.append($0) })
+
+    XCTAssertEqual(result, .unavailable(refusal))
+    XCTAssertTrue(messages.isEmpty)
+  }
+
   override func setUp() {
     super.setUp()
     MainActor.assumeIsolated {

@@ -193,8 +193,7 @@ struct IbudoApp: App {
               source: "workspace_tab_strip",
               tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
               confirmAction: { prompt, _, _ in RuntimeLaunchBootstrap.confirmAction(prompt) },
-              showRemoteRefusal: reportsRemoteRefusal
-                ? CommandRoutingLaunchBootstrap.presentRemoteWorkspaceRefusal : nil)
+              reportsRemoteRefusal: reportsRemoteRefusal)
           }
           if let result = dispatchCloseActionIfAsync(
             request, context: context, runtime: runtime, source: "workspace_tab",

@@ -419,9 +419,22 @@ extension CommandRoutingLaunchBootstrap {
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
     confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil,
-    showRemoteRefusal: (@MainActor (String) -> Void)? = presentRemoteWorkspaceRefusal
+    reportsRemoteRefusal: Bool = true,
+    showRemoteRefusal: (@MainActor (String) -> Void)? = nil
   ) -> ActionDispatchResult {
-    let target = RemoteServersRuntime.actionTarget ?? runtime.captureWorkspaceActionTarget()
+    let shownWorkspace = runtime.captureWorkspaceActionTarget()
+    let target = RemoteServersRuntime.actionTarget ?? shownWorkspace
+    let isStillShown: @MainActor () -> Bool = {
+      shownWorkspace?.isSameOwner(as: runtime.captureWorkspaceActionTarget()) ?? true
+    }
+    let showRefusal: @MainActor (String) -> Void = { reason in
+      guard reportsRemoteRefusal, isStillShown() else { return }
+      if let showRemoteRefusal {
+        showRemoteRefusal(reason)
+      } else {
+        presentRemoteWorkspaceRefusal(reason, isStillShown: isStillShown)
+      }
+    }
     return RemoteServersRuntime.$actionTarget.withValue(target) {
       let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
         RuntimeLaunchBootstrap.dispatchWithTrace(
@@ -437,7 +450,7 @@ extension CommandRoutingLaunchBootstrap {
       }
 
       guard case .requiresConfirmation(let prompt) = result else {
-        reportRemoteWorkspaceRefusal(result, target: target, show: showRemoteRefusal)
+        reportRemoteWorkspaceRefusal(result, target: target, show: showRefusal)
         return result
       }
 
@@ -458,24 +471,27 @@ extension CommandRoutingLaunchBootstrap {
       if !SSHSecretInsertionActionID.contains(request.id) {
         postDispatchObserver?(request, confirmedResult)
       }
-      reportRemoteWorkspaceRefusal(confirmedResult, target: target, show: showRemoteRefusal)
+      reportRemoteWorkspaceRefusal(confirmedResult, target: target, show: showRefusal)
       return confirmedResult
     }
   }
 
   static func reportRemoteWorkspaceRefusal(
     _ result: ActionDispatchResult, target: RemoteServersRuntime.ActionTarget?,
-    show: (@MainActor (String) -> Void)? = presentRemoteWorkspaceRefusal
+    show: @MainActor (String) -> Void
   ) {
     guard target?.isLocal == false, case .unavailable(let refusal) = result,
       refusal.isRemoteWorkspaceRefusal
     else { return }
-    show?(refusal.reason)
+    show(refusal.reason)
   }
 
-  static func presentRemoteWorkspaceRefusal(_ reason: String) {
+  private static func presentRemoteWorkspaceRefusal(
+    _ reason: String, isStillShown: @escaping @MainActor () -> Bool
+  ) {
     Task {
-      await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(message: reason)
+      await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(
+        message: reason, isStillShown: isStillShown)
     }
   }
 
