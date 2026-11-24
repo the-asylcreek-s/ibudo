@@ -91,7 +91,7 @@ func TestRemoteDiscovery(t *testing.T) {
 	}
 }
 
-func fakeRemoteSSH(t *testing.T) (executablePath, inactiveFile, versionsFile string) {
+func fakeRemoteSSH(t *testing.T, forwardStderr string) (executablePath, inactiveFile, versionsFile string) {
 	t.Helper()
 	dir := t.TempDir()
 	executable, err := os.Executable()
@@ -107,6 +107,7 @@ if [ "$1" = -nT ]; then
   printf '%s\n' 'ibudo-remote-server-v1' 'found' '/Users/fixture'
   exit
 fi
+printf '%s' ` + sshShellQuote(forwardStderr) + ` >&2
 while [ "$1" != "-L" ]; do shift; done
 socket="${2%%:*}"
 export IBUDO_FAKE_SSH_SOCKET="$socket"
@@ -121,7 +122,7 @@ exec ` + sshShellQuote(executable) + ` -test.run='^TestRemoteSSHListenerFixture$
 }
 
 func TestRemoteSSHForwardLifecycle(t *testing.T) {
-	fake, inactive, versions := fakeRemoteSSH(t)
+	fake, inactive, versions := fakeRemoteSSH(t, "")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshProfile{Address: "fake"})
@@ -159,6 +160,20 @@ func TestRemoteSSHForwardLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(link.socketPath)); !os.IsNotExist(err) {
 		t.Fatalf("forward directory still exists: %v", err)
+	}
+}
+
+func TestRemoteSSHConnectsWithForwardDiagnosticFromRunningProcess(t *testing.T) {
+	fake, _, _ := fakeRemoteSSH(t, "channel_setup_fwd_listener_tcpip: cannot listen to port: 18080\r\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	link, failure := connectRemoteSSH(ctx, fake, defaultRemoteServerSocket, sshProfile{Address: "fake"})
+	if failure.code != "" {
+		t.Fatal(failure)
+	}
+	t.Cleanup(link.close)
+	if link.info.InstallationID != testRemoteInstallation {
+		t.Fatalf("unexpected pin: %+v", link.info)
 	}
 }
 

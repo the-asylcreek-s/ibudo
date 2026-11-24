@@ -121,6 +121,16 @@ func remoteSSHFailure(stderr, fallback string) string {
 		strings.Contains(stderr, "open failed: connect failed: No such file or directory"):
 		return "server_not_running"
 	}
+	return fallback
+}
+
+// Called after process.done closes. A running ProxyCommand can also write to stderr.
+func remoteSSHExitFailure(process *remoteSSHProcess) string {
+	stderr := process.stderr.text()
+	code := remoteSSHFailure(stderr, "ssh_failed")
+	if state := process.cmd.ProcessState; code != "ssh_failed" || state == nil || state.Success() {
+		return code
+	}
 	// Ibudo requests a local Unix socket, so TCP listeners and remote forwards come from SSH config.
 	for line := range strings.SplitSeq(stderr, "\n") {
 		if strings.HasPrefix(line, "channel_setup_fwd_listener_tcpip: cannot listen to port: ") ||
@@ -128,7 +138,7 @@ func remoteSSHFailure(stderr, fallback string) string {
 			return "ssh_config_forward_failed"
 		}
 	}
-	return fallback
+	return code
 }
 
 func connectRemoteSSH(ctx context.Context, executable, relativeSocket string, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
@@ -229,7 +239,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 			case "":
 				select {
 				case <-process.done:
-					return fail(remoteSSHFailure(process.stderr.text(), "ssh_failed"))
+					return fail(remoteSSHExitFailure(process))
 				default:
 					return info, remoteServerFailure{}
 				}
@@ -242,7 +252,7 @@ func waitForRemoteSSH(ctx context.Context, socket string, process *remoteSSHProc
 		case <-ctx.Done():
 			return fail(remoteSSHFailure(process.stderr.text(), "ssh_failed"))
 		case <-process.done:
-			return fail(remoteSSHFailure(process.stderr.text(), "ssh_failed"))
+			return fail(remoteSSHExitFailure(process))
 		case <-ticker.C:
 		}
 	}
