@@ -4,6 +4,91 @@ import IbudoServices
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testRefusedTerminalCreationAndDragStillSaveQueuedRename() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let peer = try fixture.peerStore()
+    XCTAssertEqual(peer.selectedTabStore.closeTab("tab-a"), .closed(selectedTabID: "tab-b"))
+
+    var refusals: [String] = []
+    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
+    var terminated: [String] = []
+    fixture.writer.terminateUncommittedTerminal = { terminated.append($0) }
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+
+    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
+    let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.focusState.selectedPaneContentID)
+    XCTAssertFalse(["pane-a", "pane-b"].contains(pane))
+    let target = try XCTUnwrap(tab.layoutState.slotRecords.first { !$0.contentIDs.contains(pane) })
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatch(ActionRequest(id: "pane.move_to_slot", payload: [
+      "workspace_tab_id": .string(tab.id.rawValue), "pane_id": .string(pane.rawValue),
+      "target_slot_id": .string(target.id.rawValue),
+    ]))
+    fixture.dispatchRename("Queued rename")
+    await fixture.transport.resumeReadPage()
+    try await eventually { !refusals.isEmpty }
+    try await fixture.stop()
+
+    XCTAssertEqual(refusals, [
+      "The layout changed. Try creating the pane again.",
+      "The layout changed. Try moving the pane again.",
+    ])
+    XCTAssertNil(fixture.store.workspace(containingTabID: tab.id))
+    XCTAssertEqual(terminated, [pane.rawValue])
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
+    XCTAssertEqual(fixture.writer.revision, "saved")
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
+  }
+
+  func testReplayedDragRequiresItsDestinationSlot() async throws {
+    for slotWasRemoved in [false, true] {
+      let fixture = try await Fixture(forwarded: true)
+      let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+      _ = try XCTUnwrap(graph.selectedSurface())
+      let peer = try fixture.peerStore()
+      _ = peer.renameWorkspace("feature", name: "Peer rename")
+      if slotWasRemoved {
+        _ = peer.selectedTabStore.closePaneContent("pane-b", in: "tab-a")
+      }
+      var refusals: [String] = []
+      fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
+      await fixture.transport.enqueueReply(.conflict)
+      await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+      await fixture.transport.enqueueReply(.mutation("saved"))
+      await fixture.transport.pauseNextReadPage()
+
+      fixture.dispatch(ActionRequest(id: "pane.move_to_slot", payload: [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+        "target_slot_id": .string("stable-slot-b"),
+      ]))
+      try await eventually { await fixture.transport.readPagePaused }
+      fixture.dispatchRename("Queued rename")
+      await fixture.transport.resumeReadPage()
+      try await eventually { !refusals.isEmpty || fixture.writer.revision == "saved" }
+      try await fixture.stop()
+
+      XCTAssertEqual(fixture.writer.revision, "saved")
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
+      let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
+      XCTAssertEqual(tab.id, "tab-a")
+      let destination = tab.layoutState.slotRecords.first { $0.id == "stable-slot-b" }
+      if slotWasRemoved {
+        XCTAssertNil(destination)
+        XCTAssertEqual(refusals, ["The layout changed. Try moving the pane again."])
+      } else {
+        XCTAssertEqual(Set(destination?.contentIDs ?? []), ["pane-a", "pane-b"])
+        XCTAssertTrue(refusals.isEmpty)
+      }
+    }
+  }
+
   func testRenameRefusesDeletedWorkspaceAndStillSavesQueuedRename() async throws {
     var initial = try liveLayoutRows()
     let surviving = try SessionRestoreFixture.rows(

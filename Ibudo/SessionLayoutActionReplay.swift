@@ -55,6 +55,17 @@ enum SessionLayoutActionReplay {
       throw ServerServiceError.remote(
         code: "session_retry_refused", message: "The workspace is no longer available.")
     }
+    if request.id == "pane.move_to_slot" {
+      guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) }),
+        let owner = store.workspace(containingTabID: tabID),
+        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+        let slotID = value("target_slot_id", request),
+        tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slotID })
+      else {
+        throw ServerServiceError.remote(
+          code: "session_retry_refused", message: "The layout changed. Try moving the pane again.")
+      }
+    }
     guard creationIDs.contains(request.id) else { return }
     let refusal = ServerServiceError.remote(
       code: "session_retry_refused", message: "The layout changed. Try creating the pane again.")
