@@ -298,6 +298,14 @@ struct PerServerConnectionTests {
       #expect(frames.first?.cols == 80)
       #expect(frames.first?.rows == 24)
 
+      // A lagging viewer's resync can promote it at another app's grid without the statuses in between.
+      session.receive(Data(#"{"type":"snapshot","data":"","sizeOwner":true,"cols":100,"rows":30}"#.utf8))
+      session.memory.sendInput(Data("resynced".utf8))
+      frames = try await readUntilTerminalInput(fd)
+      let resyncResizes = frames.filter { $0.op == "resize" }
+      #expect(resyncResizes.map(\.cols) == [80])
+      #expect(resyncResizes.map(\.rows) == [24])
+
       session.receive(Data(#"{"type":"status","sizeOwner":false,"cols":80,"rows":24}"#.utf8))
       session.resizeRequested(pane)
       session.claimSizeForUserInput()

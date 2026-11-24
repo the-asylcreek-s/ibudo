@@ -600,7 +600,7 @@ final class LocalServerTerminalSession {
     let wasUsingServerGrid = presentationGrid != nil
     if type == "snapshot" || type == "status" {
       let previousGrid = presentationGrid
-      applySizeObservation(event)
+      applySizeObservation(event, resync: type == "snapshot")
       if presentationGrid != previousGrid { gridWaitBypassedFor = nil }
       if presentationGrid != previousGrid, let onPresentationGridChanged {
         // Finish bytes from the previous grid before asking AppKit to resize.
@@ -641,7 +641,7 @@ final class LocalServerTerminalSession {
     receiveOutput(event, type: type)
   }
 
-  private func applySizeObservation(_ event: [String: Any]) {
+  private func applySizeObservation(_ event: [String: Any], resync: Bool) {
     sizeOwner = event["sizeOwner"] as? Bool
     guard let sizeOwner, let columns = event["cols"] as? Int, let rows = event["rows"] as? Int,
       columns > 0, rows > 0
@@ -651,6 +651,8 @@ final class LocalServerTerminalSession {
     }
     presentationGrid = Grid(columns: columns, rows: rows)
     if sizeOwner {
+      // A resync can promote this app at another app's grid after skipping the statuses that showed it.
+      if resync, presentationGrid != requestedGrid { proposedSize = nil }
       proposePaneGridIfOwner()
     } else {
       proposedSize = nil
