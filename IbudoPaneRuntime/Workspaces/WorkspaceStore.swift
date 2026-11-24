@@ -111,6 +111,7 @@ public final class WorkspaceStore {
 
   public func installRestoredWorkspaces(
     _ records: [RestoredWorkspaceRecord],
+    savedTerminalDirectories: [PaneContentID: String] = [:],
     now: Date = Date()
   ) {
     let shape = Self.normalizedRestoredShape(
@@ -136,7 +137,8 @@ public final class WorkspaceStore {
       guard let workspace = existing[record.id] else { return makeRestoredWorkspace(record) }
       workspace.rename(to: record.name, updatedAt: record.updatedAt)
       workspace.updateDisplayIndex(record.displayIndex)
-      workspace.tabStore.installRestoredTabs(record.tabs)
+      workspace.tabStore.installRestoredTabs(
+        record.tabs, savedTerminalDirectories: savedTerminalDirectories)
       return workspace
     }
   }

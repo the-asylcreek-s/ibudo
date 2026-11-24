@@ -266,10 +266,12 @@ final class ForwardedWorkspaceGraph {
       guard let self else { throw CancellationError() }
       let installed = try AppShellRestorer.installAuthoritativeLayout(
         rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
-        defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed)
+        defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
+        savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories)
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
+      git?.scheduleReconcile()
       files.reconcile()
     }, reload: reload)
   }
