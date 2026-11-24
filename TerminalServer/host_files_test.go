@@ -422,6 +422,29 @@ func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
 	}
 
 	cursor = next.After
+	if err := os.Chmod(expanded, 0500); err != nil {
+		t.Fatal(err)
+	}
+	var permissionDirectories []string
+	permissionDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(permissionDeadline) && !slices.Contains(permissionDirectories, "Expanded") {
+		next, code = watch(cursor, time.Until(permissionDeadline))
+		if code == "cancelled" {
+			break
+		}
+		if code != "" || next.After <= cursor {
+			t.Fatalf("directory permission watch: %+v %s", next, code)
+		}
+		cursor = next.After
+		permissionDirectories = append(permissionDirectories, next.Directories...)
+	}
+	if err := os.Chmod(expanded, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(permissionDirectories, "Expanded") {
+		t.Fatalf("directory permission change should report the directory: %v", permissionDirectories)
+	}
+
 	destination := filepath.Join(deep, "Renamed")
 	if err := os.Rename(expanded, destination); err != nil {
 		t.Fatal(err)

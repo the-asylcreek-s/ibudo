@@ -69,6 +69,11 @@ static void files_record_directory(FilesWatch *watch, const char *path, FSEventS
  int entry_changed = flags & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved |
                               kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemCloned);
  int file_modified = (flags & kFSEventStreamEventFlagItemModified) && !(flags & kFSEventStreamEventFlagItemIsDir);
+ // A permission or owner change decides whether the directory can be listed, so reload it.
+ if (!entry_changed && (flags & kFSEventStreamEventFlagItemIsDir) &&
+     (flags & (kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemChangeOwner))) {
+  files_add_directory(watch, path, strlen(path), 0);
+ }
  if (!entry_changed && !file_modified) return;
  // A hard link's size can also change in a directory absent from this batch.
  if (file_modified && (flags & kFSEventStreamEventFlagItemIsHardlink)) {

@@ -116,6 +116,10 @@ final class ForwardedFilesTree {
           model.invalidateDirectoryListings(for: event)
           for key in decision.refreshKeys {
             guard !Task.isCancelled else { return }
+            // An earlier refresh may have pruned this folder, for example when its branch was deleted.
+            guard key.directoryPath == model.state.rootContext?.rootPath
+              || model.isExpandedDirectoryPath(key.directoryPath)
+            else { continue }
             await model.refreshForFileWatch(path: key.directoryPath)
           }
         } else {
