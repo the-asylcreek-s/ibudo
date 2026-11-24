@@ -77,6 +77,26 @@ final class LocalServerStartupTests: XCTestCase {
     XCTAssertEqual(calls, ["bind", "restart", "bind"])
   }
 
+  func testOwnerAuthorizationFailureAfterRestartShowsServerMessage() async {
+    var bindingAttempts = 0
+    let message = "This GUI still cannot bind storage."
+    let startup = LocalServerStartup(
+      ensureRunning: { false }, restartServer: {},
+      prepareStorage: {
+        bindingAttempts += 1
+        throw ServerServiceError.remote(code: "local_owner_required", message: message)
+      })
+
+    startup.begin()
+    await settle { startup.phase != .starting }
+    XCTAssertEqual(startup.phase, .ownedByAnotherCopy)
+
+    startup.restart()
+    await settle { startup.phase != .starting }
+    XCTAssertEqual(startup.phase, .failed(message))
+    XCTAssertEqual(bindingAttempts, 2)
+  }
+
   func testBindingFailureKeepsWorkspaceClosedAndRetryBindsAgain() async {
     var attempts = 0
     let startup = LocalServerStartup(

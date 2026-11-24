@@ -79,7 +79,8 @@ public struct LocalServerStartupScreen: View {
           detail(restartConsequence)
           Button("Restart Server", action: restart)
         case .ownedByAnotherCopy:
-          Text("The local server belongs to another copy of Ibudo.")
+          Text("This copy of Ibudo can't use the running local server.")
+          detail("It was probably started by another copy of Ibudo.")
           detail(restartConsequence)
           Button("Restart Server", action: restart)
         }
