@@ -47,10 +47,12 @@ func loadRemoteServers(path, localInstallation string) ([]savedRemoteServer, err
 		row.ID, row.ProfileID = strings.ToUpper(row.ID), strings.ToUpper(row.ProfileID)
 		if !sshUUID(row.ID) || !sshUUID(row.ProfileID) || !validRemoteServerIdentity(row.InstallationID) ||
 			row.DisplayName == "" || len(row.DisplayName) > 255 ||
+			(row.Color != "" && !validRemoteServerColor(row.Color)) ||
 			ids[row.ID] || profiles[row.ProfileID] || installations[row.InstallationID] {
 			return nil, errors.New("invalid remote server entry")
 		}
 		ids[row.ID], profiles[row.ProfileID], installations[row.InstallationID] = true, true, true
+		row.Color = strings.ToUpper(row.Color)
 		saved.Servers[i] = row
 	}
 	return saved.Servers, nil

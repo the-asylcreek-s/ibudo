@@ -78,6 +78,9 @@ func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
 	if err := json.Unmarshal(info.Result, &capabilities); err != nil || !capabilities.HostDefaults {
 		t.Fatalf("server.info did not advertise host defaults: %s (%v)", info.Result, err)
 	}
+	if capabilities.DeviceKind == "" || capabilities.DeviceKind != hostDeviceKind() {
+		t.Fatalf("server.info did not advertise this host's device kind: %s", info.Result)
+	}
 	for i := uint64(0); i < 2; i++ {
 		h.invalidate()
 		payload, _ := json.Marshal(map[string]uint64{"after": i})

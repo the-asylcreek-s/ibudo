@@ -17,7 +17,7 @@ const testRemoteEpoch = "22222222222222222222222222222222"
 
 func TestRemoteServersFileRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "remote-servers.json")
-	want := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "mini", testRemoteInstallation}
+	want := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "mini", testRemoteInstallation, "#2288AA"}
 	if err := saveRemoteServers(path, []savedRemoteServer{want}); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestRemoteServersHostService(t *testing.T) {
 			installation = "33333333333333333333333333333333"
 		}
 		return &remoteServerLink{
-			info:       remoteServerProbe{remoteServerVersion{"mini", protocolVersion, "build"}, installation, testRemoteEpoch},
+			info:       remoteServerProbe{remoteServerVersion{"mini", protocolVersion, "build", "mini"}, installation, testRemoteEpoch},
 			socketPath: "/tmp/fake/forward",
 			exited:     a.exited,
 			close:      func() { close(a.closed) },
@@ -73,10 +73,17 @@ func TestRemoteServersHostService(t *testing.T) {
 	}
 	list := func() (hostResponse, []remoteServerRow) {
 		t.Helper()
-		resp := call(peer, "servers.list", "{}")
-		var result struct{ Servers []remoteServerRow }
+		resp := call(owner, "servers.list", "{}")
+		var result struct {
+			Local        remoteServerVersion
+			ColorPalette []string
+			Servers      []remoteServerRow
+		}
 		if resp.Error != nil || json.Unmarshal(resp.Result, &result) != nil || result.Servers == nil {
 			t.Fatalf("list: %+v", resp)
+		}
+		if result.Local.DeviceKind == "" || len(result.ColorPalette) != len(remoteServerPalette) {
+			t.Fatalf("list omitted local device kind or palette: %s", resp.Result)
 		}
 		return resp, result.Servers
 	}
@@ -119,7 +126,7 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatal(empty)
 	}
 	addPayload := `{"profileID":"` + testRemoteProfileID + `"}`
-	for _, method := range []string{"servers.add", "servers.retry", "servers.remove"} {
+	for _, method := range []string{"servers.add", "servers.retry", "servers.remove", "servers.setColor"} {
 		denied := call(peer, method, addPayload)
 		if denied.Error == nil || denied.Error.Code != "local_owner_required" {
 			t.Fatalf("unauthorized %s: %+v", method, denied)
@@ -134,7 +141,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	wantOK(added)
 	var row remoteServerRow
 	if json.Unmarshal(added.Result, &row) != nil || row.Endpoint == nil || row.InstallationID != testRemoteInstallation ||
-		row.Status != "connected" || added.Revision <= before.Revision {
+		row.Status != "connected" || row.DeviceKind != "mini" || row.Color != remoteServerPalette[0] || added.Revision <= before.Revision {
 		t.Fatalf("add: %s", added.Result)
 	}
 	first := nextAttempt()
@@ -143,9 +150,31 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatalf("repeat add: %s", repeated.Result)
 	}
 
+	idPayload := `{"id":"` + row.ID + `"}`
+	colorPayload := `{"id":"` + row.ID + `","color":"#ffffff"}`
+	invalidColor := call(owner, "servers.setColor", `{"id":"`+row.ID+`","color":"#xyzabc"}`)
+	if invalidColor.Error == nil || invalidColor.Error.Code != "invalid_request" {
+		t.Fatalf("accepted invalid color: %+v", invalidColor)
+	}
+	changed := call(owner, "servers.setColor", colorPayload)
+	wantOK(changed)
+	if changed.Revision <= added.Revision || waitStatus("connected").Color != "#FFFFFF" {
+		t.Fatalf("color was not published: %+v", changed)
+	}
+	peerListing := call(peer, "servers.list", "{}")
+	wantOK(peerListing)
+	var peerResult struct {
+		Servers      []remoteServerRow
+		ColorPalette []string
+	}
+	if json.Unmarshal(peerListing.Result, &peerResult) != nil || len(peerResult.Servers) != 1 ||
+		peerResult.Servers[0].Color != "" || peerResult.ColorPalette != nil {
+		t.Fatalf("peer could read local colors: %s", peerListing.Result)
+	}
+
 	close(first.exited)
 	offline := waitStatus("offline")
-	if offline.Endpoint != nil || offline.Reason == nil || offline.Reason.Code != "connection_lost" {
+	if offline.Endpoint != nil || offline.Reason == nil || offline.Reason.Code != "connection_lost" || offline.Color != "#FFFFFF" {
 		t.Fatalf("offline: %+v", offline)
 	}
 	second := nextAttempt()
@@ -157,11 +186,10 @@ func TestRemoteServersHostService(t *testing.T) {
 	h.remoteServers = registry
 	t.Cleanup(registry.close)
 	third := nextAttempt()
-	if restarted := waitStatus("connected"); restarted.ID != row.ID || restarted.InstallationID != row.InstallationID {
+	if restarted := waitStatus("connected"); restarted.ID != row.ID || restarted.InstallationID != row.InstallationID || restarted.Color != "#FFFFFF" {
 		t.Fatalf("pin changed after reload: %+v", restarted)
 	}
 
-	idPayload := `{"id":"` + row.ID + `"}`
 	differentInstallation.Store(true)
 	wantOK(call(owner, "servers.retry", idPayload))
 	fourth := nextAttempt()
@@ -252,7 +280,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			}
 			registry.close()
 
-			pin := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "Mini", testRemoteInstallation}
+			pin := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "Mini", testRemoteInstallation, ""}
 			if err := saveRemoteServers(registryPath, []savedRemoteServer{pin}); err != nil {
 				t.Fatal(err)
 			}
@@ -297,6 +325,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 				t.Fatal(result.Error)
 			}
 			reconnected := wait("connected")
+			pin.Color = remoteServerPalette[0]
 			if reconnected.Endpoint == nil || reconnected.Endpoint.Epoch != testRemoteEpoch ||
 				reconnected.Reason != nil || reconnected.savedRemoteServer != pin {
 				t.Fatalf("Retry did not reconnect to the matching pin: %+v", reconnected)

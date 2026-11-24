@@ -86,6 +86,7 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 	}
 	var info struct {
 		Hostname       string
+		DeviceKind     string
 		OS             string
 		Methods        []string
 		DirectOwnerGUI *bool
@@ -99,7 +100,7 @@ func probeRemoteServer(ctx context.Context, socket string) (remoteServerProbe, s
 		return remoteServerProbe{}, remoteProbeEpochChanged
 	}
 	return remoteServerProbe{
-		remoteServerVersion{info.Hostname, *hello.ProtocolVersion, hello.Build},
+		remoteServerVersion{info.Hostname, *hello.ProtocolVersion, hello.Build, info.DeviceKind},
 		response.Identity.ServerID,
 		response.Identity.Epoch,
 	}, ""
