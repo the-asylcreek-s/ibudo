@@ -55,8 +55,9 @@ func dispatchCloseActionIfAsync(
         let initial = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
           request, context: context, runtime: runtime.commandRoutingRuntime,
           source: source, confirmation: confirmation, tracing: tracing)
+        // A confirmation for a workspace that is no longer showing is dropped, not shown over another server's.
         if case .requiresConfirmation(let prompt) = initial,
-          !target.isLocal || runtime.workspaceServices.isLocal,
+          runtime.workspaceServicesIdentity == workspaceIdentity,
           confirmAction(prompt)
         {
           result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(

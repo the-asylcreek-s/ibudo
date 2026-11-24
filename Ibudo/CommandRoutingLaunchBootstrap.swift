@@ -645,6 +645,7 @@ enum CommandRoutingLaunchBootstrap {
     }
 
     let target = RemoteServersRuntime.actionTarget ?? runtime.captureWorkspaceActionTarget()
+    let shownWorkspace = runtime.captureWorkspaceActionTarget()
     Task { @MainActor in
       await RemoteServersRuntime.$actionTarget.withValue(target) {
         let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
@@ -656,7 +657,9 @@ enum CommandRoutingLaunchBootstrap {
             runtime: runtime,
             source: source,
             tracing: tracing)
+          // A confirmation for a workspace that is no longer showing is dropped.
           if case .requiresConfirmation(let prompt) = initialResult,
+            shownWorkspace?.isSameOwner(as: runtime.captureWorkspaceActionTarget()) ?? true,
             confirmAction(prompt, request, context)
           {
             result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(

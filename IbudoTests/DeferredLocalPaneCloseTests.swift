@@ -12,6 +12,41 @@ extension RemoteServersRuntimeTests {
     try await checkDeferredLocalPaneClose(requiresConfirmation: false)
   }
 
+  /// The switcher routes a This Mac workspace action locally while a remote workspace is showing.
+  func testLocalCloseRequestedFromRemoteViewStillAsksForConfirmation() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (local, remote, _) = try await localControlFixture(localAdapter: adapter)
+    local.remoteServers.activateLocal()
+    local.workspaceStore.selectWorkspace("project")
+    _ = try TerminalRuntimeClosePolicyTests.selectedSurface(local)
+    let paneID: PaneContentID = "project-pane"
+    adapter.closeResults[paneID] = .requiresConfirmation(
+      TerminalRuntimeClosePolicyTests.prompt(id: "busy-local-pane"))
+    XCTAssertEqual(
+      local.remoteServers.dispatchSwitcherAction(
+        .select(ServerResourceReference(serverID: remote.serverID, resourceID: "project")),
+        confirmation: .none),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
+    let request = ActionRequest(
+      id: "pane.close",
+      payload: ["workspace_tab_id": .string("tab-b"), "pane_id": .string(paneID.rawValue)])
+    let asked = expectation(description: "Confirmation requested")
+
+    _ = RemoteServersRuntime.$actionTarget.withValue(.local) {
+      dispatchCloseActionIfAsync(
+        request, context: local.currentActionContext(), runtime: local,
+        source: "workspace_switcher", tracing: ActionDispatchTraceContext(), refresh: {},
+        confirmAction: { _ in
+          asked.fulfill()
+          return false
+        },
+        showFailure: { _ in })
+    }
+
+    await fulfillment(of: [asked], timeout: 2)
+    XCTAssertTrue(local.remoteServers.activeGraph === remote)
+  }
+
   private func checkDeferredLocalPaneClose(requiresConfirmation: Bool) async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (local, remote, _) = try await localControlFixture(localAdapter: adapter)
