@@ -100,7 +100,7 @@ func TestHostStorageAdoptsNativeV12WithWALBackup(t *testing.T) {
 		t.Errorf("adoption generation = %q, want %q", h.storage.generation, generation)
 	}
 	if err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
-		checkAdoptedRows(t, db, 13)
+		checkAdoptedRows(t, db, 14)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -283,7 +283,7 @@ func schemaDefinitions(t *testing.T, db *sql.DB) [][4]string {
 	t.Helper()
 	// Comparing intact CREATE SQL also checks column order, defaults and constraints.
 	rows, err := db.Query(`SELECT type, name, tbl_name, COALESCE(sql, '')
-		FROM sqlite_schema WHERE type IN ('table','index','trigger') AND tbl_name != 'host_storage_metadata'
+		FROM sqlite_schema WHERE type IN ('table','index','trigger') AND tbl_name NOT IN ('host_storage_metadata', 'github_mutations')
 		ORDER BY type, name`)
 	if err != nil {
 		t.Fatal(err)

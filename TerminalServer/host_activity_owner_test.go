@@ -141,11 +141,11 @@ func TestStorageStatusRPC(t *testing.T) {
 		if err := json.Unmarshal(result.Result, &reply); err != nil {
 			t.Fatal(err)
 		}
-		if reply.SchemaVersion != 13 || len(reply.AppliedMigrationVersions) != 13 || reply.TableCount != len(hostStatusTables) {
+		if reply.SchemaVersion != 14 || len(reply.AppliedMigrationVersions) != 14 || reply.TableCount != len(hostStatusTables) {
 			t.Fatalf("unexpected status: %+v", reply)
 		}
 		if includeRowCounts {
-			if len(reply.RowCounts) != len(hostStatusTables) || reply.RowCounts["activity_events"] != 1 || reply.RowCounts["schema_migrations"] != 13 {
+			if len(reply.RowCounts) != len(hostStatusTables) || reply.RowCounts["activity_events"] != 1 || reply.RowCounts["schema_migrations"] != 14 {
 				t.Fatalf("unexpected row counts: %+v", reply)
 			}
 		} else if len(reply.RowCounts) != 0 {

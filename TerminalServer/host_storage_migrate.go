@@ -9,6 +9,7 @@ import (
 )
 
 const hostV13MigrationID = "013_server_owned_storage"
+const hostV14MigrationID = "014_github_mutation_journal"
 
 const hostSchemaV13 = `
 CREATE TABLE host_storage_metadata (
@@ -25,6 +26,38 @@ func applyHostV13(tx *sql.Tx, generation, timestamp string) error {
 		return err
 	}
 	_, err := tx.Exec("INSERT INTO schema_migrations VALUES (13, ?, ?)", hostV13MigrationID, timestamp)
+	return err
+}
+
+const hostSchemaV14 = `
+CREATE TABLE github_mutations (
+  operation_id TEXT PRIMARY KEY NOT NULL,
+  checkout_root TEXT NOT NULL,
+  github_host TEXT NOT NULL,
+  repository TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  request_fingerprint BLOB NOT NULL CHECK (length(request_fingerprint) = 32),
+  intent TEXT,
+  phase INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1)),
+  cleanup_completed INTEGER NOT NULL DEFAULT 0,
+  result TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT,
+  CHECK ((finished_at IS NULL AND intent IS NOT NULL AND result IS NULL)
+      OR (finished_at IS NOT NULL AND intent IS NULL AND result IS NOT NULL))
+);
+CREATE UNIQUE INDEX idx_github_mutations_unfinished_repo
+  ON github_mutations (github_host, repository) WHERE finished_at IS NULL;
+`
+
+func applyHostV14(tx *sql.Tx, timestamp string) error {
+	if _, err := tx.Exec(hostSchemaV14); err != nil {
+		return err
+	}
+	_, err := tx.Exec("INSERT INTO schema_migrations VALUES (14, ?, ?)", hostV14MigrationID, timestamp)
 	return err
 }
 
@@ -57,6 +90,9 @@ func (s *hostStorage) create(movedPath string) error {
 			}
 		}
 		if err := applyHostV13(tx, generation, now); err != nil {
+			return err
+		}
+		if err := applyHostV14(tx, now); err != nil {
 			return err
 		}
 		if movedPath == "" {
