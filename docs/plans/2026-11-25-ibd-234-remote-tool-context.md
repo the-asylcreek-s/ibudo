@@ -17,6 +17,11 @@ These override the plan body where they differ.
 5. **Standalone assets:** if the standalone resource bundle lacks a plugin tree or the host helper, extend the bundle in step 1. Report it; do not work around it.
 6. **Order with other work:** start after IBD-231/232 merges, because both change `hostDefaults` launch in `TerminalServer/launch.go`.
 
+7. **Step 3 is cut down (added after steps 1 and 2 landed).**
+   - Use the existing per-TTY polling tmux monitor exactly as it is (`RemoteHelpers/ibudo-remote/internal/remotetool/tmux.go:48`). Drop the `ignore-size` control client, deduplication across clients, prompt refresh and session rebinding. Polling latency is acceptable for a first version. File a follow-up if it feels slow in use.
+   - Step 3 is: `tools.read` and `tools.action` with discovery; snapshots keyed by terminal ID and PTY incarnation, including freshness and an explicit unavailable state; and the plan's validation before any action. For direct Neovim, that validation includes a live host-PTY check in the action executor (`actions.go:18`), plus root validation for unopened files.
+   - Keep the fail-first list, minus the control-client cases.
+
 ## Routing decision
 
 The owner app sends `environment` and an optional `command` when attaching locally. Its environment carries `IBUDO_SOCKET_PATH`, `IBUDO_APP_BOOT_ID`, `IBUDO_WORKSPACE_ID`, `IBUDO_WORKSPACE_TAB_ID` and `IBUDO_PANE_ID`. The server replaces the boot ID with its own ID but preserves the app socket. Neovim's local registration and tmux's local sync go to the owner app, so a forwarded viewer has no tool context for these terminals today. The tmux plugin already attempts a separate helper monitor, but with no server TTY route the monitor cannot register. [TerminalRuntimeBootstrap.swift](../../Ibudo/TerminalRuntimeBootstrap.swift#L623) · [LocalServerTerminalSession.swift](../../IbudoTerminalRuntime/LocalServer/LocalServerTerminalSession.swift#L390) · [launch.go](../../TerminalServer/launch.go#L63) · [init.lua](../../Ibudo/tool-integrations/ibudo.nvim/lua/ibudo/init.lua#L886) · [sync.sh](../../Ibudo/tool-integrations/ibudo-tmux/scripts/sync.sh#L524) · [tmux.go](../../RemoteHelpers/ibudo-remote/internal/remotetool/tmux.go#L48)
