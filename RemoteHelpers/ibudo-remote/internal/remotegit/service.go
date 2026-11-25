@@ -231,6 +231,15 @@ func (service *Service) ValidateBinding(token, root string) bool {
 	return valid && bound == root && err == nil && canonical == root
 }
 
+// ValidateCheckoutBinding also checks that Git still recognizes the bound root.
+func (service *Service) ValidateCheckoutBinding(ctx context.Context, token, root string) bool {
+	if !service.ValidateBinding(token, root) {
+		return false
+	}
+	resolved, code := service.resolve(ctx, root)
+	return code == "" && resolved == root
+}
+
 func validCheckoutArguments(arguments []string) bool {
 	safeName := func(value string) bool { return value != "" && !strings.HasPrefix(value, "-") }
 	if len(arguments) == 3 {
