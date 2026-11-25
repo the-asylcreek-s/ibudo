@@ -27,7 +27,7 @@ enum GitRuntimeComposition {
     inputs: RuntimeLaunchInputs.Git? = nil,
     workspaceStore: @escaping @MainActor @Sendable () -> WorkspaceStore,
     traceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     terminalRegistry: TerminalRuntimeRegistry,
     currentTerminalContext: @escaping @MainActor (PaneContentID, WorkspaceTabID)
       -> ResolvedTerminalContextSnapshot?,
@@ -91,7 +91,7 @@ enum GitRuntimeComposition {
           "source.pane.id": .string(sourcePaneID.rawValue),
         ])
       span.finish(status: .succeeded)
-      _ = try? activityEventStore?.append(
+      try? activityEventStore?.submit(
         ActivityEventDraft(
           category: .git, eventType: "git.changes_pane.connection_recovered", severity: .info,
           status: .succeeded,
@@ -124,7 +124,7 @@ enum GitRuntimeComposition {
     let refreshDiagnostics = GitRefreshDiagnostics(
       traceRecorder: traceRecorder,
       recordActivity: { activity in
-        _ = try? activityEventStore?.append(
+        try? activityEventStore?.submit(
           GitRuntimeComposition.activityDraft(for: activity)
         )
       }
@@ -261,7 +261,7 @@ enum GitRuntimeComposition {
         if case .failed(let error) = completion?.commandStartedDisposition {
           code = error.diagnosticCode
         }
-        _ = try? activityEventStore?.append(
+        try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
             eventType: "git.changes_pane.file_action.\(code == nil ? "succeeded" : "failed")",
@@ -294,7 +294,7 @@ enum GitRuntimeComposition {
           )
           .finish(status: draft.status == .succeeded ? .succeeded : .failed)
         }
-        _ = try? activityEventStore?.append(draft)
+        try? activityEventStore?.submit(draft)
       },
       isExecutionStarting: { context in
         guard case .ssh = context.repositoryID.endpoint,
@@ -394,7 +394,7 @@ enum GitRuntimeComposition {
       },
       copyText: copyText,
       recordFileActionFailure: {
-        _ = try? activityEventStore?.append(
+        try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
             eventType: "git.changes_pane.file_action.failed",
@@ -406,7 +406,7 @@ enum GitRuntimeComposition {
             attentionState: .unread))
       },
       recordAcquisitionFailure: {
-        _ = try? activityEventStore?.append(
+        try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
             eventType: "git.changes_pane.refresh.failed",
@@ -447,7 +447,7 @@ enum GitRuntimeComposition {
           return
         }
         let succeeded = outcome.result == .succeeded
-        _ = try? activityEventStore?.append(
+        try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
             eventType: "\(outcome.intent.actionID.rawValue).\(succeeded ? "succeeded" : "failed")",
@@ -585,7 +585,7 @@ enum GitRuntimeComposition {
       branchMutationService: mutationService,
       traceRecorder: traceRecorder,
       recordActivity: { draft in
-        _ = try? activityEventStore?.append(draft)
+        try? activityEventStore?.submit(draft)
       },
       coordinatedRefresh: coordinatedRefresh,
       beginCoordinatedMutation: beginCoordinatedMutation,

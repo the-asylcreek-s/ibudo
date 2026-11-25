@@ -58,7 +58,7 @@ final class TerminalMetadataCoordinator {
   private let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
   private let terminalRuntimeRegistry: TerminalRuntimeRegistry
   private let traceRecorder: TerminalRuntimeTraceRecorder?
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
   private let policy: TerminalMetadataPolicy
   private let scheduler: TerminalMetadataScheduling
   private let onProjectionInvalidated: () -> Void
@@ -74,7 +74,7 @@ final class TerminalMetadataCoordinator {
     workspaceTabStore: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     traceRecorder: TerminalRuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
     scheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
@@ -464,7 +464,7 @@ final class TerminalMetadataCoordinator {
       "terminal_notification_body": .string(body),
     ]
     metadata["tmux.pane.id"] = tmuxPaneID.map { .string($0) }
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .terminal,
         eventType: "terminal.notification",
@@ -483,7 +483,7 @@ final class TerminalMetadataCoordinator {
     guard let activityEventStore else {
       return
     }
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .terminal,
         eventType: "terminal.shell_integration.unavailable",

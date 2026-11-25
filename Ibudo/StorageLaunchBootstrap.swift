@@ -1,22 +1,20 @@
 import Foundation
 import IbudoAppShell
+import IbudoCore
+import IbudoServices
 import IbudoStorage
 
 enum StorageLaunchBootstrap {
   static func bootstrap(
     bootstrapper: DatabaseBootstrapper,
-    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    deferSummaryToOwner: Bool = false
   ) throws -> DatabaseBootstrapResult {
     do {
       let result = try bootstrapper.bootstrap()
-      let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
-      let detail = summaryDetail(summary)
-
-      switch result.recoveryState {
-      case .opened:
-        recorder.record(.storageBootstrapOpened(detail))
-      case .recovered:
-        recorder.record(.storageBootstrapRecovered(detail))
+      if !deferSummaryToOwner {
+        let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
+        recordSummary(summaryDetail(summary), recovery: result.recoveryState, recorder: recorder)
       }
       return result
     } catch {
@@ -26,6 +24,37 @@ enum StorageLaunchBootstrap {
         throw error
       }
       fatalError("Storage bootstrap failed: \(detail)")
+    }
+  }
+
+  @MainActor
+  static func recordOwnerSummary(
+    client: ServerServiceClient, owner: ServerIdentity, viewerDatabase: AppDatabase,
+    storage: DatabaseBootstrapResult, recorder: AppLifecycleRecording
+  ) async {
+    do {
+      let host = try await ServerStorageStatus.read(client: client, owner: owner)
+      let viewer = try DatabaseSummaryStore(viewerDatabase: viewerDatabase).launchSummary()
+      let detail = [
+        "schema_version=\(host.schemaVersion)",
+        "applied_migrations=\(host.appliedMigrationVersions.count)",
+        "pending_migrations=\(storage.pendingMigrations.count)",
+        "tables=\(host.tableCount)",
+        "viewer_schema_version=\(viewer.schemaVersion)",
+        "viewer_tables=\(viewer.tableCount)",
+      ].joined(separator: " ")
+      recordSummary(detail, recovery: storage.recoveryState, recorder: recorder)
+    } catch {
+      recorder.record(.warning("server.storage_status.read_failed " + failureDetail(error)))
+    }
+  }
+
+  private static func recordSummary(
+    _ detail: String, recovery: DatabaseRecoveryState, recorder: AppLifecycleRecording
+  ) {
+    switch recovery {
+    case .opened: recorder.record(.storageBootstrapOpened(detail))
+    case .recovered: recorder.record(.storageBootstrapRecovered(detail))
     }
   }
 

@@ -495,7 +495,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
   static func terminalEvent(
     _ eventType: String,
-    in store: ActivityEventStore,
+    in store: any ActivityEventSink,
     file: StaticString = #filePath,
     line: UInt = #line
   ) throws -> ActivityEventDraft {
@@ -505,7 +505,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
   static func activityEvent(
     _ eventType: String,
     category: ActivityEventCategory,
-    in store: ActivityEventStore,
+    in store: any ActivityEventSink,
     file: StaticString = #filePath,
     line: UInt = #line
   ) throws -> ActivityEventDraft {

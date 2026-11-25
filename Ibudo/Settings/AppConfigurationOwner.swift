@@ -20,11 +20,11 @@ final class AppConfigurationOwner {
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
 
   init(
     configuration: ConfigurationBootstrapResult,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     editor: ConfigurationSourceEditor = ConfigurationSourceEditor()
   ) {
     current = configuration
@@ -229,7 +229,7 @@ final class AppConfigurationOwner {
   }
 
   private func recordFailure(code: String) {
-    _ = try? activityEventStore?.append(
+    try? activityEventStore?.submit(
       ActivityEventDraft(
         category: .config,
         eventType: "settings.configuration", severity: .error, status: .failed,

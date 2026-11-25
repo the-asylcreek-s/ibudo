@@ -12,7 +12,7 @@ typealias TerminalRuntimeAdapterFactory =
   @MainActor (
     ConfigurationBootstrapResult?,
     RuntimeTraceRecorder,
-    ActivityEventStore
+    any ActivityEventSink
   ) -> TerminalRuntimeAdapter
 
 @MainActor
@@ -61,7 +61,7 @@ struct TerminalRuntimeLaunchAssembly {
 struct TerminalRuntimeRegistryInputs {
   let configuration: ConfigurationBootstrapResult?
   let runtimeTraceRecorder: RuntimeTraceRecorder
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let adapterFactory: TerminalRuntimeAdapterFactory
   let sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
 }
@@ -71,7 +71,7 @@ struct TerminalRuntimeLaunchInputs {
   let registryAssembly: TerminalRuntimeRegistryAssembly
   let defaultCWD: String
   let runtimeTraceRecorder: RuntimeTraceRecorder
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let configuration: ConfigurationBootstrapResult?
   let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider
   let cwdWarningRecorder: (TerminalCWDResolutionWarning) -> Void
@@ -83,7 +83,7 @@ struct TerminalRuntimeConfigurationInputs {
   let storeProvider: @MainActor () -> WorkspaceTabStore
   let allStoreProvider: @MainActor () -> [WorkspaceTabStore]
   let registry: TerminalRuntimeRegistry
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
 }
 
 @MainActor
@@ -96,7 +96,7 @@ struct TerminalRuntimeMetadataInputs {
   let workspaceTabStore: WorkspaceTabStore
   let registry: TerminalRuntimeRegistry
   let traceRecorder: @MainActor @Sendable (TerminalRuntimeTraceEvent) -> Void
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let scheduler: TerminalMetadataScheduling
   let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
   let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
@@ -119,7 +119,7 @@ struct TerminalRuntimeExitInputs {
   let surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let runtimeTraceRecorder: RuntimeTraceRecorder
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
   let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
@@ -190,7 +190,7 @@ public final class TerminalRuntimeBootstrap {
   var configurationProvider: (() -> ConfigurationBootstrapResult?)?
   private let configResolver: TerminalRuntimeConfigResolver?
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
   private let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider?
   private let processEnvironmentProvider: @MainActor () -> [String: String]
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
@@ -200,7 +200,7 @@ public final class TerminalRuntimeBootstrap {
     registry: TerminalRuntimeRegistry,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     cwdResolver: TerminalLaunchCWDResolver? = nil,
     configuration: ConfigurationBootstrapResult? = nil,
     configResolver: TerminalRuntimeConfigResolver? = nil,
@@ -576,7 +576,7 @@ public final class TerminalRuntimeBootstrap {
   static func registry(
     configuration: ConfigurationBootstrapResult?,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     adapterFactory: TerminalRuntimeAdapterFactory,
     sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
   ) -> TerminalRuntimeRegistry {

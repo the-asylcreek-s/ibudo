@@ -256,7 +256,7 @@ extension CommandRoutingLaunchBootstrap {
         FileTreeActionTarget,
         ActionContextSnapshot
       ) -> Void,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   )
     -> @MainActor @Sendable (
       FileTreeActionResult,
@@ -272,7 +272,7 @@ extension CommandRoutingLaunchBootstrap {
       else {
         return result
       }
-      _ = try? activityEventStore.append(
+      try? activityEventStore.submit(
         ActivityEventDraft(
           category: .fileTree,
           eventType: "file_tree.action.failed",

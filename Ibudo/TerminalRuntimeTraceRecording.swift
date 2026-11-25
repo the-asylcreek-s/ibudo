@@ -7,7 +7,7 @@ extension TerminalRuntimeBootstrap {
   static func recordTraceEvent(
     _ event: TerminalRuntimeTraceEvent,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore?
+    activityEventStore: (any ActivityEventSink)?
   ) {
     let attributes = traceAttributes(for: event).reduce(
       into: [String: RuntimeTraceAttributeValue]()
@@ -290,7 +290,7 @@ extension TerminalRuntimeBootstrap {
   private static func recordActivityEventIfNeeded(
     for event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     switch event.name {
     case "terminal.ssh.remote_tool_operation":
@@ -334,7 +334,7 @@ extension TerminalRuntimeBootstrap {
   private static func recordSSHStartupActivity(
     _ event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     let attributes = sshStartupTraceAttributes(for: event)
     guard let phase = attributes["ssh_startup_phase"],
@@ -356,7 +356,7 @@ extension TerminalRuntimeBootstrap {
       return
     }
 
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .ssh,
         eventType: "ssh.startup.warning",
@@ -383,10 +383,10 @@ extension TerminalRuntimeBootstrap {
   private static func recordTerminalSurfaceFailureActivity(
     _ event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     let diagnosticCode = event.failureCode?.rawValue ?? "terminal_surface_failed"
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .terminal,
         eventType: "terminal.surface.failed",
@@ -412,10 +412,10 @@ extension TerminalRuntimeBootstrap {
   private static func recordRestorePreparationFailureActivity(
     _ event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     let diagnosticCode = event.failureCode?.rawValue ?? "terminal_restore_prepare_failed"
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .terminal,
         eventType: "terminal.restore.prepare.failed",
@@ -441,7 +441,7 @@ extension TerminalRuntimeBootstrap {
   private static func recordSSHLaunchFailureActivity(
     _ event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     recordSSHLaunchActivity(
       event,
@@ -456,7 +456,7 @@ extension TerminalRuntimeBootstrap {
   private static func recordSSHRestoreLaunchFailureActivity(
     _ event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     recordSSHLaunchActivity(
       event,
@@ -474,9 +474,9 @@ extension TerminalRuntimeBootstrap {
     summary: String,
     diagnosticCode: String,
     spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .ssh,
         eventType: eventType,

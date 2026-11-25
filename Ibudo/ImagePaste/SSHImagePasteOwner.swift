@@ -25,7 +25,7 @@ final class SSHImagePasteOwner {
     var metadata: [String: ActivityMetadataValue]
   }
   let presentation = ImagePastePresentation()
-  private let store: ActivityEventStore
+  private let store: any ActivityEventSink
   private let trace: RuntimeTraceRecorder
   private let notifications: ImagePasteNotificationService
   private let capture: (SSHImagePasteOrigin) -> Origin
@@ -35,7 +35,7 @@ final class SSHImagePasteOwner {
   private var origins: [String: Origin] = [:]
   private var pendingResponses: [ImagePasteNotificationResponse] = []
 
-  init(store: ActivityEventStore, trace: RuntimeTraceRecorder,
+  init(store: any ActivityEventSink, trace: RuntimeTraceRecorder,
        notifications: ImagePasteNotificationService,
        capture: @escaping (SSHImagePasteOrigin) -> Origin,
        isOriginSelected: @escaping (Origin) -> Bool,
@@ -75,7 +75,7 @@ final class SSHImagePasteOwner {
       operations[id] = Operation(origin: origin, span: span, phase: .captured,
         previousAt: event.capturedAt, metadata: [:])
       do {
-        _ = try store.append(ActivityEventDraft(id: id.uuidString, occurredAt: event.capturedAt,
+        try store.submit(ActivityEventDraft(id: id.uuidString, occurredAt: event.capturedAt,
           category: .ssh, eventType: "ssh.image_paste", severity: .info, status: .started,
           summary: "Pasting \(lowerNoun)", context: ActivityEventContext(workspaceID: origin.workspaceID,
             workspaceTabID: event.origin.workspaceTabID, paneID: event.origin.paneContentID,
@@ -118,7 +118,7 @@ final class SSHImagePasteOwner {
       : failed ? (event.phase == .cancelled ? "\(noun) paste cancelled" : "\(noun) upload failed")
       : event.phase == .succeeded ? "\(noun) pasted" : "Pasting \(lowerNoun)"
     do {
-      _ = try store.reclassify(ActivityEventReclassification(eventID: id.uuidString,
+      try store.submitReclassification(ActivityEventReclassification(eventID: id.uuidString,
         expectedCategory: .ssh, eventType: "ssh.image_paste", severity: failed ? .error : .info,
         status: failed ? .failed : finished ? .succeeded : .started, summary: summary,
         diagnosticCode: event.diagnosticCode ?? (event.phase == .cancelled ? "image_paste_cancelled" : nil),

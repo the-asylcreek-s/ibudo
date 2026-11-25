@@ -1,5 +1,4 @@
 import Foundation
-import IbudoCore
 
 public struct ActivityEventRedactionLimits: Equatable, Sendable {
   public let summaryCharacters: Int

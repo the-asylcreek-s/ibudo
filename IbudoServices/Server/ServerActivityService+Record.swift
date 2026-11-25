@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 /// Flat wire records preserve the native store's strict required enums and tolerant metadata.
-struct ServerActivityRecord: Decodable, Sendable {
+struct ServerActivityRecord: Codable, Sendable {
   let id: String
   let occurredAt: String
   let category: String
@@ -20,6 +20,28 @@ struct ServerActivityRecord: Decodable, Sendable {
   let metadata: Metadata?
   let traceID: String?
   let spanID: String?
+
+  init(draft: ActivityEventDraft, metadata: Metadata) {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    id = draft.id
+    occurredAt = formatter.string(from: draft.occurredAt)
+    category = draft.category.rawValue
+    eventType = draft.eventType
+    severity = draft.severity.rawValue
+    status = draft.status.rawValue
+    summary = draft.summary
+    message = draft.message
+    actionID = draft.actionID?.rawValue
+    diagnosticCode = draft.diagnosticCode
+    recovery = draft.recovery?.rawValue
+    durationMS = draft.durationMS
+    attentionState = draft.attentionState.rawValue
+    context = Context(draft.context)
+    self.metadata = metadata
+    traceID = draft.traceID
+    spanID = draft.spanID
+  }
 
   func record() throws -> ActivityEventRecord {
     func required<T: RawRepresentable>(_ raw: String, as: T.Type) throws -> T
@@ -57,7 +79,7 @@ struct ServerActivityRecord: Decodable, Sendable {
         metadata: metadata?.values ?? [:], traceID: traceID, spanID: spanID))
   }
 
-  struct Context: Decodable, Sendable {
+  struct Context: Codable, Sendable {
     let workspaceID: String?
     let workspaceTabID: String?
     let paneID: String?
@@ -70,15 +92,54 @@ struct ServerActivityRecord: Decodable, Sendable {
     let remoteContext: String?
     let scopeType: String?
     let scopeID: String?
+
+    init(_ context: ActivityEventContext) {
+      workspaceID = context.workspaceID?.rawValue
+      workspaceTabID = context.workspaceTabID?.rawValue
+      paneID = context.paneID?.rawValue
+      paneIndexAtCreation = context.paneIndexAtCreation
+      paneKind = context.paneKind?.rawValue
+      paneTitle = context.paneTitle
+      cwd = context.cwd
+      repoPath = context.repoPath
+      hostAlias = context.hostAlias
+      remoteContext = context.remoteContext
+      scopeType = context.scopeType?.rawValue
+      scopeID = context.scopeID
+    }
   }
 
-  struct Metadata: Decodable, Sendable {
+  struct Metadata: Codable, Sendable {
     let values: [String: ActivityMetadataValue]
+    init(_ values: [String: ActivityMetadataValue], byteLimit: Int) throws {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .withoutEscapingSlashes
+      let data = try encoder.encode(values.mapValues(Value.init(value:)))
+      self.values = data.count <= byteLimit ? values : [:]
+    }
+
+    func encode(to encoder: any Encoder) throws {
+      try values.mapValues(Value.init(value:)).encode(to: encoder)
+    }
+
     init(from decoder: any Decoder) throws {
       values = (try? [String: Value](from: decoder))?.mapValues(\.value) ?? [:]
     }
-    private struct Value: Decodable {
+    private struct Value: Codable {
       let value: ActivityMetadataValue
+
+      init(value: ActivityMetadataValue) { self.value = value }
+
+      func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch value {
+        case .null: try container.encodeNil()
+        case .bool(let flag): try container.encode(flag)
+        case .number(let number) where number.isFinite: try container.encode(number)
+        case .number: try container.encodeNil()
+        case .string(let text): try container.encode(text)
+        }
+      }
       init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {

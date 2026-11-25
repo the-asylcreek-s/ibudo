@@ -146,12 +146,13 @@ enum AppDiagnosticsBootstrap {
       pathResolver: databasePathResolver()
     ),
     recorder: AppLifecycleRecording,
-    runtimeTraceRecorder: RuntimeTraceRecorder
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    deferSummaryToOwner: Bool = false
   ) throws -> TracedStorageBootstrap {
     let span = runtimeTraceRecorder.startSpan(name: "startup.storage", category: .startup)
     do {
       let storage = try StorageLaunchBootstrap.bootstrap(
-        bootstrapper: bootstrapper, recorder: recorder)
+        bootstrapper: bootstrapper, recorder: recorder, deferSummaryToOwner: deferSummaryToOwner)
       span.finish(status: .succeeded)
       return TracedStorageBootstrap(result: storage, traceContext: span.context)
     } catch {

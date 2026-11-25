@@ -20,13 +20,13 @@ final class TerminalConfigReloadCoordinator {
   private let allStoreProvider: () -> [WorkspaceTabStore]
   private let registry: TerminalRuntimeRegistry
   private let bridge: TerminalConfigRuntimeBridge
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
 
   convenience init(
     store: WorkspaceTabStore,
     registry: TerminalRuntimeRegistry,
     bridge: TerminalConfigRuntimeBridge = TerminalConfigRuntimeBridge(),
-    activityEventStore: ActivityEventStore? = nil
+    activityEventStore: (any ActivityEventSink)? = nil
   ) {
     self.init(
       storeProvider: { store },
@@ -42,7 +42,7 @@ final class TerminalConfigReloadCoordinator {
     allStoreProvider: (() -> [WorkspaceTabStore])? = nil,
     registry: TerminalRuntimeRegistry,
     bridge: TerminalConfigRuntimeBridge = TerminalConfigRuntimeBridge(),
-    activityEventStore: ActivityEventStore? = nil
+    activityEventStore: (any ActivityEventSink)? = nil
   ) {
     self.allStoreProvider = allStoreProvider ?? { [storeProvider()] }
     self.registry = registry
@@ -131,7 +131,7 @@ final class TerminalConfigReloadCoordinator {
     guard summary.failedCount > 0 || summary.appliedCount > 0 else { return }
 
     let failed = summary.failedCount > 0
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .terminal,
         eventType: "terminal.config.reload",

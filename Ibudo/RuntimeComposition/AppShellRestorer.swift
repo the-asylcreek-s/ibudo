@@ -32,7 +32,7 @@ struct RuntimeLaunchWorkspaceStoreInputs {
   let defaultTerminalCWD: String
   let workspaceTabLifecycleRecorder: WorkspaceTabTraceRecorder
   let runtimeTraceRecorder: RuntimeTraceRecorder
-  let activityEventStore: ActivityEventStore?
+  let activityEventStore: (any ActivityEventSink)?
 }
 
 struct InstalledSessionLayout {
@@ -283,7 +283,7 @@ enum AppShellRestorer {
           ?? .null,
       ]
     )
-    _ = try? inputs.activityEventStore?.append(
+    try? inputs.activityEventStore?.submit(
       ActivityEventDraft(
         category: .storage,
         eventType: "storage.session.restore_apply.failed",
@@ -358,7 +358,7 @@ enum AppShellRestorer {
         "pane_content_id": paneContentIDAttribute,
       ]
     )
-    _ = try? inputs.activityEventStore?.append(
+    try? inputs.activityEventStore?.submit(
       ActivityEventDraft(
         category: .ssh,
         eventType: "ssh.restore.context.invalid",

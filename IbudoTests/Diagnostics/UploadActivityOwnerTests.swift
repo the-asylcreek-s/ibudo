@@ -193,32 +193,40 @@ final class UploadActivityOwnerTests: XCTestCase {
     XCTAssertEqual(received, [response])
   }
 
-  func testBufferedClickMatchesAttemptThenFallsBackToPersistedOrigin() throws {
+  func testBufferedClickMatchesAttemptThenFallsBackToPersistedOrigin() async throws {
     let fake = Fake()
     let id = UUID()
     var available = false
     var revealed: [String] = []
+    let firstAttempt = expectation(description: "Checked persisted origin with window unavailable")
+    let retry = expectation(description: "Revealed persisted origin after window became available")
     let (owner, store) = try make(fake, activity: { window, event in
-      guard available else { return false }
+      guard available else { firstAttempt.fulfill(); return false }
       revealed.append("\(window ?? "nil")/\(event)")
+      retry.fulfill()
       return true
     })
     owner.receive(event(.attemptStarted, id))
     owner.receive(event(.outcome, id, error: .idleTimeout))
     fake.service.receiveUpload(.init(eventID: id.uuidString))
+    await fulfillment(of: [firstAttempt], timeout: 2)
     XCTAssertTrue(revealed.isEmpty)
     available = true
     owner.retryPendingResponses()
+    await fulfillment(of: [retry], timeout: 2)
     XCTAssertEqual(revealed, ["12/\(id.uuidString)"])
     var matched = false
+    let match = expectation(description: "Reopened picker reveals the matching attempt")
     let reopened = UploadActivityOwner(store: store, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       notifications: fake.service, resultIsVisible: { _, _ in false },
       reveal: { picker, batch, attempt in
         matched = picker == self.picker && batch == self.batch && attempt == id
+        match.fulfill()
         return matched
       }, revealActivity: { _, _ in XCTFail("Matching result must be revealed"); return true })
     reopened.bindNotifications()
     fake.service.receiveUpload(.init(eventID: id.uuidString))
+    await fulfillment(of: [match], timeout: 2)
     XCTAssertTrue(matched)
   }
 

@@ -9,7 +9,7 @@ import IbudoTerminalRuntime
 enum NvimCommentActivityRecorder {
   static func recordLocalFailure(
     request: LocalControlRequest, response: LocalControlResponse,
-    workspaceStore: WorkspaceStore, activityEventStore: ActivityEventStore
+    workspaceStore: WorkspaceStore, activityEventStore: any ActivityEventSink
   ) {
     let address = request.address
     let paneID: PaneContentID?
@@ -44,7 +44,7 @@ enum NvimCommentActivityRecorder {
   }
 
   static func recordRemoteFailure(
-    _ event: TerminalRuntimeTraceEvent, activityEventStore: ActivityEventStore,
+    _ event: TerminalRuntimeTraceEvent, activityEventStore: any ActivityEventSink,
     spanContext: RuntimeTraceContext
   ) {
     guard event.metadataAttributes["remote_tool_operation"] == "nvim_comment",
@@ -61,7 +61,7 @@ enum NvimCommentActivityRecorder {
 
   private static func record(
     transport: String, reason: String, context: ActivityEventContext, requestID: String?,
-    activityEventStore: ActivityEventStore, spanContext: RuntimeTraceContext? = nil
+    activityEventStore: any ActivityEventSink, spanContext: RuntimeTraceContext? = nil
   ) {
     let uncertain = reason == "acknowledgement_failed"
     let message = uncertain
