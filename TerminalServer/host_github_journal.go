@@ -53,9 +53,9 @@ type githubMutationRequest struct {
 	Host         string               `json:"host"`
 	Repository   string               `json:"repository"`
 	Kind         string               `json:"kind"`
-	Intent       githubMutationIntent `json:"intent"`
-	// Digest of normalized request fields omitted from Intent, such as title,
-	// body and metadata. The caller computes it from typed input without credentials.
+	Intent       githubMutationIntent `json:"-"` // Recovery data is marshaled separately.
+	// Digest of the caller's complete typed request, including the client-sent
+	// PR number and expected head SHA when present. Exclude credentials.
 	RequestDigest [sha256.Size]byte `json:"requestDigest"`
 }
 
@@ -132,28 +132,27 @@ func normalizeGitHubJournalRepository(host, repo string) (string, string, bool) 
 func (r *githubMutationRequest) normalize() bool {
 	var ok bool
 	r.Host, r.Repository, ok = normalizeGitHubJournalRepository(r.Host, r.Repository)
-	if !ok || !githubJournalName(r.OperationID, 128) ||
-		!filepath.IsAbs(r.CheckoutRoot) || r.CheckoutRoot == "/" || filepath.Clean(r.CheckoutRoot) != r.CheckoutRoot ||
-		!utf8.ValidString(r.CheckoutRoot) || strings.ContainsRune(r.CheckoutRoot, 0) {
-		return false
-	}
-	if r.Intent.HeadRepository != "" {
-		_, r.Intent.HeadRepository, ok = normalizeGitHubJournalRepository(r.Host, r.Intent.HeadRepository)
+	return ok && githubJournalName(r.OperationID, 128) &&
+		filepath.IsAbs(r.CheckoutRoot) && r.CheckoutRoot != "/" && filepath.Clean(r.CheckoutRoot) == r.CheckoutRoot &&
+		utf8.ValidString(r.CheckoutRoot) && !strings.ContainsRune(r.CheckoutRoot, 0) &&
+		r.RequestDigest != ([sha256.Size]byte{})
+}
+
+func (i *githubMutationIntent) normalize(host, kind string) bool {
+	var ok bool
+	if i.HeadRepository != "" {
+		_, i.HeadRepository, ok = normalizeGitHubJournalRepository(host, i.HeadRepository)
 		if !ok {
 			return false
 		}
 	}
-	cleanup := &r.Intent.Cleanup
-	if cleanup.SwitchRemoteRepository != "" {
-		_, cleanup.SwitchRemoteRepository, ok = normalizeGitHubJournalRepository(r.Host, cleanup.SwitchRemoteRepository)
+	if i.Cleanup.SwitchRemoteRepository != "" {
+		_, i.Cleanup.SwitchRemoteRepository, ok = normalizeGitHubJournalRepository(host, i.Cleanup.SwitchRemoteRepository)
 		if !ok {
 			return false
 		}
 	}
-	if r.Kind == "create" && r.RequestDigest == ([sha256.Size]byte{}) {
-		return false
-	}
-	return r.Intent.valid(r.Kind)
+	return i.valid(kind)
 }
 
 func (i githubMutationIntent) valid(kind string) bool {
@@ -260,10 +259,6 @@ func (s *hostStorage) beginGitHubMutation(ctx context.Context, request githubMut
 		return githubMutationRecord{}, false, err
 	}
 	fingerprint := sha256.Sum256(canonical)
-	intent, err := json.Marshal(request.Intent)
-	if err != nil {
-		return githubMutationRecord{}, false, err
-	}
 	var record githubMutationRecord
 	admitted := false
 	err = s.withDatabase(ctx, func(db *sql.DB) error {
@@ -280,6 +275,13 @@ func (s *hostStorage) beginGitHubMutation(ctx context.Context, request githubMut
 			}
 			return tx.Commit()
 		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		if !request.Intent.normalize(request.Host, request.Kind) {
+			return errGitHubMutationInvalid
+		}
+		intent, err := json.Marshal(request.Intent)
+		if err != nil {
 			return err
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -370,6 +372,8 @@ func (s *hostStorage) updateGitHubMutation(ctx context.Context, statement string
 	return record, nil
 }
 
+// Step 2 must look up the receipt by ID before resolving mutable checkout facts
+// and check the request fingerprint before returning the receipt.
 func (s *hostStorage) gitHubMutationReceipt(ctx context.Context, id string) (githubMutationRecord, error) {
 	var record githubMutationRecord
 	err := s.withDatabase(ctx, func(db *sql.DB) error {
@@ -380,15 +384,24 @@ func (s *hostStorage) gitHubMutationReceipt(ctx context.Context, id string) (git
 	return record, err
 }
 
+const unfinishedGitHubMutationQuery = "SELECT " + githubMutationColumns + " FROM github_mutations WHERE finished_at IS NULL"
+
+func (s *hostStorage) allUnfinishedGitHubMutations(ctx context.Context) ([]githubMutationRecord, error) {
+	return s.queryUnfinishedGitHubMutations(ctx, unfinishedGitHubMutationQuery)
+}
+
 func (s *hostStorage) unfinishedGitHubMutations(ctx context.Context, host, repo string) ([]githubMutationRecord, error) {
 	host, repo, ok := normalizeGitHubJournalRepository(host, repo)
 	if !ok {
 		return nil, errGitHubMutationInvalid
 	}
+	return s.queryUnfinishedGitHubMutations(ctx, unfinishedGitHubMutationQuery+" AND github_host = ? AND repository = ?", host, repo)
+}
+
+func (s *hostStorage) queryUnfinishedGitHubMutations(ctx context.Context, query string, args ...any) ([]githubMutationRecord, error) {
 	var records []githubMutationRecord
 	err := s.withDatabase(ctx, func(db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, "SELECT "+githubMutationColumns+
-			" FROM github_mutations WHERE github_host = ? AND repository = ? AND finished_at IS NULL", host, repo)
+		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}

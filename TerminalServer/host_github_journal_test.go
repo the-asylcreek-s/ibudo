@@ -13,6 +13,7 @@ func githubCloseRequest(id, root string) githubMutationRequest {
 	return githubMutationRequest{
 		OperationID: id, CheckoutRoot: root, Host: "GitHub.COM", Repository: "Owner/Repo",
 		Kind: "close", Intent: githubMutationIntent{Version: 1, PullRequestNumber: 17},
+		RequestDigest: sha256.Sum256([]byte("close PR 17")),
 	}
 }
 
@@ -29,12 +30,18 @@ func TestGitHubJournalDeduplicatesAdmission(t *testing.T) {
 	if err != nil || admitted || retry.OperationID != first.OperationID || retry.Revision != first.Revision || retry.CreatedAt != first.CreatedAt {
 		t.Fatalf("retry = %+v, admitted %v, %v", retry, admitted, err)
 	}
-	changed := request
-	changed.Intent.PullRequestNumber++
-	if _, _, err := s.beginGitHubMutation(ctx, changed); !errors.Is(err, errGitHubMutationIDConflict) {
-		t.Fatalf("changed intent = %v", err)
+	for _, intent := range []githubMutationIntent{
+		{Version: 1, PullRequestNumber: 18},
+		{}, // A receipt lookup can run before the checkout facts are resolved.
+	} {
+		retryRequest := request
+		retryRequest.Intent = intent
+		retry, admitted, err := s.beginGitHubMutation(ctx, retryRequest)
+		if err != nil || admitted || !reflect.DeepEqual(retry, first) {
+			t.Fatalf("retry with different intent = %+v, admitted %v, %v", retry, admitted, err)
+		}
 	}
-	changed = request
+	changed := request
 	changed.RequestDigest = sha256.Sum256([]byte("other request fields"))
 	if _, _, err := s.beginGitHubMutation(ctx, changed); !errors.Is(err, errGitHubMutationIDConflict) {
 		t.Fatalf("changed request digest = %v", err)
@@ -120,6 +127,7 @@ func TestGitHubJournalReceiptsSurviveReopenAndReleaseRepository(t *testing.T) {
 	if _, admitted, err := s.beginGitHubMutation(ctx, githubCloseRequest("next", "/two")); err != nil || !admitted {
 		t.Fatalf("begin after release = admitted %v, %v", admitted, err)
 	}
+	request.Intent = githubMutationIntent{}
 	retry, admitted, err := s.beginGitHubMutation(ctx, request)
 	if err != nil || admitted || !reflect.DeepEqual(retry, final) {
 		t.Fatalf("terminal retry = %+v, admitted %v, %v", retry, admitted, err)
@@ -134,6 +142,7 @@ func TestGitHubJournalCleanupEvidenceOnlyAccumulates(t *testing.T) {
 	request.Intent.HeadRepository = "ForkOwner/Repo"
 	request.Intent.Head = githubMutationRef{"refs/heads/feature", strings.Repeat("a", 40)}
 	request.Intent.MergeMode = "immediate"
+	request.RequestDigest = sha256.Sum256([]byte("merge PR 17, expected head " + request.Intent.Head.ObjectID))
 	request.Intent.Cleanup = githubMutationCleanup{
 		DeleteRemoteHead: true, LocalHead: request.Intent.Head,
 	}
@@ -180,5 +189,34 @@ func TestGitHubJournalKeepsConfirmedPublishAfterPRDispatch(t *testing.T) {
 	record, err = openHostStorage(path).gitHubMutationReceipt(ctx, request.OperationID)
 	if err != nil || !record.Published || record.Phase != githubMutationDispatch {
 		t.Fatalf("receipt after reopen = %+v, %v", record, err)
+	}
+}
+
+func TestGitHubJournalListsAllUnfinishedAcrossRepositories(t *testing.T) {
+	s, path := storageFixture(t)
+	ctx := context.Background()
+	for _, id := range []string{"first", "second", "finished"} {
+		request := githubCloseRequest(id, "/"+id)
+		request.Repository = "Owner/" + id
+		record, admitted, err := s.beginGitHubMutation(ctx, request)
+		if err != nil || !admitted {
+			t.Fatalf("begin %s = admitted %v, %v", id, admitted, err)
+		}
+		if id == "finished" {
+			if _, err := s.finishGitHubMutation(ctx, id, record.Revision, githubMutationResult{Outcome: "not_applied"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rows, err := openHostStorage(path).allUnfinishedGitHubMutations(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("unfinished = %+v, %v", rows, err)
+	}
+	ids := map[string]bool{}
+	for _, row := range rows {
+		ids[row.OperationID] = true
+	}
+	if !ids["first"] || !ids["second"] {
+		t.Fatalf("unfinished IDs = %v", ids)
 	}
 }
