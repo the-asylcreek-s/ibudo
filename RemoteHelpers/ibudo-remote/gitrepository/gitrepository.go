@@ -3,6 +3,7 @@ package gitrepository
 
 import (
 	"context"
+	"encoding/json"
 	"ibudo-remote/internal/remotegit"
 	"ibudo-remote/internal/remotegithub"
 	"os"
@@ -39,4 +40,14 @@ func (s *Service) Execute(ctx context.Context, request Request, input *os.File, 
 		return s.github.Git(ctx, request, input, emit)
 	}
 	return s.git.Execute(ctx, request, input, emit)
+}
+
+type GitHubReadResult = remotegithub.ReadResult
+
+func (s *Service) ReadGitHub(ctx context.Context, method string, payload json.RawMessage) (GitHubReadResult, string) {
+	var request remotegithub.ReadRequest
+	if err := remotegit.Decode(payload, &request); err != nil {
+		return GitHubReadResult{}, "invalid_request"
+	}
+	return s.github.Read(ctx, method, request)
 }

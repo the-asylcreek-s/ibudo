@@ -1,0 +1,233 @@
+package remotegithub
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type recordingGitHub func(*http.Request) (*http.Response, error)
+
+func (record recordingGitHub) RoundTrip(r *http.Request) (*http.Response, error) {
+	return record(r)
+}
+
+func readGit(t *testing.T, root string, args ...string) {
+	t.Helper()
+	if output, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("fixture git %v: %v: %s", args, err, output)
+	}
+}
+
+func TestReadListUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
+	s, binding := fixture(t)
+	root := binding.Root
+	readGit(t, root, "remote", "add", "origin", "https://github.com/test/fork.git")
+	readGit(t, root, "remote", "add", "upstream", "https://github.com/test/base.git")
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh unavailable")
+	}
+	direnv, err := exec.LookPath("direnv")
+	if err != nil {
+		t.Skip("direnv unavailable")
+	}
+	home := t.TempDir()
+	for path, source := range map[string]string{
+		filepath.Join(home, ".zshrc"):    "eval \"$(\"$IBUDO_FIXTURE_DIRENV\" hook zsh)\"\n",
+		filepath.Join(root, ".envrc"):    "dotenv .env.auth\n",
+		filepath.Join(root, ".env.auth"): "GH_TOKEN=owner-directory-token\n",
+	} {
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline := map[string]string{
+		"HOME": home, "ZDOTDIR": home, "PATH": "/usr/bin:/bin", "IBUDO_FIXTURE_DIRENV": direnv,
+		"XDG_DATA_HOME": home, "DIRENV_CONFIG": home, "GITHUB_TOKEN": "wrong-token",
+	}
+	allow := exec.Command(direnv, "allow")
+	allow.Dir = root
+	for key, value := range baseline {
+		allow.Env = append(allow.Env, key+"="+value)
+	}
+	if output, err := allow.CombinedOutput(); err != nil {
+		t.Fatalf("allow fixture .envrc: %v: %s", err, output)
+	}
+	s.resolve = func(ctx context.Context, cwd string, _ map[string]string) (map[string]string, error) {
+		return captureEnvironment(ctx, cwd, zsh, home, baseline)
+	}
+	calls := 0
+	s.transport = func(map[string]string, string) (*http.Transport, error) {
+		transport := &http.Transport{}
+		transport.RegisterProtocol("https", recordingGitHub(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.String() != "https://api.github.com/graphql" || r.Method != "POST" ||
+				r.Header.Get("Authorization") != "Bearer owner-directory-token" {
+				t.Error("unexpected destination, verb, or owner authentication")
+			}
+			var input struct {
+				Query     string
+				Variables struct {
+					Owner, Name string
+					States      []string
+				}
+			}
+			if json.NewDecoder(r.Body).Decode(&input) != nil || !strings.HasPrefix(input.Query, "query(") ||
+				!strings.Contains(input.Query, "pullRequests") || input.Variables.Owner != "test" ||
+				input.Variables.Name != "base" || strings.Join(input.Variables.States, ",") != "CLOSED,MERGED" {
+				t.Error("unexpected read document or variables")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`))}, nil
+		}))
+		return transport, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request := ReadRequest{Root: root, Repository: binding.Repository, Filter: "closed", Selection: "repository"}
+	if reply, code := s.Read(ctx, "github.pr.list", request); code != "" || reply.Repository.NameWithOwner != "test/base" || calls != 1 {
+		t.Fatalf("list: %+v %q, calls=%d", reply, code, calls)
+	}
+}
+
+func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
+	s, binding := fixture(t)
+	root := binding.Root
+	readGit(t, root, "remote", "add", "origin", "https://git.example.test/team/fork.git")
+	readGit(t, root, "remote", "add", "upstream", "https://git.example.test/team/base.git")
+	readGit(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "--no-gpg-sign", "-m", "fixture")
+	readGit(t, root, "branch", "-M", "local")
+	readGit(t, root, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	readGit(t, root, "branch", "--set-upstream-to=origin/topic")
+
+	resolved := 0
+	token := "owner-enterprise-token"
+	s.resolve = func(context.Context, string, map[string]string) (map[string]string, error) {
+		resolved++
+		return map[string]string{"PATH": "/usr/bin:/bin", "GH_HOST": "git.example.test", "GH_ENTERPRISE_TOKEN": token}, nil
+	}
+	type exchange struct {
+		path, document string
+		variables      map[string]any
+		status         int
+		body           string
+	}
+	var exchanges []exchange
+	calls := 0
+	s.transport = func(map[string]string, string) (*http.Transport, error) {
+		transport := &http.Transport{}
+		transport.RegisterProtocol("https", recordingGitHub(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if len(exchanges) == 0 {
+				t.Fatal("unexpected GitHub outbound request")
+			}
+			next := exchanges[0]
+			exchanges = exchanges[1:]
+			if r.URL.String() != "https://git.example.test"+next.path || r.Header.Get("Authorization") != "Bearer owner-enterprise-token" {
+				t.Error("unexpected destination or authentication")
+			}
+			if next.document == "" {
+				if r.Method != "GET" {
+					t.Error("expected GET")
+				}
+			} else {
+				var input struct {
+					Query     string
+					Variables map[string]any
+				}
+				if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&input) != nil ||
+					!strings.HasPrefix(input.Query, "query(") || !strings.Contains(input.Query, next.document) {
+					t.Error("unexpected GraphQL read")
+				}
+				for key, want := range next.variables {
+					if input.Variables[key] != want {
+						t.Errorf("unexpected variable %s", key)
+					}
+				}
+			}
+			return &http.Response{StatusCode: next.status, Header: http.Header{"X-Github-Request-Id": {"secret-header"}}, Body: io.NopCloser(strings.NewReader(next.body))}, nil
+		}))
+		return transport, nil
+	}
+	ctx := context.Background()
+	request := ReadRequest{Root: root, Repository: binding.Repository}
+	if result, code := s.Read(ctx, "github.pr.list", ReadRequest{Root: root + "/else", Repository: request.Repository, Filter: "open", Selection: "repository"}); code != "invalid_repository" || resolved != 0 || calls != 0 {
+		t.Fatalf("invalid root: %+v %q, resolves=%d, calls=%d", result, code, resolved, calls)
+	}
+	spoof := request
+	spoof.Remote, spoof.FullRef = "https://evil.example/team/fork", "refs/heads/topic"
+	if _, code := s.Read(ctx, "github.pr.head", spoof); code != "repositoryUnresolved" || calls != 0 {
+		t.Fatalf("spoofed remote: %q, calls=%d", code, calls)
+	}
+	for _, test := range []struct {
+		method, suffix, want string
+		input                ReadRequest
+		exchanges            []exchange
+	}{
+		{"repository", "", "defaultBranchRef", request, []exchange{
+			{"/api/graphql", "viewerDefaultMergeMethod", map[string]any{"owner": "team", "name": "base"}, 200, `{"data":{"viewer":{"login":"owner"},"repository":{"defaultBranchRef":{"name":"main"}}}}`},
+		}},
+		{"list", "for branch", "pullRequests", ReadRequest{Root: root, Repository: binding.Repository, Filter: "open", Selection: "currentBranch"}, []exchange{
+			{"/api/graphql", "headRefName:$head", map[string]any{"head": "topic", "name": "base"}, 200, `{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`},
+		}},
+		{"current", "", `"number":7`, request, []exchange{
+			{"/api/graphql", "associatedPullRequests", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"ref":{"target":{"oid":"1234567890123456789012345678901234567890"},"associatedPullRequests":{"nodes":[{"number":2,"repository":{"nameWithOwner":"other/base"}},{"number":3,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"other/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"},{"number":7,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"team/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"}]}}}}}`},
+		}},
+		{"detail", "", "number", ReadRequest{Root: root, Repository: binding.Repository, Number: 7}, []exchange{
+			{"/api/graphql", "pullRequest(number:$number)", map[string]any{"name": "base", "number": float64(7)}, 200, `{"data":{"repository":{"pullRequest":{"number":7}}}}`},
+		}},
+		{"checks", "", "endCursor", ReadRequest{Root: root, Repository: binding.Repository, Number: 7, Cursor: "opaque cursor"}, []exchange{
+			{"/api/graphql", "statusCheckRollup", map[string]any{"cursor": "opaque cursor"}, 200, `{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"endCursor":null}}}}}]}}}}}`},
+		}},
+		{"head", "", "Organization", ReadRequest{Root: root, Repository: binding.Repository, Remote: "origin", FullRef: "refs/heads/topic"}, []exchange{
+			{"/api/graphql", "ref(qualifiedName:$qualifiedName)", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"owner":{"__typename":"Organization","login":"team"},"ref":null}}}`},
+		}},
+		{"createMetadata", "", "labels", ReadRequest{Root: root, Repository: binding.Repository, Field: "label", Query: "query-text"}, []exchange{
+			{"/api/graphql", "labels(first:20,query:$query", map[string]any{"query": "query-text"}, 200, `{"data":{"repository":{"labels":{"nodes":[]}}}}`},
+		}},
+		{"mergeAuthority", "", "mergeQueue", ReadRequest{Root: root, Repository: binding.Repository, Number: 7}, []exchange{
+			{"/api/graphql", "viewerCanEnableAutoMerge", map[string]any{"number": float64(7)}, 200, `{"data":{"repository":{"pullRequest":{"baseRefName":"release/stable","mergeQueue":null}}}}`},
+			{"/api/v3/repos/team/base/rules/branches/release%2Fstable?per_page=100", "", nil, 200, `[{"type":"required_linear_history"}]`},
+		}},
+	} {
+		t.Run(test.method+test.suffix, func(t *testing.T) {
+			exchanges = test.exchanges
+			result, code := s.Read(ctx, "github.pr."+test.method, test.input)
+			if code != "" || len(exchanges) != 0 || !strings.Contains(string(result.Data), test.want) {
+				t.Fatalf("read: %+v %q, remaining calls=%d", result, code, len(exchanges))
+			}
+		})
+	}
+
+	request.Number = 7
+	for _, failure := range []struct {
+		status     int
+		body, code string
+	}{
+		{401, "owner-enterprise-token secret-response", "authenticationRequired"},
+		{422, "owner-enterprise-token secret-response", "http_status"},
+		{200, `{"errors":[{"message":"owner-enterprise-token secret-response"}],"data":{"secret":"secret-response"}}`, "malformedOutput"},
+		{200, strings.Repeat("secret-response", 512*1024), "responseTooLarge"},
+	} {
+		exchanges = []exchange{{"/api/graphql", "pullRequest", nil, failure.status, failure.body}}
+		result, code := s.Read(ctx, "github.pr.detail", request)
+		encoded, _ := json.Marshal(result)
+		if code != failure.code || len(exchanges) != 0 ||
+			strings.Contains(string(encoded)+code, "secret") || strings.Contains(string(encoded)+code, token) {
+			t.Fatalf("failure leaked or changed: code=%q, remaining calls=%d", code, len(exchanges))
+		}
+	}
+	token = ""
+	before := calls
+	if _, code := s.Read(ctx, "github.pr.detail", request); code != "authenticationRequired" || calls != before {
+		t.Fatalf("missing owner token: %q, outbound=%d", code, calls-before)
+	}
+}

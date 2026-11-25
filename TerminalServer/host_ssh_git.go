@@ -74,5 +74,5 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 		return sshGitCapabilities{Capabilities: client.Capabilities()}, ""
 	}
 	operation, _ := json.Marshal(request.Operation)
-	return git.execute(ctx, strings.TrimPrefix(method, "ssh."), operation)
+	return git.execute(ctx, strings.TrimPrefix(method, "ssh."), operation, false)
 }

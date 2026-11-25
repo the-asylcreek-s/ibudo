@@ -110,6 +110,14 @@ func linuxCertificatePool(env map[string]string, root string) *x509.CertPool {
 }
 
 func (s *Service) http(ctx context.Context, w *workflow, request remotegit.Request, input *os.File, emit func(remotegit.Event) error) remotegit.Result {
+	var body io.ReadSeeker
+	if input != nil {
+		body = input
+	}
+	return s.sendHTTP(ctx, w, request, body, emit)
+}
+
+func (s *Service) sendHTTP(ctx context.Context, w *workflow, request remotegit.Request, input io.ReadSeeker, emit func(remotegit.Event) error) remotegit.Result {
 	destination, err := destination(request.Host, request.Path)
 	avatar := request.Method == "github.avatar"
 	if avatar {
@@ -218,7 +226,7 @@ func (s *Service) http(ctx context.Context, w *workflow, request remotegit.Reque
 }
 
 // Only declared reads may retry. Credential rejection and redirects are final.
-func doHTTP(ctx context.Context, client *http.Client, request *http.Request, input *os.File, semantics string) (*http.Response, error) {
+func doHTTP(ctx context.Context, client *http.Client, request *http.Request, input io.ReadSeeker, semantics string) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		response, err := client.Do(request)
 		if err != nil || semantics != "read" || attempt >= 2 {

@@ -406,6 +406,43 @@ Terminal-only operations remain available. A direct-owner status request retries
 failed storage startup in the running helper, including activity interruption
 repair. Terminal sessions keep running during that retry.
 
+### GitHub pull request reads
+
+Both direct and forwarded peers can use the methods advertised in
+`server.info.methods`. Each request requires the pinned host identity and a
+payload with the canonical checkout `root` and the `repository` binding token
+returned by `git.discover`. Add the fields listed for the method. The owner
+derives the base repository and API host from Git config, then resolves
+GitHub authentication in the checkout's shell environment.
+
+| Method | Additional payload fields | Result in `data` |
+| --- | --- | --- |
+| `github.pr.repository` | None | `viewer.login` and `repository` metadata, including default branch and merge settings |
+| `github.pr.list` | `filter` (`open`, `closed`, `merged`, or `all`) and `selection` (`repository` or `currentBranch`) | Up to 30 rows in `repository.pullRequests.nodes`. The current branch selection uses the owner's upstream head ref |
+| `github.pr.current` | None | The open PR summary matching the checked-out branch's published upstream, base repository and live head OID, or `null` |
+| `github.pr.detail` | Positive PR `number` | `repository.pullRequest` summary, including state, refs and mergeability |
+| `github.pr.checks` | Positive PR `number` and optional `cursor` | Up to 100 status contexts with pagination and the commit OID in `repository.pullRequest.commits`. Verify the OID across pages |
+| `github.pr.head` | `fullRef` under `refs/heads/` and optional Git `remote` name | GitHub owner and ref target in `repository`. A missing ref is `null`. With no remote, the lookup uses the base repository |
+| `github.pr.createMetadata` | `field` (`reviewer`, `assignee`, or `label`) and optional search `query` | The matching repository connection. Reviewer searches also include `viewer.login` |
+| `github.pr.mergeAuthority` | Positive PR `number` | Queue and auto-merge facts in `repository.pullRequest`. The result also includes a top-level `rules` array with merge-related rule parameters for the PR's exact base branch |
+
+Success includes `repository: {host, nameWithOwner}` for the owner-derived base
+and a `data` field. When resolved, `headRepository: {host, nameWithOwner}` and
+`headRef` identify the branch used by current, branch-scoped list, and head
+reads. A detached or unpublished branch returns `null` for current and an
+empty branch-scoped list. Checks use the opaque `endCursor` of the preceding
+page.
+
+Methods reject unknown request fields. The owner constructs API destinations,
+verbs and GraphQL documents and caps each upstream response body at 512 KiB.
+Failures return a fixed code and message. Missing owner authentication returns
+`authenticationRequired`.
+
+Forwarded `git.command.start` rejects raw `github.*` and requests carrying a
+legacy GitHub workflow context with `local_owner_required` before dispatch.
+The verified direct GUI still has its legacy raw route. Managed SSH Git uses
+its existing helper transport.
+
 ### SSH credential metadata
 
 `server.info.methods` advertises the `ssh.credentials.*` methods below. Each

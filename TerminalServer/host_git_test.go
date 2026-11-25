@@ -88,7 +88,7 @@ func TestLocalGitReadsSkipRepositoryCommands(t *testing.T) {
 
 func gitCall(g *hostGit, method string, r hostGitRequest) (any, string) {
 	data, _ := json.Marshal(r)
-	return g.execute(context.Background(), method, data)
+	return g.execute(context.Background(), method, data, false)
 }
 func gitLease(t *testing.T, g *hostGit, repo gitrepository.Repository, owner string) string {
 	t.Helper()

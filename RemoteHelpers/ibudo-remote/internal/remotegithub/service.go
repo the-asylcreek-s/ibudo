@@ -145,15 +145,7 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
 	defer cancel()
-	baseline := s.baseline
-	if s.baselineProvider != nil {
-		var err error
-		baseline, err = s.baselineProvider(ctx)
-		if err != nil {
-			return failure("environmentUnavailable")
-		}
-	}
-	env, err := s.resolve(ctx, request.Root, baseline)
+	env, err := s.ownerEnvironment(ctx, request.Root)
 	if err != nil {
 		if ctx.Err() != nil {
 			return failure(contextFailure(ctx))
@@ -188,6 +180,17 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 	})
 	s.contexts[id] = w
 	return remotegit.Result{Context: id}
+}
+func (s *Service) ownerEnvironment(ctx context.Context, root string) (map[string]string, error) {
+	baseline := s.baseline
+	if s.baselineProvider != nil {
+		var err error
+		baseline, err = s.baselineProvider(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.resolve(ctx, root, baseline)
 }
 func contextFailure(ctx context.Context) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

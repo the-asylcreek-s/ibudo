@@ -125,10 +125,14 @@ func (g *hostGit) bytesLocked() int {
 	}
 	return total
 }
-func (g *hostGit) execute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+func (g *hostGit) execute(ctx context.Context, method string, payload json.RawMessage, forwardedHost bool) (any, string) {
 	var request hostGitRequest
 	if json.Unmarshal(payload, &request) != nil {
 		return nil, "invalid_request"
+	}
+	if forwardedHost && method == "git.command.start" &&
+		(strings.HasPrefix(request.Request.Method, "github.") || request.Request.GitHubContext != "") {
+		return nil, "local_owner_required"
 	}
 	if method == "git.watch" {
 		return g.watch(ctx, request)
