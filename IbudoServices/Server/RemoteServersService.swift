@@ -20,11 +20,20 @@ public actor RemoteServersService {
     try await client.waitForChanges(after: cursor)
   }
 
-  public func add(profileID: UUID, identity: ServerIdentity) async throws -> RemoteServerRow {
+  public func add(
+    profileID: UUID, displayName: String? = nil, identity: ServerIdentity
+  ) async throws -> RemoteServerRow {
     try await client.execute(
-      method: "servers.add", payload: Add(profileID: profileID), identity: identity,
+      method: "servers.add", payload: Add(profileID: profileID, displayName: displayName),
+      identity: identity,
       timeout: 30, returning: RemoteServerRow.self
     ).value
+  }
+
+  public func rename(_ displayName: String, id: UUID, identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.rename", payload: Rename(id: id, displayName: displayName),
+      identity: identity, returning: Empty.self)
   }
 
   public func setColor(_ color: String, id: UUID, identity: ServerIdentity) async throws {
@@ -44,7 +53,14 @@ public actor RemoteServersService {
   }
 
   private struct Empty: Codable {}
-  private struct Add: Encodable { let profileID: UUID }
+  private struct Add: Encodable {
+    let profileID: UUID
+    let displayName: String?
+  }
+  private struct Rename: Encodable {
+    let id: UUID
+    let displayName: String
+  }
   private struct Row: Encodable { let id: UUID }
   private struct SetColor: Encodable {
     let id: UUID

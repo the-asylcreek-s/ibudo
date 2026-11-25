@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"unicode/utf8"
 )
 
 func (h *hostServices) startRemoteServers(dir, socket string) {
@@ -78,12 +79,30 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 		}{palette, remoteServerVersion{hostname, protocolVersion, buildID, h.deviceKind}, rows}, remoteServerFailure{code: code}
 	case "servers.add":
 		var request struct {
-			ProfileID string `json:"profileID"`
+			ProfileID   string `json:"profileID"`
+			DisplayName string `json:"displayName"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ProfileID) {
+		if !utf8.Valid(payload) || decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ProfileID) {
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
-		return h.remoteServers.add(ctx, request.ProfileID)
+		name := strings.TrimSpace(request.DisplayName)
+		if len(name) > remoteServerNameLimit {
+			return nil, remoteServerFailure{code: "invalid_request"}
+		}
+		return h.remoteServers.add(ctx, request.ProfileID, name)
+	case "servers.rename":
+		var request struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"displayName"`
+		}
+		if !utf8.Valid(payload) || decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) {
+			return nil, remoteServerFailure{code: "invalid_request"}
+		}
+		name := strings.TrimSpace(request.DisplayName)
+		if name == "" || len(name) > remoteServerNameLimit {
+			return nil, remoteServerFailure{code: "invalid_request"}
+		}
+		return struct{}{}, remoteServerFailure{code: h.remoteServers.rename(request.ID, name)}
 	case "servers.setColor":
 		var request struct {
 			ID    string `json:"id"`

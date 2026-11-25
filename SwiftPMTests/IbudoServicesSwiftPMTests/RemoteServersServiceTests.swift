@@ -18,7 +18,7 @@ final class RemoteServersServiceTests: XCTestCase {
   func testAddUsesLongDeadlineAndPreservesFailurePhase() async throws {
     do {
       _ = try await RemoteServersService(client: .init(transport: Stub())).add(
-        profileID: Stub.profileID, identity: .init(serverID: "installation", epoch: "process"))
+        profileID: Stub.profileID, identity: Stub.identity)
       XCTFail("Expected Add to fail")
     } catch {
       XCTAssertEqual(
@@ -28,8 +28,33 @@ final class RemoteServersServiceTests: XCTestCase {
     }
   }
 
+  func testAddSendsCustomDisplayName() async throws {
+    let service = RemoteServersService(
+      client: .init(transport: Stub(expectedAddName: "Studio Mac")))
+    let row = try await service.add(
+      profileID: Stub.profileID, displayName: "Studio Mac", identity: Stub.identity)
+    XCTAssertEqual(row.displayName, "Studio Mac")
+  }
+
+  func testRenameSendsServerIDAndDisplayName() async throws {
+    let service = RemoteServersService(client: .init(transport: Stub()))
+    try await service.rename("Desk Mac", id: Stub.rowID, identity: Stub.identity)
+  }
+
   private struct Stub: ServerServiceTransport {
     static let profileID = UUID()
+    static let rowID = UUID()
+    static let identity = ServerIdentity(serverID: "installation", epoch: "process")
+    var expectedAddName: String?
+
+    private func row(named displayName: String) -> [String: Any] {
+      [
+        "id": Self.rowID.uuidString, "profileID": Self.profileID.uuidString,
+        "displayName": displayName, "installationID": "remote-installation",
+        "status": "connected",
+        "endpoint": ["socketPath": "/forward/socket", "epoch": "remote-epoch"],
+      ]
+    }
 
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
       let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -50,21 +75,25 @@ final class RemoteServersServiceTests: XCTestCase {
         response["revision"] = 8
         response["result"] = [
           "local": ["hostname": "local", "protocolVersion": 3],
-          "servers": [
-            [
-              "id": UUID().uuidString, "profileID": Self.profileID.uuidString,
-              "displayName": "Remote", "installationID": "remote-installation",
-              "status": "connected",
-              "endpoint": ["socketPath": "/forward/socket", "epoch": "remote-epoch"],
-            ]
-          ],
+          "servers": [row(named: "Remote")],
         ]
       case "servers.add":
-        XCTAssertEqual(payload["profileID"] as? String, Self.profileID.uuidString)
+        var expectedPayload = ["profileID": Self.profileID.uuidString]
+        expectedPayload["displayName"] = expectedAddName
+        XCTAssertEqual(payload as? [String: String], expectedPayload)
         XCTAssertEqual(timeout, 30)
-        response["error"] = [
-          "code": "server_not_running", "message": "No socket", "phase": "findServer",
-        ]
+        if let expectedAddName {
+          response["result"] = row(named: expectedAddName)
+        } else {
+          response["error"] = [
+            "code": "server_not_running", "message": "No socket", "phase": "findServer",
+          ]
+        }
+      case "servers.rename":
+        XCTAssertEqual(
+          payload as? [String: String], ["id": Self.rowID.uuidString, "displayName": "Desk Mac"])
+        XCTAssertNotNil(service["identity"])
+        response["result"] = [String: String]()
       default:
         XCTFail("Unexpected server method")
       }
