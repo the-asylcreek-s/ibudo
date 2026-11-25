@@ -19,6 +19,57 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
 
+  func testLastPaneExitWithoutCWDRequestsForwardedServerHome() async throws {
+    let rows = SessionRowSnapshot(
+      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
+    let owner = OwnerPaneService(rows: rows)
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let graph = try makeGraph(await load(owner), adapter: adapter)
+    defer { graph.retire() }
+    let store = graph.workspaceStore.selectedTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    XCTAssertEqual(tab.paneContents.count, 1)
+    var pane = try XCTUnwrap(tab.paneContents.first)
+    // A terminal-like pane may have no local terminal context.
+    pane.terminalContext = nil
+    _ = store.replacePaneContent(pane.id, with: pane, in: tab.id)
+    XCTAssertNil(store.terminalPaneLocation(for: pane.id)?.effectiveCWD)
+
+    adapter.emitProcessExit(pane.id, status: .exited(code: 0))
+
+    let replacement = try XCTUnwrap(store.selectedTab?.paneContents.first)
+    XCTAssertNotEqual(replacement.id, pane.id)
+    let request = try XCTUnwrap(adapter.prepareRequests.last)
+    XCTAssertEqual(request.paneContentID, replacement.id)
+    XCTAssertEqual(request.requestedCWD, graph.handshake.info.home)
+  }
+
+  func testTitleFilteringUsesForwardedServerHome() async throws {
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let graph = try makeGraph(await load(owner), adapter: adapter)
+    defer { graph.retire() }
+    let store = graph.workspaceStore.selectedTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let serverPane = try XCTUnwrap(tab.paneContents.first).id
+    let viewerPane = try XCTUnwrap(tab.paneContents.dropFirst().first).id
+    let hostname = graph.handshake.info.hostname
+    let serverHome = graph.handshake.info.home
+    let viewerPath = NSHomeDirectory() + "/ibd-233"
+    adapter.emitMetadata(serverPane, .workingDirectory("kitty-shell-cwd://\(hostname)\(serverHome)"))
+    adapter.emitMetadata(viewerPane, .workingDirectory("kitty-shell-cwd://\(hostname)\(viewerPath)"))
+    XCTAssertEqual(store.terminalPaneLocation(for: serverPane)?.reportedCWD, serverHome)
+    XCTAssertEqual(store.terminalPaneLocation(for: viewerPane)?.reportedCWD, viewerPath)
+
+    adapter.emitMetadata(serverPane, .title("~"))
+    adapter.emitMetadata(viewerPane, .title("~/ibd-233"))
+
+    try await wait("the viewer-relative title to be accepted") {
+      store.terminalMetadataSnapshot(for: viewerPane)?.titleMetadata.programTitle == "~/ibd-233"
+    }
+    XCTAssertNil(store.terminalMetadataSnapshot(for: serverPane)?.titleMetadata.programTitle)
+  }
+
   func testOfflinePaneTabCloseReportsFailureAndKeepsTab() async throws {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows())
     let graph = try makeGraph(await load(owner))

@@ -102,6 +102,7 @@ final class ForwardedWorkspaceGraph {
   private lazy var terminalMetadata = TerminalMetadataCoordinator(
     workspaceTabStore: workspaceStore.selectedTabStore,
     terminalRuntimeRegistry: terminalRuntimeRegistry,
+    policy: TerminalMetadataPolicy(homeDirectory: handshake.info.home),
     paneOwnerProvider: { [workspaceStore] in
       workspaceStore.workspace(containingPaneContentID: $0)
     },
@@ -124,6 +125,7 @@ final class ForwardedWorkspaceGraph {
     store: workspaceStore.selectedTabStore, registry: terminalRuntimeRegistry,
     bootstrap: terminalBootstrap, bonsplitSurfaceRegistry: surfaceRegistry,
     lastPaneExitPolicy: lastPaneExitPolicy, runtimeTraceRecorder: trace,
+    fallbackCWD: handshake.info.home,
     paneOwnerProvider: { [workspaceStore] in workspaceStore.workspace(containingPaneContentID: $0)
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
