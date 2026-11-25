@@ -247,7 +247,7 @@ func openNvim(socket, path, mode string) error {
 	b.Write([]byte{0x94, 0, 1})
 	packString(&b, "nvim_exec_lua")
 	b.WriteByte(0x92)
-	packString(&b, `local p,m=...; local c=({current_window='edit',vertical_split='vsplit',horizontal_split='split'})[m]; vim.api.nvim_cmd({cmd=c,args={p}},{}); return true`)
+	packString(&b, `local p,m=...; local c=({current_window='edit',vertical_split='vsplit',horizontal_split='split'})[m]; vim.api.nvim_cmd({cmd=c,args={p},magic={file=false,bar=false}},{}); return true`)
 	b.WriteByte(0x92)
 	packString(&b, path)
 	packString(&b, mode)
