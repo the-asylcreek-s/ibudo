@@ -356,11 +356,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(local.snippets.map(\.title), ["Owner snippet"])
   }
 
-  func testRemoteWorkspaceReportsUserRefusalsWithoutOpeningViewerUploadPicker() async throws {
+  func testOlderRemoteServerRefusesUploadWithoutOpeningViewerPicker() async throws {
     _ = NSApplication.shared
     let (viewer, graph) = try await makeRuntime()
     let context = graph.actionContext()
     let request = ActionRequest(id: "ssh.upload_files")
+    // The fixture server predates files.upload.*, so the forwarded picker asks for an update.
+    let updateRequired = ActionUnavailable(
+      reason: "Update Ibudo on the remote server.", diagnosticCode: "remote_workspace_update_required")
     var messages: [String] = []
     func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
       CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
@@ -369,10 +372,10 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     }
     XCTAssertEqual(
       viewer.actionDispatcher.availability(request, context: context),
-      .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
+      .unavailable(updateRequired))
     XCTAssertTrue(messages.isEmpty)
-    XCTAssertEqual(dispatch(request), .unavailable(ForwardedWorkspaceGraph.unsupportedAction))
-    XCTAssertEqual(messages, ["Not available in a remote workspace yet"])
+    XCTAssertEqual(dispatch(request), .unavailable(updateRequired))
+    XCTAssertEqual(messages, ["Update Ibudo on the remote server."])
     XCTAssertFalse(viewer.openUploadPicker(context: context))
     XCTAssertNil(viewer.uploadPickerCoordinator)
 
@@ -386,7 +389,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(messages.count, 1)
     XCTAssertEqual(dispatch(createTab), .unavailable(ForwardedWorkspaceGraph.offlineAction))
     XCTAssertEqual(messages, [
-      "Not available in a remote workspace yet",
+      "Update Ibudo on the remote server.",
       "Remote server offline. Reconnect to change its layout.",
     ])
     XCTAssertEqual(viewer.selectedWorkspaceTabStore.tabs.count, localTabCount)
