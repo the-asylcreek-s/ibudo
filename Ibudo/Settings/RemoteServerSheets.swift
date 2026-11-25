@@ -142,8 +142,9 @@ struct RenameRemoteServerSheet: View {
         Spacer()
         Button("Cancel", role: .cancel) { dismiss() }
         Button("Save") {
+          // Read the field now: the default-action button can keep a closure from an earlier render.
           dismiss()
-          save(displayName)
+          save(name.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         .keyboardShortcut(.defaultAction)
         .disabled(displayName.isEmpty || displayName == currentName)
