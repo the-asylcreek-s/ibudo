@@ -141,7 +141,7 @@ func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 	if old.Lineage == nil {
 		t.Error("missing original generation")
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		if err := os.WriteFile(path+suffix, []byte("corrupt"+suffix), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +150,7 @@ func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		matches, err := filepath.Glob(path + suffix + ".corrupt-*")
 		if err != nil || len(matches) != 1 || string(readStartupFile(t, matches[0])) != "corrupt"+suffix {
 			t.Errorf("%s quarantine = %v, %v", suffix, matches, err)

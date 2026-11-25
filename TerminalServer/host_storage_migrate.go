@@ -146,7 +146,7 @@ func backupHostDatabase(db *sql.DB, path string, now time.Time) error {
 func quarantineHostDatabase(path string) (string, error) {
 	suffix := ".corrupt-" + storageTimestamp(time.Now().UTC())
 	var moved []string
-	for _, companion := range []string{"", "-wal", "-shm"} {
+	for _, companion := range []string{"", "-wal", "-shm", "-journal"} {
 		source := path + companion
 		err := os.Rename(source, source+suffix)
 		if companion != "" && errors.Is(err, os.ErrNotExist) {

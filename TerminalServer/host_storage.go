@@ -137,6 +137,13 @@ func (s *hostStorage) start() error {
 	if err := file.Close(); err != nil {
 		return err
 	}
+	if _, err := os.Stat(path + "-journal"); err == nil {
+		if err := rollBackHostJournal(path); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if version == 12 {
 		generation, err = upgradeV12(s.databasePath)
 		if err != nil {
@@ -147,29 +154,48 @@ func (s *hostStorage) start() error {
 	return nil
 }
 
-// Read the ledger without publishing a WAL read mark to the live -shm file.
+// Let SQLite inspect committed state on private copies when it may need to
+// roll back a hot journal or update a WAL read mark.
 func hostLedgerPath(path string) (string, string, error) {
-	wal, err := os.Stat(path + "-wal")
-	if errors.Is(err, os.ErrNotExist) || (err == nil && wal.Size() == 0) {
+	suffixes := []string{""}
+	for _, suffix := range []string{"-wal", "-journal"} {
+		info, err := os.Stat(path + suffix)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if suffix == "-journal" || info.Size() != 0 {
+			suffixes = append(suffixes, suffix)
+		}
+	}
+	if len(suffixes) == 1 {
 		return path, "", nil
 	}
-	if err != nil {
-		return "", "", err
-	}
-	// SQLite may update a WAL read mark even for a read-only connection.
-	// Give the ledger probe its own database and WAL files.
 	dir, err := os.MkdirTemp(filepath.Dir(path), ".ibudo-inspect-*")
 	if err != nil {
 		return "", "", err
 	}
 	copyPath := filepath.Join(dir, "ibudo.sqlite")
-	for _, suffix := range []string{"", "-wal"} {
+	for _, suffix := range suffixes {
 		if err := copyHostLedgerFile(path+suffix, copyPath+suffix); err != nil {
 			os.RemoveAll(dir)
 			return "", "", err
 		}
 	}
 	return copyPath, dir, nil
+}
+
+func rollBackHostJournal(path string) error {
+	db, err := openHostDatabase(path, "rw")
+	if err != nil {
+		return err
+	}
+	// The first schema read triggers SQLite's rollback on this connection.
+	var version int
+	err = db.QueryRow("PRAGMA schema_version").Scan(&version)
+	return errors.Join(err, db.Close())
 }
 
 func copyHostLedgerFile(sourcePath, copyPath string) error {
@@ -191,13 +217,10 @@ func inspectHostDatabase(path string) (int, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	mode := "ro"
+	mode := "immutable"
 	if dir != "" {
 		defer os.RemoveAll(dir)
-	} else if _, err := os.Stat(path + "-journal"); errors.Is(err, os.ErrNotExist) {
-		mode = "immutable"
-	} else if err != nil {
-		return 0, "", err
+		mode = "rw"
 	}
 	db, err := openHostDatabase(ledger, mode)
 	if err != nil {
