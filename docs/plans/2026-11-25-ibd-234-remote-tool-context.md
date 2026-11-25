@@ -22,6 +22,17 @@ These override the plan body where they differ.
    - Step 3 is: `tools.read` and `tools.action` with discovery; snapshots keyed by terminal ID and PTY incarnation, including freshness and an explicit unavailable state; and the plan's validation before any action. For direct Neovim, that validation includes a live host-PTY check in the action executor (`actions.go:18`), plus root validation for unopened files.
    - Keep the fail-first list, minus the control-client cases.
 
+8. **Step 4 is cut down (added after step 3 landed).**
+   - **Forwarded palette scope.** For ordinary panes the forwarded palette offers only:
+     - tmux target rows (session, window, pane)
+     - Neovim current-file and registered-buffer rows, with current-window and split opens
+   - **Dispatch.** Rows dispatch through `tools.action` and carry the captured graph, pane and PTY incarnation. A stale identity returns no action.
+   - **Deferred to a follow-up:**
+     - file-search open actions for unopened owner files in Neovim (the unopened-file validator and dispatch rework)
+     - viewer-initiated Preview through the owner file service
+   - **Nested managed SSH.** Keep it as the plan describes, but only if it is a small addition. Otherwise defer it too.
+   - **Tests.** Keep the fail-first list for the rows that remain.
+
 ## Routing decision
 
 The owner app sends `environment` and an optional `command` when attaching locally. Its environment carries `IBUDO_SOCKET_PATH`, `IBUDO_APP_BOOT_ID`, `IBUDO_WORKSPACE_ID`, `IBUDO_WORKSPACE_TAB_ID` and `IBUDO_PANE_ID`. The server replaces the boot ID with its own ID but preserves the app socket. Neovim's local registration and tmux's local sync go to the owner app, so a forwarded viewer has no tool context for these terminals today. The tmux plugin already attempts a separate helper monitor, but with no server TTY route the monitor cannot register. [TerminalRuntimeBootstrap.swift](../../Ibudo/TerminalRuntimeBootstrap.swift#L623) · [LocalServerTerminalSession.swift](../../IbudoTerminalRuntime/LocalServer/LocalServerTerminalSession.swift#L390) · [launch.go](../../TerminalServer/launch.go#L63) · [init.lua](../../Ibudo/tool-integrations/ibudo.nvim/lua/ibudo/init.lua#L886) · [sync.sh](../../Ibudo/tool-integrations/ibudo-tmux/scripts/sync.sh#L524) · [tmux.go](../../RemoteHelpers/ibudo-remote/internal/remotetool/tmux.go#L48)
