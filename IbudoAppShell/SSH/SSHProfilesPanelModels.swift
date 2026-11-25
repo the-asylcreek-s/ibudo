@@ -472,8 +472,8 @@ public final class SSHProfilesPanelState {
   public func presentLoadingConfiguredCredentials(
     _ request: SSHProfileActionPresentationRequest,
     matching profile: SSHProfile?,
-    load: (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
-  ) -> Bool {
+    load: (UUID) async throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
+  ) async -> Bool {
     switch request {
     case .edit(let profileID, let expectedRevision, _):
       guard profile?.id == profileID,
@@ -485,12 +485,12 @@ public final class SSHProfilesPanelState {
         return false
       }
       do {
-        present(
-          request,
-          matching: profile,
-          configuredCredentials: try load(profileID))
+        let configured = try await load(profileID)
+        guard !Task.isCancelled else { return false }
+        present(request, matching: profile, configuredCredentials: configured)
         return true
       } catch {
+        guard !Task.isCancelled else { return false }
         failureMessage = "Saved credential status could not be loaded."
         failedRequest = nil
         failedRequestNeedsConfirmation = false

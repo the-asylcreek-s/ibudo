@@ -197,7 +197,7 @@ struct RuntimeLaunchInputs {
     let profileSnapshot: @MainActor () -> [SSHProfile]
     let resolveProfileIdentity: @Sendable (UUID) async throws -> SSHPaneLaunchIdentity?
     let readProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
-    let readLocalCredentialProfile: @Sendable (UUID) throws -> SSHProfileReadResult?
+    let readLocalCredentialProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
     let readRecoveryIntent: @Sendable (UUID) async throws -> SSHProfileRecoveryReadOutcome
     let readInvalidDeletionToken:
       @Sendable (UUID) async throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
@@ -244,7 +244,6 @@ struct RuntimeLaunchInputs {
       @Sendable (UUID, Date) throws ->
         SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
     let recordLaunchAttemptDiagnostic: @Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void
-    let credentialReferences: @Sendable (UUID) throws -> [SSHCredentialLinkedReference]
     let retrieveCredential: SSHSecretInsertionCoordinator.Retrieval
     let secretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
   }

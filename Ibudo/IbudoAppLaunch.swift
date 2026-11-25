@@ -106,14 +106,14 @@ final class IbudoAppLaunch {
     }
   }
 
-  func loadFixture(appDelegate: AppDelegate) {
+  func loadFixture(appDelegate: AppDelegate, credentialService: ServerSSHCredentialService? = nil) {
     do {
       let (storageBootstrap, _, _) = try localStorage.get()
       try compose(
         rows: SessionStore(database: storageBootstrap.result.database).currentSessionRows(),
         serverSessionPersistence: nil,
         activityStore: ActivityEventStore(database: storageBootstrap.result.database),
-        appDelegate: appDelegate)
+        appDelegate: appDelegate, credentialService: credentialService)
     } catch {
       recordLaunchFailure(error)
     }
@@ -122,6 +122,10 @@ final class IbudoAppLaunch {
   func loadWorkspace(appDelegate: AppDelegate) async throws {
     let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
     let service = try await localBinding.bindStorage()
+    let credentialService = ServerSSHCredentialService(client: service.client, owner: service.identity)
+    #if DEBUG
+      try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)
+    #endif
     let trace = diagnosticsRuntime.traceRecorder
     let activityStore = ServerActivityWriter(
       service: ServerActivityService(client: service.client, owner: service.identity),
@@ -154,7 +158,8 @@ final class IbudoAppLaunch {
           service: service, revision: loaded.value.sessionRevision,
           owner: .local(viewerDatabase: viewerDatabase), viewState: viewState,
           committedRows: committedRows),
-        activityStore: activityStore, appDelegate: appDelegate, loadedLayout: loaded)
+        activityStore: activityStore, appDelegate: appDelegate, loadedLayout: loaded,
+        credentialService: credentialService)
       if let owner = runtime?.settingsConfiguration {
         // Exit behavior is a restart setting. Publish the same effective value the local router uses.
         let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
@@ -185,7 +190,8 @@ final class IbudoAppLaunch {
   private func compose(
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
     activityStore: any ActivityEventSink, appDelegate: AppDelegate,
-    loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil
+    loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil,
+    credentialService: ServerSSHCredentialService? = nil
   ) throws {
     let localServer = self.localServer
     let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
@@ -200,10 +206,10 @@ final class IbudoAppLaunch {
     let sshService = ServerSSHService(client: localServer.client)
     let snippetsService = ServerSnippetsService(client: localServer.client)
     let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
-    let sshCredentialStore = SSHCredentialStore(database: storage.database)
+    let sshCredentialService = credentialService
+      ?? ServerSSHCredentialService(client: localServer.client, owner: nil)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     #if DEBUG
-      try SSHSecretInsertionUIEvidenceHarness.prepareStorage(database: storage.database)
       let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
       let terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory?
       if let adapter = SSHSecretInsertionUIEvidenceHarness.terminalAdapter() {
@@ -233,7 +239,7 @@ final class IbudoAppLaunch {
       invalidationState: sshProfilesInvalidationState
     )
     let sshCredentialRuntime = SSHCredentialRuntimeComposition.live(
-      database: storage.database,
+      service: sshCredentialService,
       keychainStore: sshCredentialKeychainStore,
       activityEventStore: activityStore,
       refreshProfiles: {
@@ -331,7 +337,7 @@ final class IbudoAppLaunch {
       },
       sshCoordinateProfileDeletion: ServerSSHProfileDeletionComposition(
         backend: sshProfileBackend,
-        credentials: sshCredentialStore,
+        credentials: sshCredentialService,
         credentialRuntime: sshCredentialRuntime,
         refreshProfiles: { sshProfileSearchRuntime.refresh() }
       ).delete,
@@ -341,7 +347,7 @@ final class IbudoAppLaunch {
           expectedRevision: revision,
           purpose: purpose)
       },
-      sshCredentialReferences: sshCredentialStore.references(profileID:),
+      readLocalSSHCredentialProfile: sshCredentialService.profile(id:),
       sshCredentialRetrieve: sshCredentialRetrieve,
       sshSecretInsertionDiagnostics:
         AppDiagnosticsBootstrap

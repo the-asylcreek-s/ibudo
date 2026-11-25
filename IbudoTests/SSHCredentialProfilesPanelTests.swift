@@ -657,13 +657,13 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
     XCTAssertNil(state.failureMessage)
   }
 
-  func testConfiguredCredentialLoadFailurePreservesExistingEditor() throws {
+  func testConfiguredCredentialLoadFailurePreservesExistingEditor() async throws {
     let existing = SSHProfileEditorState(operation: .create, form: Self.validForm())
     let state = SSHProfilesPanelState(editor: existing)
     let profile = try Self.profile(
       links: [Self.link(.loginPassword, id: "66666666-6666-6666-6666-666666666666")])
 
-    let presented = state.presentLoadingConfiguredCredentials(
+    let presented = await state.presentLoadingConfiguredCredentials(
       .edit(
         profileID: profile.id,
         expectedRevision: try SSHProfileRevision(profile.profileRevision),
@@ -678,7 +678,7 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
     XCTAssertEqual(state.failureMessage, "Saved credential status could not be loaded.")
   }
 
-  func testStaleCachedSharingCannotSeedEditorForAuthoritativeEditRevision() throws {
+  func testStaleCachedSharingCannotSeedEditorForAuthoritativeEditRevision() async throws {
     let sharedID = "77777777-7777-7777-7777-777777777777"
     let cachedProfile = try Self.profile(
       links: [
@@ -690,7 +690,7 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
     let state = SSHProfilesPanelState(editor: existing)
     var configuredLoadCount = 0
 
-    let presented = state.presentLoadingConfiguredCredentials(
+    let presented = await state.presentLoadingConfiguredCredentials(
       .edit(
         profileID: cachedProfile.id,
         expectedRevision: try SSHProfileRevision(8),

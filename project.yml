@@ -730,6 +730,7 @@ targets:
           - SSHRemoteFilesOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDReceiptDelayProxyTests.swift
           - StorageLaunchBootstrapTests.swift
+          - ViewerStorageCompositionTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - SettingsConfigurationTests.swift
           - SettingsAppearanceTests.swift
@@ -737,6 +738,7 @@ targets:
           - TmuxEventForwarderTests.swift
           - TerminalMetadataTestScheduler.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
+          - TestSupport/SSHCredentialOwnerFixture.swift
           - TestSupport/SSHOpenSSHFixture.swift
           - TestSupport/SSHOpenSSHAcceptanceSupport.swift
           - TestSupport/SSHRemoteCapabilityAcceptanceFixture.swift
@@ -1058,6 +1060,7 @@ targets:
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
+      - IbudoTests/TestSupport/SSHCredentialOwnerFixture.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
@@ -1281,6 +1284,7 @@ targets:
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceHarness.swift
+      - IbudoTests/TestSupport/SSHCredentialOwnerFixture.swift
       - IbudoTests/SSHCredentialPrivacyEvidence.swift
       - IbudoTests/SSHCredentialPrivacyHostedViewEvidence.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceTests.swift

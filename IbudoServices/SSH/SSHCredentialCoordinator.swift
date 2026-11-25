@@ -108,57 +108,57 @@ public struct SSHCredentialPendingDeletionPage: Sendable, Equatable {
 }
 
 public struct SSHCredentialCoordinatorStorage: Sendable {
-  public var preflight: @Sendable (UUID, SSHProfileRevision) throws -> SSHCredentialPreflightOutcome
-  public var recordPendingDeletion: @Sendable (SSHCredentialID) throws -> Void
+  public var preflight: @Sendable (UUID, SSHProfileRevision) async throws -> SSHCredentialPreflightOutcome
+  public var recordPendingDeletion: @Sendable (SSHCredentialID) async throws -> Void
   public var commit:
     @Sendable (
       SSHCredentialProfileOperation, [SSHCredentialLinkMutation]
-    ) throws -> SSHCredentialStorageMutationOutcome
-  public var advanceUpdatedAt: @Sendable (SSHCredentialID) throws -> Void
+    ) async throws -> SSHCredentialStorageMutationOutcome
+  public var advanceUpdatedAt: @Sendable (SSHCredentialID) async throws -> Void
   public var pendingDeletionDrainUpperBound:
-    @Sendable () throws -> SSHCredentialPendingDeletionCursor?
+    @Sendable () async throws -> SSHCredentialPendingDeletionCursor?
   public var pendingDeletionWork:
     @Sendable (
       SSHCredentialPendingDeletionCursor?, SSHCredentialPendingDeletionCursor
-    ) throws -> SSHCredentialPendingDeletionPage
-  public var prepareCleanup: @Sendable (SSHCredentialID) throws -> SSHCredentialCleanupDisposition
-  public var completeCleanup: @Sendable (SSHCredentialID) throws -> Void
-  public var discardPendingDeletion: @Sendable (SSHCredentialID) throws -> Void
+    ) async throws -> SSHCredentialPendingDeletionPage
+  public var prepareCleanup: @Sendable (SSHCredentialID) async throws -> SSHCredentialCleanupDisposition
+  public var completeCleanup: @Sendable (SSHCredentialID) async throws -> Void
+  public var discardPendingDeletion: @Sendable (SSHCredentialID) async throws -> Void
   public var unlink:
     @Sendable (
       UUID, SSHProfileRevision, SSHCredentialPurpose
-    ) throws -> SSHCredentialStorageMutationOutcome
+    ) async throws -> SSHCredentialStorageMutationOutcome
   public var deleteProfile:
     @Sendable (
       UUID, SSHProfileRevision
-    ) throws -> SSHCredentialStorageMutationOutcome
+    ) async throws -> SSHCredentialStorageMutationOutcome
 
   public init(
     preflight:
-      @escaping @Sendable (UUID, SSHProfileRevision) throws -> SSHCredentialPreflightOutcome,
-    recordPendingDeletion: @escaping @Sendable (SSHCredentialID) throws -> Void,
+      @escaping @Sendable (UUID, SSHProfileRevision) async throws -> SSHCredentialPreflightOutcome,
+    recordPendingDeletion: @escaping @Sendable (SSHCredentialID) async throws -> Void,
     commit:
       @escaping @Sendable (
         SSHCredentialProfileOperation, [SSHCredentialLinkMutation]
-      ) throws -> SSHCredentialStorageMutationOutcome,
-    advanceUpdatedAt: @escaping @Sendable (SSHCredentialID) throws -> Void,
+      ) async throws -> SSHCredentialStorageMutationOutcome,
+    advanceUpdatedAt: @escaping @Sendable (SSHCredentialID) async throws -> Void,
     pendingDeletionDrainUpperBound:
-      @escaping @Sendable () throws -> SSHCredentialPendingDeletionCursor?,
+      @escaping @Sendable () async throws -> SSHCredentialPendingDeletionCursor?,
     pendingDeletionWork:
       @escaping @Sendable (
         SSHCredentialPendingDeletionCursor?, SSHCredentialPendingDeletionCursor
-      ) throws -> SSHCredentialPendingDeletionPage,
-    prepareCleanup: @escaping @Sendable (SSHCredentialID) throws -> SSHCredentialCleanupDisposition,
-    completeCleanup: @escaping @Sendable (SSHCredentialID) throws -> Void,
-    discardPendingDeletion: @escaping @Sendable (SSHCredentialID) throws -> Void,
+      ) async throws -> SSHCredentialPendingDeletionPage,
+    prepareCleanup: @escaping @Sendable (SSHCredentialID) async throws -> SSHCredentialCleanupDisposition,
+    completeCleanup: @escaping @Sendable (SSHCredentialID) async throws -> Void,
+    discardPendingDeletion: @escaping @Sendable (SSHCredentialID) async throws -> Void,
     unlink:
       @escaping @Sendable (
         UUID, SSHProfileRevision, SSHCredentialPurpose
-      ) throws -> SSHCredentialStorageMutationOutcome,
+      ) async throws -> SSHCredentialStorageMutationOutcome,
     deleteProfile:
       @escaping @Sendable (
         UUID, SSHProfileRevision
-      ) throws -> SSHCredentialStorageMutationOutcome
+      ) async throws -> SSHCredentialStorageMutationOutcome
   ) {
     self.preflight = preflight
     self.recordPendingDeletion = recordPendingDeletion
@@ -296,7 +296,7 @@ public actor SSHCredentialCoordinator {
     var references: [SSHCredentialPurpose: SSHCredentialID] = [:]
     if case .update(let profileID, let expectedRevision, _) = request.operation {
       do {
-        switch try storage.preflight(profileID, expectedRevision) {
+        switch try await storage.preflight(profileID, expectedRevision) {
         case .available(let revision, let linked) where revision == expectedRevision:
           references = Dictionary(
             uniqueKeysWithValues: linked.map { ($0.purpose, $0.reference.id) })
@@ -339,7 +339,7 @@ public actor SSHCredentialCoordinator {
 
     let commitOutcome: SSHCredentialStorageMutationOutcome
     do {
-      commitOutcome = try storage.commit(
+      commitOutcome = try await storage.commit(
         request.operation,
         orderedLinks(state.links))
     } catch {
@@ -400,7 +400,7 @@ public actor SSHCredentialCoordinator {
     return await committedDeletion(
       operation: .deletePurpose, startedAt: startedAt, touched: [purpose]
     ) {
-      try storage.unlink(profileID, expectedRevision, purpose)
+      try await storage.unlink(profileID, expectedRevision, purpose)
     }
   }
 
@@ -414,7 +414,7 @@ public actor SSHCredentialCoordinator {
     return await committedDeletion(
       operation: .deleteProfile, startedAt: startedAt, touched: []
     ) {
-      try storage.deleteProfile(profileID, expectedRevision)
+      try await storage.deleteProfile(profileID, expectedRevision)
     }
   }
 
@@ -436,7 +436,7 @@ public actor SSHCredentialCoordinator {
     defer { endOperation() }
     let startedAt = clock()
     do {
-      guard let upperBound = try storage.pendingDeletionDrainUpperBound() else {
+      guard let upperBound = try await storage.pendingDeletionDrainUpperBound() else {
         return finish(
           operation: .repairPendingDeletions, startedAt: startedAt,
           result: makeResult(.saved, false, cleanup: .saved, touched: [], outcomes: [:]))
@@ -445,7 +445,7 @@ public actor SSHCredentialCoordinator {
       var cleanupOutcome = SSHCredentialOutcome.saved
       var cleanupCount = 0
       repeat {
-        let page = try storage.pendingDeletionWork(cursor, upperBound)
+        let page = try await storage.pendingDeletionWork(cursor, upperBound)
         guard !page.work.credentialIDs.isEmpty, let nextCursor = page.nextCursor else { break }
         let pageResult = await cleanup(page.work)
         cleanupCount += page.work.credentialIDs.count
@@ -513,7 +513,7 @@ public actor SSHCredentialCoordinator {
       switch keychainResult {
       case .success:
         do {
-          try storage.advanceUpdatedAt(id)
+          try await storage.advanceUpdatedAt(id)
           state.outcomes[mutation.purpose] = .saved
         } catch {
           state.outcomes[mutation.purpose] = .profileSaveFailed
@@ -531,7 +531,7 @@ public actor SSHCredentialCoordinator {
   ) async {
     let id = makeID()
     do {
-      try storage.recordPendingDeletion(id)
+      try await storage.recordPendingDeletion(id)
       state.newClaims.append(id)
     } catch {
       state.outcomes[purpose] = .profileSaveFailed
@@ -547,7 +547,7 @@ public actor SSHCredentialCoordinator {
       state.commitDependentPurposes.insert(purpose)
     case .failure(.duplicateItem):
       do {
-        try storage.discardPendingDeletion(id)
+        try await storage.discardPendingDeletion(id)
         state.newClaims.removeAll { $0 == id }
         state.outcomes[purpose] = .failed
       } catch {
@@ -622,10 +622,10 @@ extension SSHCredentialCoordinator {
     operation: SSHCredentialDiagnosticOperation,
     startedAt: Date,
     touched: [SSHCredentialPurpose],
-    mutation: () throws -> SSHCredentialStorageMutationOutcome
+    mutation: () async throws -> SSHCredentialStorageMutationOutcome
   ) async -> SSHCredentialCoordinationResult {
     do {
-      switch try mutation() {
+      switch try await mutation() {
       case .committed(_, let work):
         let cleanupResult = await cleanup(work)
         let purposeOutcome = touched.isEmpty ? cleanupResult.outcome : cleanupResult.purposeOutcome
@@ -654,14 +654,14 @@ extension SSHCredentialCoordinator {
     var result = SSHCredentialCleanupResult()
     for id in work.credentialIDs {
       do {
-        switch try storage.prepareCleanup(id) {
+        switch try await storage.prepareCleanup(id) {
         case .preserveReferencedItem, .missing:
           continue
         case .deleteItem:
           let deletion = await scheduler.run { [keychain] in keychain.delete(id) }
           switch deletion {
           case .success, .failure(.itemMissing):
-            try storage.completeCleanup(id)
+            try await storage.completeCleanup(id)
           case .failure(let error):
             result.recordFailure(outcome(error))
           }

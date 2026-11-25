@@ -223,7 +223,7 @@ struct SSHProfileExchange: Sendable {
   private func isReadOnly(_ method: String) -> Bool {
     [
       "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
-      "ssh.profiles.invalidDeletionToken", "ssh.import.preview",
+      "ssh.profiles.invalidDeletionToken", "ssh.import.preview", "ssh.credentials.profile",
     ].contains(method)
   }
 

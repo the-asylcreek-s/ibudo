@@ -75,7 +75,7 @@ public struct MainWindowView: View {
     ) async -> SSHProfileEditorCredentialSaveResult
   private let cancelSSHCredentialSaveAuthorization: @MainActor () -> Void
   private let loadConfiguredSSHCredentials:
-    (UUID) throws ->
+    (UUID) async throws ->
       [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
@@ -230,7 +230,7 @@ public struct MainWindowView: View {
       },
     cancelSSHCredentialSaveAuthorization: @escaping @MainActor () -> Void = {},
     loadConfiguredSSHCredentials:
-      @escaping (UUID) throws ->
+      @escaping (UUID) async throws ->
       [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,

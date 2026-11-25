@@ -9,6 +9,23 @@ import XCTest
 
 @MainActor
 final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
+  func testOwnerLinkRemovedAfterAvailabilityRefusesBeforeKeychainRetrieval() async {
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+    var ownerLinks = fixture.links
+    let composition = fixture.makeComposition(verifyCredentialLink: { target in
+      ownerLinks.contains { $0.purpose == target.purpose && $0.credentialID == target.credentialID }
+    })
+    XCTAssertEqual(composition.availability(.loginPassword), .available)
+    ownerLinks.removeAll()
+    XCTAssertEqual(composition.availability(.loginPassword), .available)
+
+    let outcome = await composition.execute(.loginPassword)
+
+    XCTAssertEqual(outcome, .unavailable)
+    XCTAssertTrue(fixture.retrievedCredentialIDs.values.isEmpty)
+    XCTAssertTrue(fixture.deliveries.isEmpty)
+  }
+
   func testProtectedPreflightRejectionDoesNotRetrieveOrDeliver() async {
     let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     let composition = fixture.makeComposition(prepareDelivery: { _, _, _ in nil })
@@ -497,6 +514,7 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
         @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
           SSHSecretInsertionPreparedDelivery?
       )? = nil,
+    verifyCredentialLink: (@MainActor (SSHSecretInsertionTarget) async -> Bool)? = nil,
     awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
   ) -> SSHSecretInsertionRuntimeComposition {
     return SSHSecretInsertionRuntimeComposition(
@@ -522,6 +540,11 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
           guard id == self.profileID else { return [] }
           guard !self.linkReadFails else { throw SSHSecretInsertionFixtureError.invalidMetadata }
           return self.links
+        },
+        verifyCredentialLink: verifyCredentialLink ?? { target in
+          self.profileState == .valid && !self.linkReadFails && self.links.contains {
+            $0.purpose == target.purpose && $0.credentialID == target.credentialID
+          }
         },
         processSnapshot: { id in id == self.paneContentID ? self.processState : nil },
         isFocusRealized: { paneID, windowIdentity in

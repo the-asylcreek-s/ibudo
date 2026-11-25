@@ -9,12 +9,13 @@ import XCTest
 @testable import IbudoServices
 @testable import IbudoStorage
 
+@MainActor
 final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   func testLiveRestartRepairDrainsEveryInitialPageOnceAndRetainsOnlyFailedClaim()
     async throws
   {
-    let database = try migratedTemporaryDatabase()
-    let credentialStore = SSHCredentialStore(database: database)
+    let bootstrap = try migratedTemporaryDatabase()
+    let database = bootstrap.database
     let referencedID = credentialID(1)
     let failedID = credentialID(2)
     let succeedingIDs = (3...6).map(credentialID)
@@ -43,9 +44,12 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     }
     let security = RecordingSSHCredentialSecurityClient(
       deletionStatuses: [failedID: errSecInteractionNotAllowed])
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
     let composition = SSHCredentialRuntimeComposition.live(
-      database: database,
+      service: owner.service,
       keychainStore: keychainStore(security),
+      activityEventStore: owner.activity,
       refreshProfiles: {})
 
     let result = await composition.repairPendingDeletions()
@@ -53,6 +57,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(result.outcome, .keychainCleanupFailed)
     XCTAssertFalse(result.profileLinksCommitted)
     XCTAssertEqual(result.cleanupOutcome, .keychainCleanupFailed)
+    await owner.activity.drain()
     let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 10).first {
       $0.draft.eventType == "ssh.profile.credential_repair"
     })
@@ -60,17 +65,19 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(activity.draft.diagnosticCode, "ssh_profile_credential_repair_keychain_cleanup_failed")
     XCTAssertEqual(security.deletedIDs, [failedID] + succeedingIDs)
     XCTAssertEqual(security.deletedIDs.filter { $0 == failedID }.count, 1)
-    XCTAssertEqual(try pendingDeletionIDs(database), [failedID])
-    XCTAssertEqual(try credentialStore.referenceCount(credentialID: referencedID), 1)
+    let remaining = try await pendingDeletionIDs(owner.service)
+    XCTAssertEqual(remaining, [failedID])
+    let references = try await owner.service.references(profileID: profile.id)
+    XCTAssertEqual(references.map(\.reference.id), [referencedID])
     XCTAssertEqual(security.unexpectedOperationCount, 0)
   }
 
   func testLiveInvalidProfileDeletionCleansSafeExactIDsAndRefreshesOnceOnFailure()
     async throws
   {
-    let database = try migratedTemporaryDatabase()
+    let bootstrap = try migratedTemporaryDatabase()
+    let database = bootstrap.database
     let profileStore = SSHProfileStore(database: database)
-    let credentialStore = SSHCredentialStore(database: database)
     let deletedID = credentialID(11)
     let failedID = credentialID(12)
     let sharedID = credentialID(13)
@@ -83,15 +90,18 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       sharingProfile: sharingProfile,
       credentialIDs: [deletedID, failedID, sharedID],
       database: database)
-    let token = try invalidDeletionToken(
-      try profileStore.invalidDeletionToken(id: invalidProfile.id))
     let security = RecordingSSHCredentialSecurityClient(
       deletionStatuses: [failedID: errSecInteractionNotAllowed])
     let refreshes = Counter()
     let repairScheduler = RepairScheduler()
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
+    let token = try invalidDeletionToken(
+      try await owner.profiles.invalidDeletionToken(id: invalidProfile.id))
     let composition = SSHCredentialRuntimeComposition.live(
-      database: database,
+      service: owner.service,
       keychainStore: keychainStore(security),
+      activityEventStore: owner.activity,
       refreshProfiles: { refreshes.increment() },
       scheduleRepair: repairScheduler.schedule)
 
@@ -102,6 +112,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(result.outcome, .keychainCleanupFailed)
     XCTAssertTrue(result.profileLinksCommitted)
     XCTAssertEqual(result.cleanupOutcome, .keychainCleanupFailed)
+    await owner.activity.drain()
     let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 10).first {
       $0.draft.eventType == "ssh.profile.deleteInvalid"
     })
@@ -115,18 +126,181 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(Set(security.deletedIDs), [deletedID, failedID])
     XCTAssertEqual(security.deletedIDs.count, 2)
     XCTAssertFalse(security.deletedIDs.contains(sharedID))
-    XCTAssertNil(try profileStore.profile(id: invalidProfile.id))
-    XCTAssertNotNil(try profileStore.profile(id: sharingProfile.id))
-    XCTAssertEqual(try credentialStore.referenceCount(credentialID: sharedID), 1)
-    XCTAssertEqual(try pendingDeletionIDs(database), [failedID])
+    let deleted = try await owner.service.profile(id: invalidProfile.id)
+    XCTAssertNil(deleted)
+    let references = try await owner.service.references(profileID: sharingProfile.id)
+    XCTAssertEqual(references.map(\.reference.id), [sharedID])
+    let remaining = try await pendingDeletionIDs(owner.service)
+    XCTAssertEqual(remaining, [failedID])
     XCTAssertEqual(security.unexpectedOperationCount, 0)
   }
 
-  func testLiveCredentialSaveRecordsCreateAndUpdateWithoutSecretPayloads() async throws {
-    let database = try migratedTemporaryDatabase()
-    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
+  func testLinkedCreateReplaceDeleteAndRepairWithSwiftDatabaseClosed() async throws {
+    let bootstrap = try migratedTemporaryDatabase()
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
+    try bootstrap.database.close()
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:], acceptsWrites: true)
     let composition = SSHCredentialRuntimeComposition.live(
-      database: database, keychainStore: keychainStore(security), refreshProfiles: {})
+      service: owner.service, keychainStore: keychainStore(security),
+      activityEventStore: owner.activity, refreshProfiles: {})
+    let draft = try SSHProfileEditableDraft(displayName: "Linked RPC fixture", address: "fixture.invalid")
+    let created = await composition.saveWithAuthoritativeProfile(
+      try SSHCredentialProfileSaveRequest(operation: .create(draft),
+        credentials: SSHCredentialCoordinationRequest(mutations: [
+          SSHCredentialFormMutation(purpose: .loginPassword, changeIntent: .create,
+            secret: SSHCredentialSecret(validating: "initial-fixture-value"))
+        ])))
+    XCTAssertEqual(created.coordinationResult.outcome, .saved)
+    let original = try XCTUnwrap(created.authoritativeProfile)
+    let id = try XCTUnwrap(original.credentialLinks.first?.credentialID)
+    let before = try await owner.service.references(profileID: original.id)
+    let request = try SSHCredentialProfileSaveRequest(
+      operation: .update(profileID: original.id, expectedRevision: SSHProfileRevision(original.profileRevision), draft: draft),
+      credentials: SSHCredentialCoordinationRequest(mutations: [
+        SSHCredentialFormMutation(purpose: .loginPassword, changeIntent: .replace,
+          secret: SSHCredentialSecret(validating: "replacement-fixture-value"))
+      ]))
+    let update = await composition.saveWithAuthoritativeProfile(request)
+    XCTAssertEqual(update.coordinationResult.outcome, .saved)
+    let profile = try XCTUnwrap(update.authoritativeProfile)
+    XCTAssertEqual(profile.credentialLinks, original.credentialLinks)
+    let after = try await owner.service.references(profileID: original.id)
+    XCTAssertGreaterThan(try XCTUnwrap(after.first?.reference.updatedAt),
+      try XCTUnwrap(before.first?.reference.updatedAt))
+
+    let stale = await composition.save(request)
+    XCTAssertEqual(stale.outcome, .staleProfile)
+    XCTAssertEqual(security.replacementCount, 1)
+    let deleted = await composition.deleteProfile(
+      profileID: original.id, expectedRevision: try SSHProfileRevision(profile.profileRevision))
+    XCTAssertEqual(deleted.outcome, .saved)
+    XCTAssertEqual(security.deletedIDs, [id])
+    let remaining = try await owner.service.profile(id: original.id)
+    XCTAssertNil(remaining)
+    let pending = try await pendingDeletionIDs(owner.service)
+    XCTAssertTrue(pending.isEmpty)
+    await owner.activity.drain()
+  }
+
+  func testSaveRecoversCommittedProfileAfterLosingFirstReceiptPage() async throws {
+    try await checkSaveWithLostReceiptPages(pageFailures: 1, expectedOutcome: .saved)
+  }
+
+  func testStillUnknownSavePreservesKeychainItemReferencedByOwner() async throws {
+    try await checkSaveWithLostReceiptPages(pageFailures: 2, expectedOutcome: .profileSaveFailed)
+  }
+
+  // Go commits before it marks the receipt completed, so recovery can first observe `running`.
+  func testSaveRecoveryWaitsForARunningReceiptAfterLosingSubmitAndStatus() async throws {
+    try await checkSaveWithLostReceiptPages(
+      faults: .init(submitFailures: 1, statusFailures: 1, runningStatuses: 1),
+      expectedOutcome: .saved)
+  }
+
+  private func checkSaveWithLostReceiptPages(
+    pageFailures: Int, expectedOutcome: SSHCredentialOutcome
+  ) async throws {
+    try await checkSaveWithLostReceiptPages(
+      faults: .init(pageFailures: pageFailures), expectedOutcome: expectedOutcome)
+  }
+
+  private func checkSaveWithLostReceiptPages(
+    faults: LosingCredentialReceiptPages.Faults, expectedOutcome: SSHCredentialOutcome
+  ) async throws {
+    let bootstrap = try migratedTemporaryDatabase()
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
+    try bootstrap.database.close()
+    let socket = try XCTUnwrap(owner.process.environment?["IBUDO_CREDENTIAL_FIXTURE_SOCKET"])
+    let transport = LosingCredentialReceiptPages(socketPath: socket, faults: faults)
+    let service = ServerSSHCredentialService(
+      client: ServerServiceClient(transport: transport), owner: try await owner.profiles.identity())
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:], acceptsWrites: true)
+    let composition = SSHCredentialRuntimeComposition.live(
+      service: service, keychainStore: keychainStore(security),
+      activityEventStore: owner.activity, refreshProfiles: {})
+    let draft = try SSHProfileEditableDraft(displayName: "Lost receipt fixture", address: "fixture.invalid")
+    let request = try SSHCredentialProfileSaveRequest(
+      operation: .create(draft),
+      credentials: SSHCredentialCoordinationRequest(mutations: [
+        SSHCredentialFormMutation(purpose: .loginPassword, changeIntent: .create,
+          secret: SSHCredentialSecret(validating: "receipt-fixture-value"))
+      ]))
+
+    let result = await composition.saveWithAuthoritativeProfile(request)
+
+    let listed = try await owner.profiles.profiles().value
+    XCTAssertEqual(listed.count, 1)
+    guard case .valid(let committed) = listed.first else {
+      return XCTFail("The owner must have committed the profile before the response was lost")
+    }
+    XCTAssertEqual(result.coordinationResult.outcome, expectedOutcome)
+    if expectedOutcome == .saved {
+      XCTAssertTrue(result.coordinationResult.profileLinksCommitted)
+      XCTAssertEqual(result.authoritativeProfile, committed)
+    } else {
+      XCTAssertFalse(result.coordinationResult.profileLinksCommitted)
+      XCTAssertNil(result.authoritativeProfile)
+      XCTAssertEqual(result.coordinationResult.cleanupOutcome, .saved)
+      // Exercise repair with a pending row as well as the adopted claim in the failed save.
+      let id = try XCTUnwrap(committed.credentialLinks.first?.credentialID)
+      try await owner.service.recordPendingDeletion(id)
+      let repaired = await composition.repairPendingDeletions()
+      XCTAssertEqual(repaired.outcome, .saved)
+      let pending = try await pendingDeletionIDs(owner.service)
+      XCTAssertTrue(pending.isEmpty)
+    }
+    let id = try XCTUnwrap(committed.credentialLinks.first?.credentialID)
+    XCTAssertTrue(security.contains(id))
+    XCTAssertTrue(security.deletedIDs.isEmpty)
+    let calls = await transport.calls
+    let remaining = await transport.faults
+    XCTAssertEqual(remaining, .init(), "Every injected fault must have fired")
+    if faults.pageFailures > 0 {
+      XCTAssertEqual(calls["ssh.exchange.submit"], 1)
+      XCTAssertEqual(calls["ssh.exchange.status"], 1)
+      XCTAssertEqual(calls["ssh.exchange.page"], 2)
+    }
+    XCTAssertEqual(calls["ssh.exchange.release", default: 0], expectedOutcome == .saved ? 1 : 0)
+    await owner.activity.drain()
+  }
+
+  func testRepairRetriesMissingKeychainItemAfterOwnerRestart() async throws {
+    let bootstrap = try migratedTemporaryDatabase()
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
+    try bootstrap.database.close()
+    let id = credentialID(55)
+    try await owner.service.recordPendingDeletion(id)
+    let disposition = try await owner.service.prepareCleanup(id)
+    XCTAssertEqual(disposition, .deleteItem)
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:], acceptsWrites: true)
+    let keychain = keychainStore(security)
+    try keychain.add(id: id, secret: Data("fixture".utf8))
+    try keychain.delete(id: id)
+    // The first Keychain deletion succeeded before the old owner received completion.
+    owner.stop()
+    let restarted = try await SSHCredentialOwnerFixture(bootstrap, stateRoot: owner.root)
+    defer { restarted.stop() }
+    let repaired = await SSHCredentialRuntimeComposition.live(
+      service: restarted.service, keychainStore: keychain,
+      activityEventStore: restarted.activity, refreshProfiles: {}).repairPendingDeletions()
+    XCTAssertEqual(repaired.outcome, .saved)
+    XCTAssertEqual(security.deletedIDs, [id, id])
+    let remaining = try await pendingDeletionIDs(restarted.service)
+    XCTAssertTrue(remaining.isEmpty)
+    await restarted.activity.drain()
+  }
+
+  func testLiveCredentialSaveRecordsCreateAndUpdateWithoutSecretPayloads() async throws {
+    let bootstrap = try migratedTemporaryDatabase()
+    let database = bootstrap.database
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
+    let composition = SSHCredentialRuntimeComposition.live(
+      service: owner.service, keychainStore: keychainStore(security), activityEventStore: owner.activity, refreshProfiles: {})
     let draft = try SSHProfileEditableDraft(displayName: "Activity fixture", address: "fixture.invalid")
     let credentials = try SSHCredentialCoordinationRequest(mutations: [])
     let created = await composition.saveWithAuthoritativeProfile(
@@ -137,6 +311,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
         expectedRevision: SSHProfileRevision(profile.profileRevision), draft: draft),
         credentials: credentials))
     XCTAssertTrue(updated.coordinationResult.profileLinksCommitted)
+    await owner.activity.drain()
     let events = try ActivityEventStore(database: database).recent(limit: 10)
     XCTAssertEqual(Set(events.map { $0.draft.eventType }), ["ssh.profile.create", "ssh.profile.update"])
     for event in events {
@@ -148,10 +323,13 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   }
 
   func testLiveSaveRetainsCommittedProfileAndReportsFailedCredentialChange() async throws {
-    let database = try migratedTemporaryDatabase()
+    let bootstrap = try migratedTemporaryDatabase()
+    let database = bootstrap.database
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:])
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
     let composition = SSHCredentialRuntimeComposition.live(
-      database: database, keychainStore: keychainStore(security), refreshProfiles: {})
+      service: owner.service, keychainStore: keychainStore(security), activityEventStore: owner.activity, refreshProfiles: {})
     let draft = try SSHProfileEditableDraft(displayName: "Partial save", address: "fixture.invalid")
     let credentials = try SSHCredentialCoordinationRequest(mutations: [
       SSHCredentialFormMutation(purpose: .loginPassword, changeIntent: .create,
@@ -160,6 +338,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     let result = await composition.saveWithAuthoritativeProfile(
       try SSHCredentialProfileSaveRequest(operation: .create(draft), credentials: credentials))
     XCTAssertTrue(result.coordinationResult.profileLinksCommitted)
+    await owner.activity.drain()
     let activity = try XCTUnwrap(ActivityEventStore(database: database).recent(limit: 1).first)
     XCTAssertEqual(activity.draft.status, .succeeded)
     XCTAssertEqual(activity.draft.severity, .warning)
@@ -368,17 +547,15 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       purposeOutcomes: [])
   }
 
-  private func migratedTemporaryDatabase() throws -> AppDatabase {
+  private func migratedTemporaryDatabase() throws -> DatabaseBootstrapResult {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("ssh-credential-runtime-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let database = try AppDatabase.open(at: directory.appendingPathComponent("ibudo.sqlite"))
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    addTeardownBlock {
-      try? database.queue.close()
-      try? FileManager.default.removeItem(at: directory)
-    }
-    return database
+    let result = try DatabaseBootstrapper(
+      pathResolver: .testing(databaseURL: directory.appendingPathComponent("ibudo.sqlite"))
+    ).bootstrap()
+    addTeardownBlock { try? result.database.close() }
+    return result
   }
 
   private func makeProfile(id: UUID, name: String) throws -> SSHProfile {
@@ -406,13 +583,9 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       accessControlFactory: { _, _ in NSObject() })
   }
 
-  private func pendingDeletionIDs(_ database: AppDatabase) throws -> [SSHCredentialID] {
-    try database.queue.read { db in
-      try String.fetchAll(
-        db,
-        sql: "SELECT credential_id FROM ssh_credential_pending_deletions ORDER BY credential_id"
-      ).compactMap(UUID.init(uuidString:)).map(SSHCredentialID.init)
-    }
+  private func pendingDeletionIDs(_ service: ServerSSHCredentialService) async throws -> [SSHCredentialID] {
+    guard let bound = try await service.pendingDeletionDrainUpperBound() else { return [] }
+    return try await service.pendingDeletionWork(after: nil, through: bound).work.credentialIDs
   }
 
   private func invalidDeletionToken(
@@ -469,11 +642,15 @@ private enum SSHCredentialRuntimeCompositionTestError: Error {
 private final class RecordingSSHCredentialSecurityClient: @unchecked Sendable {
   private let lock = NSLock()
   private let deletionStatuses: [SSHCredentialID: OSStatus]
+  private let acceptsWrites: Bool
+  private var replacements = 0
+  private var items: Set<SSHCredentialID> = []
   private var recordedDeletedIDs: [SSHCredentialID] = []
   private var recordedUnexpectedOperationCount = 0
 
-  init(deletionStatuses: [SSHCredentialID: OSStatus]) {
+  init(deletionStatuses: [SSHCredentialID: OSStatus], acceptsWrites: Bool = false) {
     self.deletionStatuses = deletionStatuses
+    self.acceptsWrites = acceptsWrites
   }
 
   var deletedIDs: [SSHCredentialID] {
@@ -484,11 +661,25 @@ private final class RecordingSSHCredentialSecurityClient: @unchecked Sendable {
     lock.withLock { recordedUnexpectedOperationCount }
   }
 
+  var replacementCount: Int { lock.withLock { replacements } }
+
+  func contains(_ id: SSHCredentialID) -> Bool { lock.withLock { items.contains(id) } }
+
   var client: SSHCredentialSecurityClient {
     SSHCredentialSecurityClient(
-      add: { [self] _ in unexpectedOperation() },
+      add: { [self] query in
+        guard acceptsWrites, let id = credentialID(query) else { return unexpectedOperation() }
+        return lock.withLock { items.insert(id).inserted ? errSecSuccess : errSecDuplicateItem }
+      },
       copyMatching: { [self] _ in (unexpectedOperation(), nil) },
-      update: { [self] _, _ in unexpectedOperation() },
+      update: { [self] query, _ in
+        guard acceptsWrites, let id = credentialID(query) else { return unexpectedOperation() }
+        return lock.withLock {
+          guard items.contains(id) else { return errSecItemNotFound }
+          replacements += 1
+          return errSecSuccess
+        }
+      },
       delete: { [self] query in delete(query) })
   }
 
@@ -497,13 +688,65 @@ private final class RecordingSSHCredentialSecurityClient: @unchecked Sendable {
     return errSecInternalError
   }
 
+  private func credentialID(_ query: [CFString: Any]) -> SSHCredentialID? {
+    (query[kSecAttrAccount] as? String).flatMap(UUID.init(uuidString:)).map(SSHCredentialID.init)
+  }
+
   private func delete(_ query: [CFString: Any]) -> OSStatus {
-    guard let account = query[kSecAttrAccount] as? String,
-      let rawID = UUID(uuidString: account)
-    else { return unexpectedOperation() }
-    let id = SSHCredentialID(rawID)
-    lock.withLock { recordedDeletedIDs.append(id) }
-    return deletionStatuses[id] ?? errSecSuccess
+    guard let id = credentialID(query) else { return unexpectedOperation() }
+    return lock.withLock {
+      recordedDeletedIDs.append(id)
+      if let status = deletionStatuses[id] { return status }
+      return acceptsWrites && items.remove(id) == nil ? errSecItemNotFound : errSecSuccess
+    }
+  }
+}
+
+private actor LosingCredentialReceiptPages: ServerServiceTransport {
+  /// Each count applies to the next matching replies after the owner has handled the request.
+  struct Faults: Equatable, Sendable {
+    var submitFailures = 0
+    var statusFailures = 0
+    var runningStatuses = 0
+    var pageFailures = 0
+  }
+
+  private let transport: UnixServerServiceTransport
+  private(set) var faults: Faults
+  private(set) var calls: [String: Int] = [:]
+
+  init(socketPath: String, faults: Faults) {
+    transport = UnixServerServiceTransport(socketPath: socketPath)
+    self.faults = faults
+  }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    struct Envelope: Decodable {
+      struct Service: Decodable { let method: String }
+      let service: Service
+    }
+    let method = try JSONDecoder().decode(Envelope.self, from: request).service.method
+    calls[method, default: 0] += 1
+    let reply = try await transport.exchange(request, timeout: timeout)
+    switch method {
+    case "ssh.exchange.submit" where faults.submitFailures > 0:
+      faults.submitFailures -= 1
+      throw ServerServiceError.disconnected
+    case "ssh.exchange.status" where faults.statusFailures > 0:
+      faults.statusFailures -= 1
+      throw ServerServiceError.disconnected
+    case "ssh.exchange.status" where faults.runningStatuses > 0:
+      let text = try XCTUnwrap(String(data: reply, encoding: .utf8))
+      guard text.contains(#""state":"completed""#) else { return reply }
+      faults.runningStatuses -= 1
+      return Data(
+        text.replacingOccurrences(of: #""state":"completed""#, with: #""state":"running""#).utf8)
+    case "ssh.exchange.page" where faults.pageFailures > 0:
+      faults.pageFailures -= 1
+      throw ServerServiceError.disconnected
+    default:
+      return reply
+    }
   }
 }
 
