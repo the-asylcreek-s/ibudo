@@ -191,15 +191,29 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     try await checkSaveWithLostReceiptPages(pageFailures: 2, expectedOutcome: .profileSaveFailed)
   }
 
+  // Go commits before it marks the receipt completed, so recovery can first observe `running`.
+  func testSaveRecoveryWaitsForARunningReceiptAfterLosingSubmitAndStatus() async throws {
+    try await checkSaveWithLostReceiptPages(
+      faults: .init(submitFailures: 1, statusFailures: 1, runningStatuses: 1),
+      expectedOutcome: .saved)
+  }
+
   private func checkSaveWithLostReceiptPages(
     pageFailures: Int, expectedOutcome: SSHCredentialOutcome
+  ) async throws {
+    try await checkSaveWithLostReceiptPages(
+      faults: .init(pageFailures: pageFailures), expectedOutcome: expectedOutcome)
+  }
+
+  private func checkSaveWithLostReceiptPages(
+    faults: LosingCredentialReceiptPages.Faults, expectedOutcome: SSHCredentialOutcome
   ) async throws {
     let bootstrap = try migratedTemporaryDatabase()
     let owner = try await SSHCredentialOwnerFixture(bootstrap)
     defer { owner.stop() }
     try bootstrap.database.close()
     let socket = try XCTUnwrap(owner.process.environment?["IBUDO_CREDENTIAL_FIXTURE_SOCKET"])
-    let transport = LosingCredentialReceiptPages(socketPath: socket, pageFailures: pageFailures)
+    let transport = LosingCredentialReceiptPages(socketPath: socket, faults: faults)
     let service = ServerSSHCredentialService(
       client: ServerServiceClient(transport: transport), owner: try await owner.profiles.identity())
     let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:], acceptsWrites: true)
@@ -241,9 +255,13 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     XCTAssertTrue(security.contains(id))
     XCTAssertTrue(security.deletedIDs.isEmpty)
     let calls = await transport.calls
-    XCTAssertEqual(calls["ssh.exchange.submit"], 1)
-    XCTAssertEqual(calls["ssh.exchange.status"], 1)
-    XCTAssertEqual(calls["ssh.exchange.page"], 2)
+    let remaining = await transport.faults
+    XCTAssertEqual(remaining, .init(), "Every injected fault must have fired")
+    if faults.pageFailures > 0 {
+      XCTAssertEqual(calls["ssh.exchange.submit"], 1)
+      XCTAssertEqual(calls["ssh.exchange.status"], 1)
+      XCTAssertEqual(calls["ssh.exchange.page"], 2)
+    }
     XCTAssertEqual(calls["ssh.exchange.release", default: 0], expectedOutcome == .saved ? 1 : 0)
     await owner.activity.drain()
   }
@@ -685,13 +703,21 @@ private final class RecordingSSHCredentialSecurityClient: @unchecked Sendable {
 }
 
 private actor LosingCredentialReceiptPages: ServerServiceTransport {
+  /// Each count applies to the next matching replies after the owner has handled the request.
+  struct Faults: Equatable, Sendable {
+    var submitFailures = 0
+    var statusFailures = 0
+    var runningStatuses = 0
+    var pageFailures = 0
+  }
+
   private let transport: UnixServerServiceTransport
-  private var pageFailures: Int
+  private(set) var faults: Faults
   private(set) var calls: [String: Int] = [:]
 
-  init(socketPath: String, pageFailures: Int) {
+  init(socketPath: String, faults: Faults) {
     transport = UnixServerServiceTransport(socketPath: socketPath)
-    self.pageFailures = pageFailures
+    self.faults = faults
   }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
@@ -702,11 +728,25 @@ private actor LosingCredentialReceiptPages: ServerServiceTransport {
     let method = try JSONDecoder().decode(Envelope.self, from: request).service.method
     calls[method, default: 0] += 1
     let reply = try await transport.exchange(request, timeout: timeout)
-    if method == "ssh.exchange.page", pageFailures > 0 {
-      pageFailures -= 1
+    switch method {
+    case "ssh.exchange.submit" where faults.submitFailures > 0:
+      faults.submitFailures -= 1
       throw ServerServiceError.disconnected
+    case "ssh.exchange.status" where faults.statusFailures > 0:
+      faults.statusFailures -= 1
+      throw ServerServiceError.disconnected
+    case "ssh.exchange.status" where faults.runningStatuses > 0:
+      let text = try XCTUnwrap(String(data: reply, encoding: .utf8))
+      guard text.contains(#""state":"completed""#) else { return reply }
+      faults.runningStatuses -= 1
+      return Data(
+        text.replacingOccurrences(of: #""state":"completed""#, with: #""state":"running""#).utf8)
+    case "ssh.exchange.page" where faults.pageFailures > 0:
+      faults.pageFailures -= 1
+      throw ServerServiceError.disconnected
+    default:
+      return reply
     }
-    return reply
   }
 }
 

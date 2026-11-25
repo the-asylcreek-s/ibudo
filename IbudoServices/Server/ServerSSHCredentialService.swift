@@ -235,7 +235,8 @@ public struct ServerSSHCredentialService: Sendable {
         method: "ssh.credentials.\(method)", payload: request, returning: type
       ).value
     } catch ServerSSHExchangeError.unconfirmed(let operationID) {
-      let receipt = try await exchange.receipt(id: operationID)
+      // Submit can be unconfirmed before Go marks the committed receipt completed.
+      let receipt = try await exchange.receipt(id: operationID, waitingForCompletion: true)
       return try await exchange.result(receipt, returning: type).value
     }
   }
