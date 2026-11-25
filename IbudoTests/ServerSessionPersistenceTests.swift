@@ -557,6 +557,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var exchanges: [String: Exchange] = [:]
   private var revision: UInt64 = 1
   private var replacementEpoch: String?
+  private var terminalExitPolicy: TerminalLastPaneExitPolicy?
   private(set) var waits: [UInt64] = []
   private var waiters: [String: CheckedContinuation<UInt64, Error>] = [:]
   private var nextPausedPageMethod: String?
@@ -583,6 +584,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   func wakeAfterNextWrite() { publishOwnWrite = true }
 
   func enqueueReply(_ reply: Reply) { replies.append(reply) }
+
+  func setTerminalExitPolicy(_ policy: TerminalLastPaneExitPolicy) {
+    terminalExitPolicy = policy
+  }
 
   func setReplies(_ replies: [Reply]) { self.replies = replies }
 
@@ -652,9 +657,15 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
     switch operation {
     case "server.info":
-      return try envelopeReply(
-        requestID, result: ["hostname": "mini", "home": "/remote-home", "os": "darwin",
-                            "methods": Array(ServerSessionService.methods), "hostDefaults": true])
+      var info: [String: Any] = [
+        "hostname": "mini", "home": "/remote-home", "os": "darwin",
+        "methods": ServerSessionService.methods.sorted(), "hostDefaults": true,
+      ]
+      if let terminalExitPolicy {
+        info["methods"] = ServerSessionService.methods.sorted() + ["terminal.policy.set"]
+        info["whenLastPaneExits"] = terminalExitPolicy.rawValue
+      }
+      return try envelopeReply(requestID, result: info)
     case "changes.wait":
       if snippetListReleased {
         snippetObservationStarted = true

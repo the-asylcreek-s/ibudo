@@ -40,6 +40,7 @@ public struct ServerInfo: Decodable, Sendable {
   public let methods: [String]
   public let directOwnerGUI: Bool?
   public let hostDefaults: Bool?
+  public let whenLastPaneExits: TerminalLastPaneExitPolicy?
   public let sessionLayoutCleanup: Bool?
 }
 

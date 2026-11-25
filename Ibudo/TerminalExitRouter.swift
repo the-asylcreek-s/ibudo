@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -63,11 +64,35 @@ final class TerminalExitRouter {
     self.focusPane = focusPane
   }
 
+  func withForwardedExitPolicy(
+    for paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
+    handshake: ServerHandshake, perform: @escaping @MainActor (TerminalLastPaneExitPolicy?) -> Void
+  ) {
+    guard handshake.info.methods.contains("terminal.policy.set"),
+      let exit = context(for: paneID), exit.paneCount == 1, !exit.closePending,
+      !(exit.isSavedSSHProfile && report.status == .exited(code: 255))
+    else {
+      perform(lastPaneExitPolicy)
+      return
+    }
+    Task {
+      let current = try? await service.client.handshake(expectedServerID: service.serverID)
+      guard let current, current.cursor.identity == service.identity else {
+        perform(nil)
+        return
+      }
+      perform(current.info.whenLastPaneExits ?? .default)
+    }
+  }
+
   func handleExit(paneContentID: PaneContentID, status: TerminalProcessExitStatus) {
     handleExit(paneContentID: paneContentID, report: .statusOnly(status))
   }
 
-  func handleExit(paneContentID: PaneContentID, report: TerminalProcessExitReport) {
+  func handleExit(
+    paneContentID: PaneContentID, report: TerminalProcessExitReport,
+    policy: TerminalLastPaneExitPolicy? = nil
+  ) {
     registry.recordSSHProcessExit(paneContentID, report: report)
     guard let exitContext = context(for: paneContentID) else {
       registry.processExited(paneContentID, report: report)
@@ -92,7 +117,7 @@ final class TerminalExitRouter {
       return
     }
 
-    switch lastPaneExitPolicy {
+    switch policy ?? lastPaneExitPolicy {
     case .newTerminal:
       replaceExitedPane(exitContext, report: report)
     case .closeWorkspaceTab:
@@ -312,7 +337,7 @@ final class TerminalExitRouter {
           removedTerminalPaneIDs: [exitContext.paneContentID]
         )
       )
-    case .paneNotFound, .notTerminal:
+    case .paneNotFound, .notTerminal, .duplicatePaneContentID:
       registry.processExited(exitContext.paneContentID, report: report)
       return
     }

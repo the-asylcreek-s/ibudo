@@ -5,13 +5,96 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
-import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
 
 @MainActor
 final class TerminalConfigReloadCoordinatorTests: XCTestCase {
+  func testPublishedPolicyMatchesLocalLaunchForConfiguredInputs() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("tp-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    let localCWD = root.appendingPathComponent("local", isDirectory: true)
+    let forwardedCWD = root.appendingPathComponent("forwarded", isDirectory: true)
+    try FileManager.default.createDirectory(at: localCWD, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: forwardedCWD, withIntermediateDirectories: true)
+    let script = root.appendingPathComponent("launch.sh")
+    try #"""
+      printf '%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$POLICY_MARKER" "$LANG" "$GHOSTTY_RESOURCES_DIR" "$ZDOTDIR" > result.tmp
+      mv result.tmp result
+      """#.write(to: script, atomically: true, encoding: .utf8)
+    let ghostty = root.appendingPathComponent("ghostty.conf")
+    try """
+      command = direct:/bin/sh \(script.path) alpha beta
+      env = POLICY_MARKER=configured
+      env = LANG=en_US.UTF-8
+      """.write(to: ghostty, atomically: true, encoding: .utf8)
+    let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
+    try """
+      [ghostty]
+      config_path = "\(ghostty.path)"
+      [terminal]
+      when_last_pane_exits = "close_workspace_tab"
+      [terminal.profile.global]
+      shell_integration = false
+      """.write(to: paths.configURL, atomically: true, encoding: .utf8)
+    let config = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root)).bootstrap()
+    let bridge = TerminalConfigRuntimeBridge()
+    let policy = try bridge.ownerPolicy(configuration: config)
+    let policyData = try JSONEncoder().encode(policy)
+    try policyData.write(to: root.appendingPathComponent("terminal-policy.json"), options: .atomic)
+    let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: policyData) as? [String: Any])
+    XCTAssertEqual(payload["whenLastPaneExits"] as? String, "close_workspace_tab")
+    XCTAssertEqual(payload["shellIntegration"] as? Bool, false)
+
+    let helper = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent(".build/terminal-server/IbudoTerminalServer.app/Contents/MacOS/terminal-server")
+    let socket = root.appendingPathComponent("s").path
+    let server = Process()
+    server.executableURL = helper
+    server.arguments = ["--socket", socket, "--state-dir", root.path]
+    server.environment = ["HOME": root.path, "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin", "LANG": "C"]
+    try server.run()
+    defer {
+      if server.isRunning { server.terminate() }
+      server.waitUntilExit()
+    }
+    let local = LocalServerService(socketPath: socket, start: { ("fixture", false) })
+    let effective = bridge.resolve(paneContent: terminalPane(), environment: [:], configuration: config)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .local(local), makeServerStatusView: { _, _, _ in NSView() },
+      shellIntegrationResourcesURL: root, shellIntegrationProcessEnvironment: [
+        "HOME": root.path, "SHELL": "/bin/zsh", "PATH": "/usr/bin:/bin",
+      ], shellIntegrationFileExists: { _ in true })
+    _ = adapter.prepare(LocalTerminalLaunchRequest(
+      workspaceTabID: "tab", paneContentID: "local", paneIndex: 1,
+      requestedCWD: localCWD.path, effectiveConfiguration: effective))
+    defer { adapter.destroy("local") }
+    let session = try XCTUnwrap(adapter.handles["local"]?.localServerSession)
+    try await eventually { FileManager.default.fileExists(atPath: socket) }
+    session.attachSurface()
+    session.resizeRequested(.init(
+      columns: 80, rows: 24, widthPixels: 640, heightPixels: 384,
+      cellWidthPixels: 8, cellHeightPixels: 16))
+    session.acknowledge(columns: 80, rows: 24)
+    let stream = try LocalServerConnection(path: socket)
+    defer { stream.stop() }
+    stream.send([
+      "op": "attach", "backend": "ghostty", "terminalID": "forwarded", "hostDefaults": true,
+      "cwd": forwardedCWD.path, "cols": 80, "rows": 24,
+    ])
+    let localResult = localCWD.appendingPathComponent("result")
+    let forwardedResult = forwardedCWD.appendingPathComponent("result")
+    try await eventually {
+      FileManager.default.fileExists(atPath: localResult.path)
+        && FileManager.default.fileExists(atPath: forwardedResult.path)
+    }
+    let localInputs = try String(contentsOf: localResult, encoding: .utf8)
+    XCTAssertEqual(localInputs, "alpha|beta|configured|en_US.UTF-8||\n")
+    XCTAssertEqual(try String(contentsOf: forwardedResult, encoding: .utf8), localInputs)
+  }
+
   func testBridgeReportsMissingImportedGhosttyConfigWithoutRenderingConfigFile() throws {
     var config = IbudoConfig.defaults
     config.ghostty.configPath = "/missing/ghostty/config"

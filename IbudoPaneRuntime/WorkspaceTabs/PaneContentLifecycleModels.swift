@@ -19,6 +19,7 @@ public enum WorkspaceTabTerminalReplacementResult: Equatable, Sendable {
   case replaced(oldPaneContentID: PaneContentID, newPaneContentID: PaneContentID)
   case paneNotFound(PaneContentID)
   case notTerminal(PaneContentID)
+  case duplicatePaneContentID(PaneContentID)
 }
 
 public enum PaneContentMoveResult: Equatable, Sendable {

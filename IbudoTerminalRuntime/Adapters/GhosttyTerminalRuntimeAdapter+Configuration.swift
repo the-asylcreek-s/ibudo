@@ -97,7 +97,14 @@ extension GhosttyTerminalRuntimeAdapter {
     )
   }
 
-  internal func configSource(
+  public static func resolveHostConfiguration(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> TerminalResolvedHostConfiguration? {
+    TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
+      .resolvedHostConfiguration
+  }
+
+  internal static func configSource(
     for configuration: EffectiveTerminalConfiguration
   ) -> TerminalController.ConfigSource {
     guard configuration.usesRecursiveConfigSandwich else {

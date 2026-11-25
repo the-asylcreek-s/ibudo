@@ -44,7 +44,6 @@ final class ForwardedWorkspaceGraph {
   private let focus = PaneKeyboardFocusState()
   private let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
-  private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   private let restoredWindow: RestoredSessionWindow?
   private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
@@ -124,7 +123,7 @@ final class ForwardedWorkspaceGraph {
   private lazy var terminalExitRouter = TerminalExitRouter(
     store: workspaceStore.selectedTabStore, registry: terminalRuntimeRegistry,
     bootstrap: terminalBootstrap, bonsplitSurfaceRegistry: surfaceRegistry,
-    lastPaneExitPolicy: lastPaneExitPolicy, runtimeTraceRecorder: trace,
+    lastPaneExitPolicy: handshake.info.whenLastPaneExits ?? .default, runtimeTraceRecorder: trace,
     fallbackCWD: handshake.info.home,
     paneOwnerProvider: { [workspaceStore] in workspaceStore.workspace(containingPaneContentID: $0)
     },
@@ -181,7 +180,6 @@ final class ForwardedWorkspaceGraph {
     self.onReconnect = onReconnect
     self.browserWebViewFactory = browserWebViewFactory
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
-    lastPaneExitPolicy = configuration?.config.terminal.whenLastPaneExits ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
     terminateDetachedTerminal = { paneID in
@@ -223,12 +221,15 @@ final class ForwardedWorkspaceGraph {
     }
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
       guard let self, !retired else { return }
-      if sessionPersistenceCoordinator.acceptsStructuralActions {
-        withRoutedPaneClose {
-          terminalExitRouter.handleExit(paneContentID: paneID, report: report)
+      terminalExitRouter.withForwardedExitPolicy(
+        for: paneID, report: report, service: service, handshake: handshake
+      ) { [weak self] policy in
+        guard let self, !retired else { return }
+        if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
+          withRoutedPaneClose { terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy) }
+        } else {
+          terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
         }
-      } else {
-        terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
       }
     }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {

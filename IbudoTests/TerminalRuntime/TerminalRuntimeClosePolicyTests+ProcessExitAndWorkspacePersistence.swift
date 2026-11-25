@@ -228,9 +228,9 @@ extension TerminalRuntimeClosePolicyTests {
     runtime.terminalProcessDidExit("pane-1", status: .exited(code: 0))
 
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-    XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["pane-2"])
-    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
+    XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, "/tmp/ibudo-close-policy")
 
@@ -244,7 +244,7 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(event.context.paneID, "pane-1")
     XCTAssertEqual(event.context.paneKind, .terminal)
     XCTAssertEqual(event.context.cwd, "/tmp/ibudo-close-policy")
-    XCTAssertEqual(event.metadata["replacement_pane_id"], .string("pane-2"))
+    XCTAssertEqual(event.metadata["replacement_pane_id"], .string("23F5F6EB-0EBD-5062-9F81-EF5279079E56"))
   }
 
   func testProcessExitActivityIncludesEffectiveCWDAndExitSource() throws {
@@ -260,7 +260,7 @@ extension TerminalRuntimeClosePolicyTests {
       report: .ghosttyChildExited(code: 7, runtimeMilliseconds: 250)
     )
 
-    XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["pane-2"])
+    XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
 
     let event = try Self.terminalEvent(
@@ -370,7 +370,7 @@ extension TerminalRuntimeClosePolicyTests {
       guard paneContentID == "pane-1" else {
         return
       }
-      XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["pane-2"])
+      XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     }
 
     runtime.terminalProcessDidExit("pane-1", status: .exited(code: 0))
@@ -416,7 +416,7 @@ extension TerminalRuntimeClosePolicyTests {
     router.handleExit(paneContentID: "pane-1", status: .exited(code: 0))
 
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-1"])
-    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-2"])
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     XCTAssertEqual(store.selectedTab?.paneContents.map(\.kind), [.terminal])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
   }
@@ -700,7 +700,7 @@ extension TerminalRuntimeClosePolicyTests {
 
     XCTAssertEqual(Self.sessionWriteTraces(in: lines).count, 1)
     let rows = try SessionStore(database: runtime.database).currentSessionRows()
-    XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-2"])
+    XCTAssertEqual(rows.paneTabs.map(\.id), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     XCTAssertFalse(Self.sessionPayload(rows).contains("exit_code"))
     XCTAssertFalse(Self.sessionPayload(rows).contains("runtimeMilliseconds"))
   }
@@ -712,8 +712,8 @@ extension TerminalRuntimeClosePolicyTests {
     adapter.emitProcessExit("pane-1", status: .exited(code: 0))
 
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
   }
 
   func testCloseWorkspaceTabPolicyPreservesLastWorkspaceTabWithFreshTerminalAndTrace() throws {
@@ -729,7 +729,7 @@ extension TerminalRuntimeClosePolicyTests {
 
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     let preservedTrace = try Self.traceAttributes(
       from: lines.lines,
       named: "last_workspace_tab_preserved"
@@ -780,14 +780,14 @@ extension TerminalRuntimeClosePolicyTests {
 
     runtime.terminalProcessDidExit("pane-1", status: .exited(code: 0))
 
-    XCTAssertEqual(hiddenStore.selectedTab?.paneContents.map(\.id), ["pane-3"])
+    XCTAssertEqual(hiddenStore.selectedTab?.paneContents.map(\.id), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
-    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-3"))
+    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "23F5F6EB-0EBD-5062-9F81-EF5279079E56"))
 
     XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
 
-    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2", "pane-3"])
-    XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-3")?.state, .running)
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2", "23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "23F5F6EB-0EBD-5062-9F81-EF5279079E56")?.state, .running)
   }
 
   func testMissingOwnerProcessExitRecordsRegistryExitWithoutCrashing() throws {

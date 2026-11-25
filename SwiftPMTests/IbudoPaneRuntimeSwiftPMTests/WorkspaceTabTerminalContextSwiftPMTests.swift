@@ -133,11 +133,11 @@ struct WorkspaceTabTerminalContextSwiftPMTests {
       requestedCWD: "/repo"
     )
 
-    expectEqual(result, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-2"))
-    expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-2"])
+    expectEqual(result, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "23F5F6EB-0EBD-5062-9F81-EF5279079E56"))
+    expectEqual(store.selectedTab?.paneContents.map(\.id), ["23F5F6EB-0EBD-5062-9F81-EF5279079E56"])
     expectEqual(store.selectedTab?.paneContents.first?.terminalContext?.requestedCWD, "/repo")
-    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-2")
-    expectEqual(store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, "pane-2")
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "23F5F6EB-0EBD-5062-9F81-EF5279079E56")
+    expectEqual(store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, "23F5F6EB-0EBD-5062-9F81-EF5279079E56")
   }
 
   @Test func testReplaceExitedTerminalRejectsNonTerminalPane() {
@@ -163,7 +163,7 @@ struct WorkspaceTabTerminalContextSwiftPMTests {
     #expect(store.selectedTab?.paneContents.first?.terminalContext == nil)
   }
 
-  @Test func testReplaceExitedTerminalAllocatesFreshIDWhenNextCandidateAlreadyExists() {
+  @Test func testReplaceExitedTerminalDerivesIDFromTheActualExitedPane() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/Users/example"
@@ -182,8 +182,8 @@ struct WorkspaceTabTerminalContextSwiftPMTests {
       requestedCWD: "/repo"
     )
 
-    expectEqual(result, .replaced(oldPaneContentID: "pane-2", newPaneContentID: "pane-3"))
-    expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-3"])
+    expectEqual(result, .replaced(oldPaneContentID: "pane-2", newPaneContentID: "C31975FE-7EAD-5767-990F-8E950BC75EDA"))
+    expectEqual(store.selectedTab?.paneContents.map(\.id), ["C31975FE-7EAD-5767-990F-8E950BC75EDA"])
     expectEqual(store.selectedTab?.paneContents.first?.terminalContext?.requestedCWD, "/repo")
   }
 
@@ -201,10 +201,10 @@ struct WorkspaceTabTerminalContextSwiftPMTests {
 
     let paneIDs = store.tabs.flatMap { tab in tab.paneContents.map(\.id) }
     expectEqual(
-      replacementResult, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-2"))
+      replacementResult, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "23F5F6EB-0EBD-5062-9F81-EF5279079E56"))
     expectEqual(Set(paneIDs).count, paneIDs.count)
     expectEqual(store.selectedTabID, "tab-2")
-    expectNotEqual(store.selectedTab?.paneContents.first?.id, "pane-2")
+    expectNotEqual(store.selectedTab?.paneContents.first?.id, "23F5F6EB-0EBD-5062-9F81-EF5279079E56")
   }
 
   @Test func testReplacePaneContentRejectsDuplicateIDFromAnotherTab() {
