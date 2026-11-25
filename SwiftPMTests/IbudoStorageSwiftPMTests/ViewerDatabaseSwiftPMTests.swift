@@ -13,7 +13,7 @@ struct ViewerDatabaseSwiftPMTests {
   func importsLegacyUsageAndGitHubStateOnlyOnce() throws {
     let (resolver, host) = try makeHost()
     let usage = CommandUsageStore(database: host)
-    let github = GitHubCacheStore(database: host, ttl: 60)
+    let github = GitHubCacheStore(database: host, installationID: "owner", ttl: 60)
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
     let unresolved = try GitHubDurableUnresolvedMutation(
       operationID: "pending-close", kind: .close,
@@ -24,7 +24,7 @@ struct ViewerDatabaseSwiftPMTests {
     try github.saveUnresolved(unresolved)
     let viewer = try openViewer(resolver)
     let viewerUsage = CommandUsageStore(database: viewer)
-    let viewerGitHub = GitHubCacheStore(database: viewer, ttl: 60)
+    let viewerGitHub = GitHubCacheStore(database: viewer, installationID: "owner", ttl: 60)
     #expect(try viewerUsage.usageEntry(actionID: action) == usage.usageEntry(actionID: action))
     #expect(try viewerGitHub.loadQuery(GitHubRepositoryID.self, for: query)?.value == repository)
     #expect(try viewerGitHub.loadUnresolved() == [unresolved])
@@ -33,7 +33,7 @@ struct ViewerDatabaseSwiftPMTests {
 
     let reopened = try openViewer(resolver)
     #expect(try CommandUsageStore(database: reopened).usageEntry(actionID: action)?.useCount == 2)
-    #expect(try GitHubCacheStore(database: reopened, ttl: 60).loadUnresolved() == [unresolved])
+    #expect(try GitHubCacheStore(database: reopened, installationID: "owner", ttl: 60).loadUnresolved() == [unresolved])
     #expect(try usage.usageEntry(actionID: action)?.useCount == 1)
   }
 
@@ -41,7 +41,7 @@ struct ViewerDatabaseSwiftPMTests {
   func failedImportRollsBackAndRetries() throws {
     let (resolver, host) = try makeHost()
     try CommandUsageStore(database: host).recordUse(actionID: action)
-    try GitHubCacheStore(database: host, ttl: 60).saveQuery("cached", for: query)
+    try GitHubCacheStore(database: host, installationID: "owner", ttl: 60).saveQuery("cached", for: query)
     let viewer = try openEmptyViewer(resolver)
     try viewer.queue.write { db in
       try db.execute(
@@ -57,7 +57,7 @@ struct ViewerDatabaseSwiftPMTests {
     let retry = try openViewer(resolver)
     #expect(try CommandUsageStore(database: retry).usageEntry(actionID: action)?.useCount == 1)
     #expect(
-      try GitHubCacheStore(database: retry, ttl: 60).loadQuery(String.self, for: query)?.value
+      try GitHubCacheStore(database: retry, installationID: "owner", ttl: 60).loadQuery(String.self, for: query)?.value
         == "cached")
   }
 
