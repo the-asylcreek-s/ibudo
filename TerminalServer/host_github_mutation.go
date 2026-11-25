@@ -62,6 +62,7 @@ type githubCreateInput struct {
 	HeadRemote     string               `json:"headRemote,omitempty"`
 	Head           githubMutationRef    `json:"head"`
 	LocalRef       string               `json:"localRef"`
+	SourceRef      string               `json:"sourceRef,omitempty"`
 	Title          string               `json:"title"`
 	Body           string               `json:"body,omitempty"`
 	Draft          bool                 `json:"draft,omitempty"`
@@ -104,7 +105,7 @@ func (p githubMutationInput) valid() bool {
 	case "create":
 		c := p.Create
 		if p.Number != 0 || p.Close != nil || p.Merge != nil || c == nil || !githubJournalBranch(c.BaseRef) ||
-			!githubJournalBranch(c.LocalRef) || !c.Head.valid() ||
+			!githubJournalBranch(c.LocalRef) || !c.Head.valid() || !c.validSource() ||
 			c.BaseObjectID != "" && !githubJournalObjectID(c.BaseObjectID) ||
 			c.HeadRemote != "" && !githubMutationRemoteName(c.HeadRemote) ||
 			strings.TrimSpace(c.Title) == "" || len(c.Title) > 1024 || len(c.Body) > gitrepository.GitHubMutationInputLimit ||
@@ -144,6 +145,15 @@ func (p githubMutationInput) valid() bool {
 	default:
 		return false
 	}
+}
+
+func (c githubCreateInput) trackingRef(remote string) string {
+	return "refs/remotes/" + remote + "/" + shortGitHubRef(c.Head.FullRef)
+}
+
+func (c githubCreateInput) validSource() bool {
+	return c.SourceRef == "" || githubMutationRemoteName(c.HeadRemote) &&
+		(c.SourceRef == c.LocalRef || c.SourceRef == c.trackingRef(c.HeadRemote))
 }
 
 func (m githubMergeInput) cleanup() githubMutationCleanup {

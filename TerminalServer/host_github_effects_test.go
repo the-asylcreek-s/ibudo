@@ -115,7 +115,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
-	for _, mode := range []string{"immediate", "deferred", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
 			f.git("push", "--", f.remoteDir, "topic:main")
@@ -129,7 +129,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					close(release)
 				}
 			})
-			deferred := mode == "deferred"
+			deferred := mode == "deferred" || mode == "already_queued"
+			queued.Store(mode == "already_queued")
 			f.transport = func(r *http.Request) (*http.Response, error) {
 				body := fixtureJSON(r)
 				switch {
@@ -146,6 +147,10 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(204, "")
 				case r.URL.Path == "/graphql" && strings.Contains(body, "mutation("):
 					merges.Add(1)
+					if mode == "already_queued" {
+						t.Error("already queued PR triggered another GitHub mutation")
+						return fixtureHTTP(500, "{}")
+					}
 					operation := "mergePullRequest"
 					if deferred {
 						operation = "enablePullRequestAutoMerge"
@@ -186,7 +191,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			h, repo := f.host("epoch", false)
 			scope := githubMutationScope{repo.Root, repo.Token, "merge"}
-			m := &githubMergeInput{BaseRef: "refs/heads/main", Mode: mode, Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}
+			m := &githubMergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}
 			if !deferred {
 				m.Mode = "immediate"
 				m.SwitchTarget = githubMutationRef{"refs/heads/main", f.baseOID}
@@ -195,7 +200,15 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project", Merge: m}
 			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "begin", scope, input))
+			if mode == "already_queued" {
+				done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+				if done.Result.Outcome != "queued" || merges.Load() != 0 {
+					t.Fatalf("already queued result: %+v, merges=%d", done.Result, merges.Load())
+				}
+				return
+			}
 			select {
 			case <-started:
 			case <-time.After(10 * time.Second):
@@ -425,6 +438,56 @@ func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
 					!done.Result.MetadataIncomplete || (phase == githubMutationMetadataDispatch && reads.Load() != 0) {
 					t.Fatalf("reconciled create: %+v, reads=%d", done.Result, reads.Load())
 				}
+			}
+		})
+	}
+}
+
+func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
+	for _, source := range []string{"refs/heads/topic", "refs/remotes/origin/topic"} {
+		t.Run(source, func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			f.git("push", "--", f.remoteDir, "topic:topic")
+			f.git("update-ref", "refs/remotes/origin/topic", f.oid)
+			f.git("switch", "main")
+			var creates atomic.Int32
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				body := fixtureJSON(r)
+				switch {
+				case strings.Contains(body, "qualifiedName"):
+					if strings.Contains(body, "refs/heads/main") {
+						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
+					}
+					return fixtureHTTP(200, f.fixtureBranch(f.oid))
+				case strings.Contains(body, "pullRequests"):
+					return fixtureHTTP(200, `{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequests":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}`)
+				case r.Method == "POST" && r.URL.Path == "/repos/fixture/project/pulls":
+					creates.Add(1)
+					return fixtureHTTP(201, `{"number":7}`)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					return fixtureHTTP(500, "{}")
+				}
+			}
+			h, repo := f.host("epoch", false)
+			scope := githubMutationScope{repo.Root, repo.Token, "create-selected"}
+			payload, err := json.Marshal(map[string]any{
+				"root": scope.Root, "repository": scope.Repository, "operationID": scope.OperationID,
+				"kind": "create", "expectedHost": "github.com", "expectedRepository": "fixture/project",
+				"create": map[string]any{"baseRef": "refs/heads/main", "headRemote": "origin",
+					"headRepository": "fixture/project", "head": githubMutationRef{"refs/heads/topic", f.oid},
+					"localRef": "refs/heads/topic", "sourceRef": source, "title": "Selected branch"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixtureStatus(t, h.execute(context.Background(), hostRequest{
+				Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation.begin", Payload: payload,
+			}))
+			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			if done.Result.Outcome != "applied" || done.Published || creates.Load() != 1 ||
+				f.git("symbolic-ref", "HEAD") != "refs/heads/main" {
+				t.Fatalf("selected branch result: %+v %+v, creates=%d", done, done.Result, creates.Load())
 			}
 		})
 	}
