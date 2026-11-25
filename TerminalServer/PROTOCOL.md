@@ -427,11 +427,13 @@ GitHub authentication in the checkout's shell environment.
 | `github.pr.mergeAuthority` | Positive PR `number` | Queue and auto-merge facts in `repository.pullRequest`. The result also includes a top-level `rules` array with merge-related rule parameters for the PR's exact base branch |
 
 Success includes `repository: {host, nameWithOwner}` for the owner-derived base
-and a `data` field. When resolved, `headRepository: {host, nameWithOwner}` and
-`headRef` identify the branch used by current, branch-scoped list, and head
-reads. A detached or unpublished branch returns `null` for current and an
-empty branch-scoped list. Checks use the opaque `endCursor` of the preceding
-page.
+and a `data` field. When resolved, `headRef` identifies the branch used by
+current, branch-scoped list, and head reads. `headRepository: {host, nameWithOwner}`
+identifies a GitHub head on the base host. A branch-scoped list can use an
+upstream ref from a mirror. The current PR lookup requires a GitHub head on
+the base host. A detached or unpublished branch returns `null` for current
+and an empty branch-scoped list. Checks use the opaque `endCursor` of the
+preceding page.
 
 Methods reject unknown request fields. The owner constructs API destinations,
 verbs and GraphQL documents and caps each upstream response body at 512 KiB.

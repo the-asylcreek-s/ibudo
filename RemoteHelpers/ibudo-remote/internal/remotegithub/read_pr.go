@@ -26,7 +26,7 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 	var definitions, viewer, selection string
 	var variables map[string]any
 	if method == "github.pr.current" || method == "github.pr.list" && request.Selection == "currentBranch" {
-		head, ref, code := s.currentHead(ctx, w, remotes, repo.Host)
+		remote, ref, code := s.upstreamHead(ctx, w)
 		if code != "" {
 			return code
 		}
@@ -37,8 +37,14 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 			}
 			return ""
 		}
-		result.HeadRepository, result.HeadRef = &head, ref
+		result.HeadRef = ref
+		if head := remotes[remote]; head.Host == repo.Host {
+			result.HeadRepository = &head
+		}
 		if method == "github.pr.current" {
+			if result.HeadRepository == nil {
+				return "repositoryUnresolved"
+			}
 			return s.currentPR(ctx, w, result)
 		}
 	}
@@ -97,9 +103,6 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 	if code := s.graphQLRead(ctx, w, repo, definitions, viewer, selection, variables, &data); code != "" {
 		return code
 	}
-	if len(data.Repository) == 0 || data.Repository[0] != '{' {
-		return "repositoryUnresolved"
-	}
 	if request.Number != 0 {
 		var fields struct {
 			PullRequest *struct{ BaseRefName string }
@@ -122,33 +125,31 @@ func (s *Service) readPR(ctx context.Context, w *workflow, method string, reques
 	return ""
 }
 
-func (s *Service) currentHead(ctx context.Context, w *workflow, remotes map[string]remotegit.GitHubRepository, host string) (remotegit.GitHubRepository, string, string) {
-	var repo remotegit.GitHubRepository
+func (s *Service) upstreamHead(ctx context.Context, w *workflow) (remote, fullRef, code string) {
 	branch, ok := s.readGit(ctx, w, true, "symbolic-ref", "-q", "HEAD")
 	if !ok {
-		return repo, "", "repositoryUnresolved"
+		return "", "", "repositoryUnresolved"
 	}
 	if branch == "" {
-		return repo, "", ""
+		return "", "", ""
 	}
 	tracking, ok := s.readGit(ctx, w, false, "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)", "--", branch)
 	if !ok {
-		return repo, "", "repositoryUnresolved"
+		return "", "", "repositoryUnresolved"
 	}
 	if tracking == "" {
-		return repo, "", ""
+		return "", "", ""
 	}
 	name, ref, found := strings.Cut(tracking, "\t")
-	repo = remotes[name]
-	if !found || repo.Host != host || !headRef(ref) {
-		return repo, "", "repositoryUnresolved"
+	if !found || !headRef(ref) {
+		return "", "", "repositoryUnresolved"
 	}
-	return repo, ref, ""
+	return name, ref, ""
 }
 
 func (s *Service) currentPR(ctx context.Context, w *workflow, result *ReadResult) string {
 	var data struct {
-		Repository *struct {
+		Repository struct {
 			Ref *struct {
 				Target                 struct{ OID string }
 				AssociatedPullRequests struct{ Nodes []json.RawMessage }
@@ -159,9 +160,6 @@ func (s *Service) currentPR(ctx context.Context, w *workflow, result *ReadResult
 		associatedPullRequests(first:30,states:OPEN) { nodes { repository { nameWithOwner url }` + pullRequestFields + "} } }"
 	if code := s.graphQLRead(ctx, w, *result.HeadRepository, ",$qualifiedName:String!", "", selection, map[string]any{"qualifiedName": result.HeadRef}, &data); code != "" {
 		return code
-	}
-	if data.Repository == nil {
-		return "repositoryUnresolved"
 	}
 	result.Data = json.RawMessage(`null`)
 	ref := data.Repository.Ref

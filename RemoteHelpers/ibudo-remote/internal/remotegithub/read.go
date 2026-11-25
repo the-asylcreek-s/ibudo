@@ -38,7 +38,7 @@ const pullRequestFields = `
 `
 
 const repositoryFields = `
-	nameWithOwner url defaultBranchRef { name } mergeCommitAllowed squashMergeAllowed
+	url defaultBranchRef { name } mergeCommitAllowed squashMergeAllowed
 	rebaseMergeAllowed viewerDefaultMergeMethod
 `
 
@@ -84,11 +84,11 @@ func (s *Service) Read(ctx context.Context, method string, request ReadRequest) 
 	if !request.valid(method) {
 		return ReadResult{}, "invalid_request"
 	}
-	if !s.git.ValidateBinding(request.Repository, request.Root) {
-		return ReadResult{}, "invalid_repository"
-	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if !s.git.ValidateCheckoutBinding(ctx, request.Repository, request.Root) {
+		return ReadResult{}, readFailure(ctx, "invalid_repository")
+	}
 	env, err := s.ownerEnvironment(ctx, request.Root)
 	if err != nil {
 		return ReadResult{}, readFailure(ctx, "environmentUnavailable")
@@ -121,7 +121,7 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 	}
 	variables["owner"], variables["name"], _ = strings.Cut(repo.NameWithOwner, "/")
 	body, err := json.Marshal(map[string]any{
-		"query":     "query($owner:String!,$name:String!" + definitions + "){" + viewer + " repository(owner:$owner,name:$name){" + selection + "}}",
+		"query":     "query($owner:String!,$name:String!" + definitions + "){" + viewer + " repository(owner:$owner,name:$name){nameWithOwner " + selection + "}}",
 		"variables": variables,
 	})
 	if err != nil {
@@ -136,7 +136,19 @@ func (s *Service) graphQLRead(ctx context.Context, w *workflow, repo remotegit.G
 		Errors []json.RawMessage
 	}
 	if json.Unmarshal(data, &envelope) != nil || len(envelope.Errors) != 0 ||
-		len(envelope.Data) == 0 || envelope.Data[0] != '{' || json.Unmarshal(envelope.Data, output) != nil {
+		len(envelope.Data) == 0 || envelope.Data[0] != '{' {
+		return "malformedOutput"
+	}
+	var identity struct {
+		Repository struct{ NameWithOwner string }
+	}
+	if json.Unmarshal(envelope.Data, &identity) != nil {
+		return "malformedOutput"
+	}
+	if !strings.EqualFold(identity.Repository.NameWithOwner, repo.NameWithOwner) {
+		return "repositoryUnresolved"
+	}
+	if json.Unmarshal(envelope.Data, output) != nil {
 		return "malformedOutput"
 	}
 	return ""

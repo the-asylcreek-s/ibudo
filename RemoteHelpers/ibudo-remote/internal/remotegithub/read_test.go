@@ -3,6 +3,7 @@ package remotegithub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-remote/internal/remotegit"
 )
 
 type recordingGitHub func(*http.Request) (*http.Response, error)
@@ -85,7 +88,7 @@ func TestReadListUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 				input.Variables.Name != "base" || strings.Join(input.Variables.States, ",") != "CLOSED,MERGED" {
 				t.Error("unexpected read document or variables")
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`))}, nil
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{"repository":{"nameWithOwner":"test/base","pullRequests":{"nodes":[]}}}}`))}, nil
 		}))
 		return transport, nil
 	}
@@ -173,28 +176,28 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 		exchanges            []exchange
 	}{
 		{"repository", "", "defaultBranchRef", request, []exchange{
-			{"/api/graphql", "viewerDefaultMergeMethod", map[string]any{"owner": "team", "name": "base"}, 200, `{"data":{"viewer":{"login":"owner"},"repository":{"defaultBranchRef":{"name":"main"}}}}`},
+			{"/api/graphql", "viewerDefaultMergeMethod", map[string]any{"owner": "team", "name": "base"}, 200, `{"data":{"viewer":{"login":"owner"},"repository":{"nameWithOwner":"team/base","defaultBranchRef":{"name":"main"}}}}`},
 		}},
 		{"list", "for branch", "pullRequests", ReadRequest{Root: root, Repository: binding.Repository, Filter: "open", Selection: "currentBranch"}, []exchange{
-			{"/api/graphql", "headRefName:$head", map[string]any{"head": "topic", "name": "base"}, 200, `{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`},
+			{"/api/graphql", "headRefName:$head", map[string]any{"head": "topic", "name": "base"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequests":{"nodes":[]}}}}`},
 		}},
 		{"current", "", `"number":7`, request, []exchange{
-			{"/api/graphql", "associatedPullRequests", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"ref":{"target":{"oid":"1234567890123456789012345678901234567890"},"associatedPullRequests":{"nodes":[{"number":2,"repository":{"nameWithOwner":"other/base"}},{"number":3,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"other/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"},{"number":7,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"team/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"}]}}}}}`},
+			{"/api/graphql", "associatedPullRequests", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"nameWithOwner":"team/fork","ref":{"target":{"oid":"1234567890123456789012345678901234567890"},"associatedPullRequests":{"nodes":[{"number":2,"repository":{"nameWithOwner":"other/base"}},{"number":3,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"other/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"},{"number":7,"repository":{"nameWithOwner":"team/base"},"headRepository":{"nameWithOwner":"team/fork"},"headRefName":"topic","headRefOid":"1234567890123456789012345678901234567890","state":"OPEN"}]}}}}}`},
 		}},
 		{"detail", "", "number", ReadRequest{Root: root, Repository: binding.Repository, Number: 7}, []exchange{
-			{"/api/graphql", "pullRequest(number:$number)", map[string]any{"name": "base", "number": float64(7)}, 200, `{"data":{"repository":{"pullRequest":{"number":7}}}}`},
+			{"/api/graphql", "pullRequest(number:$number)", map[string]any{"name": "base", "number": float64(7)}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequest":{"number":7}}}}`},
 		}},
 		{"checks", "", "endCursor", ReadRequest{Root: root, Repository: binding.Repository, Number: 7, Cursor: "opaque cursor"}, []exchange{
-			{"/api/graphql", "statusCheckRollup", map[string]any{"cursor": "opaque cursor"}, 200, `{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"endCursor":null}}}}}]}}}}}`},
+			{"/api/graphql", "statusCheckRollup", map[string]any{"cursor": "opaque cursor"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"endCursor":null}}}}}]}}}}}`},
 		}},
 		{"head", "", "Organization", ReadRequest{Root: root, Repository: binding.Repository, Remote: "origin", FullRef: "refs/heads/topic"}, []exchange{
-			{"/api/graphql", "ref(qualifiedName:$qualifiedName)", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"owner":{"__typename":"Organization","login":"team"},"ref":null}}}`},
+			{"/api/graphql", "ref(qualifiedName:$qualifiedName)", map[string]any{"name": "fork", "qualifiedName": "refs/heads/topic"}, 200, `{"data":{"repository":{"nameWithOwner":"team/fork","owner":{"__typename":"Organization","login":"team"},"ref":null}}}`},
 		}},
 		{"createMetadata", "", "labels", ReadRequest{Root: root, Repository: binding.Repository, Field: "label", Query: "query-text"}, []exchange{
-			{"/api/graphql", "labels(first:20,query:$query", map[string]any{"query": "query-text"}, 200, `{"data":{"repository":{"labels":{"nodes":[]}}}}`},
+			{"/api/graphql", "labels(first:20,query:$query", map[string]any{"query": "query-text"}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","labels":{"nodes":[]}}}}`},
 		}},
 		{"mergeAuthority", "", "mergeQueue", ReadRequest{Root: root, Repository: binding.Repository, Number: 7}, []exchange{
-			{"/api/graphql", "viewerCanEnableAutoMerge", map[string]any{"number": float64(7)}, 200, `{"data":{"repository":{"pullRequest":{"baseRefName":"release/stable","mergeQueue":null}}}}`},
+			{"/api/graphql", "viewerCanEnableAutoMerge", map[string]any{"number": float64(7)}, 200, `{"data":{"repository":{"nameWithOwner":"team/base","pullRequest":{"baseRefName":"release/stable","mergeQueue":null}}}}`},
 			{"/api/v3/repos/team/base/rules/branches/release%2Fstable?per_page=100", "", nil, 200, `[{"type":"required_linear_history"}]`},
 		}},
 	} {
@@ -206,6 +209,32 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("renamed repository", func(t *testing.T) {
+		exchanges = []exchange{{"/api/graphql", "viewerDefaultMergeMethod", map[string]any{"name": "base"}, 200,
+			`{"data":{"repository":{"nameWithOwner":"team/renamed","defaultBranchRef":{"name":"main"}}}}`}}
+		if result, code := s.Read(ctx, "github.pr.repository", request); code != "repositoryUnresolved" || result.Data != nil || len(exchanges) != 0 {
+			t.Fatalf("renamed repository: %+v %q, remaining calls=%d", result, code, len(exchanges))
+		}
+	})
+
+	t.Run("list uses branch from non-GitHub upstream", func(t *testing.T) {
+		readGit(t, root, "remote", "set-url", "origin", "https://git.example.invalid/team/mirror.git")
+		t.Cleanup(func() {
+			readGit(t, root, "remote", "set-url", "origin", "https://git.example.test/team/fork.git")
+		})
+		exchanges = []exchange{{"/api/graphql", "headRefName:$head", map[string]any{"name": "base", "head": "topic"}, 200,
+			`{"data":{"repository":{"nameWithOwner":"team/base","pullRequests":{"nodes":[]}}}}`}}
+		list := request
+		list.Filter, list.Selection = "open", "currentBranch"
+		if result, code := s.Read(ctx, "github.pr.list", list); code != "" || result.HeadRef != "refs/heads/topic" || result.HeadRepository != nil || len(exchanges) != 0 {
+			t.Fatalf("list with mirror upstream: %+v %q, remaining calls=%d", result, code, len(exchanges))
+		}
+		before := calls
+		if _, code := s.Read(ctx, "github.pr.current", request); code != "repositoryUnresolved" || calls != before {
+			t.Fatalf("current with mirror upstream: %q, outbound=%d", code, calls-before)
+		}
+	})
 
 	request.Number = 7
 	for _, failure := range []struct {
@@ -229,5 +258,37 @@ func TestReadPRQueriesUseOwnerRemotesAndRedactFailures(t *testing.T) {
 	before := calls
 	if _, code := s.Read(ctx, "github.pr.detail", request); code != "authenticationRequired" || calls != before {
 		t.Fatalf("missing owner token: %q, outbound=%d", code, calls-before)
+	}
+}
+
+func TestReadRejectsStaleNestedCheckoutBinding(t *testing.T) {
+	s, parent := fixture(t)
+	readGit(t, parent.Root, "remote", "add", "origin", "https://github.com/test/parent.git")
+	nested := filepath.Join(parent.Root, "nested")
+	readGit(t, parent.Root, "init", "--quiet", nested)
+	ctx := context.Background()
+	discovered := s.git.Execute(ctx, remotegit.Request{Method: "git.discover", CWD: nested}, nil, nil)
+	if len(discovered.Repositories) != 1 || discovered.Repositories[0].Root != nested {
+		t.Fatalf("discover nested checkout: %+v", discovered)
+	}
+	if err := os.Rename(filepath.Join(nested, ".git"), filepath.Join(nested, "old-git")); err != nil {
+		t.Fatal(err)
+	}
+	resolves, calls := 0, 0
+	s.resolve = func(context.Context, string, map[string]string) (map[string]string, error) {
+		resolves++
+		return map[string]string{"PATH": "/usr/bin:/bin", "GH_TOKEN": "nested-owner-token"}, nil
+	}
+	s.transport = func(map[string]string, string) (*http.Transport, error) {
+		transport := &http.Transport{}
+		transport.RegisterProtocol("https", recordingGitHub(func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, errors.New("unexpected outbound request")
+		}))
+		return transport, nil
+	}
+	request := ReadRequest{Root: nested, Repository: discovered.Repositories[0].Token}
+	if _, code := s.Read(ctx, "github.pr.repository", request); code != "invalid_repository" || resolves != 0 || calls != 0 {
+		t.Fatalf("stale binding: %q, resolves=%d, outbound=%d", code, resolves, calls)
 	}
 }
