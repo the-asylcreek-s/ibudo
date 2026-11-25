@@ -97,7 +97,10 @@ public struct ServerServiceClient: Sendable {
       service: Request(
         version: Self.protocolVersion, id: id, identity: identity, method: method, payload: payload)
     )
-    let encoded = try JSONEncoder().encode(request)
+    let encoder = JSONEncoder()
+    // A 32 KiB base64 chunk can otherwise exceed the frame cap when "/" is escaped.
+    encoder.outputFormatting = .withoutEscapingSlashes
+    let encoded = try encoder.encode(request)
     guard encoded.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
     let data = try await transport.exchange(encoded, timeout: timeout)
     try Task.checkCancellation()

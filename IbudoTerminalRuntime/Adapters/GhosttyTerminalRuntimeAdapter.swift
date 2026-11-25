@@ -25,6 +25,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalRenderingVisibilityAdapter
 {
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
+  internal var forwardedPasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
   internal var managedSSHReconnectHandler: (@MainActor (PaneContentID) -> Void)?
   public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
@@ -267,6 +268,17 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     emitMetadata(request.paneContentID, .shellIntegrationStatus(shellIntegrationStatus))
 
     return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  func forwardedUploadAttachment(
+    _ paneID: PaneContentID, requireInput: Bool
+  ) -> SSHProcessGeneration? {
+    guard !serverConnection.isLocal, let handle = handles[paneID], handle.isLive,
+      handle.childExitReport == nil, let session = handle.localServerSession,
+      session.managedResource == nil, !session.canStartNewShell,
+      !requireInput || session.acceptsInput
+    else { return nil }
+    return session.transferIdentity
   }
 
   public func forwardedTerminalStatus(for paneContentID: PaneContentID) -> ForwardedTerminalStatus?

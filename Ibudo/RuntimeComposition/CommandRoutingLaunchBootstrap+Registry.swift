@@ -623,6 +623,7 @@ extension CommandRoutingLaunchBootstrap {
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
     if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
+    if actionID == "ssh.upload_files" { return ForwardedUploadPickerTarget.methods }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
     return []
   }
@@ -654,6 +655,18 @@ extension CommandRoutingLaunchBootstrap {
       resolveProfileIdentity: { profileID in
         guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
         return try SSHPaneLaunchIdentity(profile: profile)
+      },
+      uploadFilesAvailability: { [weak graph] request, context in
+        MainActor.assumeIsolated {
+          graph?.uploadPickerTarget(request, context: context) == nil
+            ? .unavailable(ForwardedUploadPickerTarget.unavailable) : .available
+        }
+      },
+      uploadFiles: { [weak graph] request, context, _ in
+        MainActor.assumeIsolated {
+          graph?.showUploadPicker(request, context: context)
+            ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        }
       },
       profileActions: graph.panels.profileActions(),
       createPaneIdentity: { [weak graph] identity, context in
@@ -736,7 +749,9 @@ extension CommandRoutingLaunchBootstrap {
       case .fileTree: ForwardedFilesRuntime.treeActionIDs.contains($0.id)
       case .git: $0.id.rawValue.hasPrefix("git.")
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
-      case .ssh: $0.id == "ssh.connect_profile" || ForwardedWorkspacePanels.profilesActions.contains($0.id)
+      case .ssh:
+        $0.id == "ssh.connect_profile" || $0.id == "ssh.upload_files"
+          || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser: true
       case .system: $0.id == "input.send_key"
       default: false

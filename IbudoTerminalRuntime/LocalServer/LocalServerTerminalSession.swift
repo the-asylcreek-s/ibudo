@@ -1,5 +1,6 @@
 import Foundation
 import GhosttyTerminal
+import IbudoCore
 
 @MainActor
 final class LocalServerTerminalSession {
@@ -11,6 +12,7 @@ final class LocalServerTerminalSession {
   let managedResource: ManagedResource?
   let serverConnection: ServerConnection
   let terminalID: String
+  private(set) var transferIdentity = SSHProcessGeneration()
   /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
   var cwd: String?
   let environment: [String: String]
@@ -267,6 +269,7 @@ final class LocalServerTerminalSession {
 
   func startNewShell() {
     guard canStartNewShell else { return }
+    transferIdentity = SSHProcessGeneration()
     lost = false
     recreate = true
     if serverConnection.isLocal {

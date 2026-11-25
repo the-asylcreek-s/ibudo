@@ -32,6 +32,8 @@ final class RemoteServersRuntime {
     }
   }
 
+  var claimUploadPickerFocus: @MainActor () -> (@MainActor () -> Void)? = { nil }
+
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
@@ -468,7 +470,10 @@ final class RemoteServersRuntime {
     guard !graphs.isEmpty else { return }
     await withTaskGroup(of: Void.self) { group in
       for graph in graphs {
-        group.addTask { await graph.sessionPersistenceCoordinator.finishSavingForAppTermination() }
+        group.addTask {
+          await graph.forwardedUploadPicker?.shutdown()
+          await graph.sessionPersistenceCoordinator.finishSavingForAppTermination()
+        }
       }
     }
     for graph in graphs { graph.retire() }
@@ -601,6 +606,7 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded))
         entries[row.id]?.graph?.retire()
+        graph.claimUploadPickerFocus = { [weak self] in self?.claimUploadPickerFocus() }
         graph.ownsDisplayedGit = { [weak self, weak graph] in
           guard let self, let graph else { return false }
           return activeGraph === graph && isCurrent(graph)

@@ -65,7 +65,7 @@ public final class TerminalRuntimeRegistry {
     }
   }
   internal var pendingFocusIntent: PendingFocusIntent?
-  internal weak var mainWindow: NSWindow?
+  public private(set) weak var mainWindow: NSWindow?
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusEligibility: @MainActor (PaneContentID) -> Bool = { _ in true }
