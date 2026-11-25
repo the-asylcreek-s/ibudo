@@ -641,6 +641,14 @@ extension CommandRoutingLaunchBootstrap {
     }
     let bootstrap = graph.terminalBootstrap
     let registry = graph.terminalRuntimeRegistry
+    let keys = InputKeyDeliveryService(terminalRuntimeRegistry: registry)
+    let inputActions = InputSendKeyActionHandlers(
+      availability: { request, context in
+        MainActor.assumeIsolated { keys.availability(request, context: context) }
+      },
+      sendKey: { request, context in
+        MainActor.assumeIsolated { keys.sendKey(request, context: context) }
+      })
     let ssh = ServerSSHService(client: graph.serviceClient)
     let sshActions = SSHActionHandlers(
       resolveProfileIdentity: { profileID in
@@ -688,7 +696,8 @@ extension CommandRoutingLaunchBootstrap {
             ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
         },
         next: workspaceHandler, previous: workspaceHandler),
-      workspaceTabActions: tabActions, paneActions: paneActions, sshActions: sshActions,
+      workspaceTabActions: tabActions, paneActions: paneActions, inputActions: inputActions,
+      sshActions: sshActions,
       browserActions: browserActions,
       filePreviewActions: graph.files.previewActions(),
       fileTreeActions: graph.files.tree.actions(),
@@ -729,6 +738,7 @@ extension CommandRoutingLaunchBootstrap {
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh: $0.id == "ssh.connect_profile" || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser: true
+      case .system: $0.id == "input.send_key"
       default: false
       }
     }
