@@ -33,6 +33,7 @@ These override the plan body where they differ. Ibudo is a personal tool (`docs/
    - **Hot journal.** SQLite's own hot-journal rollback is allowed, even for a database Go then refuses. A refused database gets no other write.
    - **Busy and corrupt.** BUSY or LOCKED gives a retryable typed failure and never causes quarantine. Quarantine happens only on CORRUPT or NOTADB from the live file while the exclusive probe is held.
    - This refines amendments 1 and 4: "bytes unchanged" for a refused schema now excludes SQLite's own journal recovery.
+   - For a refused WAL database, SQLite may also update its `-shm` WAL index (read marks) as normal read bookkeeping. The main file and the WAL must stay byte-identical.
 
 ## Summary
 
