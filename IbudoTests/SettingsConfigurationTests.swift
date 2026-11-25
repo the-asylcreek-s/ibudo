@@ -232,7 +232,7 @@ final class SettingsConfigurationTests: XCTestCase {
     let sidebar = try XCTUnwrap(
       split.splitViewItems[0].viewController as? SettingsSidebarController)
     XCTAssertEqual(sidebar.tableView.style, .sourceList)
-    XCTAssertEqual(sidebar.tableView.numberOfRows, 6)
+    XCTAssertEqual(sidebar.tableView.numberOfRows, 7)
     XCTAssertEqual(sidebar.searchField.placeholderString, "Search Settings")
     let separator = window.toolbar?.items.first as? NSTrackingSeparatorToolbarItem
     XCTAssertTrue(separator?.splitView === split.splitView)

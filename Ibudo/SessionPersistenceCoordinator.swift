@@ -1,8 +1,10 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 
 @MainActor
@@ -84,7 +86,25 @@ struct SessionPersistenceWriteSnapshot {
 
 @MainActor
 final class SessionPersistenceCoordinator {
-  private let sessionStore: SessionPersistenceStore
+  @TaskLocal private static var replayRequest: ActionRequest?
+  @TaskLocal static var selectCreatedTabOnReplay = true
+  var onLayoutRetryRefused: ((String) -> Void)?
+
+  static var isReplayingAction: Bool { replayRequest != nil }
+  static var replayingAcknowledgedClose: Bool {
+    if case .bool(true)? = replayRequest?.payload["managed_close_acknowledged"] { return true }
+    return false
+  }
+
+  static var replayingWorkspaceDeletion: Bool { replayRequest?.id == "workspace.delete" }
+
+  static func replayID(_ key: String) -> String? {
+    if case .string(let id)? = replayRequest?.payload[key] { return id }
+    return nil
+  }
+
+  private let sessionStore: SessionPersistenceStore?
+  private let serverSessionPersistence: ServerSessionPersistence?
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
@@ -110,7 +130,8 @@ final class SessionPersistenceCoordinator {
   }
 
   init(
-    sessionStore: SessionPersistenceStore,
+    sessionStore: SessionPersistenceStore?,
+    serverSessionPersistence: ServerSessionPersistence? = nil,
     writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
@@ -125,6 +146,7 @@ final class SessionPersistenceCoordinator {
     now: @escaping () -> Date = Date.init
   ) {
     self.sessionStore = sessionStore
+    self.serverSessionPersistence = serverSessionPersistence
     self.writeSnapshotProvider = writeSnapshotProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
@@ -205,11 +227,117 @@ final class SessionPersistenceCoordinator {
     guard isDurableSessionAction(receipt.actionID) else {
       return
     }
-    switch writeDurableReplacement(reason: request.id.rawValue) {
+    let reason = request.id.rawValue
+    var retry: ServerSessionPersistence.Retry?
+    if receipt.actionID == "pane.rename" || receipt.actionID == "pane.clear_title" {
+      // The install keeps unsaved titles on surviving panes. Capture them on the new layout.
+      retry = .init(prepare: {}, shouldPerform: { true }, perform: { [weak self] in
+        guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
+        return snapshot
+      })
+    }
+    switch writeDurableReplacement(reason: reason, retry: retry) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
     case .skippedNonBaseSnapshot, .skipped:
       break
+    }
+  }
+
+  func replaysLayoutAction(_ id: ActionID) -> Bool {
+    serverSessionPersistence?.canReplayActions == true
+      && SessionLayoutActionReplay.supports(id)
+  }
+
+  func dispatchLayoutAction(
+    _ request: ActionRequest, context: ActionContextSnapshot,
+    perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    let record = layoutActionRecorder(request, context: context, replay: perform)
+    let result = withActionMediatedObservationSuppression(for: request) { perform(request, context) }
+    record(result)
+    return result
+  }
+
+  func layoutActionRecorder(
+    _ request: ActionRequest, context: ActionContextSnapshot, acknowledgedClose: Bool = false,
+    replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  ) -> (ActionDispatchResult) -> Void {
+    let workspaceStore = writeSnapshotProvider().workspaceStore
+    let previousPanes = Set(workspaceStore?.workspaces.flatMap {
+      $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
+    } ?? [])
+    let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
+    let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
+    return { [weak self] result in
+      guard let self else { return }
+      guard case .succeeded = result,
+        let snapshot = captureSnapshot(reason: request.id.rawValue)
+      else { return }
+      var replayRequest = SessionLayoutActionReplay.addCreationIDs(
+        to: request, previousPanes: previousPanes, store: workspaceStore)
+      if acknowledgedClose, confirmed != nil {
+        var payload = replayRequest.payload
+        payload["managed_close_acknowledged"] = .bool(true)
+        replayRequest = ActionRequest(id: replayRequest.id, payload: payload)
+      }
+      let tabStore = request.id == "workspace_tab.create"
+        ? workspaceStore?.workspaces.first { $0.id == context.workspace?.id }?.tabStore : nil
+      let workspaceSelection = workspaceStore?.selectedWorkspaceID
+      let tabSelection = tabStore?.selectedTabID
+      var selectCreatedTab = true
+      var dispatchRequest = request
+      let retry = ServerSessionPersistence.Retry(prepare: {
+        guard let tabStore else { return }
+        selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
+          && tabStore.selectedTabID == tabSelection
+      }, shouldPerform: {
+        if let confirmed, let current = SessionLayoutActionReplay.closeContents(
+          request, context: context, store: workspaceStore)
+        {
+          if current.isEmpty { return false }
+          guard current.isSubset(of: confirmed) else {
+            throw ServerServiceError.remote(
+              code: "session_retry_refused", message: "The target gained a tab or pane. Confirm the close again.")
+          }
+        }
+        try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
+        dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
+          in: request, through: destinationPanes, store: workspaceStore)
+        return true
+      }, perform: { [weak self] in
+        guard let self else { throw CancellationError() }
+        let replay = Self.$replayRequest.withValue(replayRequest) {
+          Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
+            withActionMediatedObservationSuppression(for: dispatchRequest) { perform(dispatchRequest, context) }
+          }
+        }
+        switch replay {
+        case .succeeded:
+          guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
+          cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
+          return snapshot
+        case .unavailable(let reason):
+          throw ServerServiceError.remote(code: "session_retry_refused", message: reason.reason)
+        case .failed(let error):
+          throw ServerServiceError.remote(code: "session_retry_refused", message: error.message)
+        case .requiresConfirmation:
+          throw ServerServiceError.remote(
+            code: "session_retry_refused", message: "The layout changed. Confirm the edit again.")
+        }
+      })
+      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] result in
+        guard case .failure(ServerServiceError.remote(let code, let message)) = result,
+          ["session_conflict", "session_retry_refused"].contains(code)
+        else { return }
+        self?.onLayoutRetryRefused?(message)
+        guard !LocalTerminalServer.isRunningUnderXCTest else { return }
+        Task { await ImagePasteNotificationService.shared.notifyCloseFailure(message: message) }
+      })
+      if saved {
+        suppressNextSessionMutationWrite(actionID: request.id)
+        cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
+      }
     }
   }
 
@@ -265,6 +393,24 @@ final class SessionPersistenceCoordinator {
     return true
   }
 
+  func writeNowAndWait(reason: String) async -> Bool {
+    guard serverSessionPersistence != nil else { return writeNow(reason: reason) }
+    guard shouldWriteOrTraceSkip(reason: reason),
+      let snapshot = captureSnapshot(reason: reason)
+    else { return false }
+
+    return await withCheckedContinuation { continuation in
+      if write(reason: reason, snapshot: snapshot, complete: { result in
+        switch result {
+        case .success: continuation.resume(returning: true)
+        case .failure: continuation.resume(returning: false)
+        }
+      }) {
+        cancelPendingDebouncedWrite(supersededBy: reason)
+      }
+    }
+  }
+
   func flush(reason: String = "flush") {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
@@ -282,6 +428,76 @@ final class SessionPersistenceCoordinator {
 
   func flushForAppTermination() {
     flush(reason: "app_termination")
+  }
+
+  var acceptsStructuralActions: Bool { serverSessionPersistence?.acceptsStructuralActions ?? true }
+
+  var layoutUnsaved: Bool { serverSessionPersistence?.failed ?? false }
+
+  var savedTerminalDirectories: [PaneContentID: String] {
+    serverSessionPersistence?.savedTerminalDirectories ?? [:]
+  }
+
+  var savedPaneTitles: [PaneContentID: String] {
+    serverSessionPersistence?.savedPaneTitles ?? [:]
+  }
+
+  func finishSavingForAppTermination() async {
+    serverSessionPersistence?.stopObservingLayout()
+    flushForAppTermination()
+    do {
+      try await serverSessionPersistence?.finishSaving()
+    } catch {
+      traceWriteFailure(reason: "app_termination", error: error)
+    }
+  }
+
+  func observeLayout(
+    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
+    isCurrent: @escaping @MainActor () -> Bool = { true },
+    install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
+    reload: (@MainActor (Error) -> Void)? = nil
+  ) {
+    serverSessionPersistence?.observeLayout(
+      loaded: loaded, coordinator: self, isCurrent: isCurrent, install: install, reload: reload)
+  }
+
+  var observedLayoutRevision: String? {
+    guard let writer = serverSessionPersistence, writer.canObserveLayout else { return nil }
+    return writer.revision
+  }
+
+  func reconcileObservedLayout(
+    _ read: ServerSessionService.ReadResult, previousRevision: String,
+    isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
+  ) async throws -> Bool {
+    guard let writer = serverSessionPersistence, writer.canObserveLayout else {
+      throw CancellationError()
+    }
+    return try await writer.reconcileObservedLayout(
+      read, previousRevision: previousRevision, isCurrent: isCurrent
+    ) { rows in
+      try installSessionLayout(rows, perform: install)
+    }
+  }
+
+  func installSessionLayout(
+    _ rows: SessionRowSnapshot, perform install: (SessionRowSnapshot) throws -> Void
+  ) throws {
+    try withApplyingRestore(when: true) {
+      cancelPendingDebouncedWrite(supersededBy: "observed_layout")
+      try install(rows)
+    }
+    if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
+      writer.seedSharedBaseline(snapshot, paneStateFrom: rows)
+      writer.captureViewerState(snapshot)
+      if !writer.matchesSharedBaseline(snapshot) { scheduleDebouncedWrite(reason: "observed_layout") }
+    }
+  }
+
+  func failObservedLayout(_ error: Error) {
+    serverSessionPersistence?.fail(error)
+    traceWriteFailure(reason: "observe_layout", error: error)
   }
 
   func beginApplyingRestore() {
@@ -309,6 +525,14 @@ final class SessionPersistenceCoordinator {
     preservingStartupRows = true
   }
 
+  func seedServerBaselineIfPreservingStartupRows() {
+    guard preservingStartupRows, let serverSessionPersistence,
+      serverSessionPersistence.comparesSharedLayout,
+      let snapshot = captureSnapshot(reason: "startup_baseline")
+    else { return }
+    serverSessionPersistence.seedSharedBaseline(snapshot)
+  }
+
   func finishStartupPreservation() {
     preservingStartupRows = false
   }
@@ -318,21 +542,42 @@ final class SessionPersistenceCoordinator {
   }
 
   func resetSessionRestore() throws {
-    pendingDebouncedWrite?.cancel()
-    pendingDebouncedWrite = nil
-    pendingDebouncedReason = nil
-    pendingDebouncedSnapshot = nil
+    cancelPendingDebouncedWrite(supersededBy: "reset")
     do {
+      guard let sessionStore else { throw ServerServiceError.unsupported }
       try sessionStore.resetSessionRestore()
-      finishStartupPreservation()
-      suppressingGenericWritesAfterReset = true
-      traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
-      recordResetActivity(status: .succeeded, error: nil)
+      recordResetSuccess()
     } catch {
-      traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
-      recordResetActivity(status: .failed, error: error)
+      recordResetFailure(error)
       throw error
     }
+  }
+
+  func resetServerSessionRestore() async throws {
+    cancelPendingDebouncedWrite(supersededBy: "reset")
+    do {
+      guard let serverSessionPersistence else { throw ServerServiceError.unsupported }
+      try await serverSessionPersistence.reset()
+      if let snapshot = captureSnapshot(reason: "reset_baseline") {
+        serverSessionPersistence.seedSharedBaseline(snapshot)
+      }
+      recordResetSuccess()
+    } catch {
+      recordResetFailure(error)
+      throw error
+    }
+  }
+
+  private func recordResetSuccess() {
+    finishStartupPreservation()
+    suppressingGenericWritesAfterReset = true
+    traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
+    recordResetActivity(status: .succeeded, error: nil)
+  }
+
+  private func recordResetFailure(_ error: Error) {
+    traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
+    recordResetActivity(status: .failed, error: error)
   }
 
   func recordObservedLayoutMutation(reason: String) {
@@ -370,6 +615,9 @@ final class SessionPersistenceCoordinator {
     guard notification.persistsSession || isDurableSessionAction(receipt.actionID) else {
       return
     }
+    for id in notification.removedTerminalPaneIDs {
+      serverSessionPersistence?.recordOrdinaryRemoval(id)
+    }
     switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
@@ -383,6 +631,7 @@ final class SessionPersistenceCoordinator {
   }
 
   private func shouldWriteOrTraceSkip(reason: String) -> Bool {
+    guard !layoutUnsaved else { return false }
     if applyingRestore {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return false
@@ -399,7 +648,10 @@ final class SessionPersistenceCoordinator {
   }
 
   @discardableResult
-  private func writeDurableReplacement(reason: String) -> DurableReplacementWriteResult {
+  private func writeDurableReplacement(
+    reason: String, retry: ServerSessionPersistence.Retry? = nil
+  ) -> DurableReplacementWriteResult {
+    guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return .skipped
@@ -412,7 +664,12 @@ final class SessionPersistenceCoordinator {
     guard let rowSnapshot = captureSnapshot(reason: reason, from: snapshot) else {
       return .skipped
     }
-    guard write(reason: reason, snapshot: rowSnapshot) else {
+    if (preservingStartupRows || suppressingGenericWritesAfterReset),
+      serverSessionPersistence?.matchesSharedBaseline(rowSnapshot) == true
+    {
+      return .skipped
+    }
+    guard write(reason: reason, snapshot: rowSnapshot, retry: retry) else {
       return .skipped
     }
     finishStartupPreservation()
@@ -475,41 +732,62 @@ final class SessionPersistenceCoordinator {
       )
     } catch {
       traceWriteFailure(reason: reason, error: error)
+      serverSessionPersistence?.fail(error)
       return nil
     }
   }
 
   @discardableResult
-  private func write(reason: String, snapshot: SessionRowSnapshot) -> Bool {
+  private func write(
+    reason: String, snapshot: SessionRowSnapshot,
+    retry: ServerSessionPersistence.Retry? = nil,
+    complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
+  ) -> Bool {
     let startedAt = Date()
+    if let serverSessionPersistence {
+      return serverSessionPersistence.enqueue(snapshot, retry: retry) { [weak self] result in
+        switch result {
+        case .success:
+          self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
+        case .failure(let error):
+          self?.traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
+        }
+        complete?(result)
+      }
+    }
+    guard let sessionStore else { return false }
     do {
       try sessionStore.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
-      let span = runtimeTraceRecorder?.startSpan(
-        name: "storage.session.write",
-        category: .storage,
-        attributes: ["reason": .string(reason)],
-        startedAt: startedAt
-      )
-      span?.finish(
-        status: .succeeded,
-        attributes: [
-          "reason": .string(reason),
-          "status": .string("written"),
-          "window_row_count": .number(Double(snapshot.windows.count)),
-          "workspace_row_count": .number(Double(snapshot.workspaces.count)),
-          "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
-          "workspace_count": .number(Double(snapshot.workspaces.count)),
-          "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
-          "pane_count": .number(Double(snapshot.paneTabs.count)),
-          "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
-          "warning_count": .number(0),
-        ]
-      )
+      traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)
       return true
     } catch {
       traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
       return false
     }
+  }
+
+  private func traceWriteSuccess(reason: String, snapshot: SessionRowSnapshot, startedAt: Date) {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.session.write",
+      category: .storage,
+      attributes: ["reason": .string(reason)],
+      startedAt: startedAt
+    )
+    span?.finish(
+      status: .succeeded,
+      attributes: [
+        "reason": .string(reason),
+        "status": .string("written"),
+        "window_row_count": .number(Double(snapshot.windows.count)),
+        "workspace_row_count": .number(Double(snapshot.workspaces.count)),
+        "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
+        "workspace_count": .number(Double(snapshot.workspaces.count)),
+        "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
+        "pane_count": .number(Double(snapshot.paneTabs.count)),
+        "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
+        "warning_count": .number(0),
+      ]
+    )
   }
 
   private func traceWriteFailure(reason: String, error: Error, startedAt: Date = Date()) {
@@ -638,6 +916,25 @@ extension SessionRestoreDiagnosticActionHandlers {
     }
   }
 
+  static func resetServer(
+    _ request: ActionRequest, confirmation: ActionDispatchConfirmation,
+    coordinator: SessionPersistenceCoordinator
+  ) async -> ActionDispatchResult {
+    guard confirmation == .confirmed("reset-session-restore") else {
+      return .failed(resetFailure(
+        actionID: request.id, message: "Wrong confirmation.", diagnosticCode: "wrong_confirmation"))
+    }
+    do {
+      try await coordinator.resetServerSessionRestore()
+      coordinator.suppressNextSessionMutationWrite(actionID: request.id)
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    } catch {
+      return .failed(resetFailure(
+        actionID: request.id, message: LaunchFailureDetail.format(error),
+        diagnosticCode: "session_restore_reset_failed"))
+    }
+  }
+
   nonisolated private static func resetFailure(
     actionID: ActionID,
     message: String,
@@ -654,53 +951,5 @@ extension SessionRestoreDiagnosticActionHandlers {
         diagnosticCode: diagnosticCode
       )
     )
-  }
-}
-
-struct DurableSessionActionPolicy {
-  private let durableActionIDs: Set<ActionID> = [
-    "workspace.create",
-    "workspace.select",
-    "workspace.rename",
-    "workspace.delete",
-    "workspace.next",
-    "workspace.previous",
-    "workspace_tab.create",
-    "workspace_tab.select",
-    "workspace_tab.next",
-    "workspace_tab.previous",
-    "workspace_tab.goto",
-    "workspace_tab.close",
-    "workspace_tab.reorder",
-    "workspace_tab.toggle_snippets_sidebar",
-    "workspace_tab.toggle_files_sidebar",
-    "workspace_tab.toggle_git_sidebar",
-    "workspace_tab.toggle_activity_sidebar",
-    "workspace_tab.show_activity_sidebar",
-    "workspace_tab.toggle_ssh_sidebar", "workspace_tab.toggle_ports_sidebar",
-    "terminal.new_pane",
-    "pane.split_right",
-    "pane.split_down",
-    "pane.close",
-    "pane.focus",
-    "pane.focus_in_slot",
-    "pane.focus_left",
-    "pane.focus_right",
-    "pane.focus_up",
-    "pane.focus_down",
-    "pane.move_left",
-    "pane.move_right",
-    "pane.move_up",
-    "pane.move_down",
-    "pane.reorder_in_slot",
-    "pane.move_to_slot",
-    "pane.split_with_pane",
-    "ssh.connect_profile",
-    "file_preview.open",
-    "file_tree.open_preview",
-  ]
-
-  func contains(_ actionID: ActionID) -> Bool {
-    durableActionIDs.contains(actionID)
   }
 }

@@ -141,19 +141,26 @@ extension WorkspaceTabActionHandlers {
           storeProviderForContext: storeProviderForContext,
           context: context
         )
-        let result = store.createTab()
+        let select = SessionPersistenceCoordinator.selectCreatedTabOnReplay
+        let result = store.createTab(
+          tabID: SessionPersistenceCoordinator.replayID("new_tab_id").map { WorkspaceTabID($0) },
+          paneID: SessionPersistenceCoordinator.replayID("new_pane_id").map { PaneContentID($0) },
+          slotID: SessionPersistenceCoordinator.replayID("new_slot_id").map { PaneSlotID($0) },
+          select: select)
         if case .created(let tabID) = result,
           let tab = store.tabs.first(where: { $0.id == tabID })
         {
           for paneContent in tab.paneContents {
             terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
           }
-          focusSelectedPane(
-            in: tabID,
-            store: store,
-            context: context,
-            focusPaneKeyboardOwner: focusPaneKeyboardOwner
-          )
+          if select {
+            focusSelectedPane(
+              in: tabID,
+              store: store,
+              context: context,
+              focusPaneKeyboardOwner: focusPaneKeyboardOwner
+            )
+          }
         }
         return succeeded("workspace_tab.create")
       }
@@ -355,7 +362,8 @@ extension WorkspaceTabActionHandlers {
           confirmation: confirmation,
           onTabClosed: onTabClosed,
           managedSSHPaneIDs: terminalRuntimeBootstrap?.managedSSHPaneIDs(
-            in: Set(terminalPaneIDs(in: WorkspaceTabID(id), store: store))) ?? []
+            in: Set(terminalPaneIDs(in: WorkspaceTabID(id), store: store))) ?? [],
+          managedSSHCloseAcknowledged: SessionPersistenceCoordinator.replayingAcknowledgedClose
         )
       }
     }

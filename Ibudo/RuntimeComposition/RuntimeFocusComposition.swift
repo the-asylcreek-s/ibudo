@@ -384,6 +384,9 @@ enum RuntimeFocusComposition {
         focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
       }
       terminalRuntimeRegistry.bindObservedFocusEligibility { paneID in
+        guard foundation.runtimeReference.runtime?.remoteServers.activeGraph == nil else {
+          return false
+        }
         guard let runtime = foundation.runtimeReference.runtime,
           let tabID = runtime.paneOwner(for: paneID)?.workspaceTabID,
           let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)

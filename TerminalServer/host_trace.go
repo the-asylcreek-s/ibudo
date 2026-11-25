@@ -119,6 +119,7 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 		"ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
 		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack",
 		"snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",
+		"session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release",
 		"activity.history", "activity.get", "activity.health":
 	default:
 		method = "other"
@@ -129,7 +130,9 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 	default:
 		code = "operation_failed"
 	}
-	if method == "changes.wait" && code == "cancelled" {
+	// Cancelling these is normal operation. A search under the home folder also
+	// watches this file's directory tree: tracing its cancellation restarts it.
+	if (method == "changes.wait" || method == "files.search") && code == "cancelled" {
 		return
 	}
 	sum := sha256.Sum256([]byte(requestID))

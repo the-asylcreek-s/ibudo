@@ -1,0 +1,311 @@
+import AppKit
+import IbudoAppShell
+import IbudoCore
+import SwiftUI
+
+struct ServersSettingsView: View {
+  let runtime: RemoteServersRuntime
+  @Binding var showsAddServer: Bool
+  @State private var details: RemoteServerRow?
+  @State private var renaming: RemoteServerRow?
+  @State private var removal: RemoteServerRow?
+  @State private var pending: Set<UUID> = []
+  @State private var failure: RemoteServerExplanation?
+  @State private var loginStartup: ServerLoginStartup?
+
+  var body: some View {
+    Section("This Mac") {
+      if let local = runtime.snapshot?.local {
+        HStack(spacing: 10) {
+          serverDeviceTile(reportedKind: local.deviceKind)
+            .accessibilityHidden(true)
+          serverSummary(
+            name: local.hostname, metadata: "Protocol \(local.protocolVersion)")
+        }
+        .padding(.vertical, 6)
+      } else if runtime.loadFailed {
+        Text("Could not load servers. Reconnecting…").foregroundStyle(.secondary)
+      } else {
+        ProgressView("Loading servers…")
+      }
+      if let loginStartup {
+        loginControl(loginStartup)
+      }
+    }
+    .onAppear {
+      if loginStartup == nil {
+        loginStartup = .forCurrentApp()
+      } else {
+        loginStartup?.refresh()
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+    { _ in
+      loginStartup?.refresh()
+    }
+
+    Section("Remote servers") {
+      let servers = runtime.snapshot?.servers ?? []
+      let palette = runtime.snapshot?.colorPalette?.compactMap(RemoteServerColor.init(hex:)) ?? []
+      if servers.isEmpty {
+        Text("No remote servers yet.").foregroundStyle(.secondary)
+      }
+      ForEach(servers) { row in
+        RemoteServerSettingsRow(
+          row: row,
+          palette: palette,
+          hasDetails: row.status == .offline || runtime.explanation(for: row) != nil,
+          isPending: pending.contains(row.id),
+          rename: { renaming = row },
+          saveColor: { color in change(row) { try await runtime.setColor(color, for: row.id) } },
+          retry: { change(row) { try await runtime.retry(serverID: row.installationID) } },
+          showDetails: { details = row },
+          remove: { removal = row }
+        )
+      }
+      Button {
+        showsAddServer = true
+      } label: {
+        Label("Add Server…", systemImage: "plus")
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .sheet(item: $details) { row in
+      RemoteServerDetailsSheet(runtime: runtime, initialRow: row)
+    }
+    .sheet(item: $renaming) { row in
+      RenameRemoteServerSheet(currentName: row.displayName) { displayName in
+        change(row) { try await runtime.rename(displayName, id: row.id) }
+      }
+    }
+    .alert(
+      "Remove server?", isPresented: presented($removal), presenting: removal
+    ) { row in
+      Button("Remove", role: .destructive) { change(row) { try await runtime.remove(row.id) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { row in
+      Text("\(row.displayName) will be forgotten on this Mac only.")
+    }
+    .alert(
+      failure?.message ?? "", isPresented: presented($failure), presenting: failure
+    ) { _ in
+      Button("OK", role: .cancel) {}
+    } message: { failure in
+      Text(failure.fix)
+    }
+  }
+
+  @ViewBuilder
+  private func loginControl(_ startup: ServerLoginStartup) -> some View {
+    let enabled =
+      switch startup.status {
+      case .enabled, .requiresApproval: true
+      case .notRegistered, .unavailable: false
+      }
+    let unavailableReason: String? =
+      if case .unavailable(let reason) = startup.status {
+        reason
+      } else {
+        nil
+      }
+    Toggle(
+      isOn: Binding(get: { enabled }, set: { loginStartup?.setEnabled($0) })
+    ) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Start Ibudo server at login")
+        Text("Other Macs can connect after you log in, even when Ibudo is closed.")
+          .foregroundStyle(.secondary)
+      }
+    }
+    .disabled(unavailableReason != nil)
+    if let unavailableReason {
+      Text(unavailableReason).foregroundStyle(.secondary)
+    }
+    if case .requiresApproval = startup.status {
+      LabeledContent("Approval required") {
+        Button("Open Login Items") { startup.service.openLoginItems() }
+      }
+    }
+    if let errorMessage = startup.errorMessage {
+      Text(errorMessage).foregroundStyle(.red)
+    }
+  }
+
+  private func change(
+    _ row: RemoteServerRow, operation: @escaping @MainActor () async throws -> Void
+  ) {
+    guard pending.insert(row.id).inserted else { return }
+    Task {
+      defer { pending.remove(row.id) }
+      do { try await operation() } catch {
+        failure = RemoteServerExplanation(error: error, remoteName: row.displayName)
+      }
+    }
+  }
+
+  private func presented<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
+    Binding(
+      get: { value.wrappedValue != nil },
+      set: { if !$0 { value.wrappedValue = nil } })
+  }
+}
+
+private struct RemoteServerSettingsRow: View {
+  let row: RemoteServerRow
+  let palette: [RemoteServerColor]
+  let hasDetails: Bool
+  let isPending: Bool
+  let rename: () -> Void
+  let saveColor: (RemoteServerColor) -> Void
+  let retry: () -> Void
+  let showDetails: () -> Void
+  let remove: () -> Void
+  @State private var showsColorPicker = false
+  @State private var draft = Color.clear
+
+  private var color: RemoteServerColor? { row.color.flatMap(RemoteServerColor.init(hex:)) }
+  private var isUnavailable: Bool { row.status == .connected && hasDetails }
+
+  private var statusColor: Color {
+    switch row.status {
+    case .connecting: .orange
+    case .connected: isUnavailable ? .red : .green
+    case .offline: .red
+    }
+  }
+
+  private var metadata: String {
+    [
+      isUnavailable ? "Unavailable" : row.status.title,
+      row.profileLabel.map { "SSH profile \($0)" },
+      row.protocolVersion.map { "Protocol \($0)" },
+    ].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  var body: some View {
+    HStack(spacing: 10) {
+      if palette.isEmpty {
+        deviceTile.accessibilityHidden(true)
+      } else {
+        Button(action: showColorPicker) { deviceTile }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Change colour for \(row.displayName)")
+          .popover(isPresented: $showsColorPicker) { colorPicker }
+          .disabled(isPending)
+      }
+      serverSummary(name: row.displayName, metadata: metadata, statusColor: statusColor)
+      if row.status == .offline || isUnavailable {
+        Button("Retry", action: retry)
+          .buttonStyle(.bordered)
+          .disabled(isPending)
+      }
+      Menu {
+        Button("Rename…", action: rename)
+          .disabled(isPending)
+        Button("Change Colour…", action: showColorPicker)
+          .disabled(palette.isEmpty || isPending)
+        if hasDetails {
+          Button("Show Details…", action: showDetails)
+            .accessibilityHint("Show connection details")
+        }
+        Divider()
+        Button("Remove…", role: .destructive, action: remove)
+          .accessibilityLabel("Remove")
+          .disabled(isPending)
+      } label: {
+        Label("Actions for \(row.displayName)", systemImage: "ellipsis")
+          .labelStyle(.iconOnly)
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .menuOrder(.fixed)
+      .fixedSize()
+    }
+    .padding(.vertical, 6)
+  }
+
+  private var deviceTile: some View {
+    serverDeviceTile(
+      reportedKind: row.deviceKind, color: color?.swiftUIColor ?? .gray,
+      glyph: color?.usesDarkText == true ? .black : .white)
+  }
+
+  private func showColorPicker() {
+    draft = color?.swiftUIColor ?? palette.first?.swiftUIColor ?? .gray
+    showsColorPicker = true
+  }
+
+  private var colorPicker: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 6) {
+        ForEach(palette, id: \.hex) { preset in
+          Button {
+            draft = preset.swiftUIColor
+          } label: {
+            Circle()
+              .fill(preset.swiftUIColor)
+              .overlay {
+                if preset == draftColor {
+                  Circle().strokeBorder(Color.primary, lineWidth: 2)
+                }
+              }
+              .frame(width: 20, height: 20)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Preset \(preset.hex)")
+          .accessibilityAddTraits(preset == draftColor ? .isSelected : [])
+        }
+      }
+      ColorPicker("Custom colour", selection: $draft, supportsOpacity: false)
+      Button("Save") {
+        guard let draftColor else { return }
+        saveColor(draftColor)
+        showsColorPicker = false
+      }
+      .disabled(draftColor == nil || draftColor == color)
+    }
+    .padding(12)
+  }
+
+  private var draftColor: RemoteServerColor? {
+    guard let rgb = NSColor(draft).usingColorSpace(.extendedSRGB) else { return nil }
+    return RemoteServerColor(
+      red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
+  }
+}
+
+private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
+  Image(systemName: ServerDeviceKind(reported: reportedKind).symbolName)
+    .font(.system(size: 16, weight: .medium))
+    .foregroundStyle(glyph)
+    .frame(width: 32, height: 32)
+    .background(color, in: RoundedRectangle(cornerRadius: 7))
+}
+
+private func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {
+  VStack(alignment: .leading, spacing: 3) {
+    Text(name).font(.body.weight(.semibold)).lineLimit(1).help(name)
+    HStack(spacing: 5) {
+      if let statusColor {
+        Circle().fill(statusColor).frame(width: 6, height: 6)
+          .accessibilityHidden(true)
+      }
+      Text(metadata)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+    .help(metadata)
+  }
+  .frame(maxWidth: .infinity, alignment: .leading)
+}
+
+extension RemoteServerStatus {
+  var title: String {
+    switch self {
+    case .connecting: "Connecting"
+    case .connected: "Connected"
+    case .offline: "Offline"
+    }
+  }
+}

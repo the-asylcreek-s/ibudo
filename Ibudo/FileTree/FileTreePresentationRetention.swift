@@ -18,29 +18,13 @@ struct FileTreePresentationRetention {
     rootSnapshots[rootPath] != nil
   }
 
-  func isExpandedDirectoryPath(
-    _ path: String,
-    rootPath: String?,
-    expandedEntryIDs: Set<FileTreeEntryID>
-  ) -> Bool {
-    guard
-      let rootPath,
-      let relativePath = try? FileTreePolicy.relativePath(
-        rootPath: rootPath,
-        absolutePath: path
-      ),
-      !relativePath.isEmpty
-    else {
-      return false
-    }
-    var ancestorPath = ""
-    for component in relativePath.split(separator: "/") {
-      ancestorPath = ancestorPath.isEmpty ? String(component) : ancestorPath + "/" + component
-      guard expandedEntryIDs.contains(FileTreeEntryID(ancestorPath)) else {
-        return false
+  mutating func invalidateListings(where isInvalidated: (String) -> Bool) {
+    for (rootPath, snapshot) in rootSnapshots {
+      for directoryPath in snapshot.directoryListings.keys where isInvalidated(directoryPath) {
+        rootSnapshots[rootPath]?.directoryListings[directoryPath] = nil
+        rootSnapshots[rootPath]?.refreshFailures[directoryPath] = nil
       }
     }
-    return true
   }
 
   mutating func retain(state: FileTreePanelState, rootContext: FileTreeRootContext) {
@@ -159,7 +143,7 @@ struct FileTreePresentationRetention {
     expandedEntryIDs: Set<FileTreeEntryID>
   ) -> Bool {
     directoryPath == rootPath
-      || isExpandedDirectoryPath(
+      || FileTreePolicy.isExpandedDirectoryPath(
         directoryPath,
         rootPath: rootPath,
         expandedEntryIDs: expandedEntryIDs

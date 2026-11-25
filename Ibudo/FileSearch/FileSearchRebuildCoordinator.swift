@@ -133,12 +133,8 @@ struct FileSearchRebuildCoordinator: Sendable {
     let root = operation.root
     let token = operation.token
     return Task.detached {
-      defer {
-        Task { @MainActor in
-          finishRebuild(root, token)
-        }
-      }
       await execute()
+      await finishRebuild(root, token)
     }
   }
 

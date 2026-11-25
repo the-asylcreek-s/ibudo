@@ -30,6 +30,9 @@ struct RuntimeLaunchInputs {
   let ssh: SSH
 
   struct Core {
+    let localServer: LocalServerService
+    let localServerStartup: LocalServerStartup?
+    let localBinding: ManagedSSHServerBootstrap?
     let configuration: ConfigurationBootstrapResult?
     let database: AppDatabase
     let runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -46,6 +49,7 @@ struct RuntimeLaunchInputs {
     let openSnippetCreateEditor: @MainActor @Sendable () -> Void
     let importOpenSSHConfig: @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult
     var sshImportCoordinator: SSHImportCoordinator? = nil
+    let confirmPaletteAction: @MainActor (ActionConfirmationPrompt) -> Bool
     let shellActions: ShellActionHandlers?
     let postDispatchObserver: ActionPostDispatchObserver?
     let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
@@ -54,6 +58,7 @@ struct RuntimeLaunchInputs {
 
   struct Persistence {
     let restorePlan: SessionRestorePlan?
+    let serverSessionPersistence: ServerSessionPersistence?
     let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
     let sessionPersistenceScheduler: SessionPersistenceScheduling
     let workspaceTabIDGenerator: WorkspaceTabIDGenerator
@@ -64,7 +69,7 @@ struct RuntimeLaunchInputs {
 
   struct Terminal {
     let defaultCWD: String
-    let adapterFactory: TerminalRuntimeAdapterFactory
+    let adapterFactory: TerminalRuntimeAdapterFactory?
     let sshRemoteCapabilityRuntimeFactory:
       @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)?
     let metadataScheduler: TerminalMetadataScheduling

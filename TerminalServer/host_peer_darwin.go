@@ -5,6 +5,7 @@ package main
 #include <Security/Security.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <bsm/audit.h>
+#include <libproc.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <stdlib.h>
@@ -208,6 +209,31 @@ func (cache *hostGUIValidationCache) expected(bundle string, validate func(strin
 }
 
 var ownerGUICache hostGUIValidationCache
+
+// Return zero if the kernel cannot identify the peer.
+func localPeerPID(conn *net.UnixConn) int {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var pid int
+	if err := raw.Control(func(fd uintptr) {
+		if peerPID, err := syscall.GetsockoptInt(int(fd), C.SOL_LOCAL, C.LOCAL_PEERPID); err == nil {
+			pid = peerPID
+		}
+	}); err != nil {
+		return 0
+	}
+	return pid
+}
+
+func localProcessExecutable(pid int) string {
+	var path [C.PROC_PIDPATHINFO_MAXSIZE]C.char
+	if C.proc_pidpath(C.int(pid), unsafe.Pointer(&path[0]), C.uint32_t(len(path))) <= 0 {
+		return ""
+	}
+	return C.GoString(&path[0])
+}
 
 // LOCAL_PEERTOKEN identifies the socket owner, not each message sender. Evaluate
 // after the complete bounded request; native clients use private, non-inherited

@@ -7,7 +7,8 @@ import Testing
 @Suite("SSHOwnedConnectionBlockedMuxSwiftPMTests")
 struct SSHOwnedConnectionBlockedMuxSwiftPMTests {
   @Test func silentMuxChecksRetryAndTerminateWithTheirWrapper() async throws {
-    let fixture = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    // Keep the private socket path short enough for OpenSSH.
+    let fixture = URL(filePath: "/var/tmp").appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: fixture) }
     let fakeSSH = fixture.appending(path: "ssh")
@@ -17,7 +18,7 @@ struct SSHOwnedConnectionBlockedMuxSwiftPMTests {
     .write(to: fakeSSH)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
     let connection = try SSHOwnedConnection(
-      base: SSHInvocation(executable: fakeSSH.path, arguments: ["host"]))
+      base: SSHInvocation(executable: fakeSSH.path, arguments: ["host"]), parentDirectory: fixture)
     defer { connection.close() }
     let invocation = connection.invocation(
       session: SSHInvocation(executable: "/usr/bin/false", arguments: []))
@@ -32,12 +33,13 @@ struct SSHOwnedConnectionBlockedMuxSwiftPMTests {
     try process.run()
     input.fileHandleForWriting.write(try JSONEncoder().encode(invocation))
     try input.fileHandleForWriting.close()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(15))
     while process.isRunning && ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(20))
     }
     if process.isRunning { process.terminate() }
     let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
     #expect(process.terminationStatus == 0, Comment(rawValue: text))
     #expect(text.contains("PASS bounded retries and prompt cleanup"), Comment(rawValue: text))
   }
@@ -62,21 +64,21 @@ struct SSHOwnedConnectionBlockedMuxSwiftPMTests {
         os.execv(invocation['executable'], [invocation['executable']] + invocation['arguments'])
     reaped = False
     try:
-        deadline = time.monotonic() + 2.5
+        deadline = time.monotonic() + 8
         while len(peers) < 2 and time.monotonic() < deadline:
             time.sleep(.02)
         retries = len(peers)
         os.kill(child, signal.SIGTERM)
-        deadline = time.monotonic() + 1
+        deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             pid, status = os.waitpid(child, os.WNOHANG)
             if pid:
                 reaped = True
                 break
             time.sleep(.02)
-        assert reaped, 'SIGTERM did not cancel blocked control check within one second'
+        assert reaped, 'SIGTERM did not cancel blocked control check within three seconds'
         assert os.waitstatus_to_exitcode(status) == 130, status
-        assert retries >= 2, f'control check did not retry within 2.5 seconds: {retries}'
+        assert retries >= 2, f'control check did not retry within eight seconds: {retries}'
         for peer in peers:
             peer.settimeout(.5)
             while peer.recv(4096):

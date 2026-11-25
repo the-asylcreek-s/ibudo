@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// Adopt on an AppKit pane descendant that needs to respond to a user's divider drag.
+@MainActor
+public protocol SplitDividerResizeObserver: AnyObject {
+    /// Called after a divider drag leaves the view with a different bounds size.
+    func splitDividerDidResize()
+}
+
 /// Main entry point for the Bonsplit library
 ///
 /// Usage:

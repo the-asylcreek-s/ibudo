@@ -1,12 +1,37 @@
 import Foundation
+import IbudoServices
 
 /// Coalesces pane requests; the helper also serializes startup across app processes.
 public actor LocalServerService {
-  public static let shared = LocalServerService()
-  /// Receives the ID of every server `ensureRunning` or `restart` reaches, before it returns.
-  /// The server gives that ID to the shells it starts.
-  @MainActor public static var serverReady: ((String) -> Void)?
-  private var pending: [String: Task<Reached, Error>] = [:]
+  public nonisolated let socketPath: String
+  public nonisolated let client: ServerServiceClient
+  private let start: @Sendable () throws -> Reached
+  public nonisolated var protectedSocketPath: String { socketPath + ".protected" }
+
+  public init(socketPath: String, client: ServerServiceClient? = nil) {
+    self.init(socketPath: socketPath, client: client, start: {
+      try Self.runHelper("--ensure", socketPath: socketPath)
+    })
+  }
+
+  init(socketPath: String, client: ServerServiceClient? = nil,
+    start: @escaping @Sendable () throws -> (id: String, outdated: Bool)
+  ) {
+    self.socketPath = socketPath
+    self.client =
+      client ?? ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
+    self.start = start
+  }
+
+  /// Receives the most recently reached server ID on assignment and future IDs before
+  /// `ensureRunning` or `restart` returns. Shells use this ID to reach local control.
+  @MainActor public var serverReady: ((String) -> Void)? {
+    didSet {
+      if let lastReachedServerID { serverReady?(lastReachedServerID) }
+    }
+  }
+  @MainActor private var lastReachedServerID: String?
+  private var pending: Task<Reached, Error>?
 
   /// The embedded helper is named after the app (IbudoServer, IbudoDebugServer) so process lists tell them apart.
   nonisolated static var helperName: String {
@@ -27,22 +52,26 @@ public actor LocalServerService {
   /// Returns whether the server it reached was built from other sources than the bundled one,
   /// or its executable has been replaced since it started.
   @discardableResult
-  public func ensureRunning(socketPath: String) async throws -> Bool {
-    if let task = pending[socketPath] { return try await report(task.value) }
-    let task = Task.detached { try Self.runHelper("--ensure", socketPath: socketPath) }
-    pending[socketPath] = task
-    defer { pending[socketPath] = nil }
+  public func ensureRunning() async throws -> Bool {
+    if let pending { return try await report(pending.value) }
+    let task = Task.detached(operation: start)
+    pending = task
+    defer { pending = nil }
     return try await report(task.value)
   }
 
   /// Replaces an outdated or incompatible server with the bundled one, ending the shells it owns.
-  public func restart(socketPath: String) async throws {
+  public func restart() async throws {
+    let socketPath = socketPath
     try await report(Task.detached { try Self.runHelper("--restart", socketPath: socketPath) }.value)
   }
 
   @discardableResult
   private func report(_ reached: Reached) async -> Bool {
-    await MainActor.run { Self.serverReady?(reached.id) }
+    await MainActor.run {
+      lastReachedServerID = reached.id
+      serverReady?(reached.id)
+    }
     return reached.outdated
   }
 
@@ -75,9 +104,9 @@ public actor LocalServerService {
   }
 
   /// The helper acknowledges each close; failures retain the database cleanup intent.
-  public nonisolated static func closeResetTerminals(_ ids: [String], socketPath: String) throws {
+  public nonisolated func closeResetTerminals(_ ids: [String]) throws {
     let process = Process()
-    process.executableURL = helperExecutable
+    process.executableURL = Self.helperExecutable
     process.arguments = ["--close-terminals", "--socket", socketPath]
     let input = Pipe()
     let errors = Pipe()

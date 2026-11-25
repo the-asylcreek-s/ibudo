@@ -22,7 +22,9 @@ struct RuntimeLaunchCommandPaletteDependencies {
 struct RuntimeLaunchShellActionInputs {
   let controllerReference: CommandPaletteControllerReference
   let runtimeTraceRecorder: RuntimeTraceRecorder
+  var workspaceServicesIdentity: @MainActor @Sendable () -> AnyHashable? = { nil }
   var openSettings: @MainActor @Sendable () -> Void = {}
+  var addServer: (@MainActor @Sendable () -> Void)?
   let copyToPasteboard: @Sendable (String) -> Void
   let needsCwdSensitiveContextPreflight: @MainActor @Sendable (ActionContextSnapshot) -> Bool
   let cwdSensitiveContext:
@@ -51,6 +53,7 @@ extension CommandRoutingLaunchBootstrap {
         fileSearchIndexer: dependencies.inputs.files.services.index,
         usageScoreCache: dependencies.foundation.usageScoreCache,
         recorder: dependencies.inputs.core.recorder,
+        confirmAction: dependencies.inputs.presentation.confirmPaletteAction,
         sshSecretInsertionDiagnostics:
           dependencies.inputs.ssh.secretInsertionDiagnostics,
         focusTransitionCoordinator: dependencies.focus.coordinator,
@@ -99,6 +102,12 @@ extension CommandRoutingLaunchBootstrap {
       openSettings: { _ in
         runOnMainActor(inputs.openSettings)
         return .succeeded(ActionDispatchReceipt(actionID: "settings.open"))
+      },
+      addServer: inputs.addServer.map { addServer in
+        { @Sendable _ in
+          runOnMainActor(addServer)
+          return .succeeded(ActionDispatchReceipt(actionID: "servers.add"))
+        }
       }
     )
   }
@@ -111,14 +120,18 @@ extension CommandRoutingLaunchBootstrap {
       context,
       needsCwdSensitiveContextPreflight: inputs.needsCwdSensitiveContextPreflight
     ) {
-      runOnMainActor(inputs.cwdSensitiveWorkStarted)
-      Task { @MainActor in
-        let context = await inputs.cwdSensitiveContext(context)
-        let span = inputs.runtimeTraceRecorder.startSpan(
-          name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-        inputs.controllerReference.controller?.open(context: context)
-        span.finish(status: .succeeded)
-        inputs.cwdSensitiveWorkFinished()
+      runOnMainActor {
+        let owner = inputs.workspaceServicesIdentity()
+        inputs.cwdSensitiveWorkStarted()
+        Task { @MainActor in
+          defer { inputs.cwdSensitiveWorkFinished() }
+          let context = await inputs.cwdSensitiveContext(context)
+          guard inputs.workspaceServicesIdentity() == owner else { return }
+          let span = inputs.runtimeTraceRecorder.startSpan(
+            name: "palette.open", category: .action, attributes: contextAttributes(for: context))
+          inputs.controllerReference.controller?.open(context: context)
+          span.finish(status: .succeeded)
+        }
       }
     } else {
       let span = inputs.runtimeTraceRecorder.startSpan(
@@ -224,6 +237,7 @@ extension CommandRoutingLaunchBootstrap {
     let fileSearchIndexer: FileSearchRuntimeIndexer
     let usageScoreCache: CommandUsageScoreCache
     let recorder: AppLifecycleRecording
+    let confirmAction: @MainActor (ActionConfirmationPrompt) -> Bool
     let sshSecretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
     let focusTransitionCoordinator: FocusTransitionCoordinator
     let focusTraceRecorder: FocusTransitionTraceRecorder
@@ -258,18 +272,54 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     func makeController() -> CommandPaletteController {
-      CommandPaletteController(
-        searchRows: readySections,
-        searchRowsAsync: searchRowsAsync,
-        searchSourceIdentity: { sourceIdentity() },
+      let controller = CommandPaletteController(
+        searchRows: { query in
+          let runtime = inputs.runtimeReference.runtime
+          let snapshot: ActionContextSnapshot
+          switch runtime?.workspaceServices ?? .local {
+          case .local: return readySections(query)
+          case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
+          case .unavailable:
+            snapshot = runtime?.activeActionContext(focusedWindowID: "main-window")
+              ?? ActionContextSnapshot()
+          }
+          let context = rootSearchContext(snapshot)
+          return RootSearchEngine().search(
+            query, rows: actionSource.rows(context: context),
+            usage: inputs.usageScoreCache.scores, context: context, limit: 50
+          ).sections
+        },
+        searchRowsAsync: { query, trigger, publish in
+          switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
+          case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
+          case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
+          case .unavailable: break
+          }
+        },
+        searchSourceIdentity: {
+          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
+            // A queued Enter must not carry over to results from another directory.
+            return AnyHashable([
+              runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
+            ])
+          }
+          return sourceIdentity()
+        },
         searchTrace: recordSearchPublication,
-        dispatchWithConfirmation: dispatchWithConfirmation,
+        dispatchWithConfirmation: { request, context, confirmation in
+          dispatchWithConfirmation(
+            request, context: context, confirmation: confirmation)
+        },
         needsDispatchContextPreflight: { request, context in
-          trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
+            return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+          }
+          return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
             || (inputs.runtimeReference.runtime?
               .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
         },
         dispatchContextPreflight: { request, context in
+          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false { return context }
           if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
           {
             guard let runtime = inputs.runtimeReference.runtime else {
@@ -288,7 +338,10 @@ extension CommandRoutingLaunchBootstrap {
           }
           return await runtime.contextForCwdSensitiveAction(from: context)
         },
-        dispatchAfterPreflightWithConfirmation: dispatchAfterPreflight,
+        dispatchAfterPreflightWithConfirmation: { request, context, confirmation in
+          try await dispatchAfterPreflight(
+            request, context: context, confirmation: confirmation)
+        },
         restoreFocusBeforeAsyncDispatch: { request, _, handle in
           guard SSHSecretInsertionActionID.contains(request.id) else {
             return .notRequired
@@ -308,10 +361,11 @@ extension CommandRoutingLaunchBootstrap {
           return .restored
         },
         confirmAction: { prompt, _, _ in
-          RuntimeLaunchBootstrap.confirmAction(prompt)
+          inputs.confirmAction(prompt)
         },
         cancelDynamicConfirmation: { prompt, request, _ in
-          guard let runtime = inputs.runtimeReference.runtime else { return }
+          guard let runtime = inputs.runtimeReference.runtime, runtime.workspaceServices.isLocal
+          else { return }
           if request.id.rawValue == GitBranchActionID.deleteBranch.rawValue {
             runtime.gitFocusedRepoRuntimeStore.cancelBranchDeleteConfirmation(prompt.id)
           } else {
@@ -322,6 +376,7 @@ extension CommandRoutingLaunchBootstrap {
         },
         transfersFocusAfterSuccessfulDispatch: { request in
           request.id.rawValue == "settings.open"
+            || request.id.rawValue == "servers.add"
             || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue
@@ -337,8 +392,50 @@ extension CommandRoutingLaunchBootstrap {
           else { return }
           trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
         },
-        recordUsage: inputs.usageScoreCache.record
+        recordUsage: { actionID in
+          if !inputs.registry.contains(id: actionID) {
+            guard let runtime = inputs.runtimeReference.runtime,
+              inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
+            else { return }
+          }
+          inputs.usageScoreCache.record(actionID)
+        }
       )
+      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
+      controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
+      return controller
+    }
+
+    private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
+      guard inputs.registry.canonicalID(for: request.id) == "pane.close",
+        case .forwarded(let graph) = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      else { return request }
+      let context = graph.actionContext()
+      guard let tabID = context.workspaceTab?.id, let paneID = context.selectedOrCurrentPane?.id
+      else { return request }
+
+      // The palette's focus context is window-only. Keep the owner target in the request.
+      var payload = request.payload
+      payload["workspace_tab_id"] = payload["workspace_tab_id"] ?? .string(tabID.rawValue)
+      payload["pane_id"] = payload["pane_id"] ?? .string(paneID.rawValue)
+      return ActionRequest(id: request.id, payload: payload)
+    }
+
+    private func actionContext(
+      for request: ActionRequest,
+      openedContext: ActionContextSnapshot,
+      target: RemoteServersRuntime.ActionTarget?
+    ) -> ActionContextSnapshot {
+      guard case .forwarded(let graph) = target else { return openedContext }
+      let id = inputs.registry.canonicalID(for: request.id)
+      let windowID = openedContext.focusedWindowID
+      guard !RemoteServersRuntime.appWideActionIDs.contains(id),
+        graph.actionRegistry.contains(id: id)
+      else { return ActionContextSnapshot(focusedWindowID: windowID) }
+
+      // The controller has checked the graph, workspace, and tab captured on open.
+      // Resolve the owner's pane context here, separately from viewer focus capture.
+      return graph.actionContext(focusedWindowID: windowID)
     }
 
     private func dispatchWithConfirmation(
@@ -346,6 +443,8 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
+      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
         isSecretInsertion
@@ -361,24 +460,28 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: context, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
-      let result = trace.commandRoutingRuntime
-        .dispatchSuppressingActionMediatedObservations(request) {
-          RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: trace.commandRoutingRuntime,
-            source: "command_palette",
-            confirmation: confirmation,
-            tracing: traceContext
-          )
-        }
+      let result = RemoteServersRuntime.$actionTarget.withValue(target) {
+        trace.commandRoutingRuntime
+          .dispatchSuppressingActionMediatedObservations(request) {
+            RuntimeLaunchBootstrap.dispatchWithTrace(
+              request,
+              context: dispatchContext,
+              runtime: trace.commandRoutingRuntime,
+              source: "command_palette",
+              confirmation: confirmation,
+              tracing: traceContext
+            )
+          }
+      }
       if !isSecretInsertion {
         trace.postDispatchObserver?(request, result)
       }
-      selectionSpan?.finish(status: result.traceStatus, attributes: ComposerActionReporting.contains(request.id)
-        ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
+      selectionSpan?.finish(
+        status: result.traceStatus,
+        attributes: ComposerActionReporting.contains(request.id)
+          ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
       return result
     }
 
@@ -391,6 +494,8 @@ extension CommandRoutingLaunchBootstrap {
         return nil
       }
 
+      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
         isSecretInsertion
@@ -406,29 +511,37 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: context, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
-      do {
-        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: trace.commandRoutingRuntime,
-          source: "command_palette",
-          confirmation: confirmation,
-          tracing: traceContext
-        )
-        if !isSecretInsertion {
-          trace.postDispatchObserver?(request, result)
+      let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
+      return try await RemoteServersRuntime.$actionTarget.withValue(target) {
+        do {
+          let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request,
+            context: dispatchContext,
+            runtime: trace.commandRoutingRuntime,
+            source: "command_palette",
+            confirmation: confirmation,
+            tracing: traceContext
+          )
+          guard inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner else {
+            throw CancellationError()
+          }
+          if !isSecretInsertion {
+            trace.postDispatchObserver?(request, result)
+          }
+          selectionSpan?.finish(
+            status: result.traceStatus,
+            attributes: ComposerActionReporting.contains(request.id)
+              ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
+          return result
+        } catch is CancellationError {
+          selectionSpan?.cancel()
+          throw CancellationError()
+        } catch {
+          selectionSpan?.fail(error: error)
+          throw error
         }
-        selectionSpan?.finish(status: result.traceStatus, attributes: ComposerActionReporting.contains(request.id)
-        ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
-        return result
-      } catch is CancellationError {
-        selectionSpan?.cancel()
-        throw CancellationError()
-      } catch {
-        selectionSpan?.fail(error: error)
-        throw error
       }
     }
 
@@ -555,12 +668,14 @@ final class FileSearchPaletteObservation {
     let modelID: ObjectIdentifier?
     let root: FileSearchRootIdentity?
     let records: [FileSearchRecord]
+    let isLimited: Bool
 
     func snapshotInputsDiffer(from other: Value) -> Bool {
       capturedTabID != other.capturedTabID
         || modelID != other.modelID
         || root != other.root
         || records != other.records
+        || isLimited != other.isLimited
     }
   }
 
@@ -588,6 +703,7 @@ final class FileSearchPaletteObservation {
       _ = controller.openedContext
       _ = trackedModel?.rootIdentity
       _ = trackedModel?.rootSearchCandidateRecordCache
+      _ = trackedModel?.status
     } onChange: {
       Task { @MainActor [self] in
         let currentValue = value(model: currentModel())
@@ -617,8 +733,16 @@ final class FileSearchPaletteObservation {
       capturedTabID: controller?.openedContext?.workspaceTab?.id,
       modelID: model.map(ObjectIdentifier.init),
       root: model?.rootIdentity,
-      records: model?.rootSearchCandidateRecordCache ?? []
+      records: model?.rootSearchCandidateRecordCache ?? [],
+      isLimited: model?.status.isLimited == true
     )
+  }
+}
+
+extension FileSearchIndexStatus {
+  var isLimited: Bool {
+    if case .limited = self { return true }
+    return false
   }
 }
 

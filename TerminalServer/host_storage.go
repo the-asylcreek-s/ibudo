@@ -87,6 +87,10 @@ func (s *hostStorage) bind(ctx context.Context, binding hostStorageBinding) erro
 }
 
 func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+	return s.withBoundDatabase(ctx, func(db *sql.DB, _ hostStorageBinding) error { return operation(db) })
+}
+
+func (s *hostStorage) withBoundDatabase(ctx context.Context, operation func(*sql.DB, hostStorageBinding) error) error {
 	s.mu.RLock()
 	if s.binding == nil {
 		s.mu.RUnlock()
@@ -94,7 +98,7 @@ func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) 
 	}
 	binding := *s.binding
 	s.mu.RUnlock()
-	return s.withBinding(ctx, binding, operation)
+	return s.withBinding(ctx, binding, func(db *sql.DB) error { return operation(db, binding) })
 }
 
 func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBinding, operation func(*sql.DB) error) error {

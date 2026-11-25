@@ -11,9 +11,7 @@ extension IbudoRuntime {
     )? = nil
   ) -> ActivityDiagnosticsPanelController {
     let owner = activityDiagnostics
-    let service = ServerActivityService(
-      client: ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let service = ServerActivityService(client: localServer.client)
     return ActivityDiagnosticsPanelController(
       read: {
         let snapshot = await owner.read()
@@ -40,4 +38,19 @@ extension IbudoRuntime {
         owner.recordHistory(action: $0, succeeded: $1, count: $2, durationMilliseconds: $3)
       })
   }
+}
+
+@MainActor
+func makeForwardedActivityPanel(
+  client: ServerServiceClient, copy: @escaping @MainActor (String) -> Bool
+) -> ActivityDiagnosticsPanelController {
+  let service = ServerActivityService(client: client)
+  return ActivityDiagnosticsPanelController(
+    copy: copy,
+    observeEvents: { limit, revealID, receive in
+      try await service.observeHistory(limit: limit, includingEventID: revealID) { records in
+        await receive(records.map(ActivityHistoryEntry.init(record:)))
+      }
+    },
+    readOwnerHealth: { try await service.recordingHealth().value })
 }

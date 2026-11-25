@@ -7,7 +7,8 @@ import IbudoDiagnostics
 extension RuntimeLaunchBootstrap {
   static func defaultLocalControlEndpointFactory(
     discoveryStore: LocalControlDiscoveryStore,
-    profileSearchRuntime: SSHProfileRuntimeStore
+    profileSearchRuntime: SSHProfileRuntimeStore,
+    remoteServers: @escaping @MainActor () -> RemoteServersRuntime? = { nil }
   ) -> LocalControlEndpointFactory {
     {
       identity, workspaceStore, commandRoutingRuntime, runtimeTraceRecorder, postDispatchObserver,
@@ -27,8 +28,10 @@ extension RuntimeLaunchBootstrap {
         tmuxLifecycle: tmuxLifecycle,
         contextPreflight: tmuxLifecycle.contextPreflight,
         sshProfilesSnapshot: { profileSearchRuntime.snapshot },
+        remoteServers: remoteServers,
         runAction: { request, context, confirmation in
-          let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
+          let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request)
+          {
             dispatchWithTrace(
               request,
               context: context,

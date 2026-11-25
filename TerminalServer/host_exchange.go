@@ -7,26 +7,29 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 )
 
-const snippetChunkSize = 32 * 1024
-const snippetExchangeLifetime = 10 * time.Minute
+const hostExchangeChunkSize = 32 * 1024
+const hostExchangeLifetime = 10 * time.Minute
 
-type snippetExchanges struct {
+type hostExchanges struct {
 	mu      sync.Mutex
-	entries map[string]*snippetExchange
+	entries map[string]*stagedHostExchange
 }
-type snippetExchange struct {
+type hostExchangeOperation func(context.Context, string, io.Reader, io.Writer, string) (uint64, string)
+
+type stagedHostExchange struct {
+	directOwner    bool
 	method, digest string
 	size           int64
 	input, output  *os.File
-	receipt        snippetReceipt
+	receipt        hostExchangeReceipt
 	timer          *time.Timer
 }
-type snippetReceipt struct {
+type hostExchangeReceipt struct {
 	ID       string `json:"id"`
 	State    string `json:"state"`
 	Received int64  `json:"received"`
@@ -34,7 +37,7 @@ type snippetReceipt struct {
 	Revision uint64 `json:"revision"`
 	Error    string `json:"error,omitempty"`
 }
-type snippetExchangeRequest struct {
+type hostExchangeRequest struct {
 	ID     string `json:"id,omitempty"`
 	Method string `json:"method,omitempty"`
 	Size   int64  `json:"size,omitempty"`
@@ -43,11 +46,11 @@ type snippetExchangeRequest struct {
 	Data   []byte `json:"data,omitempty"`
 }
 
-func newSnippetExchanges() *snippetExchanges {
-	return &snippetExchanges{entries: make(map[string]*snippetExchange)}
+func newHostExchanges() *hostExchanges {
+	return &hostExchanges{entries: make(map[string]*stagedHostExchange)}
 }
-func snippetSpool() (*os.File, error) {
-	file, err := os.CreateTemp("", "ibudo-snippets-*")
+func hostExchangeSpool() (*os.File, error) {
+	file, err := os.CreateTemp("", "ibudo-exchange-*")
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +60,7 @@ func snippetSpool() (*os.File, error) {
 	}
 	return file, nil
 }
-func (x *snippetExchanges) remove(id string) {
+func (x *hostExchanges) remove(id string) {
 	entry := x.entries[id]
 	if entry == nil {
 		return
@@ -71,33 +74,29 @@ func (x *snippetExchanges) remove(id string) {
 	entry.timer.Stop()
 	delete(x.entries, id)
 }
-func (x *snippetExchanges) expire(id string) {
+func (x *hostExchanges) expire(id string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if entry := x.entries[id]; entry != nil {
 		if entry.receipt.State == "running" {
-			entry.timer.Reset(snippetExchangeLifetime)
+			entry.timer.Reset(hostExchangeLifetime)
 		} else {
 			x.remove(id)
 		}
 	}
 }
-func (h *hostServices) executeSnippetExchange(method string, payload json.RawMessage) (any, string) {
-	var request snippetExchangeRequest
+func (x *hostExchanges) execute(operation string, payload json.RawMessage, directOwner bool, methods []string, run hostExchangeOperation) (any, string) {
+	var request hostExchangeRequest
 	if decodeSSHRequest(payload, &request) != nil {
 		return nil, "invalid_request"
 	}
-	x := h.snippets
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	operation := strings.TrimPrefix(method, "snippets.exchange.")
 	if operation == "begin" {
 		if request.ID != "" || request.Offset != 0 || len(request.Data) != 0 || request.Size < 2 {
 			return nil, "invalid_request"
 		}
-		switch request.Method {
-		case "list", "read", "create", "update", "delete":
-		default:
+		if !slices.Contains(methods, request.Method) {
 			return nil, "invalid_request"
 		}
 		digest, err := hex.DecodeString(request.Digest)
@@ -111,12 +110,12 @@ func (h *hostServices) executeSnippetExchange(method string, payload json.RawMes
 		if err != nil {
 			return nil, "unavailable"
 		}
-		file, err := snippetSpool()
+		file, err := hostExchangeSpool()
 		if err != nil {
 			return nil, "unavailable"
 		}
-		entry := &snippetExchange{method: request.Method, digest: hex.EncodeToString(digest), size: request.Size, input: file, receipt: snippetReceipt{ID: id, State: "staging"}}
-		entry.timer = time.AfterFunc(snippetExchangeLifetime, func() { x.expire(id) })
+		entry := &stagedHostExchange{directOwner: directOwner, method: request.Method, digest: hex.EncodeToString(digest), size: request.Size, input: file, receipt: hostExchangeReceipt{ID: id, State: "staging"}}
+		entry.timer = time.AfterFunc(hostExchangeLifetime, func() { x.expire(id) })
 		x.entries[id] = entry
 		return entry.receipt, ""
 	}
@@ -124,13 +123,13 @@ func (h *hostServices) executeSnippetExchange(method string, payload json.RawMes
 		return nil, "invalid_request"
 	}
 	entry := x.entries[request.ID]
-	if entry == nil {
+	if entry == nil || entry.directOwner != directOwner {
 		return nil, "missing_operation"
 	}
-	entry.timer.Reset(snippetExchangeLifetime)
+	entry.timer.Reset(hostExchangeLifetime)
 	switch operation {
 	case "append":
-		if entry.receipt.State != "staging" || request.Offset != entry.receipt.Received || len(request.Data) == 0 || len(request.Data) > snippetChunkSize || int64(len(request.Data)) > entry.size-request.Offset {
+		if entry.receipt.State != "staging" || request.Offset != entry.receipt.Received || len(request.Data) == 0 || len(request.Data) > hostExchangeChunkSize || int64(len(request.Data)) > entry.size-request.Offset {
 			return nil, "invalid_request"
 		}
 		n, err := entry.input.Write(request.Data)
@@ -160,7 +159,7 @@ func (h *hostServices) executeSnippetExchange(method string, payload json.RawMes
 				return nil, "unavailable"
 			}
 			entry.receipt.State = "running"
-			go h.runSnippetExchange(entry)
+			go x.run(entry, run)
 		}
 	case "status":
 		if request.Offset != 0 || len(request.Data) != 0 {
@@ -170,7 +169,7 @@ func (h *hostServices) executeSnippetExchange(method string, payload json.RawMes
 		if len(request.Data) != 0 || entry.receipt.State != "completed" || entry.receipt.Error != "" || request.Offset < 0 || request.Offset > entry.receipt.Size {
 			return nil, "invalid_request"
 		}
-		data := make([]byte, min(int64(snippetChunkSize), entry.receipt.Size-request.Offset))
+		data := make([]byte, min(int64(hostExchangeChunkSize), entry.receipt.Size-request.Offset))
 		if _, err := entry.output.ReadAt(data, request.Offset); err != nil && err != io.EOF {
 			return nil, "unavailable"
 		}
@@ -192,26 +191,25 @@ func (h *hostServices) executeSnippetExchange(method string, payload json.RawMes
 	}
 	return entry.receipt, ""
 }
-func (h *hostServices) runSnippetExchange(entry *snippetExchange) {
+func (x *hostExchanges) run(entry *stagedHostExchange, operation hostExchangeOperation) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	output, err := snippetSpool()
+	output, err := hostExchangeSpool()
 	revision, code := uint64(0), "unavailable"
 	size := int64(0)
 	if err == nil {
-		revision, code = h.writeSnippetOperation(ctx, entry.method, entry.input, output, entry.receipt.ID)
+		revision, code = operation(ctx, entry.method, entry.input, output, entry.receipt.ID)
 		if info, err := output.Stat(); err == nil {
 			size = info.Size()
 		} else {
 			code = "unavailable"
 		}
 	}
-	x := h.snippets
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	entry.input.Close()
 	entry.input = nil
 	entry.output = output
 	entry.receipt.State, entry.receipt.Error, entry.receipt.Size, entry.receipt.Revision = "completed", code, size, revision
-	entry.timer.Reset(snippetExchangeLifetime)
+	entry.timer.Reset(hostExchangeLifetime)
 }

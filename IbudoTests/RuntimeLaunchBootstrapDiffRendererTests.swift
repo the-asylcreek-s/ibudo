@@ -446,7 +446,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let flushStartedEvents = await events.snapshot()
     XCTAssertEqual(
       flushStartedEvents,
-      ["commit.started", "commit.completed", "cancel", "flush.started"]
+      ["commit.started", "commit.completed", "flush.started"]
     )
     await flushGate.open()
     await first.value
@@ -456,7 +456,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     XCTAssertEqual(
       completedEvents,
       [
-        "commit.started", "commit.completed", "cancel", "flush.started", "flush.completed",
+        "commit.started", "commit.completed", "flush.started", "flush.completed", "cancel",
         "release",
       ]
     )
@@ -487,7 +487,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     await second.value
 
     let completedEvents = await events.snapshot()
-    XCTAssertEqual(completedEvents, ["commit.failed", "cancel", "flush.failed", "release"])
+    XCTAssertEqual(completedEvents, ["commit.failed", "flush.failed", "cancel", "release"])
   }
 
   func testAppDelegateDefersTerminationUntilSharedSequenceCompletesAndRepliesOnce() async {

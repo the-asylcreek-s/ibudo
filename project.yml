@@ -144,6 +144,7 @@ targetTemplates:
     dependencies:
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework
+      - sdk: ServiceManagement.framework
       - sdk: SwiftUI.framework
       - target: IbudoAppShell
       - target: IbudoCore
@@ -335,6 +336,7 @@ targets:
       - sdk: AppKit.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
+      - target: IbudoServices
       - package: GhosttyKit
         product: GhosttyTerminal
         link: false
@@ -422,6 +424,11 @@ targets:
     sources:
       - path: IbudoTests
         excludes:
+          - PassiveSessionLayoutInstallTests.swift
+          - ServerLoginStartupTests.swift
+          - LiveSessionLayoutTests.swift
+          - LiveSessionLayoutTests+PaneDirectories.swift
+          - LiveSessionLayoutTests+ReplayFailures.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerModelTests.swift
@@ -431,6 +438,7 @@ targets:
           - AppShellBonsplitFocusRealizationTests.swift
           - AppShellBonsplitVisibilityTests.swift
           - GhosttyHostResizeOrderingTests.swift
+          - TerminalSplitRenderingTests.swift
           - WorkspaceTabReorderReportingTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
@@ -662,6 +670,16 @@ targets:
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - ServerSnippetsRuntimeTests.swift
+          - RemoteServersRuntimeTests.swift
+          - RemoteServersRuntimeTests+LocalControlConfirmation.swift
+          - RemoteServersRuntimeTests+DisplayRestore.swift
+          - DeferredLocalPaneCloseTests.swift
+          - ForwardedFilesOwnershipTests.swift
+          - ForwardedPaletteActionsTests.swift
+          - GitOwnerFixture.swift
+          - ForwardedGitOwnershipTests.swift
+          - ForwardedPaneOwnershipTests.swift
+          - ForwardedPaneOwnershipTests+Support.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -684,6 +702,8 @@ targets:
           - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
           - IbudoAppSessionRestoreTests.swift
           - SessionPersistenceCoordinatorTests.swift
+          - ServerSessionPersistenceTests.swift
+          - ForwardedSessionPersistenceTests.swift
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
@@ -736,13 +756,16 @@ targets:
           - TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
           - WindowAppearancePlanTests.swift
           - WindowAppearancePlanComponentTests.swift
+          - WorkspaceSwitcherSectionsTests.swift
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
+      - Ibudo/RuntimeComposition/RuntimePersistenceReconciliationPolicy.swift
       - Ibudo/SessionPayloads.swift
       - Ibudo/SessionSnapshotProjection.swift
       - Ibudo/SessionRestorePlan.swift
       - Ibudo/SessionRestorePlanner.swift
       - Ibudo/SessionRestoreRowDecoder.swift
+      - Ibudo/SessionViewStateRows.swift
     settings:
       groups:
         - unit_test_settings
@@ -768,6 +791,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoServices
       - target: IbudoBrowserRuntime
       - package: GRDB
         product: GRDB
@@ -783,6 +807,11 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/PassiveSessionLayoutInstallTests.swift
+      - IbudoTests/ServerLoginStartupTests.swift
+      - IbudoTests/LiveSessionLayoutTests.swift
+      - IbudoTests/LiveSessionLayoutTests+PaneDirectories.swift
+      - IbudoTests/LiveSessionLayoutTests+ReplayFailures.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerModelTests.swift
@@ -804,6 +833,7 @@ targets:
           - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
+          - IbudoAppLaunch.swift
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
@@ -826,6 +856,7 @@ targets:
       - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
       - IbudoTests/AppShellBonsplitVisibilityTests.swift
       - IbudoTests/GhosttyHostResizeOrderingTests.swift
+      - IbudoTests/TerminalSplitRenderingTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/AppShellSSHImportReceiptTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
@@ -996,6 +1027,8 @@ targets:
       - IbudoTests/BrowserPaneViewModelTests.swift
       - IbudoTests/IbudoAppSessionRestoreTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
+      - IbudoTests/ServerSessionPersistenceTests.swift
+      - IbudoTests/ForwardedSessionPersistenceTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
@@ -1018,6 +1051,17 @@ targets:
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
+      - IbudoTests/RemoteServersRuntimeTests.swift
+      - IbudoTests/RemoteServersRuntimeTests+LocalControlConfirmation.swift
+      - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift
+      - IbudoTests/DeferredLocalPaneCloseTests.swift
+      - IbudoTests/ForwardedFilesOwnershipTests.swift
+      - IbudoTests/ForwardedPaletteActionsTests.swift
+      - IbudoTests/GitOwnerFixture.swift
+      - IbudoTests/ForwardedGitOwnershipTests.swift
+      - IbudoTests/ForwardedPaneOwnershipTests.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
+      - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
@@ -1034,6 +1078,7 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
+      - IbudoTests/WorkspaceSwitcherSectionsTests.swift
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
@@ -1080,6 +1125,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: ServiceManagement.framework
       - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - sdk: XCTest.framework
@@ -1114,6 +1160,7 @@ targets:
           - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
+          - IbudoAppLaunch.swift
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
@@ -1214,7 +1261,6 @@ targets:
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/ServerSnippetsRuntimeTests.swift
-      - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift

@@ -1,14 +1,11 @@
-import Foundation
 import GRDB
 import IbudoCore
 
 public struct DatabaseSummary: Equatable, Sendable {
-  public let databaseURL: URL
   public let schemaVersion: Int
   public let appliedMigrationVersions: [Int]
   public let pendingMigrationVersions: [Int]
-  public let rowCounts: [String: Int]
-  public let recoveryState: DatabaseRecoveryState
+  public let tableCount: Int
 }
 
 public struct DatabaseSummaryStore: Sendable {
@@ -20,25 +17,19 @@ public struct DatabaseSummaryStore: Sendable {
     self.database = database
   }
 
-  public func summary(
-    databaseURL: URL,
-    recoveryState: DatabaseRecoveryState,
-    knownTables: [String] = Self.defaultKnownTables
-  ) throws -> DatabaseSummary {
+  public func launchSummary() throws -> DatabaseSummary {
     try database.queue.read { db in
       let appliedMigrationVersions = try Int.fetchAll(
         db,
         sql: "SELECT version FROM schema_migrations ORDER BY version"
       )
-      let rowCounts = try rowCounts(in: db, knownTables: knownTables)
+      let tableCount = try Self.defaultKnownTables.filter { try db.tableExists($0) }.count
 
       return DatabaseSummary(
-        databaseURL: databaseURL,
         schemaVersion: appliedMigrationVersions.max() ?? 0,
         appliedMigrationVersions: appliedMigrationVersions,
         pendingMigrationVersions: [],
-        rowCounts: rowCounts,
-        recoveryState: recoveryState
+        tableCount: tableCount
       )
     }
   }
@@ -58,15 +49,15 @@ public struct DatabaseSummaryStore: Sendable {
         schemaVersion: versions.max() ?? 0,
         appliedMigrationVersions: versions,
         pendingMigrationVersions: pendingMigrationVersions,
-        rowCounts: try rowCounts(in: db, knownTables: Self.defaultKnownTables),
+        rowCounts: try rowCounts(in: db),
         recoveryState: recovery)
     }
   }
 
-  private func rowCounts(in db: Database, knownTables: [String]) throws -> [String: Int] {
+  private func rowCounts(in db: Database) throws -> [String: Int] {
     var counts: [String: Int] = [:]
 
-    for tableName in knownTables where isKnownTableName(tableName) {
+    for tableName in Self.defaultKnownTables {
       guard try db.tableExists(tableName) else {
         continue
       }
@@ -79,9 +70,5 @@ public struct DatabaseSummaryStore: Sendable {
     }
 
     return counts
-  }
-
-  private func isKnownTableName(_ tableName: String) -> Bool {
-    Self.defaultKnownTables.contains(tableName)
   }
 }

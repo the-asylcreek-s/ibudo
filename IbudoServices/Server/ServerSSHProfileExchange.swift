@@ -33,12 +33,15 @@ struct SSHProfileExchange: Sendable {
     return try await result(receipt, returning: returning, readOnly: isReadOnly(method))
   }
 
-  func receipt(id: String) async throws -> Receipt {
+  func receipt(id: String, waitingForCompletion: Bool = false) async throws -> Receipt {
     guard UUID(uuidString: id) != nil else { throw ServerServiceError.invalidResponse }
     let receipt: Receipt = try await call("status", ID(id: id))
     guard receipt.id == id, ["staging", "running", "completed"].contains(receipt.state),
       receipt.size >= 0, receipt.size <= Self.resultLimit
     else { throw ServerServiceError.invalidResponse }
+    if waitingForCompletion, receipt.state == "running" {
+      return try await completed(id, received: receipt.received, initial: receipt)
+    }
     return receipt
   }
 

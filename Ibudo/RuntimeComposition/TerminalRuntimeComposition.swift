@@ -31,7 +31,9 @@ extension TerminalRuntimeBootstrap {
         configuration: inputs.core.configuration,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
-        adapterFactory: inputs.terminal.adapterFactory,
+        adapterFactory: inputs.terminal.adapterFactory ?? { _, _, _ in
+          LocalTerminalServer.makeTerminalRuntimeAdapter(connection: workspaceStoreReference.connection)
+        },
         sshRemoteCapabilityRuntime: inputs.terminal.sshRemoteCapabilityRuntimeFactory()
       )
     )
@@ -40,7 +42,7 @@ extension TerminalRuntimeBootstrap {
     let endpointReference = localControlEndpointReference
     let identity = localControlRuntimeIdentity
     let workspaceReference = workspaceStoreReference
-    LocalServerService.serverReady = { [endpointReference, identity] serverID in
+    inputs.core.localServer.serverReady = { [endpointReference, identity] serverID in
       guard serverID != identity.appBootID else { return }
       identity.adoptServerID(serverID)
       (endpointReference.endpoint as? LocalControlEndpointRuntime)?.republish(appBootID: serverID)
@@ -78,7 +80,14 @@ extension TerminalRuntimeBootstrap {
         }
       )
     )
-    if let service = inputs.ssh.connectionService {
+    inputs.persistence.serverSessionPersistence?.bindTerminalLifecycle(
+      bootstrap: launchAssembly.bootstrap, registry: launchAssembly.registryAssembly.registry,
+      connection: workspaceStoreReference.connection)
+    // This Mac's SSH service must not serve another server's panes.
+    // Without it the registry refuses them.
+    if let service = inputs.ssh.connectionService,
+      case .local = workspaceStoreReference.connection
+    {
       launchAssembly.registryAssembly.registry.bindManagedSSHFilesRequest {
         resource, sessionID, payload in
         try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
@@ -95,19 +104,13 @@ extension TerminalRuntimeBootstrap {
         try await service.transferRequest(
           resource: resource, sessionID: sessionID, method: method, payload: payload)
       }
-      launchAssembly.registryAssembly.registry.bindManagedSSHTools(
-        ManagedSSHRemoteToolOperations(
-          read: { try await service.tools($0, sessionID: $1) },
-          claim: { try await service.claimToolComment($0, sessionID: $1, id: $2, owner: $3) },
-          reply: {
-            try await service.replyToolComment($0, sessionID: $1, id: $2, owner: $3, rejection: $4)
-          },
-          action: { try await service.toolAction($0, sessionID: $1, payload: $2) }))
+      launchAssembly.registryAssembly.registry.bindManagedSSHTools(managedSSHTools(service))
       launchAssembly.bootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
         service: service, registry: launchAssembly.registryAssembly.registry,
         workspaceStore: { workspaceStoreReference.resolved() },
         persist: {
-          foundation.persistenceSchedulingReference.coordinator?.writeNow(reason: "ssh.connection")
+          await foundation.persistenceSchedulingReference.coordinator?
+            .writeNowAndWait(reason: "ssh.connection")
             == true
         },
         didUpdate: { pane, tabID in
@@ -160,4 +163,15 @@ extension TerminalRuntimeBootstrap {
       ]
     ).finish(status: .succeeded)
   }
+}
+
+@MainActor
+func managedSSHTools(_ service: ServerSSHService) -> ManagedSSHRemoteToolOperations {
+  ManagedSSHRemoteToolOperations(
+    read: { try await service.tools($0, sessionID: $1) },
+    claim: { try await service.claimToolComment($0, sessionID: $1, id: $2, owner: $3) },
+    reply: {
+      try await service.replyToolComment($0, sessionID: $1, id: $2, owner: $3, rejection: $4)
+    },
+    action: { try await service.toolAction($0, sessionID: $1, payload: $2) })
 }

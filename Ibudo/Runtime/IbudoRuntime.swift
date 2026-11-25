@@ -11,6 +11,7 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import Observation
+import os
 import SwiftUI
 
 @MainActor
@@ -37,6 +38,82 @@ final class IbudoRuntime {
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
+  var remoteServers: RemoteServersRuntime {
+    didSet {
+      guard oldValue !== remoteServers else { return }
+      remoteServers.displayedFlag = oldValue.displayedFlag
+      oldValue.displayedFlag = nil
+      remoteServers.onLocalWorkspaceDisplayChanged = oldValue.onLocalWorkspaceDisplayChanged
+      oldValue.onLocalWorkspaceDisplayChanged = nil
+    }
+  }
+  let localGraphID = UUID()
+
+  var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
+  var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
+
+  var workspaceGitStore: GitFocusedRepoRuntimeStore? {
+    switch workspaceServices {
+    case .local: gitFocusedRepoRuntimeStore
+    case .forwarded(let graph): graph.git?.store
+    case .unavailable: nil
+    }
+  }
+
+  var workspaceGitPresentationIsCurrent: @MainActor @Sendable () -> Bool {
+    let identity = workspaceServicesIdentity
+    let revision = remoteServers.workspaceSelectionRevision
+    return { @MainActor [weak self] in
+      self?.workspaceServicesIdentity == identity
+        && self?.remoteServers.workspaceSelectionRevision == revision
+    }
+  }
+
+  var workspaceServicesIdentity: AnyHashable {
+    switch workspaceServices {
+    case .local: AnyHashable(localGraphID)
+    case .forwarded(let graph): AnyHashable(graph.id)
+    case .unavailable(let serverID): AnyHashable(serverID)
+    }
+  }
+
+  func activeActionContext(focusedWindowID: String?) -> ActionContextSnapshot {
+    if let graph = remoteServers.activeGraph {
+      return graph.actionContext(focusedWindowID: focusedWindowID)
+    }
+    guard workspaceServices.isLocal else {
+      return ActionContextSnapshot(focusedWindowID: focusedWindowID)
+    }
+    return currentActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func focusActiveWorkspace(in window: NSWindow?) {
+    let graph = remoteServers.activeGraph
+    AppShellRouteContextProvider.focusTransitionCoordinator =
+      graph == nil ? focusTransitionCoordinator : nil
+    if let graph {
+      focusTransitionCoordinator.invalidatePendingFocus()
+      if let window {
+        graph.terminalRuntimeRegistry.bindMainWindow(window)
+        graph.browserCoordinator.bindMainWindow(window)
+      }
+      graph.focusSelectedPane()
+    } else {
+      focusSelectedLocalWorkspacePane()
+    }
+  }
+
+  private func focusSelectedLocalWorkspacePane() {
+    guard workspaceServices.isLocal,
+      let tab = selectedWorkspaceTabStore.selectedTab,
+      let pane = tab.focusState.selectedPaneContentID
+    else { return }
+    _ = focusPaneKeyboardOwner(
+      pane, tabID: tab.id, context: currentActionContext(focusedWindowID: "main-window"),
+      reason: .paneFocusAction)
+  }
+
+  let localServer: LocalServerService
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore
@@ -176,17 +253,26 @@ final class IbudoRuntime {
   let terminalToolRuntimeCoordinator: TerminalToolRuntimeCoordinator
   private let snippetsPresentationState: SnippetsPresentationState
   private(set) var snippets: [Snippet] {
-    get { snippetsPresentationState.snippets }
+    get {
+      workspaceServices.isLocal ? snippetsPresentationState.snippets : forwardedPanels?.snippets.snippets ?? []
+    }
     set { snippetsPresentationState.snippets = newValue }
   }
   private(set) var snippetsLoadState: SnippetsPanelLoadState {
-    get { snippetsPresentationState.loadState }
+    get {
+      guard !workspaceServices.isLocal else { return snippetsPresentationState.loadState }
+      guard let panels = forwardedPanels, panels.supports(ForwardedWorkspacePanels.snippetsMethods)
+      else { return .failed(ForwardedWorkspacePanels.unavailable.reason) }
+      return panels.snippets.loadState
+    }
     set { snippetsPresentationState.loadState = newValue }
   }
   private var snippetLoadGeneration = 0
   private let refreshSSHProfileSnapshot: @MainActor () -> Void
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
   init(
+    localServer: LocalServerService,
+    remoteDisplayed: OSAllocatedUnfairLock<Bool>,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     activityEventStore: ActivityEventStore,
@@ -260,6 +346,8 @@ final class IbudoRuntime {
     refreshSSHProfilePaneSnapshot: @escaping @MainActor () -> Void
   ) {
     let terminalReference = TerminalToolRuntimeReference()
+    self.localServer = localServer
+    remoteServers = RemoteServersRuntime(client: localServer.client, displayedFlag: remoteDisplayed)
     self.configuration = configuration
     self.database = database
     self.activityEventStore = activityEventStore
@@ -381,6 +469,13 @@ final class IbudoRuntime {
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
     terminalReference.bind(to: self)
+    workspacePaneRuntimeCoordinator.onSelectedWorkspaceChanged = { [weak self] in
+      guard !SessionPersistenceCoordinator.isReplayingAction else { return }
+      self?.focusSelectedLocalWorkspacePane()
+    }
+    remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
+      fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
+    }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       // Readiness follows accepted context changes, not the polling queue becoming idle.
       _ = self?.gitHubWorkflowCoordinator.captureLocalContext(context)
@@ -448,6 +543,7 @@ extension IbudoRuntime {
   }
 
   private func scheduleSelectedWorkspaceActivationReconciles() {
+    remoteServers.cancelPendingDisplayRestore()
     scheduleFilePreviewRuntimeReconcile()
     scheduleFileTreeRuntimeReconcile()
     scheduleGitFocusedRepoRuntimeReconcile()
@@ -483,6 +579,10 @@ extension IbudoRuntime {
   }
 
   func selectFileTreeEntry(_ entryID: FileTreeEntryID?, tabID: WorkspaceTabID? = nil) {
+    if tabID == nil, !workspaceServices.isLocal {
+      forwardedFiles?.tree.select(entryID)
+      return
+    }
     filesRuntimeCoordinator.selectFileTreeEntry(
       entryID,
       tabID: tabID,
@@ -491,6 +591,9 @@ extension IbudoRuntime {
   }
 
   func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
+    if tabID == nil, !workspaceServices.isLocal {
+      return forwardedFiles?.tree.presentation() ?? ForwardedFilesRuntime.unavailablePresentation
+    }
     var presentation = filesRuntimeCoordinator.fileTreePanelPresentation(
       tabID: tabID,
       selectedTabID: workspaceTabStore.selectedTabID
@@ -514,6 +617,10 @@ extension IbudoRuntime {
     _ query: FileSearchQuery,
     expectedIdentity: FileTreePanelSearchIdentity
   ) {
+    if !workspaceServices.isLocal {
+      forwardedFiles?.tree.updateSearch(query, identity: expectedIdentity)
+      return
+    }
     filesRuntimeCoordinator.updateFileTreePanelSearchQuery(
       query,
       expectedIdentity: expectedIdentity,

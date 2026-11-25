@@ -58,6 +58,7 @@ struct DatabaseServerInteropSwiftPMTests {
     defer { try? result.database.close() }
     let store = SSHProfileStore(database: result.database)
     let date = Date(timeIntervalSince1970: 1_800_000_000)
+    try SessionServerInteropSwiftPMTests.seed(result.database, at: date)
     let id = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
     let profile = try SSHProfile(
       id: id, profileRevision: 7, displayName: "Interop owner", address: "example.invalid",

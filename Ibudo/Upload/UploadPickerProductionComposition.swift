@@ -28,6 +28,7 @@ extension IbudoRuntime {
   @MainActor
   @discardableResult
   func openUploadPicker(context: ActionContextSnapshot, request: ActionRequest? = nil) -> Bool {
+    guard workspaceServices.isLocal else { return false }
     let target: UploadPickerTarget?
     if let request, !request.payload.isEmpty {
       guard let requestedTarget = UploadPickerTarget(request: request),
@@ -43,7 +44,7 @@ extension IbudoRuntime {
     let parent = NSApp.keyWindow ?? NSApp.mainWindow
     Task { @MainActor [weak self] in
       await Task.yield()
-      guard let self else { return }
+      guard let self, workspaceServices.isLocal else { return }
       let claim = commandPaletteController.claimTransferredFocus()
       let completion: (@MainActor () -> Void)?
       if let claim {

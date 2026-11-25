@@ -35,16 +35,30 @@ final class ServerServiceClientTests: XCTestCase {
 
   func testRejectsWrongRequestID() async throws {
     do {
-      _ = try await ServerServiceClient(transport: Stub { $0["id"] = "wrong" }).handshake()
+      _ = try await ServerServiceClient(
+        transport: Stub {
+          $0["id"] = "wrong"
+          $0["version"] = 2
+        }
+      ).handshake()
       XCTFail("accepted wrong request")
     } catch { XCTAssertEqual(error as? ServerServiceError, .requestMismatch) }
   }
 
   func testRejectsWrongVersionAndInstallation() async throws {
-    do {
-      _ = try await ServerServiceClient(transport: Stub { $0["version"] = 2 }).handshake()
-      XCTFail("accepted version")
-    } catch { XCTAssertEqual(error as? ServerServiceError, .unsupported) }
+    for (version, mismatch) in [(0, ServerWireVersionMismatch.remoteLower), (2, .viewerLower)] {
+      let client = ServerServiceClient(
+        transport: Stub {
+          $0["version"] = version
+          $0["result"] = ["futureShape": true]
+        })
+      do {
+        _ = try await client.handshake()
+        XCTFail("accepted version \(version)")
+      } catch {
+        XCTAssertEqual(error as? ServerServiceError, .versionMismatch(mismatch))
+      }
+    }
     do {
       _ = try await ServerServiceClient(transport: Stub { _ in }).handshake(
         expectedServerID: "other")

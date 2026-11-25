@@ -280,7 +280,7 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
-  func clearAllFileSearchRecordsRemovesOnlyDerivedFileSearchRows() throws {
+  func clearAllFileSearchRecordsRemovesOnlyDerivedFileSearchRows() async throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
@@ -293,16 +293,11 @@ struct FileSearchIndexStoreSwiftPMTests {
     try store.replaceRecords(root: root, generation: generation, records: [
       try record(rootPath: "/repo", relativePath: "A.swift", generation: generation)
     ])
-    let before = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let diagnostics = DatabaseSummaryStore(database: database)
+    let before = try await diagnostics.diagnostics(recoveryState: .opened)
 
     try store.clearAllFileSearchRecords()
-    let after = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let after = try await diagnostics.diagnostics(recoveryState: .opened)
 
     #expect(after.rowCounts["file_tree_index"] == 0)
     #expect(after.rowCounts["search_records"] == 0)
@@ -548,8 +543,10 @@ struct FileSearchIndexStoreSwiftPMTests {
     #expect(snapshot.records.map(\.absolutePath) == ["/tmp.swift"])
   }
 
-  @Test
-  func latestSnapshotForRootScopeReturnsNewestQueuedGenerationForRebuildHandling() throws {
+  @Test(arguments: [FileSearchIndexStatus.queued, .indexing(.init(indexedCount: 1))], [false, true])
+  func latestSnapshotRetainsCompletedRecordsWhileCurrentGenerationIsPending(
+    status: FileSearchIndexStatus, replacementRecordsWritten: Bool
+  ) throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let usableRoot = try root(
@@ -566,10 +563,15 @@ struct FileSearchIndexStoreSwiftPMTests {
     try store.markStale(root: usableRoot, reason: "watch_event")
     try store.upsertRootStatus(
       root: queuedRoot,
-      status: .queued,
+      status: status,
       generation: queuedRoot.indexGeneration,
       contentRevision: queuedRoot.contentRevision
     )
+    if replacementRecordsWritten {
+      let replacement = try record(
+        rootPath: "/repo", relativePath: "Replacement.swift", generation: queuedRoot.indexGeneration)
+      try store.replaceRecords(root: queuedRoot, generation: queuedRoot.indexGeneration, records: [replacement])
+    }
 
     let snapshot = try store.latestSnapshotForRootScope(
       rootContext: try rootContext(path: "/repo"),
@@ -578,11 +580,11 @@ struct FileSearchIndexStoreSwiftPMTests {
 
     #expect(snapshot?.root == queuedRoot)
     #expect(snapshot?.records.map(\.relativePath) == ["Usable.swift"])
-    #expect(snapshot?.status == .queued)
+    #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
   }
 
   @Test
-  func latestSnapshotForRootScopeReturnsNewestFailedGenerationForFailureHandling() throws {
+  func latestSnapshotRetainsCompletedRecordsWhileCurrentGenerationHasFailed() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let usableRoot = try root(
@@ -611,7 +613,7 @@ struct FileSearchIndexStoreSwiftPMTests {
 
     #expect(snapshot?.root == failedRoot)
     #expect(snapshot?.records.map(\.relativePath) == ["Usable.swift"])
-    #expect(snapshot?.status == .failed(.failedIndexing, nil))
+    #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
   }
 
   @Test
@@ -774,7 +776,7 @@ struct FileSearchIndexStoreSwiftPMTests {
           == ["Accepted.swift"])
       let snapshot = try store.latestSnapshotForRootScope(
         rootContext: rootContext(path: "/repo"), limit: 10)
-      #expect(snapshot?.status == .queued)
+      #expect(snapshot?.status == .stale(.init(indexedCount: 1)))
       #expect(snapshot?.records.map(\.relativePath) == ["Accepted.swift"])
     }
   }
@@ -818,25 +820,6 @@ struct FileSearchIndexStoreSwiftPMTests {
       ]
     }
     #expect(counts == [1, 1])
-  }
-
-  @Test(arguments: [false, true])
-  func latestSnapshotDoesNotSelectOlderCompletion(acrossRootGenerations: Bool) throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let store = FileSearchIndexStore(database: database)
-    let older = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(acrossRootGenerations ? 3 : 1))
-    let newer = try root(
-      path: "/repo", rootGeneration: FileTreeContextGeneration(acrossRootGenerations ? 8 : 7),
-      indexGeneration: FileSearchIndexGeneration(2))
-    try seedIdentity(older, relativePath: "Older.swift", store: store)
-    try seedIdentity(newer, relativePath: "Newer.swift", store: store)
-    if !acrossRootGenerations { try seedIdentity(older, relativePath: "Older.swift", store: store) }
-    let snapshot = try store.latestSnapshotForRootScope(
-      rootContext: rootContext(path: "/repo"), limit: 10)
-    #expect(snapshot?.root == (acrossRootGenerations ? older : newer))
-    let summary = FileSearchIndexSummary(indexedCount: 1)
-    #expect(snapshot?.status == (acrossRootGenerations ? .stale(summary) : .ready(summary)))
-    #expect(snapshot?.records.map(\.relativePath) == ["Newer.swift"])
   }
 
   @Test
@@ -891,7 +874,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     }
   }
 
-  private func root(
+  func root(
     path: String,
     workspaceTabID: WorkspaceTabID = "tab-1",
     sourcePaneContentID: PaneContentID = "pane-1",
@@ -910,7 +893,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     )
   }
 
-  private func rootContext(
+  func rootContext(
     path: String,
     workspaceTabID: WorkspaceTabID = "tab-1",
     sourcePaneContentID: PaneContentID = "pane-1",
@@ -925,7 +908,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     )
   }
 
-  private func seedIdentity(
+  func seedIdentity(
     _ root: FileSearchRootIdentity,
     relativePath: String,
     store: FileSearchIndexStore

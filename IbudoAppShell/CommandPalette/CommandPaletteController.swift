@@ -90,6 +90,8 @@ public final class CommandPaletteController {
 
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
+  @ObservationIgnored public var prepareDispatchRequest:
+    @MainActor (ActionRequest) -> ActionRequest = { $0 }
   @ObservationIgnored private let dispatch:
     @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
       ActionDispatchResult
@@ -270,6 +272,7 @@ public final class CommandPaletteController {
       )
     }
     paletteSessionGeneration += 1
+    searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
@@ -410,7 +413,7 @@ public final class CommandPaletteController {
     context: ActionContextSnapshot,
     sourceRow: RootSearchRow?
   ) {
-    guard let actionID = action.actionID else {
+    guard searchState.workspaceIsCurrent, let actionID = action.actionID else {
       return
     }
     let preservedQuery = query
@@ -428,7 +431,7 @@ public final class CommandPaletteController {
 
     guard needsDispatchContextPreflight(request, context) else {
       dispatchAction(
-        request,
+        prepareDispatchRequest(request),
         context: context,
         focusRestorationHandle: preservedFocusRestorationHandle,
         preservedQuery: preservedQuery,
@@ -460,6 +463,7 @@ public final class CommandPaletteController {
             dispatchSessionGeneration,
             canceling: preservedFocusRestorationHandle)
         else { return }
+        let request = prepareDispatchRequest(request)
         let focusResult = restoreFocusBeforeAsyncDispatch(
           request, context, preservedFocusRestorationHandle)
         let restoredFocusBeforeDispatch: Bool
@@ -527,11 +531,6 @@ public final class CommandPaletteController {
     }
   }
 
-  func waitForPendingDispatchForTesting() async {
-    guard pendingDispatchCount > 0 else { return }
-    await withCheckedContinuation { pendingDispatchWaiters.append($0) }
-  }
-
   private func dispatchAction(
     _ request: ActionRequest,
     context: ActionContextSnapshot,
@@ -566,6 +565,7 @@ public final class CommandPaletteController {
     preservedResults: RootSearchResult,
     sourceRow: RootSearchRow?
   ) {
+    guard searchState.workspaceIsCurrent else { return }
     switch result {
     case .succeeded(let receipt):
       presentSuccessfulResult(result)
@@ -577,7 +577,7 @@ public final class CommandPaletteController {
         focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch
       )
     case .unavailable(let unavailable):
-      if restoreFocusAfterFailedTransferDispatch(
+      if !unavailable.isRemoteWorkspaceRefusal, restoreFocusAfterFailedTransferDispatch(
         request: request,
         context: context,
         handle: focusRestorationHandle,
@@ -597,7 +597,10 @@ public final class CommandPaletteController {
           focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
       feedback = unavailable.reason
     case .requiresConfirmation(let prompt):
-      guard confirmAction(prompt, request, context) else {
+      let generation = paletteSessionGeneration
+      let confirmed = confirmAction(prompt, request, context)
+      guard dispatchSessionIsCurrent(generation, canceling: focusRestorationHandle) else { return }
+      guard confirmed else {
         cancelDynamicConfirmation(prompt, request, context)
         restoreCapturedFocus(
           context: context,
@@ -672,7 +675,7 @@ public final class CommandPaletteController {
     _ generation: Int,
     canceling focusRestorationHandle: FocusRestorationHandle?
   ) -> Bool {
-    guard generation == paletteSessionGeneration else {
+    guard generation == paletteSessionGeneration, searchState.workspaceIsCurrent else {
       cancelPreservedFocusRestoration(focusRestorationHandle)
       return false
     }

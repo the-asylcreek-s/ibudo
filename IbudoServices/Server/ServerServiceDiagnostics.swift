@@ -18,6 +18,7 @@ public struct ServerServiceFailure: Sendable {
     switch error {
     case is CancellationError: code = "cancelled"
     case ServerServiceError.unsupported: code = "unsupported"
+    case ServerServiceError.versionMismatch(let mismatch): code = mismatch.rawValue
     case ServerServiceError.invalidResponse: code = "invalid_response"
     case ServerServiceError.staleIdentity: code = "stale_identity"
     case ServerServiceError.requestMismatch: code = "request_mismatch"
@@ -25,7 +26,8 @@ public struct ServerServiceFailure: Sendable {
     case ServerServiceError.timeout: code = "timeout"
     case ServerServiceError.disconnected: code = "disconnected"
     case ServerServiceError.transport: code = "transport_failed"
-    case ServerServiceError.remote(let remoteCode, _):
+    case ServerServiceError.remote(let remoteCode, _),
+      ServerServiceError.remoteWithPhase(let remoteCode, _, _):
       code = Self.remoteCodes.contains(remoteCode) ? remoteCode : "owner_rejected"
     case is DecodingError: code = "invalid_response"
     case is EncodingError: code = "invalid_request"
@@ -38,6 +40,11 @@ public struct ServerServiceFailure: Sendable {
     "unsupported_method", "cancelled", "timeout", "too_large", "busy",
     "storage_bootstrap_required", "local_owner_required", "missing_connection", "lease_lost",
     "invalid_repository", "operation_exists", "source_changed",
+    "profile_missing", "host_key", "key_login_required", "ssh_failed", "ssh_config_forward_failed",
+    "server_not_running",
+    "version_mismatch", "identity_mismatch", "duplicate_server", "connection_lost",
+    "registry_unavailable",
+    ServerWireVersionMismatch.viewerLower.rawValue, ServerWireVersionMismatch.remoteLower.rawValue,
   ]
 
   private static let methods: Set<String> = {
@@ -45,6 +52,7 @@ public struct ServerServiceFailure: Sendable {
       "server.info", "storage.bind", "changes.wait", "ports.scan", "git.watch",
     ]
     for (prefix, suffixes) in [
+      ("servers", ["list", "add", "retry", "remove"]),
       ("files", ["list", "stat", "read", "search", "page", "watch"]),
       ("git.command", ["start", "status", "input", "page", "cancel", "ack"]),
       ("git.lease", ["acquire", "renew", "release"]),

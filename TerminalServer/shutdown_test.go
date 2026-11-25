@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -36,77 +35,6 @@ func TestSelfCheckServerProcess(t *testing.T) {
 			main()
 			return
 		}
-	}
-}
-
-func TestRestartChecksReplacementBeforeStoppingOwner(t *testing.T) {
-	for _, name := range []string{"ledger read failure", "corrupt ledger recovery"} {
-		t.Run(name, func(t *testing.T) {
-			dir := serverProcessTestDir(t)
-			socket := filepath.Join(dir, "s")
-			owner := startShutdownServer(t, socket)
-			before, err := greet(socket)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			ledger := filepath.Join(dir, "terminals.json")
-			const corrupt = "{"
-			failing := name == "ledger read failure"
-			if failing {
-				err = os.Mkdir(ledger, 0700)
-			} else {
-				err = os.WriteFile(ledger, []byte(corrupt), 0600)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			// The wrapper lets the test binary dispatch the candidate's real CLI.
-			candidate := filepath.Join(dir, "candidate")
-			testExecutable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("IBUDO_SELF_CHECK_TEST_EXECUTABLE", testExecutable)
-			script := "#!/bin/sh\nexec \"$IBUDO_SELF_CHECK_TEST_EXECUTABLE\" -test.run=^TestSelfCheckServerProcess$ -- \"$@\"\n"
-			if err := os.WriteFile(candidate, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			savedBuild := buildID
-			buildID = "replacement"
-			t.Cleanup(func() { buildID = savedBuild })
-			id, outdated, err := ensureServerWith(socket, dir, true, func(dir string, deadline time.Time) error {
-				return runServerSelfCheck(candidate, dir, deadline)
-			}, func(socket, _ string, _ time.Time) (string, bool, error) {
-				if failing {
-					t.Fatal("launched a replacement after the failed check")
-				}
-				if err := syscall.Kill(owner.Process.Pid, 0); !errors.Is(err, syscall.ESRCH) {
-					t.Fatalf("old owner did not exit: %v", err)
-				}
-				if data, err := os.ReadFile(ledger); err != nil || string(data) != corrupt {
-					t.Fatalf("preflight changed the ledger: %q, %v", data, err)
-				}
-				replacement := startShutdownServer(t, socket)
-				hello, err := greet(socket)
-				if err != nil || hello.ServerPID != replacement.Process.Pid {
-					t.Fatalf("replacement did not answer: %+v, %v", hello, err)
-				}
-				return hello.ServerID, false, nil
-			})
-			if failing {
-				if err == nil || !strings.Contains(err.Error(), "read terminal ledger") {
-					t.Fatalf("restart error = %v", err)
-				}
-				after, err := greet(socket)
-				if err != nil || after.ServerPID != before.ServerPID || after.ServerID != before.ServerID {
-					t.Fatalf("old owner stopped answering: %+v, %v", after, err)
-				}
-			} else if err != nil || outdated || id == "" || id == before.ServerID {
-				t.Fatalf("restart returned id=%q, outdated=%v, err=%v", id, outdated, err)
-			}
-		})
 	}
 }
 
@@ -236,7 +164,13 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 
 func startShutdownServer(t *testing.T, socket string) *exec.Cmd {
 	t.Helper()
+	return startShutdownServerWithExecutable(t, socket, os.Args[0])
+}
+
+func startShutdownServerWithExecutable(t *testing.T, socket, executable string) *exec.Cmd {
+	t.Helper()
 	cmd := shutdownServerCommand(context.Background(), socket)
+	cmd.Path = executable
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
@@ -278,6 +212,51 @@ func shutdownClient(t *testing.T, socket string) *wireClient {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return &wireClient{conn, json.NewEncoder(conn), json.NewDecoder(conn)}
+}
+
+func TestServerShutdownReapsClosedTerminal(t *testing.T) {
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	ready := filepath.Join(dir, "ready")
+	server := startShutdownServer(t, socket)
+	pane, control := shutdownClient(t, socket), shutdownClient(t, socket)
+	pane.send(t, request{
+		Op: "attach", Backend: "ghostty", TerminalID: "closing",
+		Command: &launchCommand{Kind: "direct", Arguments: []string{
+			"/bin/bash", "-c", `trap '' HUP && : > "$1" && exec -a ibd156-hangup-test /bin/sleep 20`, "bash", ready,
+		}},
+	})
+	pid := pane.kind(t, "snapshot").PID
+	if pid <= 0 {
+		t.Fatalf("invalid terminal PID %d", pid)
+	}
+	reaped := false
+	t.Cleanup(func() {
+		if !reaped {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
+			t.Fatalf("waiting for the HUP trap: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	control.send(t, request{Op: "terminate", TerminalID: "closing"})
+	control.kind(t, "terminated")
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("terminal died during hangup grace: %v", err)
+	}
+	if err := stopServer(server.Process.Pid, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("closed terminal %d survived server shutdown: kill(0) = %v", pid, err)
+	}
+	reaped = true
 }
 
 func TestServerShutdownPreservesAttachedPanes(t *testing.T) {

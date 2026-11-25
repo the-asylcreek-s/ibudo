@@ -40,7 +40,7 @@ func dispatchCapturedGitPanelAction(
         tracing: tracing
       )
     }
-  runtime.postDispatchObserver?(request, result)
+  if runtime.workspaceServices.isLocal { runtime.postDispatchObserver?(request, result) }
   refresh()
   completion(result)
 }
@@ -65,38 +65,47 @@ func dispatchGitPanelActionIfAsync(
     return nil
   }
 
+  let isCurrent = runtime.workspaceGitPresentationIsCurrent
+  let target = RemoteServersRuntime.actionTarget ?? runtime.commandRoutingRuntime.captureWorkspaceActionTarget()
+  let store = runtime.workspaceGitStore
   Task { @MainActor in
-    let initialResult = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-      request,
-      context: context,
-      runtime: runtime.commandRoutingRuntime,
-      source: "git_panel",
-      tracing: tracing
-    )
-    let result: ActionDispatchResult?
-    if isGitAction, case .requiresConfirmation(let prompt) = initialResult {
-      if confirmAction(prompt) {
-        result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: runtime.commandRoutingRuntime,
-          source: "git_panel",
-          confirmation: .confirmed(prompt.id),
-          tracing: tracing
-        )
+    guard isCurrent() else { return }
+    await RemoteServersRuntime.$actionTarget.withValue(target) {
+      let initialResult = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+        request,
+        context: context,
+        runtime: runtime.commandRoutingRuntime,
+        source: "git_panel",
+        tracing: tracing
+      )
+      guard isCurrent() else { return }
+      let result: ActionDispatchResult?
+      if isGitAction, case .requiresConfirmation(let prompt) = initialResult {
+        if confirmAction(prompt) {
+          guard isCurrent() else { return }
+          result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "git_panel",
+            confirmation: .confirmed(prompt.id),
+            tracing: tracing
+          )
+        } else {
+          await store?.cancelStashConfirmation(prompt.id)
+          store?.cancelBranchDeleteConfirmation(prompt.id)
+          result = initialResult
+        }
       } else {
-        await runtime.gitFocusedRepoRuntimeStore.cancelStashConfirmation(prompt.id)
-        runtime.gitFocusedRepoRuntimeStore.cancelBranchDeleteConfirmation(prompt.id)
         result = initialResult
       }
-    } else {
-      result = initialResult
+      guard isCurrent() else { return }
+      if let result, runtime.workspaceServices.isLocal {
+        runtime.postDispatchObserver?(request, result)
+      }
+      refresh()
+      completion(result)
     }
-    if let result {
-      runtime.postDispatchObserver?(request, result)
-    }
-    refresh()
-    completion(result)
   }
   return .succeeded(ActionDispatchReceipt(actionID: request.id))
 }

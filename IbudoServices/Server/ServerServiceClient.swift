@@ -7,16 +7,28 @@ public protocol ServerServiceTransport: Sendable {
 
 /// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
+  private static let protocolVersion = 1
   private let transport: any ServerServiceTransport
+  private let boundIdentity: ServerIdentity?
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
   public init(
     transport: any ServerServiceTransport,
+    boundIdentity: ServerIdentity? = nil,
     recordFailure: @escaping @Sendable (ServerServiceFailure) -> Void =
       ServerServiceDiagnostics.shared.record
   ) {
     self.transport = transport
+    self.boundIdentity = boundIdentity
     self.recordFailure = recordFailure
+  }
+
+  func bound(to identity: ServerIdentity) throws -> ServerServiceClient {
+    guard boundIdentity == nil || boundIdentity == identity else {
+      throw ServerServiceError.staleIdentity
+    }
+    return ServerServiceClient(
+      transport: transport, boundIdentity: identity, recordFailure: recordFailure)
   }
 
   public func handshake(expectedServerID: String? = nil) async throws -> ServerHandshake {
@@ -50,8 +62,18 @@ public struct ServerServiceClient: Sendable {
     let id = UUID().uuidString
     let startedAt = Date()
     do {
+      if let boundIdentity {
+        guard identity == nil || identity == boundIdentity,
+          expectedServerID == nil || expectedServerID == boundIdentity.serverID
+        else { throw ServerServiceError.staleIdentity }
+        // Each exchange opens a fresh socket. Probe before sending domain data and
+        // keep the identity in the domain envelope in case the peer changes again.
+        if method != "server.info" { _ = try await handshake() }
+      }
+      try Task.checkCancellation()
       let response: Response<Result> = try await performCall(
-        id: id, method: method, identity: identity, payload: payload, timeout: timeout)
+        id: id, method: method, identity: boundIdentity ?? identity, payload: payload,
+        timeout: timeout)
       if let expectedServerID, response.identity.serverID != expectedServerID {
         throw ServerServiceError.staleIdentity
       }
@@ -62,7 +84,8 @@ public struct ServerServiceClient: Sendable {
     } catch {
       recordFailure(
         ServerServiceFailure(
-          method: method, requestID: id, error: error, owner: identity, startedAt: startedAt))
+          method: method, requestID: id, error: error, owner: boundIdentity ?? identity,
+          startedAt: startedAt))
       throw error
     }
   }
@@ -72,7 +95,8 @@ public struct ServerServiceClient: Sendable {
   ) async throws -> Response<Result> {
     let request = Envelope(
       service: Request(
-        version: 1, id: id, identity: identity, method: method, payload: payload))
+        version: Self.protocolVersion, id: id, identity: identity, method: method, payload: payload)
+    )
     let encoded = try JSONEncoder().encode(request)
     guard encoded.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
     let data = try await transport.exchange(encoded, timeout: timeout)
@@ -80,19 +104,30 @@ public struct ServerServiceClient: Sendable {
     guard data.count <= UnixServerServiceTransport.responseLimit else {
       throw ServerServiceError.tooLarge
     }
-    let header = try JSONDecoder().decode(Header.self, from: data)
+    let decoder = JSONDecoder()
+    let header = try decoder.decode(Header.self, from: data)
     if header.type == "error", header.message == "attach first" {
       throw ServerServiceError.unsupported
     }
-    guard header.type == "service" else { throw ServerServiceError.invalidResponse }
-    let response = try JSONDecoder().decode(Reply<Result>.self, from: data).service
-    guard response.version == 1 else { throw ServerServiceError.unsupported }
-    guard response.id == id else { throw ServerServiceError.requestMismatch }
+    guard header.type == "service", let envelope = header.service else {
+      throw ServerServiceError.invalidResponse
+    }
+    guard envelope.id == id else { throw ServerServiceError.requestMismatch }
+    if let mismatch = ServerWireVersionMismatch(
+      viewer: Self.protocolVersion, remote: envelope.version)
+    {
+      throw ServerServiceError.versionMismatch(mismatch)
+    }
+    let response = try decoder.decode(Reply<Result>.self, from: data).service
     guard !response.identity.serverID.isEmpty, !response.identity.epoch.isEmpty else {
       throw ServerServiceError.invalidResponse
     }
     if let identity, response.identity != identity { throw ServerServiceError.staleIdentity }
     if let error = response.error {
+      if let phase = error.phase {
+        throw ServerServiceError.remoteWithPhase(
+          code: error.code, message: error.message, phase: phase)
+      }
       throw ServerServiceError.remote(code: error.code, message: error.message)
     }
     guard response.result != nil else { throw ServerServiceError.invalidResponse }
@@ -115,15 +150,19 @@ public struct ServerServiceClient: Sendable {
   private struct Header: Decodable {
     let type: String
     let message: String?
+    let service: ReplyHeader?
   }
   private struct Reply<R: Decodable>: Decodable { let service: Response<R> }
+  private struct ReplyHeader: Decodable {
+    let version: Int
+    let id: String
+  }
   private struct RemoteError: Decodable {
     let code: String
     let message: String
+    let phase: String?
   }
   private struct Response<R: Decodable>: Decodable {
-    let version: Int
-    let id: String
     let identity: ServerIdentity
     let revision: UInt64
     let result: R?

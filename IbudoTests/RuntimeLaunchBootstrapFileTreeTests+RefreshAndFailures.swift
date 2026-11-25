@@ -10,6 +10,34 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapFileTreeTests {
+  func testUnchangedWatchReloadDoesNotInvalidateTreeAtStartOrCompletion() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+    let initialLoad = Task { @MainActor in await model.loadRoot() }
+    let initialRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initial = try XCTUnwrap(initialRequest)
+    await loader.finish(initial, state: loadedState(for: initial, childName: "existing.txt"))
+    _ = await initialLoad.value
+    let originalState = model.state
+
+    let start = FileTreePublicationProbe { _ = model.state }
+    let reload = Task { @MainActor in await model.refreshForFileWatch(path: directory.path) }
+    let reloadRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let request = try XCTUnwrap(reloadRequest)
+    XCTAssertEqual(start.invalidations, 0, "Watch reload start invalidated tree state")
+    XCTAssertEqual(model.state.refreshIdentities, originalState.refreshIdentities)
+
+    let completion = FileTreePublicationProbe { _ = model.state }
+    await loader.finish(request, state: loadedState(for: request, childName: "existing.txt"))
+    let succeeded = await reload.value
+    XCTAssertTrue(succeeded)
+    XCTAssertEqual(completion.invalidations, 0, "Unchanged watch result invalidated tree state")
+    XCTAssertEqual(
+      model.state.directoryState.requestIdentity, originalState.directoryState.requestIdentity)
+  }
+
   func testSameRootRefreshPreservesExpandedAndSelectedPathsThatStillExist() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -454,8 +482,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       loadedEntryNames(in: model.state.directoryStates[child.path]),
       ["Cached.swift"]
     )
-    XCTAssertEqual(Set(model.state.refreshIdentities.keys), [child.path])
-    XCTAssertTrue(
+    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
+    XCTAssertFalse(
       makeFileTreePanelPresentation(
         treeState: model.state,
         searchSnapshot: nil,
@@ -511,10 +539,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let refreshRequest = try XCTUnwrap(receivedRefreshRequest)
 
     XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
-    XCTAssertEqual(
-      model.state.refreshIdentities[directory.path]?.requestID,
-      refreshRequest.requestID
-    )
+    XCTAssertNil(model.state.refreshIdentities[directory.path])
 
     await loader.finish(
       refreshRequest,

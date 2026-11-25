@@ -10,8 +10,8 @@ final class LocalServerConnection: @unchecked Sendable {
   private var stopped = false
   private var queuedBytes = 0
 
-  init(path: String) throws {
-    descriptor = try NativeDescriptorInheritance.withCreationOrFork {
+  init(path: String, nonblockingConnect: Bool = false) throws {
+    let descriptor = try NativeDescriptorInheritance.withCreationOrFork {
       let fd = socket(AF_UNIX, SOCK_STREAM, 0)
       guard fd >= 0 else { throw POSIXError(.EIO) }
       guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else {
@@ -31,12 +31,17 @@ final class LocalServerConnection: @unchecked Sendable {
     withUnsafeMutableBytes(of: &address.sun_path) { destination in
       bytes.withUnsafeBytes { destination.copyBytes(from: $0) }
     }
+    if nonblockingConnect, fcntl(descriptor, F_SETFL, O_NONBLOCK) != 0 {
+      let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+      Darwin.close(descriptor)
+      throw POSIXError(code)
+    }
     let result = withUnsafePointer(to: &address) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
         Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
       }
     }
-    guard result == 0 else {
+    guard result == 0, !nonblockingConnect || fcntl(descriptor, F_SETFL, 0) == 0 else {
       let code = POSIXErrorCode(rawValue: errno) ?? .EIO
       Darwin.close(descriptor)
       throw POSIXError(code)
@@ -45,6 +50,53 @@ final class LocalServerConnection: @unchecked Sendable {
     setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
     var timeout = timeval(tv_sec: 2, tv_usec: 0)
     setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    self.descriptor = descriptor
+  }
+
+  deinit {
+    Darwin.close(descriptor)
+  }
+
+  /// The pending stream has no reader yet and hello is its only outstanding request.
+  func readHello() async throws -> Data {
+    try await readReply(to: ["op": "hello"])
+  }
+
+  /// For control connections with no background reader and one outstanding request.
+  func readReply(to request: [String: String]) async throws -> Data {
+    try Task.checkCancellation()
+    send(request)
+    return try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async { [self] in
+        continuation.resume(with: Result { try readReplyFrame() })
+      }
+    }
+  }
+
+  private func readReplyFrame() throws -> Data {
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    var frame = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while true {
+      let remaining = deadline - ProcessInfo.processInfo.systemUptime
+      guard remaining > 0 else { throw ServerServiceError.timeout }
+      var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+      let result = poll(&ready, 1, Int32((remaining * 1000).rounded(.up)))
+      if result < 0 && errno == EINTR { continue }
+      guard result >= 0 else { throw ServerServiceError.transport(errno) }
+      guard result > 0 else { throw ServerServiceError.timeout }
+      let count = Darwin.read(descriptor, &buffer, buffer.count)
+      if count < 0 && errno == EINTR { continue }
+      guard count >= 0 else { throw ServerServiceError.transport(errno) }
+      guard count > 0 else { throw ServerServiceError.disconnected }
+      guard frame.count + count <= buffer.count else { throw ServerServiceError.tooLarge }
+      if let newline = buffer[..<count].firstIndex(of: 10) {
+        guard newline == count - 1 else { throw ServerServiceError.invalidResponse }
+        frame.append(contentsOf: buffer[..<newline])
+        return frame
+      }
+      frame.append(contentsOf: buffer[..<count])
+    }
   }
 
   func start(receive: @escaping @Sendable (Data) -> Void, ended: @escaping @Sendable () -> Void) {
@@ -72,7 +124,6 @@ final class LocalServerConnection: @unchecked Sendable {
         }
       }
       stop()
-      writer.async { [self] in Darwin.close(descriptor) }
       ended()
     }
   }

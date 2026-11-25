@@ -2,12 +2,30 @@ import AppKit
 import Foundation
 import GhosttyTerminal
 import IbudoCore
+import UniformTypeIdentifiers
 
 @MainActor
-final class IbudoGhosttyTerminalView: TerminalView {
+public protocol TerminalPaneHostView: AnyObject {
+  func updatePaneFrame(_ bounds: NSRect, flipped: Bool)
+  func claimSizeForUserInput()
+  func claimSizeForDividerResize(to size: CGSize)
+}
+
+@MainActor
+final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
+  private let isForwarded: Bool
+  private static let transferUnavailable =
+    "File, image and rich-text transfers are unavailable in remote workspaces. You can paste plain text."
+
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
+  private var paneBounds: NSRect?
+  private var paneIsFlipped = false
+  private var handlingKeyDown = false
+  private var serverSession: LocalServerTerminalSession? {
+    adapter?.handles[paneContentID]?.localServerSession
+  }
 
   init(
     frame: NSRect,
@@ -16,7 +34,14 @@ final class IbudoGhosttyTerminalView: TerminalView {
   ) {
     self.paneContentID = paneContentID
     self.adapter = adapter
+    isForwarded = !adapter.serverConnection.isLocal
     super.init(frame: frame)
+    if isForwarded {
+      // Ghostty then rejects file drops and drops text instead of staging an image.
+      acceptsFileDrops = false
+      // Ghostty bindings can reach the clipboard without using AppKit's paste action.
+      clipboardReadPolicy = { !Self.refusesTransfer(from: .general) }
+    }
   }
 
   @available(*, unavailable)
@@ -57,13 +82,99 @@ final class IbudoGhosttyTerminalView: TerminalView {
 
   override func keyDown(with event: NSEvent) {
     guard !Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) else { return }
-    if Self.isImagePasteKey(event), adapter?.imagePasteHandler?(paneContentID) == true { return }
+    claimSizeForUserInput()
+    if Self.isImagePasteKey(event), handleSpecialPaste() { return }
+    let wasHandlingKeyDown = handlingKeyDown
+    handlingKeyDown = true
+    defer { handlingKeyDown = wasHandlingKeyDown }
     super.keyDown(with: event)
   }
 
+  override func insertText(_ string: Any, replacementRange: NSRange) {
+    if !handlingKeyDown { claimSizeForUserInput() }
+    super.insertText(string, replacementRange: replacementRange)
+  }
+
   override func paste(_ sender: Any?) {
-    if adapter?.imagePasteHandler?(paneContentID) == true { return }
+    claimSizeForUserInput()
+    if handleSpecialPaste() { return }
     super.paste(sender)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    claimSizeForUserInput()
+    super.mouseDown(with: event)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    claimSizeForUserInput()
+    super.rightMouseDown(with: event)
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    claimSizeForUserInput()
+    super.otherMouseDown(with: event)
+  }
+
+  func claimSizeForUserInput() {
+    serverSession?.claimSizeForUserInput()
+  }
+
+  func claimSizeForDividerResize(to size: CGSize) {
+    guard let metrics = gridMetrics(forViewSize: size) else { return }
+    serverSession?.resizeRequested(metrics, claimOwnership: true)
+  }
+
+  func updatePaneFrame(_ bounds: NSRect, flipped: Bool) {
+    paneBounds = bounds
+    paneIsFlipped = flipped
+    applyPaneFrame()
+  }
+
+  func applyPaneFrame() {
+    guard let paneBounds else { return }
+    var target = paneBounds
+    if let grid = serverSession?.presentationGrid,
+      let size = viewSize(forColumns: grid.columns, rows: grid.rows)
+    {
+      autoresizingMask = []
+      target.size = size
+      if !paneIsFlipped { target.origin.y = paneBounds.maxY - size.height }
+      if let metrics = gridMetrics(forViewSize: paneBounds.size) {
+        serverSession?.resizeRequested(metrics)
+      }
+    } else {
+      autoresizingMask = [.width, .height]
+    }
+    if frame != target { frame = target }
+  }
+
+  private func handleSpecialPaste() -> Bool {
+    if !isForwarded { return adapter?.imagePasteHandler?(paneContentID) == true }
+    guard Self.refusesTransfer(from: .general) else { return false }
+    presentTransferUnavailable()
+    return true
+  }
+
+  private nonisolated static func refusesTransfer(from pasteboard: NSPasteboard) -> Bool {
+    let types = pasteboard.types ?? []
+    if types.contains(.fileURL) { return true }
+    if types.contains(.URL),
+      let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
+      urls.contains(where: \.isFileURL) { return true }
+    // Text is delivered even when the same copy also offers an image or rich text.
+    if pasteboard.string(forType: .string)?.isEmpty == false { return false }
+    return types.contains { type in
+      type == .rtf || type == .rtfd || type == .html
+        || UTType(type.rawValue)?.conforms(to: .image) == true
+    }
+  }
+
+  private func presentTransferUnavailable() {
+    guard let window, window.isVisible, window.attachedSheet == nil else { return }
+    let alert = NSAlert()
+    alert.messageText = Self.transferUnavailable
+    alert.beginSheetModal(for: window)
   }
 
   static func isImagePasteKey(_ event: NSEvent) -> Bool {
@@ -97,6 +208,7 @@ final class IbudoGhosttyTerminalView: TerminalView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    applyPaneFrame()
     adapter?.scheduleDeferredResize(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
@@ -143,6 +255,7 @@ final class IbudoGhosttyTerminalView: TerminalView {
   func applyDeferredResizeFromAdapter() {
     layoutSubtreeIfNeeded()
     fitToSize()
+    applyPaneFrame()
     retrySurfaceCreationIfReady()
   }
 }
@@ -200,6 +313,10 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   func terminalDidResize(_ size: TerminalGridMetrics) {
     guard isCurrent else { return }
     viewState?.terminalDidResize(size)
+    if let handle, handle.localServerSession?.presentationGrid != nil {
+      adapter?.scheduleDeferredResize(for: handle.paneContentID)
+      return
+    }
     handle?.localServerSession?.resizeRequested(size)
   }
 

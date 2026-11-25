@@ -6,6 +6,21 @@ import XCTest
 @testable import IbudoAppShell
 
 final class AppChromeDescriptorTests: XCTestCase {
+  func testClosedChipUsesLocalGreyOrRemoteConnectionStyle() throws {
+    let color = try XCTUnwrap(RemoteServerColor(hex: "#3B82F6"))
+    for status: WorkspaceSwitcherSection.Status in [
+      .connected, .offline, .connecting, .loading, .unavailable(reason: "Unavailable"),
+    ] {
+      let remote = WorkspaceSwitcherSection(id: "mini", name: "Mini", status: status, color: color)
+      let model = WorkspaceSwitcherModel(
+        local: .init(id: "local", name: "This Mac", status: .connected), remotes: [remote],
+        selectedItem: nil, selectedServerID: remote.id
+      )
+      XCTAssertEqual(model.chipStyle, status == .connected ? .filled(color) : .outlined(color))
+    }
+    XCTAssertEqual(WorkspaceSwitcherModel.placeholder.chipStyle, .local)
+  }
+
   func testActivityRendersOnlyWhenRuntimeSelectsAndShowsIt() {
     XCTAssertTrue(RightSidebarPresentationState(activeMode: .activity, isVisible: true)
       .rendersActivityPanel(activeMode: .activity))

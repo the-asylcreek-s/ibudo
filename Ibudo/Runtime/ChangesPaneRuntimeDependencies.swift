@@ -132,6 +132,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     NativeChangesMutation, PaneContentID, GitRepositoryID, GitOperationID, GitOperationCompletion?, Error?
   ) -> Void
 
+  let allowsViewerFiles: Bool
   let fileOperationBoundary: @MainActor @Sendable (GitOperationID, GitRepositoryServiceBundle?) -> Void
   let recordRemoteFileMutation: @Sendable (GitChangesFileAction, GitOperationID, GitOperationCompletion?, String?) -> Void
   let recordNativeMutationOutcome: RecordNativeMutationOutcome
@@ -161,6 +162,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   let recordDiagnostic: RecordDiagnostic
 
   init(
+    allowsViewerFiles: Bool = true,
     fileOperationBoundary: @escaping @MainActor @Sendable (GitOperationID, GitRepositoryServiceBundle?) -> Void = { _, _ in },
     recordRemoteFileMutation: @escaping @Sendable (GitChangesFileAction, GitOperationID, GitOperationCompletion?, String?) -> Void = { _, _, _, _ in },
     recordNativeMutationOutcome: @escaping RecordNativeMutationOutcome = { _, _, _, _, _, _ in },
@@ -196,6 +198,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     recordCapturedUserRead: @escaping RecordCapturedUserRead = { _ in },
     recordDiagnostic: @escaping RecordDiagnostic = { _ in }
   ) {
+    self.allowsViewerFiles = allowsViewerFiles
     self.fileOperationBoundary = fileOperationBoundary
     self.recordRemoteFileMutation = recordRemoteFileMutation
     self.recordNativeMutationOutcome = recordNativeMutationOutcome

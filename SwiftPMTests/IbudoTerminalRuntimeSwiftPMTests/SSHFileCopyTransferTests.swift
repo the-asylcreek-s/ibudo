@@ -71,10 +71,11 @@ import Testing
     let folder = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: folder.url) }
     let source = CopyReaderFixture(bytes: Data(repeating: 42, count: 655_360), mode: .slow)
+    let idleTimeout: Duration = .seconds(1)
     let start = ContinuousClock.now
     _ = try await SSHFileDownloadTransfer.copy(
-      source.source, to: folder, idleTimeout: .milliseconds(150))
-    #expect(start.duration(to: .now) > .milliseconds(150))
+      source.source, to: folder, idleTimeout: idleTimeout)
+    #expect(start.duration(to: .now) > idleTimeout)
   }
 
   @Test func localCollisionPoliciesAndSymlinks() async throws {
@@ -199,7 +200,7 @@ private actor CopyReaderFixture {
   func read(offset: Int64, count: Int) async throws -> Data {
     reads += 1
     maximumRequested = max(maximumRequested, count)
-    if mode == .slow { try await Task.sleep(for: .milliseconds(30)) }
+    if mode == .slow { try await Task.sleep(for: .milliseconds(150)) }
     if mode == .stall { try await Task.sleep(for: .seconds(10)) }
     if mode == .changed { throw SSHFileUploadError.sourceChanged }
     var result = Data(bytes.dropFirst(Int(offset)).prefix(count))

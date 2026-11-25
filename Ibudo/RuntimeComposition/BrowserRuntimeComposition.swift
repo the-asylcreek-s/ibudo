@@ -1,4 +1,5 @@
 import AppKit
+import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCore
 import IbudoDiagnostics
@@ -63,7 +64,12 @@ struct BrowserFocusDispatchRetryScheduler: BrowserFocusRetryScheduling {
 }
 
 @MainActor
-func browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: PaneContentID? = nil) -> Bool {
+func browserRuntimeFocusWouldStealBrowserAddressTextInput(
+  paneID: PaneContentID? = nil, in window: NSWindow? = nil
+) -> Bool {
+  if isBrowserAddressTextInput(window?.firstResponder, paneID: paneID) {
+    return true
+  }
   if let event = NSApplication.shared.currentEvent, browserFocusMouseDownEvent(event),
     isBrowserAddressTextInput(browserFocusEventHitView(event), paneID: paneID)
   {
@@ -206,7 +212,9 @@ struct BrowserRuntimeAssembly {
     else {
       return
     }
-    guard !focusWouldStealAddressTextInput(paneID: paneID) else {
+    let handle = runtimeStore.handle(for: paneID)
+    guard !focusWouldStealAddressTextInput(paneID: paneID, in: handle?.webView.hostView.window)
+    else {
       Self.recordFocusTrace(
         paneID: paneID,
         tabID: tabID,
@@ -216,7 +224,7 @@ struct BrowserRuntimeAssembly {
       )
       return
     }
-    guard let handle = runtimeStore.handle(for: paneID) else {
+    guard let handle else {
       _ = addressFocusRegistry.focus(paneID: paneID, intendedWindowID: intendedWindowID)
       Self.recordFocusTrace(
         paneID: paneID,
@@ -251,11 +259,11 @@ struct BrowserRuntimeAssembly {
     }
   }
 
-  private func focusWouldStealAddressTextInput(paneID: PaneContentID) -> Bool {
+  private func focusWouldStealAddressTextInput(paneID: PaneContentID, in window: NSWindow?) -> Bool {
     if let runtimeFocusSuppressionOverride {
       return runtimeFocusSuppressionOverride()
     }
-    return browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID)
+    return browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID, in: window)
   }
 
   private static func applyFocus(
@@ -299,8 +307,9 @@ struct BrowserRuntimeAssembly {
     let focusContext = focusContext
     focusRetryScheduler.schedule {
       guard
-        !browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID),
         let handle = runtimeStore.handle(for: paneID),
+        !browserRuntimeFocusWouldStealBrowserAddressTextInput(
+          paneID: paneID, in: handle.webView.hostView.window),
         focusContext.pendingWebViewFocusRequests.isCurrent(
           paneID, revision: revision, window: handle.webView.hostView.window)
       else {
@@ -367,7 +376,19 @@ enum BrowserRuntimeComposition {
     inputs: RuntimeLaunchInputs.Browser,
     foundation: RuntimeLaunchFoundationAssembly
   ) -> BrowserRuntimeAssembly {
-    let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: foundation.traceRecorder)
+    makeAssembly(inputs: inputs, trace: foundation.traceRecorder) { paneID, context in
+      updateContext(
+        paneID: paneID, browserContext: context, workspaceStore: foundation.workspaceStore(),
+        surfaceRegistry: foundation.surfaceRegistry,
+        persistence: foundation.persistenceSchedulingReference.coordinator)
+    }
+  }
+
+  static func makeAssembly(
+    inputs: RuntimeLaunchInputs.Browser, trace: RuntimeTraceRecorder,
+    contextDidUpdate: @escaping @MainActor (PaneContentID, BrowserPaneContext) -> Void
+  ) -> BrowserRuntimeAssembly {
+    let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: trace)
     let externalURLOpener = BrowserExternalURLOpener(
       openURL: inputs.externalOpenURL,
       record: diagnostics.recordExternalHandoff)
@@ -378,16 +399,8 @@ enum BrowserRuntimeComposition {
         externalOpener: externalURLOpener.openFromPageContent,
         confirmInPlaceRedirect: externalURLOpener.confirmInPlaceRedirect
       ),
-      diagnostics: { event in
-        recordRuntimeTraceEvent(event, runtimeTraceRecorder: foundation.traceRecorder)
-      },
-      contextDidUpdate: { paneID, browserContext in
-        updateContext(
-          paneID: paneID,
-          browserContext: browserContext,
-          foundation: foundation
-        )
-      }
+      diagnostics: { event in recordRuntimeTraceEvent(event, runtimeTraceRecorder: trace) },
+      contextDidUpdate: contextDidUpdate
     )
     return BrowserRuntimeAssembly(
       externalURLOpener: externalURLOpener,
@@ -398,17 +411,17 @@ enum BrowserRuntimeComposition {
       pasteboardCopyResult: inputs.pasteboardCopyResult,
       runtimeFocusSuppressionOverride: inputs.runtimeFocusSuppressionOverride,
       focusRetryScheduler: inputs.focusRetryScheduler,
-      runtimeTraceRecorder: foundation.traceRecorder
+      runtimeTraceRecorder: trace
     )
   }
 
-  private static func updateContext(
-    paneID: PaneContentID,
-    browserContext: BrowserPaneContext,
-    foundation: RuntimeLaunchFoundationAssembly
+  static func updateContext(
+    paneID: PaneContentID, browserContext: BrowserPaneContext, workspaceStore: WorkspaceStore,
+    surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
+    persistence: SessionPersistenceCoordinator?
   ) {
     guard
-      let owner = foundation.workspaceStore().workspace(containingPaneContentID: paneID),
+      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
       let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
       let pane = tab.paneContents.first(where: { $0.id == paneID }),
@@ -428,11 +441,11 @@ enum BrowserRuntimeComposition {
     else {
       return
     }
-    foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
+    surfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
     if refreshesViewMenu {
-      foundation.surfaceRegistry.refreshViewMenuAvailability()
+      surfaceRegistry.refreshViewMenuAvailability()
     }
-    foundation.persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
+    persistence?.scheduleDebouncedWrite(
       reason: "browser.metadata"
     )
   }

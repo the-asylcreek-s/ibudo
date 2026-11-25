@@ -34,7 +34,7 @@ extension GitFocusedRepoRuntimeStore {
       resolved.paneContentID == context.sourcePaneContentID,
       (resolved.remoteCWD?.path ?? resolved.localCWD) == context.localCWD,
       executionRuntime?.matches(model, context: resolved) ?? (resolved.paneKind != .sshTerminal),
-      resolved.cwdSource == context.cwdSource,
+      resolved.cwdSource.matchesGitDirectorySource(context.cwdSource),
       resolved.resourceGeneration == context.terminalProviderGeneration
     else {
       return false

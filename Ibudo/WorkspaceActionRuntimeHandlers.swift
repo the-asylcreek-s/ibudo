@@ -22,7 +22,7 @@ private struct WorkspaceActionTarget {
   let cameFromCapturedContext: Bool
 }
 
-private enum WorkspaceActionResolveResult {
+enum WorkspaceActionResolveResult {
   case success(WorkspaceID)
   case failure(ActionUnavailable)
 }
@@ -91,6 +91,7 @@ extension WorkspaceActionHandlers {
         if runtime.workspaceStore.selectedWorkspaceID == workspaceID,
           runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
         {
+          runtime.remoteServers.cancelPendingDisplayRestore()
           return succeeded("workspace.select")
         }
         switch runtime.selectWorkspace(workspaceID) {
@@ -181,7 +182,7 @@ extension WorkspaceActionHandlers {
     }
   }
 
-  private static func deletionDispatchResult(_ result: WorkspaceDeletionRuntimeResult)
+  static func deletionDispatchResult(_ result: WorkspaceDeletionRuntimeResult)
     -> ActionDispatchResult
   {
     switch result {
@@ -351,12 +352,19 @@ extension WorkspaceActionHandlers {
     runtime: IbudoRuntime,
     offset: Int
   ) -> WorkspaceActionResolveResult {
-    let workspaces = runtime.workspaceStore.workspaces
+    adjacentWorkspaceID(
+      in: runtime.workspaceStore, from: navigationTarget(context: context, runtime: runtime).id,
+      offset: offset)
+  }
+
+  static func adjacentWorkspaceID(
+    in store: WorkspaceStore, from workspaceID: WorkspaceID, offset: Int
+  ) -> WorkspaceActionResolveResult {
+    let workspaces = store.workspaces
     guard workspaces.count > 1 else {
       return .failure(singleWorkspaceUnavailable())
     }
-    let target = navigationTarget(context: context, runtime: runtime)
-    guard let selectedIndex = workspaces.firstIndex(where: { $0.id == target.id }) else {
+    guard let selectedIndex = workspaces.firstIndex(where: { $0.id == workspaceID }) else {
       return .failure(workspaceNotFoundUnavailable())
     }
     let nextIndex = (selectedIndex + offset + workspaces.count) % workspaces.count

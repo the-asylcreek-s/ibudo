@@ -32,6 +32,9 @@ private struct CommandPaletteSearchIdentity: Equatable {
 final class CommandPaletteSearchState {
   let searchRowsAsync: CommandPaletteAsyncSearch?
   let sourceIdentity: @MainActor () -> AnyHashable?
+  var workspaceIdentity: @MainActor () -> AnyHashable? = { nil }
+  var openedWorkspaceIdentity: AnyHashable?
+  var workspaceIsCurrent: Bool { workspaceIdentity() == openedWorkspaceIdentity }
   let trace: CommandPaletteSearchTrace
   var task: Task<Void, Never>?
   var generation = 0
@@ -53,6 +56,13 @@ final class CommandPaletteSearchState {
 }
 
 extension CommandPaletteController {
+  public var capturedWorkspaceIdentity: AnyHashable? { searchState.openedWorkspaceIdentity }
+  public var searchSessionID: Int { paletteSessionGeneration }
+
+  public func trackWorkspaceIdentity(_ identity: @escaping @MainActor () -> AnyHashable?) {
+    searchState.workspaceIdentity = identity
+  }
+
   public func refreshResultsIfOpen() {
     guard isOpen else { return }
     refresh(trigger: .sourceRefresh)
@@ -91,6 +101,7 @@ extension CommandPaletteController {
   }
 
   func refresh(trigger: CommandPaletteSearchTrigger) {
+    guard searchState.workspaceIsCurrent else { return }
     let query = RootSearchQuery(query)
     let identity = currentSearchIdentity
     let retaining = trigger == .sourceRefresh && searchState.identity == identity
@@ -122,7 +133,7 @@ extension CommandPaletteController {
       return
     }
     searchState.task = Task { @MainActor [weak self] in
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, self?.searchState.workspaceIsCurrent == true else { return }
       await searchRowsAsync(query, trigger) { [weak self] sections, phase in
         guard let self else { return false }
         guard !Task.isCancelled, isOpen, searchState.generation == generation,
@@ -144,7 +155,9 @@ extension CommandPaletteController {
       }
       guard let self, searchState.generation == generation else { return }
       searchState.task = nil
-      if !query.normalized.isEmpty, flatRows.isEmpty {
+      if !query.normalized.isEmpty, flatRows.isEmpty,
+        results.sections.allSatisfy({ $0.note == nil })
+      {
         publishSearchSections([], preservingSelection: true)
       }
       searchState.pendingPrimaryActivation = false

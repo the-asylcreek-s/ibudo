@@ -151,7 +151,7 @@ struct FileTreePanelView: View {
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
       )
 
-      if state.hasActiveSearch && !model.isRemote {
+      if model.allowsSearch && state.hasActiveSearch && !model.isRemote {
         switch model.searchContent(for: state) {
         case .inactive:
           EmptyView()
@@ -216,6 +216,7 @@ struct FileTreePanelView: View {
   }
 
   private func dispatchSearchOpen(_ request: ActionRequest) {
+    guard request.id != "file_preview.open" || model.allowsPreview else { return }
     let result = dispatch(request)
     if FileTreePanelSearchActivation.shouldReleaseFocus(after: result) {
       searchBlurRequestToken += 1
@@ -297,7 +298,7 @@ private struct FileTreePanelToolbar: View {
       }
 
       HStack(spacing: 6) {
-        if !model.isRemote {
+        if model.allowsSearch && !model.isRemote {
           HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
               .font(.system(size: 10, weight: .medium))
@@ -404,6 +405,7 @@ private struct FileTreePanelSearchContextMenu: View {
     Button("Open Preview") {
       dispatchOpen(model.openPreviewRequest(for: row))
     }
+    .disabled(!model.allowsPreview)
     if model.hasNvimOpenActions {
       Menu("Open in nvim") {
         Button("Current Window") {
@@ -423,7 +425,7 @@ private struct FileTreePanelSearchContextMenu: View {
     Button("Copy Relative Path") {
       _ = dispatch(model.copyRelativePathRequest(for: row))
     }
-    if !model.isRemote {
+    if model.viewerPathActionsAvailable {
       Divider()
       Button("Reveal in Finder") {
         _ = dispatch(model.revealInFinderRequest(for: row))
@@ -680,6 +682,7 @@ private struct FileTreePanelContextMenu: View {
       Button("Open Preview") {
         _ = dispatch(model.openPreviewRequest(for: row))
       }
+      .disabled(!model.allowsPreview)
       if model.hasNvimOpenActions {
         Menu("Open in nvim") {
           Button("Current Window") {
@@ -700,7 +703,7 @@ private struct FileTreePanelContextMenu: View {
     Button("Copy Relative Path") {
       _ = dispatch(model.copyRelativePathRequest(for: row))
     }
-    if !model.isRemote {
+    if model.viewerPathActionsAvailable {
       Divider()
       Button("Reveal in Finder") {
         _ = dispatch(model.revealInFinderRequest(for: row))

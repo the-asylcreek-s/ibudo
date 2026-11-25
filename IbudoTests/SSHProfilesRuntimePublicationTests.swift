@@ -127,12 +127,12 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
     )
     await profileRuntime.waitForPendingLoadForTesting()
+    try await waitForPaletteStartup(in: XCTUnwrap(runtime))
     weak let releasedController = runtime?.commandPaletteController
     runtime?.commandPaletteController.open(
       context: runtime?.currentActionContext(focusedWindowID: "window-1")
         ?? ActionContextSnapshot()
     )
-    await runtime?.waitForPendingCommandUsageLoad()
     await runtime?.commandPaletteController.waitForPendingSearchForTesting()
     let baselineSearches = try traceLines.records(named: "palette.search.initial").count
 
@@ -145,7 +145,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     )
     profileRuntime.refresh()
     await profileRuntime.waitForPendingLoadForTesting()
-    await Task.yield()
     await runtime?.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       try traceLines.records(named: "palette.search.initial").count,
@@ -153,10 +152,13 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     )
 
     runtime = nil
+    let releaseDeadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while releasedController != nil && ContinuousClock.now < releaseDeadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     XCTAssertNil(releasedController)
     profileRuntime.refresh()
     await profileRuntime.waitForPendingLoadForTesting()
-    await Task.yield()
     XCTAssertEqual(
       try traceLines.records(named: "palette.search.initial").count,
       baselineSearches + 1
@@ -317,6 +319,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       importOpenSSHConfig: { _ in cancelImport.beginImport() }
     )
     await profileRuntime.waitForPendingLoadForTesting()
+    try await waitForPaletteStartup(in: runtime)
     let baselineLoads = loader.callCount
     var databasePublications = 0
     var panePublications = 0
@@ -330,7 +333,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Existing")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
-    await runtime.waitForPendingCommandUsageLoad()
     let baselineSearches = try traceLines.records(named: "palette.search").count
     let context = runtime.currentActionContext(focusedWindowID: "main-window")
 
@@ -383,7 +385,6 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     )
     XCTAssertEqual(created, .succeeded(ActionDispatchReceipt(actionID: "ssh.create_profile")))
     await profileRuntime.waitForPendingLoadForTesting()
-    await Task.yield()
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(presentations.requests.count, 2)
@@ -396,6 +397,15 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       baselineSearches + 1
     )
     withExtendedLifetime([databaseObservation, paneObservation]) {}
+  }
+
+  private func waitForPaletteStartup(in runtime: IbudoRuntime) async throws {
+    await runtime.waitForPendingCommandUsageLoad()
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while runtime.snippetsLoadState == .loading && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(runtime.snippetsLoadState, .idle)
   }
 
   func testProductionPaneLifecyclePublishesExactChangesWithoutDatabaseReload()

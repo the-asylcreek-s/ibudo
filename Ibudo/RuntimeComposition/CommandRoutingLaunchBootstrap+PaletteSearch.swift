@@ -7,6 +7,68 @@ import IbudoServices
 
 @MainActor
 extension CommandRoutingLaunchBootstrap.ControllerBuilder {
+  func forwardedReadySections(
+    _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph
+  ) -> [RootSearchSection] {
+    graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
+      controller?.refreshResultsIfOpen()
+    }
+    let context = rootSearchContext(
+      graph.actionContext(focusedWindowID: "main-window"), forwarded: true)
+    return RootSearchEngine().search(
+      query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
+      context: context, limit: 50).sections
+  }
+
+  func forwardedSearch(
+    _ query: RootSearchQuery, graph: ForwardedWorkspaceGraph,
+    publish: @escaping CommandPaletteSearchPublication
+  ) async {
+    guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
+      let sessionID = inputs.controllerReference.controller?.searchSessionID,
+      graph.files.supports(ForwardedFilesRuntime.searchMethods),
+      graph.files.supports(ForwardedFilesRuntime.previewMethods)
+    else { return }
+    let origin = runtime.paletteWorkspaceIdentity
+    let captured = graph.actionContext(focusedWindowID: "main-window")
+    guard let tabID = captured.workspaceTab?.id,
+      let index = await graph.files.tree.index(for: tabID, paletteSessionID: sessionID),
+      runtime.paletteWorkspaceIdentity == origin, !Task.isCancelled
+    else { return }
+
+    let context = rootSearchContext(captured, forwarded: true)
+    let snapshot = CommandPaletteRootSearchSnapshot(
+      query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
+      usage: inputs.usageScoreCache.scores, fileRoot: index.rootIdentity,
+      fileRecords: index.records, allowsViewerPaths: false)
+    guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
+      !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin
+    else { return }
+    _ = publish(
+      addingFileSearchNote(to: result.sections, query: query, status: index.status), "files")
+  }
+
+  private func forwardedRows(
+    _ graph: ForwardedWorkspaceGraph, context: RootSearchContext
+  ) -> [RootSearchRow] {
+    let panels = graph.panels
+    var rows = actionSource.rows(context: context)
+    if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
+      rows += SnippetRootSearchSource(
+        snippets: panels.snippets.snippets, allowsEdit: panels.actionRefusal("snippet.edit") == nil
+      ).rows(context: context)
+    }
+    if panels.supports(ForwardedWorkspacePanels.profileListMethods),
+      case .loaded(let snapshot) = panels.profiles.snapshot
+    {
+      let connect: ActionID = "ssh.connect_profile"
+      let allowsConnect = graph.actionRegistry.contains(id: connect) && graph.actionRefusal(connect) == nil
+      rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
+        .rows(context: context)
+    }
+    return rows
+  }
+
   func sourceIdentity() -> CommandPaletteSourceIdentity {
     let context = inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot()
     let repository = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
@@ -32,11 +94,24 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         + retained.filter { $0.kind == .file },
       usage: inputs.usageScoreCache.scores, context: context, limit: 50
     ).sections
-    return CommandPaletteGitBranchCache.materialize(
+    let materialized = CommandPaletteGitBranchCache.materialize(
       sections, snapshot: searchSources.branches, context: captured,
       availability: { request, context in
         trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
       })
+    let status = captured.workspaceTab.flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)?.status
+    }
+    return addingFileSearchNote(to: materialized, query: query, status: status)
+  }
+
+  private func addingFileSearchNote(
+    to sections: [RootSearchSection], query: RootSearchQuery, status: FileSearchIndexStatus?
+  ) -> [RootSearchSection] {
+    guard !query.normalized.isEmpty, status?.isLimited == true else { return sections }
+    return sections + [
+      RootSearchSection(title: "Files", rows: [], note: "Index limited. Some files were not searched.")
+    ]
   }
 
   func recordSearchPublication(
@@ -164,11 +239,13 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         return true
       }
       let materializeStart = clock.now
-      let materialized = CommandPaletteGitBranchCache.materialize(
+      let materializedSections = CommandPaletteGitBranchCache.materialize(
         sections, snapshot: searchSources.branches, context: captured,
         availability: { request, context in
           trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
         })
+      let materialized = addingFileSearchNote(
+        to: materializedSections, query: query, status: fileSnapshot?.status)
       materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
       if publish(materialized, completion.phase) {
         finalSections = materialized
@@ -237,14 +314,19 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       sourceAvailable: { runtime.composerCommentSourceIsAvailable($0, tabID: tabID) })
   }
 
-  func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
-    RootSearchContext(
+  func rootSearchContext(
+    _ capturedContext: ActionContextSnapshot, forwarded: Bool = false
+  ) -> RootSearchContext {
+    let controller = inputs.controllerReference.controller
+    let owner = controller?.openedCapturedOwner
+    // Forwarded panes live outside the viewer's focus coordinator, which receives a window-only snapshot.
+    let searchOwner = forwarded && owner == .some(.none) ? nil : owner
+    return RootSearchContext(
       capturedActionContext: capturedContext,
       activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
-        capturedOwner: inputs.controllerReference.controller?.openedCapturedOwner,
-        context: capturedContext
+        capturedOwner: searchOwner, context: capturedContext
       ),
-      paletteOpen: inputs.controllerReference.controller?.isOpen == true
+      paletteOpen: controller?.isOpen == true
     )
   }
 

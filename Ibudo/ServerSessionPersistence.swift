@@ -1,0 +1,503 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
+import Observation
+import os
+
+/// Serializes layout replacements and keeps the newest eligible capture while a save is in flight.
+@MainActor
+@Observable
+final class ServerSessionPersistence {
+  struct Retry {
+    let prepare: () -> Void
+    let shouldPerform: () throws -> Bool
+    let perform: () throws -> SessionRowSnapshot
+  }
+
+  private struct Action {
+    let retry: Retry?
+    let complete: @MainActor (Result<Void, Error>) -> Void
+  }
+
+  private struct Write {
+    let snapshot: SessionRowSnapshot
+    let actions: [Action]
+
+    @MainActor func complete(_ result: Result<Void, Error>) {
+      for action in actions { action.complete(result) }
+    }
+  }
+
+  enum Owner {
+    case local(removedTabCleanup: ((String, String) -> Void)?)
+    case forwarded(onWriteFailure: (Error) -> Void)
+  }
+
+  private let service: ServerSessionService
+  private let owner: Owner
+  private let viewState: SessionViewStateStore?
+  private(set) var revision: String
+  // Runtime captures can normalize rows on restore. Compare incoming reads to the committed rows.
+  private var sharedBaseline: SessionRowSnapshot?
+  private var observedSharedRows: SessionRowSnapshot?
+  private var committedOrdinaryIDs: Set<String>?
+  private var preparedOrdinaryIDs: Set<String> = []
+  private var intendedRemovals: Set<String> = []
+  var terminateUncommittedTerminal: (@MainActor (String) async throws -> Void)?
+  private var pending: Write?
+  private var worker: Task<Void, Never>?
+  private var observation: Task<Void, Never>?
+  private var recoverLayout: (@MainActor () async throws -> ServerSessionService.ReadResult)?
+  private var installRows: ((SessionRowSnapshot) throws -> Void)?
+  private var restartObservation: ((ServerServiceResult<ServerSessionService.ReadResult>) -> Void)?
+  private var settlingForObservation = false
+  private var resetting = false
+  private var finishing = false
+  private(set) var failed = false
+  private var suspended = false
+
+  init(
+    service: ServerSessionService, revision: String, owner: Owner,
+    viewState: SessionViewStateStore? = nil
+  ) {
+    self.service = service
+    self.revision = revision
+    self.owner = owner
+    self.viewState = viewState
+  }
+
+  var acceptsStructuralActions: Bool {
+    guard case .forwarded = owner else { return true }
+    return !suspended && !finishing
+  }
+
+  private var usesLocalViewState: Bool { viewState?.hasDurableImport == true }
+
+  var comparesSharedLayout: Bool { service.supportsLiveLayout || isForwarded || usesLocalViewState }
+
+  var canReplayActions: Bool { recoverLayout != nil && canObserveLayout }
+
+  var canObserveLayout: Bool { !failed && !suspended && !finishing }
+
+  private var isForwarded: Bool {
+    if case .forwarded = owner { return true }
+    return false
+  }
+
+  func seedSharedBaseline(
+    _ snapshot: SessionRowSnapshot, paneStateFrom incoming: SessionRowSnapshot? = nil
+  ) {
+    sharedBaseline = try? SessionViewStateRows.sharedContent(
+      snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) },
+      paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) })
+  }
+
+  var savedTerminalDirectories: [PaneContentID: String] {
+    sharedBaseline.map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
+  }
+
+  var savedPaneTitles: [PaneContentID: String] {
+    sharedBaseline.map { SessionViewStateRows.paneTitles(in: $0) } ?? [:]
+  }
+
+  func matchesSharedBaseline(_ snapshot: SessionRowSnapshot) -> Bool {
+    guard let sharedBaseline else { return false }
+    return (try? SessionViewStateRows.sharedContent(snapshot)) == sharedBaseline
+  }
+
+  func bindTerminalLifecycle(
+    bootstrap: TerminalRuntimeBootstrap, registry: TerminalRuntimeRegistry,
+    connection: ServerConnection?
+  ) {
+    guard service.supportsLiveLayout else { return }
+    bootstrap.didPrepareOrdinaryTerminal = { [weak self] id in
+      guard let self, committedOrdinaryIDs?.contains(id.rawValue) != true else { return }
+      preparedOrdinaryIDs.insert(id.rawValue)
+    }
+    registry.deferUserCloseToLayout = { [weak self] id in self?.recordOrdinaryRemoval(id) == true }
+    if let connection {
+      terminateUncommittedTerminal = { [identity = service.identity] id in
+        try await connection.terminateDetached(id, identity: identity)
+      }
+    }
+  }
+
+  @discardableResult
+  func recordOrdinaryRemoval(_ id: PaneContentID) -> Bool {
+    guard service.supportsLiveLayout,
+      committedOrdinaryIDs?.contains(id.rawValue) == true || preparedOrdinaryIDs.contains(id.rawValue)
+    else { return false }
+    intendedRemovals.insert(id.rawValue)
+    return true
+  }
+
+  private func acceptOrdinaryIDs(in rows: SessionRowSnapshot) {
+    let ids = Set(rows.paneTabs.filter { $0.kind == "terminal" }.map(\.id))
+    committedOrdinaryIDs = ids
+    preparedOrdinaryIDs.subtract(rows.paneTabs.map(\.id))
+    intendedRemovals.formIntersection(ids.union(preparedOrdinaryIDs))
+  }
+
+  private func cleanUncommittedTerminals(_ previouslyPrepared: Set<String>) async {
+    let ids = preparedOrdinaryIDs.intersection(previouslyPrepared)
+    preparedOrdinaryIDs.subtract(ids)
+    intendedRemovals.subtract(ids)
+    for id in ids.sorted() {
+      do {
+        guard let terminateUncommittedTerminal else { throw ServerServiceError.unsupported }
+        try await terminateUncommittedTerminal(id)
+      } catch {
+        Logger(subsystem: "com.ibudo.app", category: "SessionPersistence")
+          .warning("Could not clean up an uncommitted terminal: \(String(describing: error), privacy: .private)")
+      }
+    }
+  }
+
+  @discardableResult
+  func enqueue(
+    _ snapshot: SessionRowSnapshot, retry: Retry? = nil,
+    complete: @escaping @MainActor (Result<Void, Error>) -> Void
+  ) -> Bool {
+    guard !failed, !resetting, !finishing else {
+      complete(.failure(CancellationError()))
+      return false
+    }
+    // A suspended forwarded graph can still capture its viewer’s selection and focus.
+    viewState?.capture(snapshot)
+    guard !suspended else {
+      complete(.failure(ServerServiceError.disconnected))
+      return false
+    }
+    // The newer capture covers every caller waiting on the superseded pending capture.
+    pending = Write(
+      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(retry: retry, complete: complete)])
+    startWorker()
+    return true
+  }
+
+  func observeLayout(
+    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
+    coordinator: SessionPersistenceCoordinator,
+    isCurrent: @escaping @MainActor () -> Bool,
+    install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
+    reload: (@MainActor (Error) -> Void)?
+  ) {
+    guard service.supportsLiveLayout, let lineage = loaded.value.lineage,
+      canObserveLayout, observation == nil
+    else { return }
+    observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
+    acceptOrdinaryIDs(in: loaded.value.snapshot.storageRows)
+    restartObservation = { [weak self, weak coordinator] fresh in
+      guard let self, let coordinator, isCurrent() else { return }
+      observeLayout(
+        loaded: fresh, coordinator: coordinator, isCurrent: isCurrent, install: install, reload: reload)
+    }
+    installRows = { [weak coordinator] rows in
+      guard let coordinator else { throw CancellationError() }
+      try coordinator.installSessionLayout(rows, perform: install)
+    }
+    recoverLayout = { [weak self] in
+      guard let self, canObserveLayout, isCurrent(), !resetting
+      else { throw CancellationError() }
+      let fresh = try await service.read()
+      try Task.checkCancellation()
+      guard canObserveLayout, isCurrent(), !resetting else { throw CancellationError() }
+      guard fresh.cursor.identity == loaded.cursor.identity, fresh.value.lineage == lineage
+      else { throw ServerServiceError.staleIdentity }
+      return fresh.value
+    }
+    observation = SessionLayoutObserver.start(
+      service: service, cursor: loaded.cursor, lineage: lineage, coordinator: coordinator,
+      isCurrent: isCurrent, install: install, reload: reload)
+  }
+
+  func stopObservingLayout() {
+    observation?.cancel()
+    observation = nil
+  }
+
+  /// Returns false when a newer write settled during the read and a fresh read is needed.
+  func reconcileObservedLayout(
+    _ read: ServerSessionService.ReadResult, previousRevision: String,
+    isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
+  ) async throws -> Bool {
+    if read.sessionRevision == revision { return true }
+    settlingForObservation = true
+    defer {
+      settlingForObservation = false
+      startWorker()
+    }
+    await worker?.value
+    try Task.checkCancellation()
+    guard canObserveLayout, isCurrent() else { throw CancellationError() }
+    if read.sessionRevision == revision { return true }
+    guard revision == previousRevision, !resetting else { return false }
+
+    let rows = read.snapshot.storageRows
+    let sharedRows = try SessionViewStateRows.sharedContent(rows)
+    if sharedRows != observedSharedRows {
+      do {
+        try await settleLayout(read, rejected: nil, perform: install)
+      } catch is CancellationError where resetting {
+        return false
+      } catch {
+        fail(error)
+        throw error
+      }
+    } else {
+      revision = read.sessionRevision
+    }
+    return true
+  }
+
+  func captureViewerState(_ snapshot: SessionRowSnapshot) {
+    viewState?.capture(snapshot)
+  }
+
+  private func startWorker() {
+    guard worker == nil, pending != nil, !settlingForObservation, !resetting,
+      !failed, !suspended
+    else { return }
+    worker = Task { await drain() }
+  }
+
+  /// The old queue never resumes. Install a new queue using a fresh authoritative read.
+  func suspendForwardedWrites() {
+    guard case .forwarded = owner, !suspended else { return }
+    suspend(ServerServiceError.disconnected)
+  }
+
+  func fail(_ error: Error) {
+    stopObservingLayout()
+    switch owner {
+    case .local:
+      failed = true
+      discardPending(error)
+    case .forwarded(let onWriteFailure):
+      guard !suspended else { return }
+      suspend(error)
+      onWriteFailure(error)
+    }
+  }
+
+  private func suspend(_ error: Error) {
+    suspended = true
+    stopObservingLayout()
+    worker?.cancel()
+    discardPending(error)
+  }
+
+  private func discardPending(_ error: Error) {
+    let write = pending
+    pending = nil
+    write?.complete(.failure(error))
+  }
+
+  func finishSaving(timeout: Duration = .seconds(2)) async throws {
+    finishing = true
+    stopObservingLayout()
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while worker != nil || resetting || settlingForObservation || pending != nil {
+      guard ContinuousClock.now < deadline, !Task.isCancelled else {
+        fail(ServerServiceError.timeout)
+        throw ServerServiceError.timeout
+      }
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+  }
+
+  func reset() async throws {
+    guard case .local = owner else { throw ServerServiceError.unsupported }
+    guard !resetting, !finishing else {
+      throw ServerServiceError.remote(code: "busy", message: "The layout is busy.")
+    }
+    resetting = true
+    defer { resetting = false }
+
+    // Only a mutation already in flight may finish ahead of this explicit reset.
+    discardPending(CancellationError())
+    await worker?.value
+    while settlingForObservation {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    stopObservingLayout()
+    let before: ServerSessionService.Lineage?
+    do {
+      before = try await resetCurrentRows()
+    } catch ServerServiceError.remote("session_conflict", _) {
+      before = try await resetCurrentRows()
+    }
+    sharedBaseline = nil
+    viewState?.clearAfterReset()
+    if let before, let restartObservation {
+      do {
+        let fresh = try await service.read()
+        guard let lineage = fresh.value.lineage,
+          lineage.databaseGeneration == before.databaseGeneration,
+          lineage.resetCounter == before.resetCounter &+ 1
+        else { throw ServerServiceError.staleIdentity }
+        if fresh.value.sessionRevision != revision, let installRows {
+          try installLayout(fresh.value, perform: installRows)
+        }
+        restartObservation(fresh)
+      } catch {
+        fail(error)
+      }
+    }
+  }
+
+  private func resetCurrentRows() async throws -> ServerSessionService.Lineage? {
+    let loaded = try await service.read().value
+    let keys = try SessionResetTerminalIntent.keys(for: loaded.snapshot.storageRows.paneTabs)
+    let reply = try await service.reset(
+      expectedRevision: loaded.sessionRevision, resetTerminals: keys)
+    accept(reply)
+    return loaded.lineage
+  }
+
+  private func drain() async {
+    defer { worker = nil }
+    while !failed, !suspended, !settlingForObservation, !resetting, let write = pending {
+      pending = nil
+      do {
+        try await replace(write.snapshot)
+        write.complete(.success(()))
+      } catch ServerServiceError.remote("session_conflict", _) where recoverLayout != nil {
+        do {
+          guard let recoverLayout, let installRows else { throw CancellationError() }
+          let fresh = try await recoverLayout()
+          try await settleLayout(fresh, rejected: write, perform: installRows)
+        } catch is CancellationError where resetting {
+          write.complete(.failure(CancellationError()))
+          return
+        } catch {
+          fail(error)
+          write.complete(.failure(error))
+          return
+        }
+      } catch {
+        fail(error)
+        write.complete(.failure(error))
+        return
+      }
+    }
+  }
+
+  private func installLayout(
+    _ read: ServerSessionService.ReadResult, perform install: (SessionRowSnapshot) throws -> Void
+  ) throws {
+    let rows = read.snapshot.storageRows
+    let shared = try SessionViewStateRows.sharedContent(rows)
+    let stripped = try SessionViewStateRows.stripped(rows)
+    intendedRemovals.removeAll()
+    acceptOrdinaryIDs(in: rows)
+    try install(stripped)
+    observedSharedRows = shared
+    revision = read.sessionRevision
+  }
+
+  private func settleLayout(
+    _ read: ServerSessionService.ReadResult, rejected: Write?,
+    perform install: (SessionRowSnapshot) throws -> Void
+  ) async throws {
+    let waiting = pending
+    pending = nil
+    let actions = [rejected, waiting].compactMap { $0 }.flatMap(\.actions)
+    let eligible = preparedOrdinaryIDs
+    do {
+      // Installing the peer layout can displace a selection that exists only in optimistic rows.
+      for action in actions { action.retry?.prepare() }
+      try installLayout(read, perform: install)
+      var replayedSnapshot: SessionRowSnapshot?
+      let results: [Result<Void, Error>]
+      do {
+        results = try actions.map { action in
+          guard let retry = action.retry else { return .failure(CancellationError()) }
+          do {
+            guard try retry.shouldPerform() else { return .success(()) }
+          } catch {
+            return .failure(error)
+          }
+          replayedSnapshot = try retry.perform()
+          return .success(())
+        }
+      } catch {
+        try installLayout(read, perform: install)
+        await cleanUncommittedTerminals(eligible)
+        for action in actions { action.complete(.failure(error)) }
+        return
+      }
+      if let replayedSnapshot {
+        do {
+          try await replace(replayedSnapshot)
+        } catch ServerServiceError.remote("session_conflict", _) {
+          guard let recoverLayout else { throw CancellationError() }
+          let latest = try await recoverLayout()
+          try await settleLayout(latest, rejected: nil, perform: install)
+          let error = ServerServiceError.remote(
+            code: "session_conflict", message: "The layout changed again. Try the edit again.")
+          for (action, result) in zip(actions, results) {
+            action.complete(result.flatMap { .failure(error) })
+          }
+          return
+        }
+      }
+      await cleanUncommittedTerminals(eligible)
+      for (action, result) in zip(actions, results) { action.complete(result) }
+    } catch {
+      waiting?.complete(.failure(error))
+      throw error
+    }
+  }
+
+  private func replace(_ snapshot: SessionRowSnapshot) async throws {
+    // Only the legacy path falls back to captured rows if it cannot strip view state.
+    let stripped: SessionRowSnapshot?
+    if service.supportsLiveLayout {
+      stripped = try SessionViewStateRows.stripped(snapshot)
+    } else {
+      stripped = comparesSharedLayout ? (try? SessionViewStateRows.stripped(snapshot)) : nil
+    }
+    let comparison =
+      isForwarded || stripped != nil
+      ? (try? SessionViewStateRows.sharedContent(snapshot)) : nil
+    let closedUncommittedIDs = intendedRemovals.intersection(preparedOrdinaryIDs)
+      .subtracting(snapshot.paneTabs.map(\.id))
+    if let comparison, comparison == sharedBaseline {
+      await cleanUncommittedTerminals(closedUncommittedIDs)
+      return
+    }
+    let rows = stripped ?? snapshot
+    let removedIDs: [String]?
+    if let committedOrdinaryIDs {
+      let remaining = Set(rows.paneTabs.filter { $0.kind == "terminal" }.map(\.id))
+      let removed = committedOrdinaryIDs.subtracting(remaining)
+      guard removed.isSubset(of: intendedRemovals) else {
+        throw ServerServiceError.remote(
+          code: "session_removal_mismatch", message: "The layout would remove an unexpected terminal.")
+      }
+      removedIDs = removed.sorted()
+    } else {
+      removedIDs = nil
+    }
+    let reply = try await service.replace(
+      ServerSessionSnapshot(rows: rows), expectedRevision: revision, removedTerminalIDs: removedIDs)
+    guard !suspended else { throw ServerServiceError.disconnected }
+    accept(reply)
+    if committedOrdinaryIDs != nil { acceptOrdinaryIDs(in: rows) }
+    sharedBaseline = comparison
+    observedSharedRows = comparison
+    await cleanUncommittedTerminals(closedUncommittedIDs)
+  }
+
+  private func accept(_ reply: ServerSessionService.MutationResult) {
+    revision = reply.sessionRevision
+    if case .local(let cleanup?) = owner {
+      for tab in reply.removedTabs {
+        cleanup(tab.workspaceID, tab.tabID)
+      }
+    }
+  }
+}

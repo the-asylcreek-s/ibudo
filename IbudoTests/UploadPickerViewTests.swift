@@ -65,8 +65,7 @@ final class UploadPickerViewTests: XCTestCase {
     try await settle(host)
     XCTAssertGreaterThan(scroll.contentView.bounds.minY, 1000)
     let initialHeight = document.frame.height
-    let initialPixels = capture(scroll, name: "before")
-    XCTAssertGreaterThan(initialPixels, 100)
+    assertRowsRendered(in: scroll, name: "before")
     model.upload()
     for _ in 0..<1000 where model.running { await Task.yield() }
     XCTAssertFalse(model.results.isEmpty)
@@ -80,7 +79,7 @@ final class UploadPickerViewTests: XCTestCase {
     let waiting = await listing.waiting
     XCTAssertTrue(waiting)
     try await settle(host)
-    XCTAssertGreaterThan(capture(scroll, name: "refreshing"), 100)
+    assertRowsRendered(in: scroll, name: "refreshing")
     XCTAssertEqual(model.source.children["/local"]?.count, entries.count)
     XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
     XCTAssertFalse(document.visibleRect.isEmpty)
@@ -91,11 +90,11 @@ final class UploadPickerViewTests: XCTestCase {
     XCTAssertFalse(document.visibleRect.isEmpty)
     XCTAssertLessThan(scroll.contentView.bounds.minY, document.frame.maxY)
     XCTAssertEqual(document.frame.height, initialHeight, accuracy: 2)
-    XCTAssertGreaterThan(capture(scroll, name: "after"), initialPixels / 2)
+    assertRowsRendered(in: scroll, name: "after")
     model.source.filters = FileTreeFilters()
     try await settle(host)
     XCTAssertEqual(model.source.visible("/local").count, 120)
-    XCTAssertGreaterThan(capture(scroll, name: "filtered"), 100)
+    assertRowsRendered(in: scroll, name: "filtered")
     let remoteScroll = try XCTUnwrap(
       scrolls.first {
         host.convert($0.bounds, from: $0).midX > host.bounds.midX
@@ -110,39 +109,47 @@ final class UploadPickerViewTests: XCTestCase {
     model.target.filters = FileTreeFilters()
     try await settle(host)
     XCTAssertEqual(model.target.visible("/remote").count, 120)
-    XCTAssertGreaterThan(capture(remoteScroll, name: "remote-filtered"), 100)
+    assertRowsRendered(in: remoteScroll, name: "remote-filtered")
     XCTAssertEqual(
       host.convert(scroll.bounds, from: scroll).minY,
       host.convert(remoteScroll.bounds, from: remoteScroll).minY, accuracy: 1)
     XCTAssertEqual(scroll.bounds.height, remoteScroll.bounds.height, accuracy: 1)
   }
 
-  private func capture(_ scroll: NSScrollView, name: String) -> Int {
-    print(
-      "Upload viewport \(name): clip=\(scroll.contentView.bounds) document=\(scroll.documentView?.frame ?? .zero) visible=\(scroll.documentView?.visibleRect ?? .zero)"
-    )
-    if let bitmap = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) {
-      scroll.cacheDisplay(in: scroll.bounds, to: bitmap)
-      let attachment = XCTAttachment(
-        image: NSImage(cgImage: bitmap.cgImage!, size: scroll.bounds.size))
-      attachment.name = "Upload viewport " + name
-      attachment.lifetime = .keepAlways
-      add(attachment)
-      var visiblePixels = 0
-      for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
-        for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
-          if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-            color.alphaComponent > 0.5,
-            max(color.redComponent, color.greenComponent, color.blueComponent) > 0.4
-          {
-            visiblePixels += 1
+  private func assertRowsRendered(
+    in scroll: NSScrollView, name: String, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let bounds = scroll.bounds
+    guard !bounds.isEmpty, let bitmap = scroll.bitmapImageRepForCachingDisplay(in: bounds) else {
+      XCTFail("Could not capture the picker viewport", file: file, line: line)
+      return
+    }
+    scroll.cacheDisplay(in: bounds, to: bitmap)
+    let attachment = XCTAttachment(
+      image: NSImage(cgImage: bitmap.cgImage!, size: bounds.size))
+    attachment.name = "Upload viewport " + name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    // Rows are 26 points tall with a 1-point gap. Check for glyphs throughout the viewport.
+    let bandHeight = max(1, Int((27 * CGFloat(bitmap.pixelsHigh) / bounds.height).rounded()))
+    let bands = Array(stride(from: 0, to: bitmap.pixelsHigh, by: bandHeight))
+    let renderedBands = bands.filter { top in
+      (top..<min(top + bandHeight, bitmap.pixelsHigh)).contains { y in
+        // The leading half includes filenames and excludes the scrollbar.
+        (0..<(bitmap.pixelsWide / 2)).contains { x in
+          guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else {
+            return false
           }
+          // Secondary and disabled rows can render at half opacity before antialiasing.
+          return color.alphaComponent >= 0.25
+            && max(color.redComponent, color.greenComponent, color.blueComponent) > 0.4
         }
       }
-      return visiblePixels
     }
-    XCTFail("Could not capture the picker viewport")
-    return 0
+    XCTAssertGreaterThan(
+      renderedBands.count, bands.count / 2, "Missing rendered rows in \(name)",
+      file: file, line: line)
   }
 
   private func descendants(_ view: NSView) -> [NSView] {

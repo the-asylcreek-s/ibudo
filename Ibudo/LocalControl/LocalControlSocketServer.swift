@@ -508,6 +508,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     sshProfilesSnapshot: @escaping @MainActor () -> SSHProfilesRuntimeSnapshot = {
       .initialLoading
     },
+    remoteServers: @escaping @MainActor () -> RemoteServersRuntime? = { nil },
     runAction: LocalControlActionRunner? = nil,
     runActionAsync: LocalControlAsyncActionRunner? = nil,
     makeServer: ServerFactory = { publication, handler, rejectionRecorder in
@@ -552,7 +553,8 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       tmuxLifecycle: tmuxLifecycle,
       contextPreflight: contextPreflight,
       sshProfilesSnapshot: sshProfilesSnapshot,
-      reads: reads
+      reads: reads,
+      remoteServers: remoteServers
     )
     let handler: LocalControlSocketServer.Handler = { data in
       try Task.checkCancellation()

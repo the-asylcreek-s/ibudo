@@ -32,6 +32,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     (
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
     )?
+  /// Called when a forwarded pane's status changes. Nil clears the status.
+  public var forwardedTerminalStatusHandler:
+    (@MainActor (PaneContentID, ForwardedTerminalStatus?) -> Void)?
+  /// Requests reconnection of the server owning this adapter.
+  public var forwardedReconnectHandler: (@MainActor (PaneContentID) -> Void)?
+  /// Reads the pane's current directory when replacing a lost forwarded shell.
+  public var forwardedShellCWDProvider: (@MainActor (PaneContentID) -> String?)?
   public var observedFocusHandler: TerminalObservedFocusHandler?
   public var workingDirectoryHandler: TerminalWorkingDirectoryHandler?
   public var metadataHandler: TerminalMetadataHandler?
@@ -43,7 +50,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let sshSessionFactory: SSHTerminalSessionFactory
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
-  internal let localServerSocketPath: String
+  internal let serverConnection: ServerConnection
   internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
 
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
@@ -55,15 +62,16 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     @MainActor (_ message: String, _ actionTitle: String?, _ action: (() -> Void)?) -> NSView
 
   public init(
-    localServer: (socketPath: String, makeStatusView: LocalServerStatusViewFactory),
+    serverConnection: ServerConnection,
+    makeServerStatusView: @escaping LocalServerStatusViewFactory,
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
       FileManager.default.fileExists(atPath: $0)
     }
   ) {
-    localServerSocketPath = localServer.socketPath
-    makeLocalServerStatusView = localServer.makeStatusView
+    self.serverConnection = serverConnection
+    makeLocalServerStatusView = makeServerStatusView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -79,7 +87,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       GhosttyTerminalRuntimeAdapter.ghosttyNeedsCloseConfirmation,
     sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
   ) {
-    self.localServerSocketPath = localServerSocketPath
+    serverConnection = .local(LocalServerService(socketPath: localServerSocketPath))
     makeLocalServerStatusView = nil
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
@@ -98,14 +106,21 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     managedResource: ServerSSHConnectionResource? = nil,
     managedGeneration: SSHProcessGeneration? = nil
   ) -> TerminalAdapterPrepareResult {
+    let local = serverConnection.isLocal
+    if case .forwarded(let endpoint) = serverConnection, let managedResource,
+      !endpoint.matches(managedResource.owner)
+    {
+      return .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
+    }
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }
 
     let shellIntegrationStatus: TerminalShellIntegrationStatus =
-      managedResource == nil
-      ? shellIntegrationStatus(for: request) : .disabled
-    let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
+      local && managedResource == nil ? shellIntegrationStatus(for: request) : .disabled
+    let baseEnvironment = local ? GhosttyLaunchEnvironment.sanitized(request.environment) : [:]
     let launchEnvironment =
       shellIntegrationStatus == .injected
       ? GhosttyLaunchEnvironment.sanitized(
@@ -127,24 +142,28 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       theme: TerminalTheme()
     )
     // Constructing the controller above initializes Ghostty's process locale.
-    let serverEnvironment = LocalServerLaunchEnvironment.make(
-      inherited: shellIntegrationProcessEnvironment,
-      initializedLanguage: getenv("LANG").map { String(cString: $0) },
-      overrides: launchEnvironment
-    )
+    let serverEnvironment =
+      local && managedResource == nil
+      ? LocalServerLaunchEnvironment.make(
+        inherited: shellIntegrationProcessEnvironment,
+        initializedLanguage: getenv("LANG").map { String(cString: $0) },
+        overrides: launchEnvironment
+      ) : [:]
+    let viewerCWD = local ? request.requestedCWD : nil
     let localServerSession = LocalServerTerminalSession(
-      socketPath: localServerSocketPath,
+      serverConnection: serverConnection,
       terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
-      cwd: managedResource == nil ? request.requestedCWD : nil,
-      environment: managedResource == nil ? serverEnvironment : [:],
+      cwd: managedResource == nil ? (local ? viewerCWD : request.remoteCWD) : nil,
+      environment: serverEnvironment,
       managedResource: managedResource.map {
         .init(connectionID: $0.connectionID, generation: $0.generation)
       }
     )
     let options = TerminalSurfaceOptions(
       backend: .inMemory(localServerSession.memory),
-      workingDirectory: request.requestedCWD,
-      context: .split
+      workingDirectory: viewerCWD,
+      context: .split,
+      suppressFileExportPaste: !local || managedResource != nil
     )
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,
@@ -179,6 +198,15 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handle.localServerSession = localServerSession
+    localServerSession.onPresentationGridChanged = { [weak terminalView] in
+      terminalView?.applyPaneFrame()
+    }
+    if !local, managedResource == nil {
+      // Ghostty's presentation callback filters OSC 7 by the viewer's hostname.
+      localServerSession.onForwardedWorkingDirectory = { [weak self] uri in
+        self?.emitMetadata(request.paneContentID, .workingDirectory(uri))
+      }
+    }
     handle.managedSSHResource = managedResource
     handle.managedSSHProcessGeneration = managedGeneration
     if let makeStatusView = makeLocalServerStatusView {
@@ -209,11 +237,22 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       }
       localServerSession.onManagedConnectionLost = {
         [weak self, weak terminalView, paneContentID = request.paneContentID] in
+        let actionTitle = local || self?.managedSSHReconnectHandler != nil ? "Reconnect" : nil
         terminalView?.showConnectionStatus(
-          makeStatusView("The managed SSH connection is no longer available.", "Reconnect") {
+          makeStatusView("The managed SSH connection is no longer available.", actionTitle) {
             self?.managedSSHReconnectHandler?(paneContentID)
           })
       }
+    }
+    localServerSession.onForwardedStatus = {
+      [weak self, weak terminalView, weak localServerSession, paneID = request.paneContentID] status
+      in
+      guard let self, let terminalView, let localServerSession else { return }
+      terminalView.showConnectionStatus(
+        status.flatMap {
+          makeForwardedStatusView($0, for: paneID, view: terminalView, session: localServerSession)
+        })
+      forwardedTerminalStatusHandler?(paneID, status)
     }
     localServerSession.controller = viewState.controller
     localServerSession.onExit = { [weak self, weak handle] code in
@@ -230,9 +269,63 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     return .prepared(request.paneContentID, state: .pendingSurface)
   }
 
+  public func forwardedTerminalStatus(for paneContentID: PaneContentID) -> ForwardedTerminalStatus?
+  {
+    handles[paneContentID]?.localServerSession?.forwardedStatus
+  }
+
+  private func makeForwardedStatusView(
+    _ status: ForwardedTerminalStatus, for paneContentID: PaneContentID,
+    view: TerminalView, session: LocalServerTerminalSession
+  ) -> NSView? {
+    guard let makeStatusView = makeLocalServerStatusView else { return nil }
+    switch status {
+    case .offline:
+      return makeStatusView("Remote server offline.", "Reconnect") { [weak self] in
+        self?.forwardedReconnectHandler?(paneContentID)
+      }
+    case .updateRequired:
+      return makeStatusView(ForwardedTerminalError.updateRequired.localizedDescription, nil, nil)
+    case .shellLost, .launchFailed:
+      let message: String
+      if case .launchFailed(let error) = status {
+        message = "Couldn't start a remote shell.\n\(error)"
+      } else {
+        message = "The remote shell is no longer available."
+      }
+      guard session.canStartNewShell else {
+        guard case .launchFailed = status else { return makeStatusView(message, nil, nil) }
+        return makeStatusView(message, "Retry") { [weak view, weak session] in
+          view?.window?.makeFirstResponder(view)
+          session?.retryAttach()
+        }
+      }
+      return makeStatusView(message, "Start New Shell") { [weak self, weak view, weak session] in
+        view?.window?.makeFirstResponder(view)
+        guard let session else { return }
+        if let cwd = self?.forwardedShellCWDProvider?(paneContentID) {
+          session.cwd = cwd
+        }
+        session.startNewShell()
+      }
+    case .snapshotTooLarge:
+      return makeStatusView(
+        "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.",
+        "Retry"
+      ) { [weak view, weak session] in
+        view?.window?.makeFirstResponder(view)
+        session?.retryAttach()
+      }
+    }
+  }
+
   public func prepareSSHTerminal(
     _ request: SSHTerminalLaunchRequest
   ) -> TerminalAdapterPrepareResult {
+    guard serverConnection.isLocal else {
+      return .failed(TerminalRuntimeFailure(
+        code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
+    }
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }
@@ -271,7 +364,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       backend: .inMemory(terminalSession),
       workingDirectory: nil,
       context: .split,
-      hostPresentedChildExitCodes: hostPresentedChildExitCodes
+      hostPresentedChildExitCodes: hostPresentedChildExitCodes,
+      suppressFileExportPaste: true
     )
     viewState.configuration = options
 
@@ -360,11 +454,15 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   func terminalDidChangeWorkingDirectory(_ paneContentID: PaneContentID, path: String) {
     // Mirror the pane's reported directory, which applies the same policy.
-    if let localServerSession = handles[paneContentID]?.localServerSession,
+    if serverConnection.isLocal,
+      let localServerSession = handles[paneContentID]?.localServerSession,
       case .accepted(let cwd) = TerminalMetadataPolicy().acceptWorkingDirectory(path)
     {
       localServerSession.cwd = cwd
     }
+    guard serverConnection.isLocal
+      || handles[paneContentID]?.localServerSession?.managedResource != nil
+    else { return }
     workingDirectoryHandler?(paneContentID, path)
     emitMetadata(paneContentID, .workingDirectory(path))
   }
@@ -418,7 +516,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     _ = handle.surfaceReadiness.recordResize(size: size, scale: scale)
-    handle.view.setFrameSize(size)
+    if let terminalView = handle.view as? IbudoGhosttyTerminalView {
+      let origin = terminalView.superview?.bounds.origin ?? terminalView.frame.origin
+      terminalView.updatePaneFrame(
+        NSRect(origin: origin, size: size), flipped: terminalView.superview?.isFlipped ?? false)
+    } else {
+      handle.view.setFrameSize(size)
+    }
     handle.view.fitToSize()
     scheduleDeferredResize(for: paneContentID)
     scheduleSurfaceCreationRetryIfReady(for: paneContentID)
@@ -451,10 +555,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   public func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
-    guard let handle = handles[paneContentID], handle.state == .running else {
+    guard let handle = handles[paneContentID], handle.state == .running,
+      serverConnection.isLocal || handle.localServerSession?.acceptsInput == true
+    else {
       return false
     }
 
+    handle.localServerSession?.claimSizeForUserInput()
     return Self.deliverClipboardPaste(
       to: paneContentID,
       invokeBinding: handle.view.performBindingAction
@@ -485,11 +592,19 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         diagnosticCode: "terminal_key_not_running"
       )
     }
+    guard serverConnection.isLocal || handle.localServerSession?.acceptsInput == true else {
+      return .unavailable(
+        paneContentID,
+        reason: "Remote terminal is unavailable.",
+        diagnosticCode: "terminal_key_remote_unavailable"
+      )
+    }
     return TerminalKeyInputDelivery.deliver(
       key,
       to: paneContentID,
       sendKeyEvent: { event in
-        handle.view.sendKey(
+        handle.localServerSession?.claimSizeForUserInput()
+        return handle.view.sendKey(
           appKitKeyCode: event.keyCode,
           modifiers: event.modifiers.ghosttyModifiers
         )

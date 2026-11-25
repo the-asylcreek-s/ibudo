@@ -8,6 +8,69 @@ import (
 	"time"
 )
 
+func TestAttachReplaysLastReportedWorkingDirectory(t *testing.T) {
+	s := testServer(t)
+	attach := request{
+		Op: "attach", Backend: "ghostty", TerminalID: "reporting", Cols: 80, Rows: 24,
+		Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sh", "-c", `
+/bin/stty -echo
+printf 'ready\n'
+read start
+printf '\033]7;file://localhost/old\007\033]7;file://local'
+read finish
+printf 'host/repo%%20name\033\\\nreported\n'
+read stop
+`}},
+	}
+	first := connectTest(t, s)
+	first.send(t, attach)
+	initial := first.kind(t, "snapshot")
+	if strings.Contains(string(initial.Data), "\x1b]7;") {
+		t.Fatal("snapshot advertised a directory before the shell reported one")
+	}
+	seen := string(initial.Data)
+	if !strings.Contains(seen, "ready") {
+		first.until(t, func(e event) bool {
+			seen += string(e.Data)
+			return strings.Contains(seen, "ready")
+		})
+	}
+	first.send(t, request{Op: "input", Data: []byte("start\n")})
+	first.output(t, "\x1b]7;file://local")
+	first.send(t, request{Op: "input", Data: []byte("finish\n")})
+	first.output(t, "reported")
+
+	checkAttach := func() *wireClient {
+		t.Helper()
+		viewer := connectTest(t, s)
+		viewer.send(t, attach)
+		snapshot := viewer.kind(t, "snapshot")
+		if snapshot.PID != initial.PID {
+			t.Fatalf("attach replaced the shell: PID %d, want %d", snapshot.PID, initial.PID)
+		}
+		data := string(snapshot.Data)
+		const prefix, uri, terminator = "\x1b]7;", "file://localhost/repo%20name", "\x1b\\"
+		_, tail, found := strings.Cut(data, prefix)
+		report, _, terminated := strings.Cut(tail, terminator)
+		if !found || !terminated || report != uri || strings.Count(data, prefix) != 1 || strings.Count(data, uri) != 1 {
+			t.Fatalf("attach snapshot should contain one OSC 7 with %q, got %q", uri, report)
+		}
+		return viewer
+	}
+	second := checkAttach() // Another viewer attaches while the first is still connected.
+	second.conn.Close()
+	first.conn.Close()
+	checkAttach() // A fresh connection needs no new prompt or prior viewer state.
+
+	other := connectTest(t, s)
+	attach.TerminalID = "not-reporting"
+	attach.Command = &launchCommand{Kind: "direct", Arguments: []string{"/bin/sleep", "60"}}
+	other.send(t, attach)
+	if snapshot := other.kind(t, "snapshot"); strings.Contains(string(snapshot.Data), "\x1b]7;") {
+		t.Fatal("snapshot advertised another terminal's directory")
+	}
+}
+
 func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
 	s := testServer(t)
 	first, retry := connectTest(t, s), connectTest(t, s)
@@ -76,8 +139,8 @@ func TestSharedTerminalBroadcastsGridChanges(t *testing.T) {
 	attach.Cols, attach.Rows = 100, 30
 	second.send(t, attach)
 	second.kind(t, "snapshot")
-	expectSize(second, 100, 30)
-	expectSize(first, 100, 30)
+	expectSize(second, 80, 24)
+	expectNoExtraStatus(first)
 	expectNoExtraStatus(second)
 
 	resize := request{Op: "resize", Cols: 90, Rows: 25}

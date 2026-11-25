@@ -11,10 +11,12 @@ struct SessionRestorePlanner {
 
   init(
     defaultTerminalCWD: String,
-    decoder: JSONDecoder = SessionRestoreRowDecoder.makeDecoder()
+    decoder: JSONDecoder = SessionRestoreRowDecoder.makeDecoder(),
+    usesReportedCWDForRelaunch: Bool = true
   ) {
     self.defaultTerminalCWD = defaultTerminalCWD
-    rowDecoder = SessionRestoreRowDecoder(decoder: decoder)
+    rowDecoder = SessionRestoreRowDecoder(
+      decoder: decoder, usesReportedCWDForRelaunch: usesReportedCWDForRelaunch)
   }
 
   func plan(
@@ -154,7 +156,7 @@ struct SessionRestorePlanner {
         displayIndex: pane.position,
         kind: .terminal,
         terminalContext: context,
-        titleOverride: nil,
+        titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.lastProgramTitle ?? pane.payload.generatedTitle
       )
       source = .restored
@@ -164,7 +166,7 @@ struct SessionRestorePlanner {
         displayIndex: pane.position,
         kind: .sshTerminal,
         sshTerminalContext: context,
-        titleOverride: nil,
+        titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.lastProgramTitle ?? pane.payload.generatedTitle
       )
       source = context == nil ? .unavailable : .restored
@@ -177,7 +179,7 @@ struct SessionRestorePlanner {
         displayIndex: pane.position,
         kind: .filePreview,
         filePreviewContext: context,
-        titleOverride: nil,
+        titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.generatedTitle
       )
       source = .unavailable
@@ -194,7 +196,7 @@ struct SessionRestorePlanner {
         displayIndex: pane.position,
         kind: .browser,
         browserContext: browserContext,
-        titleOverride: nil,
+        titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.generatedTitle
       )
       source = .unavailable
@@ -207,7 +209,7 @@ struct SessionRestorePlanner {
         displayIndex: pane.position,
         kind: .changes,
         changesContext: context,
-        titleOverride: nil,
+        titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.generatedTitle
       )
       source = .unavailable

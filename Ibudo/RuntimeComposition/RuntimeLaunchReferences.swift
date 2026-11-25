@@ -2,10 +2,17 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoTerminalRuntime
+import os
 
 @MainActor
 final class WorkspaceStoreReference {
+  let connection: ServerConnection
   var workspaceStore: WorkspaceStore?
+
+  init(connection: ServerConnection) {
+    self.connection = connection
+  }
 
   func resolved() -> WorkspaceStore {
     guard let workspaceStore else {
@@ -17,6 +24,7 @@ final class WorkspaceStoreReference {
 
 @MainActor
 final class RuntimeReference: @unchecked Sendable {
+  nonisolated let remoteDisplayed = OSAllocatedUnfairLock(initialState: false)
   weak var runtime: IbudoRuntime?
 }
 

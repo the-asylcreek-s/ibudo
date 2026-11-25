@@ -1,0 +1,162 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+
+public enum ForwardedTerminalError: LocalizedError, Equatable, Sendable {
+  case updateRequired
+
+  public var errorDescription: String? { "Update Ibudo on the remote server." }
+}
+
+/// The endpoint a terminal session uses for its entire lifetime.
+public enum ServerConnection: Sendable {
+  case local(LocalServerService)
+  case forwarded(Forwarded)
+
+  var isLocal: Bool {
+    if case .local = self { return true }
+    return false
+  }
+
+  func openTerminalStream() async throws -> LocalServerConnection {
+    switch self {
+    case .local(let server): return try LocalServerConnection(path: server.socketPath)
+    case .forwarded(let endpoint):
+      let verified = try await endpoint.openVerifiedStream()
+      guard verified.handshake.info.hostDefaults == true else {
+        verified.stream.stop()
+        throw ForwardedTerminalError.updateRequired
+      }
+      return verified.stream
+    }
+  }
+
+  public func terminateDetached(_ terminalID: String, identity: ServerIdentity) async throws {
+    let endpoint: Forwarded
+    switch self {
+    case .local(let server):
+      endpoint = Forwarded(
+        socketPath: server.socketPath, pinnedServerID: identity.serverID,
+        expectedEpoch: identity.epoch)
+    case .forwarded(let forwarded):
+      guard forwarded.matches(identity) else { throw ServerServiceError.staleIdentity }
+      endpoint = forwarded
+    }
+    let verified = try await endpoint.openVerifiedStream()
+    defer { verified.stream.stop() }
+    let data = try await verified.stream.readReply(to: ["op": "terminate", "terminalID": terminalID])
+    struct Reply: Decodable {
+      let type: String
+      let terminalID: String
+    }
+    let reply = try JSONDecoder().decode(Reply.self, from: data)
+    guard reply.terminalID == terminalID, reply.type == "terminated" || reply.type == "missing"
+    else { throw ServerServiceError.invalidResponse }
+  }
+
+  /// Local close keeps its synchronous enqueue. A forward must verify before enqueuing anything.
+  @MainActor
+  @discardableResult
+  func withDetachedTerminalStream(_ use: @escaping @MainActor (LocalServerConnection) -> Void)
+    -> Task<Void, Never>?
+  {
+    switch self {
+    case .local(let server):
+      if let stream = try? LocalServerConnection(path: server.socketPath) { use(stream) }
+      return nil
+    case .forwarded(let endpoint):
+      return Task {
+        guard let stream = try? await endpoint.openVerifiedStream().stream else { return }
+        guard !Task.isCancelled else {
+          stream.stop()
+          return
+        }
+        use(stream)
+      }
+    }
+  }
+
+  public struct Forwarded: Sendable {
+    private let socketPath: String
+    private let pinnedServerID: String
+    private let expectedEpoch: String?
+    private let client: ServerServiceClient
+
+    public init(socketPath: String, pinnedServerID: String, expectedEpoch: String? = nil) {
+      self.socketPath = socketPath
+      self.pinnedServerID = pinnedServerID
+      self.expectedEpoch = expectedEpoch
+      client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
+    }
+
+    public func probe() async throws -> ServerHandshake {
+      let verified = try await openVerifiedStream()
+      verified.stream.stop()
+      return verified.handshake
+    }
+
+    func matches(_ identity: ServerIdentity) -> Bool {
+      pinnedServerID == identity.serverID && expectedEpoch == identity.epoch
+    }
+
+    public func loadSession(expectedEpoch: String) async throws -> (
+      handshake: ServerHandshake, service: ServerSessionService,
+      layout: ServerServiceResult<ServerSessionService.ReadResult>
+    ) {
+      guard self.expectedEpoch == nil || self.expectedEpoch == expectedEpoch else {
+        throw ServerServiceError.staleIdentity
+      }
+      let handshake = try await probe()
+      let loaded = try await ServerSessionService.loadForwarded(
+        client: client, handshake: handshake, expectedEpoch: expectedEpoch)
+      return (handshake, loaded.service, loaded.layout)
+    }
+
+    fileprivate func openVerifiedStream() async throws
+      -> (stream: LocalServerConnection, handshake: ServerHandshake)
+    {
+      let hostCheck: Result<ServerHandshake, ServerServiceError>
+      do {
+        let handshake = try await client.handshake(expectedServerID: pinnedServerID)
+        guard expectedEpoch == nil || handshake.cursor.identity.epoch == expectedEpoch else {
+          throw ServerServiceError.staleIdentity
+        }
+        hostCheck = .success(handshake)
+      } catch ServerServiceError.versionMismatch(let mismatch) {
+        // When both versions differ, report the terminal version first, as the Go probe does.
+        hostCheck = .failure(.versionMismatch(mismatch))
+      }
+      try Task.checkCancellation()
+      let stream = try LocalServerConnection(path: socketPath, nonblockingConnect: true)
+      return try await withTaskCancellationHandler {
+        do {
+          let frame = try await stream.readHello()
+          try Task.checkCancellation()
+          guard let hello = try? JSONDecoder().decode(Hello.self, from: frame),
+            hello.type == "hello"
+          else { throw ServerServiceError.invalidResponse }
+          if let mismatch = ServerWireVersionMismatch(viewer: 3, remote: hello.protocolVersion) {
+            throw ServerServiceError.versionMismatch(mismatch)
+          }
+          let handshake = try hostCheck.get()
+          guard hello.serverID == handshake.cursor.identity.epoch else {
+            throw ServerServiceError.staleIdentity
+          }
+          return (stream, handshake)
+        } catch {
+          stream.stop()
+          try Task.checkCancellation()
+          throw error
+        }
+      } onCancel: {
+        stream.stop()
+      }
+    }
+
+    private struct Hello: Decodable {
+      let type: String
+      let protocolVersion: Int
+      let serverID: String
+    }
+  }
+}

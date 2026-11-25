@@ -469,6 +469,49 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(runtime.workspaceTabStore.tabs, before)
   }
 
+  func testManagedSSHCloseWaitsForLayoutRejectionBeforeReturningFailure() async throws {
+    let sessionTransport = SessionPersistenceTransport(replies: [.conflict], pauseFirstSubmit: true)
+    let database = try StorageTestFixture.migratedDatabase()
+    let writer = ServerSessionPersistence(
+      service: ServerSessionService(
+        client: ServerServiceClient(transport: sessionTransport), identity: sessionTransport.identity),
+      revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup))
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/nonexistent/close-policy-ibudo-test.sock"),
+      configuration: nil, database: database, serverSessionPersistence: writer,
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter })
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+    let operation = ServerSSHPendingConnection(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
+    let store = runtime.workspaceTabStore
+    XCTAssertTrue(store.updateSSHServerConnection(resource: nil, pending: operation, for: "pane-1"))
+
+    let sshTransport = ManagedSSHCloseUnavailableTransport()
+    let managed = ManagedSSHConnectionRuntime(
+      service: ServerSSHService(client: ServerServiceClient(transport: sshTransport)),
+      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
+      persist: {
+        await runtime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "ssh.connection") == true
+      },
+      didUpdate: { _, _ in XCTFail("Unpersisted intent was published") })
+
+    let close = Task { try await managed.close(paneIDs: ["pane-1"]) }
+    await sessionTransport.waitForFirstSubmit()
+    let before = await sshTransport.calls
+    XCTAssertEqual(before, 0)
+    await sessionTransport.resumeFirstSubmit()
+    do {
+      try await close.value
+      XCTFail("Expected the rejected save to prevent close")
+    } catch ManagedSSHConnectionRuntime.CloseFailure.persistenceUnavailable {}
+    let after = await sshTransport.calls
+    XCTAssertEqual(after, 0)
+    XCTAssertTrue(writer.failed)
+    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending, false)
+    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.pendingServerConnection, operation)
+  }
+
   func testRestoredPendingManagedSSHCloseResumesReleaseWithoutAttaching() async throws {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)

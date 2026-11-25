@@ -20,6 +20,11 @@ public final class ActivityDiagnosticsPanelController {
   public private(set) var expandedEventIDs: Set<String> = []
   public private(set) var historyMessage: String?
   public var showsDiagnostics = false
+  public private(set) var ownerHealth: DiagnosticsRead<OwnerActivityRecordingHealth> = .unknown
+  public var showsOwnerHealth: Bool { readOwnerHealth != nil }
+  private var isActive = true
+  private var healthRevision = 0
+  private let readOwnerHealth: (@MainActor () async throws -> OwnerActivityRecordingHealth)?
   private let observeEvents: @MainActor (Int, String?, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws -> Void
   private let recordEvents: @MainActor (String, Bool, Int, Int) -> Void
   private var scrolledRevealRequest: Int?
@@ -38,9 +43,11 @@ public final class ActivityDiagnosticsPanelController {
     recordRefresh: @escaping @MainActor (ActivityDiagnosticsSnapshot, Int) -> Void = { _, _ in },
     recordCopy: @escaping @MainActor (Bool, Int) -> Void = { _, _ in },
     observeEvents: @escaping @MainActor (Int, String?, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws -> Void = { _, _, receive in receive([]) },
-    recordEvents: @escaping @MainActor (String, Bool, Int, Int) -> Void = { _, _, _, _ in }
+    recordEvents: @escaping @MainActor (String, Bool, Int, Int) -> Void = { _, _, _, _ in },
+    readOwnerHealth: (@MainActor () async throws -> OwnerActivityRecordingHealth)? = nil
   ) {
     self.observeEvents = observeEvents
+    self.readOwnerHealth = readOwnerHealth
     self.recordEvents = recordEvents
     self.read = read
     self.copy = copy
@@ -99,6 +106,7 @@ public final class ActivityDiagnosticsPanelController {
   }
 
   public func watchEvents() async {
+    guard isActive else { return }
     eventRevision += 1
     let request = eventRevision
     let started = Date()
@@ -131,6 +139,31 @@ public final class ActivityDiagnosticsPanelController {
         : "Activity may be out of date. Retry to reconnect."
       recordEvents("read", false, events.count, Self.elapsed(started))
     }
+  }
+
+  public func setActive(_ active: Bool) {
+    isActive = active
+    if !active {
+      deactivate()
+      healthRevision += 1
+      ownerHealth = .unknown
+      events = []
+      eventsError = nil
+      revealedEventID = nil
+      expandedEventIDs = []
+      hasOlderEvents = false
+    }
+  }
+
+  func refreshOwnerHealth() async {
+    guard isActive, let readOwnerHealth else { return }
+    healthRevision += 1
+    let request = healthRevision
+    let result: DiagnosticsRead<OwnerActivityRecordingHealth>
+    do { result = .available(try await readOwnerHealth()) }
+    catch { result = .failed }
+    guard request == healthRevision, !Task.isCancelled else { return }
+    ownerHealth = result
   }
 
   public func activate() async {

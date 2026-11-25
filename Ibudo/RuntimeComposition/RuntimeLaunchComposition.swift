@@ -21,7 +21,8 @@ enum RuntimeLaunchComposition {
       RemoteFilesRuntimeComposition.configure(
         filesPreviewTree, registry: terminal.registryAssembly.registry, foundation: foundation)
       let git = GitRuntimeComposition.makeAssembly(
-        inputs: inputs.git, presentation: inputs.presentation, foundation: foundation,
+        core: inputs.core, inputs: inputs.git, presentation: inputs.presentation,
+        foundation: foundation,
         terminalRegistry: terminal.registryAssembly.registry)
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
         inputs: FilesRuntimeComposition.SearchWatchInputs(
@@ -180,6 +181,8 @@ enum RuntimeLaunchComposition {
     let coordinator = dependencies.coordinator
     let gitHubWorkflowExecutorReference = GitHubWorkflowExecutorReference()
     let runtime = IbudoRuntime(
+      localServer: inputs.core.localServer,
+      remoteDisplayed: foundation.runtimeReference.remoteDisplayed,
       configuration: inputs.core.configuration,
       database: inputs.core.database,
       activityEventStore: foundation.activityEventStore,
@@ -196,13 +199,13 @@ enum RuntimeLaunchComposition {
       filePreviewRuntimeStore: filesRuntime.previewTree.previewStore,
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
       fileSearchRuntimeStore: filesRuntime.searchStore,
-      gitFocusedRepoRuntimeStore: git.runtimeStore,
+      gitFocusedRepoRuntimeStore: git.workspace.runtimeStore,
       gitHubRepositoryStore: git.github.repositoryStore,
       gitHubOperationCoordinator: git.github.operationCoordinator,
       gitHubRunCleanup: git.github.runCleanup,
-      gitOperationQueue: git.operationQueue,
-      gitRemoteSyncWorkflowCoordinator: git.remoteSyncWorkflowCoordinator,
-      gitRemoteSyncAuthority: git.remoteSyncAuthority,
+      gitOperationQueue: git.workspace.operationQueue,
+      gitRemoteSyncWorkflowCoordinator: git.workspace.remoteSyncWorkflowCoordinator,
+      gitRemoteSyncAuthority: git.workspace.remoteSyncAuthority,
       gitHubHTTPExecutor: git.githubHTTPExecutor,
       gitHubBackendProvider: git.githubBackendProvider,
       gitCommandRunner: git.gitCommandRunner,
@@ -210,7 +213,7 @@ enum RuntimeLaunchComposition {
       gitHubWorkflowExecutorReference: gitHubWorkflowExecutorReference,
       gitHubWorkflowLifecycleTestSeam: inputs.git.githubWorkflowLifecycleTestSeam,
       gitHubReconcileUnresolved: git.github.reconcileUnresolved,
-      gitRefreshCoordinator: git.refreshCoordinator,
+      gitRefreshCoordinator: git.workspace.refreshCoordinator,
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
@@ -218,7 +221,7 @@ enum RuntimeLaunchComposition {
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
-      changesPaneRuntimeDependencies: git.changesRuntimeDependencies,
+      changesPaneRuntimeDependencies: git.workspace.changesRuntimeDependencies,
       snippetStore: foundation.snippetStore,
       serverSnippets: foundation.serverSnippets,
       snippetLoader: foundation.snippetLoader,
@@ -288,6 +291,7 @@ enum RuntimeLaunchComposition {
     }
     runtime.scheduleGitFocusedRepoRuntimeReconcile()
     runtime.scheduleDiffRuntimeReconcile()
+    coordinator.seedServerBaselineIfPreservingStartupRows()
     AppShellRestorer.finishStartupPreservation(
       ifRestored: persistence.workspaceLaunchState,
       coordinator: coordinator

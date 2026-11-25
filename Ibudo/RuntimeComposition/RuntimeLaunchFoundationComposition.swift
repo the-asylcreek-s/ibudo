@@ -64,9 +64,7 @@ enum RuntimeLaunchFoundationComposition {
     let traceRecorder = prelude.traceRecorder
     let usageStore = CommandUsageStore(database: inputs.core.database)
     let snippetStore = inputs.files.localSnippetStore
-    let serverService = ServerSnippetsService(
-      client: ServerServiceClient(
-        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let serverService = ServerSnippetsService(client: inputs.core.localServer.client)
     let snippetsService = inputs.files.snippetsService ?? serverService
     let receiptService =
       inputs.files.snippetsService == nil
@@ -126,7 +124,7 @@ enum RuntimeLaunchFoundationComposition {
       shellActions: shellActions,
       workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
       startupRestoreApplication: startupRestoreApplication,
-      workspaceStoreReference: WorkspaceStoreReference(),
+      workspaceStoreReference: WorkspaceStoreReference(connection: .local(inputs.core.localServer)),
       surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry()
     )
   }
@@ -171,10 +169,15 @@ enum RuntimeLaunchFoundationComposition {
         RuntimeLaunchShellActionInputs(
           controllerReference: controllerReference,
           runtimeTraceRecorder: traceRecorder,
+          workspaceServicesIdentity: { runtimeReference.runtime?.workspaceServicesIdentity },
           openSettings: { runtimeReference.runtime?.openSettings() },
+          addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
           copyToPasteboard: inputs.presentation.copyToPasteboard,
           needsCwdSensitiveContextPreflight: { context in
-            runtimeReference.runtime?.needsCwdSensitiveActionPreflight(for: context) ?? false
+            guard let runtime = runtimeReference.runtime, runtime.workspaceServices.isLocal else {
+              return false
+            }
+            return runtime.needsCwdSensitiveActionPreflight(for: context)
           },
           cwdSensitiveContext: { context in
             guard let runtime = runtimeReference.runtime else {

@@ -7,7 +7,7 @@ import IbudoServices
 
 extension ChangesPaneRuntimeModel {
   func nativeSupport(identity: DiffRendererIdentity, connectionLabel: String? = nil,
-    conflictStore: GitFocusedRepoRuntimeStore? = nil,
+    conflictStore: GitFocusedRepoRuntimeStore? = nil, allowsOwnerFilePreview: Bool = false,
     openPreview: @escaping @MainActor (ChangesPaneContext, PaneContentID, String) -> String?) -> NativeChangesPaneSupport? {
     guard ownsNativeIdentity(identity), !isApplyingAutomaticRefresh,
       presentationState == .ready || presentationState == .pending || presentationState == .clean || presentationState == .refreshing,
@@ -39,8 +39,12 @@ extension ChangesPaneRuntimeModel {
       },
       performFileAction: { [weak self] captured, path, action in
         guard let self, self.matchesNativeContext(captured, identity: identity) else { return "The file selection changed. Refresh and try again." }
-        return self.nativeFileAction(identity, path: path, action: action, openPreview: openPreview)
+        return self.nativeFileAction(
+          identity, path: path, action: action, allowsOwnerFilePreview: allowsOwnerFilePreview,
+          openPreview: openPreview)
       })
+    provider.allowsViewerFiles = dependencies.allowsViewerFiles
+    provider.allowsOwnerFilePreview = allowsOwnerFilePreview
     if isWorkingTreeSource {
       if let conflictStore { configureNativeConflicts(&provider, identity: identity, store: conflictStore) }
       provider.contextFile = { [weak self] captured, path, lane, count in
@@ -203,7 +207,13 @@ extension ChangesPaneRuntimeModel {
   }
 
   private func nativeFileAction(_ identity: DiffRendererIdentity, path: String,
-    action: GitSidebarFileAction, openPreview: @MainActor (ChangesPaneContext, PaneContentID, String) -> String?) -> String? {
+    action: GitSidebarFileAction, allowsOwnerFilePreview: Bool,
+    openPreview: @MainActor (ChangesPaneContext, PaneContentID, String) -> String?) -> String? {
+    guard dependencies.allowsViewerFiles || action.isPathCopy
+      || (action == .openPreview && allowsOwnerFilePreview && capturedRepositoryID.endpoint == .local)
+    else {
+      return "This file action is unavailable in a remote workspace."
+    }
     guard ownsPresentation(identity: identity), commentDependencies.commentSourceIsCurrent(),
       lastSafeDocument?.files.contains(where: { $0.displayPath == path }) == true,
       let path = RepositoryRelativePath(rawValue: path) else { return "The file changed. Refresh the changes pane." }

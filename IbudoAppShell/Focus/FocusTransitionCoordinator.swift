@@ -549,6 +549,11 @@ public final class FocusTransitionCoordinator {
     return mainWindow.map { String($0.windowNumber) } ?? intendedWindowID
   }
 
+  public func invalidatePendingFocus() {
+    focusRevision += 1
+    cancelPendingFocusIntent()
+  }
+
   private func cancelPendingFocusIntent() {
     pendingPaneFocus = nil
     cancelPendingPaneFocus()

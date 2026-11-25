@@ -1,3 +1,4 @@
+import GRDB
 import IbudoCore
 import Testing
 
@@ -6,30 +7,27 @@ import Testing
 @Suite("DatabaseSummaryStore")
 struct DatabaseSummaryStoreSwiftPMTests {
   @Test
-  func summaryReportsSchemaVersionMigrationsAndRowCounts() throws {
+  func launchSummaryReportsSchemaVersionMigrationsAndKnownTableCount() throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(
       pathResolver: .testing(databaseURL: databaseURL),
       migrationRunner: MigrationRunner(migrations: [.initialSchema, .commandUsageSchema])
     )
     let result = try bootstrapper.bootstrap()
+    try result.database.queue.write { db in
+      try db.execute(sql: "CREATE TABLE unrelated_table (id INTEGER)")
+    }
 
-    let summary = try DatabaseSummaryStore(database: result.database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened,
-      knownTables: DatabaseSummaryStore.defaultKnownTables
-    )
+    let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
 
-    #expect(summary.databaseURL == databaseURL)
     #expect(summary.schemaVersion == 2)
     #expect(summary.appliedMigrationVersions == [1, 2])
     #expect(summary.pendingMigrationVersions == [])
-    #expect(summary.rowCounts["schema_migrations"] == 2)
-    #expect(summary.rowCounts["session_windows"] == 0)
+    #expect(summary.tableCount == 15)
   }
 
   @Test
-  func summaryReportsActivityEventsAfterMigration() throws {
+  func diagnosticsReportsActivityEventsAfterMigration() async throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(
       pathResolver: .testing(databaseURL: databaseURL),
@@ -50,17 +48,15 @@ struct DatabaseSummaryStoreSwiftPMTests {
       )
     )
 
-    let summary = try DatabaseSummaryStore(database: result.database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let summary = try await DatabaseSummaryStore(database: result.database)
+      .diagnostics(recoveryState: .opened)
 
     #expect(summary.rowCounts["activity_events"] == 1)
     #expect(summary.schemaVersion == 3)
   }
 
   @Test
-  func summaryReportsFileSearchDerivedRowCounts() throws {
+  func diagnosticsReportsFileSearchDerivedRowCounts() async throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
@@ -92,10 +88,8 @@ struct DatabaseSummaryStoreSwiftPMTests {
       ]
     )
 
-    let summary = try DatabaseSummaryStore(database: result.database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let summary = try await DatabaseSummaryStore(database: result.database)
+      .diagnostics(recoveryState: .opened)
 
     #expect(summary.rowCounts["file_tree_index"] == 1)
     #expect(summary.rowCounts["search_records"] == 1)

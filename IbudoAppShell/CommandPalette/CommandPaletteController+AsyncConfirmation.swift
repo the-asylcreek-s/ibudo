@@ -46,6 +46,11 @@ final class CommandPaletteDynamicConfirmationRetry {
 
 @MainActor
 extension CommandPaletteController {
+  func waitForPendingDispatchForTesting() async {
+    guard pendingDispatchCount > 0 else { return }
+    await withCheckedContinuation { pendingDispatchWaiters.append($0) }
+  }
+
   func dispatchDidFinish() {
     pendingDispatchCount -= 1
     guard pendingDispatchCount == 0 else { return }

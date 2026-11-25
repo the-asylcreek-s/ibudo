@@ -1,0 +1,358 @@
+import AppKit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import Observation
+
+@MainActor @Observable
+final class ForwardedFilesTree {
+  private static let scanBudget = FileSearchScannerBudget(maxRecordCount: 10_000)
+  private let store: FileTreeRuntimeStore
+  private let service: ServerFilesService
+  private weak var graph: ForwardedWorkspaceGraph?
+  private var target: FileTreeRuntimeTarget?
+  @ObservationIgnored var onRootChanged: (() -> Void)?
+  private var visibleTarget: FileTreeRuntimeTarget?
+  private var scan: LocalFileSearchIndexResult?
+  @ObservationIgnored private var lastPaletteSearchSession: Int?
+  @ObservationIgnored private var indexTask: Task<LocalFileSearchIndexResult, Never>?
+  @ObservationIgnored private var watchSearchRefreshTask: Task<Void, Never>?
+  @ObservationIgnored private var nextWatchRefreshAt: ContinuousClock.Instant?
+  @ObservationIgnored private var watchTask: Task<Void, Never>?
+  @ObservationIgnored private var watchSubscription: (any LocalFileWatchSubscription)?
+  @ObservationIgnored private var queryTask: Task<Void, Never>?
+  private var querySnapshot: FileTreePanelSearchSnapshot?
+  private var searchGeneration = UUID()
+
+  init(graph: ForwardedWorkspaceGraph, service: ServerFilesService) {
+    self.graph = graph
+    self.service = service
+    store = FileTreeRuntimeStore(loader: { await service.list($0) }, traceRecorder: nil)
+    store.serverFiles = service
+    store.targetOverride = { [weak graph] context in
+      graph.flatMap { Self.rootTarget(graph: $0, context: context) }
+    }
+  }
+
+  // The source is a pane record restored from the owner's layout.
+  static func rootTarget(
+    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
+  ) -> FileTreeRuntimeTarget? {
+    guard let tab = graph.workspaceStore.selectedTabStore.selectedTab,
+      let tabID = context.workspaceTab?.id, tabID == tab.id,
+      let workspaceID = context.workspace?.id,
+      workspaceID == graph.workspaceStore.selectedWorkspaceID,
+      let sourceID = context.selectedPane?.kind == .terminal
+        ? context.selectedPane?.id
+        : context.lastTerminalLikePane?.id ?? context.selectedPane?.id
+    else { return nil }
+    let source = tab.paneContents.first { $0.id == sourceID }
+    let directory = source.flatMap { graph.ownerDirectory(for: $0)?.path }
+    guard
+      let path = (directory.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) })
+        ?? (try? FileTreePolicy.validateLocalAbsolutePath(graph.handshake.info.home))
+    else { return nil }
+    return FileTreeRuntimeTarget(
+      workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: sourceID,
+      sourcePaneTitle: source?.effectiveTitle, sourcePaneIndex: source?.displayIndex, rootPath: path
+    )
+  }
+
+  func reconcile() {
+    guard let graph,
+      graph.files.supports(ForwardedFilesRuntime.treeMethods)
+        || graph.files.supports(ForwardedFilesRuntime.searchMethods)
+    else {
+      invalidate()
+      return
+    }
+    let context = graph.actionContext()
+    let next = Self.rootTarget(graph: graph, context: context)
+    let rootChanged = !Self.sameRoot(target, next)
+    defer { if rootChanged { onRootChanged?() } }
+    if rootChanged {
+      target = next
+      clearSearch()
+    }
+    let visible = context.activePanelMode == .files
+      && graph.files.supports(ForwardedFilesRuntime.treeMethods) ? next : nil
+    guard !Self.sameRoot(visibleTarget, visible) else { return }
+    visibleTarget = visible
+    stopWatch()
+    store.removeAll()
+    queryTask?.cancel()
+    querySnapshot = nil
+    guard let visible else { return }
+
+    let scope = try? LocalFileWatchScope.treeRoot(
+      workspaceID: visible.workspaceID, workspaceTabID: visible.workspaceTabID,
+      rootPath: visible.rootPath, sourcePaneContentID: visible.sourcePaneContentID)
+    let canWatch = graph.files.supports(ForwardedFilesRuntime.watchMethods)
+    watchTask = Task { [weak self, store, service] in
+      guard !Task.isCancelled else { return }
+      await store.reconcileSelectedTab(context: context, liveTabIDs: [visible.workspaceTabID])
+      guard canWatch, !Task.isCancelled, let scope,
+        let model = store.model(for: visible.workspaceTabID)
+      else { return }
+      let subscription = await LocalFileWatchService(
+        source: ServerFilesWatchSource(service: service)
+      )
+      .startWatching(scope)
+      defer { subscription.stop() }
+      guard !Task.isCancelled else { return }
+      self?.watchSubscription = subscription
+      var hasBaseline = false
+      for await item in subscription.items {
+        guard !Task.isCancelled, let self, store.model(for: visible.workspaceTabID) === model
+        else { return }
+        guard case .event(let event) = item else { continue }
+        // The first replay closes the gap between listing and subscription.
+        if hasBaseline || scan != nil || indexTask != nil { scheduleWatchedSearchRefresh() }
+        hasBaseline = true
+        if event.kind == .directoryChanges {
+          let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: model.state)
+          model.invalidateDirectoryListings(for: event)
+          for key in decision.refreshKeys {
+            guard !Task.isCancelled else { return }
+            // An earlier refresh may have pruned this folder, for example when its branch was deleted.
+            guard key.directoryPath == model.state.rootContext?.rootPath
+              || model.isExpandedDirectoryPath(key.directoryPath)
+            else { continue }
+            await model.refreshForFileWatch(path: key.directoryPath)
+          }
+        } else {
+          await model.revalidateRootAndExpandedDirectories(forFileWatch: true)
+        }
+      }
+    }
+  }
+
+  func invalidate() {
+    target = nil
+    visibleTarget = nil
+    stopWatch()
+    store.removeAll()
+    clearSearch()
+  }
+
+  private func stopWatch() {
+    watchTask?.cancel()
+    watchTask = nil
+    watchSubscription?.stop()
+    watchSubscription = nil
+  }
+
+  private func invalidateSearchResults() {
+    let previousQuery = querySnapshot
+    clearSearch()
+    if let previousQuery { updateSearch(previousQuery.query, identity: previousQuery.identity) }
+  }
+
+  private func scheduleWatchedSearchRefresh() {
+    guard watchSearchRefreshTask == nil, scan != nil || indexTask != nil else { return }
+    watchSearchRefreshTask = Task { [weak self, indexTask] in
+      _ = await indexTask?.value
+      // A busy root pauses between rebuilds; a quiet one refreshes at once.
+      if let resumeAt = self?.nextWatchRefreshAt {
+        try? await ContinuousClock().sleep(until: resumeAt)
+      }
+      guard !Task.isCancelled, let self else { return }
+      watchSearchRefreshTask = nil
+      scan = nil
+      if let snapshot = querySnapshot, !snapshot.query.normalizedText.isEmpty {
+        updateSearch(snapshot.query, identity: snapshot.identity, preservingResults: true)
+      } else {
+        querySnapshot = nil
+      }
+    }
+  }
+
+  private static func sameRoot(
+    _ current: FileTreeRuntimeTarget?, _ next: FileTreeRuntimeTarget?
+  ) -> Bool {
+    guard let current, let next else { return current == nil && next == nil }
+    return current.hasSameRetargetIdentity(as: next)
+  }
+
+  private func clearSearch() {
+    searchGeneration = UUID()
+    watchSearchRefreshTask?.cancel()
+    watchSearchRefreshTask = nil
+    nextWatchRefreshAt = nil
+    indexTask?.cancel()
+    indexTask = nil
+    scan = nil
+    queryTask?.cancel()
+    queryTask = nil
+    querySnapshot = nil
+  }
+
+  var rootPath: String? { target?.rootPath }
+
+  private var model: FileTreeRuntimeModel? {
+    visibleTarget.flatMap { store.model(for: $0.workspaceTabID) }
+  }
+
+  func presentation() -> FileTreePanelPresentation {
+    var result = makeFileTreePanelPresentation(
+      treeState: model?.state
+        ?? FileTreePanelState(directoryState: .unavailable(.remoteUnavailable)),
+      searchSnapshot: searchIdentity.map {
+        querySnapshot
+          ?? FileTreePanelSearchSnapshot(
+            identity: $0, status: scan?.status ?? .idle, query: FileSearchQuery(rawText: ""),
+            results: [])
+      },
+      searchWorkIdentities: [])
+    result.allowsViewerPaths = false
+    result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
+    result.allowsSearch = graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
+    return result
+  }
+
+  func select(_ id: FileTreeEntryID?) { model?.select(id) }
+
+  private var searchIdentity: FileTreePanelSearchIdentity? {
+    guard graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+      let root = model?.state.rootContext
+    else { return nil }
+    return FileTreePanelSearchIdentity(
+      workspaceID: root.workspaceID, workspaceTabID: root.workspaceTabID, rootPath: root.rootPath,
+      sourcePaneContentID: root.sourcePaneContentID, rootGeneration: root.contextGeneration)
+  }
+
+  func updateSearch(_ query: FileSearchQuery, identity: FileTreePanelSearchIdentity) {
+    updateSearch(query, identity: identity, preservingResults: false)
+  }
+
+  private func updateSearch(
+    _ query: FileSearchQuery, identity: FileTreePanelSearchIdentity, preservingResults: Bool
+  ) {
+    guard !Task.isCancelled, searchIdentity == identity else { return }
+    queryTask?.cancel()
+    if !preservingResults {
+      querySnapshot = FileTreePanelSearchSnapshot(
+        identity: identity, status: scan?.status ?? .queued, query: query, results: [],
+        isSearching: !query.normalizedText.isEmpty)
+    }
+    guard !query.normalizedText.isEmpty else { return }
+    queryTask = Task { [weak self] in
+      guard let self, let index = await index(for: identity.workspaceTabID),
+        let root = index.rootIdentity
+      else { return }
+      let ranked = try? await FileSearchQueryService().query(
+        records: index.records, root: root, query: query, limit: query.limit)
+      guard !Task.isCancelled, self.searchIdentity == identity else { return }
+      querySnapshot = FileTreePanelSearchSnapshot(
+        identity: identity, status: index.status, query: query, results: ranked?.results ?? [],
+        hasAcceptedQueryPresentation: ranked != nil)
+    }
+  }
+
+  func index(
+    for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
+  ) async -> LocalFileSearchIndexResult? {
+    guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
+      let target, target.workspaceTabID == tabID
+    else { return nil }
+    if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
+      if case .failed? = scan?.status {
+        invalidateSearchResults()
+      } else if watchSubscription == nil, scan != nil || lastPaletteSearchSession != nil {
+        invalidateSearchResults()
+      }
+      lastPaletteSearchSession = paletteSessionID
+    }
+    // Palette keystrokes can use the completed scan while a watch refresh waits.
+    if let scan { return scan }
+    let generation = searchGeneration
+    let task: Task<LocalFileSearchIndexResult, Never>
+    if let indexTask {
+      task = indexTask
+    } else {
+      let request = LocalFileSearchIndexRequest(
+        workspaceID: target.workspaceID, workspaceTabID: tabID, rootPath: target.rootPath,
+        sourcePaneContentID: target.sourcePaneContentID, budget: Self.scanBudget)
+      task = Task { [weak self, service] in
+        let startedAt = ContinuousClock.now
+        let result = await service.rebuild(request)
+        if let self, generation == searchGeneration {
+          indexTask = nil
+          scan = result
+          let completedAt = ContinuousClock.now
+          nextWatchRefreshAt = completedAt + max(.seconds(1), (completedAt - startedAt) * 10)
+        }
+        return result
+      }
+      indexTask = task
+    }
+    let result = await task.value
+    return !Task.isCancelled && generation == searchGeneration ? result : nil
+  }
+
+  func actions() -> FileTreeActionHandlers {
+    let external = FileTreeExternalActions()
+    return FileTreeActionHandlers(
+      availability: { _, _ in .available },
+      refresh: { [weak self] target, context in
+        guard let self else { return .unavailable(ForwardedFilesRuntime.unavailable) }
+        if target.path == nil || target.path == model?.state.rootContext?.rootPath {
+          invalidateSearchResults()
+        }
+        return store.refresh(target, context: context)
+      },
+      openPreview: { [weak self] target, context in
+        guard let self, let graph else { return .unavailable(ForwardedFilesRuntime.unavailable) }
+        guard graph.files.supports(ForwardedFilesRuntime.previewMethods) else {
+          // The listing already identifies folders. Expanding one only needs files.list/page.
+          return store.openPreview(target, context: context) { _, _ in
+            .unavailable(ForwardedFilesRuntime.unavailable)
+          }
+        }
+        return store.performServerAction(target, context: context) { [weak graph] in
+          self.store.openPreview(target, context: context) { location, context in
+            guard let graph else { return .unavailable(ForwardedFilesRuntime.unavailable) }
+            var payload: [String: ActionPayload] = ["path": .string(location.path)]
+            if let root = location.rootPath { payload["root_path"] = .string(root) }
+            return graph.dispatch(
+              ActionRequest(id: "file_preview.open", payload: payload), context: context
+            )
+            .filePreviewActionResult
+          }
+        }
+      },
+      copyPath: { [weak self] target, context in
+        self?.copyPath(target, context: context, external: external)
+          ?? .unavailable(ForwardedFilesRuntime.unavailable)
+      },
+      copyRelativePath: { [weak self] target, context in
+        self?.copyPath(target, context: context, external: external)
+          ?? .unavailable(ForwardedFilesRuntime.unavailable)
+      },
+      revealInFinder: { _, _ in .unavailable(ForwardedFilesRuntime.unavailable) },
+      openExternally: { _, _ in .unavailable(ForwardedFilesRuntime.unavailable) },
+      toggleDotfiles: { [weak self] target, context in
+        self?.store.toggleDotfiles(target, context: context)
+          ?? .unavailable(ForwardedFilesRuntime.unavailable)
+      },
+      toggleNoise: { [weak self] target, context in
+        self?.store.toggleNoise(target, context: context)
+          ?? .unavailable(ForwardedFilesRuntime.unavailable)
+      })
+  }
+
+  private func copyPath(
+    _ request: FileTreeActionTarget, context: ActionContextSnapshot,
+    external: FileTreeExternalActions
+  ) -> FileTreeActionResult {
+    guard let target, target.workspaceID == context.workspace?.id,
+      target.workspaceTabID == context.workspaceTab?.id,
+      let path = request.path, request.rootPath == nil || request.rootPath == target.rootPath,
+      let relative = try? FileTreePolicy.relativePath(rootPath: target.rootPath, absolutePath: path)
+    else { return .unavailable(ForwardedFilesRuntime.unavailable) }
+    return external.copy(
+      request.actionID == "file_tree.copy_path" ? path : relative, actionID: request.actionID)
+  }
+}

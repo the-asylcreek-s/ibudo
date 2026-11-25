@@ -19,6 +19,7 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored var didUpdateResolvedContext: ((GitFocusedRepoContext) -> Void)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var conflictSession = GitConflictSessionState()
+  var allowsViewerFiles = true
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
   var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   var stashMutationOwnership = GitStashMutationOwnership()

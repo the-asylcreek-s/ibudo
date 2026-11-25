@@ -9,8 +9,12 @@ detaches the viewer; it does not terminate the shell.
   `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
   size reports; both are zero without them), optional
   `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
-  PTY; an existing ID reattaches the same PTY. Startup cwd/environment
-  apply only on creation, as does optional `scrollbackLimit`: Ghostty's
+  PTY. An existing ID reattaches the same PTY. When a terminal has no attached
+  viewers, the next attach takes ownership and applies its requested grid.
+  Further attachments use the current grid. A successful attach sends a
+  `snapshot` followed by a `status`, both carrying the grid and the attaching
+  viewer's `sizeOwner`. Startup cwd/environment apply only on creation, as
+  does optional `scrollbackLimit`: Ghostty's
   `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
   10,000,000, and optional `scrollbackLimitLines`: Ghostty's
   `scrollback-limit-lines`, with no line limit when omitted. Whichever limit is
@@ -18,6 +22,15 @@ detaches the viewer; it does not terminate the shell.
   snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
+  With `hostDefaults: true`, an existing terminal keeps its process. Creation
+  uses the serving process's environment, without its `IBUDO_` variables, and
+  its `SHELL` as a login shell (default `/bin/zsh`). The server sets `HOME` from `os.UserHomeDir`,
+  `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=ghostty`.
+  The shell starts in that home unless `cwd` is an absolute path to an
+  existing directory on the server. This flag can be combined with `recreate`.
+  Client `environment`, `command`, and managed attachments are rejected with
+  this flag before creating a terminal. Omitting the flag preserves existing
+  attach behavior.
   The server records created IDs in `terminals.json` in its state directory
   until they are terminated, adding `exitCode` once a shell exits. A
   replacement server treats every recorded ID without an exit code as lost:
@@ -26,12 +39,23 @@ detaches the viewer; it does not terminate the shell.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
   nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
-- `input`: base64 `data`, delivered to the attached PTY.
-- `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
+- `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
+- `resize`: `cols`, `rows`, optional `cellWidth`, `cellHeight`, and boolean `claim`.
+  The attached viewer can resize if it owns the size or sends `claim: true`,
+  which transfers ownership to it. Other requests to resize leave the grid,
+  PTY, and emulator untouched. Every resize replies with the current `status`.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
-- `status`: current identity, dimensions, process state, and `busy` (foreground
-  process group differs from shell group). This is an observation, not a lock
-  against a job starting after the response.
+- `status`: current identity, dimensions, process state, `busy` (foreground
+  process group differs from shell group), and `sizeOwner` for the attached viewer.
+  This is an observation, not a lock against a job starting after the response.
+  A size owner can add `resizeSnapshotID`, `cols` and `rows` after a
+  resize. If the viewer still owns that grid, the server sends a best-effort
+  `snapshot` carrying the same ID to every attached viewer, after the owner's
+  normal status reply. Each snapshot carries the recipient's `sizeOwner` value.
+  Owners accept the snapshot for their current request and grid. Followers
+  accept it when it matches their current presentation grid. If the snapshot
+  exceeds the frame budget, the server skips the repair and leaves the viewers
+  connected.
 - `context`: attached Ghostty terminal only. Returns a `context` event with the
   usual identity/sequence and a `context` object containing `text` (active screen
   only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
@@ -94,9 +118,21 @@ terminal into one frame with up to 64 KiB of raw data. The frame carries the
 sequence of the last included chunk, so output sequence numbers can skip values.
 Apply output frames in arrival order.
 
-The most recent `attach` or `resize` sets the shared terminal grid. When its
-columns or rows change, the server also pushes a `status` event with the new
-dimensions to the other attached viewers. The requester gets its usual reply.
+Each terminal has at most one size owner. Viewer `status` and `snapshot` events
+include a boolean `sizeOwner` that is true only for the recipient that owns the
+size. The status entries returned by `list` omit this viewer-specific field.
+Older servers omit `sizeOwner`; clients should use plain resizes as before.
+When the columns or rows change, the server queues a `status` for the requester
+and each other attached viewer before queuing any subsequent output events.
+The previous owner also receives a `status` when a claim keeps the same grid.
+Status events describe the current grid and owner when queued. They are not
+acknowledgments tied to specific requests, and a slow viewer may receive only
+the latest coalesced status. Grid observations can share an output sequence
+number. Apply them in arrival order, including a snapshot's grid before its
+bytes. If the owner detaches or disconnects and several viewers remain, the
+terminal keeps its grid and has no owner until a viewer claims it. Whenever a
+terminal without an owner is down to one viewer, that viewer becomes owner and
+gets a `status` at the current grid.
 
 Errors use `type: "error"` and `message`. A failed attach leaves the connection
 unattached. An invalid appearance is a plain error. Attach can return
@@ -117,8 +153,8 @@ reattach and receive a snapshot.
 
 In `server.log`, successful snapshot writes log their cause and payload size in
 bytes before JSON encoding. The process-wide `resync_count` counts snapshots
-sent to lagging viewers and in response to explicit snapshot requests; resync
-lines are logged at most once per second, with the running count.
+sent to lagging viewers and in response to explicit or owner resize snapshot
+requests. Resync lines are logged at most once per second, with the running count.
 `overflow_close_count` counts connections closed for queue overflow.
 
 ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
@@ -138,14 +174,13 @@ chunks are restored before parser continuation. Animation playback and relative
 placements are not covered by this replay path; this is not a binary graphics
 state snapshot. The existing direct-only image transport policy remains in place.
 
-Session reset keeps open terminals running. In the GUI database, reset records
-local terminal IDs in `session_reset_terminals` in the same transaction that
-clears saved layouts. On next launch, before constructing terminal runtimes, the
-app excludes IDs saved again and invokes the packaged helper with
-`--close-terminals --socket PATH`, supplying a JSON array of IDs on stdin. The
-helper uses the existing `hello`/`terminate` protocol and waits for each close
-acknowledgement. An absent server needs no process cleanup and is not started.
-Failures retain the database intent for retry; acknowledged cleanup is idempotent.
+Session reset keeps open terminals running. The session service records local,
+managed SSH and pending SSH cleanup keys in `session_reset_terminals` as it
+clears saved layouts. At startup, the app filters out keys re-adopted by the
+saved layout and invokes the packaged helper with `--close-terminals --socket
+PATH`, supplying the remaining keys as a JSON array. Local terminals use
+`hello` and `terminate`; SSH resources use their existing close operations.
+The app acknowledges cleanup after the helper reports success.
 
 ## Host services v1
 
@@ -159,14 +194,22 @@ on a fresh connection selects service mode:
 The server sends one newline-delimited reply, then closes the connection:
 
 ```json
-{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"]}}}
+{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"deviceKind":"mini","hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"],"hostDefaults":true}}}
 ```
+
+`deviceKind` is optional: `laptop`, `desktop`, `mini`, `studio`, `pro`, or
+`server`, read once at startup from the macOS IORegistry `product-name`
+(`server` elsewhere or when unknown).
+
+`server.info` advertises `hostDefaults: true` when the server supports
+host-owned launches. Forwarded terminal clients require this capability before
+attaching. The terminal protocol version remains 3.
 
 The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.
 Missing identity is created at startup; malformed identity fails startup.
 The epoch is the existing terminal `serverID`, which retains its process-local
-meaning. Services never attach, create, or write terminal replay state.
+meaning. Host service connections do not attach as terminal viewers.
 
 After the handshake, requests include the complete expected `identity`.
 Clients validate version, echoed request ID, installation and epoch before using
@@ -192,3 +235,173 @@ must be the first request; an attached viewer cannot switch modes.
 A terminal-only v2 server responds `{"type":"error","message":"attach first",...}`
 to the service request. Clients classify this immediately as unsupported and
 close the connection. They do not restart that server or disturb its terminals.
+
+### Workspace layout
+
+The native app creates and migrates the SQLite database and binds it through
+`storage.bind`. The server advertises the session transport through
+`server.info`. All socket peers can use the service. Each staged operation
+stays with the peer's initial authority and server identity.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `session.exchange.begin` | `{method,size,digest}` | Receipt |
+| `session.exchange.append` | `{id,offset,data}` | Receipt |
+| `session.exchange.submit` | `{id}` | Receipt |
+| `session.exchange.status` | `{id}` | Receipt |
+| `session.exchange.page` | `{id,offset}` | `{id,offset,data,size}` |
+| `session.exchange.release` | `{id}` | Receipt |
+
+`size` and `offset` count raw bytes, `digest` is hex SHA-256, and chunks
+are base64-encoded with a 32 KiB raw limit. The receipt carries
+`{id,state,received,size,revision,error?}`. Recover from a lost submit reply
+with status on the same ID. Release completed operations after reading them.
+
+The staged `read` command accepts `{}` and returns
+`{sessionRevision,snapshot,resetTerminals}`. The snapshot contains ordered
+`windows`, `workspaces`, `workspaceTabs`, `paneTabs` and `layoutSnapshots`
+arrays. `resetTerminals` contains stored cleanup keys ordered by ID.
+Each row carries its existing IDs, structural fields, payload text and
+SQLite timestamp string. The session revision is opaque and specific to
+the bound database generation and server process. The receipt's revision
+is the host cursor for `changes.wait`.
+
+`server.info` advertises `sessionLayoutCleanup: true` when the server supports
+live layout editing. Live editing requires this capability on the server and
+the new build on both apps.
+
+With this capability, a staged `read` can send `{"includeLineage":true}` to
+add `lineage: {databaseGeneration,resetCounter}` to its result.
+`databaseGeneration` is the string from the bound database. `resetCounter`
+is an unsigned 64-bit integer that starts at zero each server epoch and
+advances only on a committed layout reset. Compare the generation and reset
+counter with the server identity to detect a reset even if a later replace
+repopulated the layout before the next read. A read with `{}` omits lineage.
+
+The staged `replace` command accepts `{expectedSessionRevision,snapshot}` and
+returns `{sessionRevision,removedTabs:[{workspaceID,tabID}]}`. It validates
+row structure and compares the revision inside the SQLite write transaction.
+A stale revision returns `session_conflict` without changing rows or publishing
+an invalidation. A successful commit advances both the session revision and
+the host cursor. Reset intents and other tables stay outside the replacement.
+
+Include `removedTerminalIDs` in the staged replace payload to opt in to owner
+cleanup. Send an array of unique terminal ID strings, or `[]` to assert that
+the edit removes no ordinary terminals. Order has no effect. IDs must be
+nonempty, at most 256 bytes, and contain no NUL, CR, or LF. A malformed array
+(including `null`) returns `invalid_request`. The server compares the supplied
+set to ordinary terminal pane IDs (`kind: "terminal"`) in the previous
+committed rows that are absent from the new pane rows, or that keep their ID
+under a different kind. Managed SSH terminals
+are excluded and keep their existing close path. A set mismatch returns
+`session_removal_mismatch`. A stale revision still returns `session_conflict`.
+
+After committing, the server fences those IDs against attach for the current
+epoch and requests termination through the existing terminal close path before
+publishing the layout change. The shell may still be exiting when the waiter wakes.
+A refused write leaves terminal state alone. Recovering or resubmitting the same
+exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
+replace behavior. Both modes return the same result and receipt shapes.
+
+The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
+and returns the same result shape as `replace`. It clears the layout and queues
+the supplied keys in one revision-checked transaction. Duplicate keys are ignored.
+`acknowledgeReset` accepts `{resetTerminals}` and returns `{}`. It deletes the
+supplied keys idempotently without advancing the layout revision or host cursor.
+
+The app derives keys and excludes re-adopted local terminals and managed or
+pending SSH resources. It closes resources through the existing helper before
+acknowledging successfully cleaned or obsolete keys. The server treats keys
+as opaque text and leaves terminal closing to the app.
+
+### Saved remote servers
+
+`server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
+`servers.remove`, `servers.setColor`, and `servers.rename`. All six require the
+expected local host identity. Any peer can list. The five mutations require the direct signed
+owner GUI.
+Send these requests to the viewing Mac's local server.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
+| `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
+| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt or for an absent row succeeds without starting another attempt. |
+| `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
+| `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
+| `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
+
+Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
+or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
+rejects an empty name.
+
+Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
+Optional fields are `color` (`#RRGGBB`, owner GUI only), `profileLabel` and
+`target` from the most recently loaded SSH profile, and `hostname`,
+`protocolVersion`, `build`, and `deviceKind` from the last verified probe in
+this process. A row gets the least-used default colour on its first successful
+connection and keeps it across reconnects. Status is `connecting`, `connected`, or
+`offline`. Offline rows have `reason: {"code":"..."}`. A connecting row can
+retain its last offline reason. Only connected rows have
+`endpoint: {"socketPath":"<absolute local path>","epoch":"<remote process ID>"}`.
+The installation ID and epoch are 32 lowercase hex characters. A socket path
+is valid only for its published attempt. Clients validate the installation ID
+and epoch on the forwarded connection and refresh the list on a mismatch.
+A successful probe with unchanged identity does not advance the cursor.
+
+An Add error has the standard `code` and `message` fields, with `phase` when a
+connection or save step failed. Phases are `connect`, `findServer`, and
+`checkVersion`. Use the phase to place the error in the Add sheet. The same
+reason codes can appear in a saved row where applicable.
+
+| Code | Meaning |
+| --- | --- |
+| `profile_missing` | The local profile is absent, invalid, or unreadable. |
+| `host_key` | OpenSSH reported failure to verify the host key. |
+| `key_login_required` | OpenSSH reported failed noninteractive authentication. |
+| `ssh_failed` | Connection, discovery, forwarding, or the initial handshake failed without a more specific diagnosis. |
+| `ssh_config_forward_failed` | OpenSSH exited unsuccessfully and reported a failed local TCP listener or a refused remote forward from the host's SSH config. |
+| `server_not_running` | Discovery found no socket, or OpenSSH reported a refused or missing remote Unix socket. |
+| `viewer_version_lower` | The viewer has the lower version in the first failed comparison. |
+| `remote_version_lower` | The remote has the lower version in the first failed comparison. |
+| `version_mismatch` | Legacy viewer helpers report an undirected terminal protocol mismatch. |
+| `identity_mismatch` | A saved server's endpoint answered with a different installation ID. Retry keeps the original pin. |
+| `duplicate_server` | A new profile reached this Mac's installation or one already saved. |
+| `connection_lost` | An established forward exited, its health probe failed without a specific diagnosis, or its remote epoch changed. |
+| `registry_unavailable` | The registry is invalid or unreadable, could not be saved, is stopping, or has reached its 64-row limit. |
+
+The probe requires exact equality, checking the terminal version in `hello` first
+and then the host envelope version in a framed `server.info` reply with the
+matching request ID. Retry and live monitoring use the same comparison. A
+saved row retains a known mismatch while a new connection attempt is in progress.
+
+Invalid payloads use `invalid_request`. Mutation requests from other peers
+use `local_owner_required`. Standard envelope errors still apply. Errors and
+saved state do not contain SSH output or credentials. List retains the entry
+revision, so a racing publish either appears in the snapshot or wakes the
+next `changes.wait`. After a lost Add reply, refresh and look up the row by
+`profileID` before attempting another Add.
+
+Discovery uses the owner's normal SSH config, including host aliases, agent
+settings, and proxies. It passes the local daemon socket's path relative to
+the owner's home as a quoted argument to a read-only command. The command looks
+for that same relative path under the remote account's home. This preserves
+namespaces such as `IbudoDebug`. A local socket outside the home uses
+`Library/Application Support/Ibudo/server/server.sock` as the relative path.
+Use a disposable account when testing that fallback. Host-key policy comes
+from the profile and SSH config. Batch mode prevents interactive prompts.
+SSH runs in its own process group with `ForkAfterAuthentication=no`, so config
+cannot detach the forward from its supervisor. `RemoteCommand=none` is
+forced so config cannot block discovery. Discovery clears all forwards. The
+forward forces `ClearAllForwardings=no` to keep its `-L`, so forwards from the
+SSH config also open on it. A socket path containing `:`, `\` or `${` is refused.
+
+The daemon writes version 1 `remote-servers.json` in its state directory.
+It persists only row ID, profile ID, display name, installation ID, and
+colour. A
+malformed or unreadable file leaves this registry unavailable. The daemon
+reloads saved rows at startup and retries with increasing delays up to 30
+seconds. While connected, it uses fresh Unix connections for `hello` and
+`server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
+and graceful shutdown reap the owned SSH children and remove their private
+socket directories. A daemon killed with SIGKILL can leave an orphan.

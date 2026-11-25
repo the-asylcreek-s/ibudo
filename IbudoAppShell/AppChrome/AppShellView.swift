@@ -5,6 +5,12 @@ import IbudoPaneRuntime
 import SwiftUI
 
 struct AppShellView: View {
+  private let workspaceGraphID: UUID?
+  private let workspaceActionsAvailable: Bool
+  private let workspacePanelOwner: AnyHashable?
+  private let unavailableWorkspacePanels: Set<PanelModeID>
+  private let unavailableWorkspacePanelActions: Set<ActionID>
+  private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
@@ -16,6 +22,7 @@ struct AppShellView: View {
   private let imagePasteProgress: () -> ImagePasteProgress
   private let consumeImagePasteActivityEvent: (ImagePasteActivityRequest) -> Void
   private let imagePasteActivityEvent: () -> ImagePasteActivityRequest?
+  private let sessionLayoutUnsaved: () -> Bool
   private let leaderKeyIsPending: () -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -76,6 +83,7 @@ struct AppShellView: View {
   private let rightSidebarMaximumWidthBudget: CGFloat?
   private let composerFocusRequests: ComposerFocusRequestTracker
   @State private var fileTreePanelViewState = FileTreePanelViewState()
+  @State private var forwardedFileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
@@ -103,8 +111,15 @@ struct AppShellView: View {
     self.imagePasteProgress = { ImagePasteProgress() }
     self.imagePasteActivityEvent = { nil }
     self.consumeImagePasteActivityEvent = { _ in }
+    self.sessionLayoutUnsaved = { false }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
+    self.workspaceGraphID = nil
+    self.workspaceActionsAvailable = true
+    self.workspacePanelOwner = nil
+    self.unavailableWorkspacePanels = []
+    self.unavailableWorkspacePanelActions = []
+    self.workspaceActivityController = nil
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelPresentation = { .unavailable }
@@ -202,6 +217,7 @@ struct AppShellView: View {
     imagePasteProgress: @escaping () -> ImagePasteProgress = { ImagePasteProgress() },
     imagePasteActivityEvent: @escaping () -> ImagePasteActivityRequest? = { nil },
     consumeImagePasteActivityEvent: @escaping (ImagePasteActivityRequest) -> Void = { _ in },
+    sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -222,6 +238,12 @@ struct AppShellView: View {
     },
     recordComposerFocusTrace: @escaping ComposerFocusTraceRecorder = { _, _ in },
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
+    workspaceGraphID: UUID? = nil,
+    workspaceActionsAvailable: Bool = true,
+    workspacePanelOwner: AnyHashable? = nil,
+    unavailableWorkspacePanels: Set<PanelModeID> = [],
+    unavailableWorkspacePanelActions: Set<ActionID> = [],
+    workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
@@ -349,6 +371,7 @@ struct AppShellView: View {
     self.imagePasteProgress = imagePasteProgress
     self.imagePasteActivityEvent = imagePasteActivityEvent
     self.consumeImagePasteActivityEvent = consumeImagePasteActivityEvent
+    self.sessionLayoutUnsaved = sessionLayoutUnsaved
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -358,6 +381,12 @@ struct AppShellView: View {
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
+    self.workspaceGraphID = workspaceGraphID
+    self.workspaceActionsAvailable = workspaceActionsAvailable
+    self.workspacePanelOwner = workspacePanelOwner
+    self.unavailableWorkspacePanels = unavailableWorkspacePanels
+    self.unavailableWorkspacePanelActions = unavailableWorkspacePanelActions
+    self.workspaceActivityController = workspaceActivityController
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -491,6 +520,16 @@ struct AppShellView: View {
       AppShellRouteContextProvider.currentActionContext = shellActionContext
       syncRightSidebarPresentationForSelectedTab()
     }
+    .onChange(of: workspacePanelOwner) { _, _ in
+      snippetsPanelState = SnippetsPanelState()
+      forwardedFileTreePanelViewState = FileTreePanelViewState()
+    }
+    .onChange(of: currentActionContext().workspace?.id) { _, _ in
+      if !workspaceActionsAvailable {
+        snippetsPanelState = SnippetsPanelState()
+        sshProfilesPanelState.invalidatePresentation()
+      }
+    }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
     }
@@ -525,6 +564,7 @@ struct AppShellView: View {
           dispatchAction: dispatchWorkspaceTabAction,
           leadingInset: workspaceTabLeadingInset
         )
+        .id(workspaceGraphID)
       }
 
       CenterShellView(
@@ -538,12 +578,14 @@ struct AppShellView: View {
         recordComposerFocusTrace: recordComposerFocusTrace,
         focusRequests: composerFocusRequests
       )
+      .id(workspaceGraphID)
 
       StatusBarView(
-        modes: sidebarModes,
+        modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
         leaderKeyIsPending: leaderKeyIsPending,
+        sessionLayoutUnsaved: sessionLayoutUnsaved,
         imagePasteProgress: imagePasteProgress,
         isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
         sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0
@@ -572,7 +614,8 @@ struct AppShellView: View {
       sidebarPresentation: rightSidebarState(),
       isInspectorPresented: isRightSidebarPresented,
       fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
-      fileTreeState: $fileTreePanelViewState,
+      fileTreeState: workspaceActionsAvailable
+        ? $fileTreePanelViewState : $forwardedFileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitState: gitPanelState(),
@@ -596,8 +639,13 @@ struct AppShellView: View {
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles,
       portsPanelController: portsPanelController,
-      makeDiagnosticsController: makeDiagnosticsController
+      makeDiagnosticsController: makeDiagnosticsController,
+      unavailable: unavailableWorkspacePanels.contains(presentedSidebarMode.id),
+      unavailableActions: unavailableWorkspacePanelActions,
+      allowsViewerActions: workspaceActionsAvailable,
+      workspaceActivityController: workspaceActivityController
     )
+    .id(workspacePanelOwner)
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {
@@ -659,19 +707,7 @@ struct AppShellView: View {
     if let editor = sshProfilesPanelState.editor {
       SSHProfileEditorView(
         editor: editor,
-        save: { request in
-          if let credentialRequest = try? editor.credentialSaveRequest() {
-            beginSSHCredentialSave(
-              credentialRequest,
-              currentDraft: editor.authorizationCurrentDraft,
-              submission: editor.submission)
-            return
-          }
-          Task { @MainActor in
-            try? await sshProfilesPanelState.dispatchAsync(
-              request, context: currentActionContext(), using: dispatchAsyncSSHAction)
-          }
-        },
+        save: { request in _ = saveSSHProfile(request, editor: editor) },
         cancel: {
           sshProfilesPanelState.cancelEditor()
         },
@@ -700,6 +736,21 @@ struct AppShellView: View {
       )
     }
   }
+  func saveSSHProfile(
+    _ request: ActionRequest, editor: SSHProfileEditorState
+  ) -> Task<Void, Never>? {
+    if let credentialRequest = try? editor.credentialSaveRequest() {
+      beginSSHCredentialSave(
+        credentialRequest, currentDraft: editor.authorizationCurrentDraft,
+        submission: editor.submission)
+      return nil
+    }
+    return Task { @MainActor in
+      try? await sshProfilesPanelState.dispatchAsync(
+        request, context: currentActionContext(), using: dispatchAsyncSSHAction)
+    }
+  }
+
   private var sshCredentialSaveConfirmationPresented: Binding<Bool> {
     Binding {
       sshProfilesPanelState.pendingCredentialSaveConfirmation != nil

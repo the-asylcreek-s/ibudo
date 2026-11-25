@@ -3,9 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCommandEnvironmentAndReconnect(t *testing.T) {
@@ -163,5 +165,134 @@ func TestScrollbackLineLimitTrimsHistory(t *testing.T) {
 	}
 	if unlimited := snapshot("unlimited", nil); !strings.Contains(unlimited, "L00001") {
 		t.Fatalf("no line limit lost history")
+	}
+}
+
+func TestHostDefaultsLaunch(t *testing.T) {
+	s := testServer(t)
+	s.resourcesRoot = t.TempDir()
+	s.lost = map[string]bool{"recreate-lost": true}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteDirectory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", home)
+	t.Setenv("SHELL", "")
+	t.Setenv("HOST_DEFAULTS_MARKER", "from-server")
+	t.Setenv("TERM", "viewer-independent")
+	t.Setenv("IBUDO_APP_BOOT_ID", "inherited-boot")
+	t.Setenv("IBUDO_SOCKET_PATH", "/inherited.sock")
+	profile := `printf '\nDEFAULTS:%s|%s|%s|%s\n' "$HOST_DEFAULTS_MARKER" "$TERM" "$COLORTERM" "$TERM_PROGRAM"
+printf '\nCONTROL:%s|%s|\n' "$IBUDO_APP_BOOT_ID" "$IBUDO_SOCKET_PATH"
+printf '\nDIRECTORIES:%s|%s\n' "$HOME" "$PWD"
+`
+	if err := os.WriteFile(filepath.Join(home, ".zprofile"), []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, cwd, want string
+		recreate        bool
+	}{
+		{"omitted", "", home, false},
+		{"remote-directory", remoteDirectory, remoteDirectory, false},
+		{"missing", filepath.Join(home, "missing"), home, false},
+		{"relative", ".", home, false},
+		{"file", filepath.Join(home, ".zprofile"), home, false},
+		{"recreate-lost", remoteDirectory, remoteDirectory, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := connectTest(t, s)
+			c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: tc.name, HostDefaults: true, CWD: tc.cwd, Recreate: tc.recreate})
+			var output string
+			want := "DIRECTORIES:" + home + "|" + tc.want
+			c.until(t, func(e event) bool {
+				output += string(e.Data)
+				return strings.Contains(output, want)
+			})
+			if !strings.Contains(output, "DEFAULTS:from-server|xterm-256color|truecolor|ghostty") {
+				t.Fatalf("unexpected login environment: %q", output)
+			}
+			if !strings.Contains(output, "CONTROL:||") {
+				t.Fatalf("inherited control environment reached the shell: %q", output)
+			}
+		})
+	}
+}
+
+func TestHostDefaultsLaunchReportsWorkingDirectory(t *testing.T) {
+	s := testServer(t)
+	s.resourcesRoot = t.TempDir()
+	integration := filepath.Join("shell-integration", "zsh")
+	if err := os.CopyFS(filepath.Join(s.resourcesRoot, integration), os.DirFS(filepath.Join("..", "Ibudo", integration))); err != nil {
+		t.Fatal(err)
+	}
+	zdotdir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ZDOTDIR", zdotdir)
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("LOGIN_STARTUP", "")
+	const prompt = "ibudo-test-prompt> "
+	if err := os.WriteFile(filepath.Join(zdotdir, ".zprofile"), []byte("export LOGIN_STARTUP=loaded\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectTest(t, s)
+	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "osc7", HostDefaults: true, CWD: cwd})
+	c.kind(t, "snapshot")
+	// A new prompt delivers the report as live output even if attach raced the first prompt.
+	c.send(t, request{Op: "input", Data: []byte("PS1='" + prompt + "'; printf '\\nSTARTUP:%s\\n' \"$LOGIN_STARTUP\"\r")})
+	var output strings.Builder
+	c.until(t, func(e event) bool {
+		output.Write(e.Data)
+		_, after, ok := strings.Cut(output.String(), "\nSTARTUP:")
+		return ok && strings.Contains(after, prompt)
+	})
+	if !strings.Contains(output.String(), "\nSTARTUP:loaded\r\n") {
+		t.Fatalf("login startup did not run: %q", output.String())
+	}
+	report := regexp.MustCompile("\\x1b\\]7;kitty-shell-cwd://[^/]+" + regexp.QuoteMeta(cwd) + "\\x07")
+	if !report.MatchString(output.String()) {
+		t.Fatalf("missing OSC 7 report for %s in %q", cwd, output.String())
+	}
+}
+
+func TestHostDefaultsRejectsClientLaunchOptionsBeforeCreation(t *testing.T) {
+	s := testServer(t)
+	for name, r := range map[string]request{
+		"environment": {Environment: map[string]string{}},
+		"command":     {Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sh"}}},
+		"managed":     {Managed: &managedTerminalReference{ConnectionID: "connection", Generation: "generation"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.Op, r.Backend, r.TerminalID, r.HostDefaults = "attach", "ghostty", name, true
+			c := connectTest(t, s)
+			c.send(t, r)
+			c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			var reply event
+			if err := c.decoder.Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Type != "error" || !strings.Contains(reply.Message, "hostDefaults") {
+				t.Fatalf("unexpected reply: %+v", reply)
+			}
+			c.send(t, request{Op: "list"})
+			if reply := c.kind(t, "list"); len(reply.Terminals) != 0 {
+				t.Fatalf("rejected attach created a terminal: %+v", reply.Terminals)
+			}
+			s.mu.Lock()
+			_, recorded := s.ledger[name]
+			s.mu.Unlock()
+			if recorded {
+				t.Fatal("rejected attach recorded the ID")
+			}
+		})
 	}
 }

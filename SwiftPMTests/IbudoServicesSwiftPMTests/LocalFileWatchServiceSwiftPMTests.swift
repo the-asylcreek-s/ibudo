@@ -59,6 +59,11 @@ struct LocalFileWatchServiceSwiftPMTests {
     subscription.stop()
 
     #expect(await collector.finished())
+    // The fake records the source stop from an unstructured task after the consumer task is cancelled.
+    let deadline = ContinuousClock.now + .seconds(5)
+    while await source.stopCount == 0, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(await source.stopCount == 1)
   }
 

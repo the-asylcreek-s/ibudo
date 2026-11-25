@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +24,7 @@ type hostRequest struct {
 type hostServiceError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Phase   string `json:"phase,omitempty"`
 }
 
 type hostResponse struct {
@@ -35,25 +37,35 @@ type hostResponse struct {
 }
 
 type hostInfo struct {
+	DeviceKind     string   `json:"deviceKind,omitempty"`
 	Hostname       string   `json:"hostname"`
 	Home           string   `json:"home"`
 	OS             string   `json:"os"`
 	Methods        []string `json:"methods"`
 	DirectOwnerGUI bool     `json:"directOwnerGUI"`
+	HostDefaults   bool     `json:"hostDefaults"`
+	SessionCleanup bool     `json:"sessionLayoutCleanup,omitempty"`
 }
 
 type hostServices struct {
-	owner        *server
-	identity     hostIdentity
-	git          *hostGit
-	storage      *hostStorage
-	sshExchanges *sshExchanges
-	snippets     *snippetExchanges
-	activity     *hostActivity
-	trace        *hostTrace
-	mu           sync.Mutex
-	revision     uint64
-	changed      chan struct{}
+	deviceKind     string
+	owner          *server
+	identity       hostIdentity
+	git            *hostGit
+	storage        *hostStorage
+	sshExchanges   *sshExchanges
+	snippets       *hostExchanges
+	sessions       *hostExchanges
+	sessionMu      sync.Mutex
+	sessionCounter uint64
+	sessionResets  uint64
+	activity       *hostActivity
+	trace          *hostTrace
+	mu             sync.Mutex
+	revision       uint64
+	changed        chan struct{}
+
+	remoteServers *remoteServers
 }
 
 func newHostServices(dir, epoch string) (*hostServices, error) {
@@ -61,7 +73,8 @@ func newHostServices(dir, epoch string) (*hostServices, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newSnippetExchanges(), storage: newHostStorage(dir, id)}
+	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: newHostStorage(dir, id)}
+	h.deviceKind = hostDeviceKind()
 	h.activity = newHostActivity(h.storage, h.identity)
 	h.trace = newHostTrace(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
@@ -77,12 +90,13 @@ func (h *hostServices) currentRevision() uint64 {
 
 // Revisions are invalidation cursors, not a history of events. Clients refresh
 // authoritative reads after a change or a new epoch, rather than replaying writes.
-func (h *hostServices) invalidate() {
+func (h *hostServices) invalidate() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.revision++
 	close(h.changed)
 	h.changed = make(chan struct{})
+	return h.revision
 }
 
 func (h *hostServices) execute(ctx context.Context, req hostRequest) hostResponse {
@@ -92,7 +106,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if h != nil {
 			h.trace.serviceFailure(req.Method, req.ID, code, time.Since(started))
 		}
-		response.Error = &hostServiceError{code, message}
+		response.Error = &hostServiceError{Code: code, Message: message}
 		return response
 	}
 	if h == nil {
@@ -116,7 +130,22 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "storage.bind", "activity.history", "activity.get", "activity.health", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, directOwnerGUI(ctx)}
+		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "changes.wait", "storage.bind", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		if h.remoteServers != nil {
+			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename")
+		}
+		result = info
+	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename":
+		var failure remoteServerFailure
+		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
+		if failure.code != "" {
+			response = fail(failure.code, "Remote servers: "+failure.code)
+			response.Error.Phase = failure.phase
+			return response
+		}
+		if req.Method != "servers.list" {
+			response.Revision = h.currentRevision()
+		}
 	case "storage.bind":
 		if !directOwnerGUI(ctx) {
 			return fail("local_owner_required", "Storage binding requires the direct owning GUI.")
@@ -125,7 +154,13 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if decodeSSHRequest(req.Payload, &binding) != nil {
 			return fail("invalid_request", "Invalid storage binding.")
 		}
-		if h.storage == nil || h.storage.bind(ctx, binding) != nil {
+		h.sessionMu.Lock()
+		err := errStorageBootstrapRequired
+		if h.storage != nil {
+			err = h.storage.bind(ctx, binding)
+		}
+		h.sessionMu.Unlock()
+		if err != nil {
 			return fail("storage_bootstrap_required", "Native storage bootstrap must complete first.")
 		}
 		_ = h.activity.storageReady(ctx)
@@ -186,6 +221,13 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code != "" {
 			return fail(code, "Snippets service: "+code)
 		}
+	case "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release":
+		var code string
+		result, code = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
+			[]string{"read", "replace", "reset", "acknowledgeReset"}, h.writeSessionOperation)
+		if code != "" {
+			return fail(code, "Session exchange: "+code)
+		}
 	case "activity.history", "activity.get", "activity.health":
 		var code string
 		result, code = h.activity.execute(ctx, req.Method, req.Payload)
@@ -202,7 +244,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		result = scanHostPorts(ctx)
 	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":
 		var code string
-		result, code = executeHostFiles(ctx, req.Method, req.Payload, h.identity)
+		result, code = h.executeFiles(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Files service: "+code)
 		}

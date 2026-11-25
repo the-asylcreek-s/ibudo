@@ -48,7 +48,9 @@ enum RuntimePersistenceComposition {
     registry: RuntimeLaunchRegistryAssembly
   ) -> SessionPersistenceCoordinator {
     let coordinator = SessionPersistenceCoordinator(
-      sessionStore: SessionStore(database: inputs.core.database),
+      sessionStore: inputs.persistence.serverSessionPersistence == nil
+        ? SessionStore(database: inputs.core.database) : nil,
+      serverSessionPersistence: inputs.persistence.serverSessionPersistence,
       writeSnapshotProvider: {
         SessionPersistenceWriteSnapshot(workspaceStore: foundation.workspaceStore())
       },

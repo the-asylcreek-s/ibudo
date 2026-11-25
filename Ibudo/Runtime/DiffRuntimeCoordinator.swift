@@ -146,6 +146,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   private var pendingCommentReveals: [PaneContentID: ComposerSourceComment] = [:]
   private var pendingCapturedUserReadIntents: [PaneContentID: CapturedChangesUserReadIntent] = [:]
   private var isTerminating = false
+  private let supportsComposerComments: Bool
   private let refreshWorkspaceProjection: @MainActor () -> Void
 
   init(
@@ -155,8 +156,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesRuntimeDependencies: ChangesPaneRuntimeDependencies? = nil,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator? = nil,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry? = nil,
+    supportsComposerComments: Bool = true,
     refreshWorkspaceProjection: @escaping @MainActor () -> Void = {}
   ) {
+    self.supportsComposerComments = supportsComposerComments
     self.refreshWorkspaceProjection = refreshWorkspaceProjection
     self.workspaceStore = workspaceStore
     self.runtimeStore = runtimeStore
@@ -301,6 +304,16 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     }
   }
 
+  #if DEBUG
+    func changesNativeActionIdentity(for paneID: PaneContentID) -> DiffRendererIdentity? {
+      try? changesModels[paneID]?.currentNativeActionIdentity()
+    }
+
+    func changesDocument(for paneID: PaneContentID) -> DiffDocument? {
+      changesModels[paneID]?.lastSafeDocument
+    }
+  #endif
+
   func changesPresentationState(for paneID: PaneContentID) -> ChangesPanePresentationState? {
     changesModels[paneID]?.presentationState
   }
@@ -316,7 +329,9 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
 
   func nativeChangesSupport(identity: DiffRendererIdentity) -> NativeChangesPaneSupport? {
     changesModels[PaneContentID(identity.paneID)]?.nativeSupport(identity: identity,
-      connectionLabel: nativeChangesConnection(paneID: identity.paneID)?.label, conflictStore: nativeConflictStore) { [weak self] context, sourcePaneID, path in
+      connectionLabel: nativeChangesConnection(paneID: identity.paneID)?.label,
+      conflictStore: nativeConflictStore, allowsOwnerFilePreview: openNativeFilePreview != nil
+    ) { [weak self] context, sourcePaneID, path in
       guard let open = self?.openNativeFilePreview else { return "File preview is unavailable." }
       return open(PaneContentID(identity.paneID), context, sourcePaneID, path)
     }
@@ -471,7 +486,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       contextDidChange: { [weak self] context in
         self?.persist(context: context, for: paneID)
       })
-    configureComments(for: model, paneID: paneID)
+    if supportsComposerComments { configureComments(for: model, paneID: paneID) }
     changesModels[paneID] = model
     pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach { model.activateFile($0) }
     if let comment = pendingCommentReveals.removeValue(forKey: paneID) {

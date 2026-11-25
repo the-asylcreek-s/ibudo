@@ -9,13 +9,22 @@ final class LocalServerTerminalSession {
   }
 
   let managedResource: ManagedResource?
-  let socketPath: String
+  let serverConnection: ServerConnection
   let terminalID: String
   /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
   var cwd: String?
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  var onForwardedWorkingDirectory: ((String) -> Void)?
+  var onForwardedStatus: ((ForwardedTerminalStatus?) -> Void)?
+  private(set) var forwardedStatus: ForwardedTerminalStatus? {
+    didSet {
+      if forwardedStatus != oldValue { onForwardedStatus?(forwardedStatus) }
+    }
+  }
+  var acceptsInput: Bool { receivedSnapshot && !terminating }
+  var canStartNewShell: Bool { lost && managedResource == nil }
   /// Starting a replacement for a lost shell failed. Nothing respawns until `startNewShell`.
   var onRecreateFailed: ((String) -> Void)?
   /// The managed SSH connection behind this viewer is gone. Nothing reattaches; the pane needs a new connection.
@@ -28,6 +37,13 @@ final class LocalServerTerminalSession {
   private var connection: LocalServerConnection?
   private var requestedGrid: Grid?
   private var acknowledgedGrid: Grid?
+  private var sizeOwner: Bool?
+  private var proposedSize: (grid: Grid, cells: CellSize)?
+  private var resizeSnapshot: (id: String, grid: Grid, sendAfter: ContinuousClock.Instant?)?
+  private(set) var presentationGrid: Grid?
+  var onPresentationGridChanged: (() -> Void)?
+  private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
+  private var gridWaitBypassedFor: Grid?
   private var surfaceAttached = false
   private var retired = false
   private var terminating = false
@@ -38,12 +54,17 @@ final class LocalServerTerminalSession {
   private var lost = false
   private var snapshotTooLarge = false
   private var recreate = false
+  private static let forwardedReplyTimeout: Duration = .seconds(20)
   private var statusTask: Task<Void, Never>?
+  private var forwardedDeadline: ContinuousClock.Instant?
+  private var forwardedDeadlineTask: Task<Void, Never>?
+  private var awaitingStatus = false
+  private var detachedProbe: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
   private var receivedSnapshot = false
 
-  private struct Grid: Equatable {
+  struct Grid: Equatable {
     let columns: Int
     let rows: Int
   }
@@ -58,7 +79,7 @@ final class LocalServerTerminalSession {
   lazy var memory = InMemoryTerminalSession(
     write: { [weak self] data in
       Task { @MainActor [weak self] in
-        guard let self, receivedSnapshot, !terminating else { return }
+        guard let self, acceptsInput else { return }
         busy = true
         connection?.send(["op": "input", "data": data.base64EncodedString()])
       }
@@ -71,11 +92,12 @@ final class LocalServerTerminalSession {
   )
 
   init(
-    socketPath: String, terminalID: String, cwd: String?, environment: [String: String],
+    serverConnection: ServerConnection, terminalID: String, cwd: String?,
+    environment: [String: String],
     managedResource: ManagedResource? = nil
   ) {
     self.managedResource = managedResource
-    self.socketPath = socketPath
+    self.serverConnection = serverConnection
     self.terminalID = terminalID
     self.cwd = cwd
     self.environment = environment
@@ -85,10 +107,21 @@ final class LocalServerTerminalSession {
   /// A pane that is not attached must still confirm a running job when closed. A failed probe keeps
   /// the current, conservative state.
   private func probeStatus() {
-    // An unreachable server has no shell to protect, so never spawn one here.
-    guard let probe = try? LocalServerConnection(path: socketPath) else { return }
-    let terminalID = terminalID
+    guard !retired, !terminating else { return }
     let expectedGeneration = generation
+    detachedProbe?.cancel()
+    detachedProbe = serverConnection.withDetachedTerminalStream { [weak self] probe in
+      guard let self, generation == expectedGeneration, !terminating, !retired else {
+        probe.stop()
+        return
+      }
+      probeStatus(on: probe, generation: expectedGeneration)
+    }
+  }
+
+  private func probeStatus(on probe: LocalServerConnection, generation expectedGeneration: Int) {
+    // A detached probe never starts a helper or attaches a terminal.
+    let terminalID = terminalID
     probe.start(
       receive: { [weak self] line in
         probe.stop()
@@ -108,6 +141,11 @@ final class LocalServerTerminalSession {
         }
       }, ended: {})
     probe.send(["op": "list"])
+    // A forwarded peer that accepts `list` and never answers must not keep the socket and its
+    // reader. The local server may answer late under load, and its reply still counts.
+    if !serverConnection.isLocal {
+      DispatchQueue.global().asyncAfter(deadline: .now() + 2) { probe.stop() }
+    }
   }
 
   func attachSurface() {
@@ -118,35 +156,76 @@ final class LocalServerTerminalSession {
   /// One attach attempt after `snapshot_too_large`; the shell may have exited or the server restarted since.
   func retryAttach() {
     snapshotTooLarge = false
+    if case .launchFailed = forwardedStatus, !lost { forwardedStatus = nil }
     connectWhenReady()
   }
 
-  func resizeRequested(_ size: TerminalGridMetrics) {
+  func resizeRequested(_ size: TerminalGridMetrics, claimOwnership: Bool = false) {
     requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
     let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
-    if cells != cellSize {
-      cellSize = cells
+    let cellsChanged = cells != cellSize
+    cellSize = cells
+    if presentationGrid != nil {
+      proposePaneGridIfFollowing()
+    } else if cellsChanged, let acknowledgedGrid {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
-      if let acknowledgedGrid { sendResize(acknowledgedGrid) }
+      sendResize(acknowledgedGrid)
     }
+    if claimOwnership { claimSizeForUserInput() }
     connectWhenReady()
   }
 
   func acknowledge(columns: Int, rows: Int) {
     let grid = Grid(columns: columns, rows: rows)
+    let gridChanged = acknowledgedGrid != grid
     acknowledgedGrid = grid
-    if connection != nil {
+    if gridWaitBypassedFor == grid { gridWaitBypassedFor = nil }
+    if waitingForGrid?.grid == grid { finishWaitingForGrid(deliver: true) }
+    if connection != nil, presentationGrid == nil {
       sendResize(grid)
-    } else {
+      if gridChanged, sizeOwner == true { scheduleResizeSnapshot(for: grid) }
+    } else if connection == nil {
       connectWhenReady()
     }
   }
 
-  private func sendResize(_ grid: Grid) {
-    connection?.send([
+  /// Called at the user input entry point, before Ghostty can write to the stream.
+  func claimSizeForUserInput() {
+    guard acceptsInput, sizeOwner == false, let requestedGrid else { return }
+    sendResize(requestedGrid, claim: true)
+  }
+
+  private func proposePaneGridIfFollowing() {
+    guard sizeOwner == true, let requestedGrid, requestedGrid != presentationGrid else { return }
+    sendResize(requestedGrid)
+  }
+
+  private func sendResize(_ grid: Grid, claim: Bool = false) {
+    guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else { return }
+    if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize { return }
+    proposedSize = (grid, cellSize)
+    var request: [String: Any] = [
       "op": "resize", "cols": grid.columns, "rows": grid.rows,
       "cellWidth": cellSize.width, "cellHeight": cellSize.height,
-    ])
+    ]
+    if claim { request["claim"] = true }
+    connection.send(request)
+  }
+
+  private func statusRequest() -> [String: Any] {
+    // Repair once the owner's grid settles. Older servers answer with status as usual.
+    guard let snapshot = resizeSnapshot, let sendAfter = snapshot.sendAfter,
+      ContinuousClock.now >= sendAfter, requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid
+    else { return ["op": "status"] }
+    resizeSnapshot?.sendAfter = nil
+    return [
+      "op": "status", "resizeSnapshotID": snapshot.id,
+      "cols": snapshot.grid.columns, "rows": snapshot.grid.rows,
+    ]
+  }
+
+  private func scheduleResizeSnapshot(for grid: Grid) {
+    resizeSnapshot = (UUID().uuidString, grid, .now + .milliseconds(250))
   }
 
   func detachSurface() {
@@ -176,18 +255,25 @@ final class LocalServerTerminalSession {
       return
     }
     // An explicit close must also work between renderer attachments.
-    if let control = try? LocalServerConnection(path: socketPath) {
+    connectionTask?.cancel()
+    let terminalID = terminalID
+    serverConnection.withDetachedTerminalStream { control in
       control.start(receive: { _ in }, ended: {})
-      control.send(request)
+      // Close remains committed even if renderer disposal retires the session during verification.
+      control.send(["op": "terminate", "terminalID": terminalID])
       control.stop()
     }
   }
 
   func startNewShell() {
-    guard lost, managedResource == nil else { return }
+    guard canStartNewShell else { return }
     lost = false
     recreate = true
-    onConnectionStatus?(nil)
+    if serverConnection.isLocal {
+      onConnectionStatus?(nil)
+    } else {
+      forwardedStatus = nil
+    }
     connectWhenReady()
   }
 
@@ -204,7 +290,12 @@ final class LocalServerTerminalSession {
   }
 
   private func connectWhenReady() {
-    guard !retired, !terminating, !lost, !snapshotTooLarge, surfaceAttached, connection == nil,
+    switch forwardedStatus {
+    case .updateRequired, .launchFailed: return
+    default: break
+    }
+    guard !retired, !terminating, !lost, !snapshotTooLarge,
+      surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
@@ -220,10 +311,10 @@ final class LocalServerTerminalSession {
         }
       }
       do {
-        try await LocalServerService.shared.ensureRunning(socketPath: socketPath)
+        if case .local(let server) = serverConnection { try await server.ensureRunning() }
         guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached
         else { return }
-        connectToServer()
+        await connectToServer(token: token)
       } catch {
         guard !Task.isCancelled, startupToken == token else { return }
         onConnectionStatus?("Local server unavailable. Retrying…\n\(error.localizedDescription)")
@@ -232,14 +323,22 @@ final class LocalServerTerminalSession {
     }
   }
 
-  private func connectToServer() {
-    guard connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid else { return }
-    guard let hostConfiguration = controller?.resolvedHostConfiguration else {
-      onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
-      return
-    }
+  private func connectToServer(token: UUID) async {
     do {
-      let client = try LocalServerConnection(path: socketPath)
+      let client = try await serverConnection.openTerminalStream()
+      guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
+        connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid
+      else {
+        client.stop()
+        return
+      }
+      guard let hostConfiguration = controller?.resolvedHostConfiguration else {
+        client.stop()
+        onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
+        return
+      }
+      detachedProbe?.cancel()
+      detachedProbe = nil
       generation += 1
       let expectedGeneration = generation
       connection = client
@@ -250,21 +349,28 @@ final class LocalServerTerminalSession {
           // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
           let delivered = DispatchSemaphore(value: 0)
           Task { @MainActor [weak self] in
-            defer { delivered.signal() }
-            guard let self, generation == expectedGeneration else { return }
-            receive(line)
+            guard let self, generation == expectedGeneration else {
+              delivered.signal()
+              return
+            }
+            receive(line) { delivered.signal() }
           }
           delivered.wait()
         },
         ended: { [weak self] in
           Task { @MainActor [weak self] in
             guard let self, generation == expectedGeneration else { return }
+            if !serverConnection.isLocal {
+              forwardedConnectionEnded()
+              return
+            }
             connection = nil
             statusTask?.cancel()
             statusTask = nil
             busy = true
             receivedSnapshot = false
-            onConnectionStatus?("Reconnecting to local server…")
+            resetSizeOwnership()
+            onConnectionStatus?(reconnectingMessage)
             retryConnection()
           }
         })
@@ -281,7 +387,7 @@ final class LocalServerTerminalSession {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
         ]
-      } else {
+      } else if serverConnection.isLocal {
         request["environment"] = environment.merging(hostConfiguration.environment) {
           _, configured in configured
         }
@@ -299,8 +405,13 @@ final class LocalServerTerminalSession {
         {
           request["cwd"] = cwd
         }
+      } else {
+        request["hostDefaults"] = true
+        if let cwd { request["cwd"] = cwd }
+        if recreate { request["recreate"] = true }
       }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
+      if !serverConnection.isLocal { watchForwardedReplies(generation: expectedGeneration) }
       client.send(request)
       statusTask?.cancel()
       statusTask = Task { @MainActor [weak self] in
@@ -308,13 +419,49 @@ final class LocalServerTerminalSession {
           try? await Task.sleep(for: .milliseconds(250))
           guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
           // Status requires an attached terminal; a failed attach would answer every poll with an error.
-          if receivedSnapshot { connection?.send(["op": "status"]) }
+          guard receivedSnapshot else { continue }
+          if !serverConnection.isLocal {
+            guard !awaitingStatus else { continue }
+            awaitingStatus = true
+          }
+          connection?.send(statusRequest())
         }
       }
     } catch {
-      onConnectionStatus?("Local server disconnected. Reconnecting…")
-      retryConnection()
+      guard !Task.isCancelled, startupToken == token else { return }
+      if serverConnection.isLocal {
+        onConnectionStatus?("Local server disconnected. Reconnecting…")
+        retryConnection()
+      } else if error as? ForwardedTerminalError == .updateRequired {
+        forwardedStatus = .updateRequired
+      } else {
+        forwardedConnectionEnded()
+      }
     }
+  }
+
+  private func watchForwardedReplies(generation expectedGeneration: Int) {
+    let clock = ContinuousClock()
+    forwardedDeadline = clock.now + Self.forwardedReplyTimeout
+    forwardedDeadlineTask = Task { @MainActor [weak self] in
+      while let deadline = self?.forwardedDeadline {
+        try? await clock.sleep(until: deadline)
+        guard !Task.isCancelled, let self, generation == expectedGeneration,
+          let currentDeadline = forwardedDeadline
+        else { return }
+        if clock.now >= currentDeadline {
+          forwardedConnectionEnded()
+          return
+        }
+      }
+    }
+  }
+
+  private func forwardedConnectionEnded() {
+    disconnect()
+    guard !terminating else { return }
+    forwardedStatus = .offline
+    retryConnection()
   }
 
   private func retryConnection() {
@@ -336,18 +483,64 @@ final class LocalServerTerminalSession {
     connectionTask = nil
     statusTask?.cancel()
     statusTask = nil
+    forwardedDeadlineTask?.cancel()
+    forwardedDeadlineTask = nil
+    forwardedDeadline = nil
+    awaitingStatus = false
+    detachedProbe?.cancel()
+    detachedProbe = nil
     retryTask?.cancel()
     retryTask = nil
     connection?.stop()
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+    resetSizeOwnership()
   }
 
-  func receive(_ line: Data) {
+  private func resetSizeOwnership() {
+    finishWaitingForGrid(deliver: false)
+    resizeSnapshot = nil
+    gridWaitBypassedFor = nil
+    sizeOwner = nil
+    proposedSize = nil
+    if presentationGrid != nil {
+      presentationGrid = nil
+      onPresentationGridChanged?()
+    }
+  }
+
+  private func finishWaitingForGrid(deliver: Bool) {
+    guard let waitingForGrid else { return }
+    self.waitingForGrid = nil
+    waitingForGrid.timeout.cancel()
+    waitingForGrid.finish(deliver)
+  }
+
+  private var reconnectingMessage: String {
+    serverConnection.isLocal ? "Reconnecting to local server…" : "Reconnecting to remote server…"
+  }
+
+  func receive(_ line: Data, delivered: @escaping () -> Void = {}) {
+    var deferred = false
+    defer { if !deferred { delivered() } }
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
+    if type == "snapshot", let id = event["resizeSnapshotID"] as? String {
+      if sizeOwner == false {
+        guard let grid = presentationGrid, event["sizeOwner"] as? Bool == false,
+          event["cols"] as? Int == grid.columns, event["rows"] as? Int == grid.rows
+        else { return }
+      } else {
+        guard let snapshot = resizeSnapshot, snapshot.id == id, snapshot.sendAfter == nil,
+          sizeOwner == true, event["sizeOwner"] as? Bool == true,
+          requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid,
+          event["cols"] as? Int == snapshot.grid.columns, event["rows"] as? Int == snapshot.grid.rows
+        else { return }
+        resizeSnapshot = nil
+      }
+    }
     if type == "lost", managedResource != nil {
       disconnect()
       lost = true
@@ -356,11 +549,22 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "lost" {
-      // Like a production relaunch, replace the shell that ended with a previous server.
       disconnect()
+      guard serverConnection.isLocal else {
+        lost = true
+        busy = false
+        forwardedStatus = .shellLost
+        return
+      }
+      // Like a production relaunch, replace the shell that ended with a previous server.
       recreate = true
       connectWhenReady()
       return
+    }
+    if type == "status", receivedSnapshot, !serverConnection.isLocal {
+      // The server also pushes status after grid changes.
+      awaitingStatus = false
+      forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
     }
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
@@ -371,7 +575,13 @@ final class LocalServerTerminalSession {
         connection?.send(["op": "terminate", "terminalID": terminalID])
       }
       terminating = true
-      onConnectionStatus?(nil)
+      if serverConnection.isLocal {
+        onConnectionStatus?(nil)
+      } else {
+        // Leave the ordered terminate write queued ahead of disconnect.
+        disconnect()
+        forwardedStatus = nil
+      }
       onExit?(Int32(event["exitCode"] as? Int ?? 0))
       return
     }
@@ -379,12 +589,16 @@ final class LocalServerTerminalSession {
       if event["code"] as? String == "snapshot_too_large" {
         snapshotTooLarge = true
         disconnect()
-        onSnapshotTooLarge?()
+        if serverConnection.isLocal {
+          onSnapshotTooLarge?()
+        } else {
+          forwardedStatus = .snapshotTooLarge
+        }
         return
       }
       if event["code"] as? String == "attach_retry" {
         disconnect()
-        onConnectionStatus?("Reconnecting to local server…")
+        if serverConnection.isLocal { onConnectionStatus?(reconnectingMessage) }
         retryConnection()
         return
       }
@@ -399,24 +613,115 @@ final class LocalServerTerminalSession {
         disconnect()
         lost = true
         busy = false
-        onRecreateFailed?(event["message"] as? String ?? "request failed")
+        let message = event["message"] as? String ?? "request failed"
+        if serverConnection.isLocal {
+          onRecreateFailed?(message)
+        } else {
+          forwardedStatus = .launchFailed(message)
+        }
+        return
+      }
+      if !serverConnection.isLocal, !receivedSnapshot {
+        disconnect()
+        forwardedStatus = .launchFailed(event["message"] as? String ?? "request failed")
         return
       }
       // Keep transport failures separate from real child exit.
       feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
       return
     }
+    let wasFollowing = presentationGrid != nil
+    if type == "snapshot" || type == "status" {
+      let previousGrid = presentationGrid
+      applySizeObservation(event)
+      if presentationGrid != previousGrid { gridWaitBypassedFor = nil }
+      if presentationGrid != previousGrid, let onPresentationGridChanged {
+        // Finish bytes from the previous grid before asking AppKit to resize.
+        let eventGeneration = generation
+        memory.waitForPendingOutput()
+        // A detach closes this stream. Its replacement starts with a fresh snapshot.
+        guard generation == eventGeneration, surfaceAttached else { return }
+        onPresentationGridChanged()
+      }
+    }
+    if (wasFollowing || presentationGrid != nil), onPresentationGridChanged != nil,
+      let expectedGrid = presentationGrid ?? requestedGrid, acknowledgedGrid != expectedGrid,
+      gridWaitBypassedFor != expectedGrid
+    {
+      // Only a matching callback confirms the parser reached the intended grid.
+      deferred = true
+      let timeout = Task { @MainActor [weak self] in
+        // Ghostty coalesces resizes over 25 ms and may skip the expected grid.
+        // Bound the wait in case the matching callback never arrives.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        if let self {
+          finishWaitingForGrid(deliver: true)
+        } else {
+          delivered()
+        }
+      }
+      waitingForGrid = (expectedGrid, timeout, { [weak self] ready in
+        if ready, let self {
+          // Keep subsequent frames moving while this grid remains unresolved.
+          if acknowledgedGrid != expectedGrid { gridWaitBypassedFor = expectedGrid }
+          receiveOutput(event, type: type)
+        }
+        delivered()
+      })
+      return
+    }
+    receiveOutput(event, type: type)
+  }
+
+  private func applySizeObservation(_ event: [String: Any]) {
+    let previouslyFollowing = presentationGrid != nil
+    sizeOwner = event["sizeOwner"] as? Bool
+    guard let sizeOwner, let columns = event["cols"] as? Int, let rows = event["rows"] as? Int,
+      columns > 0, rows > 0
+    else {
+      presentationGrid = nil
+      return
+    }
+    let grid = Grid(columns: columns, rows: rows)
+    if !sizeOwner {
+      resizeSnapshot = nil
+      proposedSize = nil
+      presentationGrid = grid
+    } else if previouslyFollowing, requestedGrid != grid {
+      // A reconnect can be promoted at the old owner's grid. Keep parsing at
+      // that grid until the server reports the newly proposed pane size.
+      presentationGrid = grid
+      proposePaneGridIfFollowing()
+    } else {
+      if let previousGrid = presentationGrid {
+        proposedSize = (grid, cellSize)
+        // The grid may already have been acknowledged before the claim was confirmed.
+        if previousGrid != grid { scheduleResizeSnapshot(for: grid) }
+      }
+      presentationGrid = nil
+    }
+  }
+
+  private func receiveOutput(_ event: [String: Any], type: String) {
     guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else {
       return
     }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
-    feed(queryFilter.receive(data))
+    feed(queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory))
     if type == "snapshot" {
+      if !receivedSnapshot, !serverConnection.isLocal {
+        forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
+      }
       receivedSnapshot = true
       recreate = false
       retryCount = 0
-      onConnectionStatus?(nil)
+      if serverConnection.isLocal {
+        onConnectionStatus?(nil)
+      } else {
+        forwardedStatus = nil
+      }
     }
   }
 

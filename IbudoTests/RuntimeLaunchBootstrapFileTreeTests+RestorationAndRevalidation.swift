@@ -10,6 +10,77 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapFileTreeTests {
+  func testRestoringRootLoadsInvalidatedExpandedListing() async throws {
+    let loader = SuspendedFileTreeLoader()
+    let target = fileTreeTarget(rootPath: "/project")
+    let model = fileTreeRuntimeModel(rootPath: target.rootPath, loader: loader)
+    let path = "/project/Sources"
+
+    let rootLoad = Task { @MainActor in await model.loadRoot() }
+    let firstRoot = await loader.waitForRequest(directoryPath: target.rootPath)
+    let rootRequest = try XCTUnwrap(firstRoot)
+    await loader.finish(
+      rootRequest, state: loadedState(for: rootRequest, childName: "Sources", kind: .directory))
+    _ = await rootLoad.value
+    model.toggleExpansion("Sources")
+    let childLoad = Task { @MainActor in await model.loadOpenedDirectory(path: path) }
+    let firstChild = await loader.waitForRequest(directoryPath: path)
+    let childRequest = try XCTUnwrap(firstChild)
+    await loader.finish(childRequest, state: loadedState(for: childRequest, childName: "Sources/old.txt"))
+    await childLoad.value
+
+    let scope = try LocalFileWatchScope.treeRoot(
+      workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
+      rootPath: target.rootPath, sourcePaneContentID: target.sourcePaneContentID)
+    model.invalidateDirectoryListings(for: try LocalFileWatchEvent(
+      scope: scope, kind: .directoryChanges, changedPaths: [target.rootPath, path],
+      invalidatedDirectories: [path], generation: .initial))
+    let oldReload = Task { @MainActor in await model.refreshForFileWatch(path: path) }
+    let pendingReload = await loader.waitForRequest(directoryPath: path)
+    let oldRequest = try XCTUnwrap(pendingReload)
+    _ = model.retarget(fileTreeTarget(rootPath: "/other"))
+    _ = model.retarget(target)
+    await loader.finish(oldRequest, state: loadedState(for: oldRequest, childName: "Sources/stale.txt"))
+    _ = await oldReload.value
+    XCTAssertEqual(model.state.expandedEntryIDs, ["Sources"])
+    XCTAssertNil(model.state.directoryStates[path])
+
+    let restore = Task { @MainActor in await model.revalidateRootAndExpandedDirectories() }
+    let pendingRoot = await loader.waitForRequest(directoryPath: target.rootPath)
+    let restoredRoot = try XCTUnwrap(pendingRoot)
+    await loader.finish(
+      restoredRoot, state: loadedState(for: restoredRoot, childName: "Sources", kind: .directory))
+    if let restoredChild = await loader.waitForRequest(directoryPath: path) {
+      await loader.finish(
+        restoredChild, state: loadedState(for: restoredChild, childName: "Sources/new.txt"))
+    }
+    _ = await restore.value
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[path]), ["new.txt"])
+  }
+
+  func testReopeningFolderSupersedesListingStartedBeforeCollapse() async throws {
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: "/project", loader: loader)
+    let child = "/project/Sources"
+    model.toggleExpansion("Sources")
+    let oldLoad = Task { @MainActor in await model.refresh(path: child) }
+    let oldPending = await loader.waitForRequest(directoryPath: child)
+    let oldRequest = try XCTUnwrap(oldPending)
+    model.toggleExpansion("Sources")
+    model.toggleExpansion("Sources")
+    let reopened = Task { @MainActor in await model.loadOpenedDirectory(path: child) }
+    let newRequest = await loader.waitForRequest(directoryPath: child, excluding: oldRequest.requestID)
+    if let newRequest {
+      await loader.finish(newRequest, state: loadedState(for: newRequest, childName: "Sources/new.txt"))
+    }
+    await reopened.value
+    await loader.finish(oldRequest, state: loadedState(for: oldRequest, childName: "Sources/old.txt"))
+    let acceptedOldLoad = await oldLoad.value
+    XCTAssertNotNil(newRequest)
+    XCTAssertFalse(acceptedOldLoad)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[child]), ["new.txt"])
+  }
+
   func testReturningToVisitedRootRestoresAcceptedRowsBeforeReloadCompletes() async throws {
     let firstDirectory = try runtimeTemporaryDirectory()
     let secondDirectory = try runtimeTemporaryDirectory()
@@ -143,7 +214,6 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertNil(model.state.refreshFailures[sourcesPath])
 
     model.toggleExpansion("Sources")
-    XCTAssertTrue(model.shouldLoadExpandedDirectory(path: sourcesPath))
     let freshChildLoad = Task { @MainActor in await model.refresh(path: sourcesPath) }
     let receivedFreshChildRequest = await loader.waitForRequest(
       directoryPath: sourcesPath,
@@ -280,7 +350,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     XCTAssertNil(unexpectedHiddenChildRequest)
 
     model.toggleExpansion("Parent")
-    XCTAssertTrue(model.shouldLoadExpandedDirectory(path: parentPath))
+    XCTAssertNil(model.state.directoryStates[parentPath])
     let freshParentLoad = Task { @MainActor in await model.refresh(path: parentPath) }
     let receivedFreshParentRequest = await loader.waitForRequest(
       directoryPath: parentPath,
@@ -292,7 +362,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       state: loadedState(for: freshParentRequest, entries: [childEntry])
     )
     _ = await freshParentLoad.value
-    XCTAssertTrue(model.shouldLoadExpandedDirectory(path: childPath))
+    XCTAssertNil(model.state.directoryStates[childPath])
   }
 
   func testUnseenRootShowsOnlyItsInitialLoadingState() async throws {

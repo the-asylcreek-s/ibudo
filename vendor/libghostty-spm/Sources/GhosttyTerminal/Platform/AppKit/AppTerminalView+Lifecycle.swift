@@ -252,6 +252,35 @@
             core.fitToSize()
         }
 
+        public func viewSize(forColumns columns: Int, rows: Int) -> CGSize? {
+            guard let metrics = surface?.size(), let padding = surface?.gridPaddingPixels() else { return nil }
+            let scale = core.scaleFactor()
+            return CGSize(
+                width: (CGFloat(columns) * CGFloat(metrics.cellWidthPixels) + CGFloat(padding.width)) / scale,
+                height: (CGFloat(rows) * CGFloat(metrics.cellHeightPixels) + CGFloat(padding.height)) / scale,
+            )
+        }
+
+        public func gridMetrics(forViewSize size: CGSize) -> TerminalGridMetrics? {
+            guard let metrics = surface?.size(), let padding = surface?.gridPaddingPixels(),
+                  metrics.cellWidthPixels > 0, metrics.cellHeightPixels > 0,
+                  size.width > 0, size.height > 0
+            else { return nil }
+            let scale = core.scaleFactor()
+            let width = UInt32((size.width * scale).rounded(.down))
+            let height = UInt32((size.height * scale).rounded(.down))
+            let columns = max(1, (width - min(width, padding.width)) / metrics.cellWidthPixels)
+            let rows = max(1, (height - min(height, padding.height)) / metrics.cellHeightPixels)
+            return TerminalGridMetrics(
+                columns: UInt16(clamping: columns),
+                rows: UInt16(clamping: rows),
+                widthPixels: width,
+                heightPixels: height,
+                cellWidthPixels: metrics.cellWidthPixels,
+                cellHeightPixels: metrics.cellHeightPixels,
+            )
+        }
+
         func updateMetalLayerMetrics() {
             guard bounds.width > 0, bounds.height > 0 else { return }
             let scale = core.scaleFactor()

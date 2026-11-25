@@ -50,7 +50,11 @@ public struct CommandPaletteRenderModel: Equatable {
     indexedRows = indexedResults.indexedRows
     flatRows = indexedResults.flatRows
     self.selectedIndex = selectedIndex
-    self.feedback = feedback
+    if let note = sections.lazy.compactMap(\.note).first {
+      self.feedback = feedback.map { "\(note) \($0)" } ?? note
+    } else {
+      self.feedback = feedback
+    }
     self.selectionScrollMotion = selectionScrollMotion
   }
 

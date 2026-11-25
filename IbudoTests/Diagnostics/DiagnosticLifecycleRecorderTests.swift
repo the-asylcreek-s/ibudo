@@ -71,7 +71,7 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
       recorder: InMemoryLifecycleRecorder(),
       runtimeTraceRecorder: traceRecorder
     )
-    _ = AppDiagnosticsBootstrap.bootstrapStorage(
+    _ = try AppDiagnosticsBootstrap.bootstrapStorage(
       bootstrapper: DatabaseBootstrapper(pathResolver: .testing(databaseURL: dbURL)),
       recorder: InMemoryLifecycleRecorder(),
       runtimeTraceRecorder: traceRecorder

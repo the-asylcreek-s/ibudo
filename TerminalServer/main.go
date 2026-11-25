@@ -48,6 +48,9 @@ type request struct {
 	// creation; omitted means no line limit.
 	ScrollbackLimitLines *uint64 `json:"scrollbackLimitLines"`
 	Recreate             bool    `json:"recreate,omitempty"`
+	HostDefaults         bool    `json:"hostDefaults,omitempty"`
+	Claim                bool    `json:"claim,omitempty"`
+	ResizeSnapshotID     string  `json:"resizeSnapshotID,omitempty"`
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
@@ -66,6 +69,7 @@ type event struct {
 	Sequence        uint64           `json:"sequence"`
 	Cols            int              `json:"cols,omitempty"`
 	Rows            int              `json:"rows,omitempty"`
+	SizeOwner       *bool            `json:"sizeOwner,omitempty"`
 	Code            string           `json:"code,omitempty"`
 	Message         string           `json:"message,omitempty"`
 	Busy            bool             `json:"busy"`
@@ -74,6 +78,8 @@ type event struct {
 	Terminals       []event          `json:"terminals,omitempty"`
 	Context         *terminalContext `json:"context,omitempty"`
 	snapshotCause   string
+
+	ResizeSnapshotID string `json:"resizeSnapshotID,omitempty"`
 }
 
 const (
@@ -176,7 +182,7 @@ func (v *viewer) resync() ([]event, error) {
 	var events []event
 	// A released terminal has exited, so its deferred events are all that remain.
 	if t.emu != nil {
-		snapshot, err := t.snapshotEvent("lagging_viewer")
+		snapshot, err := t.snapshotEvent("lagging_viewer", t.sizeOwner == v, "")
 		if err != nil {
 			return nil, err
 		}
@@ -202,6 +208,7 @@ type terminal struct {
 	cmd             *exec.Cmd
 	emu             *emulator
 	viewers         map[*viewer]bool
+	sizeOwner       *viewer
 	exited          bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
@@ -220,10 +227,18 @@ func (t *terminal) event(kind string, data []byte) event {
 	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
+// Requires t.mu. Size ownership is relative to the receiving viewer.
+func (t *terminal) status(v *viewer) event {
+	status := t.event("status", nil)
+	status.SizeOwner = new(t.sizeOwner == v)
+	return status
+}
+
 type server struct {
-	mu         sync.Mutex
-	host       *hostServices
-	helperRoot string
+	mu            sync.Mutex
+	host          *hostServices
+	helperRoot    string
+	resourcesRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable
@@ -231,6 +246,8 @@ type server struct {
 	terminals    map[string]*terminal
 	connections  map[net.Conn]bool
 	cancelledIDs map[string]bool
+	// Live shells remain here after their panes close so shutdown can wait for them.
+	children map[*terminal]struct{}
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
@@ -247,12 +264,17 @@ func (s *server) command(name string, args ...string) *exec.Cmd {
 	c.Env = []string{"HOME=" + filepath.Join(s.dir, "shell-home"), "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "SHELL=/bin/zsh", "PS1=prototype% "}
 	return c
 }
+
+func validTerminalID(id string) bool {
+	return id != "" && len(id) <= 256 && !strings.ContainsAny(id, "\x00\r\n")
+}
+
 func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if r.Backend != "ghostty" {
 		return nil, fmt.Errorf("unsupported backend %q", r.Backend)
 	}
 	id := r.TerminalID
-	if id == "" || len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
+	if !validTerminalID(id) {
 		return nil, fmt.Errorf("invalid terminalID")
 	}
 	s.mu.Lock()
@@ -364,8 +386,12 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	}
 	created = true
 	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
-	go s.read(t)
+	if s.children == nil {
+		s.children = make(map[*terminal]struct{})
+	}
+	s.children[t] = struct{}{}
 	s.terminals[id] = t
+	go s.read(t)
 	return t, nil
 }
 
@@ -403,6 +429,7 @@ func (s *server) read(t *terminal) {
 	t.release()
 	t.mu.Unlock()
 	s.mu.Lock()
+	delete(s.children, t)
 	// A pane the app closed exits through SIGHUP; that is not a failure.
 	intentional := s.cancelledIDs[t.id]
 	if t.managed != nil && !intentional {
@@ -416,8 +443,7 @@ func (s *server) read(t *terminal) {
 	s.mu.Unlock()
 }
 
-// close ends a terminal's record once the app has closed its pane: a late
-// attach must not resurrect it, and its tombstone is no longer needed.
+// close forgets the ledger entry and fences late attaches for this epoch.
 // Requires s.mu; the caller terminates the process and releases it.
 func (s *server) close(id string) *terminal {
 	t := s.terminals[id]
@@ -428,6 +454,21 @@ func (s *server) close(id string) *terminal {
 	s.cancelledIDs[id] = true
 	s.forget(id)
 	return t
+}
+
+// Requires s.mu.
+func (s *server) isManagedTerminalLocked(id string) bool {
+	t := s.terminals[id]
+	return s.managedLedger[id] != nil || (t != nil && t.managed != nil)
+}
+
+// Requires t.mu.
+func (t *terminal) terminateClosedLocked() {
+	if !t.closed {
+		t.closed = true
+		t.terminate()
+		t.release()
+	}
 }
 
 const (
@@ -463,12 +504,13 @@ func winsize(r request, cols, rows int) *pty.Winsize {
 	}
 }
 
-// resize applies the request's grid and notifies the other viewers. Requires t.mu.
-func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
+// resize applies the request's grid and reports whether to announce a new grid.
+// Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int) bool {
 	changed := t.cols != cols || t.rows != rows
 	t.cols, t.rows = cols, rows
 	if t.emu == nil {
-		return
+		return false
 	}
 	cellWidth, cellHeight := cellSize(r)
 	t.emu.resize(cols, rows, cellWidth, cellHeight)
@@ -478,14 +520,7 @@ func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
 			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
 		})
 	}
-	if changed {
-		status := t.event("status", nil)
-		for viewer := range t.viewers {
-			if viewer != requester {
-				viewer.send(status)
-			}
-		}
-	}
+	return changed
 }
 
 // A handler panic must not take every live shell down with the process.
@@ -606,6 +641,16 @@ func (s *server) handle(conn net.Conn) {
 		if t != nil {
 			t.mu.Lock()
 			delete(t.viewers, v)
+			if t.sizeOwner == v {
+				t.sizeOwner = nil
+			}
+			// A lone viewer always owns, also when the owner left earlier.
+			if t.sizeOwner == nil && len(t.viewers) == 1 {
+				for remaining := range t.viewers {
+					t.sizeOwner = remaining
+					remaining.send(t.status(remaining))
+				}
+			}
 			t.mu.Unlock()
 		}
 		close(done)
@@ -651,19 +696,15 @@ func (s *server) handle(conn net.Conn) {
 			var target *terminal
 			// An explicit close can race an in-flight first attachment. Reserve
 			// cancellation under the same lock as creation, without spawning.
-			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
-				if owned := s.terminals[r.TerminalID]; s.managedLedger[r.TerminalID] == nil && (owned == nil || owned.managed == nil) {
-					target = s.close(r.TerminalID)
-				}
+			if validTerminalID(r.TerminalID) && !s.isManagedTerminalLocked(r.TerminalID) {
+				target = s.close(r.TerminalID)
 			}
 			s.mu.Unlock()
 			if target == nil {
 				v.send(event{Type: "missing", TerminalID: r.TerminalID})
 			} else {
 				target.mu.Lock()
-				target.closed = true
-				target.terminate()
-				target.release()
+				target.terminateClosedLocked()
 				v.send(target.event("terminated", nil))
 				target.mu.Unlock()
 			}
@@ -672,6 +713,10 @@ func (s *server) handle(conn net.Conn) {
 		if r.Op == "attach" {
 			if t != nil {
 				v.send(event{Type: "error", Message: "already attached"})
+				continue
+			}
+			if r.HostDefaults && (r.Environment != nil || r.Command != nil || r.Managed != nil) {
+				v.send(event{Type: "error", Message: "hostDefaults cannot be combined with environment, command, or managed attachment"})
 				continue
 			}
 			cols, rows := dimensions(r.Cols, r.Rows)
@@ -707,8 +752,11 @@ func (s *server) handle(conn net.Conn) {
 					continue
 				}
 			}
-			target.resize(r, cols, rows, v)
-			snapshot, err := target.snapshotEvent("attach")
+			firstViewer := len(target.viewers) == 0
+			if firstViewer {
+				target.resize(r, cols, rows)
+			}
+			snapshot, err := target.snapshotEvent("attach", firstViewer, "")
 			if err != nil {
 				v.send(snapshotError(err, "attach_retry"))
 				target.mu.Unlock()
@@ -716,12 +764,15 @@ func (s *server) handle(conn net.Conn) {
 			}
 
 			t = target
+			if firstViewer {
+				t.sizeOwner = v
+			}
 			v.send(snapshot)
 			v.mu.Lock()
 			v.term = t
 			v.mu.Unlock()
 			t.viewers[v] = true
-			v.send(t.event("status", nil))
+			v.send(t.status(v))
 			t.mu.Unlock()
 			continue
 		}
@@ -757,13 +808,10 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Lock()
 		switch r.Op {
 		case "terminate":
-			if !t.exited {
-				t.terminate()
-			} else {
+			if t.exited {
 				v.send(t.event("exited", nil))
 			}
-			t.closed = true
-			t.release()
+			t.terminateClosedLocked()
 		case "configure":
 			if r.Appearance == nil {
 				v.send(event{Type: "error", Message: "appearance required"})
@@ -778,15 +826,27 @@ func (s *server) handle(conn net.Conn) {
 					for viewer := range t.viewers {
 						viewer.send(update)
 					}
-					v.send(t.event("status", nil))
+					v.send(t.status(v))
 				}
 			}
 		case "resize":
-			cols, rows := dimensions(r.Cols, r.Rows)
-			t.resize(r, cols, rows, v)
-			v.send(t.event("status", nil))
+			previousOwner := t.sizeOwner
+			if r.Claim {
+				t.sizeOwner = v
+			}
+			if t.sizeOwner == v {
+				cols, rows := dimensions(r.Cols, r.Rows)
+				changed := t.resize(r, cols, rows)
+				for peer := range t.viewers {
+					if peer != v && (changed || peer == previousOwner) {
+						peer.send(t.status(peer))
+					}
+				}
+			}
+			v.send(t.status(v))
 		case "status":
-			v.send(t.event("status", nil))
+			v.send(t.status(v))
+			t.sendResizeSnapshot(v, r)
 		case "context":
 			if t.emu == nil {
 				v.send(event{Type: "error", Message: "terminal closed"})
@@ -802,7 +862,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "snapshot":
 			if t.emu != nil {
-				snapshot, err := t.snapshotEvent("snapshot_request")
+				snapshot, err := t.snapshotEvent("snapshot_request", t.sizeOwner == v, "")
 				if err != nil {
 					v.send(snapshotError(err, ""))
 				} else {
@@ -818,15 +878,36 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
+func runServerEnsure(socket, dir string, restart bool) {
+	id, outdated, err := ensureServer(socket, dir, restart)
+	if errors.Is(err, errIncompatible) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(id)
+	if outdated {
+		fmt.Println("outdated")
+	}
+}
+
 func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
+	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server after GUI setup")
+	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
+	if *ensureAtLogin {
+		ensureServerAtLogin(*namespace)
+		return
+	}
 	if *selfCheck {
 		if err := checkServerState(*dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -849,18 +930,7 @@ func main() {
 		return
 	}
 	if *ensure || *restart {
-		id, outdated, err := ensureServer(*socket, *dir, *restart)
-		if errors.Is(err, errIncompatible) {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(3)
-		}
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println(id)
-		if outdated {
-			fmt.Println("outdated")
-		}
+		runServerEnsure(*socket, *dir, *restart)
 		return
 	}
 	if *socket == "" || *dir == "" {
@@ -917,8 +987,11 @@ func main() {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	s.host.startRemoteServers(*dir, *socket)
+	defer s.host.remoteServers.close()
 	go func() {
 		<-sig
+		s.host.remoteServers.close()
 		if protectedListener != nil {
 			protectedListener.Close()
 		}
@@ -929,9 +1002,13 @@ func main() {
 		for conn := range s.connections {
 			conn.Close()
 		}
-		for _, t := range s.terminals {
+		for t := range s.children {
 			t.mu.Lock()
-			t.terminate()
+			if s.terminals[t.id] == t {
+				t.terminate()
+			} else {
+				t.terminateClosedLocked()
+			}
 			t.mu.Unlock()
 		}
 		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.

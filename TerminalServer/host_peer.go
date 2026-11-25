@@ -22,7 +22,14 @@ func containingOwnerGUI() string {
 	if err != nil {
 		return ""
 	}
-	executable, err = filepath.EvalSymlinks(executable)
+	return ownerGUIForExecutable(executable)
+}
+
+func ownerGUIForExecutable(executable string) string {
+	if executable == "" {
+		return ""
+	}
+	executable, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		return ""
 	}

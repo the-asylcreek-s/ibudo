@@ -52,8 +52,10 @@ struct WorkspaceTabStripView: View {
       Color.clear
         .frame(width: leadingInset)
 
-      WorkspaceTabDragStrip(model: model, dispatchAction: dispatchAction, onDragCancelled: onDragCancelled)
-        .frame(maxWidth: .infinity)
+      WorkspaceTabDragStrip(
+        model: model, dispatchAction: dispatchAction, onDragCancelled: onDragCancelled
+      )
+      .frame(maxWidth: .infinity)
 
       Button {
         _ = model.createTab(dispatch: dispatchAction)
@@ -84,12 +86,16 @@ struct TitlebarWorkspaceNavigationView: View {
   let dispatchWorkspaceAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
 
+  var workspaceGraphID: UUID?
+  var dispatchRemoteWorkspaceAction:
+    ((WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
   var onDragCancelled: (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
 
   var body: some View {
     HStack(spacing: 0) {
       WorkspaceSwitcherView(
         model: workspaceSwitcherModel,
+        dispatchRemoteAction: dispatchRemoteWorkspaceAction,
         dispatchAction: dispatchWorkspaceAction
       )
 
@@ -99,308 +105,9 @@ struct TitlebarWorkspaceNavigationView: View {
         leadingInset: 0,
         onDragCancelled: { onDragCancelled(workspaceSwitcherModel.selectedWorkspaceID, $0) }
       )
+      .id(workspaceGraphID)
     }
     .frame(height: AppChromeStyle.tabStripHeight)
-  }
-}
-
-struct WorkspaceSwitcherView: View {
-  let model: WorkspaceSwitcherModel
-  let dispatchAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
-  @State private var state = WorkspaceSwitcherViewState()
-  @State private var isHovered = false
-  @State private var renameItem: WorkspaceSwitcherItem?
-  @State private var renameText = ""
-
-  init(
-    model: WorkspaceSwitcherModel,
-    dispatchAction: @escaping (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
-  ) {
-    self.model = model
-    self.dispatchAction = dispatchAction
-  }
-
-  var body: some View {
-    let selectedItem = model.selectedItem
-    let width = AppChromeStyle.workspaceSwitcherButtonWidth(model: model)
-
-    Button {
-      state.isPopoverPresented.toggle()
-    } label: {
-      HStack(spacing: AppChromeStyle.workspaceSwitcherItemSpacing) {
-        if let selectedItem {
-          Text("\(selectedItem.index)")
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-            .frame(
-              width: AppChromeStyle.workspaceSwitcherIndexWidth,
-              height: AppChromeStyle.workspaceSwitcherIndexWidth
-            )
-            .background(AppChromeStyle.disabledControlFill)
-            .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-
-          Text(selectedItem.name)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-          Text("Workspace")
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-
-        Image(systemName: "chevron.down")
-          .font(.system(size: 9, weight: .semibold))
-          .frame(width: AppChromeStyle.workspaceSwitcherChevronWidth)
-      }
-      .font(AppChromeStyle.labelFont(size: 12))
-      .foregroundStyle(AppChromeStyle.primaryText)
-      .padding(.horizontal, AppChromeStyle.workspaceSwitcherHorizontalPadding)
-      .frame(
-        width: width,
-        height: AppChromeStyle.tabStripHeight
-      )
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .background(isHovered ? AppChromeStyle.selectedTabFill : Color.clear)
-    .onHover { isHovered = $0 }
-    .pointingHandCursor()
-    .popover(isPresented: $state.isPopoverPresented, arrowEdge: .bottom) {
-      WorkspaceSwitcherMenu(
-        items: model.items,
-        select: { item in
-          let result = model.selectWorkspace(item.id) { request in
-            dispatchAction(request, .none)
-          }
-          state.finishSelect(result)
-        },
-        rename: { item in
-          renameItem = item
-          renameText = item.name
-          state.beginRename(item)
-        },
-        delete: { item in
-          dispatchDelete(item.id, confirmation: .none)
-        },
-        create: {
-          let result = model.createWorkspace { request in
-            dispatchAction(request, .none)
-          }
-          state.finishCreate(result)
-        },
-        dismiss: { state.isPopoverPresented = false }
-      )
-    }
-    .sheet(item: $renameItem) { item in
-      VStack(spacing: 12) {
-        TextField("Workspace name", text: $renameText)
-          .textFieldStyle(.roundedBorder)
-
-        HStack {
-          Spacer(minLength: 0)
-          Button("Cancel") {
-            state.cancelRename()
-            renameItem = nil
-          }
-          .keyboardShortcut(.cancelAction)
-          Button("Rename") {
-            submitRename(item)
-          }
-          .keyboardShortcut(.defaultAction)
-        }
-      }
-      .padding(16)
-      .frame(width: 280)
-    }
-    .sheet(item: $state.confirmation) { pending in
-      VStack(spacing: 12) {
-        Text(pending.prompt.title)
-          .font(AppChromeStyle.titleFont(size: 13))
-        Text(pending.prompt.message)
-          .font(AppChromeStyle.bodyFont(size: 12))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .multilineTextAlignment(.center)
-
-        HStack {
-          Button("Cancel") {
-            state.confirmation = nil
-          }
-          .keyboardShortcut(.cancelAction)
-          Spacer(minLength: 0)
-          Button("Delete") {
-            dispatchDelete(
-              pending.workspaceID,
-              confirmation: .confirmed(pending.prompt.id)
-            )
-          }
-        }
-      }
-      .padding(16)
-      .frame(width: 300)
-    }
-  }
-
-  private func submitRename(_ item: WorkspaceSwitcherItem) {
-    let result = model.renameWorkspace(item.id, name: renameText) { request in
-      dispatchAction(request, .none)
-    }
-    if result != nil {
-      state.finishRename(result)
-    }
-    if state.renamingWorkspaceID == nil {
-      renameItem = nil
-    }
-  }
-
-  private func dispatchDelete(
-    _ id: WorkspaceID,
-    confirmation dispatchConfirmation: ActionDispatchConfirmation
-  ) {
-    let result = model.deleteWorkspace(
-      id,
-      confirmation: dispatchConfirmation,
-      dispatch: dispatchAction
-    )
-
-    state.finishDelete(workspaceID: id, result: result)
-  }
-}
-
-/// Arrow keys and Tab move the highlight, Return activates it; "Create Workspace" is the last entry.
-private struct WorkspaceSwitcherMenu: View {
-  let items: [WorkspaceSwitcherItem]
-  let select: (WorkspaceSwitcherItem) -> Void
-  let rename: (WorkspaceSwitcherItem) -> Void
-  let delete: (WorkspaceSwitcherItem) -> Void
-  let create: () -> Void
-  let dismiss: () -> Void
-  @State private var highlightedIndex = 0
-  @FocusState private var isFocused: Bool
-
-  private var createIndex: Int { items.count }
-
-  var body: some View {
-    VStack(spacing: 0) {
-      ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-        WorkspaceSwitcherRow(
-          item: item,
-          isHighlighted: index == highlightedIndex,
-          select: { select(item) },
-          rename: { rename(item) },
-          delete: { delete(item) }
-        )
-        .onHover { if $0 { highlightedIndex = index } }
-      }
-
-      Divider()
-
-      Button(action: create) {
-        HStack(spacing: 8) {
-          Spacer(minLength: 0)
-          Image(systemName: "plus")
-          Text("Create Workspace")
-          Spacer(minLength: 0)
-        }
-        .frame(height: AppChromeStyle.workspaceSwitcherRowHeight)
-        .background(
-          highlightedIndex == createIndex ? AppChromeStyle.selectedTabFill : Color.clear,
-          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-        )
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .padding(.horizontal, 8)
-      .pointingHandCursor()
-      .onHover { if $0 { highlightedIndex = createIndex } }
-    }
-    .padding(.vertical, 6)
-    .frame(width: AppChromeStyle.workspaceSwitcherPopoverWidth)
-    .focusable()
-    .focusEffectDisabled()
-    .focused($isFocused)
-    .onAppear {
-      highlightedIndex = items.firstIndex(where: \.isSelected) ?? 0
-      isFocused = true
-    }
-    .onKeyPress(keys: [.downArrow, .upArrow, .tab, KeyEquivalent("\u{19}")], phases: .down) { press in
-      let backward = press.key == .upArrow || press.key == KeyEquivalent("\u{19}")
-        || press.modifiers.contains(.shift)
-      let count = items.count + 1
-      highlightedIndex = (highlightedIndex + (backward ? count - 1 : 1)) % count
-      return .handled
-    }
-    .onKeyPress(.return) {
-      if items.indices.contains(highlightedIndex) {
-        select(items[highlightedIndex])
-      } else {
-        create()
-      }
-      return .handled
-    }
-    .onKeyPress(.escape) {
-      dismiss()
-      return .handled
-    }
-  }
-}
-
-private struct WorkspaceSwitcherRow: View {
-  let item: WorkspaceSwitcherItem
-  let isHighlighted: Bool
-  let select: () -> Void
-  let rename: () -> Void
-  let delete: () -> Void
-
-  var body: some View {
-    HStack(spacing: 6) {
-      Button(action: select) {
-        HStack(spacing: 8) {
-          Text("\(item.index)")
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-            .frame(width: 18, alignment: .trailing)
-          Text(item.name)
-            .lineLimit(1)
-            .truncationMode(.tail)
-          Spacer(minLength: 0)
-          if item.isSelected {
-            Image(systemName: "checkmark")
-              .font(.system(size: 10, weight: .semibold))
-          }
-        }
-        .frame(maxWidth: .infinity, minHeight: AppChromeStyle.workspaceSwitcherRowHeight)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Select \(item.name)")
-      .pointingHandCursor()
-
-      if !item.isDefault {
-        Button(action: rename) {
-          Image(systemName: "pencil")
-            .frame(width: 20, height: 20)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Rename \(item.name)")
-        .pointingHandCursor()
-
-        Button(action: delete) {
-          Image(systemName: "trash")
-            .frame(width: 20, height: 20)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Delete \(item.name)")
-        .pointingHandCursor()
-      }
-    }
-    .font(AppChromeStyle.labelFont(size: 12))
-    .foregroundStyle(item.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.primaryText)
-    .padding(.horizontal, 4)
-    .background(
-      isHighlighted ? AppChromeStyle.selectedTabFill : Color.clear,
-      in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-    )
-    .padding(.horizontal, 4)
   }
 }
 
@@ -582,6 +289,10 @@ struct RightSidebarView: View {
   let refreshSSHProfiles: () -> Void
   let portsPanelController: PortsPanelController
   let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
+  var unavailable = false
+  var unavailableActions: Set<ActionID> = []
+  var allowsViewerActions = true
+  var workspaceActivityController: ActivityDiagnosticsPanelController?
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
   private var gitDiffContext: GitFocusedRepoContext? {
@@ -591,7 +302,10 @@ struct RightSidebarView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
+      if unavailable && activeMode.id != .activity {
+        ContentUnavailableView(
+          "\(activeMode.label) unavailable", systemImage: activeMode.symbolName)
+      } else if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
         FileTreePanelView(
           model: fileTreeModel,
           state: $fileTreeState,
@@ -612,12 +326,14 @@ struct RightSidebarView: View {
           updateCommitDraft: updateGitCommitDraft,
           updateInteraction: updateGitPanelInteraction
         )
+        .id(gitTransient.ownerRepositoryKey)
       } else if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
         SnippetsPanelView(
           model: snippetsModel,
           state: $snippetsState,
           dispatch: dispatchSnippetAction,
-          refresh: refreshSnippets
+          refresh: refreshSnippets,
+          allowsPaste: allowsViewerActions, unavailableActions: unavailableActions
         )
       } else if sidebarPresentation.isVisible && sidebarPresentation.activeMode == .ports
         && activeMode.id == .ports
@@ -626,7 +342,14 @@ struct RightSidebarView: View {
       } else if sidebarPresentation.rendersActivityPanel(
         activeMode: activeMode.id)
       {
-        ActivityDiagnosticsPanelView(makeController: makeDiagnosticsController)
+        ActivityDiagnosticsPanelView(
+          makeController: {
+            if allowsViewerActions { return makeDiagnosticsController() }
+            return workspaceActivityController ?? ActivityDiagnosticsPanelController()
+          },
+          unavailable: unavailable,
+          makeViewerDiagnostics: allowsViewerActions ? nil : makeDiagnosticsController
+        )
       } else if sidebarPresentation.rendersSSHPanel(activeMode: activeMode.id) {
         SSHProfilesPanelView(
           model: sshModel,
@@ -634,7 +357,8 @@ struct RightSidebarView: View {
           context: currentActionContext,
           dispatch: dispatchSSHAction,
           dispatchAsync: dispatchAsyncSSHAction,
-          refresh: refreshSSHProfiles
+          refresh: refreshSSHProfiles,
+          allowsViewerActions: allowsViewerActions, unavailableActions: unavailableActions
         )
       } else {
         Spacer(minLength: 0)
@@ -657,6 +381,7 @@ struct StatusBarView: View {
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
+  var sessionLayoutUnsaved: () -> Bool = { false }
   var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
   var isComposerVisible = false
   var sourceCommentCount = 0
@@ -672,6 +397,13 @@ struct StatusBarView: View {
         .fixedSize()
         .help("Source comments saved in the selected tab")
         .accessibilityIdentifier("status-source-comments-count")
+      }
+
+      if sessionLayoutUnsaved() {
+        Label("Workspace layout not saved", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(IbudoTheme.accent)
+          .help("Relaunch Ibudo to resume saving workspace layout.")
+          .accessibilityIdentifier("status-session-layout-unsaved")
       }
 
       let progress = imagePasteProgress()

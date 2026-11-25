@@ -54,11 +54,10 @@ extension SSHRemoteCWDAcceptanceFixture {
       launch.argv.arguments.contains("SendEnv=\(SSHRemoteCWDChannel.environmentName)"),
       launch.argv.arguments.joined(separator: " ")
     )
+    let newChannel = try XCTUnwrap(newBinding.channel)
+    let oldChannel = try XCTUnwrap(oldBinding.channel)
     XCTAssertNotEqual(newBinding.processGeneration, oldBinding.processGeneration)
-    XCTAssertNotEqual(
-      newBinding.channel.environmentValue,
-      oldBinding.channel.environmentValue
-    )
+    XCTAssertNotEqual(newChannel.environmentValue, oldChannel.environmentValue)
     runtime.terminalRuntimeRegistry.applySSHRemoteCWDSnapshot(
       SSHRemoteCWDStoreTransition(
         revision: UInt64.max,
@@ -66,7 +65,7 @@ extension SSHRemoteCWDAcceptanceFixture {
         processGeneration: oldBinding.processGeneration,
         capabilityGeneration: oldSnapshot.capabilityConnectionGeneration,
         remoteCapabilitySessionID: oldSnapshot.remoteCapabilitySessionID,
-        channel: oldBinding.channel,
+        channel: oldChannel,
         launchIdentity: oldBinding.launchIdentity,
         snapshot: oldSnapshot,
         diagnostic: .accepted

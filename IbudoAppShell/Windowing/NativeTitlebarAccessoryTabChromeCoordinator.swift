@@ -15,6 +15,9 @@ private let nativeTitlebarSideTabStripWidthRatio: CGFloat = 0.95
 private struct AppManagedTitlebarAccessoryRenderConfiguration {
   let workspaceSwitcherModel: @MainActor () -> WorkspaceSwitcherModel
   let workspaceTabStripModel: @MainActor () -> WorkspaceTabStripModel
+  let workspaceGraphID: @MainActor () -> UUID?
+  let dispatchRemoteWorkspaceAction:
+    (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
   let dispatchWorkspaceAction:
     @MainActor (
       ActionRequest,
@@ -49,6 +52,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     backgroundColor: NSColor,
     workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel,
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel,
+    workspaceGraphID: @escaping @MainActor () -> UUID? = { nil },
+    dispatchRemoteWorkspaceAction:
+      (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)? =
+      nil,
     dispatchWorkspaceAction:
       @escaping @MainActor (
         ActionRequest,
@@ -68,6 +75,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     renderConfiguration = AppManagedTitlebarAccessoryRenderConfiguration(
       workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel,
+      workspaceGraphID: workspaceGraphID,
+      dispatchRemoteWorkspaceAction: dispatchRemoteWorkspaceAction,
       dispatchWorkspaceAction: dispatchWorkspaceAction,
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
       onDragCancelled: onDragCancelled
@@ -117,6 +126,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       workspaceTabStripModel: renderConfiguration.workspaceTabStripModel(),
       dispatchWorkspaceAction: renderConfiguration.dispatchWorkspaceAction,
       dispatchWorkspaceTabAction: renderConfiguration.dispatchWorkspaceTabAction,
+      workspaceGraphID: renderConfiguration.workspaceGraphID(),
+      dispatchRemoteWorkspaceAction: renderConfiguration.dispatchRemoteWorkspaceAction,
       onDragCancelled: renderConfiguration.onDragCancelled
     )
 
@@ -130,7 +141,6 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     }
     updateTitlebarSideTabStripSize(
       for: window,
-      workspaceSwitcherModel: rootView.workspaceSwitcherModel,
       workspaceTabStripModel: rootView.workspaceTabStripModel
     )
     renderedRootView = rootView
@@ -185,7 +195,6 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
           guard let rootView = self.renderedRootView else { return }
           self.updateTitlebarSideTabStripSize(
             for: window,
-            workspaceSwitcherModel: rootView.workspaceSwitcherModel,
             workspaceTabStripModel: rootView.workspaceTabStripModel
           )
         }
@@ -200,7 +209,6 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
           guard let rootView = self.renderedRootView else { return }
           self.updateTitlebarSideTabStripSize(
             for: window,
-            workspaceSwitcherModel: rootView.workspaceSwitcherModel,
             workspaceTabStripModel: rootView.workspaceTabStripModel
           )
         }
@@ -210,12 +218,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
 
   private func updateTitlebarSideTabStripSize(
     for window: NSWindow,
-    workspaceSwitcherModel: WorkspaceSwitcherModel,
     workspaceTabStripModel: WorkspaceTabStripModel
   ) {
     let size = Self.titlebarSideTabStripSize(
       for: window,
-      workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel
     )
     hostingView?.frame.size = size
@@ -224,12 +230,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
 
   private static func titlebarSideTabStripSize(
     for window: NSWindow,
-    workspaceSwitcherModel: WorkspaceSwitcherModel,
     workspaceTabStripModel: WorkspaceTabStripModel
   ) -> NSSize {
     let maximumWidth = floor(window.frame.width * nativeTitlebarSideTabStripWidthRatio)
     let contentWidth = AppChromeStyle.titlebarAccessoryWidth(
-      workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel,
       maximumWidth: maximumWidth
     )

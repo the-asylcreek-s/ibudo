@@ -110,6 +110,9 @@ public struct FileTreePanelCompactFailure: Equatable, Sendable {
 }
 
 public struct FileTreePanelPresentation: Equatable, Sendable {
+  public var allowsViewerPaths = true
+  public var allowsPreview = true
+  public var allowsSearch = true
   public var remoteHelperRetryAvailable = false
   public var uploadProfileID: UUID?
   public let state: FileTreePanelState

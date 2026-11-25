@@ -384,7 +384,13 @@ import Testing
         payload: try JSONEncoder().encode(["method": "control.health"])
       )
     }
-    await Task.yield()
+    let queueDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while ContinuousClock.now < queueDeadline,
+      !(await transport.hasQueuedControlAndRemoteToolFramesForTesting)
+    {
+      await Task.yield()
+    }
+    #expect(await transport.hasQueuedControlAndRemoteToolFramesForTesting)
     await io.releaseFrameWrites()
     _ = try await control.value
     let channels = await io.writtenChannels

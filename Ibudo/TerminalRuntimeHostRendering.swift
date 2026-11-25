@@ -1,4 +1,5 @@
 import AppKit
+import Bonsplit
 import IbudoAppShell
 import IbudoCore
 import IbudoTerminalRuntime
@@ -12,6 +13,7 @@ func terminalHostView(
   isFocused: Bool,
   isVisible: Bool = true,
   sshContext: SSHTerminalPaneContext? = nil,
+  allowsSSHReplacement: Bool = true,
   reconnectSSHPane: @escaping @MainActor (PaneContentID) async -> Bool = { _ in false }
 ) -> some View {
   VStack(spacing: 0) {
@@ -21,9 +23,10 @@ func terminalHostView(
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
       LocalServerPaneStatusView(
-        message:
-          "This SSH connection is unavailable. Reconnect to replace it with a fresh connection to \(sshContext.resolvedDisplayLabel).",
-        actionTitle: "Reconnect",
+        message: allowsSSHReplacement
+          ? "This SSH connection is unavailable. Reconnect to replace it with a fresh connection to \(sshContext.resolvedDisplayLabel)."
+          : "This SSH connection is unavailable on the workspace server.",
+        actionTitle: allowsSSHReplacement ? "Reconnect" : nil,
         action: {
           Task { @MainActor in _ = await reconnectSSHPane(paneContentID) }
         })
@@ -98,7 +101,7 @@ private final class WeakTerminalHostContainer {
 }
 
 @MainActor
-final class TerminalHostContainerView: NSView {
+final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   private let registry: TerminalRuntimeRegistry
   private let repairCoordinator: TerminalHostRepairCoordinator
   private var paneContentID: PaneContentID
@@ -126,6 +129,7 @@ final class TerminalHostContainerView: NSView {
     self.isFocused = isFocused
     self.isVisible = isVisible
     super.init(frame: .zero)
+    clipsToBounds = true
     repairCoordinator.register(self)
     installHost(for: paneContentID)
     routeFocusPresentationIfNeeded()
@@ -160,7 +164,7 @@ final class TerminalHostContainerView: NSView {
       registry.setRenderingVisible(false, for: self.paneContentID)
     }
     self.paneContentID = paneContentID
-    installHost(for: paneContentID)
+    installHost(for: paneContentID, takingOwnership: paneChanged && window != nil)
     routeFocusPresentationIfNeeded()
   }
 
@@ -193,11 +197,11 @@ final class TerminalHostContainerView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil {
-      ensureHostedViewAttached()
+      ensureHostedViewAttached(takingOwnership: true)
     }
     routeResizeIfNeeded()
     routeRenderingVisibility()
-    guard window != nil else {
+    guard window != nil, hostedViewIsAttached else {
       focusedPaneContentID = nil
       focusPresentation = nil
       return
@@ -221,13 +225,24 @@ final class TerminalHostContainerView: NSView {
     routeResizeIfNeeded()
   }
 
-  private func installHost(for paneContentID: PaneContentID) {
+  private func installHost(for paneContentID: PaneContentID, takingOwnership: Bool = false) {
     let nextHostedView = registry.hostView(for: paneContentID)
     if hostedView !== nextHostedView {
       focusedPaneContentID = nil
       focusPresentation = nil
+      if hostedViewIsAttached {
+        hostedView?.removeFromSuperview()
+      }
+      hostedView = nil
     }
-    hostedView?.removeFromSuperview()
+    // SwiftUI can update the outgoing host or construct a detached copy after the
+    // replacement has mounted. Only a host entering the window or changing panes
+    // can take the cached terminal from a host that's already mounted.
+    if !takingOwnership, let owner = nextHostedView.superview as? TerminalHostContainerView,
+      owner !== self, owner.window != nil
+    {
+      return
+    }
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()
     }
@@ -235,6 +250,7 @@ final class TerminalHostContainerView: NSView {
     nextHostedView.autoresizingMask = [.width, .height]
     addSubview(nextHostedView)
     hostedView = nextHostedView
+    applyHostedFrame()
     lastResize = nil
     routeResizeIfNeeded()
     routeRenderingVisibility()
@@ -257,20 +273,56 @@ final class TerminalHostContainerView: NSView {
     registry.isLive(paneContentID) && hostedView !== registry.hostView(for: paneContentID)
   }
 
-  private func ensureHostedViewAttached() {
+  private func ensureHostedViewAttached(takingOwnership: Bool = false) {
     guard !hostedViewIsAttached || hostedViewNeedsReplacement else {
       return
     }
-    installHost(for: paneContentID)
+    installHost(for: paneContentID, takingOwnership: takingOwnership)
   }
 
   private func applyHostedFrame() {
-    hostedView?.frame = bounds
+    guard let hostedView, hostedViewIsAttached else { return }
+    if let terminalView = hostedView as? any TerminalPaneHostView {
+      terminalView.updatePaneFrame(bounds, flipped: isFlipped)
+    } else {
+      hostedView.frame = bounds
+    }
+  }
+
+  func splitDividerDidResize() {
+    guard hostedViewIsAttached, isVisible else { return }
+    (hostedView as? any TerminalPaneHostView)?.claimSizeForDividerResize(to: bounds.size)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard let hostedView, hostedViewIsAttached,
+      let terminalView = hostedView as? any TerminalPaneHostView
+    else {
+      super.mouseDown(with: event)
+      return
+    }
+    terminalView.claimSizeForUserInput()
+    window?.makeFirstResponder(hostedView)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    claimSizeFromHostedTerminal()
+    super.rightMouseDown(with: event)
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    claimSizeFromHostedTerminal()
+    super.otherMouseDown(with: event)
+  }
+
+  private func claimSizeFromHostedTerminal() {
+    guard hostedViewIsAttached else { return }
+    (hostedView as? any TerminalPaneHostView)?.claimSizeForUserInput()
   }
 
   private func routeResizeIfNeeded() {
     let size = bounds.size
-    guard size.width > 0, size.height > 0 else {
+    guard hostedViewIsAttached, size.width > 0, size.height > 0 else {
       return
     }
 
@@ -288,6 +340,7 @@ final class TerminalHostContainerView: NSView {
   }
 
   private func routeFocusPresentationIfNeeded() {
+    guard hostedViewIsAttached else { return }
     let desiredPresentation = TerminalHostFocusPresentation(
       paneContentID: paneContentID,
       isFocused: isFocused

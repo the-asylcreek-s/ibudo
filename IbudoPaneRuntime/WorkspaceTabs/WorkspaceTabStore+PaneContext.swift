@@ -188,3 +188,33 @@ extension WorkspaceTabStore {
   }
 
 }
+
+extension PaneContentRecord {
+  mutating func preserveViewerState(
+    from previous: PaneContentRecord, savedTerminalDirectory: String?, savedPaneTitle: String?
+  ) {
+    guard kind == previous.kind else { return }
+    if previous.titleOverride != savedPaneTitle {
+      titleOverride = previous.titleOverride
+    }
+
+    if let live = previous.terminalContext {
+      if live.reportedCWD != savedTerminalDirectory {
+        terminalContext?.reportedCWD = live.reportedCWD
+      }
+      terminalContext?.shellIntegrationStatus = live.shellIntegrationStatus
+    }
+    if let live = previous.sshTerminalContext, var restored = sshTerminalContext {
+      // SSH reports are viewer-local and never enter session rows.
+      restored.reportedRemoteCWD = live.reportedRemoteCWD
+      restored.processState = live.processState
+      restored.startupProgress = live.startupProgress
+      restored.remoteConnectionGeneration = live.remoteConnectionGeneration
+      restored.updateRemoteCapabilitySessionID(live.remoteCapabilitySessionID)
+      restored.remoteCapabilityState = live.remoteCapabilityState
+      restored.remoteCapabilityDiagnostic = live.remoteCapabilityDiagnostic
+      restored.remoteCapabilitySummary = live.remoteCapabilitySummary
+      sshTerminalContext = restored
+    }
+  }
+}

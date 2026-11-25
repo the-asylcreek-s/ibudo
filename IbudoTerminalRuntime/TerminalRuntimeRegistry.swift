@@ -16,6 +16,7 @@ struct PendingSSHRemoteCWDTransition {
 
 @MainActor
 public final class TerminalRuntimeRegistry {
+  public var deferUserCloseToLayout: ((PaneContentID) -> Bool)?
   internal let imagePasteCoordinator = SSHImagePasteCoordinator()
   internal let adapter: TerminalRuntimeAdapter
   internal let pasteboard: TerminalPasteboard
@@ -399,6 +400,19 @@ public final class TerminalRuntimeRegistry {
   ) -> TerminalPrepareResult {
     if let entry = entries[request.paneContentID], entry.state != .destroyed {
       return entry.prepareResult
+    }
+
+    if let serverAdapter = adapter as? GhosttyTerminalRuntimeAdapter,
+      !serverAdapter.serverConnection.isLocal
+    {
+      // Even discarding an SSHOwnedConnection runs the viewer's ssh executable.
+      let result = TerminalPrepareResult(
+        handleID: request.paneContentID, paneContentID: request.paneContentID,
+        state: .failed, failureCode: .terminalRuntimeUnavailable)
+      entries[request.paneContentID] = Entry(
+        paneContentID: request.paneContentID, state: .failed, workspaceTabID: request.workspaceTabID,
+        failureCode: .terminalRuntimeUnavailable, prepareResult: result, isSSH: true)
+      return result
     }
 
     entries[request.paneContentID] = Entry(

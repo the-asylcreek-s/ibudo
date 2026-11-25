@@ -246,8 +246,11 @@ public struct WorkspaceTabActionHandlers: Sendable {
 public struct SessionRestoreDiagnosticActionHandlers: Sendable {
   public let resetSessionRestore: ActionHandler
 
-  public init(resetSessionRestore: @escaping ActionHandler) {
+  public let resetAsync: AsyncActionHandler?
+
+  public init(resetSessionRestore: @escaping ActionHandler, resetAsync: AsyncActionHandler? = nil) {
     self.resetSessionRestore = resetSessionRestore
+    self.resetAsync = resetAsync
   }
 
   public static let unavailable = SessionRestoreDiagnosticActionHandlers(

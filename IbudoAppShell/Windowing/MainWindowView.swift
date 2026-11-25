@@ -16,6 +16,7 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let imagePastePresentation: ImagePastePresentation?
+  private let sessionLayoutUnsaved: () -> Bool
   private let leaderKeyIsPending: (String?) -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -27,6 +28,12 @@ public struct MainWindowView: View {
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
+  private let workspaceGraphID: UUID?
+  private let workspaceActionsAvailable: Bool
+  private let workspacePanelOwner: AnyHashable?
+  private let unavailableWorkspacePanels: Set<PanelModeID>
+  private let unavailableWorkspacePanelActions: Set<ActionID>
+  private let workspaceActivityController: ActivityDiagnosticsPanelController?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
@@ -92,6 +99,13 @@ public struct MainWindowView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,
+    workspaceGraphID: UUID? = nil,
+    workspaceActionsAvailable: Bool = true,
+    workspacePanelOwner: AnyHashable? = nil,
+    unavailableWorkspacePanels: Set<PanelModeID> = [],
+    unavailableWorkspacePanelActions: Set<ActionID> = [],
+    workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
+    sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -238,6 +252,7 @@ public struct MainWindowView: View {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.imagePastePresentation = imagePastePresentation
+    self.sessionLayoutUnsaved = sessionLayoutUnsaved
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -247,6 +262,12 @@ public struct MainWindowView: View {
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
+    self.workspaceGraphID = workspaceGraphID
+    self.workspaceActionsAvailable = workspaceActionsAvailable
+    self.workspacePanelOwner = workspacePanelOwner
+    self.unavailableWorkspacePanels = unavailableWorkspacePanels
+    self.unavailableWorkspacePanelActions = unavailableWorkspacePanelActions
+    self.workspaceActivityController = workspaceActivityController
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
@@ -310,6 +331,7 @@ public struct MainWindowView: View {
           consumeImagePasteActivityEvent: {
             imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
           },
+          sessionLayoutUnsaved: sessionLayoutUnsaved,
           leaderKeyIsPending: {
             leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
           },
@@ -321,6 +343,12 @@ public struct MainWindowView: View {
           dispatchComposerAction: dispatchComposerAction,
           recordComposerFocusTrace: recordComposerFocusTrace,
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
+          workspaceGraphID: workspaceGraphID,
+          workspaceActionsAvailable: workspaceActionsAvailable,
+          workspacePanelOwner: workspacePanelOwner,
+          unavailableWorkspacePanels: unavailableWorkspacePanels,
+          unavailableWorkspacePanelActions: unavailableWorkspacePanelActions,
+          workspaceActivityController: workspaceActivityController,
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
           fileTreePanelPresentation: fileTreePanelPresentation,

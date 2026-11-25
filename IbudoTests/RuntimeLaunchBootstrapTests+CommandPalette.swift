@@ -355,6 +355,9 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.runSelected()
 
+    await runtime.waitForPendingCommandUsageWrites()
+    XCTAssertEqual(try runtime.commandUsageStore.usageEntry(actionID: row.usageID)?.useCount, 1)
+
     let previewPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )

@@ -133,11 +133,11 @@ final class FileTreeRuntimeModel {
   }
 
   @discardableResult
-  func revalidateRootAndExpandedDirectories() async -> Bool {
+  func revalidateRootAndExpandedDirectories(forFileWatch: Bool = false) async -> Bool {
     guard let rootContext = state.rootContext else {
       return false
     }
-    let rootResult = await loadResult(directoryPath: rootContext.rootPath)
+    let rootResult = await loadResult(directoryPath: rootContext.rootPath, forFileWatch: forFileWatch)
     guard rootResult.loadedSuccessfully, hasSameLoadIdentity(as: rootContext) else {
       return rootResult.accepted
     }
@@ -145,10 +145,10 @@ final class FileTreeRuntimeModel {
       guard hasSameLoadIdentity(as: rootContext) else {
         return rootResult.accepted
       }
-      guard shouldRevalidateCachedExpandedDirectory(path: directoryPath) else {
+      guard shouldRevalidateExpandedDirectory(path: directoryPath) else {
         continue
       }
-      await refresh(path: directoryPath)
+      _ = await loadResult(directoryPath: directoryPath, forFileWatch: forFileWatch)
     }
     return true
   }
@@ -171,7 +171,22 @@ final class FileTreeRuntimeModel {
 
   @discardableResult
   func refreshForFileWatch(path: String) async -> Bool {
-    await loadForFileWatch(directoryPath: path)
+    await loadResult(directoryPath: path, forFileWatch: true).loadedSuccessfully
+  }
+
+  func invalidateDirectoryListings(for event: LocalFileWatchEvent) {
+    guard !event.invalidatedDirectories.isEmpty else { return }
+    let paths = state.directoryStates.keys.filter(event.invalidatesDirectory(at:))
+    for path in paths {
+      state.directoryStates[path] = nil
+      state.refreshIdentities[path] = nil
+      state.refreshFailures[path] = nil
+      currentRequestIdentities[path] = nil
+      if path == state.rootContext?.rootPath {
+        state.directoryState = .idle
+      }
+    }
+    presentationRetention.invalidateListings(where: event.invalidatesDirectory(at:))
   }
 
   func close() {
@@ -193,26 +208,16 @@ final class FileTreeRuntimeModel {
     cacheCurrentPresentation()
   }
 
-  @discardableResult
-  func shouldLoadExpandedDirectory(path: String) -> Bool {
-    guard let rootContext = state.rootContext else {
-      return false
-    }
-    let directoryPath: String
-    do {
-      directoryPath = try FileTreePolicy.validateLocalAbsolutePath(path)
-      guard try FileTreePolicy.isLexicallyContained(path: directoryPath, root: rootContext.rootPath)
-      else {
-        return false
-      }
-    } catch {
-      return false
-    }
-    switch state.directoryStates[directoryPath] {
-    case nil, .idle, .failed, .unavailable:
-      return currentRequestIdentities[directoryPath] == nil
-    case .loading, .loaded:
-      return false
+  func loadOpenedDirectory(path: String) async {
+    guard let rootContext = state.rootContext else { return }
+    // A collapsed branch does not receive watch refreshes. Revalidate its
+    // listings when they become visible again, keeping cached rows on screen.
+    let directories = [path] + expandedDirectoryPathsForReload().filter { $0.hasPrefix(path + "/") }
+    for directory in directories {
+      guard hasSameLoadIdentity(as: rootContext) else { return }
+      guard isExpandedDirectoryPath(directory) else { continue }
+      // A pending request may have read the directory before it was collapsed.
+      _ = await loadResult(directoryPath: directory, forFileWatch: hasAcceptedListing(at: directory))
     }
   }
 
@@ -245,22 +250,24 @@ final class FileTreeRuntimeModel {
   }
 
   func isExpandedDirectoryPath(_ path: String) -> Bool {
-    presentationRetention.isExpandedDirectoryPath(
+    guard let rootPath = state.rootContext?.rootPath else { return false }
+    return FileTreePolicy.isExpandedDirectoryPath(
       path,
-      rootPath: state.rootContext?.rootPath,
+      rootPath: rootPath,
       expandedEntryIDs: state.expandedEntryIDs
     )
   }
 
-  private func shouldRevalidateCachedExpandedDirectory(path: String) -> Bool {
-    guard
-      currentRequestIdentities[path] == nil,
-      isExpandedDirectoryPath(path),
-      case .loaded = state.directoryStates[path]
-    else {
+  private func shouldRevalidateExpandedDirectory(path: String) -> Bool {
+    guard currentRequestIdentities[path] == nil, isExpandedDirectoryPath(path) else {
       return false
     }
-    return true
+    switch state.directoryStates[path] {
+    case nil, .loaded:
+      return true
+    default:
+      return false
+    }
   }
 
   @discardableResult
@@ -278,20 +285,33 @@ final class FileTreeRuntimeModel {
   }
 
   @discardableResult
-  func apply(_ result: LocalFileTreeListResult) -> Bool {
+  func apply(_ result: LocalFileTreeListResult, forFileWatch: Bool = false) -> Bool {
     guard let identity = result.identity, accepts(identity) else {
       clearTransientActivity(for: result.identity)
       traceStaleResult(result.identity)
       return false
     }
 
+    let path = identity.directoryPath
+    currentRequestIdentities[path] = nil
+    if forFileWatch,
+      state.refreshIdentities[path] == nil,
+      state.refreshFailures[path] == nil,
+      case .loaded(let currentListing, _) = state.directoryStates[path],
+      case .loaded(let refreshedListing, _) = result.state,
+      currentListing == refreshedListing
+    {
+      traceLoadCompleted(result)
+      recordVisibleFailure(result)
+      return true
+    }
+
     let acceptedState = acceptedDirectoryState(for: result)
-    state.directoryStates[identity.directoryPath] = acceptedState
+    state.directoryStates[path] = acceptedState
     if identity.directoryPath == identity.rootPath {
       state.directoryState = acceptedState
     }
-    currentRequestIdentities[identity.directoryPath] = nil
-    state.refreshIdentities[identity.directoryPath] = nil
+    state.refreshIdentities[path] = nil
     traceLoadCompleted(result)
     traceRootUnavailableResult(result)
     recordVisibleFailure(result)
@@ -332,11 +352,9 @@ final class FileTreeRuntimeModel {
     await loadResult(directoryPath: directoryPath).accepted
   }
 
-  private func loadForFileWatch(directoryPath: String) async -> Bool {
-    await loadResult(directoryPath: directoryPath).loadedSuccessfully
-  }
-
-  private func loadResult(directoryPath: String) async -> FileTreeRuntimeLoadResult {
+  private func loadResult(
+    directoryPath: String, forFileWatch: Bool = false
+  ) async -> FileTreeRuntimeLoadResult {
     guard let rootContext = state.rootContext else {
       return FileTreeRuntimeLoadResult(accepted: false, loadedSuccessfully: false)
     }
@@ -365,8 +383,11 @@ final class FileTreeRuntimeModel {
     )
 
     currentRequestIdentities[directoryPath] = identity
-    state.refreshIdentities[directoryPath] = identity
-    if !hasAcceptedListing(at: directoryPath) {
+    let hasListing = hasAcceptedListing(at: directoryPath)
+    if !forFileWatch || !hasListing {
+      state.refreshIdentities[directoryPath] = identity
+    }
+    if !hasListing {
       state.directoryStates[directoryPath] = .loading(identity)
       if directoryPath == rootContext.rootPath {
         state.directoryState = .loading(identity)
@@ -380,7 +401,7 @@ final class FileTreeRuntimeModel {
     } else {
       result = await loader(request)
     }
-    let accepted = apply(result)
+    let accepted = apply(result, forFileWatch: forFileWatch)
     return FileTreeRuntimeLoadResult(
       accepted: accepted,
       loadedSuccessfully: accepted && result.loadedSuccessfully
@@ -680,15 +701,8 @@ extension FileTreeRuntimeModel {
     guard !entryID.rawValue.isEmpty else {
       return nil
     }
-    let absolutePath = URL(fileURLWithPath: rootPath, isDirectory: true)
-      .appendingPathComponent(entryID.rawValue, isDirectory: true)
-      .standardizedFileURL
-      .path
-    guard (try? FileTreePolicy.isLexicallyContained(path: absolutePath, root: rootPath)) == true
-    else {
-      return nil
-    }
-    return absolutePath
+    let path = (rootPath as NSString).appendingPathComponent(entryID.rawValue)
+    return try? LocalFileLocation(path: path, rootPath: rootPath).path
   }
 
   private func traceStaleResult(_ identity: FileTreeRequestIdentity?) {

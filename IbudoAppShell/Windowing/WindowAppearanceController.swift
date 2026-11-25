@@ -73,6 +73,12 @@ public final class WindowAppearanceController {
     to window: NSWindow?,
     workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel = { .placeholder },
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel = { .placeholder },
+    workspaceGraphID: @escaping @MainActor () -> UUID? = { nil },
+    dispatchRemoteWorkspaceAction: (
+      @MainActor (
+        WorkspaceSwitcherAction, ActionDispatchConfirmation
+      ) -> ActionDispatchResult
+    )? = nil,
     onWorkspaceTabDragCancelled:
       @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in },
     dispatchWorkspaceAction:
@@ -126,6 +132,8 @@ public final class WindowAppearanceController {
         backgroundColor: Self.resolvedTitlebarBackground(for: plan.backgroundColor),
         workspaceSwitcherModel: workspaceSwitcherModel,
         workspaceTabStripModel: workspaceTabStripModel,
+        workspaceGraphID: workspaceGraphID,
+        dispatchRemoteWorkspaceAction: dispatchRemoteWorkspaceAction,
         dispatchWorkspaceAction: dispatchWorkspaceAction,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         onDragCancelled: onWorkspaceTabDragCancelled
@@ -160,7 +168,7 @@ public final class WindowAppearanceController {
 
   @MainActor
   public func refreshAppManagedTitlebarAccessory(for window: NSWindow?) {
-    guard let window else { return }
+    guard let window = window?.sheetParent ?? window else { return }
     Self.appManagedTitlebarAccessoryCoordinators[ObjectIdentifier(window)]?.refresh()
   }
 

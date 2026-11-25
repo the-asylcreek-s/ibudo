@@ -14,13 +14,13 @@ final class GhosttySurfaceHarness {
     private static var isOccupied = false
     private static var waiters: [CheckedContinuation<Void, Never>] = []
 
-    static func make() async -> GhosttySurfaceHarness {
+    static func make(suppressFileExportPaste: Bool = false) async -> GhosttySurfaceHarness {
         if isOccupied {
             await withCheckedContinuation { waiters.append($0) }
         } else {
             isOccupied = true
         }
-        return GhosttySurfaceHarness()
+        return GhosttySurfaceHarness(suppressFileExportPaste: suppressFileExportPaste)
     }
 
     /// Hands the turn straight to the next waiter, so it stays occupied.
@@ -38,7 +38,7 @@ final class GhosttySurfaceHarness {
     private let outbound = LockedBytes()
     private var holdsTurn = true
 
-    private init() {
+    private init(suppressFileExportPaste: Bool) {
         let outbound = outbound
         session = InMemoryTerminalSession(
             write: { outbound.append($0) },
@@ -56,7 +56,9 @@ final class GhosttySurfaceHarness {
                 ),
             )
         }
-        coordinator.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+        coordinator.configuration = TerminalSurfaceOptions(
+            backend: .inMemory(session), suppressFileExportPaste: suppressFileExportPaste,
+        )
         coordinator.controller = TerminalController()
         if coordinator.surface == nil {
             Issue.record("surface must build for the harness")

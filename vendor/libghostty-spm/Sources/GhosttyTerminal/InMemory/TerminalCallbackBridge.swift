@@ -18,6 +18,14 @@ final class TerminalCallbackBridge {
     weak var delegate: (any TerminalSurfaceViewDelegate)?
     /// Raw surface pointer for use in C callbacks (e.g. clipboard).
     nonisolated(unsafe) var rawSurface: ghostty_surface_t?
+    private let clipboardReadPolicyLock = NSLock()
+    private nonisolated(unsafe) var _clipboardReadPolicy: (@Sendable () -> Bool)?
+
+    nonisolated var clipboardReadPolicy: (@Sendable () -> Bool)? {
+        get { clipboardReadPolicyLock.withLock { _clipboardReadPolicy } }
+        set { clipboardReadPolicyLock.withLock { _clipboardReadPolicy = newValue } }
+    }
+
     var scrollbar: TerminalScrollbar?
     /// The scrollbar changed: system scrolling sizes its scroll view by it.
     var onScrollbarChange: (() -> Void)?

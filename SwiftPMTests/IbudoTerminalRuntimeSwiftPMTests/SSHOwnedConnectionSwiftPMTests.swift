@@ -24,7 +24,7 @@ struct SSHOwnedConnectionSwiftPMTests {
     let wrapper = connection.invocation(session: base)
     let script = try #require(wrapper.arguments.last)
     let ownerLine = try #require(script.split(separator: "\n").first { $0.contains("</dev/tty &") })
-    #expect(!ownerLine.contains("-F"))
+    #expect(!ownerLine.split(separator: " ").contains("'-F'"))
     #expect(script.contains("ProxyCommand=\(command)"))
   }
 

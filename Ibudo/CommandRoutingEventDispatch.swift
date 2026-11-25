@@ -326,7 +326,8 @@ extension CommandRoutingLaunchBootstrap {
       }
     },
     makeMonitor: CommandRoutingMonitorFactory = { route, eventFilter in
-      AppShortcutMonitor(route: route, eventFilter: eventFilter,
+      AppShortcutMonitor(
+        route: route, eventFilter: eventFilter,
         handleUnadapted: dispatchUnadaptedPaletteEvent)
     },
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
@@ -392,7 +393,9 @@ extension CommandRoutingLaunchBootstrap {
 
   static func dispatchUnadaptedPaletteEvent(_ event: NSEvent) -> Bool {
     if paletteAlreadyConsumed(event) { return true }
-    guard event.type == .keyDown, CommandPaletteKeyboardInput.owns(event.window) else { return false }
+    guard event.type == .keyDown, CommandPaletteKeyboardInput.owns(event.window) else {
+      return false
+    }
     recordKeyboardMenuFallbackHandled(event, paletteOwned: true)
     return CommandPaletteKeyboardInput.handleUnadapted(event)
   }
@@ -415,43 +418,81 @@ extension CommandRoutingLaunchBootstrap {
     source: String,
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
     confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
-    postDispatchObserver: ActionPostDispatchObserver? = nil
+    postDispatchObserver: ActionPostDispatchObserver? = nil,
+    reportsRemoteRefusal: Bool = true,
+    showRemoteRefusal: (@MainActor (String) -> Void)? = nil
   ) -> ActionDispatchResult {
-    let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime,
-        source: source,
-        tracing: tracing
-      )
+    let shownWorkspace = runtime.captureWorkspaceActionTarget()
+    let target = RemoteServersRuntime.actionTarget ?? shownWorkspace
+    let isStillShown: @MainActor () -> Bool = {
+      shownWorkspace?.isSameOwner(as: runtime.captureWorkspaceActionTarget()) ?? true
     }
-    if !SSHSecretInsertionActionID.contains(request.id) {
-      postDispatchObserver?(request, result)
+    let showRefusal: @MainActor (String) -> Void = { reason in
+      guard reportsRemoteRefusal, isStillShown() else { return }
+      if let showRemoteRefusal {
+        showRemoteRefusal(reason)
+      } else {
+        presentRemoteWorkspaceRefusal(reason, isStillShown: isStillShown)
+      }
     }
+    return RemoteServersRuntime.$actionTarget.withValue(target) {
+      let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: context,
+          runtime: runtime,
+          source: source,
+          tracing: tracing
+        )
+      }
+      if !SSHSecretInsertionActionID.contains(request.id) {
+        postDispatchObserver?(request, result)
+      }
 
-    guard case .requiresConfirmation(let prompt) = result else {
-      return result
-    }
+      guard case .requiresConfirmation(let prompt) = result else {
+        reportRemoteWorkspaceRefusal(result, target: target, show: showRefusal)
+        return result
+      }
 
-    guard confirmAction(prompt, request, context) else {
-      return result
-    }
+      guard confirmAction(prompt, request, context) else {
+        return result
+      }
 
-    let confirmedResult = runtime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime,
-        source: source,
-        confirmation: .confirmed(prompt.id),
-        tracing: tracing
-      )
+      let confirmedResult = runtime.dispatchSuppressingActionMediatedObservations(request) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: context,
+          runtime: runtime,
+          source: source,
+          confirmation: .confirmed(prompt.id),
+          tracing: tracing
+        )
+      }
+      if !SSHSecretInsertionActionID.contains(request.id) {
+        postDispatchObserver?(request, confirmedResult)
+      }
+      reportRemoteWorkspaceRefusal(confirmedResult, target: target, show: showRefusal)
+      return confirmedResult
     }
-    if !SSHSecretInsertionActionID.contains(request.id) {
-      postDispatchObserver?(request, confirmedResult)
+  }
+
+  static func reportRemoteWorkspaceRefusal(
+    _ result: ActionDispatchResult, target: RemoteServersRuntime.ActionTarget?,
+    show: @MainActor (String) -> Void
+  ) {
+    guard target?.isLocal == false, case .unavailable(let refusal) = result,
+      refusal.isRemoteWorkspaceRefusal
+    else { return }
+    show(refusal.reason)
+  }
+
+  private static func presentRemoteWorkspaceRefusal(
+    _ reason: String, isStillShown: @escaping @MainActor () -> Bool
+  ) {
+    Task {
+      await ImagePasteNotificationService.shared.notifyRemoteActionUnavailable(
+        message: reason, isStillShown: isStillShown)
     }
-    return confirmedResult
   }
 
   @MainActor

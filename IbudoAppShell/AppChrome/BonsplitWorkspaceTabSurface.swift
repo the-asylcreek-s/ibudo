@@ -47,12 +47,14 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   let closePaneContent: (PaneContentID) -> PaneContentCloseResult
   let recordDirectCloseMutation: () -> Void
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
-  let dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  var dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   @ObservationIgnored public var confirmAction: ActionConfirmationRequester
   @ObservationIgnored private var interactionFocusRealizedHandler:
     ((PaneContentID, String) -> Void)?
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
+  var isRetiredFromLayout = false
+  var installedGeometryRoot: SerializedSplitLayoutNode?
   var paneIDMap: [PaneID: PaneSlotID] = [:]
   var tabIDMap: [TabID: PaneContentID] = [:]
   var contentByID: [PaneContentID: PaneContentRecord] = [:]
@@ -73,6 +75,21 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
   public func setActive(_ isActive: Bool) {
     controller.isInteractive = isActive
+  }
+
+  public func retireFromLayout() {
+    setActive(false)
+    isRetiredFromLayout = true
+    cancelPendingInteractionFocus()
+    bindInteractionFocusRealizedHandler(nil)
+    controller.delegate = nil
+    dispatchAction = { _, _ in
+      .unavailable(ActionUnavailable(reason: "Workspace tab removed", diagnosticCode: "tab_not_found"))
+    }
+    paneIDMap.removeAll()
+    tabIDMap.removeAll()
+    contentByID.removeAll()
+    knownSlotRecordsByID.removeAll()
   }
 
   public func setKeyboardFocusedPaneContentID(_ paneContentID: PaneContentID?) {

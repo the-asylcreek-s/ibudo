@@ -1,0 +1,40 @@
+diff --git a/include/ghostty.h b/include/ghostty.h
+--- a/include/ghostty.h
++++ b/include/ghostty.h
+@@ -1250,4 +1250,5 @@
+ GHOSTTY_API void ghostty_surface_set_focus(ghostty_surface_t, bool);
+ GHOSTTY_API void ghostty_surface_set_occlusion(ghostty_surface_t, bool);
++GHOSTTY_API void ghostty_surface_set_suppress_file_export_paste(ghostty_surface_t, bool);
+ GHOSTTY_API void ghostty_surface_set_size(ghostty_surface_t, uint32_t, uint32_t);
+ GHOSTTY_API ghostty_surface_size_s ghostty_surface_size(ghostty_surface_t);
+diff --git a/src/Surface.zig b/src/Surface.zig
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -78,4 +78,7 @@
+ rt_app: *apprt.runtime.App,
+ rt_surface: *apprt.runtime.Surface,
++
++/// The shell may be on a different machine from exported files.
++suppress_file_export_paste: bool = false,
+
+ /// The font structures
+@@ -5982,4 +5985,6 @@
+     write_screen: input.Binding.Action.WriteScreen,
+ ) !void {
++    if (self.suppress_file_export_paste and write_screen.action == .paste) return;
++
+     // Create a temporary directory to store our scrollback.
+     var tmp_dir = try internal_os.TempDir.init();
+diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
+--- a/src/apprt/embedded.zig
++++ b/src/apprt/embedded.zig
+@@ -2213,4 +2213,9 @@
+     }
+
++    /// Prevent bindings from inserting paths of locally exported files into terminal input.
++    export fn ghostty_surface_set_suppress_file_export_paste(surface: *Surface, suppress: bool) void {
++        surface.core_surface.suppress_file_export_paste = suppress;
++    }
++
+     /// Update the occlusion state of a surface.
+     export fn ghostty_surface_set_occlusion(surface: *Surface, visible: bool) void {

@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -15,45 +16,37 @@ import XCTest
 extension AppShellWorkspaceTabIntegrationTests {
   func testWorkspaceSwitcherModelProjectionRendersWorkspaceOrderAndSelection() {
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "base",
-          index: 1,
           name: "base",
-          isSelected: false,
           isDefault: true
         ),
-        WorkspaceSwitcherItem(
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: true,
           isDefault: false
         ),
       ],
       selectedWorkspaceID: "workspace-1"
     )
 
-    XCTAssertEqual(model.items.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(model.items.map(\.id.resourceID), ["base", "workspace-1"])
     XCTAssertEqual(model.selectedItem?.name, "Feature")
     XCTAssertEqual(model.closedButtonTitle, "2 Feature")
   }
 
   func testWorkspaceSwitcherRowsExposeDefaultAndNonDefaultControls() {
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "base",
-          index: 1,
           name: "base",
-          isSelected: true,
           isDefault: true
         ),
-        WorkspaceSwitcherItem(
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: false,
           isDefault: false
         ),
       ],
@@ -66,36 +59,36 @@ extension AppShellWorkspaceTabIntegrationTests {
 
   func testWorkspaceSwitcherCreateAppearsAfterWorkspaceRows() {
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "base",
-          index: 1,
           name: "base",
-          isSelected: true,
           isDefault: true
         )
       ],
       selectedWorkspaceID: "base"
     )
 
-    XCTAssertEqual(model.menuEntries, [.workspace("base"), .createWorkspace])
+    XCTAssertEqual(
+      model.menuEntries,
+      [
+        .workspace(localWorkspace("base")), .footerAction(.create(serverID: "local")),
+        .footerAction(.addServer),
+      ]
+    )
   }
 
   func testWorkspaceSwitcherDispatchHelpersEmitExactActionRequests() {
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "base",
-          index: 1,
           name: "base",
-          isSelected: true,
           isDefault: true
         ),
-        WorkspaceSwitcherItem(
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: false,
           isDefault: false
         ),
       ],
@@ -103,10 +96,14 @@ extension AppShellWorkspaceTabIntegrationTests {
     )
     let recorder = ActionRequestRecorder()
 
-    _ = model.createWorkspace(dispatch: recorder.record)
-    _ = model.selectWorkspace("workspace-1", dispatch: recorder.record)
-    _ = model.renameWorkspace("workspace-1", name: " Renamed ", dispatch: recorder.record)
-    _ = model.deleteWorkspace("workspace-1", dispatch: recorder.record)
+    let workspace = localWorkspace("workspace-1")
+    let actions: [WorkspaceSwitcherAction] = [
+      .create(serverID: "local"), .select(workspace), .rename(workspace, name: " Renamed "),
+      .delete(workspace),
+    ]
+    for action in actions {
+      _ = model.perform(action) { request, _ in recorder.record(request) }
+    }
 
     XCTAssertEqual(
       recorder.requests,
@@ -124,12 +121,10 @@ extension AppShellWorkspaceTabIntegrationTests {
 
   func testWorkspaceSwitcherRenameIgnoresEmptyTrimmedName() {
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: true,
           isDefault: false
         )
       ],
@@ -137,9 +132,13 @@ extension AppShellWorkspaceTabIntegrationTests {
     )
     let recorder = ActionRequestRecorder()
 
-    let result = model.renameWorkspace("workspace-1", name: " \n ", dispatch: recorder.record)
+    let result = model.perform(.rename(localWorkspace("workspace-1"), name: " \n ")) {
+      request, _ in recorder.record(request)
+    }
 
-    XCTAssertNil(result)
+    guard case .unavailable = result else {
+      return XCTFail("Expected blank name to be unavailable")
+    }
     XCTAssertTrue(recorder.requests.isEmpty)
   }
 
@@ -189,19 +188,19 @@ extension AppShellWorkspaceTabIntegrationTests {
 
     var failedState = WorkspaceSwitcherViewState(
       isPopoverPresented: true,
-      renamingWorkspaceID: "workspace-1"
+      renamingWorkspaceID: localWorkspace("workspace-1")
     )
     failedState.finishRename(.failed(failure))
     var unavailableState = WorkspaceSwitcherViewState(
       isPopoverPresented: true,
-      renamingWorkspaceID: "workspace-1"
+      renamingWorkspaceID: localWorkspace("workspace-1")
     )
     unavailableState.finishRename(.unavailable(unavailable))
 
     XCTAssertTrue(failedState.isPopoverPresented)
-    XCTAssertEqual(failedState.renamingWorkspaceID, "workspace-1")
+    XCTAssertEqual(failedState.renamingWorkspaceID, localWorkspace("workspace-1"))
     XCTAssertTrue(unavailableState.isPopoverPresented)
-    XCTAssertEqual(unavailableState.renamingWorkspaceID, "workspace-1")
+    XCTAssertEqual(unavailableState.renamingWorkspaceID, localWorkspace("workspace-1"))
     XCTAssertEqual(model, workspaceSwitcherModel())
   }
 
@@ -275,19 +274,15 @@ extension AppShellWorkspaceTabIntegrationTests {
       destructive: true
     )
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "base",
-          index: 1,
           name: "base",
-          isSelected: false,
           isDefault: true
         ),
-        WorkspaceSwitcherItem(
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: true,
           isDefault: false
         ),
       ],
@@ -296,10 +291,10 @@ extension AppShellWorkspaceTabIntegrationTests {
     let before = model
     var confirmations: [ActionDispatchConfirmation] = []
 
-    let result = model.deleteWorkspace(
-      "workspace-1",
+    let result = model.perform(
+      .delete(localWorkspace("workspace-1")),
       confirmation: .none,
-      dispatch: { _, confirmation in
+      dispatchLocal: { _, confirmation in
         confirmations.append(confirmation)
         return .requiresConfirmation(prompt)
       }
@@ -318,12 +313,10 @@ extension AppShellWorkspaceTabIntegrationTests {
       destructive: true
     )
     let model = WorkspaceSwitcherModel(
-      items: [
-        WorkspaceSwitcherItem(
+      localWorkspaces: [
+        .init(
           id: "workspace-1",
-          index: 2,
           name: "Feature",
-          isSelected: true,
           isDefault: false
         )
       ],
@@ -331,25 +324,27 @@ extension AppShellWorkspaceTabIntegrationTests {
     )
     var calls: [(ActionRequest, ActionDispatchConfirmation)] = []
 
-    _ = model.deleteWorkspace(
-      "workspace-1",
+    _ = model.perform(
+      .delete(localWorkspace("workspace-1")),
       confirmation: .none,
-      dispatch: { request, confirmation in
+      dispatchLocal: { request, confirmation in
         calls.append((request, confirmation))
         return .requiresConfirmation(prompt)
       }
     )
-    _ = model.deleteWorkspace(
-      "workspace-1",
+    _ = model.perform(
+      .delete(localWorkspace("workspace-1")),
       confirmation: .confirmed(prompt.id),
-      dispatch: { request, confirmation in
+      dispatchLocal: { request, confirmation in
         calls.append((request, confirmation))
         return .succeeded(ActionDispatchReceipt(actionID: "workspace.delete"))
       }
     )
 
-    XCTAssertEqual(
-      calls.map(\.0), Array(repeating: model.deleteWorkspaceRequest("workspace-1"), count: 2))
+    let request = ActionRequest(
+      id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")]
+    )
+    XCTAssertEqual(calls.map(\.0), [request, request])
     XCTAssertEqual(calls.map(\.1), [.none, .confirmed(prompt.id)])
   }
 
@@ -373,6 +368,74 @@ extension AppShellWorkspaceTabIntegrationTests {
       projection.workspaceSwitcherModel?.items.map(\.name), ["base", "Feature", "Docs"])
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedWorkspaceID, "workspace-1")
     XCTAssertEqual(projection.workspaceSwitcherModel?.selectedItem?.name, "Feature")
+  }
+
+  func testWorkspaceSwitcherRefreshesInactiveWorkspaceNameFromRenameSheet() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Workspace 2")
+    _ = runtime.selectWorkspace("base")
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      workspaceSwitcherModelProvider: { runtime.workspaceStore.workspaceSwitcherModel() }
+    )
+    let controller = WindowAppearanceController(recorder: InMemoryLifecycleRecorder())
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    controller.apply(
+      to: window,
+      workspaceSwitcherModel: { projection.workspaceSwitcherModel ?? .placeholder },
+      workspaceTabStripModel: { projection.model }
+    )
+    let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.first)
+    let hostingView = try XCTUnwrap(
+      accessory.view as? NSHostingView<TitlebarWorkspaceNavigationView>
+    )
+    XCTAssertEqual(
+      hostingView.rootView.workspaceSwitcherModel.items.map(\.name),
+      [
+        "base", "Workspace 2",
+      ])
+
+    let sheet = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 280, height: 100),
+      styleMask: [.titled], backing: .buffered, defer: false
+    )
+    window.beginSheet(sheet)
+    defer { window.endSheet(sheet) }
+    XCTAssertTrue(sheet.sheetParent === window)
+    let observer = makeWorkspaceTabDispatchObserver(
+      projectionProvider: { projection },
+      onProjectionRefresh: {
+        controller.refreshAppManagedTitlebarAccessory(for: sheet)
+      }
+    )
+    let result = hostingView.rootView.workspaceSwitcherModel.perform(
+      .rename(localWorkspace("workspace-1"), name: "renamed146"), confirmation: .none
+    ) { request, confirmation in
+      let result = projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
+        runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
+      }
+      observer(request, result)
+      return result
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.rename")))
+    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.name), ["base", "renamed146"])
+    XCTAssertEqual(hostingView.rootView.workspaceSwitcherModel.selectedWorkspaceID, "base")
+    XCTAssertEqual(
+      hostingView.rootView.workspaceSwitcherModel.items.map(\.name),
+      [
+        "base", "renamed146",
+      ])
   }
 
   func testWorkspaceSwitcherDeletePromptCancelLeavesRuntimeProjectionStateUnchanged() throws {
@@ -401,7 +464,7 @@ extension AppShellWorkspaceTabIntegrationTests {
     let switcherBefore = projection.workspaceSwitcherModel
     let surfaceBefore = try XCTUnwrap(projection.selectedBonsplitSurface())
 
-    let result = model.deleteWorkspace("workspace-1", confirmation: .none) {
+    let result = model.perform(.delete(localWorkspace("workspace-1")), confirmation: .none) {
       request, confirmation in
       projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
         runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
@@ -442,7 +505,7 @@ extension AppShellWorkspaceTabIntegrationTests {
     )
     let model = try XCTUnwrap(projection.workspaceSwitcherModel)
 
-    let firstResult = model.deleteWorkspace("workspace-1", confirmation: .none) {
+    let firstResult = model.perform(.delete(localWorkspace("workspace-1")), confirmation: .none) {
       request, confirmation in
       projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
         runtime.actionDispatcher.dispatch($0, context: $1, confirmation: $2)
@@ -452,8 +515,8 @@ extension AppShellWorkspaceTabIntegrationTests {
       return XCTFail("Expected terminal close confirmation")
     }
     adapter.closeResults[paneID] = .closed(paneID)
-    let confirmedResult = model.deleteWorkspace(
-      "workspace-1",
+    let confirmedResult = model.perform(
+      .delete(localWorkspace("workspace-1")),
       confirmation: .confirmed(confirmation.id)
     ) { request, confirmation in
       projection.dispatchWorkspaceAction(request, confirmation: confirmation) {
@@ -466,25 +529,21 @@ extension AppShellWorkspaceTabIntegrationTests {
       adapter.closeRequests.map(\.reason), [.userRequested, .userConfirmed(prompt.id)])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, [paneID])
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
-    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.id), ["base"])
+    XCTAssertEqual(projection.workspaceSwitcherModel?.items.map(\.id.resourceID), ["base"])
   }
 
 }
 private func workspaceSwitcherModel() -> WorkspaceSwitcherModel {
   WorkspaceSwitcherModel(
-    items: [
-      WorkspaceSwitcherItem(
+    localWorkspaces: [
+      .init(
         id: "base",
-        index: 1,
         name: "base",
-        isSelected: true,
         isDefault: true
       ),
-      WorkspaceSwitcherItem(
+      .init(
         id: "workspace-1",
-        index: 2,
         name: "Feature",
-        isSelected: false,
         isDefault: false
       ),
     ],
@@ -592,4 +651,8 @@ private final class ActionRequestRecorder {
     requests.append(request)
     return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }
+}
+
+private func localWorkspace(_ id: String) -> ServerResourceReference {
+  ServerResourceReference(serverID: "local", resourceID: id)
 }

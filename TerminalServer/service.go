@@ -27,11 +27,27 @@ var errIncompatible = errors.New("incompatible local server; restart it to use t
 
 // greet returns the hello of whatever server answers on path, compatible or not.
 func greet(path string) (event, error) {
+	response, conn, err := connectServer(path)
+	if err == nil {
+		conn.Close()
+	}
+	return response, err
+}
+
+func connectServer(path string) (event, *net.UnixConn, error) {
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
-		return event{}, err
+		return event{}, nil, err
 	}
-	defer conn.Close()
+	response, err := readServerHello(conn)
+	if err != nil {
+		conn.Close()
+		return event{}, nil, err
+	}
+	return response, conn.(*net.UnixConn), nil
+}
+
+func readServerHello(conn net.Conn) (event, error) {
 	conn.SetDeadline(time.Now().Add(time.Second))
 	if err := json.NewEncoder(conn).Encode(request{Op: "hello"}); err != nil {
 		return event{}, err
@@ -52,10 +68,14 @@ func probeServer(path string) (event, error) {
 	if err != nil {
 		return event{}, err
 	}
-	if response.ProtocolVersion != protocolVersion || response.ServerID == "" {
+	if !serverCompatible(response) {
 		return event{}, errIncompatible
 	}
 	return response, nil
+}
+
+func serverCompatible(hello event) bool {
+	return hello.ProtocolVersion == protocolVersion && hello.ServerID != ""
 }
 
 // stopServer ends a running server, and with it every shell it owns.
@@ -158,13 +178,13 @@ func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
 }
 
 // ensureServer returns the ID of the server it found or started, and whether that
-// server was built from other sources than this helper or its executable was replaced. With restart, a server
-// that is outdated or incompatible is stopped and replaced instead.
+// server was built from other sources than this helper or its executable was replaced.
+// A restart replaces outdated servers, incompatible servers, and servers from another app bundle.
 func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
-	return ensureServerWith(socketPath, stateDir, restart, func(dir string, deadline time.Time) error {
-		executable, err := os.Executable()
-		if err != nil {
-			return err
+	executable, executableErr := os.Executable()
+	return ensureServerWith(socketPath, stateDir, executable, restart, func(dir string, deadline time.Time) error {
+		if executableErr != nil {
+			return executableErr
 		}
 		// A replacement that cannot launch must not stop the running owner.
 		if _, err := serverBundle(executable); err != nil {
@@ -174,7 +194,7 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 	}, launchServer)
 }
 
-func ensureServerWith(socketPath, stateDir string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
+func ensureServerWith(socketPath, stateDir, executable string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -199,15 +219,34 @@ func ensureServerWith(socketPath, stateDir string, restart bool, check func(stri
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
-	hello, err := probeServer(socketPath)
-	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
-		if running, err := greet(socketPath); err == nil {
-			if err := check(stateDir, deadline); err != nil {
-				return "", false, err
+	hello, conn, err := connectServer(socketPath)
+	if err == nil {
+		defer conn.Close()
+		compatible := serverCompatible(hello)
+		if !restart {
+			if !compatible {
+				return "", false, errIncompatible
 			}
-			if err = stopServer(running.ServerPID, deadline); err != nil {
-				return "", false, err
-			}
+			return hello.ServerID, outdated(hello), nil
+		}
+		peerPID := localPeerPID(conn)
+		replacementNeeded := !compatible || outdated(hello)
+		if !replacementNeeded && peerPID == hello.ServerPID {
+			currentBundle := ownerGUIForExecutable(executable)
+			runningBundle := ownerGUIForExecutable(localProcessExecutable(peerPID))
+			replacementNeeded = currentBundle != "" && runningBundle != "" && currentBundle != runningBundle
+		}
+		if !replacementNeeded {
+			return hello.ServerID, false, nil
+		}
+		if err := check(stateDir, deadline); err != nil {
+			return "", false, err
+		}
+		if localPeerPID(conn) != hello.ServerPID {
+			return "", false, errors.New("refusing to restart: server PID does not match the local socket peer")
+		}
+		if err := stopServer(hello.ServerPID, deadline); err != nil {
+			return "", false, err
 		}
 		hello, err = probeServer(socketPath)
 	}

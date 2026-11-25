@@ -430,35 +430,62 @@ extension CommandRoutingLaunchBootstrap {
   ) -> BrowserActionHandlers {
     let runtimeReference = foundation.runtimeReference
     let workspaceStore = foundation.workspaceStore
-    let surfaceRegistry = foundation.surfaceRegistry
-    let persistenceReference = foundation.persistenceSchedulingReference
+    let persistence = foundation.persistenceSchedulingReference
+    return makeBrowserActions(
+      browser: browser, workspaceStore: workspaceStore, surfaceRegistry: foundation.surfaceRegistry,
+      focusPane: { paneID, tabID, context in
+        runtimeReference.runtime?.focusPaneKeyboardOwner(
+          paneID, tabID: tabID, context: context, reason: .paneFocusAction)
+          ?? .unavailable(
+            ActionUnavailable(
+              reason: "Browser pane focus is unavailable.",
+              diagnosticCode: "pane_focus_target_missing"))
+      },
+      scheduleReconcile: {
+        runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+          ?? browser.runtimeStore.reconcile(
+            livePaneContentIDs: liveBrowserPaneContentIDs(in: workspaceStore())
+          )
+      },
+      schedulePersistence: { persistence.coordinator?.scheduleDebouncedWrite(reason: $0) })
+  }
+
+  static func makeBrowserActions(
+    browser: BrowserRuntimeAssembly,
+    workspaceStore: @escaping @MainActor @Sendable () -> WorkspaceStore,
+    surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
+    focusPane: @escaping @MainActor @Sendable (
+      PaneContentID, WorkspaceTabID, ActionContextSnapshot
+    ) -> ActionDispatchResult,
+    scheduleReconcile: @escaping @MainActor @Sendable () -> Void,
+    schedulePersistence: @escaping @MainActor @Sendable (String) -> Void
+  ) -> BrowserActionHandlers {
+    let paneActions: @MainActor @Sendable () -> BrowserPaneRuntimeActions = {
+      BrowserPaneRuntimeActions(
+        workspaceStore: workspaceStore(),
+        runtimeStore: browser.runtimeStore,
+        copyToPasteboard: browser.pasteboardCopyResult,
+        externalOpener: browser.externalURLOpener.open,
+        surfaceForTab: surfaceRegistry.surface(for:),
+        focusPane: focusPane,
+        webViewMatchesWindow: { handle, windowID in
+          browser.addressFocusRegistry.matches(
+            handle.webView.hostView.window, intendedWindowID: windowID)
+        },
+        addressFocusRegistry: browser.addressFocusRegistry)
+    }
     return BrowserActionHandlers(
       openURL: { request, context in
-        let actions = BrowserOpenURLRuntimeActions(
+        BrowserOpenURLRuntimeActions(
           workspaceStore: workspaceStore(),
           surfaceForTab: surfaceRegistry.surface(for:),
           runtimeStore: browser.runtimeStore,
           externalOpener: browser.externalURLOpener.open,
           searchEngine: browser.searchEngine,
-          focusPane: { paneID, tabID, actionContext in
-            _ = runtimeReference.runtime?.focusPaneKeyboardOwner(
-              paneID,
-              tabID: tabID,
-              context: actionContext,
-              reason: .paneFocusAction
-            )
-          },
-          scheduleReconcile: {
-            runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
-              ?? browser.runtimeStore.reconcile(
-                livePaneContentIDs: liveBrowserPaneContentIDs(in: workspaceStore())
-              )
-          },
-          scheduleSessionPersistence: { reason in
-            persistenceReference.coordinator?.scheduleDebouncedWrite(reason: reason)
-          }
-        )
-        return actions.openURL(request, context: context)
+          focusPane: { paneID, tabID, context in _ = focusPane(paneID, tabID, context) },
+          scheduleReconcile: scheduleReconcile,
+          scheduleSessionPersistence: schedulePersistence
+        ).openURL(request, context: context)
       },
       paneActionAvailability: { request, context in
         guard Thread.isMainThread else {
@@ -467,52 +494,9 @@ extension CommandRoutingLaunchBootstrap {
               reason: "Browser action availability requires the main thread.",
               diagnosticCode: "browser_off_main_thread"))
         }
-        return MainActor.assumeIsolated {
-          BrowserPaneRuntimeActions(
-            workspaceStore: workspaceStore(),
-            runtimeStore: browser.runtimeStore,
-            copyToPasteboard: browser.pasteboardCopyResult,
-            externalOpener: browser.externalURLOpener.open,
-            surfaceForTab: surfaceRegistry.surface(for:),
-            focusPane: { paneID, tabID, actionContext in
-              runtimeReference.runtime?.focusPaneKeyboardOwner(
-                paneID, tabID: tabID, context: actionContext, reason: .paneFocusAction)
-                ?? .unavailable(
-                  ActionUnavailable(
-                    reason: "Browser pane focus is unavailable.",
-                    diagnosticCode: "pane_focus_target_missing"))
-            },
-            webViewMatchesWindow: { handle, windowID in
-              browser.addressFocusRegistry.matches(
-                handle.webView.hostView.window, intendedWindowID: windowID)
-            },
-            addressFocusRegistry: browser.addressFocusRegistry
-          ).availability(request, context: context)
-        }
+        return MainActor.assumeIsolated { paneActions().availability(request, context: context) }
       },
-      paneAction: { request, context in
-        BrowserPaneRuntimeActions(
-          workspaceStore: workspaceStore(),
-          runtimeStore: browser.runtimeStore,
-          copyToPasteboard: browser.pasteboardCopyResult,
-          externalOpener: browser.externalURLOpener.open,
-          surfaceForTab: surfaceRegistry.surface(for:),
-          focusPane: { paneID, tabID, actionContext in
-            runtimeReference.runtime?.focusPaneKeyboardOwner(
-              paneID, tabID: tabID, context: actionContext, reason: .paneFocusAction)
-              ?? .unavailable(
-                ActionUnavailable(
-                  reason: "Browser pane focus is unavailable.",
-                  diagnosticCode: "pane_focus_target_missing"))
-          },
-          webViewMatchesWindow: { handle, windowID in
-            browser.addressFocusRegistry.matches(
-              handle.webView.hostView.window, intendedWindowID: windowID)
-          },
-          addressFocusRegistry: browser.addressFocusRegistry
-        ).perform(request, context: context)
-      }
-    )
+      paneAction: { request, context in paneActions().perform(request, context: context) })
   }
   private nonisolated static func runOnMainActor(
     _ operation: @escaping @MainActor @Sendable () -> Void

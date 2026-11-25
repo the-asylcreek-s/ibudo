@@ -6,15 +6,174 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
+func TestHostFilesSearchReportsContextErrors(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := hostIdentity{"owner", "epoch"}
+	h := &hostServices{identity: owner, trace: newHostTrace(t.TempDir(), owner)}
+	payload, err := json.Marshal(map[string]any{"root": root, "count": 10000, "depth": 32, "milliseconds": 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		err  error
+		code string
+	}{{context.Canceled, "cancelled"}, {context.DeadlineExceeded, "timeout"}} {
+		t.Run(want.code, func(t *testing.T) {
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if want.err == context.Canceled {
+				ctx, cancel = context.WithCancel(context.Background())
+			} else {
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			}
+			cancel()
+			if ctx.Err() != want.err {
+				t.Fatal(ctx.Err())
+			}
+			reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: want.code, Identity: &owner, Method: "files.search", Payload: payload})
+			if reply.Error == nil || reply.Error.Code != want.code {
+				t.Errorf("with %v, files.search returned %+v, want %s", ctx.Err(), reply.Error, want.code)
+			}
+		})
+	}
+	traced, err := os.ReadFile(h.trace.path)
+	if err != nil || strings.Contains(string(traced), `"code":"cancelled"`) || !strings.Contains(string(traced), `"code":"timeout"`) {
+		t.Fatalf("trace should hold the timeout and not the cancellation: %q, %v", traced, err)
+	}
+}
+
+func TestHostFilesTreeWatchIgnoresSearchFailureTrace(t *testing.T) {
+	t.Run("root as created", func(t *testing.T) {
+		testTreeWatchIgnoresIbudoWrites(t, func(root string) string { return root })
+	})
+	// A shell can report its directory in any capitalisation on a case-insensitive volume.
+	t.Run("root in another case", func(t *testing.T) {
+		testTreeWatchIgnoresIbudoWrites(t, func(root string) string {
+			return filepath.Join(filepath.Dir(root), strings.ToLower(filepath.Base(root)))
+		})
+	})
+}
+
+func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
+	root := filepath.Join(t.TempDir(), "Home")
+	_, state, err := loginServerPaths(root, "Ibudo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(root, "Library", "Logs", "Ibudo")
+	if err := os.MkdirAll(logs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	watched := spell(root)
+	if _, err := os.Stat(watched); err != nil {
+		t.Skip("case-sensitive volume")
+	}
+	h, err := newHostServices(state, "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := func(ctx context.Context, after uint64, path string) (uint64, *hostServiceError) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"root": watched, "after": after, "path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "watch", Identity: &h.identity, Method: "files.watch", Payload: payload})
+		if reply.Error != nil {
+			return 0, reply.Error
+		}
+		var result struct{ After uint64 }
+		if err := json.Unmarshal(reply.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.After, nil
+	}
+	cursor, failure := watch(context.Background(), 0, "")
+	if failure != nil || cursor == 0 {
+		t.Fatalf("watch baseline: cursor %d, error %+v", cursor, failure)
+	}
+	// Drain the fixture's own events before checking the trace-only wakeup.
+	if err := os.WriteFile(filepath.Join(root, "fixture-ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for drained := false; !drained; {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		next, failure := watch(ctx, cursor, "")
+		cancel()
+		if drained = failure != nil; !drained {
+			cursor = next
+		}
+	}
+	search, err := json.Marshal(map[string]any{"root": watched, "count": 10000, "depth": 32, "milliseconds": 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reply := h.execute(ctx, hostRequest{Version: hostProtocolVersion, ID: "search", Identity: &h.identity, Method: "files.search", Payload: search})
+	if reply.Error == nil {
+		t.Fatal("cancelled search succeeded")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	next, failure := watch(ctx, cursor, "")
+	if failure == nil || failure.Code != "cancelled" {
+		t.Fatalf("tree watch woke after a %s search: cursor %d -> %d, error %+v", reply.Error.Code, cursor, next, failure)
+	}
+
+	for _, path := range []string{
+		h.trace.path,
+		filepath.Join(filepath.Dir(state), "ibudo.sqlite-wal"),
+		filepath.Join(logs, "runtime.trace.ndjson"),
+	} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	next, failure = watch(ctx, cursor, "")
+	if failure == nil || failure.Code != "cancelled" {
+		t.Fatalf("owner database or runtime trace write woke tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "new.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	next, failure = watch(ctx, cursor, "")
+	if failure != nil || next <= cursor {
+		t.Fatalf("user file did not wake tree watch: cursor %d -> %d, error %+v", cursor, next, failure)
+	}
+
+	resolved, err := filepath.EvalSymlinks(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileTreeWatchExclusions(filepath.Dir(resolved), resolved); len(got) != 1 || got[0] != resolved {
+		t.Fatalf("a watch rooted at the app directory should exclude its state directory, got %v", got)
+	}
+}
+
 func filesCall(t *testing.T, method string, payload any) (json.RawMessage, string) {
 	t.Helper()
 	data, _ := json.Marshal(payload)
-	value, code := executeHostFiles(context.Background(), method, data, hostIdentity{"owner", "epoch"})
+	h := &hostServices{identity: hostIdentity{"owner", "epoch"}}
+	value, code := h.executeFiles(context.Background(), method, data)
 	encoded, _ := json.Marshal(value)
 	return encoded, code
 }
@@ -118,7 +277,10 @@ func TestHostFilesListingAndSearchBounds(t *testing.T) {
 	}
 }
 func TestHostFilesWatchReplaysBetweenConnections(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	value, code := waitHostFiles(context.Background(), root, 0)
 	if code != "" {
 		t.Fatal(code)
@@ -128,6 +290,20 @@ func TestHostFilesWatchReplaysBetweenConnections(t *testing.T) {
 	_ = json.Unmarshal(data, &baseline)
 	if baseline.After == 0 {
 		t.Fatal("missing OS cursor")
+	}
+	for {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		value, code := waitHostFiles(ctx, root, baseline.After)
+		cancel()
+		if code == "cancelled" {
+			break
+		}
+		data, _ := json.Marshal(value)
+		var next struct{ After uint64 }
+		if err := json.Unmarshal(data, &next); code != "" || err != nil || next.After <= baseline.After {
+			t.Fatalf("drain: %s %s (%v)", data, code, err)
+		}
+		baseline.After = next.After
 	}
 	if err := os.WriteFile(filepath.Join(root, "changed"), []byte("change"), 0600); err != nil {
 		t.Fatal(err)
@@ -140,13 +316,218 @@ func TestHostFilesWatchReplaysBetweenConnections(t *testing.T) {
 	}
 	data, _ = json.Marshal(value)
 	var next struct {
-		After   uint64
-		Changed bool
+		After       uint64
+		Changed     bool
+		Directories []string
 	}
 	_ = json.Unmarshal(data, &next)
 	if !next.Changed || next.After < baseline.After {
 		t.Fatalf("%s", data)
 	}
+	if next.Directories != nil {
+		t.Fatalf("git watch does not need listing directories: %s", data)
+	}
+}
+
+func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
+	fixture := t.TempDir()
+	root := filepath.Join(fixture, "Root")
+	expanded := filepath.Join(root, "Expanded")
+	deep := filepath.Join(root, "Collapsed", "Deep")
+	for _, dir := range []string{expanded, deep} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(expanded, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	type change struct {
+		After                  uint64
+		Changed                bool
+		Directories            []string
+		InvalidatedDirectories []string
+	}
+	watch := func(after uint64, timeout time.Duration) (change, string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), timeout)
+		defer cancel()
+		payload, _ := json.Marshal(map[string]any{"root": root, "after": after})
+		result, code := (&hostServices{}).executeFiles(ctx, "files.watch", payload)
+		data, _ := json.Marshal(result)
+		var value change
+		if err := json.Unmarshal(data, &value); code == "" && (err != nil || value.After == 0) {
+			t.Fatalf("watch: %s %s (%v)", code, data, err)
+		}
+		return value, code
+	}
+	baseline, code := watch(0, 2*time.Second)
+	if code != "" {
+		t.Fatal(code)
+	}
+	// FSEvents may assign IDs to the fixture's creations after the baseline.
+	cursor := baseline.After
+	for {
+		next, code := watch(cursor, 500*time.Millisecond)
+		if code == "cancelled" {
+			break
+		}
+		if code != "" || next.After <= cursor {
+			t.Fatalf("drain: %+v %s", next, code)
+		}
+		cursor = next.After
+	}
+	for _, step := range []struct {
+		path, directory string
+	}{
+		{filepath.Join(deep, "log"), "Collapsed/Deep"},
+		{filepath.Join(root, "added"), "."},
+		{file, "Expanded"},
+	} {
+		if err := os.WriteFile(step.path, []byte("new size"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		next, code := watch(cursor, 2*time.Second)
+		if code != "" || !next.Changed || len(next.Directories) != 1 || next.Directories[0] != step.directory {
+			t.Fatalf("directory for %q: got %+v %s, want %q", step.path, next, code, step.directory)
+		}
+		cursor = next.After
+	}
+	replacement := filepath.Join(fixture, "Replacement")
+	if err := os.MkdirAll(filepath.Join(replacement, "Nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(expanded, filepath.Join(fixture, "Original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, expanded); err != nil {
+		t.Fatal(err)
+	}
+	next, code := watch(cursor, 2*time.Second)
+	if code != "" || !next.Changed || !slices.Contains(next.Directories, ".") ||
+		!slices.Contains(next.Directories, "Expanded") || !slices.Contains(next.InvalidatedDirectories, "Expanded") {
+		t.Fatalf("replacement should report the containing listing and the replaced subtree: %+v %s", next, code)
+	}
+
+	cursor = next.After
+	newDirectory := filepath.Join(deep, "Temporary")
+	if err := os.Mkdir(newDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	next, code = watch(cursor, 2*time.Second)
+	if code != "" || !next.Changed || !slices.Contains(next.Directories, "Collapsed/Deep") ||
+		!slices.Contains(next.InvalidatedDirectories, "Collapsed/Deep/Temporary") {
+		t.Fatalf("deep mkdir should report precise paths: %+v %s", next, code)
+	}
+
+	cursor = next.After
+	if err := os.Chmod(expanded, 0500); err != nil {
+		t.Fatal(err)
+	}
+	var permissionDirectories []string
+	permissionDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(permissionDeadline) && !slices.Contains(permissionDirectories, "Expanded") {
+		next, code = watch(cursor, time.Until(permissionDeadline))
+		if code == "cancelled" {
+			break
+		}
+		if code != "" || next.After <= cursor {
+			t.Fatalf("directory permission watch: %+v %s", next, code)
+		}
+		cursor = next.After
+		permissionDirectories = append(permissionDirectories, next.Directories...)
+	}
+	if err := os.Chmod(expanded, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(permissionDirectories, "Expanded") {
+		t.Fatalf("directory permission change should report the directory: %v", permissionDirectories)
+	}
+
+	destination := filepath.Join(deep, "Renamed")
+	if err := os.Rename(expanded, destination); err != nil {
+		t.Fatal(err)
+	}
+	var directories []string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		next, code = watch(cursor, time.Until(deadline))
+		if code == "cancelled" {
+			break
+		}
+		if code != "" || !next.Changed || next.Directories == nil || next.After <= cursor {
+			t.Fatalf("directory rename watch: %+v %s", next, code)
+		}
+		t.Logf("directory rename reported directories %v and invalidated subtrees %v",
+			next.Directories, next.InvalidatedDirectories)
+		cursor = next.After
+		directories = append(directories, next.Directories...)
+		oldSide := slices.Contains(directories, ".") || slices.Contains(directories, "Expanded")
+		newSide := slices.Contains(directories, "Collapsed/Deep") || slices.Contains(directories, "Collapsed/Deep/Renamed")
+		if oldSide && newSide {
+			return
+		}
+	}
+	t.Fatalf("directory rename should cover both sides: %v", directories)
+}
+
+func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "Home")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "home")
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		t.Skip("case-sensitive volume")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	checkWatch := func(t *testing.T, name string, change func()) {
+		t.Helper()
+		req := map[string]any{"root": alias, "path": filepath.Join(alias, name), "after": 0}
+		data, code := filesCall(t, "files.watch", req)
+		var baseline struct{ After uint64 }
+		if err := json.Unmarshal(data, &baseline); code != "" || err != nil || baseline.After == 0 {
+			t.Fatalf("watch baseline: %s %s (%v)", code, data, err)
+		}
+		change()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		req["after"] = baseline.After
+		payload, _ := json.Marshal(req)
+		h := &hostServices{}
+		result, code := h.executeFiles(ctx, "files.watch", payload)
+		data, _ = json.Marshal(result)
+		var next struct{ Changed bool }
+		if err := json.Unmarshal(data, &next); code != "" || err != nil || !next.Changed {
+			t.Fatalf("watch after target change: %s %s (%v)", code, data, err)
+		}
+	}
+	t.Run("missing file", func(t *testing.T) {
+		checkWatch(t, "fixture-ready", func() {
+			path := filepath.Join(root, "fixture-ready")
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Replay the events when the leaf is still absent from disk.
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+	t.Run("existing directory", func(t *testing.T) {
+		path := filepath.Join(root, "Folder")
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		checkWatch(t, "folder", func() {
+			if err := os.Chmod(path, 0750); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
 }
 
 func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
@@ -171,7 +552,8 @@ func TestHostFilesPreviewWatchFollowsContainedSymlink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	payload, _ := json.Marshal(map[string]any{"root": root, "path": link, "after": baseline.After})
-	result, code := executeHostFiles(ctx, "files.watch", payload, hostIdentity{"owner", "epoch"})
+	h := &hostServices{identity: hostIdentity{"owner", "epoch"}}
+	result, code := h.executeFiles(ctx, "files.watch", payload)
 	if code != "" {
 		t.Fatal(code)
 	}

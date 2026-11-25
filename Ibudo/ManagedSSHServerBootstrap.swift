@@ -8,40 +8,48 @@ import IbudoTerminalRuntime
 /// Native bootstrap remains the only database creator/migrator. The persistent
 /// helper receives a verified binding before startup opens the workspace.
 @MainActor
-enum ManagedSSHServerBootstrap {
-  private(set) static var localOwnerIdentity: ServerIdentity?
-  private static var configuration:
-    (path: String, generation: String, schema: Int, recorder: AppLifecycleRecording)?
+final class ManagedSSHServerBootstrap {
+  let localServer: LocalServerService
+  private let storage: DatabaseBootstrapResult
+  private let recorder: AppLifecycleRecording
+  private(set) var localOwnerIdentity: ServerIdentity?
 
-  static func configure(storage: DatabaseBootstrapResult, recorder: AppLifecycleRecording) {
-    guard
-      !AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ProcessInfo.processInfo.environment)
-    else { return }
-    configuration = (
-      storage.databaseURL.path, storage.databaseGeneration, storage.schemaVersion, recorder
-    )
+  init(localServer: LocalServerService, storage: DatabaseBootstrapResult, recorder: AppLifecycleRecording) {
+    self.localServer = localServer
+    self.storage = storage
+    self.recorder = recorder
   }
 
-  static func bindStorage() async throws {
-    guard let configuration else {
-      throw ServerServiceError.remote(
-        code: "storage_bootstrap_required", message: "Native storage has not been initialized.")
+  struct SessionMethodsMissing: Error {}
+
+  func checkCapabilities() async throws {
+    _ = try await sessionHandshake()
+  }
+
+  private func sessionHandshake() async throws -> ServerHandshake {
+    let handshake = try await localServer.client.handshake()
+    guard ServerSessionService.methods.isSubset(of: handshake.info.methods) else {
+      throw SessionMethodsMissing()
     }
-    let (path, generation, schema, recorder) = configuration
+    return handshake
+  }
+
+  func bindStorage() async throws -> ServerSessionService {
     localOwnerIdentity = nil
     do {
-      let service = ServerSSHService(
-        client: ServerServiceClient(
-          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
-      let identity = try await service.identity()
+      let client = localServer.client
+      let handshake = try await sessionHandshake()
+      let identity = handshake.cursor.identity
       let readiness = DatabaseServerReadiness(
-        databasePath: path, installationID: identity.serverID,
-        schemaVersion: schema, databaseGeneration: generation)
+        databasePath: storage.databaseURL.path, installationID: identity.serverID,
+        schemaVersion: storage.schemaVersion, databaseGeneration: storage.databaseGeneration)
       let published = try await Task.detached { try readiness.publish() }.value
-      let _: ServerServiceResult<BindingReply> = try await service.client.execute(
+      let _: ServerServiceResult<BindingReply> = try await client.execute(
         method: "storage.bind", payload: published, identity: identity)
       localOwnerIdentity = identity
+      return ServerSessionService(
+        client: client, identity: identity,
+        supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
     } catch {
       recorder.record(.warning("server.storage_binding.failed"))
       throw error

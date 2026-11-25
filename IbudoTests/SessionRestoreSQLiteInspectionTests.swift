@@ -11,7 +11,7 @@ import XCTest
 
 @MainActor
 final class SessionRestoreSQLiteInspectionTests: XCTestCase {
-  func testPreservesWorkspaceRowsAfterRuntimeRestore() throws {
+  func testPreservesWorkspaceRowsAfterRuntimeRestore() async throws {
     let databaseURL = try sqliteInspectionDatabaseURL()
     try? FileManager.default.removeItem(at: databaseURL)
     let database = try AppDatabase.open(at: databaseURL)
@@ -47,10 +47,7 @@ final class SessionRestoreSQLiteInspectionTests: XCTestCase {
     XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b", "pane-c"])
     XCTAssertEqual(Set(adapter.prepareRequests.map(\.requestedCWD)).count, 2)
 
-    let summary = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
+    let summary = try await DatabaseSummaryStore(database: database).diagnostics(recoveryState: .opened)
     XCTAssertEqual(summary.rowCounts["session_windows"], 1)
     XCTAssertEqual(summary.rowCounts["session_workspaces"], 2)
     XCTAssertEqual(summary.rowCounts["session_workspace_tabs"], 2)

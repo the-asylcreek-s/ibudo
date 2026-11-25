@@ -20,7 +20,7 @@ final class GitRuntimeCoordinator {
   private let refreshCoordinator: GitRefreshCoordinator
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let runtimeTraceRecorder: RuntimeTraceRecorder
-  private let activityEventStore: ActivityEventStore
+  private let activityEventStore: ActivityEventStore?
   private let resolveStashObjectID: StashObjectIDResolver
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator?
   let acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring?
@@ -53,7 +53,7 @@ final class GitRuntimeCoordinator {
     refreshCoordinator: GitRefreshCoordinator,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: ActivityEventStore?,
     remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator? = nil,
     acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil,
     resolveStashObjectID: @escaping StashObjectIDResolver = { repoRoot, selector, requestID in
@@ -132,7 +132,7 @@ final class GitRuntimeCoordinator {
       let model = gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID),
       gitFocusedRepoRuntimeStore.executionRuntime?.matches(model, context: resolved)
         ?? (resolved.paneKind != .sshTerminal),
-      resolved.cwdSource == context.cwdSource,
+      resolved.cwdSource.matchesGitDirectorySource(context.cwdSource),
       resolved.resourceGeneration == context.terminalProviderGeneration
     else {
       return false
@@ -736,7 +736,7 @@ final class GitRuntimeCoordinator {
         diagnosticCode: unavailable.diagnosticCode
       )
     ).finish(status: .failed)
-    _ = try? activityEventStore.append(
+    _ = try? activityEventStore?.append(
       ActivityEventDraft(
         category: .git,
         eventType: "git.changes_pane.open.unavailable",
@@ -770,7 +770,7 @@ final class GitRuntimeCoordinator {
         diagnosticCode: failure.diagnostic.diagnosticCode
       )
     ).finish(status: .failed)
-    _ = try? activityEventStore.append(
+    _ = try? activityEventStore?.append(
       ActivityEventDraft(
         category: .git,
         eventType: "git.changes_pane.open.failed",

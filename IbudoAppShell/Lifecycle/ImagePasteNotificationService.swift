@@ -17,20 +17,27 @@ public struct ImagePasteNotificationClient {
   public var authorization: @MainActor () async -> UNAuthorizationStatus
   public var requestAuthorization: @MainActor () async throws -> Bool
   public var add: @MainActor (UNNotificationRequest) async throws -> Void
+  let canPresentBanner: @MainActor () async -> Bool
 
   public init(authorization: @escaping @MainActor () async -> UNAuthorizationStatus,
               requestAuthorization: @escaping @MainActor () async throws -> Bool,
-              add: @escaping @MainActor (UNNotificationRequest) async throws -> Void) {
+              add: @escaping @MainActor (UNNotificationRequest) async throws -> Void,
+              canPresentBanner: @escaping @MainActor () async -> Bool = { true }) {
     self.authorization = authorization
     self.requestAuthorization = requestAuthorization
     self.add = add
+    self.canPresentBanner = canPresentBanner
   }
 
   public static var system: Self {
     let center = UNUserNotificationCenter.current()
     return Self(authorization: { await center.notificationSettings().authorizationStatus },
       requestAuthorization: { try await center.requestAuthorization(options: [.alert, .sound]) },
-      add: { try await center.add($0) })
+      add: { try await center.add($0) },
+      canPresentBanner: {
+        let settings = await center.notificationSettings()
+        return settings.alertSetting == .enabled && settings.alertStyle != .none
+      })
   }
 }
 
@@ -110,11 +117,31 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       message: message, fallback: fallback)
   }
 
-  public func notifyCloseFailure(message: String) async {
-    let settings = await UNUserNotificationCenter.current().notificationSettings()
-    await notifyActionFailure(
+  public func notifyCloseFailure(
+    message: String,
+    isStillShown: @MainActor () -> Bool = { true },
+    fallback: (@MainActor (String) -> Void)? = nil
+  ) async {
+    await notifyWorkspaceActionFailure(
       title: "Could not close", category: "close-action-failure", message: message,
-      canPresentBanner: settings.alertSetting == .enabled && settings.alertStyle != .none)
+      isStillShown: isStillShown, fallback: fallback)
+  }
+
+  public func notifyRemoteActionUnavailable(
+    message: String, isStillShown: @MainActor () -> Bool = { true }
+  ) async {
+    await notifyWorkspaceActionFailure(
+      title: "Action unavailable", category: "remote-action-unavailable", message: message,
+      isStillShown: isStillShown)
+  }
+
+  private func notifyWorkspaceActionFailure(
+    title: String, category: String, message: String, isStillShown: @MainActor () -> Bool,
+    fallback: (@MainActor (String) -> Void)? = nil
+  ) async {
+    await notifyActionFailure(
+      title: title, category: category, message: message,
+      canPresentBanner: await client.canPresentBanner(), isStillShown: isStillShown, fallback: fallback)
   }
 
   private func notifyActionFailure(
@@ -122,9 +149,15 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     category: String,
     message: String,
     canPresentBanner: Bool = true,
+    isStillShown: @MainActor () -> Bool = { true },
     fallback: (@MainActor (String) -> Void)? = nil
   ) async {
-    let showAlert = fallback ?? { message in
+    func showAlert() {
+      guard isStillShown() else { return }
+      if let fallback {
+        fallback(message)
+        return
+      }
       let alert = NSAlert()
       alert.messageText = title
       alert.informativeText = message
@@ -133,9 +166,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       alert.runModal()
     }
     guard canPresentBanner, [.authorized, .provisional].contains(await client.authorization()) else {
-      showAlert(message)
+      showAlert()
       return
     }
+    guard isStillShown() else { return }
     let content = UNMutableNotificationContent()
     content.categoryIdentifier = category
     content.title = title
@@ -143,7 +177,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     do {
       try await client.add(UNNotificationRequest(
         identifier: "\(category)-\(UUID().uuidString)", content: content, trigger: nil))
-    } catch { showAlert(message) }
+    } catch { showAlert() }
   }
 
   public func bindResponseHandler(_ handler: @escaping (ImagePasteNotificationResponse) -> Void) {
@@ -166,7 +200,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     let isUpload = Self.uploadResponse(notification.request.content) != nil
     let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
     let isCloseFailure = notification.request.content.categoryIdentifier == "close-action-failure"
-    completionHandler(isImagePaste || isUpload || isComposerFailure || isCloseFailure ? [.banner, .list] : [])
+    let isRemoteRefusal = notification.request.content.categoryIdentifier == "remote-action-unavailable"
+    completionHandler(
+      isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
+        ? [.banner, .list] : [])
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

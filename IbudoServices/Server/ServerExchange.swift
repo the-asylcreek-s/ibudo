@@ -3,8 +3,11 @@ import Foundation
 import IbudoCore
 
 /// Each envelope is bounded. Anonymous server spools preserve existing records
-/// larger than the envelope without imposing a new total snippet-store limit.
-struct ServerSnippetsExchange: Sendable {
+/// larger than the envelope without imposing a fixed total size.
+struct ServerExchange: Sendable {
+  struct Unconfirmed: Error { let id: String }
+
+  let namespace: String
   let client: ServerServiceClient
   let identity: ServerIdentity
   private static let chunkSize = 32 * 1_024
@@ -19,10 +22,10 @@ struct ServerSnippetsExchange: Sendable {
   }
 
   func execute<Request: Encodable & Sendable, Value: Decodable & Sendable>(
-    _ method: String, payload: Request, returning: Value.Type
+    _ method: String, payload: Request, mutation: Bool, returning: Value.Type
   ) async throws -> ServerServiceResult<Value> {
-    let receipt = try await submit(method, payload: payload)
-    return try await result(receipt, returning: returning, mutation: isMutation(method))
+    let receipt = try await submit(method, payload: payload, mutation: mutation)
+    return try await result(receipt, returning: returning, mutation: mutation)
   }
 
   func recover<Value: Decodable & Sendable>(_ id: String, returning: Value.Type) async throws
@@ -32,9 +35,9 @@ struct ServerSnippetsExchange: Sendable {
     return try await result(receipt, returning: returning, mutation: true)
   }
 
-  func list() async throws -> ServerServiceResult<[Snippet]> {
+  func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
     struct Empty: Encodable, Sendable {}
-    let receipt = try await submit("list", payload: Empty())
+    let receipt = try await submit("list", payload: Empty(), mutation: false)
     do {
       try checkError(receipt)
       var pending = Data()
@@ -70,13 +73,13 @@ struct ServerSnippetsExchange: Sendable {
       await release(receipt.id)
       return ServerServiceResult(value: value, cursor: cursor(receipt))
     } catch {
-      if mutation { throw ServerSnippetMutationError.unconfirmed(operation(receipt.id)) }
+      if mutation { throw Unconfirmed(id: receipt.id) }
       await release(receipt.id)
       throw error
     }
   }
 
-  private func submit<Request: Encodable & Sendable>(_ method: String, payload: Request)
+  private func submit<Request: Encodable & Sendable>(_ method: String, payload: Request, mutation: Bool)
     async throws -> Receipt
   {
     try Task.checkCancellation()
@@ -115,7 +118,7 @@ struct ServerSnippetsExchange: Sendable {
       }
       return try await completed(receipt.id, initial: initial)
     } catch {
-      if isMutation(method) { throw ServerSnippetMutationError.unconfirmed(operation(receipt.id)) }
+      if mutation { throw Unconfirmed(id: receipt.id) }
       // Running reads cannot be released yet. Finish cleanup independently of
       // the cancelled caller, then free the server spool and exchange slot.
       Task.detached {
@@ -159,7 +162,7 @@ struct ServerSnippetsExchange: Sendable {
 
   private func checkError(_ receipt: Receipt) throws {
     if let code = receipt.error {
-      throw ServerServiceError.remote(code: code, message: "Snippets operation: \(code)")
+      throw ServerServiceError.remote(code: code, message: "\(namespace.capitalized) operation: \(code)")
     }
   }
 
@@ -169,12 +172,6 @@ struct ServerSnippetsExchange: Sendable {
     }.value
   }
 
-  private func operation(_ id: String) -> ServerSnippetOperation {
-    ServerSnippetOperation(id: id, identity: identity)
-  }
-  private func isMutation(_ method: String) -> Bool {
-    ["create", "update", "delete"].contains(method)
-  }
   private func cursor(_ receipt: Receipt) -> ServerChangeCursor {
     ServerChangeCursor(identity: identity, revision: receipt.revision)
   }
@@ -183,7 +180,7 @@ struct ServerSnippetsExchange: Sendable {
   ) async throws -> Value {
     try Task.checkCancellation()
     return try await client.execute(
-      method: "snippets.exchange.\(method)", payload: payload, identity: identity,
+      method: "\(namespace).exchange.\(method)", payload: payload, identity: identity,
       returning: Value.self
     ).value
   }

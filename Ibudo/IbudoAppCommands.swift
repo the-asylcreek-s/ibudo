@@ -203,12 +203,21 @@ import SwiftUI
       }
 
       Self.applyNativeMenuShortcut(button, descriptor: descriptor)
-        .disabled(runtime == nil)
+        .disabled(!canOpenBrowserPane)
+    }
+
+    private var canOpenBrowserPane: Bool {
+      switch runtime?.workspaceServices {
+      case .local: true
+      case .forwarded(let graph): graph.actionRefusal("browser.open_url") == nil
+      case .unavailable, nil: false
+      }
     }
 
     var viewMenuCommands: some View {
       viewMenuCommands(
-        availabilityRevision: workspaceTabActionContextProjection?.viewMenuAvailabilityRevision ?? 0
+        availabilityRevision: runtime?.remoteServers.activeGraph?.viewMenuAvailabilityRevision
+          ?? workspaceTabActionContextProjection?.viewMenuAvailabilityRevision ?? 0
       )
     }
 
@@ -424,6 +433,14 @@ import SwiftUI
         request = renameRequest
       } else {
         request = Self.viewMenuActionRequest(for: item, context: context)
+      }
+      if case .forwarded = runtime.workspaceServices,
+        dispatchCloseActionIfAsync(
+          request, context: context, runtime: runtime, source: "menu",
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+          refresh: {}) != nil
+      {
+        return
       }
       _ = Self.dispatchViewMenuAction(
         request,

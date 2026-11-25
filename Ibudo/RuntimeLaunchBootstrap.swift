@@ -152,6 +152,9 @@ struct WorkspaceRuntimeAccess {
 @MainActor
 enum RuntimeLaunchBootstrap {
   static func runtime(
+    localServer: LocalServerService? = nil,
+    localServerStartup: LocalServerStartup? = nil,
+    localBinding: ManagedSSHServerBootstrap? = nil,
     filesServices: FilesRuntimeServices? = nil,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
@@ -176,6 +179,7 @@ enum RuntimeLaunchBootstrap {
             diagnosticCode: "missing_ssh_import_runtime"))
       },
     sshImportCoordinator: SSHImportCoordinator? = nil,
+    confirmPaletteAction: @escaping @MainActor (ActionConfirmationPrompt) -> Bool = confirmAction,
     sshProfileSearchRuntime: SSHProfileRuntimeStore? = nil,
     sshProfileActions: SSHProfileActionHandlers? = nil,
     sshService: ServerSSHService? = nil,
@@ -213,6 +217,7 @@ enum RuntimeLaunchBootstrap {
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
     restorePlan: SessionRestorePlan? = nil,
+    serverSessionPersistence: ServerSessionPersistence? = nil,
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
     },
@@ -222,9 +227,7 @@ enum RuntimeLaunchBootstrap {
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil,
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
     defaultTerminalCWD: String = TerminalDefaultCWDResolver().defaultLocalCWD(),
-    terminalRuntimeAdapterFactory: @escaping TerminalRuntimeAdapterFactory = { _, _, _ in
-      LocalTerminalServer.makeTerminalRuntimeAdapter()
-    },
+    terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory? = nil,
     sshRemoteCapabilityRuntimeFactory:
       @escaping @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)? = {
         Bundle.main.bundleURL.pathExtension == "app"
@@ -305,12 +308,9 @@ enum RuntimeLaunchBootstrap {
     localControlDiscoveryStore: LocalControlDiscoveryStore? = nil,
     localControlEndpointFactory: LocalControlEndpointFactory? = nil
   ) throws -> IbudoRuntime {
+    let localServer = localServer ?? LocalTerminalServer.makeLocalService()
     let connectionService = sshService
-    let sshService =
-      sshService
-      ?? ServerSSHService(
-        client: ServerServiceClient(
-          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let sshService = sshService ?? ServerSSHService(client: localServer.client)
     let sshProfileBackend = sshProfileBackend ?? ServerSSHProfileActionBackend(service: sshService)
     let sshCredentialProfileStore = SSHProfileStore(database: database)
     let sshCredentialStore = SSHCredentialStore(database: database)
@@ -344,6 +344,9 @@ enum RuntimeLaunchBootstrap {
     }
     let inputs = RuntimeLaunchInputs(
       core: RuntimeLaunchInputs.Core(
+        localServer: localServer,
+        localServerStartup: localServerStartup,
+        localBinding: localBinding,
         configuration: configuration,
         database: database,
         runtimeTraceRecorder: runtimeTraceRecorder,
@@ -351,10 +354,7 @@ enum RuntimeLaunchBootstrap {
         recorder: recorder,
         usageScores: usageScores,
         localPortScanner: localPortScanner
-          ?? ServerPortScanner(
-            client: ServerServiceClient(
-              transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)),
-            isLocal: true)
+          ?? ServerPortScanner(client: localServer.client, isLocal: true)
       ),
       presentation: RuntimeLaunchInputs.Presentation(
         copyToPasteboard: copyToPasteboard,
@@ -363,6 +363,7 @@ enum RuntimeLaunchBootstrap {
         openSnippetCreateEditor: openSnippetCreateEditor,
         importOpenSSHConfig: importOpenSSHConfig,
         sshImportCoordinator: sshImportCoordinator,
+        confirmPaletteAction: confirmPaletteAction,
         shellActions: shellActions,
         postDispatchObserver: postDispatchObserver,
         workspaceTabMutationObserver: workspaceTabMutationObserver,
@@ -370,6 +371,7 @@ enum RuntimeLaunchBootstrap {
       ),
       persistence: RuntimeLaunchInputs.Persistence(
         restorePlan: restorePlan,
+        serverSessionPersistence: serverSessionPersistence,
         windowMetadataProvider: windowMetadataProvider,
         sessionPersistenceScheduler: sessionPersistenceScheduler,
         workspaceTabIDGenerator: workspaceTabIDGenerator,
@@ -387,7 +389,7 @@ enum RuntimeLaunchBootstrap {
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync
       ),
       files: RuntimeLaunchInputs.Files(
-        services: filesServices ?? .server(FilesRuntimeComposition.serverFiles),
+        services: filesServices ?? .server(ServerFilesService(client: localServer.client)),
         localPreviewChooser: localFilePreviewChooser,
         localPreviewLoader: localFilePreviewLoader,
         localTreeLoader: localFileTreeLoader,

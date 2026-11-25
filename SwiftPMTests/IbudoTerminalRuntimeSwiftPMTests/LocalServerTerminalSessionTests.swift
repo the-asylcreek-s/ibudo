@@ -8,13 +8,89 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
+  @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {
+    let session = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      terminalID: "shared", cwd: nil, environment: [:])
+    defer { session.retire() }
+    session.receive(Data(#"{"type":"snapshot","sizeOwner":false,"cols":80,"rows":24,"data":""}"#.utf8))
+    session.receive(Data(#"{"type":"status","sizeOwner":false,"cols":60,"rows":20}"#.utf8))
+    var directories: [String] = []
+    session.onForwardedWorkingDirectory = { directories.append($0) }
+    func deliverSnapshot(columns: Int, rows: Int, sizeOwner: Bool, directory: String) throws {
+      let payload = Data("\u{1b}]7;file://host/\(directory)\u{07}".utf8).base64EncodedString()
+      session.receive(try JSONSerialization.data(withJSONObject: [
+        "type": "snapshot", "sizeOwner": sizeOwner, "cols": columns, "rows": rows,
+        "resizeSnapshotID": "owner-resize", "data": payload,
+      ]))
+    }
+
+    try deliverSnapshot(columns: 80, rows: 20, sizeOwner: false, directory: "old-columns")
+    try deliverSnapshot(columns: 60, rows: 24, sizeOwner: false, directory: "old-rows")
+    try deliverSnapshot(columns: 60, rows: 20, sizeOwner: true, directory: "owner")
+    // A repair must drop incomplete escape bytes like a lagging-viewer resync.
+    let partial = Data("\u{1b}]7;file://host/incomplete".utf8).base64EncodedString()
+    session.receive(Data(#"{"type":"output","data":"\#(partial)"}"#.utf8))
+    try deliverSnapshot(columns: 60, rows: 20, sizeOwner: false, directory: "current")
+    #expect(directories == ["file://host/current"])
+    #expect(session.presentationGrid == .init(columns: 60, rows: 20))
+    #expect(session.acceptsInput)
+  }
+
+  @Test func snapshotWaitsForTheSurfaceToAcknowledgeTheExpectedGrid() {
+    let session = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      terminalID: "shared", cwd: nil, environment: [:])
+    defer { session.retire() }
+    session.attachSurface()
+    session.acknowledge(columns: 80, rows: 24)
+    var applied: [LocalServerTerminalSession.Grid] = []
+    session.onPresentationGridChanged = { [weak session] in
+      if let grid = session?.presentationGrid { applied.append(grid) }
+    }
+    var delivered = false
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":false,"cols":60,"rows":20,"data":"eA=="}"#.utf8)
+    ) { delivered = true }
+    #expect(applied == [.init(columns: 60, rows: 20)])
+    #expect(!session.acceptsInput && !delivered)
+    session.acknowledge(columns: 70, rows: 20)
+    #expect(!session.acceptsInput && !delivered)
+    session.acknowledge(columns: 60, rows: 20)
+    #expect(session.acceptsInput && delivered)
+    delivered = false
+    session.receive(Data(#"{"type":"output","data":"eQ=="}"#.utf8)) { delivered = true }
+    #expect(delivered)
+  }
+
+  @Test func snapshotIsDeliveredWithoutAResizeAcknowledgement() async throws {
+    let session = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      terminalID: "shared", cwd: nil, environment: [:])
+    defer { session.retire() }
+    session.attachSurface()
+    session.acknowledge(columns: 80, rows: 24)
+    session.onPresentationGridChanged = {}
+    var deliveries = 0
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":false,"cols":60,"rows":20,"data":"eA=="}"#.utf8)
+    ) { deliveries += 1 }
+    #expect(!session.acceptsInput && deliveries == 0)
+    try await waitUntil { session.acceptsInput && deliveries == 1 }
+    session.receive(Data(#"{"type":"output","data":"eQ=="}"#.utf8)) { deliveries += 1 }
+    #expect(deliveries == 2)
+    session.acknowledge(columns: 60, rows: 20)
+    #expect(deliveries == 2)
+  }
+
   @Test func recreateUsesThePanesCurrentDirectory() throws {
     let current = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-recreate-cwd-\(UUID().uuidString)").path
     try FileManager.default.createDirectory(atPath: current, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: current) }
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }))
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, _, _ in NSView() })
     let paneID = PaneContentID("pane-local-server-cwd")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -33,13 +109,11 @@ struct LocalServerTerminalSessionTests {
   @Test func lostManagedConnectionOffersReconnectForItsPane() throws {
     var offered: (title: String?, action: (() -> Void)?)?
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (
-        unreachableLocalServerSocketPath,
-        { _, title, action in
-          offered = (title, action)
-          return NSView()
-        }
-      ))
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { _, title, action in
+        offered = (title, action)
+        return NSView()
+      })
     var reconnected: [PaneContentID] = []
     adapter.managedSSHReconnectHandler = { reconnected.append($0) }
     let paneID = PaneContentID("pane-managed-lost")
@@ -57,13 +131,11 @@ struct LocalServerTerminalSessionTests {
   @Test(.timeLimit(.minutes(1))) func oversizedSnapshotStopsReconnectingUntilRetry() async throws {
     var offered: (title: String?, action: (() -> Void)?)?
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: (
-        unreachableLocalServerSocketPath,
-        { message, title, action in
-          if message.hasPrefix("Scrollback is too large") { offered = (title, action) }
-          return NSView()
-        }
-      ))
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      makeServerStatusView: { message, title, action in
+        if message.hasPrefix("Scrollback is too large") { offered = (title, action) }
+        return NSView()
+      })
     let paneID = PaneContentID("pane-snapshot-too-large")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -109,7 +181,8 @@ struct LocalServerTerminalSessionTests {
     let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
     let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
     let session = LocalServerTerminalSession(
-      socketPath: peer.path, terminalID: "t1", cwd: nil, environment: [:])
+      serverConnection: .local(LocalServerService(socketPath: peer.path)),
+      terminalID: "t1", cwd: nil, environment: [:])
     await launchProbe.value
     try await waitUntil { session.hasStarted && !session.busy }
 

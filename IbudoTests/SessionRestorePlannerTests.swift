@@ -545,6 +545,110 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertTrue(recovered.containsRestorableStructure)
   }
 
+  func testViewStateRoundTripsLegacyPlanAndIgnoresRemovedTab() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let preview = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/repo/README.md"),
+      scroll: FilePreviewScrollPosition(line: 7, column: 3, verticalOffset: 98),
+      selection: FilePreviewSelection(start: 20, end: 24))
+    var changesPane = SessionRestoreFixture.panePayload(
+      id: "pane-changes", tabID: "tab-b", kind: .changes, terminalContext: nil)
+    changesPane.changesContext = ChangesPaneContext(
+      repoRoot: "/repo", sourceWorkspaceID: "base", sourceWorkspaceTabID: "tab-b",
+      sourcePaneContentID: "pane-c", selectedFile: "README.md",
+      fileRailState: try ChangesPaneFileRailState(isVisible: true, filterText: "read"),
+      rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "README.md"]))
+    let legacy = try SessionRestoreFixture.legacyFlatRows(
+      selectedTabID: "tab-b",
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: "tab-a", lastProgramTitle: "zsh", focusedPaneID: "pane-a",
+          sidebarState: RightSidebarTabState(
+            activeMode: .git, isVisible: true, modeWidths: [.git: 320])),
+        SessionRestoreFixture.tabPayload(id: "tab-b", focusedPaneID: "pane-c"),
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(
+          id: "pane-b", tabID: "tab-a", kind: .filePreview, terminalContext: nil,
+          filePreviewContext: preview),
+        SessionRestoreFixture.panePayload(id: "pane-c", tabID: "tab-b"),
+        changesPane,
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a", "pane-b"], slotIDs: ["slot-a", "slot-b"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-b", paneIDs: ["pane-c", "pane-changes"], slotIDs: ["slot-c", "slot-d"]),
+      ])
+    let original = try planner.plan(from: legacy, restoreOnStartup: .lastSession)
+    let state = SessionViewStateRows.extract(legacy)
+    XCTAssertEqual(state.workspaces["base"]?.selectedTabID, "tab-b")
+    var shared = try SessionViewStateRows.stripped(legacy)
+    let neutral = try planner.plan(from: shared, restoreOnStartup: .lastSession)
+
+    XCTAssertEqual(original.workspaces.first?.selectedTabID, "tab-b")
+    XCTAssertEqual(neutral.workspaces.first?.selectedTabID, "tab-a")
+    XCTAssertNil(neutral.window?.frame)
+    XCTAssertEqual(neutral.restoredTerminalPaneIDs, original.restoredTerminalPaneIDs)
+    let neutralPanes = neutral.workspaces.flatMap(\.tabs).flatMap(\.paneContents)
+    XCTAssertEqual(
+      neutralPanes.first { $0.id == "pane-b" }?.filePreviewContext?.location,
+      preview.location)
+    XCTAssertEqual(
+      neutralPanes.first { $0.id == "pane-b" }?.filePreviewContext?.scroll,
+      FilePreviewScrollPosition())
+    XCTAssertNil(neutralPanes.first { $0.id == "pane-changes" }?.changesContext?.selectedFile)
+    XCTAssertFalse(try XCTUnwrap(shared.workspaceTabs.first).payload.contains("lastProgramTitle"))
+    XCTAssertEqual(
+      neutral.workspaces.first?.tabs.map { $0.layoutState.root },
+      original.workspaces.first?.tabs.map { $0.layoutState.root })
+    XCTAssertEqual(
+      try planner.plan(
+        from: SessionViewStateRows.overlay(state, on: shared), restoreOnStartup: .lastSession),
+      original)
+
+    shared.workspaceTabs.removeAll { $0.id == "tab-b" }
+    shared.paneTabs.removeAll { $0.workspaceTabID == "tab-b" }
+    shared.layoutSnapshots.removeAll { $0.workspaceTabID == "tab-b" }
+    let reopened = try planner.plan(
+      from: SessionViewStateRows.overlay(state, on: shared), restoreOnStartup: .lastSession)
+    XCTAssertEqual(reopened.workspaces.first?.selectedTabID, "tab-a")
+    XCTAssertEqual(reopened.workspaces.first?.tabs.first?.sidebarState.modeWidths[.git], 320)
+    XCTAssertEqual(reopened.window, original.window)
+    XCTAssertFalse(reopened.warnings.contains { $0.code == "selected_tab_missing" })
+  }
+
+  func testSharedContentIgnoresSplitBranchIDsButNotRatios() throws {
+    let rows = try SessionRestoreFixture.legacyFlatRows(
+      tabs: [SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "pane-a")],
+      panes: [
+        SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a"),
+        SessionRestoreFixture.panePayload(id: "pane-b", tabID: "tab-a"),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a", "pane-b"], slotIDs: ["slot-a", "slot-b"])
+      ])
+    func replacing(_ old: String, with new: String) -> SessionRowSnapshot {
+      var changed = rows
+      changed.layoutSnapshots = rows.layoutSnapshots.map {
+        SessionLayoutSnapshotRow(
+          workspaceTabID: $0.workspaceTabID, layoutVersion: $0.layoutVersion,
+          payload: $0.payload.replacingOccurrences(of: old, with: new), updatedAt: $0.updatedAt)
+      }
+      return changed
+    }
+    let baseline = try SessionViewStateRows.sharedContent(rows)
+
+    let renamed = replacing("branch-slot-b", with: "rebuilt-branch")
+    XCTAssertNotEqual(renamed, rows)
+    XCTAssertEqual(try SessionViewStateRows.sharedContent(renamed), baseline)
+    XCTAssertNotEqual(
+      try SessionViewStateRows.sharedContent(replacing("\"ratio\":0.5", with: "\"ratio\":0.3")),
+      baseline)
+  }
+
   private func windowRow(
     id: String,
     selectedTabID: WorkspaceTabID,

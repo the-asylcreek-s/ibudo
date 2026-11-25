@@ -503,8 +503,9 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
     }
   }
 
-  func waitForScanStartCount(_ count: Int) async {
-    for _ in 0..<100 {
+  func waitForScanStartCount(_ count: Int, timeout: Duration = .milliseconds(500)) async {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
       if await scanStartRootPaths().count >= count {
         return
       }
@@ -559,8 +560,9 @@ final class FileSearchRuntimeHarness: @unchecked Sendable {
     }
   }
 
-  func waitForScanCount(_ count: Int) async {
-    for _ in 0..<100 {
+  func waitForScanCount(_ count: Int, timeout: Duration = .milliseconds(500)) async {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
       if await scanRootPaths().count >= count {
         return
       }

@@ -19,16 +19,44 @@ const serverIDEnvironmentKey = "IBUDO_APP_BOOT_ID"
 
 func (s *server) launch(r request) (*exec.Cmd, error) {
 	base := s.command("/bin/zsh", "-f")
+	launchEnv := base.Env
+	if r.HostDefaults {
+		launchEnv = os.Environ()
+	}
 	env := make(map[string]string)
-	for _, entry := range base.Env {
+	for _, entry := range launchEnv {
 		key, value, _ := strings.Cut(entry, "=")
+		// A server started from an Ibudo shell inherits that pane's control identity.
+		if r.HostDefaults && strings.HasPrefix(key, "IBUDO_") {
+			continue
+		}
 		env[key] = value
 	}
 	if r.Environment != nil {
 		env = r.Environment
 		base.Dir = env["HOME"]
 	}
-	if r.CWD != "" {
+	shell := env["SHELL"]
+	if r.HostDefaults {
+		home, err := os.UserHomeDir()
+		if err != nil || !isAbsoluteDirectory(home) {
+			return nil, fmt.Errorf("cannot resolve a usable server home directory")
+		}
+		env["HOME"] = home
+		env["TERM"] = "xterm-256color"
+		env["COLORTERM"] = "truecolor"
+		env["TERM_PROGRAM"] = "ghostty"
+		base.Dir = home
+		if isAbsoluteDirectory(r.CWD) {
+			base.Dir = r.CWD
+		}
+		if shell == "" {
+			shell = "/bin/zsh"
+		}
+		if r.Command == nil && filepath.Base(shell) == "zsh" {
+			s.addZshShellIntegration(env)
+		}
+	} else if r.CWD != "" {
 		base.Dir = r.CWD
 	}
 	// Local-control requests from a shell must name the server that started it: unlike the app,
@@ -61,8 +89,7 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		default:
 			return nil, fmt.Errorf("unknown command kind %q", r.Command.Kind)
 		}
-	} else if r.Environment != nil {
-		shell := env["SHELL"]
+	} else if r.Environment != nil || r.HostDefaults {
 		if shell == "" {
 			shell = "/bin/sh"
 		}
@@ -87,6 +114,34 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	cmd.Env = entries
 	cmd.Dir = base.Dir
 	return cmd, nil
+}
+
+func (s *server) addZshShellIntegration(env map[string]string) {
+	resources := s.resourcesRoot
+	if resources == "" {
+		gui := containingOwnerGUI()
+		if gui == "" {
+			return
+		}
+		resources = filepath.Join(gui, "Contents", "Resources")
+	}
+	zdotdir := filepath.Join(resources, "shell-integration", "zsh")
+	if info, err := os.Stat(filepath.Join(zdotdir, ".zshenv")); err != nil || info.IsDir() {
+		return
+	}
+	env["GHOSTTY_RESOURCES_DIR"] = resources
+	if original := env["ZDOTDIR"]; original != "" && original != zdotdir {
+		env["GHOSTTY_ZSH_ZDOTDIR"] = original
+	}
+	env["ZDOTDIR"] = zdotdir
+}
+
+func isAbsoluteDirectory(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func executablePath(name, path, cwd string) (string, error) {

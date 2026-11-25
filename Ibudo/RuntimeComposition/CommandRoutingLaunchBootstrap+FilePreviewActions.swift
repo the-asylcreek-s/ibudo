@@ -144,6 +144,7 @@ extension CommandRoutingLaunchBootstrap {
       }
       Task { @MainActor in
         let context = await runtime.contextForCwdSensitiveAction(from: dispatchContext)
+        guard runtime.remoteServers.activeGraph == nil else { return }
         let initialDirectory =
           context.lastTerminalLikePane?.localCWD.map {
             URL(fileURLWithPath: $0, isDirectory: true)

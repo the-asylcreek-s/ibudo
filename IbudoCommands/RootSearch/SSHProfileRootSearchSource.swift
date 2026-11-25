@@ -3,9 +3,11 @@ import IbudoCore
 
 public struct SSHProfileRootSearchSource: Sendable {
   private let profiles: [SSHProfile]
+  private let allowsConnect: Bool
 
-  public init(profiles: [SSHProfile]) {
+  public init(profiles: [SSHProfile], allowsConnect: Bool = true) {
     self.profiles = profiles
+    self.allowsConnect = allowsConnect
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -28,7 +30,7 @@ public struct SSHProfileRootSearchSource: Sendable {
           title: "Connect",
           actionID: "ssh.connect_profile",
           payload: ["profile_id": .string(profile.id.uuidString)],
-          enabled: true
+          enabled: allowsConnect
         ),
         secondaryActions: [],
         searchableText: searchableValues(for: searchProjection)

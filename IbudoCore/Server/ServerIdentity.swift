@@ -36,8 +36,11 @@ public struct ServerInfo: Decodable, Sendable {
   public let hostname: String
   public let home: String
   public let os: String
+  public let deviceKind: String?
   public let methods: [String]
   public let directOwnerGUI: Bool?
+  public let hostDefaults: Bool?
+  public let sessionLayoutCleanup: Bool?
 }
 
 public struct ServerHandshake: Sendable {
@@ -50,8 +53,19 @@ public struct ServerHandshake: Sendable {
   }
 }
 
+public enum ServerWireVersionMismatch: String, Equatable, Sendable {
+  case viewerLower = "viewer_version_lower"
+  case remoteLower = "remote_version_lower"
+
+  public init?(viewer: Int, remote: Int) {
+    guard viewer != remote else { return nil }
+    self = viewer < remote ? .viewerLower : .remoteLower
+  }
+}
+
 public enum ServerServiceError: Error, Equatable, Sendable {
   case unsupported
+  case versionMismatch(ServerWireVersionMismatch)
   case invalidResponse
   case staleIdentity
   case requestMismatch
@@ -60,6 +74,7 @@ public enum ServerServiceError: Error, Equatable, Sendable {
   case disconnected
   case transport(Int32)
   case remote(code: String, message: String)
+  case remoteWithPhase(code: String, message: String, phase: String)
 }
 
 public struct ServerServiceResult<Value: Sendable>: Sendable {

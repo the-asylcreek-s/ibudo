@@ -3,52 +3,44 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import IbudoTerminalRuntime
 
 @MainActor
-struct GitRuntimeAssembly {
+struct WorkspaceGitRuntimeAssembly {
   let runtimeStore: GitFocusedRepoRuntimeStore
   let refreshCoordinator: GitRefreshCoordinator
   let changesRuntimeDependencies: ChangesPaneRuntimeDependencies
-  let github: GitHubRuntimePersistenceAssembly
   let operationQueue: GitOperationQueue
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator
   let remoteSyncAuthority: GitRemoteSyncAuthorityAcquiring
-  let githubHTTPExecutor: any GitHubHTTPExecuting
-  let githubBackendProvider: GitHubBackendProvider
-  let gitCommandRunner: any GitCommandRunning
+  let commandRunner: any GitCommandRunning
+  let repositoryStore: GitRepositoryStore
+  let executions: GitRepositoryExecutionRuntime
 }
 
 @MainActor
 enum GitRuntimeComposition {
-  static func makeAssembly(
-    inputs: RuntimeLaunchInputs.Git,
-    presentation: RuntimeLaunchInputs.Presentation,
-    foundation: RuntimeLaunchFoundationAssembly,
-    terminalRegistry: TerminalRuntimeRegistry? = nil
-  ) -> GitRuntimeAssembly {
-    let usesBoundExecution =
-      inputs.focusedRepoResolver == nil
-      && inputs.mutationService == nil && inputs.stashMutationService == nil
-      && inputs.repositoryRefresh == nil && inputs.capturedDiffAcquisition == nil
-      && inputs.stageFile == nil && inputs.unstageFile == nil
-      && inputs.stageFiles == nil && inputs.unstageFiles == nil
-      && inputs.stageAll == nil && inputs.unstageAll == nil && inputs.commit == nil
+  static func makeWorkspaceAssembly(
+    server: ServerGitService?,
+    gitCommandRunner: any GitCommandRunning,
+    inputs: RuntimeLaunchInputs.Git? = nil,
+    workspaceStore: @escaping @MainActor @Sendable () -> WorkspaceStore,
+    traceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore? = nil,
+    terminalRegistry: TerminalRuntimeRegistry,
+    currentTerminalContext: @escaping @MainActor (PaneContentID, WorkspaceTabID)
+      -> ResolvedTerminalContextSnapshot?,
+    isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
+    allowsViewerFiles: Bool = true,
+    copyText: @escaping ChangesPaneRuntimeDependencies.CopyText,
+    refreshGitHub: @escaping @MainActor (GitRepositoryID, GitRemoteSyncGitHubRefreshEffect) async -> Void
+      = { _, _ in }
+  ) -> WorkspaceGitRuntimeAssembly {
+    let usesBoundExecution = server != nil
     let repositoryStore = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: foundation.traceRecorder)
+      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: traceRecorder)
     )
-    let server =
-      usesBoundExecution
-      ? ServerGitService(
-        client: ServerServiceClient(
-          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath))) : nil
-    if let server, !LocalTerminalServer.isRunningUnderXCTest {
-      LocalServerStartup.shared.didRestart.append { [weak server] in server?.forgetServer() }
-    }
-    let gitCommandRunner: any GitCommandRunning =
-      server.map { ServerGitCommandRunner(server: $0) }
-      ?? GitProcessCommandRunner()
-    let githubGitRunner = GitHubRoutingGitRunner(local: gitCommandRunner)
     let operationScope: GitOperationQueue.OperationScope?
     if let server {
       operationScope = { context, operation in
@@ -61,39 +53,37 @@ enum GitRuntimeComposition {
       repositoryStore: repositoryStore, operationScope: operationScope)
     let executions = GitRepositoryExecutionRuntime(
       repositoryStore: repositoryStore, operationQueue: operationQueue,
-      diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder), server: server,
+      diagnostics: GitDiagnostics(traceRecorder: traceRecorder), server: server,
+      isActive: isCurrent,
       captureRemote: { context in
-        guard let terminalRegistry else { throw GitRemoteTransportError.unavailable }
         let source = try terminalRegistry.captureGitExecution(context: context)
         return .init(
           receipt: source.0,
           transport: GitObservedRemoteTransport(
-            transport: source.1, recorder: foundation.traceRecorder),
+            transport: source.1, recorder: traceRecorder),
           githubTransport: source.1 as? any GitHubRemoteTransporting,
           isCurrent: source.2)
       })
     executions.currentRemoteContext = { paneID in
-      guard let owner = foundation.workspaceStore().workspace(containingPaneContentID: paneID),
+      guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
         let tabID = owner.workspaceTabID
       else { return nil }
-      return foundation.runtimeReference.runtime?.refreshedTerminalLikeContext(
-        paneID: paneID, tabID: tabID)?.resolvedTerminalContext
+      return currentTerminalContext(paneID, tabID)
     }
     executions.remoteRecoveryContexts = { endpoint in
-      foundation.workspaceStore().workspaces.flatMap { workspace in
+      workspaceStore().workspaces.flatMap { workspace in
         workspace.tabStore.tabs.flatMap { tab in
           tab.paneContents.compactMap { pane in
             guard let launch = pane.sshTerminalContext?.launchIdentity,
               GitRepositoryEndpoint.ssh(launch) == endpoint
             else { return nil }
-            return foundation.runtimeReference.runtime?.refreshedTerminalLikeContext(
-              paneID: pane.id, tabID: tab.id)?.resolvedTerminalContext
+            return currentTerminalContext(pane.id, tab.id)
           }
         }
       }
     }
     executions.didRecoverCapturedSource = { paneID, _, sourcePaneID in
-      let span = foundation.traceRecorder.startSpan(
+      let span = traceRecorder.startSpan(
         name: "git.changes_pane.connection_recovered",
         category: .asyncService,
         attributes: [
@@ -101,7 +91,7 @@ enum GitRuntimeComposition {
           "source.pane.id": .string(sourcePaneID.rawValue),
         ])
       span.finish(status: .succeeded)
-      _ = try? foundation.activityEventStore.append(
+      _ = try? activityEventStore?.append(
         ActivityEventDraft(
           category: .git, eventType: "git.changes_pane.connection_recovered", severity: .info,
           status: .succeeded,
@@ -114,34 +104,15 @@ enum GitRuntimeComposition {
     let refreshService = GitRepositoryRefreshService(
       repositoryStore: repositoryStore, commandRunner: gitCommandRunner)
     let mutationService =
-      inputs.mutationService
+      inputs?.mutationService
       ?? GitRepositoryMutationService(
         commandRunner: gitCommandRunner, operationQueue: operationQueue,
-        diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder))
-    let cleanupLocalAdapter = GitHubMergeCleanupLocalAdapter(
-      mutationService: inputs.mutationService
-        ?? GitRepositoryMutationService(
-          commandRunner: githubGitRunner, operationQueue: operationQueue,
-          diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder)),
-      validate: { binding in
-        await validateCleanupBinding(
-          binding,
-          refreshService: GitRepositoryRefreshService(
-            repositoryStore: repositoryStore, commandRunner: githubGitRunner))
-      })
-    let githubExecutor = GitHubRoutingHTTPExecutor(local: inputs.githubHTTPExecutor)
-    let githubBackendProvider: GitHubBackendProvider = { repositoryID in
-      await executions.githubBackend(for: repositoryID)
-    }
-    let github = GitHubRuntimePersistenceComposition.makeAssembly(
-      inputs.githubPersistence, executor: githubExecutor, gitRunner: githubGitRunner,
-      backendProvider: githubBackendProvider,
-      cleanupLocalAdapter: cleanupLocalAdapter)
+        diagnostics: GitDiagnostics(traceRecorder: traceRecorder))
     let stashMutationService =
-      inputs.stashMutationService
+      inputs?.stashMutationService
       ?? GitStashMutationService(
         commandRunner: gitCommandRunner, operationQueue: operationQueue,
-        diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder)
+        diagnostics: GitDiagnostics(traceRecorder: traceRecorder)
       )
     let diffService = GitChangesDiffService(
       commandRunner: gitCommandRunner,
@@ -150,11 +121,10 @@ enum GitRuntimeComposition {
           ?? GitLocalRepositoryFiles(commandRunner: gitCommandRunner)))
     let capturedDiffService = GitCapturedDiffService(commandRunner: gitCommandRunner)
     let capturedContextResolver = GitRepositoryResolver(commandRunner: gitCommandRunner)
-    let traceRecorder = foundation.traceRecorder
     let refreshDiagnostics = GitRefreshDiagnostics(
       traceRecorder: traceRecorder,
       recordActivity: { activity in
-        _ = try? foundation.activityEventStore.append(
+        _ = try? activityEventStore?.append(
           GitRuntimeComposition.activityDraft(for: activity)
         )
       }
@@ -162,7 +132,7 @@ enum GitRuntimeComposition {
     let coordinatorReference = GitRefreshCoordinatorReference()
     let changesRefreshBridge = ChangesPaneSharedRefreshBridge()
     let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
-    if inputs.repositoryRefresh == nil {
+    if inputs?.repositoryRefresh == nil {
       coordinatedRefresh = { repositoryID, effect, originatingReceipt, onResolvedSlices in
         guard let coordinator = coordinatorReference.coordinator else { return .unavailable }
         let materializedSlices = await repositoryStore.materializedSlices(for: repositoryID)
@@ -278,7 +248,11 @@ enum GitRuntimeComposition {
     } else {
       bindChangesExecution = nil
     }
+    let fallbackCapturedDiff: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition = {
+      try await capturedDiffService.acquire($0)
+    }
     let changesRuntimeDependencies = ChangesPaneRuntimeDependencies(
+      allowsViewerFiles: allowsViewerFiles,
       fileOperationBoundary: { operationID, bundle in
         executions.bindOperation(operationID, bundle: bundle)
       },
@@ -287,7 +261,7 @@ enum GitRuntimeComposition {
         if case .failed(let error) = completion?.commandStartedDisposition {
           code = error.diagnosticCode
         }
-        _ = try? foundation.activityEventStore.append(
+        _ = try? activityEventStore?.append(
           ActivityEventDraft(
             category: .git,
             eventType: "git.changes_pane.file_action.\(code == nil ? "succeeded" : "failed")",
@@ -314,17 +288,17 @@ enum GitRuntimeComposition {
             error: error)
         else { return }
         if case .hunk = mutation {
-          foundation.traceRecorder.startSpan(
+          traceRecorder.startSpan(
             name: draft.eventType, category: .action,
             attributes: NativeChangesMutationActivity.traceAttributes(for: draft)
           )
           .finish(status: draft.status == .succeeded ? .succeeded : .failed)
         }
-        _ = try? foundation.activityEventStore.append(draft)
+        _ = try? activityEventStore?.append(draft)
       },
       isExecutionStarting: { context in
         guard case .ssh = context.repositoryID.endpoint,
-          let owner = foundation.workspaceStore().workspace(
+          let owner = workspaceStore().workspace(
             containingPaneContentID: context.sourcePaneContentID),
           let source = owner.tabStore.tabs.lazy.flatMap(\.paneContents).first(where: {
             $0.id == context.sourcePaneContentID
@@ -332,7 +306,7 @@ enum GitRuntimeComposition {
           let launch = source.sshTerminalContext?.launchIdentity,
           GitRepositoryEndpoint.ssh(launch) == context.repositoryID.endpoint
         else { return false }
-        return terminalRegistry?.sshStartupProgress(for: context.sourcePaneContentID)?.isRunning
+        return terminalRegistry.sshStartupProgress(for: context.sourcePaneContentID)?.isRunning
           == true
       },
       executionIsCurrent: { executions.isCurrent($0) },
@@ -353,8 +327,7 @@ enum GitRuntimeComposition {
       acquireDiff: { request in
         try await diffService.acquireMetadata(request)
       },
-      acquireCapturedDiff: inputs.capturedDiffAcquisition
-        ?? { request in try await capturedDiffService.acquire(request) },
+      acquireCapturedDiff: inputs?.capturedDiffAcquisition ?? fallbackCapturedDiff,
       validateCapturedContext: { context in
         let resolution: GitRepositoryResolution
         if let server {
@@ -386,7 +359,7 @@ enum GitRuntimeComposition {
         )
         switch action.operation {
         case .stage:
-          if let stageFile = inputs.stageFile {
+          if let stageFile = inputs?.stageFile {
             return try await stageFile(request)
           }
           return try await mutationService.stageFile(
@@ -395,7 +368,7 @@ enum GitRuntimeComposition {
             operationID: operationID,
             requestID: requestID)
         case .unstage:
-          if let unstageFile = inputs.unstageFile {
+          if let unstageFile = inputs?.unstageFile {
             return try await unstageFile(request)
           }
           return try await mutationService.unstageFile(
@@ -419,9 +392,9 @@ enum GitRuntimeComposition {
           consumerReceipts: receipts
         )
       },
-      copyText: presentation.pasteboardCopyResult,
+      copyText: copyText,
       recordFileActionFailure: {
-        _ = try? foundation.activityEventStore.append(
+        _ = try? activityEventStore?.append(
           ActivityEventDraft(
             category: .git,
             eventType: "git.changes_pane.file_action.failed",
@@ -433,7 +406,7 @@ enum GitRuntimeComposition {
             attentionState: .unread))
       },
       recordAcquisitionFailure: {
-        _ = try? foundation.activityEventStore.append(
+        _ = try? activityEventStore?.append(
           ActivityEventDraft(
             category: .git,
             eventType: "git.changes_pane.refresh.failed",
@@ -474,7 +447,7 @@ enum GitRuntimeComposition {
           return
         }
         let succeeded = outcome.result == .succeeded
-        _ = try? foundation.activityEventStore.append(
+        _ = try? activityEventStore?.append(
           ActivityEventDraft(
             category: .git,
             eventType: "\(outcome.intent.actionID.rawValue).\(succeeded ? "succeeded" : "failed")",
@@ -522,101 +495,104 @@ enum GitRuntimeComposition {
         }
       })
 
+    let fallbackResolver: GitFocusedRepoRuntimeResolver = { path, requestID in
+      if let server { return await server.resolve(path: path) }
+      return await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+    }
+    let fallbackCacheLookup: GitFocusedRepoRuntimeCacheLookup = { repositoryID in
+      await repositoryStore.model(for: repositoryID)
+    }
+    let fallbackRefresher: GitFocusedRepoRuntimeRefresher = { request in
+      await refreshService.refresh(
+        repoRoot: request.repoRoot,
+        slices: request.slices,
+        operationID: request.operationID,
+        workspaceID: request.workspaceID,
+        workspaceTabID: request.workspaceTabID,
+        paneContentID: request.sourcePaneContentID,
+        panelMode: request.panelMode.rawValue,
+        diffSource: request.diffSource
+      )
+    }
+    let fallbackStageFile: GitFocusedRepoRuntimeFileMutation = { request in
+      try await mutationService.stageFile(
+        repoRoot: request.repoRoot,
+        file: request.file,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    let fallbackUnstageFile: GitFocusedRepoRuntimeFileMutation = { request in
+      try await mutationService.unstageFile(
+        repoRoot: request.repoRoot,
+        file: request.file,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    let fallbackStageFiles: GitFocusedRepoRuntimeFileBatchMutation = { request in
+      try await mutationService.stageFiles(
+        repoRoot: request.repoRoot,
+        files: request.files,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    let fallbackUnstageFiles: GitFocusedRepoRuntimeFileBatchMutation = { request in
+      try await mutationService.unstageFiles(
+        repoRoot: request.repoRoot,
+        files: request.files,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    let fallbackStageAll: GitFocusedRepoRuntimeBulkMutation = { request in
+      try await mutationService.stageAll(
+        repoRoot: request.repoRoot,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    let fallbackUnstageAll: GitFocusedRepoRuntimeBulkMutation = { request in
+      try await mutationService.unstageAll(
+        repoRoot: request.repoRoot,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    let fallbackCommit: GitFocusedRepoRuntimeCommitMutation = { request in
+      try await mutationService.commit(
+        repoRoot: request.repoRoot,
+        message: request.message,
+        operationID: request.operationID,
+        requestID: request.requestID,
+        amend: request.amend,
+        expectedHead: request.expectedHead, expectedBranch: request.expectedBranch
+      )
+    }
     let runtimeStore = GitFocusedRepoRuntimeStore(
-      resolver: inputs.focusedRepoResolver
-        ?? { path, requestID in
-          if let server { return await server.resolve(path: path) }
-          return await GitRepositoryResolver().resolve(path: path, requestID: requestID)
-        },
-      cacheLookup: inputs.repositoryCacheLookup
-        ?? { repoRoot in await repositoryStore.model(for: repoRoot) },
-      refresher: inputs.repositoryRefresh
-        ?? { request in
-          await refreshService.refresh(
-            repoRoot: request.repoRoot,
-            slices: request.slices,
-            operationID: request.operationID,
-            workspaceID: request.workspaceID,
-            workspaceTabID: request.workspaceTabID,
-            paneContentID: request.sourcePaneContentID,
-            panelMode: request.panelMode.rawValue,
-            diffSource: request.diffSource
-          )
-        },
-      stageFile: inputs.stageFile
-        ?? { request in
-          try await mutationService.stageFile(
-            repoRoot: request.repoRoot,
-            file: request.file,
-            operationID: request.operationID,
-            requestID: request.requestID
-          )
-        },
-      unstageFile: inputs.unstageFile
-        ?? { request in
-          try await mutationService.unstageFile(
-            repoRoot: request.repoRoot,
-            file: request.file,
-            operationID: request.operationID,
-            requestID: request.requestID
-          )
-        },
-      stageFiles: inputs.stageFiles
-        ?? { request in
-          try await mutationService.stageFiles(
-            repoRoot: request.repoRoot,
-            files: request.files,
-            operationID: request.operationID,
-            requestID: request.requestID
-          )
-        },
-      unstageFiles: inputs.unstageFiles
-        ?? { request in
-          try await mutationService.unstageFiles(
-            repoRoot: request.repoRoot,
-            files: request.files,
-            operationID: request.operationID,
-            requestID: request.requestID
-          )
-        },
-      stageAll: inputs.stageAll
-        ?? { request in
-          try await mutationService.stageAll(
-            repoRoot: request.repoRoot,
-            operationID: request.operationID,
-            requestID: request.requestID
-          )
-        },
-      unstageAll: inputs.unstageAll
-        ?? { request in
-          try await mutationService.unstageAll(
-            repoRoot: request.repoRoot,
-            operationID: request.operationID,
-            requestID: request.requestID
-          )
-        },
-      commit: inputs.commit
-        ?? { request in
-          try await mutationService.commit(
-            repoRoot: request.repoRoot,
-            message: request.message,
-            operationID: request.operationID,
-            requestID: request.requestID,
-            amend: request.amend,
-            expectedHead: request.expectedHead, expectedBranch: request.expectedBranch
-          )
-        },
+      resolver: inputs?.focusedRepoResolver ?? fallbackResolver,
+      cacheLookup: inputs?.repositoryCacheLookup ?? fallbackCacheLookup,
+      refresher: inputs?.repositoryRefresh ?? fallbackRefresher,
+      stageFile: inputs?.stageFile ?? fallbackStageFile,
+      unstageFile: inputs?.unstageFile ?? fallbackUnstageFile,
+      stageFiles: inputs?.stageFiles ?? fallbackStageFiles,
+      unstageFiles: inputs?.unstageFiles ?? fallbackUnstageFiles,
+      stageAll: inputs?.stageAll ?? fallbackStageAll,
+      unstageAll: inputs?.unstageAll ?? fallbackUnstageAll,
+      commit: inputs?.commit ?? fallbackCommit,
       stashMutationService: stashMutationService,
       branchMutationService: mutationService,
-      traceRecorder: foundation.traceRecorder,
+      traceRecorder: traceRecorder,
       recordActivity: { draft in
-        _ = try? foundation.activityEventStore.append(draft)
+        _ = try? activityEventStore?.append(draft)
       },
       coordinatedRefresh: coordinatedRefresh,
       beginCoordinatedMutation: beginCoordinatedMutation,
       endCoordinatedMutation: endCoordinatedMutation
     )
     if usesBoundExecution { runtimeStore.executionRuntime = executions }
+    runtimeStore.allowsViewerFiles = allowsViewerFiles
     executions.contextGeneration = { repositoryID in
       await MainActor.run { runtimeStore.currentRemoteSyncContextGeneration(for: repositoryID) }
     }
@@ -633,10 +609,10 @@ enum GitRuntimeComposition {
         }
       },
       acquire: { request in
-        if let coordinatedRefresh = inputs.coordinatedRepositoryRefresh {
+        if let coordinatedRefresh = inputs?.coordinatedRepositoryRefresh {
           return await coordinatedRefresh(request, repositoryStore)
         }
-        if let injectedRefresh = inputs.repositoryRefresh,
+        if let injectedRefresh = inputs?.repositoryRefresh,
           let sidebarReceipt = request.consumerReceipts.compactMap({
             receipt -> GitSidebarRefreshReceipt? in
             guard case .sidebar(let sidebar) = receipt else { return nil }
@@ -673,6 +649,7 @@ enum GitRuntimeComposition {
       },
       didComplete: { result in
         await MainActor.run {
+          guard isCurrent() else { return }
           executions.publishRepositoryStatus(result)
           let receipts =
             coordinatorReference.coordinator?.publishableReceipts(
@@ -718,7 +695,7 @@ enum GitRuntimeComposition {
     }
     let refreshCoordinator = GitRefreshCoordinator(
       resolveLayout: { repositoryID, requestID in
-        if let resolveLayout = inputs.watchLayoutResolver {
+        if let resolveLayout = inputs?.watchLayoutResolver {
           return try await resolveLayout(repositoryID, requestID)
         }
         return try await GitRepositoryWatchLayoutResolver(commandRunner: gitCommandRunner).resolve(
@@ -727,7 +704,7 @@ enum GitRuntimeComposition {
         )
       },
       startWatching: { layout in
-        if let startWatching = inputs.watchStarter {
+        if let startWatching = inputs?.watchStarter {
           return await startWatching(layout)
         }
         if let server { return await server.startWatching(layout) }
@@ -798,18 +775,14 @@ enum GitRuntimeComposition {
         runtimeStore.currentRemoteSyncContextGeneration(for: repositoryID)
       },
       refresh: { _, _ in .acceptedUnchanged },
-      refreshGitHub: { repositoryID, effect in
-        await foundation.runtimeReference.runtime?.gitHubWorkflowCoordinator
-          .refreshAfterGitRemoteSync(
-            localRepositoryID: repositoryID, effect: effect)
-      },
+      refreshGitHub: refreshGitHub,
       projectionChanged: { repositoryID, projection in
         runtimeStore.publishRemoteSync(
           repositoryID: repositoryID, projection: projection)
       },
       activityRecorder: GitRemoteSyncActivityRecorder(
-        store: foundation.activityEventStore,
-        traceRecorder: foundation.traceRecorder),
+        store: activityEventStore,
+        traceRecorder: traceRecorder),
       clearProjections: {
         runtimeStore.clearRemoteSyncProjections()
       })
@@ -836,17 +809,12 @@ enum GitRuntimeComposition {
         localHeadChanged: currentHeadObjectID(before) != currentHeadObjectID(after))
     }
 
-    return GitRuntimeAssembly(
-      runtimeStore: runtimeStore,
-      refreshCoordinator: refreshCoordinator,
-      changesRuntimeDependencies: changesRuntimeDependencies,
-      github: github, operationQueue: operationQueue,
+    return WorkspaceGitRuntimeAssembly(
+      runtimeStore: runtimeStore, refreshCoordinator: refreshCoordinator,
+      changesRuntimeDependencies: changesRuntimeDependencies, operationQueue: operationQueue,
       remoteSyncWorkflowCoordinator: remoteSyncWorkflowCoordinator,
-      remoteSyncAuthority: remoteSyncAuthority,
-      githubHTTPExecutor: githubExecutor,
-      githubBackendProvider: githubBackendProvider,
-      gitCommandRunner: githubGitRunner
-    )
+      remoteSyncAuthority: remoteSyncAuthority, commandRunner: gitCommandRunner,
+      repositoryStore: repositoryStore, executions: executions)
   }
 
   private static func currentHeadObjectID(
@@ -872,31 +840,6 @@ enum GitRuntimeComposition {
           || after.invalidatedSlices.contains(slice)
       }
     )
-  }
-
-  private static func validateCleanupBinding(
-    _ binding: GitHubMergeCleanupStepBinding,
-    refreshService: GitRepositoryRefreshService
-  ) async -> Bool {
-    let repositoryID: GitRepositoryID
-    let target: GitHubLocalRefIdentity
-    switch binding {
-    case .switchBranch(let repository, let switchTarget, _):
-      repositoryID = repository
-      target = switchTarget
-    case .deleteLocalHead(let repository, let head):
-      repositoryID = repository
-      target = head
-    case .deleteRemoteHead:
-      return false
-    }
-    let outcome = await refreshService.refresh(
-      repoRoot: repositoryID.root, slices: [.branch])
-    guard outcome.error == nil, let snapshot = outcome.snapshot else { return false }
-    return snapshot.branches.contains {
-      $0.kind == .local && $0.fullRefName == target.fullRef
-        && $0.objectID == target.objectID
-    }
   }
 
   nonisolated private static func activityDraft(

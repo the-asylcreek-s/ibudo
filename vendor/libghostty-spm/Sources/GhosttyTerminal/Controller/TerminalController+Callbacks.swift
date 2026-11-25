@@ -173,6 +173,14 @@ private enum TerminalCallbacks {
             .takeUnretainedValue()
         guard bridge.rawSurface != nil else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
 
+        let readPolicy = bridge.clipboardReadPolicy
+        #if canImport(AppKit) && !canImport(UIKit)
+            let changeCount = readPolicy.map { _ in NSPasteboard.general.changeCount }
+        #endif
+        if readPolicy?() == false {
+            return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
+        }
+
         let requestedMimes = mimes()
         // A mode 5522 "list" request must not read any clipboard data — it
         // only wants the type listing.
@@ -201,6 +209,12 @@ private enum TerminalCallbacks {
         // document data materialises it itself
         // (`UITerminalView.pasteFromPasteboard`).
         let string = TerminalPasteboardContent.text()
+        #if canImport(AppKit) && !canImport(UIKit)
+            // The clipboard can change between permission and decoding.
+            if let changeCount, changeCount != NSPasteboard.general.changeCount {
+                return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
+            }
+        #endif
 
         let hasText = string.map { !$0.isEmpty } ?? false
         let available = listAvailable && hasText ? ["text/plain"] : []

@@ -7,10 +7,13 @@ struct SnippetsPanelView: View {
   @Binding var state: SnippetsPanelState
   let dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let refresh: () -> Void
+  var allowsPaste = true
+  var unavailableActions: Set<ActionID> = []
 
   var body: some View {
     VStack(spacing: 0) {
-      SnippetsPanelToolbar(state: $state)
+      SnippetsPanelToolbar(
+        state: $state, allowsCreate: !unavailableActions.contains("snippet.create"))
 
       switch model.content(query: state.query) {
       case .loading:
@@ -18,18 +21,21 @@ struct SnippetsPanelView: View {
       case .failed(let message):
         SnippetsPanelMessage(title: message)
       case .empty:
-        SnippetsPanelEmptyState(model: model, create: { state.beginCreate() })
+        SnippetsPanelEmptyState(
+          model: model, create: { state.beginCreate() },
+          allowsCreate: !unavailableActions.contains("snippet.create"))
       case .rows(let snippets):
         SnippetsPanelRows(
           snippets: snippets,
           selectedSnippetID: state.selectedSnippetID,
           select: { state.selectSnippet($0) },
-          paste: { state.pasteSnippet($0, model: model, dispatch: dispatch) },
+          paste: allowsPaste ? { state.pasteSnippet($0, model: model, dispatch: dispatch) } : nil,
           copy: { state.copySnippet($0, model: model, dispatch: dispatch) },
           edit: { state.editSnippet($0, model: model, dispatch: dispatch) },
           delete: {
             state.deleteSnippet($0, model: model, dispatch: dispatch, refresh: refresh)
-          }
+          },
+          unavailableActions: unavailableActions
         )
       }
 
@@ -46,6 +52,7 @@ struct SnippetsPanelView: View {
 
 private struct SnippetsPanelToolbar: View {
   @Binding var state: SnippetsPanelState
+  let allowsCreate: Bool
 
   var body: some View {
     VStack(spacing: 8) {
@@ -68,6 +75,7 @@ private struct SnippetsPanelToolbar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Create snippet")
+        .disabled(!allowsCreate)
         .pointingHandCursor()
       }
 
@@ -91,10 +99,11 @@ private struct SnippetsPanelRows: View {
   let snippets: [Snippet]
   let selectedSnippetID: SnippetID?
   let select: (SnippetID) -> Void
-  let paste: (SnippetID) -> Void
+  let paste: ((SnippetID) -> Void)?
   let copy: (SnippetID) -> Void
   let edit: (SnippetID) -> Void
   let delete: (SnippetID) -> Void
+  let unavailableActions: Set<ActionID>
 
   var body: some View {
     ScrollView {
@@ -104,10 +113,11 @@ private struct SnippetsPanelRows: View {
             snippet: snippet,
             isSelected: snippet.id == selectedSnippetID,
             select: { select(snippet.id) },
-            paste: { paste(snippet.id) },
+            paste: paste.map { paste in { paste(snippet.id) } },
             copy: { copy(snippet.id) },
             edit: { edit(snippet.id) },
-            delete: { delete(snippet.id) }
+            delete: { delete(snippet.id) },
+            unavailableActions: unavailableActions
           )
         }
       }
@@ -119,10 +129,11 @@ private struct SnippetsPanelRow: View {
   let snippet: Snippet
   let isSelected: Bool
   let select: () -> Void
-  let paste: () -> Void
+  let paste: (() -> Void)?
   let copy: () -> Void
   let edit: () -> Void
   let delete: () -> Void
+  let unavailableActions: Set<ActionID>
   @State private var isHovered = false
 
   var body: some View {
@@ -144,10 +155,15 @@ private struct SnippetsPanelRow: View {
       .buttonStyle(.plain)
 
       HStack(spacing: 6) {
-        SnippetsPanelIconButton(symbolName: "text.insert", label: "Paste snippet", action: paste)
+        if let paste {
+          SnippetsPanelIconButton(symbolName: "text.insert", label: "Paste snippet", action: paste)
+        }
         SnippetsPanelIconButton(symbolName: "doc.on.doc", label: "Copy snippet", action: copy)
+          .disabled(unavailableActions.contains("snippet.copy"))
         SnippetsPanelIconButton(symbolName: "pencil", label: "Edit snippet", action: edit)
+          .disabled(unavailableActions.contains("snippet.edit"))
         SnippetsPanelIconButton(symbolName: "trash", label: "Delete snippet", action: delete)
+          .disabled(unavailableActions.contains("snippet.delete"))
       }
       .frame(maxWidth: .infinity, alignment: .trailing)
       .opacity(showsActions ? 1 : 0)
@@ -331,6 +347,7 @@ private struct SnippetsPanelEditorFooterButtonStyle: ButtonStyle {
 private struct SnippetsPanelEmptyState: View {
   let model: SnippetsPanelModel
   let create: () -> Void
+  let allowsCreate: Bool
 
   var body: some View {
     VStack(spacing: 8) {
@@ -340,6 +357,7 @@ private struct SnippetsPanelEmptyState: View {
         .foregroundStyle(AppChromeStyle.secondaryText)
       Button(model.emptyStateActionTitle, action: create)
         .buttonStyle(.borderless)
+        .disabled(!allowsCreate)
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
       Spacer(minLength: 0)
     }

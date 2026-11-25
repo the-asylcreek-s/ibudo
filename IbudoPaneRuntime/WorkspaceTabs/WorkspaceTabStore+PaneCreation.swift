@@ -4,14 +4,19 @@ import IbudoCore
 extension WorkspaceTabStore {
   public func reservePlaceholderPaneIdentity(
     for tabID: WorkspaceTabID? = nil,
-    inheritingFrom sourcePaneContentID: PaneContentID? = nil
+    inheritingFrom sourcePaneContentID: PaneContentID? = nil,
+    paneID: PaneContentID? = nil, slotID reservedSlotID: PaneSlotID? = nil
   ) -> ReservedPanePlaceholder {
     let targetTabID = tabID ?? selectedTabID
-    let slotID = PaneSlotID("slot-\(nextPaneSlotIndex)")
+    let availableSlotID = reservedSlotID.flatMap { slotID in
+      let tab = tabs.first { $0.id == targetTabID }
+      return tab?.layoutState.slotRecords.contains { $0.id == slotID } == true ? nil : slotID
+    }
+    let slotID = availableSlotID ?? PaneSlotID("slot-\(nextPaneSlotIndex)")
     nextPaneSlotIndex += 1
     let paneContent = makeLocalTerminalPaneContent(
       inheritingFrom: sourcePaneContentID,
-      in: targetTabID
+      in: targetTabID, paneID: paneID
     )
 
     return ReservedPanePlaceholder(
@@ -24,6 +29,7 @@ extension WorkspaceTabStore {
   public func createLocalTerminalPane(
     inheritingFrom sourcePaneContentID: PaneContentID? = nil,
     in tabID: WorkspaceTabID? = nil,
+    paneID: PaneContentID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabLocalTerminalCreateResult {
     let targetTabID = tabID ?? selectedTabID
@@ -33,7 +39,7 @@ extension WorkspaceTabStore {
 
     let pane = makeLocalTerminalPaneContent(
       inheritingFrom: sourcePaneContentID,
-      in: targetTabID
+      in: targetTabID, paneID: paneID
     )
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
@@ -304,7 +310,7 @@ extension WorkspaceTabStore {
 
   public func reserveLocalTerminalPaneContent(
     inheritingFrom sourcePaneContentID: PaneContentID? = nil,
-    in tabID: WorkspaceTabID? = nil
+    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil
   ) -> PaneContentRecord? {
     let targetTabID = tabID ?? selectedTabID
     guard tabs.contains(where: { $0.id == targetTabID }) else {
@@ -312,7 +318,7 @@ extension WorkspaceTabStore {
     }
     return makeLocalTerminalPaneContent(
       inheritingFrom: sourcePaneContentID,
-      in: targetTabID
+      in: targetTabID, paneID: paneID
     )
   }
 
@@ -366,7 +372,7 @@ extension WorkspaceTabStore {
 
   private func makeLocalTerminalPaneContent(
     inheritingFrom sourcePaneContentID: PaneContentID?,
-    in tabID: WorkspaceTabID
+    in tabID: WorkspaceTabID, paneID: PaneContentID? = nil
   ) -> PaneContentRecord {
     let displayIndex = nextPaneDisplayIndex(for: tabID)
     let inheritedCWD =
@@ -374,7 +380,7 @@ extension WorkspaceTabStore {
       .map { terminalCWD(in: $0, inheritingFrom: sourcePaneContentID) }
       ?? defaultTerminalCWD
     return PaneContentRecord(
-      id: nextFreshPaneContentID(),
+      id: paneID ?? nextFreshPaneContentID(),
       displayIndex: displayIndex,
       kind: .terminal,
       terminalContext: TerminalPaneContext(requestedCWD: inheritedCWD),
