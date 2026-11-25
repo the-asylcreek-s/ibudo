@@ -33,15 +33,8 @@ func publishHostUpload(root *os.Root, partial, name, policy string, staged bool)
 		if staged && strings.EqualFold(candidate, hostPasteMarker) {
 			continue
 		}
+		// Link never replaces an existing name. Volumes without hard links (exFAT) fail here.
 		err := root.Link(partial, candidate)
-		if err != nil && !errors.Is(err, os.ErrExist) {
-			// Volumes without hard links (exFAT, for example): rename only into a free name.
-			if _, statErr := root.Lstat(candidate); errors.Is(statErr, os.ErrNotExist) {
-				err = root.Rename(partial, candidate)
-			} else if statErr == nil {
-				err = os.ErrExist
-			}
-		}
 		if err == nil {
 			return candidate, "published", ""
 		}

@@ -31,6 +31,7 @@ type hostUploads struct {
 	active   map[string]*hostUpload
 	receipts map[string]*hostUpload
 	paste    map[string]*hostPasteBatch
+	stopping bool
 }
 
 type hostUpload struct {
@@ -180,6 +181,9 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	x := &h.uploads
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.stopping {
+		return nil, "server_stopping"
+	}
 	if len(x.active) >= hostUploadMaxActive {
 		return nil, "busy"
 	}
@@ -314,6 +318,7 @@ func (u *hostUpload) cleanup(published bool) {
 func (x *hostUploads) abandon() {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.stopping = true
 	for _, u := range x.active {
 		x.finish(u, "failed", "server_stopping")
 	}

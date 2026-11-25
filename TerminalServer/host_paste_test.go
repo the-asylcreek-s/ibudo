@@ -187,3 +187,13 @@ func TestHostUploadAbandonRemovesPartials(t *testing.T) {
 		t.Fatalf("abandoned upload left entries: %v (%v)", entries, err)
 	}
 }
+
+func TestHostUploadBeginRefusedAfterAbandon(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	s, _ := uploadTestServer(t)
+	stage := pasteTestCall(t, s, "begin", map[string]any{"terminalID": "upload", "kind": "files", "count": 1}, "")
+	s.host.uploads.abandon()
+	uploadTestCall(t, s, "begin", map[string]any{
+		"terminalID": "upload", "stageID": stage.ID, "name": "late", "size": 5, "collision": "keepBoth",
+	}, "server_stopping")
+}

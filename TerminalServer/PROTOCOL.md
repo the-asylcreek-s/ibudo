@@ -470,8 +470,12 @@ use their own protocol.
 - `commit {id,digest}` takes the streamed SHA-256 as 64 hexadecimal digits.
   The server checks the size, digest, pinned directory and original terminal
   before publishing. Keep-both adds a numbered suffix on collision. Skip keeps
-  the existing entry. Replace atomically replaces a file or symlink entry and
+  the existing entry. Keep-both and skip publish with a hard link so they never
+  overwrite, so they fail with `publish_failed` on volumes without hard links,
+  such as exFAT. Replace atomically replaces a file or symlink entry and
   refuses a directory.
+- `begin` fails with `server_stopping` once the server has started a graceful
+  shutdown. Shutdown removes the partials of active uploads.
 - Receipts contain `id,state,size,received`, with `path` for `published` and
   `skipped` and an `error` code for `failed`. Other states are `staging` and
   `cancelled`. Repeat commit or query status on the original ID after an
