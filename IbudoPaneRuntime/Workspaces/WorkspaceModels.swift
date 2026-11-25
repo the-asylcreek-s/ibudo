@@ -1,6 +1,5 @@
 import Foundation
 import IbudoCore
-import Observation
 
 public struct WorkspaceIDGenerator: Sendable {
   private var nextIndex: Int
@@ -66,7 +65,7 @@ public struct PaneContentIDGenerator: Sendable {
   }
 }
 
-@MainActor @Observable
+@MainActor
 public final class WorkspaceRecord: Identifiable {
   public let id: WorkspaceID
   public private(set) var displayIndex: Int
