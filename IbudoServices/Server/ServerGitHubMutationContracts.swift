@@ -1,0 +1,186 @@
+import Foundation
+import IbudoCore
+
+public enum ServerGitHubMutation: Sendable {
+  case create(Create)
+  case close(number: Int, PullRequest)
+  case merge(number: Int, Merge)
+
+  public struct Ref: Encodable, Sendable {
+    public let fullRef: String
+    public let objectID: String
+
+    public init(fullRef: String, objectID: String) {
+      self.fullRef = fullRef
+      self.objectID = objectID
+    }
+  }
+
+  public struct PullRequest: Encodable, Sendable {
+    public let baseRef: String
+    public let headRepository: String
+    public let head: Ref
+
+    public init(baseRef: String, headRepository: String, head: Ref) {
+      self.baseRef = baseRef
+      self.headRepository = headRepository
+      self.head = head
+    }
+  }
+
+  public struct Create: Encodable, Sendable {
+    public let baseRef: String
+    public let baseObjectID: String?
+    public let headRepository: String
+    public let headRemote: String?
+    public let head: Ref
+    public let localRef: String
+    public let sourceRef: String?
+    public let title: String
+    public let body: String
+    public let draft: Bool
+    public let metadata: Metadata
+
+    public init(
+      baseRef: String, baseObjectID: String?, headRepository: String, headRemote: String?,
+      head: Ref, localRef: String, sourceRef: String? = nil, title: String, body: String,
+      draft: Bool,
+      metadata: GitHubCreatePullRequestMetadata
+    ) {
+      self.baseRef = baseRef
+      self.baseObjectID = baseObjectID
+      self.headRepository = headRepository
+      self.headRemote = headRemote
+      self.head = head
+      self.localRef = localRef
+      self.sourceRef = sourceRef
+      self.title = title
+      self.body = body
+      self.draft = draft
+      self.metadata = Metadata(
+        assignees: metadata.assigneeLogins, labels: metadata.labelNames,
+        reviewers: metadata.reviewerHandles)
+    }
+
+    public struct Metadata: Encodable, Sendable {
+      let assignees: [String]
+      let labels: [String]
+      let reviewers: [String]
+    }
+  }
+
+  public struct Merge: Encodable, Sendable {
+    public let pullRequest: PullRequest
+    public let mode: GitHubMergeConsequence
+    public let method: GitHubMergeMethod
+    public let switchTarget: Ref?
+    public let switchRemote: String?
+    public let switchRemoteRef: String?
+    public let deleteLocalHead: Ref?
+    public let deleteRemoteHead: Bool
+
+    public init(
+      pullRequest: PullRequest, mode: GitHubMergeConsequence, method: GitHubMergeMethod,
+      switchTarget: Ref?, switchRemote: String?, switchRemoteRef: String?,
+      deleteLocalHead: Ref?, deleteRemoteHead: Bool
+    ) {
+      self.pullRequest = pullRequest
+      self.mode = mode
+      self.method = method
+      self.switchTarget = switchTarget
+      self.switchRemote = switchRemote
+      self.switchRemoteRef = switchRemoteRef
+      self.deleteLocalHead = deleteLocalHead
+      self.deleteRemoteHead = deleteRemoteHead
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case baseRef, headRepository, head, mode, method, switchTarget, switchRemote
+      case switchRemoteRef, deleteLocalHead, deleteRemoteHead
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      try pullRequest.encode(to: encoder)
+      var fields = encoder.container(keyedBy: CodingKeys.self)
+      try fields.encode(mode, forKey: .mode)
+      try fields.encode(method, forKey: .method)
+      try fields.encodeIfPresent(switchTarget, forKey: .switchTarget)
+      try fields.encodeIfPresent(switchRemote, forKey: .switchRemote)
+      try fields.encodeIfPresent(switchRemoteRef, forKey: .switchRemoteRef)
+      try fields.encodeIfPresent(deleteLocalHead, forKey: .deleteLocalHead)
+      try fields.encode(deleteRemoteHead, forKey: .deleteRemoteHead)
+    }
+  }
+}
+
+public struct ServerGitHubMutationStatus: Decodable, Sendable {
+  public struct Result: Decodable, Sendable {
+    public enum Outcome: String, Decodable, Sendable {
+      case applied, queued
+      case notApplied = "not_applied"
+    }
+    public struct CleanupIssue: Decodable, Sendable {
+      public let step: GitHubCleanupStep
+      public let status: GitHubMergeCleanupStepStatus
+      public let code: String
+      public let message: String
+    }
+    public let outcome: Outcome
+    public let pullRequestNumber: Int?
+    public let failure: String?
+    public let message: String?
+    public let metadataIncomplete: Bool?
+    public let cleanupIncomplete: Bool?
+    public let cleanupIssues: [CleanupIssue]?
+  }
+
+  public let operationID: String
+  public let kind: GitHubOperationKind
+  public let phase: String
+  public let revision: UInt64
+  public let running: Bool
+  public let published: Bool
+  public let cleanupCompleted: UInt8
+  public let result: Result?
+
+  func validating(_ operationID: String) throws -> Self {
+    guard self.operationID == operationID else { throw ServerServiceError.requestMismatch }
+    return self
+  }
+}
+
+struct ServerGitHubScope: Encodable, Sendable {
+  let root: String
+  let repository: String
+  let operationID: String?
+}
+
+struct ServerGitHubBeginPayload: Encodable, Sendable {
+  let scope: ServerGitHubScope
+  let repository: GitHubRepositoryID
+  let intent: ServerGitHubMutation
+
+  private enum CodingKeys: String, CodingKey {
+    case kind, expectedHost, expectedRepository, number, create, close, merge
+  }
+
+  func encode(to encoder: Encoder) throws {
+    try scope.encode(to: encoder)
+    var fields = encoder.container(keyedBy: CodingKeys.self)
+    try fields.encode(repository.host, forKey: .expectedHost)
+    try fields.encode(repository.nameWithOwner, forKey: .expectedRepository)
+    switch intent {
+    case .create(let input):
+      try fields.encode("create", forKey: .kind)
+      try fields.encode(input, forKey: .create)
+    case .close(let number, let input):
+      try fields.encode("close", forKey: .kind)
+      try fields.encode(number, forKey: .number)
+      try fields.encode(input, forKey: .close)
+    case .merge(let number, let input):
+      try fields.encode("merge", forKey: .kind)
+      try fields.encode(number, forKey: .number)
+      try fields.encode(input, forKey: .merge)
+    }
+  }
+}
