@@ -11,6 +11,7 @@ final class LocalServerTerminalSession {
   let managedResource: ManagedResource?
   let serverConnection: ServerConnection
   let terminalID: String
+  let transferIdentity = UUID()
   /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
   var cwd: String?
   let environment: [String: String]

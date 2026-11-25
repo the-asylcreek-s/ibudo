@@ -856,7 +856,7 @@ struct IbudoApp: App {
         newTabMenuButton
         openBrowserMenuButton
         commandPaletteMenuButton
-        uploadFilesMenuButton.disabled(runtime?.workspaceServices.isLocal == false)
+        uploadFilesMenuButton
         Divider()
         viewMenuCommands
       }

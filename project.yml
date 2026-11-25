@@ -431,6 +431,7 @@ targets:
           - LiveSessionLayoutTests+ReplayFailures.swift
           - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
+          - UploadPickerCoordinatorTests+Forwarded.swift
           - UploadPickerModelTests.swift
           - UploadPickerViewTests.swift
           - ActivityLaunchRecorderTests.swift
@@ -815,6 +816,7 @@ targets:
       - IbudoTests/LiveSessionLayoutTests+ReplayFailures.swift
       - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
+      - IbudoTests/UploadPickerCoordinatorTests+Forwarded.swift
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift

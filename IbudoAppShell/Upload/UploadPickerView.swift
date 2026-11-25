@@ -41,7 +41,7 @@ public struct UploadPickerView: View {
         results
       }
       HStack {
-        Text(model.target.folder.isEmpty ? "Choose a destination" : "To: \(model.target.folder)")
+        Text(destinationSummary)
           .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
         Spacer()
         if model.running {
@@ -71,6 +71,13 @@ public struct UploadPickerView: View {
       model.source.load(model.source.root)
       if model.target.endpoint == .local { model.target.load(model.target.root) }
     }
+  }
+
+  private var destinationSummary: String {
+    let folder = model.target.folder
+    if folder.isEmpty { return "Choose a destination" }
+    if folder == model.launchDestinationFolder { return "To: \(folder) (launch directory)" }
+    return "To: \(folder)"
   }
 
   private var sourcePane: some View {
@@ -122,24 +129,28 @@ public struct UploadPickerView: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(.secondary).fixedSize()
-        Picker(
-          isSource ? "Source" : "Destination",
-          selection: Binding(
-            get: { browser.endpoint },
-            set: { endpoint in
-              if isSource {
-                model.chooseSource(endpoint)
-              } else {
-                model.chooseDestination(endpoint)
+        if model.fixedDestination != nil {
+          Text(model.label(browser.endpoint))
+        } else {
+          Picker(
+            isSource ? "Source" : "Destination",
+            selection: Binding(
+              get: { browser.endpoint },
+              set: { endpoint in
+                if isSource {
+                  model.chooseSource(endpoint)
+                } else {
+                  model.chooseDestination(endpoint)
+                }
               }
+            )
+          ) {
+            Text("This Mac").tag(UploadPickerEndpoint.local)
+            ForEach(model.sessions) { session in
+              Text(session.label).tag(UploadPickerEndpoint.remote(session.id))
             }
-          )
-        ) {
-          Text("This Mac").tag(UploadPickerEndpoint.local)
-          ForEach(model.sessions) { session in
-            Text(session.label).tag(UploadPickerEndpoint.remote(session.id))
-          }
-        }.labelsHidden()
+          }.labelsHidden()
+        }
       }.frame(height: 28)
       HStack {
         Button {

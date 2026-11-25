@@ -45,19 +45,18 @@ extension IbudoRuntime {
     Task { @MainActor [weak self] in
       await Task.yield()
       guard let self, workspaceServices.isLocal else { return }
-      let claim = commandPaletteController.claimTransferredFocus()
-      let completion: (@MainActor () -> Void)?
-      if let claim {
-        completion = { [weak self] in
-          _ = self?.commandPaletteController.finishTransferredFocus(claim)
-        }
-      } else {
-        completion = nil
-      }
       uploadPickerCoordinator.present(
-        context: context, parent: parent, target: target, finishFocus: completion)
+        context: context, parent: parent, target: target, finishFocus: claimUploadPickerFocus())
     }
     return true
+  }
+
+  @MainActor
+  func claimUploadPickerFocus() -> (@MainActor () -> Void)? {
+    guard let claim = commandPaletteController.claimTransferredFocus() else { return nil }
+    return { [weak self] in
+      _ = self?.commandPaletteController.finishTransferredFocus(claim)
+    }
   }
 
   @MainActor
@@ -74,10 +73,19 @@ extension IbudoRuntime {
 #if !IBUDO_COMPONENT_TESTS
   extension IbudoApp {
     var uploadFilesMenuButton: some View {
-      Button("Copy files…") {
+      let request = ActionRequest(id: "ssh.upload_files")
+      let context = AppShellRouteContextProvider.currentActionContext()
+      return Button("Copy files…") {
         guard let runtime else { return }
-        runtime.openUploadPicker(context: AppShellRouteContextProvider.currentActionContext())
-      }.disabled(runtime == nil)
+        let context = AppShellRouteContextProvider.currentActionContext()
+        if runtime.workspaceServices.isLocal {
+          runtime.openUploadPicker(context: context)
+        } else {
+          _ = runtime.actionDispatcher.dispatch(request, context: context)
+        }
+      }.disabled(
+        runtime == nil || (runtime?.workspaceServices.isLocal == false
+          && runtime?.actionDispatcher.canDispatch(request, context: context) != true))
     }
   }
 

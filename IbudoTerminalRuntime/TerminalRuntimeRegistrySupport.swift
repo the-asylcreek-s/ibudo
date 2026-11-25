@@ -193,3 +193,12 @@ extension NSPasteboardItem: TerminalPasteboardItemReading, TerminalPasteboardIte
     setData(data, forType: NSPasteboard.PasteboardType(typeName))
   }
 }
+
+extension TerminalRuntimeRegistry {
+  public func forwardedUploadAttachment(
+    _ paneID: PaneContentID, requireInput: Bool = false
+  ) -> UUID? {
+    (adapter as? GhosttyTerminalRuntimeAdapter)?.forwardedUploadAttachment(
+      paneID, requireInput: requireInput)
+  }
+}

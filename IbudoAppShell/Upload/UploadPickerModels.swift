@@ -6,6 +6,8 @@ import Observation
 public final class UploadPickerModel {
   public let id = UUID()
   public var sessions: [UploadPickerSession] = []
+  public var fixedDestination: UploadPickerEndpoint?
+  public var launchDestinationFolder: String?
   public let source: UploadPickerBrowser
   public let target: UploadPickerBrowser
   public var selected: [String: UploadPickerEntry] = [:]
@@ -90,7 +92,8 @@ public final class UploadPickerModel {
       profileID: sessions.first { $0.id == browser.endpoint.paneID }?.profileID, path: path)
   }
   public func chooseSource(_ endpoint: UploadPickerEndpoint) {
-    guard !running, !resetting, results.isEmpty else { return }
+    guard fixedDestination == nil || endpoint == .local,
+      !running, !resetting, results.isEmpty else { return }
     selected = [:]
     anchor = nil
     source.choose(endpoint)
@@ -100,9 +103,12 @@ public final class UploadPickerModel {
       resetting = false
     }
   }
-  public func chooseDestination(_ endpoint: UploadPickerEndpoint, initialFolder: String? = nil) {
-    guard !running, !resetting, results.isEmpty else { return }
-    target.choose(endpoint, initialFolder: initialFolder)
+  public func chooseDestination(
+    _ endpoint: UploadPickerEndpoint, initialFolder: String? = nil, requiresSelection: Bool = false
+  ) {
+    guard fixedDestination == nil || endpoint == fixedDestination,
+      !running, !resetting, results.isEmpty else { return }
+    target.choose(endpoint, initialFolder: initialFolder, requiresSelection: requiresSelection)
   }
   public func select(
     _ entry: UploadPickerEntry, visible: [UploadPickerEntry], command: Bool, shift: Bool

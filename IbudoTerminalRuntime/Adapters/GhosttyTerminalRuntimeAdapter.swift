@@ -269,6 +269,15 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     return .prepared(request.paneContentID, state: .pendingSurface)
   }
 
+  func forwardedUploadAttachment(_ paneID: PaneContentID, requireInput: Bool) -> UUID? {
+    guard !serverConnection.isLocal, let handle = handles[paneID], handle.isLive,
+      handle.childExitReport == nil, let session = handle.localServerSession,
+      session.managedResource == nil, !session.canStartNewShell,
+      !requireInput || session.acceptsInput
+    else { return nil }
+    return session.transferIdentity
+  }
+
   public func forwardedTerminalStatus(for paneContentID: PaneContentID) -> ForwardedTerminalStatus?
   {
     handles[paneContentID]?.localServerSession?.forwardedStatus
