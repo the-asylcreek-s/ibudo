@@ -525,12 +525,18 @@ final class LocalServerTerminalSession {
       let type = event["type"] as? String
     else { return }
     if type == "snapshot", let id = event["resizeSnapshotID"] as? String {
-      guard let snapshot = resizeSnapshot, snapshot.id == id, snapshot.sendAfter == nil,
-        sizeOwner == true, event["sizeOwner"] as? Bool == true,
-        requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid,
-        event["cols"] as? Int == snapshot.grid.columns, event["rows"] as? Int == snapshot.grid.rows
-      else { return }
-      resizeSnapshot = nil
+      if sizeOwner == false {
+        guard let grid = presentationGrid, event["sizeOwner"] as? Bool == false,
+          event["cols"] as? Int == grid.columns, event["rows"] as? Int == grid.rows
+        else { return }
+      } else {
+        guard let snapshot = resizeSnapshot, snapshot.id == id, snapshot.sendAfter == nil,
+          sizeOwner == true, event["sizeOwner"] as? Bool == true,
+          requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid,
+          event["cols"] as? Int == snapshot.grid.columns, event["rows"] as? Int == snapshot.grid.rows
+        else { return }
+        resizeSnapshot = nil
+      }
     }
     if type == "lost", managedResource != nil {
       disconnect()
