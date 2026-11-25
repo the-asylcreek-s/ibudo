@@ -122,8 +122,17 @@ struct ServersSettingsView: View {
       Text(unavailableReason).foregroundStyle(.secondary)
     }
     if case .requiresApproval = startup.status {
-      LabeledContent("Approval required") {
+      LabeledContent {
         Button("Open Login Items") { startup.service.openLoginItems() }
+      } label: {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Waiting for approval").foregroundStyle(.orange)
+          Text(
+            "macOS needs your approval before Ibudo can run in the background. "
+              + "Turn on Ibudo in System Settings → General → Login Items & Extensions."
+          )
+          .foregroundStyle(.secondary)
+        }
       }
     }
     if let errorMessage = startup.errorMessage {

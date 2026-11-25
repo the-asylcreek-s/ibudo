@@ -22,6 +22,7 @@ struct ServerLoginStartup {
   let service: any ServerLoginService
   private(set) var status: ServerLoginStatus
   private(set) var errorMessage: String?
+  private var failedRequest: Bool?
 
   init(service: any ServerLoginService) {
     self.service = service
@@ -37,10 +38,17 @@ struct ServerLoginStartup {
 
   mutating func refresh() {
     status = service.status
+    // macOS can report the request as pending approval while also throwing, or settle it after the
+    // user changes System Settings; the status row then explains what is left to do.
+    if let failedRequest, Self.status(status, matches: failedRequest) {
+      self.failedRequest = nil
+      errorMessage = nil
+    }
   }
 
   mutating func setEnabled(_ enabled: Bool) {
     errorMessage = nil
+    failedRequest = nil
     do {
       if enabled {
         try service.register()
@@ -49,9 +57,18 @@ struct ServerLoginStartup {
       }
     } catch {
       let action = enabled ? "turn on" : "turn off"
+      failedRequest = enabled
       errorMessage = "Could not \(action) start at login. \(error.localizedDescription)"
     }
     refresh()
+  }
+
+  private static func status(_ status: ServerLoginStatus, matches enabled: Bool) -> Bool {
+    switch status {
+    case .enabled, .requiresApproval: enabled
+    case .notRegistered: !enabled
+    case .unavailable: false
+    }
   }
 }
 
