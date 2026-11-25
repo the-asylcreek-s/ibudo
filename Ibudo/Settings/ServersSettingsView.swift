@@ -20,7 +20,7 @@ struct ServersSettingsView: View {
           serverDeviceTile(reportedKind: local.deviceKind)
             .accessibilityHidden(true)
           serverSummary(
-            name: "This Mac", metadata: "\(local.hostname) · Protocol \(local.protocolVersion)")
+            name: local.hostname, metadata: "Protocol \(local.protocolVersion)")
         }
         .padding(.vertical, 6)
       } else if runtime.loadFailed {
