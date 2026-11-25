@@ -118,6 +118,7 @@ struct RuntimeLaunchInputs {
 
     init(
       _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
+      installationID: String?,
       githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
       githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
       githubWorkflowLifecycleTestSeam:
@@ -141,7 +142,8 @@ struct RuntimeLaunchInputs {
       stashMutationService: GitStashMutationService? = nil,
       mutationService: GitRepositoryMutationService? = nil
     ) {
-      self.githubPersistence = GitHubRuntimePersistenceComposition.make(configuration, database)
+      self.githubPersistence = GitHubRuntimePersistenceComposition.make(
+        configuration, database, installationID: installationID)
       self.githubHTTPExecutor = githubHTTPExecutor
       self.githubWorkflowExecutorFactory = githubWorkflowExecutorFactory
       self.githubWorkflowLifecycleTestSeam = githubWorkflowLifecycleTestSeam

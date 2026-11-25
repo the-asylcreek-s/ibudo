@@ -10,9 +10,36 @@ struct GitHubCacheStoreSwiftPMTests {
   private struct Payload: Codable, Equatable, Sendable { let value: String }
 
   @Test
+  func installationsIsolateAllQueryKeysAndReuseThemAfterRestart() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let first = GitHubCacheStore(database: database, installationID: "first", ttl: 60)
+    let second = GitHubCacheStore(database: database, installationID: "second", ttl: 60)
+    let root = GitRepositoryID(serverCanonicalRoot: "/repo")
+    let repo = try repository("one/repo")
+    let keys: [GitHubCacheQueryKey] = [
+      .binding(localRepositoryID: root),
+      .currentBinding(localRepositoryID: root),
+      .repository(localRepositoryID: root, repositoryID: repo),
+      .current(localRepositoryID: root, identity: try currentIdentity(base: repo, head: repo, local: "a", remote: "b")),
+      .list(localRepositoryID: root, repositoryID: repo, selection: .init(filter: .open)),
+    ]
+    for key in keys {
+      try first.saveQuery("first", for: key)
+      #expect(try second.loadQuery(String.self, for: key) == nil)
+      try second.saveQuery("second", for: key)
+      #expect(try second.loadQuery(String.self, for: key)?.value == "second")
+    }
+
+    let restarted = GitHubCacheStore(database: database, installationID: "first", ttl: 60)
+    for key in keys {
+      #expect(try restarted.loadQuery(String.self, for: key)?.value == "first")
+    }
+  }
+
+  @Test
   func bindingKeyRoundTripsRepositoryIdentityByCanonicalLocalRoot() throws {
     let store = GitHubCacheStore(
-      database: try StorageTestFixture.migratedDatabase(), ttl: 60)
+      database: try StorageTestFixture.migratedDatabase(), installationID: "owner", ttl: 60)
     let repositoryID = try repository("one/repo")
     try store.saveQuery(
       repositoryID, for: .binding(localRepositoryRoot: "/repo/./"))
@@ -30,7 +57,7 @@ struct GitHubCacheStoreSwiftPMTests {
   func queryKeysSeparateRepositoryNamespaceAndFilter() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = GitHubCacheStore(
-      database: database, ttl: 60, clock: { Date(timeIntervalSince1970: 100) })
+      database: database, installationID: "owner", ttl: 60, clock: { Date(timeIntervalSince1970: 100) })
     let first = try repository("one/repo")
     let second = try repository("two/repo")
 
@@ -79,15 +106,15 @@ struct GitHubCacheStoreSwiftPMTests {
     let key = GitHubCacheQueryKey.repository(
       localRepositoryRoot: "/repo", repositoryID: try repository("one/repo"))
     let store = GitHubCacheStore(
-      database: database, ttl: 10, clock: { Date(timeIntervalSince1970: 100) })
+      database: database, installationID: "owner", ttl: 10, clock: { Date(timeIntervalSince1970: 100) })
     try store.saveQuery(Payload(value: "lkg"), for: key)
 
     let boundary = GitHubCacheStore(
-      database: database, ttl: 10, clock: { Date(timeIntervalSince1970: 110) })
+      database: database, installationID: "owner", ttl: 10, clock: { Date(timeIntervalSince1970: 110) })
     #expect(try boundary.loadQuery(Payload.self, for: key)?.freshness == .stale)
 
     let zero = GitHubCacheStore(
-      database: database, ttl: 0, clock: { Date(timeIntervalSince1970: 110) })
+      database: database, installationID: "owner", ttl: 0, clock: { Date(timeIntervalSince1970: 110) })
     try zero.saveQuery(Payload(value: "zero"), for: key)
     #expect(try zero.loadQuery(Payload.self, for: key)?.freshness == .stale)
   }
@@ -97,12 +124,12 @@ struct GitHubCacheStoreSwiftPMTests {
     let database = try StorageTestFixture.migratedDatabase()
     let key = GitHubCacheQueryKey.repository(
       localRepositoryRoot: "/repo", repositoryID: try repository("one/repo"))
-    let store = GitHubCacheStore(database: database, ttl: 10)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 10)
     try database.queue.write { db in
       try db.execute(
         sql: "INSERT INTO github_cache VALUES (?, ?, ?, ?)",
         arguments: [
-          key.storageKey, #"{"version":99,"payload":{"value":"bad"}}"#, "9999-12-31T23:59:59.000Z",
+          key.storageKey(installationID: "owner"), #"{"version":99,"payload":{"value":"bad"}}"#, "9999-12-31T23:59:59.000Z",
           "2026-01-01T00:00:00.000Z",
         ])
     }
@@ -119,12 +146,12 @@ struct GitHubCacheStoreSwiftPMTests {
     let database = try StorageTestFixture.migratedDatabase()
     let key = GitHubCacheQueryKey.repository(
       localRepositoryRoot: "/repo", repositoryID: try repository("one/repo"))
-    let store = GitHubCacheStore(database: database, ttl: 10)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 10)
     try database.queue.write { db in
       try db.execute(
         sql: "INSERT INTO github_cache VALUES (?, ?, ?, ?)",
         arguments: [
-          key.storageKey, #"{"version":1,"payload":{"unexpected":true}}"#,
+          key.storageKey(installationID: "owner"), #"{"version":1,"payload":{"unexpected":true}}"#,
           "9999-12-31T23:59:59.000Z", "2026-01-01T00:00:00.000Z",
         ])
     }
@@ -140,7 +167,7 @@ struct GitHubCacheStoreSwiftPMTests {
   func unresolvedRoundTripReplacementAndDeletionIgnoreTTL() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = GitHubCacheStore(
-      database: database, ttl: 0, clock: { Date(timeIntervalSince1970: 100) })
+      database: database, installationID: "owner", ttl: 0, clock: { Date(timeIntervalSince1970: 100) })
     let first = try unresolved(operationID: "first")
     let second = try unresolved(operationID: "second")
     try store.saveUnresolved(first)
@@ -156,7 +183,7 @@ struct GitHubCacheStoreSwiftPMTests {
       #expect(storedPayload?.contains(forbidden) == false)
     }
     let later = GitHubCacheStore(
-      database: database, ttl: 0, clock: { Date(timeIntervalSince1970: 1_000_000) })
+      database: database, installationID: "owner", ttl: 0, clock: { Date(timeIntervalSince1970: 1_000_000) })
     #expect(try later.loadUnresolved() == [second])
     try store.deleteUnresolved(repositoryID: second.repositoryID)
     #expect(try store.loadUnresolved().isEmpty)
@@ -165,7 +192,7 @@ struct GitHubCacheStoreSwiftPMTests {
   @Test
   func unresolvedCacheRoundTripsDeferredQueueMethod() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = GitHubCacheStore(database: database, ttl: 0)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 0)
     let base = try repository("base/repo")
     let fork = try repository("fork/repo")
     let record = try GitHubDurableUnresolvedMutation(
@@ -185,7 +212,7 @@ struct GitHubCacheStoreSwiftPMTests {
   @Test
   func corruptUnresolvedRecordFailsClosedWithoutDeletingIt() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = GitHubCacheStore(database: database, ttl: 10)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 10)
     try database.queue.write { db in
       try db.execute(
         sql: "INSERT INTO github_cache VALUES (?, ?, ?, ?)",
@@ -205,7 +232,7 @@ struct GitHubCacheStoreSwiftPMTests {
   @Test
   func unknownVersionUnresolvedRecordFailsClosedWithoutDeletingIt() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = GitHubCacheStore(database: database, ttl: 10)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 10)
     let record = try unresolved(operationID: "future")
     let payload = try JSONEncoder().encode(VersionedPayload(version: 99, payload: record))
     try database.queue.write { db in
@@ -227,7 +254,7 @@ struct GitHubCacheStoreSwiftPMTests {
   @Test
   func currentKeysIncludeExactLocalAndRemoteHeadIdentity() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = GitHubCacheStore(database: database, ttl: 60)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 60)
     let base = try repository("base/repo")
     let fork = try repository("fork/repo")
     let first = try currentIdentity(base: base, head: fork, local: "a", remote: "b")
@@ -258,7 +285,7 @@ struct GitHubCacheStoreSwiftPMTests {
   @Test
   func queryOverwriteAtomicallyReplacesOneRow() throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let store = GitHubCacheStore(database: database, ttl: 60)
+    let store = GitHubCacheStore(database: database, installationID: "owner", ttl: 60)
     let key = GitHubCacheQueryKey.repository(
       localRepositoryRoot: "/repo", repositoryID: try repository("base/repo"))
     try store.saveQuery(Payload(value: "old"), for: key)
@@ -268,7 +295,7 @@ struct GitHubCacheStoreSwiftPMTests {
     let count = try database.queue.read { db in
       try Int.fetchOne(
         db, sql: "SELECT COUNT(*) FROM github_cache WHERE cache_key = ?",
-        arguments: [key.storageKey])
+        arguments: [key.storageKey(installationID: "owner")])
     }
     #expect(count == 1)
   }

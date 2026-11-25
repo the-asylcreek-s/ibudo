@@ -16,20 +16,24 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
     selection: GitHubPullRequestListSelection)
 
   public static func binding(localRepositoryRoot: String) -> Self {
-    .binding(localRepositoryID: GitRepositoryID(root: localRepositoryRoot))
+    .binding(localRepositoryID: GitRepositoryID(serverCanonicalRoot: localRepositoryRoot))
   }
   public static func currentBinding(localRepositoryRoot: String) -> Self {
-    .currentBinding(localRepositoryID: GitRepositoryID(root: localRepositoryRoot))
+    .currentBinding(localRepositoryID: GitRepositoryID(serverCanonicalRoot: localRepositoryRoot))
   }
   public static func repository(localRepositoryRoot: String, repositoryID: GitHubRepositoryID) -> Self {
-    .repository(localRepositoryID: GitRepositoryID(root: localRepositoryRoot), repositoryID: repositoryID)
+    .repository(
+      localRepositoryID: GitRepositoryID(serverCanonicalRoot: localRepositoryRoot),
+      repositoryID: repositoryID)
   }
   public static func current(localRepositoryRoot: String, identity: GitHubCurrentBranchQueryIdentity) -> Self {
-    .current(localRepositoryID: GitRepositoryID(root: localRepositoryRoot), identity: identity)
+    .current(localRepositoryID: GitRepositoryID(serverCanonicalRoot: localRepositoryRoot), identity: identity)
   }
   public static func list(localRepositoryRoot: String, repositoryID: GitHubRepositoryID,
     selection: GitHubPullRequestListSelection) -> Self {
-    .list(localRepositoryID: GitRepositoryID(root: localRepositoryRoot), repositoryID: repositoryID, selection: selection)
+    .list(
+      localRepositoryID: GitRepositoryID(serverCanonicalRoot: localRepositoryRoot),
+      repositoryID: repositoryID, selection: selection)
   }
 
   private static func repositoryKey(_ repositoryID: GitRepositoryID) -> String {
@@ -40,23 +44,27 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
     return "ssh:" + (try! encoder.encode(repositoryID)).base64EncodedString()
   }
 
-  public var storageKey: String {
+  func storageKey(installationID: String) -> String {
+    func join(_ namespace: String, _ components: [String]) -> String {
+      let encoded = ([installationID] + components).map { Data($0.utf8).base64EncodedString() }
+      return (["github", "query", "v2", namespace] + encoded).joined(separator: ":")
+    }
+
     switch self {
     case .binding(let root):
-      return Self.join("binding", Self.repositoryKey(root))
+      return join("binding", [Self.repositoryKey(root)])
     case .currentBinding(let root):
-      return Self.join("current-binding", Self.repositoryKey(root))
+      return join("current-binding", [Self.repositoryKey(root)])
     case .repository(let root, let repositoryID):
-      return Self.join(
-        "repository", Self.repositoryKey(root), repositoryID.host,
-        repositoryID.nameWithOwner)
+      return join("repository", [Self.repositoryKey(root), repositoryID.host, repositoryID.nameWithOwner])
     case .current(let root, let identity):
-      return Self.join(
-        "current", Self.repositoryKey(root), identity.repositoryID.host,
+      return join("current", [
+        Self.repositoryKey(root), identity.repositoryID.host,
         identity.repositoryID.nameWithOwner,
         identity.localFullRef, identity.localHeadObjectID.rawValue, identity.head.repositoryID.host,
         identity.head.repositoryID.nameWithOwner, identity.head.fullRef,
-        identity.head.objectID?.rawValue ?? "missing")
+        identity.head.objectID?.rawValue ?? "missing",
+      ])
     case .list(let root, let repositoryID, let selection):
       var components = [
         Self.repositoryKey(root), repositoryID.host,
@@ -69,20 +77,8 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
           currentBranch.headObjectID.rawValue,
         ]
       }
-      return Self.join("list", components)
+      return join("list", components)
     }
-  }
-
-  private static func join(_ namespace: String, _ components: String...) -> String {
-    let encoded = components.map {
-      Data($0.utf8).base64EncodedString()
-    }
-    return (["github", "query", "v1", namespace] + encoded).joined(separator: ":")
-  }
-
-  private static func join(_ namespace: String, _ components: [String]) -> String {
-    let encoded = components.map { Data($0.utf8).base64EncodedString() }
-    return (["github", "query", "v1", namespace] + encoded).joined(separator: ":")
   }
 }
 
@@ -111,14 +107,17 @@ public struct GitHubCacheStore: Sendable {
   private static let unresolvedExpiration = "9999-12-31T23:59:59.000Z"
 
   private let database: AppDatabase
+  private let installationID: String?
   private let ttl: TimeInterval
   private let clock: Clock
 
+  /// Without a verified installation, only the legacy unresolved-mutation rows are available.
   public init(
-    database: AppDatabase, ttl: TimeInterval,
+    database: AppDatabase, installationID: String?, ttl: TimeInterval,
     clock: @escaping Clock = { Date() }
   ) {
     self.database = database
+    self.installationID = installationID
     self.ttl = max(0, ttl)
     self.clock = clock
   }
@@ -126,17 +125,20 @@ public struct GitHubCacheStore: Sendable {
   public func saveQuery<Value: Codable & Sendable>(
     _ value: Value, for key: GitHubCacheQueryKey
   ) throws {
+    guard let installationID else { return }
     let now = clock()
     let payload = try Self.encoder().encode(Envelope(version: Self.queryVersion, payload: value))
     try write(
-      key: key.storageKey, payload: payload,
+      key: key.storageKey(installationID: installationID), payload: payload,
       expiresAt: Self.timestamp(now.addingTimeInterval(ttl)), updatedAt: Self.timestamp(now))
   }
 
   public func loadQuery<Value: Codable & Sendable>(
     _ type: Value.Type, for key: GitHubCacheQueryKey
   ) throws -> GitHubCachedQuery<Value>? {
-    guard let row = try row(key: key.storageKey) else { return nil }
+    guard let installationID else { return nil }
+    let storageKey = key.storageKey(installationID: installationID)
+    guard let row = try row(key: storageKey) else { return nil }
     do {
       let envelope = try Self.decoder().decode(Envelope<Value>.self, from: row.payload)
       guard envelope.version == Self.queryVersion else { throw InvalidEnvelope.version }
@@ -146,7 +148,7 @@ public struct GitHubCacheStore: Sendable {
         value: envelope.payload, freshness: expiresAt <= clock() ? .stale : .fresh,
         updatedAt: updatedAt, expiresAt: expiresAt)
     } catch {
-      try delete(key: key.storageKey)
+      try delete(key: storageKey)
       return nil
     }
   }

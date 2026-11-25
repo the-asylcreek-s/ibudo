@@ -13,13 +13,14 @@ struct GitHubRuntimePersistenceAssembly {
 
 enum GitHubRuntimePersistenceComposition {
   static func make(
-    _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase
+    _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
+    installationID: String?
   ) -> GitHubPersistenceAdapter {
     let ttl =
       TimeInterval(
         configuration?.config.storage.githubCacheTTLMinutes
           ?? IbudoConfig.defaults.storage.githubCacheTTLMinutes) * 60
-    let cache = GitHubCacheStore(database: database, ttl: ttl)
+    let cache = GitHubCacheStore(database: database, installationID: installationID, ttl: ttl)
     return GitHubPersistenceAdapter(
       cacheTTL: ttl,
       loadRepository: { localRepositoryID, repositoryID in

@@ -18,7 +18,7 @@ final class ViewerStorageCompositionTests: XCTestCase {
       target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 4)),
       intendedConsequence: .close)
     try usage.recordUse(actionID: action)
-    let hostCache = GitHubCacheStore(database: host.database, ttl: 60)
+    let hostCache = GitHubCacheStore(database: host.database, installationID: nil, ttl: 60)
     try hostCache.saveUnresolved(mutation)
     let viewer = try ViewerDatabase.open(beside: host.databaseURL)
     try hostCache.deleteUnresolved(repositoryID: repository)

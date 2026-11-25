@@ -403,6 +403,7 @@ enum RuntimeLaunchBootstrap {
       ),
       git: RuntimeLaunchInputs.Git(
         configuration, viewerDatabase,
+        installationID: localBinding?.localOwnerIdentity?.serverID,
         githubHTTPExecutor: githubHTTPExecutor,
         githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
         githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
