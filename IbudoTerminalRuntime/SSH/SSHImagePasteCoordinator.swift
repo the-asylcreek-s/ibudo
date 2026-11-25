@@ -98,6 +98,8 @@ final class SSHImagePasteCoordinator {
     let isCurrent: @MainActor () -> Bool
     let deliver: @MainActor (String) -> Bool
     var complete: @MainActor () async -> Void = {}
+    var stagedBatch = false
+    var onFailure: @MainActor () -> Void = {}
   }
   var observer: (@MainActor (SSHImagePasteEvent) -> Void)?
   private var queues: [PaneContentID: [Operation]] = [:]
@@ -169,7 +171,7 @@ final class SSHImagePasteCoordinator {
         self.emit(operation, .uploading)
         paths = try await operation.upload(SSHImagePasteTransfer.timestamp(operation.capturedAt))
         let uploadedPath =
-          operation.clipboardMetadata?.conversion == .originalFiles
+          operation.stagedBatch || operation.clipboardMetadata?.conversion == .originalFiles
           ? paths.map(SSHImagePasteTransfer.quote).joined(separator: " ") : paths[0]
         self.emit(operation, .acknowledged, paths: paths)
         try Task.checkCancellation()
@@ -182,11 +184,14 @@ final class SSHImagePasteCoordinator {
         self.emit(operation, .succeeded, paths: paths)
       } catch {
         let cancelled = error is CancellationError || Task.isCancelled || !operation.isCurrent()
-        if cancelled && !paths.isEmpty && operation.clipboardMetadata?.conversion == .originalFiles
+        if !paths.isEmpty,
+          operation.stagedBatch
+            || (cancelled && operation.clipboardMetadata?.conversion == .originalFiles)
         {
           cleanupFailed = !(await operation.cleanup(paths))
           paths = []
         }
+        if !cancelled { operation.onFailure() }
         self.emit(
           operation, cancelled ? .cancelled : .failed, paths: paths,
           code: cancelled

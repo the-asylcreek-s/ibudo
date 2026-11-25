@@ -444,3 +444,26 @@ use their own protocol.
   receipt. `release {id}` discards the operation and any remaining partial.
   Idle operations and receipts expire after ten minutes. At most 128 terminal
   receipts are retained. A process crash may leave a partial in a picked folder.
+
+### Forwarded clipboard staging
+
+The same host service advertises `files.paste.begin` and `files.paste.finish`.
+The viewer uses both plus the upload methods to stage a clipboard selection on
+the same installation and epoch as its ordinary terminal.
+
+- `files.paste.begin {terminalID,kind,count}` returns
+  `{id,state:"staging",directory}`. Kind is `png` with count 1 or `files` with
+  count 1–32. The server creates a private mode-0700 batch directory under
+  `os.TempDir()/ibudo-paste`, itself mode 0700.
+- A staged `files.upload.begin` sends `stageID` instead of `directory` and uses
+  `keepBoth` on the original terminal. The batch accepts up to 32 files and 256
+  MiB total. A PNG batch accepts one `image.png` up to 64 MiB. The 32 KiB
+  chunks and eight in-flight uploads are shared with picked-file transfers.
+- `files.paste.finish {id,disposition:"keep"}` seals a complete batch and
+  returns `{id,state:"sealed"}`. Only then may the viewer paste the committed
+  paths. Repeating keep returns the same state and preserves its seal time.
+  `disposition:"abort"` cancels outstanding uploads and removes the batch, even
+  after sealing. Repeating abort is safe.
+- The server sweeps its staging root at startup and before new batches. A
+  sealed marker and the directory mtime determine retention. Sealed batches
+  expire after 24 hours. Unsealed batches expire after 10 minutes idle.

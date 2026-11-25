@@ -23,15 +23,7 @@ enum SSHImagePasteClipboard: Equatable {
           options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
         urls.count == pasteboard.pasteboardItems?.filter({ $0.types.contains(.fileURL) }).count
       else { return .invalidFiles(metadata, "file_paste_sourceUnavailable") }
-      do {
-        let files = try urls.map { url in
-          guard SSHFileUploadTransfer.validBasename(url.lastPathComponent),
-            (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true
-          else { throw SSHFileUploadError.sourceNotRegular }
-          return try SSHLocalUploadFile.capture(url)
-        }
-        return .files(files, metadata)
-      } catch { return .invalidFiles(metadata, SSHImagePasteTransfer.diagnosticCode(error)) }
+      return captureFiles(urls, metadata: metadata)
     }
     if types.contains(.png), let bytes = pasteboard.data(forType: .png) {
       return .png(
@@ -53,6 +45,52 @@ enum SSHImagePasteClipboard: Equatable {
           conversion: .convertedToPNG))
     }
     return .unsupported(.init(offeredTypes: offeredTypes, conversion: .unsupported))
+  }
+  @MainActor
+  static func captureForwarded(_ pasteboard: NSPasteboard) -> Self {
+    let offers = (pasteboard.pasteboardItems ?? []).compactMap { item
+      -> (NSPasteboard.PasteboardType, URL?)? in
+      if item.types.contains(.fileURL) {
+        return (.fileURL, item.string(forType: .fileURL).flatMap(URL.init(string:)))
+      }
+      if let raw = item.string(forType: .URL), let url = URL(string: raw), url.isFileURL {
+        return (.URL, url)
+      }
+      return nil
+    }
+    if let first = offers.first {
+      let metadata = SSHImagePasteClipboardMetadata(
+        offeredTypes: (pasteboard.types ?? []).map(\.rawValue),
+        sourceType: first.0.rawValue, conversion: .originalFiles)
+      let urls = offers.compactMap { _, url -> URL? in
+        guard let url, url.isFileURL,
+          url.host == nil || url.host == "" || url.host?.lowercased() == "localhost"
+        else { return nil }
+        return url
+      }
+      guard urls.count == offers.count, urls.count <= 32 else {
+        return .invalidFiles(metadata, "file_paste_sourceUnavailable")
+      }
+      return captureFiles(urls, metadata: metadata)
+    }
+    if pasteboard.types?.contains(.fileURL) != true,
+      pasteboard.string(forType: .string)?.isEmpty == false
+    { return .none }
+    return capture(pasteboard)
+  }
+
+  private static func captureFiles(
+    _ urls: [URL], metadata: SSHImagePasteClipboardMetadata
+  ) -> Self {
+    do {
+      let files = try urls.map { url in
+        guard SSHFileUploadTransfer.validBasename(url.lastPathComponent),
+          (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true
+        else { throw SSHFileUploadError.sourceNotRegular }
+        return try SSHLocalUploadFile.capture(url)
+      }
+      return .files(files, metadata)
+    } catch { return .invalidFiles(metadata, SSHImagePasteTransfer.diagnosticCode(error)) }
   }
 }
 

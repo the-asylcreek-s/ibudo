@@ -30,9 +30,11 @@ type hostUploads struct {
 	mu       sync.Mutex
 	active   map[string]*hostUpload
 	receipts map[string]*hostUpload
+	paste    map[string]*hostPasteBatch
 }
 
 type hostUpload struct {
+	stage                                                   *hostPasteBatch
 	term                                                    *terminal
 	directOwner                                             bool
 	directory, displayedDirectory, name, partial, collision string
@@ -128,6 +130,13 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 			x.finish(u, "failed", "write_failed")
 			return nil, u.receipt.Error
 		}
+		if u.stage != nil {
+			now := time.Now()
+			if err := u.root.Chtimes(".", now, now); err != nil {
+				x.finish(u, "failed", "write_failed")
+				return nil, u.receipt.Error
+			}
+		}
 		u.hash.Write(data)
 		u.receipt.Received += int64(len(data))
 	case "commit":
@@ -151,8 +160,8 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 }
 
 type uploadBegin struct {
-	TerminalID, Directory, Name, Collision string
-	Size                                   *int64
+	TerminalID, Directory, StageID, Name, Collision string
+	Size                                            *int64
 }
 
 func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, string) {
@@ -165,11 +174,9 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	default:
 		return nil, "invalid_request"
 	}
-	directory := resolveUploadDirectory(req.Directory)
-	if directory == "" {
-		return nil, "invalid_destination"
+	if req.StageID != "" && (req.Directory != "" || req.Collision != "keepBoth") {
+		return nil, "invalid_request"
 	}
-
 	x := &h.uploads
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -186,9 +193,25 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	if err != nil {
 		return nil, "unavailable"
 	}
-	root, err := os.OpenRoot(req.Directory)
-	if err != nil {
-		return nil, "invalid_destination"
+	var batch *hostPasteBatch
+	var root *os.Root
+	var directory string
+	if req.StageID != "" {
+		var code string
+		batch, root, code = x.openStagedUpload(req, term, directOwner)
+		if code != "" {
+			return nil, code
+		}
+		directory, req.Directory = root.Name(), root.Name()
+	} else {
+		directory = resolveUploadDirectory(req.Directory)
+		if directory == "" || insideHostPasteRoot(directory) {
+			return nil, "invalid_destination"
+		}
+		root, err = os.OpenRoot(req.Directory)
+		if err != nil {
+			return nil, "invalid_destination"
+		}
 	}
 	partial := ".ibudo-upload-" + id + ".partial"
 	file, err := root.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -196,9 +219,14 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		root.Close()
 		return nil, "write_failed"
 	}
-	u := &hostUpload{term: term, directOwner: directOwner, directory: directory, displayedDirectory: req.Directory, name: req.Name, partial: partial,
+	u := &hostUpload{stage: batch, term: term, directOwner: directOwner, directory: directory, displayedDirectory: req.Directory, name: req.Name, partial: partial,
 		collision: req.Collision, root: root, file: file, hash: sha256.New(), touched: time.Now(),
 		receipt: uploadReceipt{ID: id, State: "staging", Size: *req.Size}}
+	if batch != nil {
+		batch.active++
+		batch.files++
+		batch.bytes += *req.Size
+	}
 	if x.active == nil {
 		x.active = make(map[string]*hostUpload)
 	}
@@ -247,7 +275,7 @@ func (h *hostServices) commitUpload(u *hostUpload, digest string) {
 		x.finish(u, "failed", "stale_destination")
 		return
 	}
-	name, state, code := publishHostUpload(u.root, u.partial, u.name, u.collision)
+	name, state, code := publishHostUpload(u.root, u.partial, u.name, u.collision, u.stage != nil)
 	if code != "" {
 		x.finish(u, "failed", code)
 		return
@@ -256,24 +284,40 @@ func (h *hostServices) commitUpload(u *hostUpload, digest string) {
 	x.finish(u, state, "")
 }
 
-func (u *hostUpload) cleanup() {
-	if u.file != nil {
-		u.file.Close()
-		u.root.Remove(u.partial)
-		u.root.Close()
-		u.file, u.root, u.hash = nil, nil, nil
+func (u *hostUpload) cleanup(published bool) {
+	if u.file == nil {
+		return
 	}
+	var idleSince os.FileInfo
+	if batch := u.stage; batch != nil {
+		batch.active--
+		if !published {
+			batch.files--
+			batch.bytes -= u.receipt.Size
+		}
+		idleSince, _ = u.root.Stat(".")
+		u.stage = nil
+	}
+	u.file.Close()
+	u.root.Remove(u.partial)
+	if idleSince != nil {
+		// Removing the partial is housekeeping, not activity on the paste batch.
+		mtime := idleSince.ModTime()
+		_ = u.root.Chtimes(".", mtime, mtime)
+	}
+	u.root.Close()
+	u.file, u.root, u.hash = nil, nil, nil
 }
 
 func (x *hostUploads) remove(u *hostUpload) {
-	u.cleanup()
+	u.cleanup(false)
 	u.timer.Stop()
 	delete(x.active, u.receipt.ID)
 	delete(x.receipts, u.receipt.ID)
 }
 
 func (x *hostUploads) finish(u *hostUpload, state, code string) {
-	u.cleanup()
+	u.cleanup(state == "published")
 	delete(x.active, u.receipt.ID)
 	u.receipt.State, u.receipt.Error = state, code
 	u.term = nil

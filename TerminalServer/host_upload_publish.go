@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-func publishHostUpload(root *os.Root, partial, name, policy string) (string, string, string) {
+func publishHostUpload(root *os.Root, partial, name, policy string, staged bool) (string, string, string) {
 	if policy == "replace" {
 		info, err := root.Lstat(name)
 		if err == nil && info.IsDir() {
@@ -28,6 +28,9 @@ func publishHostUpload(root *os.Root, partial, name, policy string) (string, str
 		candidate := name
 		if attempt > 0 {
 			candidate = numberedHostUploadName(name, attempt)
+		}
+		if staged && candidate == hostPasteMarker {
+			continue
 		}
 		err := root.Link(partial, candidate)
 		if err == nil {

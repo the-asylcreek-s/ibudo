@@ -971,6 +971,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s.host.owner = s
+	s.host.uploads.sweepPasteAtStartup()
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}

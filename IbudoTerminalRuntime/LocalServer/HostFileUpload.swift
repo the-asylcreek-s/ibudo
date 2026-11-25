@@ -9,6 +9,7 @@ public struct HostFileUpload: Sendable {
     "files.upload.begin", "files.upload.append", "files.upload.commit",
     "files.upload.status", "files.upload.release",
   ]
+  public static let pasteMethods = methods.union(["files.paste.begin", "files.paste.finish"])
   private static let chunkSize = 32 * 1024
 
   let client: ServerServiceClient
@@ -48,7 +49,8 @@ public struct HostFileUpload: Sendable {
   }
 
   private func upload(
-    _ reader: SSHFileCopyReader, directory: String, policy: SSHFileUploadCollisionPolicy,
+    _ reader: SSHFileCopyReader, directory: String, stageID: String? = nil,
+    policy: SSHFileUploadCollisionPolicy,
     isCurrent: @MainActor @Sendable () -> Bool,
     progress: @Sendable (Int64) async -> Void,
     finalizing: @Sendable () async -> Void
@@ -59,7 +61,8 @@ public struct HostFileUpload: Sendable {
     try await requireCurrent(isCurrent)
     try await reader.validate()
     let request = Begin(
-      terminalID: terminalID, directory: directory, name: reader.basename,
+      terminalID: terminalID, directory: stageID == nil ? directory : nil, stageID: stageID,
+      name: reader.basename,
       size: reader.size, collision: policy)
     do {
       // Retain the operation ID if cancellation arrives while begin is replying.
@@ -85,6 +88,9 @@ public struct HostFileUpload: Sendable {
         let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
         let reply = try await commit(Commit(id: begin.id, digest: hash), size: reader.size)
         let result = try result(reply, original: reader.basename, policy: policy)
+        if stageID != nil,
+          !result.path.utf8.elementsEqual((directory + "/" + result.basename).utf8)
+        { throw SSHFileUploadError.protocolFailure }
         await release(begin.id)
         return result
       } catch {
@@ -216,7 +222,8 @@ public struct HostFileUpload: Sendable {
   private struct TerminalID: Encodable, Sendable { let terminalID: String }
   private struct Begin: Encodable, Sendable {
     let terminalID: String
-    let directory: String
+    let directory: String?
+    let stageID: String?
     let name: String
     let size: Int64
     let collision: SSHFileUploadCollisionPolicy
@@ -232,5 +239,71 @@ public struct HostFileUpload: Sendable {
     let id, state: String
     let size, received: Int64
     let path, error: String?
+  }
+}
+
+extension HostFileUpload {
+  struct StagedPaste: Sendable {
+    let id: String
+    let paths: [String]
+  }
+
+  func stagePaste(
+    _ readers: [SSHFileCopyReader], kind: String, isCurrent: @MainActor @Sendable () -> Bool
+  ) async throws -> StagedPaste {
+    try await requireCurrent(isCurrent)
+    let request = PasteBegin(terminalID: terminalID, kind: kind, count: readers.count)
+    let stage = try await Task.detached {
+      try await pasteCall("begin", request)
+    }.value
+    guard UUID(uuidString: stage.id) != nil else { throw SSHFileUploadError.protocolFailure }
+    do {
+      guard stage.state == "staging", let directory = stage.directory, Self.validPath(directory),
+        (directory as NSString).lastPathComponent == stage.id
+      else { throw SSHFileUploadError.protocolFailure }
+      var paths: [String] = []
+      for reader in readers {
+        let uploaded = try await upload(
+          reader, directory: directory, stageID: stage.id, policy: .keepBoth, isCurrent: isCurrent,
+          progress: { _ in }, finalizing: {})
+        paths.append(uploaded.path)
+      }
+      try await requireCurrent(isCurrent)
+      let sealed = try await pasteCall("finish", PasteFinish(id: stage.id, disposition: "keep"))
+      guard sealed.id == stage.id, sealed.state == "sealed" else {
+        throw SSHFileUploadError.protocolFailure
+      }
+      return StagedPaste(id: stage.id, paths: paths)
+    } catch {
+      let cleaned = await abortPaste(stage.id)
+      if !cleaned { throw SSHFilePasteFailure(cause: error, cleanupFailed: true) }
+      throw error
+    }
+  }
+
+  func abortPaste(_ id: String) async -> Bool {
+    await Task.detached {
+      let reply = try? await pasteCall("finish", PasteFinish(id: id, disposition: "abort"))
+      return reply?.id == id && reply?.state == "aborted"
+    }.value
+  }
+
+  private func pasteCall<Request: Encodable & Sendable>(_ op: String, _ request: Request)
+    async throws -> PasteReceipt
+  {
+    try await client.execute(
+      method: "files.paste.\(op)", payload: request, identity: identity,
+      returning: PasteReceipt.self
+    ).value
+  }
+
+  private struct PasteBegin: Encodable, Sendable {
+    let terminalID, kind: String
+    let count: Int
+  }
+  private struct PasteFinish: Encodable, Sendable { let id, disposition: String }
+  private struct PasteReceipt: Decodable, Sendable {
+    let id, state: String
+    let directory: String?
   }
 }

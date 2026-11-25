@@ -197,7 +197,7 @@ extension NSPasteboardItem: TerminalPasteboardItemReading, TerminalPasteboardIte
 extension TerminalRuntimeRegistry {
   public func forwardedUploadAttachment(
     _ paneID: PaneContentID, requireInput: Bool = false
-  ) -> UUID? {
+  ) -> SSHProcessGeneration? {
     (adapter as? GhosttyTerminalRuntimeAdapter)?.forwardedUploadAttachment(
       paneID, requireInput: requireInput)
   }

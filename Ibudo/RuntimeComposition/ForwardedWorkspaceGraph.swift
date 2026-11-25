@@ -212,6 +212,13 @@ final class ForwardedWorkspaceGraph {
     actionRegistry = try ActionRegistry(descriptors: [])
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self)
     bindManagedSSH()
+    terminalRuntimeRegistry.bindForwardedPaste(
+      client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
+      isCurrent: { [weak self] pane in
+        guard let self, isDisplayed, servicesAvailable else { return false }
+        return workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
+          .terminalPaneLocation(for: pane) != nil
+      })
 
     terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
       guard let self, servicesAvailable else { return }
