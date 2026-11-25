@@ -39,6 +39,7 @@ final class LocalServerTerminalSession {
   private var acknowledgedGrid: Grid?
   private var sizeOwner: Bool?
   private var proposedSize: (grid: Grid, cells: CellSize)?
+  private var resizeSnapshot: (id: String, grid: Grid, sendAfter: ContinuousClock.Instant?)?
   private(set) var presentationGrid: Grid?
   var onPresentationGridChanged: (() -> Void)?
   private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
@@ -175,11 +176,15 @@ final class LocalServerTerminalSession {
 
   func acknowledge(columns: Int, rows: Int) {
     let grid = Grid(columns: columns, rows: rows)
+    let gridChanged = acknowledgedGrid != grid
     acknowledgedGrid = grid
     if gridWaitBypassedFor == grid { gridWaitBypassedFor = nil }
     if waitingForGrid?.grid == grid { finishWaitingForGrid(deliver: true) }
     if connection != nil, presentationGrid == nil {
       sendResize(grid)
+      if gridChanged, sizeOwner == true, !serverConnection.isLocal {
+        resizeSnapshot = (UUID().uuidString, grid, .now + .milliseconds(250))
+      }
     } else if connection == nil {
       connectWhenReady()
     }
@@ -206,6 +211,18 @@ final class LocalServerTerminalSession {
     ]
     if claim { request["claim"] = true }
     connection.send(request)
+  }
+
+  private func statusRequest() -> [String: Any] {
+    // Repair once the owner's grid settles. Older servers answer with status as usual.
+    guard let snapshot = resizeSnapshot, let sendAfter = snapshot.sendAfter,
+      ContinuousClock.now >= sendAfter, requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid
+    else { return ["op": "status"] }
+    resizeSnapshot?.sendAfter = nil
+    return [
+      "op": "status", "resizeSnapshotID": snapshot.id,
+      "cols": snapshot.grid.columns, "rows": snapshot.grid.rows,
+    ]
   }
 
   func detachSurface() {
@@ -404,7 +421,7 @@ final class LocalServerTerminalSession {
             guard !awaitingStatus else { continue }
             awaitingStatus = true
           }
-          connection?.send(["op": "status"])
+          connection?.send(statusRequest())
         }
       }
     } catch {
@@ -480,6 +497,7 @@ final class LocalServerTerminalSession {
 
   private func resetSizeOwnership() {
     finishWaitingForGrid(deliver: false)
+    resizeSnapshot = nil
     gridWaitBypassedFor = nil
     sizeOwner = nil
     proposedSize = nil
@@ -506,6 +524,14 @@ final class LocalServerTerminalSession {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
+    if type == "snapshot", let id = event["resizeSnapshotID"] as? String {
+      guard let snapshot = resizeSnapshot, snapshot.id == id, snapshot.sendAfter == nil,
+        sizeOwner == true, event["sizeOwner"] as? Bool == true,
+        requestedGrid == snapshot.grid, acknowledgedGrid == snapshot.grid,
+        event["cols"] as? Int == snapshot.grid.columns, event["rows"] as? Int == snapshot.grid.rows
+      else { return }
+      resizeSnapshot = nil
+    }
     if type == "lost", managedResource != nil {
       disconnect()
       lost = true
@@ -650,6 +676,7 @@ final class LocalServerTerminalSession {
     }
     let grid = Grid(columns: columns, rows: rows)
     if !sizeOwner {
+      resizeSnapshot = nil
       proposedSize = nil
       presentationGrid = grid
     } else if previouslyFollowing, requestedGrid != grid {

@@ -13,10 +13,11 @@ var snapshotFrameBudget = 60 << 20
 var errSnapshotTooLarge = errors.New("Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")
 
 // Requires t.mu. Measure the entire NDJSON frame before allocating replay data.
-func (t *terminal) snapshotEvent(cause string, sizeOwner bool) (event, error) {
+func (t *terminal) snapshotEvent(cause string, sizeOwner bool, resizeSnapshotID string) (event, error) {
 	e := t.event("snapshot", nil)
 	e.SizeOwner = &sizeOwner
 	e.snapshotCause = cause
+	e.ResizeSnapshotID = resizeSnapshotID
 	metadata, err := json.Marshal(e)
 	if err != nil {
 		return event{}, err
@@ -29,6 +30,18 @@ func (t *terminal) snapshotEvent(cause string, sizeOwner bool) (event, error) {
 	}
 	e.Data, err = t.emu.snapshotWithLimit(remaining / 4 * 3)
 	return e, err
+}
+
+// Requires t.mu. The normal status reply is sufficient if this best-effort
+// request is stale or its snapshot cannot be replayed.
+func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
+	if r.ResizeSnapshotID == "" || len(r.ResizeSnapshotID) > 36 ||
+		t.sizeOwner != v || t.cols != r.Cols || t.rows != r.Rows || t.exited || t.emu == nil {
+		return
+	}
+	if snapshot, err := t.snapshotEvent("owner_resize", true, r.ResizeSnapshotID); err == nil {
+		v.send(snapshot)
+	}
 }
 
 func snapshotError(err error, code string) event {

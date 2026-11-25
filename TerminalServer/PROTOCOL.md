@@ -48,6 +48,10 @@ detaches the viewer; it does not terminate the shell.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.
   This is an observation, not a lock against a job starting after the response.
+  A forwarded owner can add `resizeSnapshotID`, `cols` and `rows` after a
+  resize. The server follows the normal status reply with a best-effort
+  `snapshot` carrying the same ID if the viewer still owns that grid.
+  Clients discard tagged snapshots superseded by another resize or ownership change.
 - `context`: attached Ghostty terminal only. Returns a `context` event with the
   usual identity/sequence and a `context` object containing `text` (active screen
   only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
@@ -145,7 +149,8 @@ reattach and receive a snapshot.
 
 In `server.log`, successful snapshot writes log their cause and payload size in
 bytes before JSON encoding. The process-wide `resync_count` counts snapshots
-sent to lagging viewers and in response to explicit snapshot requests; resync
+sent to lagging viewers and in response to explicit or owner resize snapshot
+requests. Resync
 lines are logged at most once per second, with the running count.
 `overflow_close_count` counts connections closed for queue overflow.
 

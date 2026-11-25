@@ -302,6 +302,72 @@ struct PerServerConnectionTests {
   }
 
   @MainActor
+  @Test(requiresPatchedGhosttyKit)
+  func forwardedOwnerRepairsOnlyTheLatestAcknowledgedGrid() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared",
+      cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    func resize(_ columns: UInt16) {
+      session.resizeRequested(
+        TerminalGridMetrics(
+          columns: columns, rows: 24, widthPixels: 0, heightPixels: 0,
+          cellWidthPixels: 10, cellHeightPixels: 20))
+      session.acknowledge(columns: Int(columns), rows: 24)
+    }
+    session.attachSurface()
+    resize(80)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"data":""}"#.utf8))
+
+    resize(60)
+    resize(50)
+
+    var resizedColumns: [Int] = []
+    var resizeID: String?
+    for _ in 0..<10 {
+      let frame = try #require(try await readFrame(fd))
+      if frame.op == "resize", let cols = frame.cols { resizedColumns.append(cols) }
+      if let id = frame.resizeSnapshotID {
+        #expect(frame.op == "status")
+        #expect(frame.cols == 50 && frame.rows == 24)
+        resizeID = id
+        break
+      }
+      if frame.op == "status" {
+        session.receive(Data(#"{"type":"status","sizeOwner":true,"cols":50,"rows":24}"#.utf8))
+      }
+    }
+    #expect(resizedColumns == [60, 50])
+    let id = try #require(resizeID)
+    var directories: [String] = []
+    session.onForwardedWorkingDirectory = { directories.append($0) }
+    func deliverSnapshot(_ id: String, columns: Int, directory: String) throws {
+      let payload = Data("\u{1b}]7;file://host/\(directory)\u{07}".utf8).base64EncodedString()
+      session.receive(try JSONSerialization.data(withJSONObject: [
+        "type": "snapshot", "sizeOwner": true, "cols": columns, "rows": 24,
+        "resizeSnapshotID": id, "data": payload,
+      ]))
+    }
+    try deliverSnapshot("stale", columns: 50, directory: "stale")
+    try deliverSnapshot(id, columns: 60, directory: "old-grid")
+    try deliverSnapshot(id, columns: 50, directory: "current")
+    try deliverSnapshot(id, columns: 50, directory: "duplicate")
+    #expect(directories == ["file://host/current"])
+  }
+
+  @MainActor
   @Test func serverWithoutHostDefaultsRefusesAttach() async throws {
     let peer = try ForwardedPeer()
     let paneID = PaneContentID("terminal")
@@ -577,6 +643,7 @@ private struct Frame: Decodable, Sendable {
   let cols: Int?
   let rows: Int?
   let claim: Bool?
+  let resizeSnapshotID: String?
 }
 
 private func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {
