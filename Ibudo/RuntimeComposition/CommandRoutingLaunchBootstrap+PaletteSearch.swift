@@ -45,7 +45,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin
     else { return }
     _ = publish(
-      addingFileSearchNote(to: result.sections, query: query, status: index.status), "files")
+      addingFileSearchNote(
+        to: result.sections, query: query, status: index.status,
+        rootPath: index.rootIdentity?.rootPath),
+      "files")
   }
 
   private func forwardedRows(
@@ -99,18 +102,27 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       availability: { request, context in
         trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
       })
-    let status = captured.workspaceTab.flatMap {
-      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)?.status
+    let fileSnapshot = captured.workspaceTab.flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
     }
-    return addingFileSearchNote(to: materialized, query: query, status: status)
+    return addingFileSearchNote(
+      to: materialized, query: query, status: fileSnapshot?.status,
+      rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
   }
 
+  /// The note matters only when files could be the answer: results that include files, or none.
   private func addingFileSearchNote(
-    to sections: [RootSearchSection], query: RootSearchQuery, status: FileSearchIndexStatus?
+    to sections: [RootSearchSection], query: RootSearchQuery, status: FileSearchIndexStatus?,
+    rootPath: String?
   ) -> [RootSearchSection] {
-    guard !query.normalized.isEmpty, status?.isLimited == true else { return sections }
+    let rows = sections.flatMap(\.rows)
+    guard !query.normalized.isEmpty, status?.isLimited == true,
+      rows.isEmpty || rows.contains(where: { $0.kind == .file })
+    else { return sections }
+    let folder = rootPath.map { " in \($0)" } ?? ""
     return sections + [
-      RootSearchSection(title: "Files", rows: [], note: "Index limited. Some files were not searched.")
+      RootSearchSection(
+        title: "Files", rows: [], note: "Index limited\(folder). Some files were not searched.")
     ]
   }
 
@@ -245,7 +257,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
         })
       let materialized = addingFileSearchNote(
-        to: materializedSections, query: query, status: fileSnapshot?.status)
+        to: materializedSections, query: query, status: fileSnapshot?.status,
+        rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
       materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
       if publish(materialized, completion.phase) {
         finalSections = materialized

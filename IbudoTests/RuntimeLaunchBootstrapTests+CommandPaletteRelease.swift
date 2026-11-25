@@ -47,16 +47,24 @@ extension RuntimeLaunchBootstrapTests {
       records: records)
     palette.refreshResultsIfOpen()
     await palette.waitForPendingSearchForTesting()
+    let note = "Index limited in \((rootURL.path as NSString).abbreviatingWithTildeInPath). "
+      + "Some files were not searched."
     XCTAssertEqual(palette.flatRows.map(\.title), ["NeedleFile.swift"])
-    XCTAssertEqual(palette.renderModel.feedback, "Index limited. Some files were not searched.")
+    XCTAssertEqual(palette.renderModel.feedback, note)
     XCTAssertEqual(
       palette.renderModel.selecting(0, feedback: "File unavailable.").feedback,
-      "Index limited. Some files were not searched. File unavailable.")
+      "\(note) File unavailable.")
+
+    palette.updateQuery("reload terminal config")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertFalse(palette.flatRows.isEmpty)
+    XCTAssertFalse(palette.flatRows.contains { $0.kind == .file })
+    XCTAssertNil(palette.renderModel.feedback, "Searches that match no files skip the note.")
 
     palette.updateQuery("zzzz-nonexistent-file")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
-    XCTAssertEqual(palette.renderModel.feedback, "Index limited. Some files were not searched.")
+    XCTAssertEqual(palette.renderModel.feedback, note)
 
     for query in ["", " \n "] {
       palette.updateQuery("NeedleFile")
