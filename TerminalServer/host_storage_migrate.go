@@ -71,7 +71,12 @@ func (s *hostStorage) create(movedPath string) error {
 	if err := errors.Join(err, db.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(tempPath, s.databasePath); err != nil {
+	if s.beforeCreatePublish != nil {
+		if err := s.beforeCreatePublish(); err != nil {
+			return err
+		}
+	}
+	if err := os.Link(tempPath, s.databasePath); err != nil {
 		return err
 	}
 	s.generation = generation

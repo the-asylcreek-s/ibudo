@@ -38,11 +38,12 @@ func storageFailureCode(err error) string {
 }
 
 type hostStorage struct {
-	readinessMu  sync.RWMutex
-	databasePath string
-	generation   string
-	recovered    bool
-	startupError error
+	readinessMu         sync.RWMutex
+	databasePath        string
+	generation          string
+	recovered           bool
+	startupError        error
+	beforeCreatePublish func() error
 }
 
 func hostDatabasePath(stateDir string, macStorage bool) string {
@@ -119,6 +120,8 @@ func openHostDatabase(path, mode string) (*sql.DB, error) {
 			return nil, fmt.Errorf("register SQLite probe settings: code %d", hostStorageProbeRegistration)
 		}
 		query.Set("mode", "rw")
+		// Leave time to return storage_busy within the GUI's RPC deadline.
+		query.Set("_busy_timeout", "1000")
 		query.Set("ibudo_storage_probe", "1")
 	}
 	if query.Get("mode") == "rw" {
@@ -135,7 +138,10 @@ func openHostDatabase(path, mode string) (*sql.DB, error) {
 func (s *hostStorage) start() error {
 	info, err := os.Stat(s.databasePath)
 	if errors.Is(err, os.ErrNotExist) {
-		return s.create("")
+		if err := s.create(""); !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, err = os.Stat(s.databasePath)
 	}
 	if err != nil {
 		return err
@@ -175,6 +181,9 @@ func (s *hostStorage) probe(original os.FileInfo) error {
 	tx, err := db.Begin()
 	if err != nil {
 		if sqliteCorrupt(err) {
+			if err := db.Close(); err != nil {
+				return err
+			}
 			return s.recoverBeforeTransaction(original)
 		}
 		return err
@@ -184,6 +193,9 @@ func (s *hostStorage) probe(original os.FileInfo) error {
 	version, generation, err := inspectHostDatabase(tx)
 	if err != nil {
 		if sqliteCorrupt(err) {
+			if err := errors.Join(tx.Rollback(), db.Close()); err != nil {
+				return err
+			}
 			return s.recoverCorrupt()
 		}
 		return err
