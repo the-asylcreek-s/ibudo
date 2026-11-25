@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"hash"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -303,7 +305,10 @@ func (u *hostUpload) cleanup(published bool) {
 		u.stage = nil
 	}
 	u.file.Close()
-	u.root.Remove(u.partial)
+	// Best effort: a destination that became read-only keeps the hidden partial.
+	if err := u.root.Remove(u.partial); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("upload partial left behind in %s: %v", u.directory, err)
+	}
 	if idleSince != nil {
 		// Removing the partial is housekeeping, not activity on the paste batch.
 		mtime := idleSince.ModTime()
