@@ -26,13 +26,15 @@ func (f githubRecordingTransport) RoundTrip(request *http.Request) (*http.Respon
 }
 
 type githubWorkflowFixture struct {
-	t            *testing.T
-	root, state  string
-	remoteDir    string
-	oid, baseOID string
-	binaryDir    string
-	transport    githubRecordingTransport
-	environments atomic.Int32
+	t                  *testing.T
+	root, state        string
+	remoteDir          string
+	oid, baseOID       string
+	binaryDir          string
+	transport          githubRecordingTransport
+	environments       atomic.Int32
+	transportCalls     atomic.Int32
+	transportFailureAt int32
 }
 
 func newGitHubWorkflowFixture(t *testing.T) *githubWorkflowFixture {
@@ -68,7 +70,7 @@ for arg do
     fetch) effect=fetch ;;
     origin)
       case "$effect" in
-        push) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" push "$FIXTURE_REMOTE" "$FIXTURE_SHA:refs/heads/topic" ;;
+        push) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" push --porcelain "$FIXTURE_REMOTE" "$FIXTURE_SHA:refs/heads/topic" ;;
         fetch) exec "$FIXTURE_GIT" -C "$FIXTURE_ROOT" fetch --no-tags "$FIXTURE_REMOTE" refs/heads/main ;;
       esac ;;
   esac
@@ -101,6 +103,9 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 		return map[string]string{"PATH": f.binaryDir + ":/usr/bin:/bin", "HOME": f.state, "GH_TOKEN": "owner-secret",
 			"FIXTURE_GIT": os.Getenv("FIXTURE_GIT"), "FIXTURE_ROOT": f.root, "FIXTURE_REMOTE": f.remoteDir, "FIXTURE_SHA": f.oid}, nil
 	}, func(_ map[string]string, _ string) (*http.Transport, error) {
+		if f.transportCalls.Add(1) == f.transportFailureAt {
+			return nil, errors.New("fixture transport refused before dispatch")
+		}
 		transport := &http.Transport{}
 		transport.RegisterProtocol("https", githubRecordingTransport(func(request *http.Request) (*http.Response, error) {
 			if request.URL.Host != "api.github.com" || request.Header.Get("Authorization") != "Bearer owner-secret" {
@@ -129,6 +134,11 @@ func (f *githubWorkflowFixture) host(epoch string, startup bool) (*hostServices,
 
 func fixtureHTTP(status int, body string) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func (f *githubWorkflowFixture) closeInput() githubMutationInput {
+	return githubMutationInput{Kind: "close", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+		Close: &githubCloseInput{BaseRef: "refs/heads/main", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}}
 }
 
 func (f *githubWorkflowFixture) fixturePR(state string) string {
@@ -227,7 +237,7 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 			}
 			h, repo := f.host("original", false)
 			scope := githubMutationScope{repo.Root, repo.Token, "close"}
-			input := githubMutationInput{Kind: "close", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project"}
+			input := f.closeInput()
 			ctx, disconnect := context.WithCancel(context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: direct}))
 			_ = fixtureMutationRPC(t, h, ctx, "begin", scope, input) // Drop the response.
 			disconnect()
@@ -291,7 +301,7 @@ func TestGitHubStartupReadRecoveryAndExclusion(t *testing.T) {
 		t.Fatalf("unfinished operation missing: %+v %s", list.Error, list.Result)
 	}
 	scope.OperationID = "competing"
-	input := githubMutationInput{Kind: "close", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project"}
+	input := f.closeInput()
 	compete := fixtureMutationRPC(t, h, context.Background(), "begin", scope, input)
 	if compete.Error == nil || compete.Error.Code != "busy" {
 		t.Fatalf("uncertain row lost exclusion: %+v", compete.Error)

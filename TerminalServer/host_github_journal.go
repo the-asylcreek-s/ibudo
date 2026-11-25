@@ -115,6 +115,7 @@ type githubMutationResult struct {
 	Message            string `json:"message,omitempty"`
 	PullRequestNumber  int    `json:"pullRequestNumber,omitempty"`
 	MetadataIncomplete bool   `json:"metadataIncomplete,omitempty"`
+	CleanupIncomplete  bool   `json:"cleanupIncomplete,omitempty"`
 }
 
 var githubJournalHostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

@@ -2,36 +2,67 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"ibudo-remote/gitrepository"
 )
 
 func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 	cleanup := w.record.Intent.Cleanup
-	if cleanup != (githubMutationCleanup{}) {
-		if w.record.Phase < githubMutationCleanupPending && !w.checkpoint(ctx, githubMutationCleanupPending, "") {
+	result := githubMutationResult{Outcome: "applied", PullRequestNumber: number}
+	if cleanup == (githubMutationCleanup{}) {
+		w.finish(ctx, result)
+		return
+	}
+	if w.record.Phase < githubMutationCleanupPending && !w.checkpoint(ctx, githubMutationCleanupPending, "") {
+		return
+	}
+	switchPending := cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0
+	localDeletePending := cleanup.LocalHead.FullRef != "" && w.record.CleanupCompleted&githubMutationDeletedLocal == 0
+	local := w.checkout
+	if w.alternateCheckout && (switchPending || localDeletePending) {
+		release, ok := w.host.git.acquireGitHubWorkflowLease(w.record.CheckoutRoot)
+		if !ok {
 			return
 		}
-		if cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0 {
-			if !w.switchBranch(ctx) || !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationSwitchedBranch) {
-				return
-			}
-		}
-		if cleanup.LocalHead.FullRef != "" && w.record.CleanupCompleted&githubMutationDeletedLocal == 0 {
-			if !w.deleteLocalBranch(ctx) || !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedLocal) {
-				return
-			}
-		}
-		if cleanup.DeleteRemoteHead && w.record.CleanupCompleted&githubMutationDeletedRemote == 0 {
-			if !w.deleteRemoteBranch(ctx) || !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedRemote) {
+		defer release()
+		_, err := os.Lstat(filepath.Join(w.record.CheckoutRoot, ".git"))
+		if errors.Is(err, os.ErrNotExist) {
+			result.CleanupIncomplete = true
+			result.Message = "Local cleanup could not finish because the original checkout is gone."
+		} else {
+			local = w.host.openOriginalGitHubCheckout(ctx, w.record)
+			if local == nil {
 				return
 			}
 		}
 	}
-	w.finish(ctx, githubMutationResult{Outcome: "applied", PullRequestNumber: number})
+	if !result.CleanupIncomplete {
+		if switchPending && (!w.switchBranch(ctx, local) ||
+			!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationSwitchedBranch)) {
+			return
+		}
+		if localDeletePending && (!w.deleteLocalBranch(ctx, local) ||
+			!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedLocal)) {
+			return
+		}
+	}
+	if cleanup.DeleteRemoteHead && w.record.CleanupCompleted&githubMutationDeletedRemote == 0 {
+		if w.deleteRemoteBranch(ctx) {
+			if !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedRemote) {
+				return
+			}
+		} else if !result.CleanupIncomplete {
+			return
+		}
+	}
+	w.finish(ctx, result)
 }
 
-func (w *githubMutationWorker) switchBranch(ctx context.Context) bool {
-	c := w.checkout
+func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepository.GitHubMutationCheckout) bool {
 	binding := &w.record.Intent.Cleanup
 	target := binding.SwitchTarget
 	oid, worktree, ok := githubReadRef(ctx, c, target.FullRef)
@@ -115,9 +146,12 @@ func (w *githubMutationWorker) switchBranch(ctx context.Context) bool {
 	return ok && strings.EqualFold(oid, live.OID) && worktree == w.record.CheckoutRoot
 }
 
-func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context) bool {
-	c := w.checkout
-	target := w.record.Intent.Cleanup.LocalHead
+func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context, c *gitrepository.GitHubMutationCheckout) bool {
+	intent := w.record.Intent
+	target := intent.Cleanup.LocalHead
+	if target.FullRef != intent.Head.FullRef || !strings.EqualFold(target.ObjectID, intent.Head.ObjectID) {
+		return false
+	}
 	oid, worktree, ok := githubReadRef(ctx, c, target.FullRef)
 	if !ok || worktree != "" {
 		return false

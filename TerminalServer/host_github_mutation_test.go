@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +24,8 @@ func TestHostGitHubMutationRPCs(t *testing.T) {
 			t.Errorf("direct=%t: mutation capability missing", direct)
 		}
 		r.Method = "github.mutation.begin"
-		r.Payload, _ = json.Marshal(map[string]any{"operationID": "fixture", "root": repo.Root, "repository": "unbound", "kind": "close", "number": 1, "expectedHost": "github.com", "expectedRepository": "test/base"})
+		r.Payload, _ = json.Marshal(map[string]any{"operationID": "fixture", "root": repo.Root, "repository": "unbound", "kind": "close", "number": 1, "expectedHost": "github.com", "expectedRepository": "test/base",
+			"close": githubCloseInput{BaseRef: "refs/heads/main", HeadRepository: "test/base", Head: githubMutationRef{"refs/heads/topic", strings.Repeat("a", 40)}}})
 		if reply = h.execute(ctx, r); reply.Error == nil || reply.Error.Code != "invalid_repository" {
 			t.Errorf("direct=%t unbound mutation: %+v", direct, reply.Error)
 		}

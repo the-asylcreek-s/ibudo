@@ -56,15 +56,16 @@ type githubCloseInput struct {
 }
 
 type githubCreateInput struct {
-	BaseRef      string               `json:"baseRef"`
-	BaseObjectID string               `json:"baseObjectID,omitempty"`
-	HeadRemote   string               `json:"headRemote,omitempty"`
-	Head         githubMutationRef    `json:"head"`
-	LocalRef     string               `json:"localRef"`
-	Title        string               `json:"title"`
-	Body         string               `json:"body,omitempty"`
-	Draft        bool                 `json:"draft,omitempty"`
-	Metadata     githubCreateMetadata `json:"metadata,omitzero"`
+	BaseRef        string               `json:"baseRef"`
+	BaseObjectID   string               `json:"baseObjectID,omitempty"`
+	HeadRepository string               `json:"headRepository"`
+	HeadRemote     string               `json:"headRemote,omitempty"`
+	Head           githubMutationRef    `json:"head"`
+	LocalRef       string               `json:"localRef"`
+	Title          string               `json:"title"`
+	Body           string               `json:"body,omitempty"`
+	Draft          bool                 `json:"draft,omitempty"`
+	Metadata       githubCreateMetadata `json:"metadata,omitzero"`
 }
 
 type githubCreateMetadata struct {
@@ -95,11 +96,8 @@ func (p githubMutationInput) valid() bool {
 	}
 	switch p.Kind {
 	case "close":
-		if p.Number == 0 || p.Create != nil || p.Merge != nil {
+		if p.Number == 0 || p.Create != nil || p.Merge != nil || p.Close == nil {
 			return false
-		}
-		if p.Close == nil {
-			return true
 		}
 		_, _, ok := normalizeGitHubJournalRepository(p.ExpectedHost, p.Close.HeadRepository)
 		return ok && githubJournalBranch(p.Close.BaseRef) && p.Close.Head.valid()
@@ -111,6 +109,9 @@ func (p githubMutationInput) valid() bool {
 			c.HeadRemote != "" && !githubMutationRemoteName(c.HeadRemote) ||
 			strings.TrimSpace(c.Title) == "" || len(c.Title) > 1024 || len(c.Body) > gitrepository.GitHubMutationInputLimit ||
 			strings.ContainsRune(c.Title, 0) || strings.ContainsRune(c.Body, 0) {
+			return false
+		}
+		if _, _, ok := normalizeGitHubJournalRepository(p.ExpectedHost, c.HeadRepository); !ok {
 			return false
 		}
 		for _, values := range [][]string{c.Metadata.Assignees, c.Metadata.Labels, c.Metadata.Reviewers} {
@@ -139,7 +140,7 @@ func (p githubMutationInput) valid() bool {
 		}
 		return m.Mode == "immediate" && c.valid() &&
 			(c.SwitchRemote == "" || githubMutationRemoteName(c.SwitchRemote)) &&
-			(c.LocalHead == (githubMutationRef{}) || c.LocalHead.ObjectID == m.Head.ObjectID)
+			(c.LocalHead == (githubMutationRef{}) || c.LocalHead.FullRef == m.Head.FullRef && strings.EqualFold(c.LocalHead.ObjectID, m.Head.ObjectID))
 	default:
 		return false
 	}
@@ -251,7 +252,7 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 			if record.Host != checkout.Base.Host || record.Repository != checkout.Base.NameWithOwner {
 				return nil, "unknown_operation"
 			}
-			h.scheduleGitHubRecovery(record)
+			h.scheduleGitHubRecovery(record, checkout, scope.Root)
 			return h.githubStatus(record), ""
 		}
 		records, err := h.storage.unfinishedGitHubMutations(ctx, checkout.Base.Host, checkout.Base.NameWithOwner)

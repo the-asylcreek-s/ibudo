@@ -4,12 +4,18 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestGitHubAcceptancePause(t *testing.T) {
-	t.Setenv("IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE", "1")
+	blocker := filepath.Join(t.TempDir(), "pause-close")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE", blocker)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	returned := make(chan struct{})

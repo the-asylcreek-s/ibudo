@@ -20,11 +20,11 @@ func (h *hostServices) recoverGitHubMutationsAtStartup() {
 		return
 	}
 	for _, record := range records {
-		h.scheduleGitHubRecovery(record)
+		h.scheduleGitHubRecovery(record, nil, "")
 	}
 }
 
-func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord) {
+func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, requestingCheckout *gitrepository.GitHubMutationCheckout, requestingRoot string) {
 	if record.Result != nil {
 		return
 	}
@@ -38,31 +38,43 @@ func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord) {
 		if err != nil || current.Result != nil || current.Intent == nil {
 			return
 		}
-		w := githubMutationWorker{host: h, record: current}
+		w := githubMutationWorker{host: h, record: current, checkout: requestingCheckout,
+			alternateCheckout: requestingCheckout != nil && requestingRoot != current.CheckoutRoot}
 		if current.Phase == githubMutationAdmitted || current.Phase == githubMutationPublishConfirmed ||
 			current.Phase == githubMutationMetadataDispatch && current.Intent.CreatedPullRequestNumber > 0 {
 			w.reconcile(ctx)
 			return
 		}
-		release, ok := h.git.acquireGitHubWorkflowLease(current.CheckoutRoot)
-		if !ok {
-			return
+		if !w.alternateCheckout {
+			release, ok := h.git.acquireGitHubWorkflowLease(current.CheckoutRoot)
+			if !ok {
+				return
+			}
+			defer release()
 		}
-		defer release()
-		result := h.git.service.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: current.CheckoutRoot},
-			nil, func(gitrepository.Event) error { return nil })
-		for _, binding := range result.Repositories {
-			if binding.Root != current.CheckoutRoot {
-				continue
-			}
-			checkout, code := h.githubMutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
-			if code == "" && checkout.Base.Host == current.Host && checkout.Base.NameWithOwner == current.Repository {
-				w.checkout = checkout
-				w.reconcile(ctx)
-			}
-			return
+		if w.checkout == nil {
+			w.checkout = h.openOriginalGitHubCheckout(ctx, current)
+		}
+		if w.checkout != nil {
+			w.reconcile(ctx)
 		}
 	})
+}
+
+func (h *hostServices) openOriginalGitHubCheckout(ctx context.Context, record githubMutationRecord) *gitrepository.GitHubMutationCheckout {
+	result := h.git.service.Execute(ctx, gitrepository.Request{Method: "git.discover", CWD: record.CheckoutRoot},
+		nil, func(gitrepository.Event) error { return nil })
+	for _, binding := range result.Repositories {
+		if binding.Root != record.CheckoutRoot {
+			continue
+		}
+		checkout, code := h.githubMutator().OpenGitHubMutationCheckout(ctx, binding.Token, binding.Root)
+		if code == "" && checkout.Base.Host == record.Host && checkout.Base.NameWithOwner == record.Repository {
+			return checkout
+		}
+		break
+	}
+	return nil
 }
 
 func (w *githubMutationWorker) reconcile(ctx context.Context) {

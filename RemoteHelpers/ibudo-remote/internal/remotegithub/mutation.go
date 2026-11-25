@@ -66,7 +66,7 @@ func (c *MutationCheckout) Git(ctx context.Context, args ...string) (string, rem
 	var stdout strings.Builder
 	result := c.service.git.Execute(ctx, remotegit.Request{
 		Method: "git.run", Repository: c.work.repository, Root: c.work.root, Arguments: args,
-		Snapshot: c.work.environment, Environment: map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"},
+		Snapshot: c.work.environment, Environment: map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C"},
 		TimeoutMS: 30000, StdoutLimit: 65536,
 	}, nil, func(event remotegit.Event) error {
 		if event.Kind == "stdout" {
@@ -290,7 +290,7 @@ func nullableCursor(value string) any {
 
 const MutationInputLimit = 1024 * 1024
 
-func (c *MutationCheckout) mutate(ctx context.Context, method, path string, input any, output any) (ok, rejected bool) {
+func (c *MutationCheckout) mutate(ctx context.Context, method, path string, input any, output any) (ok bool, refusal string) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var body []byte
@@ -298,7 +298,7 @@ func (c *MutationCheckout) mutate(ctx context.Context, method, path string, inpu
 		var err error
 		body, err = json.Marshal(input)
 		if err != nil || len(body) > MutationInputLimit {
-			return false, true
+			return false, "invalidRequest"
 		}
 	}
 	request := remotegit.Request{Host: c.Base.Host, Path: path, HTTPMethod: method,
@@ -312,14 +312,17 @@ func (c *MutationCheckout) mutate(ctx context.Context, method, path string, inpu
 		_, err := response.Write(event.Data)
 		return err
 	})
+	if result.Outcome == "notDispatched" {
+		return false, readFailure(ctx, result.Failure)
+	}
 	switch result.StatusCode {
-	case 400, 401, 403, 404, 405, 409, 412, 422:
-		return false, true
+	case 400, 401, 403, 404, 405, 409, 412, 413, 415, 422, 429:
+		return false, "github_rejected"
 	}
 	if result.Failure != "" || result.StatusCode < 200 || result.StatusCode >= 300 {
-		return false, false
+		return false, ""
 	}
-	return output == nil || json.Unmarshal(response.Bytes(), output) == nil, false
+	return output == nil || json.Unmarshal(response.Bytes(), output) == nil, ""
 }
 
 func (c *MutationCheckout) createPayload(base, head, headRepository, title, body string, draft bool) map[string]any {
@@ -339,27 +342,27 @@ func (c *MutationCheckout) CreateInputFits(base, head, headRepository, title, bo
 	return len(payload) <= MutationInputLimit
 }
 
-func (c *MutationCheckout) Create(ctx context.Context, base, head, headRepository, title, body string, draft bool) (int, bool) {
+func (c *MutationCheckout) Create(ctx context.Context, base, head, headRepository, title, body string, draft bool) (int, string) {
 	input := c.createPayload(base, head, headRepository, title, body, draft)
 	var pr struct{ Number int }
-	ok, rejected := c.mutate(ctx, "POST", "repos/"+c.Base.NameWithOwner+"/pulls", input, &pr)
+	ok, refusal := c.mutate(ctx, "POST", "repos/"+c.Base.NameWithOwner+"/pulls", input, &pr)
 	if !ok {
-		return 0, rejected
+		return 0, refusal
 	}
-	return pr.Number, false
+	return pr.Number, ""
 }
 
-func (c *MutationCheckout) Close(ctx context.Context, number int) (bool, bool) {
+func (c *MutationCheckout) Close(ctx context.Context, number int) (bool, string) {
 	var pr struct {
 		Number int
 		State  string
 	}
-	ok, rejected := c.mutate(ctx, "PATCH", fmt.Sprintf("repos/%s/pulls/%d", c.Base.NameWithOwner, number),
+	ok, refusal := c.mutate(ctx, "PATCH", fmt.Sprintf("repos/%s/pulls/%d", c.Base.NameWithOwner, number),
 		map[string]string{"state": "closed"}, &pr)
-	return ok && pr.Number == number && pr.State == "closed", rejected
+	return ok && pr.Number == number && pr.State == "closed", refusal
 }
 
-func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, deferred bool) (bool, bool) {
+func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, deferred bool) (bool, string) {
 	operation, inputType := "mergePullRequest", "MergePullRequestInput"
 	if deferred {
 		operation, inputType = "enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput"
@@ -374,6 +377,6 @@ func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, de
 		Data   map[string]struct{ PullRequest struct{ ID string } }
 		Errors []json.RawMessage
 	}
-	ok, rejected := c.mutate(ctx, "POST", "graphql", body, &response)
-	return ok && len(response.Errors) == 0 && response.Data[operation].PullRequest.ID == id, rejected
+	ok, refusal := c.mutate(ctx, "POST", "graphql", body, &response)
+	return ok && len(response.Errors) == 0 && response.Data[operation].PullRequest.ID == id, refusal
 }

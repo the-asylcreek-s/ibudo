@@ -78,7 +78,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 			scope := githubMutationScope{repo.Root, repo.Token, "create"}
 			input := githubMutationInput{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
 				Create: &githubCreateInput{BaseRef: "refs/heads/main", BaseObjectID: f.baseOID,
-					HeadRemote: "origin", Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic",
+					HeadRemote: "origin", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic",
 					Title: "Fixture PR", Body: formBody, Draft: true,
 					Metadata: githubCreateMetadata{Assignees: []string{"@me"}, Labels: []string{"ready"}, Reviewers: []string{"person", "fixture/team"}}}}
 			if reject {

@@ -19,6 +19,9 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 			return intent, code
 		}
 		head := checkout.Remote(remote)
+		if !strings.EqualFold(head.NameWithOwner, c.HeadRepository) {
+			return intent, "stale_context"
+		}
 		intent.Head, intent.HeadRepository = c.Head, head.NameWithOwner
 		intent.BaseRef, intent.BaseObjectID = c.BaseRef, c.BaseObjectID
 		intent.MetadataRequested = len(c.Metadata.Assignees)+len(c.Metadata.Labels)+len(c.Metadata.Reviewers) != 0
@@ -74,9 +77,10 @@ func (h *hostServices) runGitHubWorker(id string, run func(context.Context)) {
 }
 
 type githubMutationWorker struct {
-	host     *hostServices
-	checkout *gitrepository.GitHubMutationCheckout
-	record   githubMutationRecord
+	host              *hostServices
+	checkout          *gitrepository.GitHubMutationCheckout
+	record            githubMutationRecord
+	alternateCheckout bool
 }
 
 func (w *githubMutationWorker) checkpoint(ctx context.Context, phase githubMutationPhase, step string) bool {
@@ -106,7 +110,10 @@ func (w *githubMutationWorker) finish(ctx context.Context, result githubMutation
 	} else if w.record.Published && result.Outcome == "not_applied" {
 		result.Message = "The branch was pushed, but the pull request was not created."
 	}
-	if _, err := w.host.storage.finishGitHubMutation(ctx, w.record.OperationID, w.record.Revision, result); err == nil {
+	// Once the result is known, a spent worker deadline must not strand it.
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := w.host.storage.finishGitHubMutation(persistCtx, w.record.OperationID, w.record.Revision, result); err == nil {
 		w.host.invalidate()
 	}
 }
@@ -136,7 +143,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 		w.refuse(ctx, "stale_context")
 		return
 	}
-	if close != nil && ("refs/heads/"+pr.BaseRefName != close.BaseRef ||
+	if w.record.Kind == "close" && ("refs/heads/"+pr.BaseRefName != close.BaseRef ||
 		!matchesGitHubHead(pr, githubMutationIntent{Head: close.Head, HeadRepository: close.HeadRepository})) {
 		w.refuse(ctx, "stale_context")
 		return
@@ -169,17 +176,15 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 	if !w.checkpoint(ctx, githubMutationDispatch, w.record.Kind) {
 		return
 	}
-	var ok, rejected bool
+	var ok bool
+	var refusal string
 	if w.record.Kind == "close" {
-		ok, rejected = w.checkout.Close(ctx, pr.Number)
-		if ok {
-			pauseAfterGitHubClose(ctx)
-		}
+		ok, refusal = w.checkout.Close(ctx, pr.Number)
 	} else {
-		ok, rejected = w.checkout.Merge(ctx, pr.ID, pr.HeadRefOid, i.MergeMethod, i.MergeMode == "deferred")
+		ok, refusal = w.checkout.Merge(ctx, pr.ID, pr.HeadRefOid, i.MergeMethod, i.MergeMode == "deferred")
 	}
-	if rejected {
-		w.refuse(ctx, "github_rejected")
+	if refusal != "" {
+		w.refuse(ctx, refusal)
 		return
 	}
 	if !ok || i.MergeMode == "deferred" {
@@ -187,12 +192,17 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 		return
 	}
 	if w.record.Kind == "close" {
-		w.finish(ctx, githubMutationResult{Outcome: "applied", PullRequestNumber: pr.Number})
+		w.completeGitHubClose(ctx, pr.Number)
 		return
 	}
 	if w.checkpoint(ctx, githubMutationConfirmed, "") {
 		w.reconcile(ctx)
 	}
+}
+
+func (w *githubMutationWorker) completeGitHubClose(ctx context.Context, number int) {
+	pauseAfterGitHubClose(ctx)
+	w.finish(ctx, githubMutationResult{Outcome: "applied", PullRequestNumber: number})
 }
 
 func shortGitHubRef(full string) string {
@@ -316,10 +326,10 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 		if !w.checkpoint(ctx, githubMutationPublishDispatch, "publish") {
 			return
 		}
-		_, result := c.Git(ctx, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+i.Head.FullRef+":"+head.OID, "--",
+		output, result := c.Git(ctx, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease="+i.Head.FullRef+":"+head.OID, "--",
 			remote, i.Head.ObjectID+":"+i.Head.FullRef)
 		if !gitHubGitSucceeded(result) {
-			if !result.DidStart {
+			if !result.DidStart || githubPushRejected(output, i.Head.FullRef) {
 				w.refuse(ctx, "push_failed")
 			} else {
 				w.reconcile(ctx)
@@ -343,10 +353,10 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 	if !w.checkpoint(ctx, githubMutationDispatch, "create") {
 		return
 	}
-	number, rejected := c.Create(ctx, shortGitHubRef(i.BaseRef), shortGitHubRef(i.Head.FullRef),
+	number, refusal := c.Create(ctx, shortGitHubRef(i.BaseRef), shortGitHubRef(i.Head.FullRef),
 		i.HeadRepository, input.Title, input.Body, input.Draft)
-	if rejected {
-		w.refuse(ctx, "github_rejected")
+	if refusal != "" {
+		w.refuse(ctx, refusal)
 		return
 	}
 	if number <= 0 || number > math.MaxInt32 {
@@ -377,4 +387,21 @@ func (w *githubMutationWorker) createLocalMatches(ctx context.Context, input git
 
 func gitHubGitSucceeded(result gitrepository.Result) bool {
 	return result.DidStart && result.ExitCode == 0 && result.Code == "" && !result.Cancelled && !result.TimedOut && !result.StdoutTruncated
+}
+
+// Porcelain reports a definitive rejection per ref on stdout. Other failures
+// can happen after the remote has accepted the ref and need read reconciliation.
+func githubPushRejected(output, expectedRef string) bool {
+	for line := range strings.SplitSeq(output, "\n") {
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) != 3 || fields[0] != "!" {
+			continue
+		}
+		_, ref, found := strings.Cut(fields[1], ":")
+		if found && ref == expectedRef && (strings.HasPrefix(fields[2], "[rejected]") ||
+			strings.HasPrefix(fields[2], "[remote rejected]")) {
+			return true
+		}
+	}
+	return false
 }
