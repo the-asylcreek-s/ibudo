@@ -17,29 +17,35 @@ enum SessionLayoutActionReplay {
     ].contains(id.rawValue)
   }
 
-  static func destinationPane(in request: ActionRequest, store: WorkspaceStore?) -> PaneContentID? {
+  static func destinationPanes(in request: ActionRequest, store: WorkspaceStore?) -> Set<PaneContentID> {
     guard slotTargetIDs.contains(request.id),
       let slotID = value("target_slot_id", request),
       let slot = addressedTab(in: request, store: store)?.layoutState.slotRecords.first(where: {
         $0.id.rawValue == slotID
       })
-    else { return nil }
+    else { return [] }
 
-    // A split drop can move a pane out of its own slot. Prefer a pane that stays there.
+    // A split drop can move a pane out of its own slot. Only panes that stay there identify it.
     let sourceID = value("pane_id", request)
-    if let selected = slot.selectedContentID, selected.rawValue != sourceID { return selected }
-    return slot.contentIDs.first { $0.rawValue != sourceID } ?? slot.contentIDs.first
+    let others = slot.contentIDs.filter { $0.rawValue != sourceID }
+    return Set(others.isEmpty ? slot.contentIDs : others)
   }
 
   static func resolvingDestination(
-    in request: ActionRequest, through paneID: PaneContentID?, store: WorkspaceStore?
+    in request: ActionRequest, through panes: Set<PaneContentID>, store: WorkspaceStore?
   ) throws -> ActionRequest {
     guard slotTargetIDs.contains(request.id) else { return request }
     let tab = addressedTab(in: request, store: store)
-    guard let paneID,
-      let sourceID = value("pane_id", request),
-      tab?.paneContents.contains(where: { $0.id.rawValue == sourceID }) == true,
-      let slot = tab?.layoutState.slotRecords.first(where: { $0.contentIDs.contains(paneID) })
+    let slots = tab?.layoutState.slotRecords ?? []
+    let holdsDestination = { (slot: PaneSlotRecord) in !panes.isDisjoint(with: slot.contentIDs) }
+    // The original slot wins while it still holds a destination pane; otherwise follow those panes,
+    // for example into a slot reminted after a peer took the original ID.
+    let candidates = slots.filter(holdsDestination)
+    let slot =
+      candidates.first { $0.id.rawValue == value("target_slot_id", request) }
+      ?? (candidates.count == 1 ? candidates.first : nil)
+    guard let slot, let sourceID = value("pane_id", request),
+      tab?.paneContents.contains(where: { $0.id.rawValue == sourceID }) == true
     else {
       let operation = request.id == "pane.move_to_slot" ? "moving" : "splitting"
       throw ServerServiceError.remote(

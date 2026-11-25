@@ -268,7 +268,7 @@ final class SessionPersistenceCoordinator {
       $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
     } ?? [])
     let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
-    let destinationPane = SessionLayoutActionReplay.destinationPane(in: request, store: workspaceStore)
+    let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
     return { [weak self] result in
       guard let self else { return }
       guard case .succeeded = result,
@@ -303,7 +303,7 @@ final class SessionPersistenceCoordinator {
         }
         try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
         dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
-          in: request, through: destinationPane, store: workspaceStore)
+          in: request, through: destinationPanes, store: workspaceStore)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }

@@ -185,6 +185,30 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(fixture.writer.revision, "saved")
   }
 
+  func testReplayedDragKeepsItsSlotWhenTheSelectedDestinationPaneMovedAway() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let store = try fixture.peerStore()
+    let tabs = store.selectedTabStore
+    _ = tabs.selectPaneContent("pane-b", in: "tab-a")
+    XCTAssertEqual(tabs.createLocalTerminalPane(in: "tab-a", paneID: "pane-c"), .created("pane-c"))
+    _ = tabs.selectPaneContent("pane-b", in: "tab-a")
+    let request = ActionRequest(id: "pane.move_to_slot", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+      "target_slot_id": .string("stable-slot-b"),
+    ])
+    let panes = SessionLayoutActionReplay.destinationPanes(in: request, store: store)
+    XCTAssertEqual(panes, ["pane-b", "pane-c"])
+
+    // A peer moves the selected pane out; the slot the user dropped on still holds pane-c.
+    XCTAssertEqual(
+      tabs.movePaneContent("pane-b", to: "stable-slot-a", in: "tab-a"),
+      .moved(paneContentID: "pane-b", targetSlotID: "stable-slot-a"))
+    let resolved = try SessionLayoutActionReplay.resolvingDestination(
+      in: request, through: panes, store: store)
+    XCTAssertEqual(resolved.payload["target_slot_id"], .string("stable-slot-b"))
+    try await fixture.stop()
+  }
+
   func testRenameRefusesDeletedWorkspaceAndStillSavesQueuedRename() async throws {
     var initial = try liveLayoutRows()
     let surviving = try SessionRestoreFixture.rows(
