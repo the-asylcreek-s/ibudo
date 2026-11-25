@@ -168,7 +168,7 @@ func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 	c.directory = directory
 	r := c.snapshot.Resource
 	ref := &managedTerminalReference{r.ConnectionID, r.Generation}
-	_, err = s.startTerminalLocked(request{TerminalID: r.TerminalID}, cols, rows, command, ref)
+	_, err = s.startTerminalLocked(request{TerminalID: r.TerminalID}, cols, rows, command, ref, nil)
 	if err != nil {
 		os.RemoveAll(directory)
 		c.directory = ""

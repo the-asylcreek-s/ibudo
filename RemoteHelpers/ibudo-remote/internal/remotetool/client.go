@@ -44,7 +44,7 @@ func Send(home, channelValue string, request Request) (json.RawMessage, error) {
 	if err != nil {
 		return nil, errors.New("tool_unavailable")
 	}
-	socket, err := remotecwd.Resolve(remotecwd.DefaultNamespace(home), channel.LocatorHex())
+	socket, err := remotecwd.Resolve(toolNamespace(home), channel.LocatorHex())
 	if err != nil {
 		return nil, errors.New("tool_unavailable")
 	}

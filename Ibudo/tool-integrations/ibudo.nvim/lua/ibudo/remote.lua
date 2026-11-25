@@ -1,16 +1,26 @@
 local M = {}
 local uv = vim.uv or vim.loop
 local active
+local dev_directory = vim.fn.expand("~/.ibudo/integrations/dev/ibudo.nvim")
+local dev_root = (uv.fs_realpath(dev_directory) or dev_directory) .. "/"
+local script = debug.getinfo(1, "S").source:sub(2)
+local source = uv.fs_realpath(script) or script
+local debug_plugin = source:sub(1, #dev_root) == dev_root
+
+local function helper_environment()
+  local debug_route = debug_plugin or (not vim.env.TMUX and vim.env.IBUDO_REMOTE_TOOL_DEBUG == "1")
+  return { IBUDO_REMOTE_TOOL_DEBUG = debug_route and "1" or "" }
+end
 
 function M.helper()
   local helper = vim.env.IBUDO_REMOTE_TOOL_HELPER
   if vim.env.TMUX and vim.env.TMUX_PANE then
-    local current_helper = vim.fn.expand("~/.ibudo/tool-helper")
+    local current_helper = vim.fn.expand(debug_plugin and "~/.ibudo/dev/tool-helper" or "~/.ibudo/tool-helper")
     if vim.fn.executable(current_helper) == 1 then
       helper = current_helper
     end
     if helper and helper ~= "" and vim.fn.executable(helper) == 1 then
-      local probe = vim.system({ helper, "internal-tool-route" }, { text = true }):wait(2000)
+      local probe = vim.system({ helper, "internal-tool-route" }, { text = true, env = helper_environment() }):wait(2000)
       if probe.code ~= 4 then
         return helper
       end
@@ -101,6 +111,7 @@ local function report(session)
   local request = context(session)
   local output = {}
   local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, {
+    env = helper_environment(),
     stdout_buffered = true,
     on_stdout = function(_, lines)
       output = lines
@@ -167,6 +178,7 @@ function M.capture_comment_transport()
     }
     local output, errors = {}, {}
     local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, {
+      env = helper_environment(),
       stdout_buffered = true, stderr_buffered = true,
       on_stdout = function(_, lines) output = lines end,
       on_stderr = function(_, lines) errors = lines end,
@@ -259,7 +271,7 @@ function M.unload()
     capabilityID = registration.capabilityID,
     sequence = session.sequence + 1,
   }
-  local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, { stdout_buffered = true })
+  local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, { env = helper_environment(), stdout_buffered = true })
   if job <= 0 then
     return
   end

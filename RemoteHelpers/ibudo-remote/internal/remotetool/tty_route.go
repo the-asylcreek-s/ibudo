@@ -21,10 +21,40 @@ type ttyRoute struct {
 	ShellStart string `json:"shellStart"`
 }
 
-func routeDirectory(home string) string { return filepath.Join(home, ".ibudo", "tool-routes") }
+const DebugEnvironmentKey = "IBUDO_REMOTE_TOOL_DEBUG"
+
+func toolRoot(home string) string {
+	return OwnerToolRoot(home, os.Getenv(DebugEnvironmentKey) == "1")
+}
+
+func OwnerToolRoot(home string, debug bool) string {
+	root := filepath.Join(home, ".ibudo")
+	if debug {
+		return filepath.Join(root, "dev")
+	}
+	return root
+}
+
+func PrepareOwnerToolRoot(home string, debug bool) error {
+	if err := privateDirectory(OwnerToolRoot(home, false)); err != nil {
+		return err
+	}
+	if debug {
+		return privateDirectory(OwnerToolRoot(home, true))
+	}
+	return nil
+}
+
+func routeDirectory(home string) string { return filepath.Join(toolRoot(home), "tool-routes") }
+func toolNamespace(home string) string  { return filepath.Join(toolRoot(home), "remote-cwd-v1") }
+
 func routePath(home, tty string) string {
+	return routePathInRoot(toolRoot(home), tty)
+}
+
+func routePathInRoot(root, tty string) string {
 	digest := sha256.Sum256([]byte(tty))
-	return filepath.Join(routeDirectory(home), hex.EncodeToString(digest[:]))
+	return filepath.Join(root, "tool-routes", hex.EncodeToString(digest[:]))
 }
 func privateDirectory(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
@@ -62,71 +92,91 @@ func processDescendsFrom(pid, parent int) bool {
 	return false
 }
 func PublishTTYRoute(home, channel, tty string, shellPID int) error {
-	if !validPath(home) || !validPath(tty) {
-		return errors.New("tool_unavailable")
-	}
-	info, err := os.Stat(tty)
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return errors.New("tool_unavailable")
-	}
-	if _, err := remotecwd.ParseChannel(channel); err != nil {
-		return err
-	}
-	start, err := processStart(shellPID)
-	if err != nil {
-		return err
-	}
-	for _, path := range []string{filepath.Join(home, ".ibudo"), routeDirectory(home)} {
-		if err := privateDirectory(path); err != nil {
-			return err
-		}
-	}
 	helper, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	_, err = PublishOwnerTTYRoute(filepath.Join(home, ".ibudo"), helper, channel, tty, shellPID)
+	return err
+}
+
+func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int) (func(), error) {
+	if !validPath(root) || !validPath(tty) {
+		return nil, errors.New("tool_unavailable")
+	}
+	info, err := os.Stat(tty)
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return nil, errors.New("tool_unavailable")
+	}
+	if _, err := remotecwd.ParseChannel(channel); err != nil {
+		return nil, err
+	}
+	start, err := processStart(shellPID)
+	if err != nil {
+		return nil, err
+	}
+	directory := filepath.Join(root, "tool-routes")
+	for _, path := range []string{root, directory} {
+		if err := privateDirectory(path); err != nil {
+			return nil, err
+		}
+	}
 	helper, err = filepath.EvalSymlinks(helper)
+	if err != nil || !SecureOwnerToolHelper(helper) {
+		return nil, errors.New("tool_unavailable")
+	}
+	temporary, err := os.MkdirTemp(root, ".tool-helper-")
 	if err != nil {
-		return err
-	}
-	helperInfo, err := os.Stat(helper)
-	if err != nil || !helperInfo.Mode().IsRegular() || helperInfo.Mode().Perm()&0022 != 0 {
-		return errors.New("tool_unavailable")
-	}
-	stat, ok := helperInfo.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != uint32(os.Geteuid()) {
-		return errors.New("tool_unavailable")
-	}
-	temporary, err := os.MkdirTemp(filepath.Join(home, ".ibudo"), ".tool-helper-")
-	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(temporary)
 	pointer := filepath.Join(temporary, "helper")
 	if err := os.Symlink(helper, pointer); err != nil {
-		return err
+		return nil, err
 	}
-	if err := os.Rename(pointer, filepath.Join(home, ".ibudo", "tool-helper")); err != nil {
-		return err
+	if err := os.Rename(pointer, filepath.Join(root, "tool-helper")); err != nil {
+		return nil, err
 	}
 	data, _ := json.Marshal(ttyRoute{channel, shellPID, start})
-	file, err := os.CreateTemp(routeDirectory(home), ".route-")
+	file, err := os.CreateTemp(directory, ".route-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.Remove(file.Name())
 	if _, err := file.Write(data); err != nil {
 		file.Close()
-		return err
+		return nil, err
 	}
+	identity, statErr := file.Stat()
 	if err := file.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	return os.Rename(file.Name(), routePath(home, tty))
+	if statErr != nil {
+		return nil, statErr
+	}
+	path := routePathInRoot(root, tty)
+	if err := os.Rename(file.Name(), path); err != nil {
+		return nil, err
+	}
+	return func() {
+		if current, err := os.Lstat(path); err == nil && os.SameFile(current, identity) {
+			_ = os.Remove(path)
+		}
+	}, nil
 }
+
+func SecureOwnerToolHelper(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Mode().Perm()&0100 == 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(os.Geteuid())
+}
+
 func channelForTTY(home, tty string, clientPID int) (string, error) {
 	path := routePath(home, tty)
-	if !secureAsset(filepath.Join(home, ".ibudo"), true) || !secureAsset(routeDirectory(home), true) || !secureAsset(path, false) {
+	if !secureAsset(toolRoot(home), true) || !secureAsset(routeDirectory(home), true) || !secureAsset(path, false) {
 		return "", errors.New("tool_unavailable")
 	}
 	file, err := os.Open(path)
@@ -150,7 +200,7 @@ func channelForTTY(home, tty string, clientPID int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := remotecwd.Resolve(remotecwd.DefaultNamespace(home), parsed.LocatorHex()); err != nil {
+	if _, err := remotecwd.Resolve(toolNamespace(home), parsed.LocatorHex()); err != nil {
 		return "", err
 	}
 	return route.Channel, nil

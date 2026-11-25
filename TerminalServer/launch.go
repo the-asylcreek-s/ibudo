@@ -50,7 +50,7 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	for _, entry := range launchEnv {
 		key, value, _ := strings.Cut(entry, "=")
 		// A server started from an Ibudo shell inherits that pane's control identity.
-		if r.HostDefaults && strings.HasPrefix(key, "IBUDO_") {
+		if r.HostDefaults && (strings.HasPrefix(key, "IBUDO_") || key == "TMUX" || key == "TMUX_PANE") {
 			continue
 		}
 		env[key] = value
@@ -157,13 +157,9 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 }
 
 func (s *server) addZshShellIntegration(env map[string]string) {
-	resources := s.resourcesRoot
+	resources := s.ownerResources()
 	if resources == "" {
-		gui := containingOwnerGUI()
-		if gui == "" {
-			return
-		}
-		resources = filepath.Join(gui, "Contents", "Resources")
+		return
 	}
 	zdotdir := filepath.Join(resources, "shell-integration", "zsh")
 	if info, err := os.Stat(filepath.Join(zdotdir, ".zshenv")); err != nil || info.IsDir() {

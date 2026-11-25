@@ -37,6 +37,10 @@ type Request struct {
 // Install validates the complete request before touching the installation.
 // Errors intentionally exclude remote paths and request contents.
 func Install(input io.Reader, home string) (result string, err error) {
+	return install(input, home, false)
+}
+
+func install(input io.Reader, home string, debug bool) (result string, err error) {
 	defer func() {
 		if err != nil {
 			err = unavailable
@@ -59,6 +63,12 @@ func Install(input io.Reader, home string) (result string, err error) {
 	base = filepath.Join(base, "integrations")
 	if err = ensureDirectory(base); err != nil {
 		return "", err
+	}
+	if debug {
+		base = filepath.Join(base, "dev")
+		if err = ensureDirectory(base); err != nil {
+			return "", err
+		}
 	}
 	lock, err := acquireLock(filepath.Join(base, ".install.lock"), 5*time.Second)
 	if err != nil {
