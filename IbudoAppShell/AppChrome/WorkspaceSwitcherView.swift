@@ -219,20 +219,26 @@ private struct WorkspaceSwitcherChip: View {
 }
 
 private struct WorkspaceSwitcherRow: View {
+  static let horizontalPadding: CGFloat = 4
+
   let item: WorkspaceSwitcherItem
   let isHighlighted: Bool
+  let indexLeadingPadding: CGFloat
   let serverAccessibilityTitle: String
   let select: () -> Void
   let rename: () -> Void
   let delete: () -> Void
+  let highlightOnHover: () -> Void
+  @State private var isHovered = false
 
   var body: some View {
+    let actionOpacity = isHovered || isHighlighted ? 1.0 : 0.0
     HStack(spacing: 6) {
       Button(action: select) {
         HStack(spacing: 8) {
           Text("\(item.index)")
             .foregroundStyle(AppChromeStyle.tertiaryText)
-            .frame(width: 18, alignment: .trailing)
+            .frame(width: AppChromeStyle.workspaceSwitcherIndexWidth, alignment: .trailing)
           Text(item.name)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -242,6 +248,7 @@ private struct WorkspaceSwitcherRow: View {
               .font(.system(size: 10, weight: .semibold))
           }
         }
+        .padding(.leading, indexLeadingPadding)
         .frame(maxWidth: .infinity, minHeight: AppChromeStyle.workspaceSwitcherRowHeight)
         .contentShape(Rectangle())
       }
@@ -252,33 +259,44 @@ private struct WorkspaceSwitcherRow: View {
       if !item.isDefault {
         Button(action: rename) {
           Image(systemName: "pencil")
+            .opacity(actionOpacity)
             .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Rename \(item.name), \(serverAccessibilityTitle)")
+        .accessibilityHidden(false)
         .pointingHandCursor()
 
         Button(action: delete) {
           Image(systemName: "trash")
+            .opacity(actionOpacity)
             .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Delete \(item.name), \(serverAccessibilityTitle)")
+        .accessibilityHidden(false)
         .pointingHandCursor()
       }
     }
     .font(AppChromeStyle.labelFont(size: 12))
     .foregroundStyle(item.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.primaryText)
-    .padding(.horizontal, 4)
+    .padding(.horizontal, Self.horizontalPadding)
     .background(
       isHighlighted ? AppChromeStyle.selectedTabFill : Color.clear,
       in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
     )
-    .padding(.horizontal, 4)
+    .padding(.horizontal, Self.horizontalPadding)
+    .onHover { hovering in
+      isHovered = hovering
+      if hovering { highlightOnHover() }
+    }
   }
 }
 
 private struct WorkspaceSwitcherMenu: View {
+  private static let headerHorizontalPadding: CGFloat = 10
+  private static let headerItemSpacing: CGFloat = 4
+
   let model: WorkspaceSwitcherModel
   let activate: (WorkspaceSwitcherAction) -> Void
   let rename: (WorkspaceSwitcherItem) -> Void
@@ -293,20 +311,28 @@ private struct WorkspaceSwitcherMenu: View {
 
     VStack(spacing: 0) {
       ForEach(model.sections) { section in
-        if model.showsSectionHeaders {
-          sectionHeader(section, highlight: highlight)
+        let isRemote = section.id != model.local.id
+        let showsHeader = model.showsSectionHeaders
+        let nameInset = headerNameInset(isRemote: isRemote)
+        if showsHeader {
+          if isRemote {
+            Divider().padding(.vertical, 4)
+          }
+          sectionHeader(section, isRemote: isRemote, nameInset: nameInset, highlight: highlight)
         }
         ForEach(model.rows(in: section)) { item in
           let entry = WorkspaceSwitcherMenuEntry.workspace(item.id)
           WorkspaceSwitcherRow(
             item: item,
             isHighlighted: entry == highlight,
+            indexLeadingPadding: showsHeader
+              ? nameInset - 2 * WorkspaceSwitcherRow.horizontalPadding : 0,
             serverAccessibilityTitle: section.accessibilityTitle,
             select: { activate(entry.action) },
             rename: { rename(item) },
-            delete: { delete(item) }
+            delete: { delete(item) },
+            highlightOnHover: { highlightedEntry = entry }
           )
-          .onHover { if $0 { highlightedEntry = entry } }
         }
       }
 
@@ -355,19 +381,34 @@ private struct WorkspaceSwitcherMenu: View {
     }
   }
 
+  private func headerNameInset(isRemote: Bool) -> CGFloat {
+    let statusInset =
+      isRemote ? AppChromeStyle.workspaceSwitcherStatusDotSize + Self.headerItemSpacing : 0
+    return Self.headerHorizontalPadding + AppChromeStyle.toolbarIconSize + Self.headerItemSpacing
+      + statusInset
+  }
+
   private func sectionHeader(
     _ section: WorkspaceSwitcherSection,
+    isRemote: Bool,
+    nameInset: CGFloat,
     highlight: WorkspaceSwitcherMenuEntry?
   ) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      HStack(spacing: 4) {
+    let serverColor = isRemote && section.status == .connected ? section.color?.swiftUIColor : nil
+    return VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: Self.headerItemSpacing) {
         Image(systemName: section.deviceKind.symbolName)
+          .foregroundStyle(serverColor ?? AppChromeStyle.secondaryText)
+          .frame(width: AppChromeStyle.toolbarIconSize)
           .accessibilityHidden(true)
-        if section.id != model.local.id {
+        if isRemote {
           WorkspaceSwitcherStatusDot(status: section.status)
         }
         Text(section.name)
+          .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+          .foregroundStyle(AppChromeStyle.primaryText)
           .lineLimit(1)
+          .truncationMode(.tail)
           .accessibilityLabel(section.accessibilityTitle)
           .accessibilityAddTraits(.isHeader)
         Spacer(minLength: 4)
@@ -395,13 +436,15 @@ private struct WorkspaceSwitcherMenu: View {
       if case .unavailable(let reason) = section.status {
         Text(reason)
           .fixedSize(horizontal: false, vertical: true)
+          .padding(.leading, nameInset - Self.headerHorizontalPadding)
           .accessibilityHidden(true)
       }
     }
     .font(AppChromeStyle.labelFont(size: 11))
     .foregroundStyle(AppChromeStyle.secondaryText)
-    .padding(.horizontal, 10)
+    .padding(.horizontal, Self.headerHorizontalPadding)
     .padding(.vertical, 4)
+    .padding(.top, 2)
   }
 
   private func headerButton<Label: View>(
