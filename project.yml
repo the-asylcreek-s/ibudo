@@ -677,6 +677,8 @@ targets:
           - RemoteServersRuntimeTests+WorkspaceSwitching.swift
           - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
+          - ForwardedFilesOwnerFixture.swift
+          - ForwardedFilesOwnershipTests+Tools.swift
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
@@ -1061,6 +1063,8 @@ targets:
       - IbudoTests/RemoteServersRuntimeTests+WorkspaceSwitching.swift
       - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
+      - IbudoTests/ForwardedFilesOwnerFixture.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift

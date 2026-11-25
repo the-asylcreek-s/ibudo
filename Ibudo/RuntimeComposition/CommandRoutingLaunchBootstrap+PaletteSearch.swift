@@ -13,6 +13,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
+    graph.tools.onChange = { [weak controller = inputs.controllerReference.controller] in
+      controller?.refreshResultsIfOpen()
+    }
+    graph.tools.reconcile()
     let context = rootSearchContext(
       graph.actionContext(focusedWindowID: "main-window"), forwarded: true)
     return RootSearchEngine().search(
@@ -69,7 +73,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
         .rows(context: context)
     }
-    return rows
+    return rows + graph.tools.rows(context: context)
   }
 
   func sourceIdentity() -> CommandPaletteSourceIdentity {

@@ -34,6 +34,7 @@ final class ForwardedWorkspaceGraph {
   let serviceClient: ServerServiceClient
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
+  lazy var tools = ForwardedToolsRuntime(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -276,6 +277,7 @@ final class ForwardedWorkspaceGraph {
       }
       git?.scheduleReconcile()
       files.reconcile()
+      tools.reconcile()
     }, reload: reload)
   }
 
@@ -329,22 +331,7 @@ final class ForwardedWorkspaceGraph {
     {
       context.keyboardOwnerPane = context.selectedPane
     }
-    let terminalID = context.selectedPane?.kind == .terminal
-      ? context.selectedPane?.id : context.lastTerminalLikePane?.id
-    if let terminalID, let workspace = context.workspace,
-      let tab = workspaceStore.selectedTabStore.selectedTab,
-      let pane = tab.paneContents.first(where: { $0.id == terminalID }),
-      let directory = ownerDirectory(for: pane)
-    {
-      let resolved = ResolvedTerminalContextSnapshot(
-        workspaceID: workspace.id, workspaceTabID: tab.id, paneContentID: pane.id,
-        paneKind: .terminal, resolvedAt: .distantPast, localCWD: directory.path,
-        cwdSource: directory.source)
-      context.lastTerminalLikePane = TerminalLikeActionContext(
-        id: pane.id, sourcePaneTitle: pane.effectiveTitle,
-        sourcePaneIndex: pane.displayIndex, localCWD: directory.path,
-        resolvedTerminalContext: resolved)
-    }
+    context = tools.resolve(context)
     return git?.coordinator.actionContextWithRepoContext(context) ?? context
   }
 
@@ -440,6 +427,7 @@ final class ForwardedWorkspaceGraph {
     sessionPersistenceCoordinator.recordDispatch(request: request, result: result)
     projection.refresh()
     files.reconcile()
+    tools.reconcile()
     git?.scheduleReconcile()
     git?.diff.scheduleReconcile()
     if isDisplayed { projection.refreshViewMenuAvailability() }
@@ -464,6 +452,7 @@ final class ForwardedWorkspaceGraph {
     didSet {
       refreshManagedSSHViewers()
       panels.setActive(isDisplayed && servicesAvailable)
+      tools.reconcile()
       if isDisplayed {
         guard !oldValue else { return }
         focusSelectedPane(realizeFocus: false)
@@ -615,6 +604,7 @@ final class ForwardedWorkspaceGraph {
       surface?.installRestoredTab(updatedTab)
     }
     focus.claim(paneID: paneID, tabID: tabID)
+    tools.reconcile()
     surface?.setKeyboardFocusedPaneContentID(paneID)
     if realizeFocus, isDisplayed, pane.kind.isTerminalLike,
       sessionPersistenceCoordinator.acceptsStructuralActions
@@ -799,6 +789,7 @@ final class ForwardedWorkspaceGraph {
           _ = terminalRuntimeRegistry.commitUserClose(paneID)
           terminalRuntimeRegistry.destroy(paneID)
         }
+        tools.reconcile()
         return closed
       case .requiresConfirmation, .failed: return .paneNotFound(paneID)
       }
@@ -818,6 +809,7 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
+    tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
     panels.setActive(false)
@@ -830,6 +822,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
     browser.pendingWebViewFocusRequests.cancelAll()
