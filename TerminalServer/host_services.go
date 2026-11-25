@@ -59,6 +59,7 @@ type hostServices struct {
 	identity           hostIdentity
 	git                *hostGit
 	storage            *hostStorage
+	storageRetry       sync.Mutex
 	sshExchanges       *sshExchanges
 	snippets           *hostExchanges
 	sessions           *hostExchanges
@@ -190,7 +191,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			return fail("local_owner_required", "Storage status requires the direct owning GUI.")
 		}
 		var code string
-		result, code = h.storage.status(ctx, req.Payload)
+		result, code = h.storageStatus(ctx, req.Payload)
 		if code != "" {
 			return fail(code, "Storage status: "+code)
 		}

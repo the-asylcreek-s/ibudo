@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -36,6 +37,7 @@ func storageFailureCode(err error) string {
 }
 
 type hostStorage struct {
+	readinessMu  sync.RWMutex
 	databasePath string
 	generation   string
 	recovered    bool
@@ -50,7 +52,11 @@ func hostDatabasePath(stateDir string, macStorage bool) string {
 }
 
 func newHostStorage(dir string, macStorage bool) *hostStorage {
-	s := &hostStorage{databasePath: hostDatabasePath(dir, macStorage)}
+	return openHostStorage(hostDatabasePath(dir, macStorage))
+}
+
+func openHostStorage(path string) *hostStorage {
+	s := &hostStorage{databasePath: path}
 	if err := s.start(); err != nil {
 		log.Printf("host storage startup: %v", err)
 		s.startupError = errStorageUnavailable
@@ -61,12 +67,29 @@ func newHostStorage(dir string, macStorage bool) *hostStorage {
 	return s
 }
 
-func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+func (s *hostStorage) startupFailure() error {
 	if s == nil {
 		return errStorageUnavailable
 	}
-	if s.startupError != nil {
-		return s.startupError
+	s.readinessMu.RLock()
+	defer s.readinessMu.RUnlock()
+	return s.startupError
+}
+
+// The retry publishes once preparation is over. Path and generation stay
+// immutable after storage is ready, so ordinary requests only need the gate.
+func (s *hostStorage) publishStartup(opened *hostStorage) {
+	s.readinessMu.Lock()
+	defer s.readinessMu.Unlock()
+	s.databasePath = opened.databasePath
+	s.generation = opened.generation
+	s.recovered = s.recovered || opened.recovered
+	s.startupError = opened.startupError
+}
+
+func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+	if err := s.startupFailure(); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err

@@ -26,7 +26,7 @@ type hostStorageStatus struct {
 	RowCounts                map[string]int `json:"rowCounts,omitempty"`
 }
 
-func (s *hostStorage) status(ctx context.Context, payload json.RawMessage) (hostStorageStatus, string) {
+func (h *hostServices) storageStatus(ctx context.Context, payload json.RawMessage) (hostStorageStatus, string) {
 	var req struct {
 		IncludeRowCounts bool `json:"includeRowCounts"`
 	}
@@ -34,6 +34,8 @@ func (s *hostStorage) status(ctx context.Context, payload json.RawMessage) (host
 	if decodeSSHRequest(payload, &req) != nil {
 		return status, "invalid_request"
 	}
+	h.retryStorage(ctx)
+	s := h.storage
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := s.withDatabase(ctx, func(db *sql.DB) error {
@@ -82,4 +84,35 @@ func (s *hostStorage) status(ctx context.Context, payload json.RawMessage) (host
 		return nil
 	})
 	return status, activityErrorCode(err)
+}
+
+// The serving process holds owner.lock for its lifetime. Serialize attempts
+// within that process and keep returning the last failure while one is running.
+func (h *hostServices) retryStorage(ctx context.Context) {
+	storage := h.storage
+	if storage == nil || storage.startupFailure() == nil || ctx.Err() != nil || !h.storageRetry.TryLock() {
+		return
+	}
+	defer h.storageRetry.Unlock()
+	if storage.startupFailure() == nil {
+		return
+	}
+	opened := openHostStorage(storage.databasePath)
+	if opened.startupError != nil {
+		storage.publishStartup(opened)
+		return
+	}
+	a := h.activity
+	a.mu.Lock()
+	if err := a.repairStorage(ctx, opened); err != nil {
+		a.recordFailure(err)
+		opened.startupError = errStorageUnavailable
+	}
+	// Publish under the activity lock so events queued during startup are
+	// flushed before the next producer can write.
+	storage.publishStartup(opened)
+	a.mu.Unlock()
+	if opened.startupError == nil {
+		h.invalidate()
+	}
 }

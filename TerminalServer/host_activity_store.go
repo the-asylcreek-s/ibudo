@@ -91,7 +91,7 @@ func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error
 		a.recordFailure(err)
 		if activityWriteRecoverable(err) {
 			a.retainPending(event)
-			if a.storage.startupError == nil {
+			if a.storage.startupFailure() == nil {
 				if a.retryTimer == nil {
 					a.retryAttempt = 0
 				}
@@ -136,20 +136,25 @@ func (a *hostActivity) retainPending(event hostActivityEvent) {
 func (a *hostActivity) storageReady(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
-		if err := a.reconcile(ctx, db); err != nil {
-			return err
-		}
-		return a.flushPending(ctx, db)
-	})
+	err := a.repairStorage(ctx, a.storage)
 	if err != nil {
 		a.recordFailure(err)
-		if activityWriteRecoverable(err) && a.storage.startupError == nil {
+		if activityWriteRecoverable(err) && a.storage.startupFailure() == nil {
 			a.retryAttempt = 0
 			a.scheduleRetry()
 		}
 	}
 	return err
+}
+
+// Call with the activity lock held.
+func (a *hostActivity) repairStorage(ctx context.Context, storage *hostStorage) error {
+	return storage.withDatabase(ctx, func(db *sql.DB) error {
+		if err := a.reconcile(ctx, db); err != nil {
+			return err
+		}
+		return a.flushPending(ctx, db)
+	})
 }
 
 // Flush earlier evidence before any new outcome so its original order survives.
