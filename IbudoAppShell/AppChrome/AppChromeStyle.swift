@@ -25,7 +25,6 @@ enum AppChromeStyle {
   static let workspaceTabMinimumWidth: CGFloat = 100
   static let workspaceTabAddButtonWidth: CGFloat = 52
   static let workspaceTabTitleFontSize: CGFloat = 13
-  static let workspaceSwitcherMaximumWidth: CGFloat = 224
   static let workspaceSwitcherIndexWidth: CGFloat = 18
   static let workspaceSwitcherChevronWidth: CGFloat = 12
   static let workspaceSwitcherStatusDotSize: CGFloat = 6
@@ -91,6 +90,16 @@ enum AppChromeStyle {
     return max(rightSidebarMinimumWidth, maximumBudget)
   }
 
+  // Fits a default two-digit name like "Workspace 10"; longer names end in "…".
+  static let workspaceSwitcherWidth: CGFloat = {
+    let nameWidth = ("Workspace 10" as NSString).size(
+      withAttributes: [.font: IbudoTheme.uiFont(size: 12, weight: .medium)]
+    ).width
+    return ceil(
+      workspaceSwitcherHorizontalPadding * 2 + workspaceSwitcherIndexWidth + nameWidth
+        + workspaceSwitcherItemSpacing * 2 + workspaceSwitcherChevronWidth)
+  }()
+
   static func workspaceTabButtonWidth(title: String, reservesCloseSlot: Bool) -> CGFloat {
     let titleWidth = (title as NSString).size(
       withAttributes: [
@@ -118,7 +127,7 @@ enum AppChromeStyle {
         )
     }
     let contentWidth =
-      workspaceSwitcherMaximumWidth
+      workspaceSwitcherWidth
       + tabWidth
       + workspaceTabAddButtonWidth
 

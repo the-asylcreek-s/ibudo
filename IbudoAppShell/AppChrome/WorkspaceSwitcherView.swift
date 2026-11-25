@@ -45,7 +45,7 @@ struct WorkspaceSwitcherView: View {
       .foregroundStyle(AppChromeStyle.primaryText)
       .padding(.horizontal, AppChromeStyle.workspaceSwitcherHorizontalPadding)
       .frame(
-        width: AppChromeStyle.workspaceSwitcherMaximumWidth,
+        width: AppChromeStyle.workspaceSwitcherWidth,
         height: AppChromeStyle.tabStripHeight
       )
       .contentShape(Rectangle())

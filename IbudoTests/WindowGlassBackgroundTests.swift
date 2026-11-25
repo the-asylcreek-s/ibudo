@@ -105,7 +105,7 @@ final class WindowGlassBackgroundTests: XCTestCase {
     XCTAssertEqual(accessory.preferredContentSize.width, originalWidth)
     XCTAssertEqual(
       accessory.preferredContentSize.width,
-      AppChromeStyle.workspaceSwitcherMaximumWidth
+      AppChromeStyle.workspaceSwitcherWidth
         + AppChromeStyle.workspaceTabMinimumWidth
         + AppChromeStyle.workspaceTabAddButtonWidth
     )

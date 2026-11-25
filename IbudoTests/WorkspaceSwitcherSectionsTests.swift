@@ -217,7 +217,8 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
           rootView: WorkspaceSwitcherView(model: candidate) { _, _ in
             .succeeded(ActionDispatchReceipt(actionID: "test"))
           })
-        XCTAssertEqual(view.fittingSize.width, 224, accuracy: 0.5)
+        XCTAssertEqual(
+          view.fittingSize.width, AppChromeStyle.workspaceSwitcherWidth, accuracy: 0.5)
       }
     }
   }
