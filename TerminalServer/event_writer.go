@@ -39,8 +39,18 @@ func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
 		t.sizeOwner != v || t.cols != r.Cols || t.rows != r.Rows || t.exited || t.emu == nil {
 		return
 	}
-	if snapshot, err := t.snapshotEvent("owner_resize", true, r.ResizeSnapshotID); err == nil {
-		v.send(snapshot)
+	// Budget for the longer follower metadata and share the replay bytes.
+	snapshot, err := t.snapshotEvent("owner_resize", false, r.ResizeSnapshotID)
+	if err != nil {
+		return
+	}
+	owner := snapshot
+	owner.SizeOwner = new(true)
+	v.send(owner)
+	for peer := range t.viewers {
+		if peer != v {
+			peer.send(snapshot)
+		}
 	}
 }
 

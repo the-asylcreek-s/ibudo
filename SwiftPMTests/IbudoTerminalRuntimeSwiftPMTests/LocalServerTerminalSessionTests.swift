@@ -8,6 +8,35 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
+  @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {
+    let session = LocalServerTerminalSession(
+      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
+      terminalID: "shared", cwd: nil, environment: [:])
+    defer { session.retire() }
+    session.receive(Data(#"{"type":"snapshot","sizeOwner":false,"cols":80,"rows":24,"data":""}"#.utf8))
+    session.receive(Data(#"{"type":"status","sizeOwner":false,"cols":60,"rows":20}"#.utf8))
+    var directories: [String] = []
+    session.onForwardedWorkingDirectory = { directories.append($0) }
+    func deliverSnapshot(columns: Int, rows: Int, sizeOwner: Bool, directory: String) throws {
+      let payload = Data("\u{1b}]7;file://host/\(directory)\u{07}".utf8).base64EncodedString()
+      session.receive(try JSONSerialization.data(withJSONObject: [
+        "type": "snapshot", "sizeOwner": sizeOwner, "cols": columns, "rows": rows,
+        "resizeSnapshotID": "owner-resize", "data": payload,
+      ]))
+    }
+
+    try deliverSnapshot(columns: 80, rows: 20, sizeOwner: false, directory: "old-columns")
+    try deliverSnapshot(columns: 60, rows: 24, sizeOwner: false, directory: "old-rows")
+    try deliverSnapshot(columns: 60, rows: 20, sizeOwner: true, directory: "owner")
+    // A repair must drop incomplete escape bytes like a lagging-viewer resync.
+    let partial = Data("\u{1b}]7;file://host/incomplete".utf8).base64EncodedString()
+    session.receive(Data(#"{"type":"output","data":"\#(partial)"}"#.utf8))
+    try deliverSnapshot(columns: 60, rows: 20, sizeOwner: false, directory: "current")
+    #expect(directories == ["file://host/current"])
+    #expect(session.presentationGrid == .init(columns: 60, rows: 20))
+    #expect(session.acceptsInput)
+  }
+
   @Test func snapshotWaitsForTheSurfaceToAcknowledgeTheExpectedGrid() {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
