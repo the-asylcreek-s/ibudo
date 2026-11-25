@@ -1,0 +1,196 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+extension ForwardedFilesOwnershipTests {
+  func testForwardedPaletteOffersAndDispatchesHostTools() async throws {
+    let owner = try hostToolOwner(paused: ["files.search"])
+    await owner.publishTools(hostToolSnapshot())
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    let palette = local.commandPaletteController
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("tool-target")
+    try await waitForFiles { palette.selectedRow?.title.contains("tool-target") == true }
+    let ready = try XCTUnwrap(palette.selectedRow)
+    let didStartAsyncSearch = try await owner.waitForRequests(["files.search"])
+    XCTAssertTrue(didStartAsyncSearch)
+    await owner.resumeRequests()
+    await palette.waitForPendingSearchForTesting()
+    let tmux = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(tmux.id, ready.id)
+    XCTAssertEqual(tmux.primaryAction.actionID, RemoteToolActions.selectTmux)
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let first = await owner.toolActions
+    XCTAssertEqual(first.map(\.method), [.selectTmux])
+    XCTAssertEqual(first.first?.targetID, "$2")
+
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let buffer = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(buffer.primaryAction.actionID, RemoteToolActions.openNvim)
+    XCTAssertEqual(
+      buffer.secondaryActions.compactMap { $0.payload?["open_mode"] },
+      [.string("vertical_split"), .string("horizontal_split")])
+    palette.openActionList()
+    palette.updateActionListQuery("Vertical Split")
+    palette.runActionListSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let actions = await owner.toolActions
+    XCTAssertEqual(actions.map(\.method), [.selectTmux, .openNvim])
+    XCTAssertEqual(actions.last?.openMode, .verticalSplit)
+    XCTAssertEqual(actions.last?.absoluteRemotePath, "/repo/tool-buffer.txt")
+  }
+
+  func testForwardedPaletteMakesNoToolCallsWithoutBothMethods() async throws {
+    for method in ["tools.read", "tools.action"] {
+      let owner = try hostToolOwner()
+      await owner.publishTools(hostToolSnapshot())
+      let (local, graph) = try await makeRuntime(owner: owner, methods: [method])
+      XCTAssertFalse(graph.actionRegistry.contains(id: RemoteToolActions.openNvim))
+      let palette = local.commandPaletteController
+      palette.open(context: graph.actionContext())
+      palette.updateQuery("tool-buffer")
+      await palette.waitForPendingSearchForTesting()
+      XCTAssertTrue(palette.flatRows.isEmpty)
+      let requests = await owner.toolRequests
+      XCTAssertEqual(requests, [])
+      palette.close()
+    }
+    let owner = try hostToolOwner()
+    await owner.publishTools(hostToolSnapshot())
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: ["tools.read", "tools.action"])
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let positiveControl = await owner.toolRequests
+    XCTAssertTrue(positiveControl.contains("tools.read"))
+  }
+
+  func testForwardedHostToolRowCannotActAfterOwnerPaneOrEpochChanges() async throws {
+    let owner = try hostToolOwner(secondPane: true)
+    let replacementOwner = try hostToolOwner(
+      secondPane: true, identity: .init(serverID: "owner", epoch: "new-epoch"))
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer"))
+    await owner.publishTools(hostToolSnapshot())
+    let methods: Set<String> = ["tools.read", "tools.action"]
+    let (local, graph) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: methods, reconnect: (replacementOwner, methods))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let row = try XCTUnwrap(local.commandPaletteController.selectedRow)
+    let request = ActionRequest(
+      id: try XCTUnwrap(row.primaryAction.actionID), payload: row.primaryAction.payload ?? [:])
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.id)
+    _ = graph.claimFocus("other-terminal", in: tab, realizeFocus: false)
+    guard case .unavailable = try await graph.dispatchAsync(request) else {
+      return XCTFail("A row captured for a different pane could act")
+    }
+    _ = graph.claimFocus("files-terminal", in: tab, realizeFocus: false)
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let current = try XCTUnwrap(local.commandPaletteController.selectedRow?.primaryAction)
+    let captured = ActionRequest(
+      id: try XCTUnwrap(current.actionID), payload: current.payload ?? [:])
+    await owner.publishTools(hostToolSnapshot(incarnation: "replacement"))
+    guard case .unavailable = try await graph.dispatchAsync(captured) else {
+      return XCTFail("A row captured for a different PTY could act")
+    }
+    try await waitForHostToolRow(
+      "tool-buffer", local: local, graph: graph, incarnation: "replacement")
+    let replacement = try XCTUnwrap(local.commandPaletteController.selectedRow?.primaryAction)
+    let latest = ActionRequest(
+      id: try XCTUnwrap(replacement.actionID), payload: replacement.payload ?? [:])
+    await owner.replaceToolReplyEpoch("replacement-epoch")
+    guard case .unavailable = try await graph.dispatchAsync(latest) else {
+      return XCTFail("A row captured for a different epoch could act")
+    }
+    local.remoteServers.activateLocal()
+    guard case .unavailable = try await graph.dispatchAsync(latest) else {
+      return XCTFail("An undisplayed owner graph could act")
+    }
+    local.commandPaletteController.close()
+    let servers = local.remoteServers
+    let saved = try XCTUnwrap(servers.snapshot?.servers.first)
+    servers.apply(try makeListing(replacementOwner, id: saved.id), identity: viewer.identity)
+    try await waitForFiles {
+      servers.connectedGraph(for: replacementOwner.identity.serverID)?.handshake.cursor.identity
+        == replacementOwner.identity
+    }
+    let newGraph = try XCTUnwrap(servers.connectedGraph(for: replacementOwner.identity.serverID))
+    let activated = servers.dispatchSwitcherAction(
+      .select(
+        .init(
+          serverID: newGraph.serverID,
+          resourceID: newGraph.workspaceStore.selectedWorkspaceID.rawValue)),
+      confirmation: .none)
+    guard case .succeeded = activated else {
+      return XCTFail("Could not activate the replacement owner")
+    }
+    await replacementOwner.publishTools(
+      hostToolSnapshot(incarnation: "replacement", epoch: "new-epoch"))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: newGraph)
+    guard case .unavailable = try await newGraph.dispatchAsync(latest) else {
+      return XCTFail("A row from the old graph could act on the replacement owner")
+    }
+    let dispatched = await owner.toolActions
+    let replacementActions = await replacementOwner.toolActions
+    XCTAssertEqual(dispatched, [])
+    XCTAssertEqual(replacementActions, [])
+  }
+
+  private func hostToolOwner(
+    secondPane: Bool = false, paused: Set<String> = [],
+    identity: ServerIdentity = .init(serverID: "owner", epoch: "epoch")
+  ) throws -> FilesOwnerFixture {
+    let snapshot = ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: secondPane))
+    return FilesOwnerFixture(
+      replies: [.layout("remote", snapshot)], identity: identity,
+      files: ["/repo/other.txt": "owner"], paused: paused)
+  }
+
+  private func hostToolSnapshot(
+    incarnation: String = "initial", epoch: String = "epoch"
+  ) -> RemoteToolSnapshotEvent {
+    let session = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: incarnation, paneContentID: "files-terminal",
+      connectionGeneration: epoch)
+    return RemoteToolSnapshotEvent(
+      address: session, revision: 1,
+      registrations: [
+        RemoteToolRegistration(
+          address: .init(
+            session: session, toolKind: .tmux, toolInstanceID: "tmux", toolGeneration: 1),
+          registrationID: "fixture-tmux", registrationGeneration: 1,
+          capabilityID: "tmux-capability",
+          tmux: .init(
+            serverID: "51", sessionID: "$0", windowID: "@0", paneID: "%0",
+            targets: [.init(kind: .session, id: "$2", name: "tool-target")]),
+          capabilities: ["tmux.select"]),
+        RemoteToolRegistration(
+          address: .init(
+            session: session, toolKind: .nvim, toolInstanceID: "editor", toolGeneration: 1),
+          registrationID: "fixture-editor", registrationGeneration: 2,
+          capabilityID: "editor-capability",
+          cwd: "/repo", capabilities: ["nvim.open"], currentFile: "/repo/tool-current.txt",
+          buffers: ["/repo/tool-buffer.txt"]),
+      ])
+  }
+
+  private func waitForHostToolRow(
+    _ query: String, local: IbudoRuntime, graph: ForwardedWorkspaceGraph, incarnation: String? = nil
+  ) async throws {
+    let palette = local.commandPaletteController
+    if !palette.isOpen { palette.open(context: graph.actionContext()) }
+    palette.updateQuery(query)
+    await palette.waitForPendingSearchForTesting()
+    try await waitForFiles {
+      guard let row = palette.selectedRow, row.title.contains(query) else { return false }
+      return incarnation.map { row.primaryAction.payload?["pty_incarnation"] == .string($0) }
+        ?? true
+    }
+    await palette.waitForPendingSearchForTesting()
+  }
+}

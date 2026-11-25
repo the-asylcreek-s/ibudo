@@ -38,15 +38,16 @@ type hostResponse struct {
 }
 
 type hostInfo struct {
-	DeviceKind        string   `json:"deviceKind,omitempty"`
-	Hostname          string   `json:"hostname"`
-	Home              string   `json:"home"`
-	OS                string   `json:"os"`
-	Methods           []string `json:"methods"`
-	DirectOwnerGUI    bool     `json:"directOwnerGUI"`
-	HostDefaults      bool     `json:"hostDefaults"`
-	SessionCleanup    bool     `json:"sessionLayoutCleanup,omitempty"`
-	WhenLastPaneExits string   `json:"whenLastPaneExits"`
+	DeviceKind        string            `json:"deviceKind,omitempty"`
+	Hostname          string            `json:"hostname"`
+	Home              string            `json:"home"`
+	OS                string            `json:"os"`
+	Methods           []string          `json:"methods"`
+	Tools             map[string]string `json:"tools,omitempty"`
+	DirectOwnerGUI    bool              `json:"directOwnerGUI"`
+	HostDefaults      bool              `json:"hostDefaults"`
+	SessionCleanup    bool              `json:"sessionLayoutCleanup,omitempty"`
+	WhenLastPaneExits string            `json:"whenLastPaneExits"`
 }
 
 type hostServices struct {
@@ -139,6 +140,8 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if h.owner != nil {
 			info.Methods = append(info.Methods, hostUploadMethods...)
 			info.Methods = append(info.Methods, "files.paste.begin", "files.paste.finish")
+			info.Methods = append(info.Methods, "tools.read", "tools.action")
+			info.Tools = discoverHostTools()
 		}
 		if h.remoteServers != nil {
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename")
@@ -207,6 +210,12 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		result, code = h.git.execute(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Git service: "+code)
+		}
+	case "tools.read", "tools.action":
+		var code string
+		result, code = h.executeTools(req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Host tools: "+code)
 		}
 	case "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply":
 		var code string

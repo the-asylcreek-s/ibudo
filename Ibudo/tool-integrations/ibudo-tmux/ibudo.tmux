@@ -4,12 +4,21 @@ set -eu
 
 plugin_root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
-remote_clients() {
-  helper="$HOME/.ibudo/tool-helper"
+remote_clients() (
+  root="$HOME/.ibudo"
+  IBUDO_REMOTE_TOOL_DEBUG=
+  case "$plugin_root" in
+    "$root/integrations/dev/ibudo-tmux")
+      root="$root/dev"
+      IBUDO_REMOTE_TOOL_DEBUG=1
+      ;;
+  esac
+  export IBUDO_REMOTE_TOOL_DEBUG
+  helper="$root/tool-helper"
   [ -x "$helper" ] || return 0
   uid="$(id -u)" || return 0
   # Validate before executing the helper; remote hosts need no Ruby runtime.
-  [ "$(find "$HOME/.ibudo" -prune -type d -user "$uid" \
+  [ "$(find "$root" -prune -type d -user "$uid" \
     ! -perm -0040 ! -perm -0020 ! -perm -0010 \
     ! -perm -0004 ! -perm -0002 ! -perm -0001 \
     -exec printf x \; 2>/dev/null)" = x ] || return 0
@@ -23,7 +32,7 @@ remote_clients() {
     [ -n "$client" ] || continue
     "$helper" internal-tmux-monitor "$socket" "$client" >/dev/null 2>&1 &
   done
-}
+)
 
 if [ "${1:-}" = __remote ]; then
   remote_clients

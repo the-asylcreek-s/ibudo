@@ -3,13 +3,20 @@ import IbudoCore
 
 public struct RemoteToolRootSearchSource: Sendable {
   private let endpoint: GitRepositoryEndpoint?
+  private let paneKind: PaneKind
+  private let scopePayload: [String: ActionPayload]
 
-  public init(endpoint: GitRepositoryEndpoint? = nil) {
+  public init(
+    endpoint: GitRepositoryEndpoint? = nil, paneKind: PaneKind = .sshTerminal,
+    scopePayload: [String: ActionPayload] = [:]
+  ) {
     self.endpoint = endpoint
+    self.paneKind = paneKind
+    self.scopePayload = scopePayload
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
-    guard let snapshot = RemoteToolActions.snapshot(in: context.capturedActionContext) else {
+    guard let snapshot = RemoteToolActions.snapshot(in: context.capturedActionContext, paneKind: paneKind) else {
       return []
     }
     let scope =
@@ -64,7 +71,7 @@ public struct RemoteToolRootSearchSource: Sendable {
     subtitle: String = "Remote tool", primaryTitle: String = "Select",
     actionID: ActionID, payload: [String: ActionPayload], searchableText: String? = nil
   ) -> RootSearchRow {
-    var payload = payload
+    var payload = payload.merging(scopePayload) { value, _ in value }
     payload["registration_id"] = .string(registration.registrationID)
     return RootSearchRow(
       id: "remote-tool:\(registration.registrationID):\(suffix)", kind: .action,

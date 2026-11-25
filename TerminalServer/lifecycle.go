@@ -38,6 +38,9 @@ func (t *terminal) busy() bool {
 // Hang up first, as closing a terminal window does: the shell saves its state
 // and hangs up its background jobs, which a SIGKILL would leave running.
 func (t *terminal) terminate() {
+	if t.tools != nil {
+		t.tools.Close()
+	}
 	if t.exited {
 		return
 	}

@@ -757,7 +757,7 @@ extension CommandRoutingLaunchBootstrap {
       default: false
       }
     }
-    return try ActionRegistry(descriptors: supported.map { descriptor in
+    return try ActionRegistry(descriptors: (supported + graph.tools.descriptors()).map { descriptor in
       ActionDescriptor(
         id: descriptor.id, title: descriptor.title, category: descriptor.category,
         context: descriptor.context, payloadSchema: descriptor.payloadSchema,

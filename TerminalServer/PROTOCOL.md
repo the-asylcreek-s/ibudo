@@ -542,3 +542,28 @@ the same installation and epoch as its ordinary terminal.
 - The server sweeps its staging root at startup and before new batches. A
   sealed marker and the directory mtime determine retention. Sealed batches
   expire after 24 hours. Unsealed batches expire after 10 minutes idle.
+
+### Owner terminal tools
+
+An owner server advertises `tools.read` and `tools.action` together. Its
+`server.info.tools` map optionally reports `found` or `missing` for `nvim`
+and `tmux`. Discovery does not include executable paths.
+
+`tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
+`state`, and an opaque `incarnation` when a bridge exists for that PTY.
+`available` includes the existing tool snapshot with its original revision
+and `expiresAtUnixMs`, the earliest registration expiry. `unavailable`
+omits the snapshot and expiry. Reattaching preserves the incarnation. A
+replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
+
+`tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
+The action uses the tool snapshot's address, registration ID, registration
+generation and capability ID. Supported methods are `tool.tmux.select`
+with `targetKind` and `targetID`, and `tool.nvim.open` with
+`absoluteRemotePath` and optional `openMode` (`current_window`,
+`vertical_split` or `horizontal_split`). Success returns an empty object.
+Before dispatch, the server verifies the host identity, PTY incarnation,
+registration lifetime, live foreground process or tmux client ownership,
+and action target. An unopened Neovim file must resolve to a regular file
+under the verified launch directory. Helper paths, IPC sockets, and channel
+secrets stay server-side.

@@ -27,6 +27,7 @@ import (
 	"unsafe"
 
 	"github.com/creack/pty"
+	"ibudo-remote/hosttools"
 )
 
 type request struct {
@@ -196,6 +197,9 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	tools           *hosttools.Session
+	toolsReady      chan struct{}
+	toolSlave       *os.File
 	activityContext hostActivityContext
 	protectedInput  sshProtectedInputGate
 	managed         *managedTerminalReference
@@ -235,10 +239,12 @@ func (t *terminal) status(v *viewer) event {
 }
 
 type server struct {
-	mu            sync.Mutex
-	host          *hostServices
-	helperRoot    string
-	resourcesRoot string
+	hostToolInstallation hostToolInstallation
+	debugTools           bool
+	mu                   sync.Mutex
+	host                 *hostServices
+	helperRoot           string
+	resourcesRoot        string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable
@@ -278,7 +284,56 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		return nil, fmt.Errorf("invalid terminalID")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	existing, err := s.existingTerminalLocked(r)
+	s.mu.Unlock()
+	if existing != nil || err != nil {
+		if existing != nil && existing.toolsReady != nil {
+			<-existing.toolsReady
+		}
+		return existing, err
+	}
+	cmd, err := s.launch(r)
+	if err != nil {
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
+		return nil, err
+	}
+	// Installation and tool discovery can block independently of the PTY registry.
+	tools := s.prepareHostTools(r, cmd)
+	s.mu.Lock()
+	existing, err = s.existingTerminalLocked(r)
+	if existing != nil || err != nil {
+		s.mu.Unlock()
+		if tools != nil {
+			tools.Close()
+		}
+		if existing != nil && existing.toolsReady != nil {
+			<-existing.toolsReady
+		}
+		return existing, err
+	}
+	delete(s.lost, id)
+	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil, tools)
+	s.mu.Unlock()
+	if err != nil {
+		if tools != nil {
+			tools.Close()
+		}
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
+		return nil, err
+	}
+	if tools != nil {
+		// Keep the slave open until publication so its device cannot be reused.
+		if err := tools.PublishTTY(t.toolSlave.Name(), t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("owner tool TTY discovery unavailable: %v", err)
+		}
+		t.toolSlave.Close()
+		close(t.toolsReady)
+	}
+	return t, nil
+}
+
+func (s *server) existingTerminalLocked(r request) (*terminal, error) {
+	id := r.TerminalID
 	if t := s.terminals[id]; t != nil {
 		if err := validateManagedAttachment(r, t.managed); err != nil {
 			return nil, err
@@ -299,27 +354,15 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if code := s.ledger[id]; code != nil {
 		return nil, exitedError{*code}
 	}
-	if s.lost[id] {
-		if !r.Recreate {
-			return nil, errLost
-		}
-		delete(s.lost, id)
+	if s.lost[id] && !r.Recreate {
+		return nil, errLost
 	}
-	cmd, err := s.launch(r)
-	if err != nil {
-		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
-		return nil, err
-	}
-	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil)
-	if err != nil {
-		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
-	}
-	return t, err
+	return nil, nil
 }
 
 // The caller holds s.mu across registration and PTY creation. A managed resource
 // is never briefly visible as an ordinary, recreatable local terminal.
-func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference) (*terminal, error) {
+func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference, tools *hosttools.Session) (*terminal, error) {
 	id := r.TerminalID
 	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
 	if managed != nil {
@@ -345,7 +388,13 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 			return nil, err
 		}
 	}
-	t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	if tools != nil {
+		t.tools = tools
+		t.toolsReady = make(chan struct{})
+		t.master, t.toolSlave, err = startOwnerToolPTY(t.cmd, winsize(r, cols, rows))
+	} else {
+		t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +429,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 			t.emu.close()
 		}
 		t.cmd.Process.Kill()
+		if t.toolSlave != nil {
+			t.toolSlave.Close()
+		}
 		t.master.Close()
 		t.cmd.Wait()
 		return nil, err
@@ -415,6 +467,9 @@ func (s *server) read(t *terminal) {
 		t.mu.Unlock()
 	})
 	t.cmd.Wait()
+	if t.tools != nil {
+		t.tools.Close()
+	}
 	t.mu.Lock()
 	t.master.Close()
 	code := t.cmd.ProcessState.ExitCode()

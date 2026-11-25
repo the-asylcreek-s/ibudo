@@ -11,6 +11,15 @@ public enum RemoteToolActions {
   public static func descriptors(
     perform: @escaping @MainActor @Sendable (RemoteToolActionRequest) async throws -> Void
   ) -> [ActionDescriptor] {
+    descriptors(paneKind: .sshTerminal, scopeFields: [:]) { _, action in
+      try await perform(action)
+    }
+  }
+
+  public static func descriptors(
+    paneKind: PaneKind, scopeFields: [String: ActionPayloadField],
+    perform: @escaping @MainActor @Sendable (ActionRequest, RemoteToolActionRequest) async throws -> Void
+  ) -> [ActionDescriptor] {
     [(selectTmux, "Switch Remote Tmux Target"), (openNvim, "Open Remote File in Neovim")].map {
       id, title in
       ActionDescriptor(
@@ -21,17 +30,17 @@ public enum RemoteToolActions {
           "target_id": ActionPayloadField(.string, required: false),
           "remote_path": ActionPayloadField(.string, required: false),
           "open_mode": ActionPayloadField(.string, required: false),
-        ]),
+        ].merging(scopeFields) { field, _ in field }),
         sideEffects: [.mutatesExternalState], requiresConfirmation: false, recordsActivity: false,
         availability: { request, context in
-          action(request, context: context) == nil ? .unavailable(unavailable) : .available
+          action(request, context: context, paneKind: paneKind) == nil ? .unavailable(unavailable) : .available
         },
         asyncHandler: { request, context, _, _ in
-          guard let action = action(request, context: context) else {
+          guard let action = action(request, context: context, paneKind: paneKind) else {
             return .unavailable(unavailable)
           }
           do {
-            try await perform(action)
+            try await perform(request, action)
             return .succeeded(ActionDispatchReceipt(actionID: request.id))
           } catch {
             return .unavailable(unavailable)
@@ -59,13 +68,13 @@ public enum RemoteToolActions {
     return current
   }
 
-  public static func snapshot(in context: ActionContextSnapshot, now: Date = Date())
-    -> RemoteToolProviderSnapshot?
-  {
+  public static func snapshot(
+    in context: ActionContextSnapshot, now: Date = Date(), paneKind: PaneKind = .sshTerminal
+  ) -> RemoteToolProviderSnapshot? {
     let resolved =
       context.commandDeliveryTargetPane?.resolvedTerminalContext
       ?? context.lastTerminalLikePane?.resolvedTerminalContext
-    guard resolved?.paneKind == .sshTerminal,
+    guard resolved?.paneKind == paneKind,
       let snapshot = resolved?.remoteTools,
       snapshot.address.paneContentID == resolved?.paneContentID.rawValue,
       snapshot.isFresh(at: now)
@@ -75,9 +84,9 @@ public enum RemoteToolActions {
 
   public static func action(
     _ request: ActionRequest, context: ActionContextSnapshot,
-    now: Date = Date()
+    now: Date = Date(), paneKind: PaneKind = .sshTerminal
   ) -> RemoteToolActionRequest? {
-    guard let snapshot = snapshot(in: context, now: now),
+    guard let snapshot = snapshot(in: context, now: now, paneKind: paneKind),
       case .string(let registrationID) = request.payload["registration_id"],
       let registration = snapshot.registrations.first(where: { $0.registrationID == registrationID }
       ),

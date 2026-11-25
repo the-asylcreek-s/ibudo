@@ -90,7 +90,7 @@ else:
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	term, err := s.startTerminalLocked(request{TerminalID: snapshot.Resource.TerminalID}, 80, 24, cmd, &ref)
+	term, err := s.startTerminalLocked(request{TerminalID: snapshot.Resource.TerminalID}, 80, 24, cmd, &ref, nil)
 	s.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)

@@ -57,12 +57,13 @@ func MonitorTmux(home, socket, client string) error {
 	if err != nil {
 		return err
 	}
-	channel, err := channelForTTY(home, client, pid)
+	route, err := provenTTYRoute(home, client, pid)
 	if err != nil {
 		return err
 	}
+	channel := route.Channel
 	key := sha256.Sum256([]byte(socket + "\x00" + client))
-	lock, err := os.OpenFile(filepath.Join(routeDirectory(home), fmt.Sprintf("monitor-%x", key)), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := os.OpenFile(filepath.Join(ttyRouteDirectory(toolRoot(home), route.Dual), fmt.Sprintf("monitor-%x", key)), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}

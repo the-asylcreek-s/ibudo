@@ -65,18 +65,17 @@ ICON="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/AppIcon.icns"
 # Recopying replaces the file a running server was launched from, so that server then reads
 # as outdated and must be restarted. Keep the helper while nothing it is made from changed.
 STAMP="$TARGET_TEMP_DIR/embedded-terminal-server.stamp"
-INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $(find -L "$SOURCE/IbudoTerminalServer.app" "$SOURCE/vt/lib" "$ICON" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
+INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $(find -L "$SOURCE/IbudoTerminalServer.app/Contents/MacOS" "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SOURCE/vt/lib" "$ICON" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
 if [[ -f "$STAMP" && "$(cat "$STAMP")" == "$INPUTS" ]] && /usr/bin/codesign --verify --strict "$SERVER" 2>/dev/null; then
   exit 0
 fi
 rm -f "$STAMP"
 rm -rf "$HELPERS"
-mkdir -p "$HELPERS"
-cp -R "$SOURCE/IbudoTerminalServer.app" "$SERVER"
-mv "$SERVER/Contents/MacOS/terminal-server" "$SERVER/Contents/MacOS/$NAME"
-mkdir "$SERVER/Contents/Frameworks" "$SERVER/Contents/Resources"
+mkdir -p "$SERVER/Contents/MacOS" "$SERVER/Contents/Frameworks" "$SERVER/Contents/Resources"
+cp "$SOURCE/IbudoTerminalServer.app/Contents/MacOS/terminal-server" "$SERVER/Contents/MacOS/$NAME"
+cp "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SERVER/Contents/Info.plist"
 cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
-cp "$ICON" "$SERVER/Contents/Resources/"
+cp "$ICON" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SERVER/Contents/Resources/"
 PLIST="$SERVER/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleIdentifier -string "$PRODUCT_BUNDLE_IDENTIFIER.terminal-server" "$PLIST"
 /usr/bin/plutil -replace CFBundleExecutable -string "$NAME" "$PLIST"

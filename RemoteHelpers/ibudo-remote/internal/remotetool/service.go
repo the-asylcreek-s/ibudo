@@ -38,6 +38,7 @@ type Service struct {
 	generations    map[string]uint64
 	generation     uint64
 	revision       uint64
+	lastSnapshot   Snapshot
 	enqueue        func(Snapshot) bool
 	now            func() time.Time
 	done           chan struct{}
@@ -127,6 +128,7 @@ func (s *Service) publish() Snapshot {
 	sort.Slice(v.Registrations, func(i, j int) bool {
 		return v.Registrations[i].RegistrationGeneration < v.Registrations[j].RegistrationGeneration
 	})
+	s.lastSnapshot = v
 	if s.enqueue != nil && !s.enqueue(v) {
 		s.entries = map[string]*entry{}
 	}
@@ -144,6 +146,24 @@ func (s *Service) expire() {
 		s.publish()
 	}
 }
+
+// Observation preserves the revision published by the tool engine.
+func (s *Service) Observation() (Snapshot, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.configured {
+		return Snapshot{}, time.Time{}
+	}
+	s.expire()
+	var until time.Time
+	for _, entry := range s.entries {
+		if until.IsZero() || entry.expires.Before(until) {
+			until = entry.expires
+		}
+	}
+	return s.lastSnapshot, until
+}
+
 func (s *Service) Current() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -353,8 +373,13 @@ func (s *Service) fits(candidate Registration, replacing string) bool {
 }
 
 func processForeground(corePID, uiPID int) bool {
+	return foregroundProcessPID(corePID, uiPID) != 0
+}
+
+// Canonical Neovim's detached core can delegate its foreground TTY to its parent UI.
+func foregroundProcessPID(corePID, uiPID int) int {
 	if corePID <= 0 || corePID > 2147483647 || uiPID < 0 || uiPID > 2147483647 {
-		return false
+		return 0
 	}
 	ids := strconv.Itoa(corePID)
 	if uiPID > 0 && uiPID != corePID {
@@ -366,7 +391,7 @@ func processForeground(corePID, uiPID int) bool {
 	cmd := exec.CommandContext(ctx, "ps", "-p", ids, "-o", "pid=,ppid=,uid=,stat=")
 	cmd.Stdout = &output
 	if cmd.Run() != nil {
-		return false
+		return 0
 	}
 	type observedProcess struct {
 		parent     int
@@ -383,17 +408,20 @@ func processForeground(corePID, uiPID int) bool {
 		parent, e2 := strconv.Atoi(fields[1])
 		owner, e3 := strconv.Atoi(fields[2])
 		if e1 != nil || e2 != nil || e3 != nil {
-			return false
+			return 0
 		}
 		processes[pid] = observedProcess{parent, owner, strings.Contains(fields[3], "+")}
 	}
 	core, ok := processes[corePID]
 	if !ok || core.owner != os.Geteuid() {
-		return false
+		return 0
 	}
 	if core.foreground {
-		return true
+		return corePID
 	}
 	ui, ok := processes[uiPID]
-	return ok && uiPID != corePID && core.parent == uiPID && ui.owner == os.Geteuid() && ui.foreground
+	if ok && uiPID != corePID && core.parent == uiPID && ui.owner == os.Geteuid() && ui.foreground {
+		return uiPID
+	}
+	return 0
 }
