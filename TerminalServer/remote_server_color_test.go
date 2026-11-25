@@ -47,7 +47,7 @@ func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
 		t.Fatal("legacy row did not reconnect")
 	}
 	for i := 1; i <= len(remoteServerPalette); i++ {
-		row, failure := registry.add(t.Context(), fmt.Sprintf("D644173E-436D-4202-AC5B-%012d", i))
+		row, failure := registry.add(t.Context(), fmt.Sprintf("D644173E-436D-4202-AC5B-%012d", i), "")
 		want := remoteServerPalette[i%len(remoteServerPalette)]
 		if failure.code != "" || row.Color != want {
 			t.Fatalf("add %d assigned %q, want %q (failure: %+v)", i, row.Color, want, failure)

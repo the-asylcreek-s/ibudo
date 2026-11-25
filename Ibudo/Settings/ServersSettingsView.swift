@@ -7,6 +7,7 @@ struct ServersSettingsView: View {
   let runtime: RemoteServersRuntime
   @Binding var showsAddServer: Bool
   @State private var details: RemoteServerRow?
+  @State private var renaming: RemoteServerRow?
   @State private var removal: RemoteServerRow?
   @State private var pending: Set<UUID> = []
   @State private var failure: RemoteServerExplanation?
@@ -55,6 +56,7 @@ struct ServersSettingsView: View {
           palette: palette,
           hasDetails: row.status == .offline || runtime.explanation(for: row) != nil,
           isPending: pending.contains(row.id),
+          rename: { renaming = row },
           saveColor: { color in change(row) { try await runtime.setColor(color, for: row.id) } },
           retry: { change(row) { try await runtime.retry(serverID: row.installationID) } },
           showDetails: { details = row },
@@ -70,6 +72,11 @@ struct ServersSettingsView: View {
     }
     .sheet(item: $details) { row in
       RemoteServerDetailsSheet(runtime: runtime, initialRow: row)
+    }
+    .sheet(item: $renaming) { row in
+      RenameRemoteServerSheet(currentName: row.displayName) { displayName in
+        change(row) { try await runtime.rename(displayName, id: row.id) }
+      }
     }
     .alert(
       "Remove server?", isPresented: presented($removal), presenting: removal
@@ -148,6 +155,7 @@ private struct RemoteServerSettingsRow: View {
   let palette: [RemoteServerColor]
   let hasDetails: Bool
   let isPending: Bool
+  let rename: () -> Void
   let saveColor: (RemoteServerColor) -> Void
   let retry: () -> Void
   let showDetails: () -> Void
@@ -192,6 +200,8 @@ private struct RemoteServerSettingsRow: View {
           .disabled(isPending)
       }
       Menu {
+        Button("Rename…", action: rename)
+          .disabled(isPending)
         Button("Change Colour…", action: showColorPicker)
           .disabled(palette.isEmpty || isPending)
         if hasDetails {

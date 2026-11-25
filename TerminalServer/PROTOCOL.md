@@ -309,18 +309,23 @@ as opaque text and leaves terminal closing to the app.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-`servers.remove`, and `servers.setColor`. All five require the expected local
-host identity. Any peer can list. The four mutations require the direct signed
+`servers.remove`, `servers.setColor`, and `servers.rename`. All six require the
+expected local host identity. Any peer can list. The five mutations require the direct signed
 owner GUI.
 Send these requests to the viewing Mac's local server.
 
 | Method | Payload | Result |
 | --- | --- | --- |
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
-| `servers.add` | `{"profileID":"<UUID>"}` | A saved row. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
+| `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
 | `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt or for an absent row succeeds without starting another attempt. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
+| `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
+
+Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
+or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
+rejects an empty name.
 
 Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
 Optional fields are `color` (`#RRGGBB`, owner GUI only), `profileLabel` and

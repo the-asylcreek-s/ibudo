@@ -577,11 +577,12 @@ final class RemoteServersRuntime {
     }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
   }
 
-  func add(profileID: UUID, targetName: String? = nil) async throws {
+  func add(profileID: UUID, displayName: String? = nil, targetName: String? = nil) async throws {
     let listing = try await service.list()
     guard !listing.value.servers.contains(where: { $0.profileID == profileID }) else { return }
     do {
-      _ = try await service.add(profileID: profileID, identity: listing.cursor.identity)
+      _ = try await service.add(
+        profileID: profileID, displayName: displayName, identity: listing.cursor.identity)
     } catch {
       try Task.checkCancellation()
       switch error {
@@ -602,6 +603,11 @@ final class RemoteServersRuntime {
       }
       throw error
     }
+  }
+
+  func rename(_ displayName: String, id: UUID) async throws {
+    guard let identity else { throw ServerServiceError.disconnected }
+    try await service.rename(displayName, id: id, identity: identity)
   }
 
   func setColor(_ color: RemoteServerColor, for id: UUID) async throws {

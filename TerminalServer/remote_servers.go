@@ -135,7 +135,7 @@ func (r *remoteServers) list() ([]remoteServerRow, string) {
 	return rows, ""
 }
 
-func (r *remoteServers) add(ctx context.Context, profileID string) (remoteServerRow, remoteServerFailure) {
+func (r *remoteServers) add(ctx context.Context, profileID, displayName string) (remoteServerRow, remoteServerFailure) {
 	ctx, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 	defer cancel()
 	profileID = strings.ToUpper(profileID)
@@ -172,7 +172,7 @@ func (r *remoteServers) add(ctx context.Context, profileID string) (remoteServer
 	defer r.workers.Done()
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
-	row, failure := r.connectAndSave(ctx, profileID, pending)
+	row, failure := r.connectAndSave(ctx, profileID, displayName, pending)
 	if failure.code != "" {
 		r.mu.Lock()
 		r.finishAdd(profileID, pending, row, failure)
@@ -187,7 +187,7 @@ func (r *remoteServers) finishAdd(profileID string, pending *remoteServerAdd, ro
 	close(pending.done)
 }
 
-func (r *remoteServers) connectAndSave(ctx context.Context, profileID string, pending *remoteServerAdd) (remoteServerRow, remoteServerFailure) {
+func (r *remoteServers) connectAndSave(ctx context.Context, profileID, displayName string, pending *remoteServerAdd) (remoteServerRow, remoteServerFailure) {
 	profile, code := r.loadProfile(ctx, profileID)
 	if code != "" {
 		return remoteServerRow{}, remoteServerFailure{code, "connect"}
@@ -219,8 +219,11 @@ func (r *remoteServers) connectAndSave(ctx context.Context, profileID string, pe
 	if err != nil {
 		return remoteServerRow{}, remoteServerFailure{"registry_unavailable", "checkVersion"}
 	}
+	if displayName == "" {
+		displayName = link.info.Hostname
+	}
 	row := remoteServerRow{savedRemoteServer: savedRemoteServer{
-		ID: id, ProfileID: profileID, DisplayName: link.info.Hostname,
+		ID: id, ProfileID: profileID, DisplayName: displayName,
 		InstallationID: link.info.InstallationID, Color: r.nextColor(),
 	}}
 	row.setProfile(profile)

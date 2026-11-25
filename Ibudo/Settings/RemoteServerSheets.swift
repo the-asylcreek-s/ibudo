@@ -7,6 +7,7 @@ struct AddRemoteServerSheet: View {
   @State private var profiles: [SSHProfile]?
   @State private var profilesFailed = false
   @State private var selection: UUID?
+  @State private var name = ""
   @State private var attempt: UUID?
   @State private var failure: RemoteServerExplanation?
 
@@ -25,6 +26,8 @@ struct AddRemoteServerSheet: View {
           }
           .disabled(attempt != nil)
           .onChange(of: selection) { failure = nil }
+          TextField("Name", text: $name, prompt: Text("Hostname of the other Mac"))
+            .disabled(attempt != nil)
         }
       } else if profilesFailed {
         Text("Could not load SSH profiles.").foregroundStyle(.secondary)
@@ -70,8 +73,11 @@ struct AddRemoteServerSheet: View {
       guard attempt != nil, let selection else { return }
       let profile = profiles?.first { $0.id == selection }
       let targetName = profile.map { $0.displayName.isEmpty ? $0.address : $0.displayName }
+      let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
       do {
-        try await runtime.add(profileID: selection, targetName: targetName)
+        try await runtime.add(
+          profileID: selection, displayName: displayName.isEmpty ? nil : displayName,
+          targetName: targetName)
         try Task.checkCancellation()
         dismiss()
       } catch {
@@ -115,6 +121,39 @@ struct AddRemoteServerSheet: View {
   }
 }
 
+struct RenameRemoteServerSheet: View {
+  let currentName: String
+  let save: (String) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var name: String
+
+  init(currentName: String, save: @escaping (String) -> Void) {
+    self.currentName = currentName
+    self.save = save
+    _name = State(initialValue: currentName)
+  }
+
+  var body: some View {
+    let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    VStack(alignment: .leading, spacing: 16) {
+      Text("Rename Server").font(.headline)
+      TextField("Name", text: $name)
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) { dismiss() }
+        Button("Save") {
+          dismiss()
+          save(displayName)
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(displayName.isEmpty || displayName == currentName)
+      }
+    }
+    .padding(20)
+    .frame(width: 340)
+  }
+}
+
 struct RemoteServerDetailsSheet: View {
   let runtime: RemoteServersRuntime
   let initialRow: RemoteServerRow
@@ -126,7 +165,7 @@ struct RemoteServerDetailsSheet: View {
     let row = runtime.snapshot?.servers.first(where: { $0.id == initialRow.id })
     VStack(alignment: .leading, spacing: 16) {
       Text("Connection details").font(.headline)
-      LabeledContent("Server", value: initialRow.displayName)
+      LabeledContent("Server", value: row?.displayName ?? initialRow.displayName)
       LabeledContent("Target", value: row?.target ?? initialRow.target ?? "Unavailable")
       if let row {
         let explanation = runtime.explanation(for: row)

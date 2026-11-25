@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,7 +128,7 @@ func TestRemoteServersHostService(t *testing.T) {
 		t.Fatal(empty)
 	}
 	addPayload := `{"profileID":"` + testRemoteProfileID + `"}`
-	for _, method := range []string{"servers.add", "servers.retry", "servers.remove", "servers.setColor"} {
+	for _, method := range []string{"servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename"} {
 		denied := call(peer, method, addPayload)
 		if denied.Error == nil || denied.Error.Code != "local_owner_required" {
 			t.Fatalf("unauthorized %s: %+v", method, denied)
@@ -136,12 +138,18 @@ func TestRemoteServersHostService(t *testing.T) {
 	if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
 		t.Fatalf("accepted non-object payload: %+v", invalid)
 	}
+	info := call(owner, "server.info", "{}")
+	var capabilities hostInfo
+	if json.Unmarshal(info.Result, &capabilities) != nil || !slices.Contains(capabilities.Methods, "servers.rename") {
+		t.Errorf("rename is not advertised: %s", info.Result)
+	}
 
 	added := call(owner, "servers.add", addPayload)
 	wantOK(added)
 	var row remoteServerRow
 	if json.Unmarshal(added.Result, &row) != nil || row.Endpoint == nil || row.InstallationID != testRemoteInstallation ||
-		row.Status != "connected" || row.DeviceKind != "mini" || row.Color != remoteServerPalette[0] || added.Revision <= before.Revision {
+		row.Status != "connected" || row.DeviceKind != "mini" || row.Color != remoteServerPalette[0] || added.Revision <= before.Revision ||
+		row.DisplayName != "mini" {
 		t.Fatalf("add: %s", added.Result)
 	}
 	first := nextAttempt()
@@ -161,6 +169,27 @@ func TestRemoteServersHostService(t *testing.T) {
 	if changed.Revision <= added.Revision || waitStatus("connected").Color != "#FFFFFF" {
 		t.Fatalf("color was not published: %+v", changed)
 	}
+	renamePayload := fmt.Sprintf(`{"id":%q,"displayName":"  Studio Mac  "}`, row.ID)
+	renamed := call(owner, "servers.rename", renamePayload)
+	wantOK(renamed)
+	if renamed.Revision <= changed.Revision || waitStatus("connected").DisplayName != "Studio Mac" {
+		t.Fatalf("name was not published: %+v", renamed)
+	}
+	unchanged := call(owner, "servers.rename", renamePayload)
+	wantOK(unchanged)
+	if unchanged.Revision != renamed.Revision {
+		t.Fatalf("repeating rename invalidated the list: %+v", unchanged)
+	}
+	for _, name := range []string{`"  "`, `"` + strings.Repeat("é", 128) + `"`, "\"\xff\""} {
+		invalid := call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":%s}`, row.ID, name))
+		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
+			t.Errorf("accepted invalid rename %q: %+v", name, invalid)
+		}
+	}
+	missing := call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":"Missing"}`, testRemoteProfileID))
+	if missing.Error == nil || missing.Error.Code != "registry_unavailable" {
+		t.Errorf("unexpected rename for unknown server: %+v", missing)
+	}
 	peerListing := call(peer, "servers.list", "{}")
 	wantOK(peerListing)
 	var peerResult struct {
@@ -174,12 +203,13 @@ func TestRemoteServersHostService(t *testing.T) {
 
 	close(first.exited)
 	offline := waitStatus("offline")
-	if offline.Endpoint != nil || offline.Reason == nil || offline.Reason.Code != "connection_lost" || offline.Color != "#FFFFFF" {
+	if offline.Endpoint != nil || offline.Reason == nil || offline.Reason.Code != "connection_lost" ||
+		offline.Color != "#FFFFFF" || offline.DisplayName != "Studio Mac" {
 		t.Fatalf("offline: %+v", offline)
 	}
 	second := nextAttempt()
-	if reconnected := waitStatus("connected"); reconnected.Color != "#FFFFFF" {
-		t.Fatalf("color lost on reconnect: %+v", reconnected)
+	if reconnected := waitStatus("connected"); reconnected.Color != "#FFFFFF" || reconnected.DisplayName != "Studio Mac" {
+		t.Fatalf("server preferences lost on reconnect: %+v", reconnected)
 	}
 
 	registry.close()
@@ -188,7 +218,8 @@ func TestRemoteServersHostService(t *testing.T) {
 	h.remoteServers = registry
 	t.Cleanup(registry.close)
 	third := nextAttempt()
-	if restarted := waitStatus("connected"); restarted.ID != row.ID || restarted.InstallationID != row.InstallationID || restarted.Color != "#FFFFFF" {
+	if restarted := waitStatus("connected"); restarted.ID != row.ID || restarted.InstallationID != row.InstallationID ||
+		restarted.Color != "#FFFFFF" || restarted.DisplayName != "Studio Mac" {
 		t.Fatalf("pin changed after reload: %+v", restarted)
 	}
 
@@ -216,6 +247,24 @@ func TestRemoteServersHostService(t *testing.T) {
 	saved, err := loadRemoteServers(registry.path, h.identity.ServerID)
 	if err != nil || len(saved) != 0 {
 		t.Fatalf("remove was not persisted: %+v, %v", saved, err)
+	}
+
+	for _, name := range []string{`"` + strings.Repeat("é", 128) + `"`, "\"\xff\""} {
+		invalid := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q,"displayName":%s}`, testRemoteProfileID, name))
+		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
+			t.Fatalf("accepted invalid add name %q: %+v", name, invalid)
+		}
+	}
+	for _, test := range []struct{ input, want string }{{"  Desk Mac  ", "Desk Mac"}, {"  ", "mini"}} {
+		added := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q,"displayName":%q}`, testRemoteProfileID, test.input))
+		wantOK(added)
+		var row remoteServerRow
+		if json.Unmarshal(added.Result, &row) != nil || row.DisplayName != test.want {
+			t.Fatalf("add with name %q: %s", test.input, added.Result)
+		}
+		attempt := nextAttempt()
+		wantOK(call(owner, "servers.remove", fmt.Sprintf(`{"id":%q}`, row.ID)))
+		<-attempt.closed
 	}
 }
 
