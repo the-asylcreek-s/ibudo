@@ -44,7 +44,7 @@ final class IbudoAppLaunch {
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
   private let localStorage:
-    Result<(AppDiagnosticsBootstrap.TracedStorageBootstrap, ManagedSSHServerBootstrap), Error>
+    Result<(AppDiagnosticsBootstrap.TracedStorageBootstrap, ManagedSSHServerBootstrap, AppDatabase), Error>
 
   init() {
     launchStartedAt = Date()
@@ -84,11 +84,13 @@ final class IbudoAppLaunch {
         recorder: lifecycleRecorder, runtimeTraceRecorder: runtimeTraceRecorder)
       let binding = ManagedSSHServerBootstrap(
         localServer: localServer, storage: storage.result, recorder: lifecycleRecorder)
-      return (storage, binding)
+      let viewerDatabase = try ViewerDatabase.open(
+        beside: storage.result.databaseURL, hostGeneration: storage.result.databaseGeneration)
+      return (storage, binding, viewerDatabase)
     }
     self.localStorage = localStorage
     switch localStorage {
-    case .success((_, let binding)):
+    case .success((_, let binding, _)):
       localServerStartup =
         isRunningUnderXCTest
         ? nil
@@ -105,7 +107,7 @@ final class IbudoAppLaunch {
 
   func loadFixture(appDelegate: AppDelegate) {
     do {
-      let (storageBootstrap, _) = try localStorage.get()
+      let (storageBootstrap, _, _) = try localStorage.get()
       try compose(
         rows: SessionStore(database: storageBootstrap.result.database).currentSessionRows(),
         serverSessionPersistence: nil, appDelegate: appDelegate)
@@ -115,7 +117,7 @@ final class IbudoAppLaunch {
   }
 
   func loadWorkspace(appDelegate: AppDelegate) async throws {
-    let (storageBootstrap, localBinding) = try localStorage.get()
+    let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
     let service = try await localBinding.bindStorage()
     do {
       let loaded = try await LocalTerminalServer.readSession(
@@ -123,12 +125,13 @@ final class IbudoAppLaunch {
       let databaseURL = storageBootstrap.result.databaseURL
       let viewState = SessionViewStateStore(
         root: databaseURL.deletingLastPathComponent(), serverID: service.serverID)
+      let committedRows = loaded.value.snapshot.storageRows
       try compose(
-        rows: viewState.load(loaded.value.snapshot.storageRows),
+        rows: viewState.load(committedRows),
         serverSessionPersistence: ServerSessionPersistence(
           service: service, revision: loaded.value.sessionRevision,
-          owner: .local(removedTabCleanup: storageBootstrap.result.database.requestFileSearchCleanup),
-          viewState: viewState),
+          owner: .local(viewerDatabase: viewerDatabase), viewState: viewState,
+          committedRows: committedRows),
         appDelegate: appDelegate, loadedLayout: loaded)
     } catch {
       recordLaunchFailure(error)
@@ -146,7 +149,7 @@ final class IbudoAppLaunch {
     loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil
   ) throws {
     let localServer = self.localServer
-    let (storageBootstrap, localBinding) = try localStorage.get()
+    let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
     let storage = storageBootstrap.result
     let configuration = configurationBootstrap.result
     let diagnosticsRuntime = self.diagnosticsRuntime
@@ -259,6 +262,7 @@ final class IbudoAppLaunch {
       localBinding: localBinding,
       configuration: runtimeConfiguration,
       database: storage.database,
+      viewerDatabase: viewerDatabase,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,
       openSnippetEditor: { snippet in
@@ -465,8 +469,8 @@ final class IbudoAppLaunch {
     var fileSearchCleanupTask: Task<Void, Never>?
     if !isRunningUnderXCTest {
       let cleanup = FileSearchSnapshotCleanup(
-        database: storage.database, startedBefore: launchStartedAt)
-      let databaseURL = storage.databaseURL
+        database: viewerDatabase, startedBefore: launchStartedAt)
+      let databaseURL = ViewerDatabase.url(beside: storage.databaseURL)
       let databaseGeneration = storage.databaseGeneration
       fileSearchCleanupTask = Task.detached(priority: .background) {
         await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)

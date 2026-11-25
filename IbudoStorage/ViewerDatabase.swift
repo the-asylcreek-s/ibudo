@@ -1,0 +1,76 @@
+import Foundation
+import GRDB
+
+public enum ViewerDatabase {
+  public static func url(beside hostDatabaseURL: URL) -> URL {
+    hostDatabaseURL.deletingLastPathComponent().appendingPathComponent("viewer.sqlite")
+  }
+
+  public static func open(
+    beside hostDatabaseURL: URL, hostGeneration: String? = nil
+  ) throws -> AppDatabase {
+    let viewerURL = url(beside: hostDatabaseURL)
+    let database = try AppDatabase.open(at: viewerURL)
+    do {
+      _ = try MigrationRunner(migrations: migrations).migrate(database)
+      try importLegacyRows(from: hostDatabaseURL, into: database)
+      if let hostGeneration,
+        FileSearchSnapshotCleanup.isComplete(
+          databaseURL: viewerURL, databaseGeneration: hostGeneration)
+      {
+        DatabaseBootstrapper.compactFileSearchStorage(database)
+      }
+      return database
+    } catch {
+      try? database.close()
+      throw error
+    }
+  }
+
+  static let migrations = [
+    DatabaseMigration(
+      version: 1, identifier: "viewer_initial_schema",
+      statements: DatabaseMigration.commandUsageSchema.statements
+        + [DatabaseMigration.githubCacheTableSQL]
+        + DatabaseMigration.fileSearchIndexSchema.statements
+        + ["CREATE TABLE viewer_legacy_import (id INTEGER PRIMARY KEY CHECK (id = 1))"])
+  ]
+
+  private static func importLegacyRows(from hostURL: URL, into viewer: AppDatabase) throws {
+    try viewer.queue.inTransaction(.immediate) { destination in
+      if try Bool.fetchOne(destination, sql: "SELECT EXISTS (SELECT 1 FROM viewer_legacy_import)")
+        == true
+      {
+        return .commit
+      }
+
+      var configuration = Configuration()
+      configuration.readonly = true
+      configuration.busyMode = .timeout(5)
+      let host = try DatabaseQueue(path: hostURL.path, configuration: configuration)
+      try host.read { source in
+        try copyRows(
+          in: "command_usage", columns: "action_id, use_count, last_used_at",
+          from: source, into: destination)
+        try copyRows(
+          in: "github_cache", columns: "cache_key, payload, expires_at, updated_at",
+          from: source, into: destination)
+      }
+      try destination.execute(sql: "INSERT INTO viewer_legacy_import (id) VALUES (1)")
+      return .commit
+    }
+  }
+
+  private static func copyRows(
+    in table: String, columns: String, from source: Database, into destination: Database
+  ) throws {
+    let rows = try Row.fetchCursor(source, sql: "SELECT \(columns) FROM \(table)")
+    let placeholders = columns.split(separator: ",").map { _ in "?" }.joined(separator: ", ")
+    let insert = try destination.makeStatement(
+      sql: "INSERT INTO \(table) (\(columns)) VALUES (\(placeholders))")
+    while let row = try rows.next() {
+      try insert.execute(
+        arguments: StatementArguments((0..<row.count).map { row[$0] as DatabaseValue }))
+    }
+  }
+}

@@ -455,7 +455,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     return ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup),
+      revision: "first", owner: .local(viewerDatabase: database),
       viewState: viewState)
   }
 

@@ -967,6 +967,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
+      - IbudoTests/ViewerStorageCompositionTests.swift
       - IbudoTests/GitHubRemoteBackendCompositionTests.swift
       - IbudoTests/CapturedChangesPaneRevalidationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift

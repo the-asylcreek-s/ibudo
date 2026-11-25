@@ -1,9 +1,11 @@
 import Darwin
 import Foundation
 import GRDB
+import os
 
 public final class AppDatabase: @unchecked Sendable {
   let queue: DatabaseQueue
+  let fileSearchMembership = OSAllocatedUnfairLock<FileSearchMembership?>(initialState: nil)
   let fileSearchCleanupRequests = AsyncStream<FileSearchSnapshotCleanup.Scope>.makeStream()
 
   private init(queue: DatabaseQueue) {
@@ -44,8 +46,15 @@ public final class AppDatabase: @unchecked Sendable {
     }
   }
 
-  public func requestFileSearchCleanup(workspaceID: String, tabID: String) {
-    fileSearchCleanupRequests.continuation.yield(.closedTab(workspace: workspaceID, tab: tabID))
+  public func updateFileSearchMembership(from rows: SessionRowSnapshot?) {
+    let membership = rows.map(FileSearchMembership.init)
+    fileSearchMembership.withLock { previous in
+      defer { previous = membership }
+      guard let previous, let membership, previous != membership else { return }
+      for scope in previous.removals(from: membership) {
+        fileSearchCleanupRequests.continuation.yield(scope)
+      }
+    }
   }
 
   public func close() throws {

@@ -158,6 +158,7 @@ enum RuntimeLaunchBootstrap {
     filesServices: FilesRuntimeServices? = nil,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
+    viewerDatabase: AppDatabase? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { text in
@@ -342,6 +343,7 @@ enum RuntimeLaunchBootstrap {
       }
       return .succeeded
     }
+    let viewerDatabase = viewerDatabase ?? database
     let inputs = RuntimeLaunchInputs(
       core: RuntimeLaunchInputs.Core(
         localServer: localServer,
@@ -349,6 +351,7 @@ enum RuntimeLaunchBootstrap {
         localBinding: localBinding,
         configuration: configuration,
         database: database,
+        viewerDatabase: viewerDatabase,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
         recorder: recorder,
@@ -402,7 +405,7 @@ enum RuntimeLaunchBootstrap {
         treeOpenExternally: fileTreeOpenExternally
       ),
       git: RuntimeLaunchInputs.Git(
-        configuration, database,
+        configuration, viewerDatabase,
         githubHTTPExecutor: githubHTTPExecutor,
         githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
         githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
