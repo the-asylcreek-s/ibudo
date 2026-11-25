@@ -24,6 +24,10 @@ These override the plan body where they differ. Ibudo is a personal tool (`docs/
 
 10. **Step 3 must re-pin after a local server restart (added after the 2a review, ACT-01).** Today, if the local server restarts while the app is running, the new server has no storage binding, because `bindStorage()` runs once at launch (`Ibudo/IbudoAppLaunch.swift:124`). Every host storage RPC then fails until the app is relaunched. Since 2a, activity writes fail the same way. Step 3 removes `storage.bind`. When it does, the pinned local services (session, snippets, SSH, activity writer, storage status) must keep the installation ID pinned, refresh the epoch after a verified direct-owner handshake, and retry once when the server rejects a stale epoch before running the request. Add a test that restarts the local server mid-session.
 
+11. **Step 3 keeps the viewer tables and never restarts at login (added during the step 3 writer run).**
+   - **Viewer tables.** v13 does not drop the viewer tables that step 1 copies. Steps 1 and 3 ship together, and the login-started helper can upgrade before the new GUI first runs its import. `ViewerDatabase` keeps its one-time import whenever its marker is missing, reading those tables read-only from the live host database at v12 or v13. This is the only host database access Swift has in production. Dropping the tables is deferred to a later release. This replaces the "drop" part of amendment 3.
+   - **Older live helper at login.** Login never restarts it, because a restart would end the user's shells. Login returns the typed upgrade-required state and skips the storage upgrade. The GUI's existing restart prompt performs the verified restart with the user's consent.
+
 ## Summary
 
 Start host storage in Go before accepting storage requests. Adopt each Mac namespace's existing database in place, preserve a SQLite snapshot for viewer import and rollback, and use the server state directory for standalone installs. Keep view state, command usage, file search, and GitHub client data in the app. Move the remaining Swift host reads and writes to typed RPCs before switching database ownership.
