@@ -35,10 +35,11 @@ enum SessionLayoutActionReplay {
     in request: ActionRequest, through paneID: PaneContentID?, store: WorkspaceStore?
   ) throws -> ActionRequest {
     guard slotTargetIDs.contains(request.id) else { return request }
+    let tab = addressedTab(in: request, store: store)
     guard let paneID,
-      let slot = addressedTab(in: request, store: store)?.layoutState.slotRecords.first(where: {
-        $0.contentIDs.contains(paneID)
-      })
+      let sourceID = value("pane_id", request),
+      tab?.paneContents.contains(where: { $0.id.rawValue == sourceID }) == true,
+      let slot = tab?.layoutState.slotRecords.first(where: { $0.contentIDs.contains(paneID) })
     else {
       let operation = request.id == "pane.move_to_slot" ? "moving" : "splitting"
       throw ServerServiceError.remote(

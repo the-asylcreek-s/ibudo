@@ -156,6 +156,35 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(fixture.writer.revision, "saved")
   }
 
+  func testReplayedDragRefusesWhenItsSourcePaneWasClosedAndStillSavesQueuedRename() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let peer = try fixture.peerStore()
+    _ = peer.selectedTabStore.closePaneContent("pane-a", in: "tab-a")
+
+    var refusals: [String] = []
+    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+
+    fixture.dispatch(ActionRequest(id: "pane.move_to_slot", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+      "target_slot_id": .string("stable-slot-b"),
+    ]))
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatchRename("Queued rename")
+    await fixture.transport.resumeReadPage()
+    try await eventually { fixture.writer.revision == "saved" || !refusals.isEmpty }
+    try await fixture.stop()
+
+    XCTAssertEqual(refusals, ["The layout changed. Try moving the pane again."])
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
+    XCTAssertEqual(fixture.writer.revision, "saved")
+  }
+
   func testRenameRefusesDeletedWorkspaceAndStillSavesQueuedRename() async throws {
     var initial = try liveLayoutRows()
     let surviving = try SessionRestoreFixture.rows(
