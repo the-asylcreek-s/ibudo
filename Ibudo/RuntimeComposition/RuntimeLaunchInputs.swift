@@ -37,7 +37,7 @@ struct RuntimeLaunchInputs {
     let database: AppDatabase
     let viewerDatabase: AppDatabase
     let runtimeTraceRecorder: RuntimeTraceRecorder?
-    let activityEventStore: ActivityEventStore?
+    let activityEventStore: (any ActivityEventSink)?
     let recorder: AppLifecycleRecording
     let usageScores: (@Sendable () throws -> [ActionID: Int])?
     let localPortScanner: any LocalPortScanning

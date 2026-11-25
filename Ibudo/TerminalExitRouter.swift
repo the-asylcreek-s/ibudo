@@ -20,7 +20,7 @@ final class TerminalExitRouter {
   private var lastPaneExitPolicy: TerminalLastPaneExitPolicy
   private let fallbackCWD: String
   private let runtimeTraceRecorder: RuntimeTraceRecorder
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
   private let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   private let focusPane: PaneFocusHandler
 
@@ -32,7 +32,7 @@ final class TerminalExitRouter {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     fallbackCWD: String = NSHomeDirectory(),
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,

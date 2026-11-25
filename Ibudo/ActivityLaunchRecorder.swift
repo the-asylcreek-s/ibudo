@@ -164,7 +164,7 @@ enum ActivityLaunchRecorder {
     _ result: ActionDispatchResult,
     request: ActionRequest,
     context: ActionContextSnapshot,
-    store: ActivityEventStore,
+    store: any ActivityEventSink,
     traceContext: RuntimeTraceContext? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
@@ -213,7 +213,7 @@ enum ActivityLaunchRecorder {
   static func recordStartup(
     configuration: ConfigurationBootstrapResult?,
     storage: DatabaseBootstrapResult,
-    store: ActivityEventStore,
+    store: any ActivityEventSink,
     configurationTraceContext: RuntimeTraceContext? = nil,
     storageTraceContext: RuntimeTraceContext? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
@@ -241,7 +241,7 @@ enum ActivityLaunchRecorder {
   @discardableResult
   static func append(
     _ draft: ActivityEventDraft,
-    store: ActivityEventStore,
+    store: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) -> Error? {
@@ -255,7 +255,7 @@ enum ActivityLaunchRecorder {
     )
 
     do {
-      _ = try store.append(draft)
+      try store.submit(draft)
       span?.finish(status: .succeeded)
       return nil
     } catch {

@@ -27,7 +27,7 @@ enum FilesRuntimeComposition {
     let previewLoader: LocalFilePreviewRuntimeLoader?
     let treeLoader: LocalFileTreeRuntimeLoader?
     let runtimeTraceRecorder: RuntimeTraceRecorder
-    let activityEventStore: ActivityEventStore
+    let activityEventStore: any ActivityEventSink
     let workspaceStore: () -> WorkspaceStore
     let schedulePersistence: (String) -> Void
     let schedulePreviewReconcile: () -> Void
@@ -41,7 +41,7 @@ enum FilesRuntimeComposition {
     let localWatchStarter: LocalFileWatchStarter?
     let previewTree: FilesPreviewTreeAssembly
     let runtimeTraceRecorder: RuntimeTraceRecorder
-    let activityEventStore: ActivityEventStore
+    let activityEventStore: any ActivityEventSink
   }
 
   static func makePreviewTreeAssembly(
@@ -151,7 +151,7 @@ enum FilesRuntimeComposition {
       rebuildIndex: inputs.services.index,
       searchRecords: inputs.runtimeSearcher,
       recordActivity: { [activityEventStore] draft in
-        _ = try? activityEventStore.append(draft)
+        try? activityEventStore.submit(draft)
       },
       traceRecorder: runtimeTraceRecorder
     )
@@ -189,7 +189,7 @@ enum FilesRuntimeComposition {
         span.finish(status: status)
       },
       recordActivity: { [activityEventStore] draft in
-        _ = try? activityEventStore.append(draft)
+        try? activityEventStore.submit(draft)
       }
     )
     return FilesRuntimeAssembly(
@@ -244,7 +244,7 @@ enum FilesRuntimeComposition {
   private static func recordListingFailure(
     _ result: LocalFileTreeListResult,
     workspaceStore: () -> WorkspaceStore,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     let workspaceTabID = WorkspaceTabID(result.diagnostics.workspaceTabID)
     let workspaceStore = workspaceStore()
@@ -265,7 +265,7 @@ enum FilesRuntimeComposition {
     case .idle, .loading, .loaded:
       return
     }
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .fileTree,
         eventType: event.type,

@@ -4,18 +4,21 @@ import IbudoCore
 /// Reads the shared owner's history without depending on process-local revision notifications.
 public actor ServerActivityService {
   public let client: ServerServiceClient
+  private let pinnedOwner: ServerIdentity?
   private let pauseBetweenPolls: @Sendable () async throws -> Void
   private var owner: ServerIdentity?
   private var ownerGeneration = 0
 
-  public init(client: ServerServiceClient) {
+  public init(client: ServerServiceClient, owner: ServerIdentity? = nil) {
     self.client = client
+    pinnedOwner = owner
     pauseBetweenPolls = { try await Task.sleep(for: .seconds(2)) }
   }
 
   init(client: ServerServiceClient, pauseBetweenPolls: @escaping @Sendable () async throws -> Void)
   {
     self.client = client
+    pinnedOwner = nil
     self.pauseBetweenPolls = pauseBetweenPolls
   }
 
@@ -116,6 +119,7 @@ public actor ServerActivityService {
 
   private func identity() async throws -> ServerIdentity {
     try Task.checkCancellation()
+    if let pinnedOwner { return pinnedOwner }
     let identity = try await client.handshake(expectedServerID: owner?.serverID).cursor.identity
     try Task.checkCancellation()
     // Another handshake can finish while this actor is suspended.
@@ -129,11 +133,29 @@ public actor ServerActivityService {
 
   private func checkOwner(_ identity: ServerIdentity, generation: Int) throws {
     try Task.checkCancellation()
-    guard owner == identity, ownerGeneration == generation else {
+    guard pinnedOwner == identity || (owner == identity && ownerGeneration == generation) else {
       throw ServerServiceError.staleIdentity
     }
   }
 
+  public func event(id: String) async throws -> ActivityEventRecord? {
+    let identity = try await identity()
+    let generation = ownerGeneration
+    let result = try await client.execute(
+      method: "activity.get", payload: GetRequest(id: id), identity: identity, returning: GetReply.self)
+    try checkOwner(identity, generation: generation)
+    guard let event = result.value.event else { return nil }
+    guard event.id == id else { throw ServerServiceError.invalidResponse }
+    return try event.record()
+  }
+
+  func write<Payload: Encodable & Sendable>(method: String, payload: Payload) async throws {
+    guard let pinnedOwner else { throw ServerServiceError.staleIdentity }
+    let _: ServerServiceResult<WriteReply> = try await client.execute(
+      method: method, payload: payload, identity: pinnedOwner)
+  }
+
+  private struct WriteReply: Decodable, Sendable {}
   private struct HealthRequest: Encodable, Sendable {}
   private struct RecordingHealth: Decodable, Sendable {
     let failures: UInt64

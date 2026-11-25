@@ -160,7 +160,7 @@ enum RuntimeLaunchBootstrap {
     database: AppDatabase,
     viewerDatabase: AppDatabase? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { text in
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
@@ -593,7 +593,7 @@ extension RuntimeLaunchBootstrap {
   static func recordSSHImportDiagnostic(
     _ diagnostic: SSHImportDiagnostic,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     let projection = sshImportDiagnosticProjection(diagnostic)
     let span = runtimeTraceRecorder.startSpan(
@@ -602,7 +602,7 @@ extension RuntimeLaunchBootstrap {
       status: diagnostic.result == "failed"
         ? .failed
         : diagnostic.result == "cancelled" ? .cancelled : .succeeded)
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .ssh, eventType: "ssh.import",
         severity: diagnostic.result == "failed" ? .error : .info,

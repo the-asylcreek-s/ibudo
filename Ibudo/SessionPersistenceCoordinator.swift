@@ -110,7 +110,7 @@ final class SessionPersistenceCoordinator {
   private let actionRegistry: ActionRegistry
   private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
   private let scheduler: SessionPersistenceScheduling
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
   private let now: () -> Date
   private let durablePolicy = DurableSessionActionPolicy()
@@ -139,7 +139,7 @@ final class SessionPersistenceCoordinator {
       SessionPersistenceWindowSnapshotContext()
     },
     scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     startsApplyingRestore: Bool = false,
     startsPreservingStartupRows: Bool = false,
@@ -168,7 +168,7 @@ final class SessionPersistenceCoordinator {
       SessionPersistenceWindowSnapshotContext()
     },
     scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     now: @escaping () -> Date = Date.init
   ) {
@@ -199,7 +199,7 @@ final class SessionPersistenceCoordinator {
       SessionPersistenceWindowSnapshotContext()
     },
     scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     now: @escaping () -> Date = Date.init
   ) {
@@ -855,7 +855,7 @@ final class SessionPersistenceCoordinator {
       return
     }
     let failed = status == .failed
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .storage,
         eventType: "storage.session.reset",

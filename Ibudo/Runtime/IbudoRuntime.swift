@@ -34,7 +34,7 @@ final class IbudoRuntime {
   var uploadPickerCoordinator: UploadPickerCoordinator?
   var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
-  var diagnosticsStorageMetadata: (recovery: DatabaseRecoveryState, pending: [Int])?
+  var readStorageDiagnostics: (@Sendable () async throws -> DatabaseDiagnosticsReport)?
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
@@ -117,7 +117,7 @@ final class IbudoRuntime {
   let localServer: LocalServerService
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let commandRoutingRuntime: CommandRoutingRuntime
   let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
@@ -276,7 +276,7 @@ final class IbudoRuntime {
     remoteDisplayed: OSAllocatedUnfairLock<Bool>,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     commandRoutingRuntime: CommandRoutingRuntime,
     workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,

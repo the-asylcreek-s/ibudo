@@ -22,7 +22,7 @@ struct RuntimeLaunchFoundationAssembly {
   let snippetLoader: SnippetRuntimeLoader
   let initialSnippets: [Snippet]
   let initialSnippetLoadState: SnippetsPanelLoadState
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let usageScoreCache: CommandUsageScoreCache
   let controllerReference: CommandPaletteControllerReference
   let runtimeReference: RuntimeReference

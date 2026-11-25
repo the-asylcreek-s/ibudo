@@ -63,7 +63,7 @@ final class GitHubWorkflowCoordinator {
     focusedRepoStore: GitFocusedRepoRuntimeStore,
     operationCoordinator: GitHubOperationCoordinator,
     restoration: Task<Void, Error>,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     traceRecorder: RuntimeTraceRecorder,
     backendProvider: @escaping GitHubBackendProvider = { _ in nil },
     resolveRepository: @escaping ResolveRepository = {

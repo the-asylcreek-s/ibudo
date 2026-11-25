@@ -220,3 +220,63 @@ public struct ActivityRetentionResult: Equatable, Sendable {
     self.prunedByCount = prunedByCount
   }
 }
+
+public struct ActivityEventReclassification: Equatable, Sendable {
+  public let eventID: String
+  public let expectedCategory: ActivityEventCategory
+  public let eventType: String
+  public let severity: ActivityEventSeverity
+  public let status: ActivityEventStatus
+  public let summary: String
+  public let diagnosticCode: String?
+  public let metadata: [String: ActivityMetadataValue]
+  public let message: String?
+  public let recovery: RecoveryKind?
+  public let durationMS: Int?
+
+  public init(
+    eventID: String, expectedCategory: ActivityEventCategory, eventType: String,
+    severity: ActivityEventSeverity, status: ActivityEventStatus, summary: String,
+    diagnosticCode: String? = nil, metadata: [String: ActivityMetadataValue] = [:],
+    message: String? = nil, recovery: RecoveryKind? = nil, durationMS: Int? = nil
+  ) {
+    self.eventID = eventID
+    self.expectedCategory = expectedCategory
+    self.eventType = eventType
+    self.severity = severity
+    self.status = status
+    self.summary = summary
+    self.diagnosticCode = diagnosticCode
+    self.metadata = metadata
+    self.message = message
+    self.recovery = recovery
+    self.durationMS = durationMS
+  }
+}
+
+/// Activity producers can submit from synchronous callbacks. Reads observe writes
+/// submitted before the read began.
+public protocol ActivityEventSink: Sendable {
+  func submit(_ draft: ActivityEventDraft) throws
+  func submitReclassification(_ update: ActivityEventReclassification, keepingDisplayName: Bool) throws
+  func readEvent(id: String) async throws -> ActivityEventRecord?
+  func failedDiagnostics() async throws -> [FailedActivityDiagnosticsReport]
+  func drain() async
+}
+
+extension ActivityEventSink {
+  public func submitReclassification(_ update: ActivityEventReclassification) throws {
+    try submitReclassification(update, keepingDisplayName: false)
+  }
+}
+
+extension ActivityEventReclassification {
+  public func retainingDisplayName(from record: ActivityEventRecord?) -> Self {
+    var metadata = self.metadata
+    metadata["display_name"] = record?.draft.metadata["display_name"] ?? .null
+    return Self(
+      eventID: eventID, expectedCategory: expectedCategory, eventType: eventType, severity: severity,
+      status: status, summary: summary, diagnosticCode: diagnosticCode, metadata: metadata,
+      message: message, recovery: recovery, durationMS: durationMS)
+  }
+}

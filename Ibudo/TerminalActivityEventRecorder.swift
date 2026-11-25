@@ -13,7 +13,7 @@ enum TerminalActivityEventRecorder {
     paneContentID: PaneContentID,
     paneKind: PaneKind = .terminal,
     requestedCWD: String?,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     record(
@@ -45,7 +45,7 @@ enum TerminalActivityEventRecorder {
     reportedCWD: String?,
     effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     guard let activityEventStore else {
@@ -79,7 +79,7 @@ enum TerminalActivityEventRecorder {
     effectiveCWD: String?,
     replacementPaneContentID: PaneContentID,
     processReport: TerminalProcessExitReport,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     guard let activityEventStore else {
@@ -113,7 +113,7 @@ enum TerminalActivityEventRecorder {
     effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     terminalPaneCount: Int,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     guard let activityEventStore else {
@@ -146,7 +146,7 @@ enum TerminalActivityEventRecorder {
     reportedCWD: String?,
     effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     guard let activityEventStore else {
@@ -189,7 +189,7 @@ enum TerminalActivityEventRecorder {
     effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     diagnosticCode: String,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     guard let activityEventStore else {
@@ -235,7 +235,7 @@ enum TerminalActivityEventRecorder {
     scopeType: ActivityEventScopeType,
     scopeID: String,
     metadata: [String: ActivityMetadataValue],
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     record(
@@ -277,7 +277,7 @@ enum TerminalActivityEventRecorder {
     recovery: RecoveryKind?,
     context: ActivityEventContext,
     metadata: [String: ActivityMetadataValue],
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     let span = runtimeTraceRecorder?.startSpan(

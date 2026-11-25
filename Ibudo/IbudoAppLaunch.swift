@@ -81,7 +81,8 @@ final class IbudoAppLaunch {
     self.localServer = localServer
     let localStorage = Result {
       let storage = try AppDiagnosticsBootstrap.bootstrapStorageWithTrace(
-        recorder: lifecycleRecorder, runtimeTraceRecorder: runtimeTraceRecorder)
+        recorder: lifecycleRecorder, runtimeTraceRecorder: runtimeTraceRecorder,
+        deferSummaryToOwner: !LocalTerminalServer.isRunningUnderXCTest)
       let binding = ManagedSSHServerBootstrap(
         localServer: localServer, storage: storage.result, recorder: lifecycleRecorder)
       let viewerDatabase = try ViewerDatabase.open(
@@ -110,7 +111,9 @@ final class IbudoAppLaunch {
       let (storageBootstrap, _, _) = try localStorage.get()
       try compose(
         rows: SessionStore(database: storageBootstrap.result.database).currentSessionRows(),
-        serverSessionPersistence: nil, appDelegate: appDelegate)
+        serverSessionPersistence: nil,
+        activityStore: ActivityEventStore(database: storageBootstrap.result.database),
+        appDelegate: appDelegate)
     } catch {
       recordLaunchFailure(error)
     }
@@ -119,6 +122,18 @@ final class IbudoAppLaunch {
   func loadWorkspace(appDelegate: AppDelegate) async throws {
     let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
     let service = try await localBinding.bindStorage()
+    let trace = diagnosticsRuntime.traceRecorder
+    let activityStore = ServerActivityWriter(
+      service: ServerActivityService(client: service.client, owner: service.identity),
+      onFailure: { method in
+        trace.startSpan(
+          name: "storage.activity_event.write_failed", category: .storage,
+          attributes: ["method": .string(method)]
+        ).finish(status: .failed)
+      })
+    await StorageLaunchBootstrap.recordOwnerSummary(
+      client: service.client, owner: service.identity, viewerDatabase: viewerDatabase,
+      storage: storageBootstrap.result, recorder: lifecycleRecorder)
     do {
       do {
         try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
@@ -139,7 +154,7 @@ final class IbudoAppLaunch {
           service: service, revision: loaded.value.sessionRevision,
           owner: .local(viewerDatabase: viewerDatabase), viewState: viewState,
           committedRows: committedRows),
-        appDelegate: appDelegate, loadedLayout: loaded)
+        activityStore: activityStore, appDelegate: appDelegate, loadedLayout: loaded)
       if let owner = runtime?.settingsConfiguration {
         // Exit behavior is a restart setting. Publish the same effective value the local router uses.
         let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
@@ -169,7 +184,7 @@ final class IbudoAppLaunch {
 
   private func compose(
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
-    appDelegate: AppDelegate,
+    activityStore: any ActivityEventSink, appDelegate: AppDelegate,
     loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil
   ) throws {
     let localServer = self.localServer
@@ -182,7 +197,6 @@ final class IbudoAppLaunch {
     let windowAppearanceController = self.windowAppearanceController
     let snippetEditIntentState = self.snippetEditIntentState
     let sshProfileActionPresentationState = self.sshProfileActionPresentationState
-    let activityStore = ActivityEventStore(database: storage.database)
     let sshService = ServerSSHService(client: localServer.client)
     let snippetsService = ServerSnippetsService(client: localServer.client)
     let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
@@ -221,6 +235,7 @@ final class IbudoAppLaunch {
     let sshCredentialRuntime = SSHCredentialRuntimeComposition.live(
       database: storage.database,
       keychainStore: sshCredentialKeychainStore,
+      activityEventStore: activityStore,
       refreshProfiles: {
         Task { @MainActor in sshProfileSearchRuntime.refresh() }
       },
@@ -366,7 +381,8 @@ final class IbudoAppLaunch {
       }
     )
     initializedRuntime.installActivityDiagnostics(
-      storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
+      storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan,
+      owner: loadedLayout?.cursor.identity, viewerDatabase: viewerDatabase)
     workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
       selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
       tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
@@ -512,6 +528,7 @@ final class IbudoAppLaunch {
           gitBranchInputModalCoordinator.shutdown()
           await remoteServers.finishWorkspaceSaving()
           await initializedRuntime.uploadPickerCoordinator?.shutdown()
+          await initializedRuntime.activityEventStore.drain()
           await diagnosticsRuntime.writer?.flush()
         }
         return shouldTerminate

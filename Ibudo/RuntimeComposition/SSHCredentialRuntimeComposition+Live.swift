@@ -19,6 +19,7 @@ extension SSHCredentialRuntimeComposition {
   static func live(
     database: AppDatabase,
     keychainStore: SSHCredentialKeychainStore,
+    activityEventStore: (any ActivityEventSink)? = nil,
     refreshProfiles: @escaping @Sendable () -> Void,
     diagnostics: @escaping SSHCredentialDiagnostics.Sink = { _ in },
     scheduleRepair: @escaping ScheduleRepair = { operation in
@@ -27,7 +28,7 @@ extension SSHCredentialRuntimeComposition {
   ) -> Self {
     let profileStore = SSHProfileStore(database: database)
     let credentialStore = SSHCredentialStore(database: database)
-    let activityStore = ActivityEventStore(database: database)
+    let activityStore = activityEventStore ?? ActivityEventStore(database: database)
     let coordinator = SSHCredentialCoordinator(
       storage: storageAdapter(
         profileStore: profileStore,
@@ -114,7 +115,7 @@ extension SSHCredentialRuntimeComposition {
   }
 
   private static func recordCredentialActivity(
-    _ store: ActivityEventStore, operation: String, summary: String,
+    _ store: any ActivityEventSink, operation: String, summary: String,
     profileID: UUID? = nil, displayName: String? = nil,
     result: SSHCredentialCoordinationResult, cleanupOnly: Bool = false
   ) {
@@ -124,7 +125,7 @@ extension SSHCredentialRuntimeComposition {
     let needsAttention = !succeeded || cleanupFailed || partialFailure
     let blocked = [.cancelled, .authenticationDenied, .keychainLocked, .staleProfile].contains(result.outcome)
     let detail = succeeded ? "completed" : blocked ? "not applied" : "failed"
-    _ = try? store.append(ActivityEventDraft(
+    try? store.submit(ActivityEventDraft(
       category: .ssh, eventType: "ssh.profile.\(operation)",
       severity: succeeded ? (needsAttention ? .warning : .info) : blocked ? .warning : .error,
       status: succeeded ? .succeeded : blocked ? .blocked : .failed,

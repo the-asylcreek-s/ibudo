@@ -14,7 +14,7 @@ import (
 
 const hostActivityPendingLimit = 256
 
-// Only owners call this API. Transport deliberately exposes no append method.
+// Server producers use this API. Direct GUI writes use the separate typed RPCs.
 // Summaries use operation labels and bounded display context, never commands or output.
 type hostActivityEvent struct {
 	ID             string

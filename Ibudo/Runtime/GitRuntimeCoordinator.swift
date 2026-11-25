@@ -20,7 +20,7 @@ final class GitRuntimeCoordinator {
   private let refreshCoordinator: GitRefreshCoordinator
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let runtimeTraceRecorder: RuntimeTraceRecorder
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
   private let resolveStashObjectID: StashObjectIDResolver
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator?
   let acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring?
@@ -53,7 +53,7 @@ final class GitRuntimeCoordinator {
     refreshCoordinator: GitRefreshCoordinator,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator? = nil,
     acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil,
     resolveStashObjectID: @escaping StashObjectIDResolver = { repoRoot, selector, requestID in
@@ -736,7 +736,7 @@ final class GitRuntimeCoordinator {
         diagnosticCode: unavailable.diagnosticCode
       )
     ).finish(status: .failed)
-    _ = try? activityEventStore?.append(
+    try? activityEventStore?.submit(
       ActivityEventDraft(
         category: .git,
         eventType: "git.changes_pane.open.unavailable",
@@ -770,7 +770,7 @@ final class GitRuntimeCoordinator {
         diagnosticCode: failure.diagnostic.diagnosticCode
       )
     ).finish(status: .failed)
-    _ = try? activityEventStore?.append(
+    try? activityEventStore?.submit(
       ActivityEventDraft(
         category: .git,
         eventType: "git.changes_pane.open.failed",

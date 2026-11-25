@@ -12,9 +12,18 @@ public struct DatabaseSummaryStore: Sendable {
   public static let defaultKnownTables = DatabaseDiagnosticsReport.knownTables
 
   private let database: AppDatabase
+  private let knownTables: [String]
+
+  public static let viewerTables = ["command_usage", "github_cache", "file_tree_index", "search_records"]
 
   public init(database: AppDatabase) {
     self.database = database
+    knownTables = Self.defaultKnownTables
+  }
+
+  public init(viewerDatabase: AppDatabase) {
+    database = viewerDatabase
+    knownTables = Self.viewerTables
   }
 
   public func launchSummary() throws -> DatabaseSummary {
@@ -23,7 +32,7 @@ public struct DatabaseSummaryStore: Sendable {
         db,
         sql: "SELECT version FROM schema_migrations ORDER BY version"
       )
-      let tableCount = try Self.defaultKnownTables.filter { try db.tableExists($0) }.count
+      let tableCount = try knownTables.filter { try db.tableExists($0) }.count
 
       return DatabaseSummary(
         schemaVersion: appliedMigrationVersions.max() ?? 0,
@@ -54,10 +63,14 @@ public struct DatabaseSummaryStore: Sendable {
     }
   }
 
+  public func rowCounts() async throws -> [String: Int] {
+    try await database.queue.read { db in try rowCounts(in: db) }
+  }
+
   private func rowCounts(in db: Database) throws -> [String: Int] {
     var counts: [String: Int] = [:]
 
-    for tableName in Self.defaultKnownTables {
+    for tableName in knownTables {
       guard try db.tableExists(tableName) else {
         continue
       }

@@ -223,7 +223,7 @@ extension CommandRoutingLaunchBootstrap {
 
   struct CommandPaletteTraceDependencies {
     let commandRoutingRuntime: CommandRoutingRuntime
-    let activityEventStore: ActivityEventStore
+    let activityEventStore: any ActivityEventSink
     let runtimeTraceRecorder: RuntimeTraceRecorder
     let postDispatchObserver: ActionPostDispatchObserver?
   }

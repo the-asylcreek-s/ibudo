@@ -471,6 +471,7 @@ targets:
           - Diagnostics/ActivityDiagnosticsOwnerTests.swift
           - Diagnostics/SSHImagePasteOwnerTests.swift
           - Diagnostics/UploadActivityOwnerTests.swift
+          - Diagnostics/ServerActivityQuitTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
@@ -854,6 +855,7 @@ targets:
       - IbudoTests/Diagnostics/ActivityDiagnosticsOwnerTests.swift
       - IbudoTests/Diagnostics/SSHImagePasteOwnerTests.swift
       - IbudoTests/Diagnostics/UploadActivityOwnerTests.swift
+      - IbudoTests/Diagnostics/ServerActivityQuitTests.swift
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/WorkspaceTabReorderReportingTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
