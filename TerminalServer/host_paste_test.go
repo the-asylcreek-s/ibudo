@@ -157,3 +157,33 @@ func TestHostPasteSweepsAgedBatchesAfterRestart(t *testing.T) {
 		t.Fatalf("new staging request kept an expired batch: %v", err)
 	}
 }
+
+func TestHostPasteSealKeepsAFileNamedLikeTheMarker(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	s, _ := uploadTestServer(t)
+	stage := pasteTestCall(t, s, "begin", map[string]any{"terminalID": "upload", "kind": "files", "count": 1}, "")
+	data := []byte("clipboard file")
+	id := uploadTestCall(t, s, "begin", map[string]any{
+		"terminalID": "upload", "stageID": stage.ID, "name": ".IBUDO-PASTE-SEALED", "size": len(data), "collision": "keepBoth",
+	}, "").ID
+	uploadTestCall(t, s, "append", map[string]any{"id": id, "offset": 0, "data": data}, "")
+	r := uploadTestCall(t, s, "commit", map[string]any{"id": id, "digest": fmt.Sprintf("%x", sha256.Sum256(data))}, "")
+	pasteTestCall(t, s, "finish", map[string]any{"id": stage.ID, "disposition": "keep"}, "")
+	if got, err := os.ReadFile(r.Path); err != nil || string(got) != string(data) {
+		t.Fatalf("sealing changed the staged file %q: %q (%v)", r.Path, got, err)
+	}
+}
+
+func TestHostUploadAbandonRemovesPartials(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	s, _ := uploadTestServer(t)
+	stage := pasteTestCall(t, s, "begin", map[string]any{"terminalID": "upload", "kind": "files", "count": 1}, "")
+	uploadTestCall(t, s, "begin", map[string]any{
+		"terminalID": "upload", "stageID": stage.ID, "name": "big", "size": 5, "collision": "keepBoth",
+	}, "")
+	s.host.uploads.abandon()
+	entries, err := os.ReadDir(stage.Directory)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("abandoned upload left entries: %v (%v)", entries, err)
+	}
+}

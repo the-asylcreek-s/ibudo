@@ -996,6 +996,7 @@ func main() {
 		if protectedListener != nil {
 			protectedListener.Close()
 		}
+		s.host.uploads.abandon()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// A server stop loses shells; it is not a pane's ordinary process exit.

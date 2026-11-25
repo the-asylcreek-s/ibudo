@@ -98,9 +98,11 @@ func (h *hostServices) executePaste(ctx context.Context, op string, payload json
 			return nil, "terminal_unavailable"
 		}
 		defer unlock()
-		if err := folder.WriteFile(hostPasteMarker, nil, 0600); err != nil {
+		marker, err := folder.OpenFile(hostPasteMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
 			return nil, "write_failed"
 		}
+		marker.Close()
 		now := time.Now()
 		if err := folder.Chtimes(".", now, now); err != nil {
 			_ = folder.Remove(hostPasteMarker)

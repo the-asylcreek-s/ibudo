@@ -29,10 +29,19 @@ func publishHostUpload(root *os.Root, partial, name, policy string, staged bool)
 		if attempt > 0 {
 			candidate = numberedHostUploadName(name, attempt)
 		}
-		if staged && candidate == hostPasteMarker {
+		// APFS names are case-insensitive by default, so a differently cased name would collide with the marker.
+		if staged && strings.EqualFold(candidate, hostPasteMarker) {
 			continue
 		}
 		err := root.Link(partial, candidate)
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			// Volumes without hard links (exFAT, for example): rename only into a free name.
+			if _, statErr := root.Lstat(candidate); errors.Is(statErr, os.ErrNotExist) {
+				err = root.Rename(partial, candidate)
+			} else if statErr == nil {
+				err = os.ErrExist
+			}
+		}
 		if err == nil {
 			return candidate, "published", ""
 		}

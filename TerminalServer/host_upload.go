@@ -309,6 +309,16 @@ func (u *hostUpload) cleanup(published bool) {
 	u.file, u.root, u.hash = nil, nil, nil
 }
 
+// abandon removes the partial files of every active upload. Graceful shutdown calls it
+// before taking the server lock, since upload commits take that lock under x.mu.
+func (x *hostUploads) abandon() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, u := range x.active {
+		x.finish(u, "failed", "server_stopping")
+	}
+}
+
 func (x *hostUploads) remove(u *hostUpload) {
 	u.cleanup(false)
 	u.timer.Stop()
