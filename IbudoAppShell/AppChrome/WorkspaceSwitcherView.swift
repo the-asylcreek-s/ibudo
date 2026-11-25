@@ -398,9 +398,6 @@ private struct WorkspaceSwitcherMenu: View {
           .foregroundStyle(serverColor ?? AppChromeStyle.secondaryText)
           .frame(width: AppChromeStyle.toolbarIconSize)
           .accessibilityHidden(true)
-        if isRemote {
-          WorkspaceSwitcherStatusDot(status: section.status)
-        }
         Text(section.name)
           .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
           .foregroundStyle(AppChromeStyle.primaryText)
@@ -499,24 +496,5 @@ private struct WorkspaceSwitcherMenu: View {
     .disabled(!enabled)
     .pointingHandCursor()
     .onHover { if $0 && enabled { highlightedEntry = entry } }
-  }
-}
-
-private struct WorkspaceSwitcherStatusDot: View {
-  let status: WorkspaceSwitcherSection.Status
-
-  var body: some View {
-    Group {
-      if status == .connected {
-        Circle().fill(IbudoTheme.accent)
-      } else {
-        Circle().strokeBorder(AppChromeStyle.secondaryText)
-      }
-    }
-    .frame(
-      width: AppChromeStyle.workspaceSwitcherStatusDotSize,
-      height: AppChromeStyle.workspaceSwitcherStatusDotSize
-    )
-    .accessibilityHidden(true)
   }
 }

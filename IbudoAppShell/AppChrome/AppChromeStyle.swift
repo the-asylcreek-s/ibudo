@@ -27,7 +27,6 @@ enum AppChromeStyle {
   static let workspaceTabTitleFontSize: CGFloat = 13
   static let workspaceSwitcherIndexWidth: CGFloat = 18
   static let workspaceSwitcherChevronWidth: CGFloat = 12
-  static let workspaceSwitcherStatusDotSize: CGFloat = 6
   static let workspaceSwitcherItemSpacing: CGFloat = 7
   static let workspaceSwitcherHorizontalPadding: CGFloat = 8
   static let workspaceSwitcherPopoverWidth: CGFloat = 240
