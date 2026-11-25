@@ -185,7 +185,7 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(fixture.writer.revision, "saved")
   }
 
-  func testReplayedDragKeepsItsSlotWhenTheSelectedDestinationPaneMovedAway() async throws {
+  func testReplayedDragFollowsItsDestinationPanesAndRefusesWhenTheySplitUp() async throws {
     let fixture = try await Fixture(forwarded: true)
     let store = try fixture.peerStore()
     let tabs = store.selectedTabStore
@@ -198,14 +198,16 @@ extension LiveSessionLayoutTests {
     ])
     let panes = SessionLayoutActionReplay.destinationPanes(in: request, store: store)
     XCTAssertEqual(panes, ["pane-b", "pane-c"])
+    let unchanged = try SessionLayoutActionReplay.resolvingDestination(
+      in: request, through: panes, store: store)
+    XCTAssertEqual(unchanged.payload["target_slot_id"], .string("stable-slot-b"))
 
-    // A peer moves the selected pane out; the slot the user dropped on still holds pane-c.
+    // A peer moves one destination pane out, so either slot could be the one the user meant.
     XCTAssertEqual(
       tabs.movePaneContent("pane-b", to: "stable-slot-a", in: "tab-a"),
       .moved(paneContentID: "pane-b", targetSlotID: "stable-slot-a"))
-    let resolved = try SessionLayoutActionReplay.resolvingDestination(
-      in: request, through: panes, store: store)
-    XCTAssertEqual(resolved.payload["target_slot_id"], .string("stable-slot-b"))
+    XCTAssertThrowsError(
+      try SessionLayoutActionReplay.resolvingDestination(in: request, through: panes, store: store))
     try await fixture.stop()
   }
 

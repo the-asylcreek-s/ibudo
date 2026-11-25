@@ -37,13 +37,10 @@ enum SessionLayoutActionReplay {
     guard slotTargetIDs.contains(request.id) else { return request }
     let tab = addressedTab(in: request, store: store)
     let slots = tab?.layoutState.slotRecords ?? []
-    let holdsDestination = { (slot: PaneSlotRecord) in !panes.isDisjoint(with: slot.contentIDs) }
-    // The original slot wins while it still holds a destination pane; otherwise follow those panes,
-    // for example into a slot reminted after a peer took the original ID.
-    let candidates = slots.filter(holdsDestination)
-    let slot =
-      candidates.first { $0.id.rawValue == value("target_slot_id", request) }
-      ?? (candidates.count == 1 ? candidates.first : nil)
+    // Follow the panes the user dropped onto, for example into a slot reminted after a peer took
+    // the original ID. Once they are spread over several slots the intended one is unknown.
+    let candidates = slots.filter { !panes.isDisjoint(with: $0.contentIDs) }
+    let slot = candidates.count == 1 ? candidates.first : nil
     guard let slot, let sourceID = value("pane_id", request),
       tab?.paneContents.contains(where: { $0.id.rawValue == sourceID }) == true
     else {
