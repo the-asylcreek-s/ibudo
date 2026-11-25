@@ -138,6 +138,7 @@ final class IbudoRuntime {
     executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
   let gitHubHTTPExecutor: any GitHubHTTPExecuting
   let gitHubBackendProvider: GitHubBackendProvider
+  let gitHubOwnerMutation: GitHubOwnerMutationWorkflow?
   let gitCommandRunner: any GitCommandRunning
   let gitHubRestoration: Task<Void, Error>
   let gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference
@@ -174,6 +175,7 @@ final class IbudoRuntime {
         repository: repository, number: number)
     },
     reconcileUnresolved: gitHubReconcileUnresolved,
+    ownerMutation: gitHubOwnerMutation,
     executorReference: gitHubWorkflowExecutorReference,
     browserHandoff: { [unowned self] in
       GitHubBrowserHandoff(
@@ -200,6 +202,7 @@ final class IbudoRuntime {
     runCleanup: gitHubRunCleanup,
     focusedRepoStore: gitFocusedRepoRuntimeStore,
     lifecycleTestSeam: gitHubWorkflowLifecycleTestSeam,
+    ownerMutation: gitHubOwnerMutation,
     backendProvider: gitHubBackendProvider,
     runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
@@ -299,6 +302,7 @@ final class IbudoRuntime {
     gitRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring,
     gitHubHTTPExecutor: any GitHubHTTPExecuting,
     gitHubBackendProvider: @escaping GitHubBackendProvider = { _ in nil },
+    gitHubOwnerMutation: GitHubOwnerMutationWorkflow? = nil,
     gitCommandRunner: any GitCommandRunning,
     gitHubRestoration: Task<Void, Error>,
     gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference,
@@ -370,6 +374,7 @@ final class IbudoRuntime {
     self.gitOperationQueue = gitOperationQueue
     self.gitHubHTTPExecutor = gitHubHTTPExecutor
     self.gitHubBackendProvider = gitHubBackendProvider
+    self.gitHubOwnerMutation = gitHubOwnerMutation
     self.gitCommandRunner = gitCommandRunner
     self.gitHubRestoration = gitHubRestoration
     self.gitHubWorkflowExecutorReference = gitHubWorkflowExecutorReference

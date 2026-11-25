@@ -9,6 +9,8 @@ public enum GitHubPullRequestMutationFailure: Equatable, Sendable {
   case stalePresentation
   case commandNotStarted
   case persistenceFailed
+  case ownerUpgradeRequired
+  case ownerOperationExcluded
 }
 
 public enum GitHubPullRequestMutationAppliedKind: Equatable, Sendable {
@@ -60,6 +62,7 @@ public actor GitHubPullRequestMutationService {
   private let readAuthority: ReadAuthority
   private let refresh: Refresh
   private let runCleanup: RunCleanup?
+  private let ownerMutation: GitHubOwnerMutationWorkflow?
 
   public init(
     executor: any GitHubHTTPExecuting, coordinator: GitHubOperationCoordinator,
@@ -68,7 +71,8 @@ public actor GitHubPullRequestMutationService {
     readDetail: @escaping ReadDetail,
     readAuthority: @escaping ReadAuthority,
     refresh: @escaping Refresh = { _ in },
-    runCleanup: RunCleanup? = nil, timeout: TimeInterval = 30
+    runCleanup: RunCleanup? = nil, timeout: TimeInterval = 30,
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil
   ) {
     self.githubService = GitHubService(executor: executor, timeout: timeout)
     self.coordinator = coordinator
@@ -78,6 +82,7 @@ public actor GitHubPullRequestMutationService {
     self.readAuthority = readAuthority
     self.refresh = refresh
     self.runCleanup = runCleanup
+    self.ownerMutation = ownerMutation
   }
 
   public func confirmClose(
@@ -132,6 +137,14 @@ public actor GitHubPullRequestMutationService {
     else {
       return .init(failure: .unavailable)
     }
+    if let ownerMutation, workingRepositoryID.endpoint == .local {
+      guard let pullRequest = ServerGitHubMutation.PullRequest(binding.presentation) else {
+        return .init(failure: .stalePresentation)
+      }
+      return await submitToOwner(
+        ownerMutation, intent: .close(number: id.number, pullRequest),
+        id: id, checkout: workingRepositoryID, operationID: operationID)
+    }
     guard
       let record = try? GitHubDurableUnresolvedMutation(
         operationID: operationID, kind: .close, target: .pullRequest(id),
@@ -181,6 +194,24 @@ public actor GitHubPullRequestMutationService {
       let intent = Self.durableMergeIntent(
         authorization: authorization, consequence: binding.consequence)
     else { return .init(failure: .operationExcluded) }
+    if let ownerMutation, workingRepositoryID.endpoint == .local {
+      guard let pullRequest = ServerGitHubMutation.PullRequest(binding.presentation) else {
+        return .init(failure: .stalePresentation)
+      }
+      let method = switch authorization {
+      case .ordinary(let method), .queueRequired(let method): method
+      }
+      let intent = ServerGitHubMutation.merge(number: id.number, .init(
+        pullRequest: pullRequest, mode: binding.consequence, method: method,
+        switchTarget: cleanupBindings?.switchTarget.map(ServerGitHubMutation.Ref.init),
+        switchRemote: cleanupBindings?.switchRemote?.remoteName,
+        switchRemoteRef: cleanupBindings?.switchRemote?.fullRef,
+        deleteLocalHead: cleanupBindings?.localHead.map(ServerGitHubMutation.Ref.init),
+        deleteRemoteHead: cleanupBindings?.remoteHead != nil))
+      return await submitToOwner(
+        ownerMutation, intent: intent, id: id, checkout: workingRepositoryID,
+        operationID: operationID, cleanup: cleanup)
+    }
     guard
       let record = try? GitHubDurableUnresolvedMutation(
         operationID: operationID, kind: .merge, target: .merge(id, head: head),
@@ -292,6 +323,35 @@ public actor GitHubPullRequestMutationService {
     return .init(
       outcome: classification.outcome, appliedKind: classification.kind,
       cleanup: cleanupProgress, cleanupSteps: cleanupSteps)
+  }
+
+  private func submitToOwner(
+    _ owner: GitHubOwnerMutationWorkflow, intent: ServerGitHubMutation,
+    id: GitHubPullRequestID, checkout: GitRepositoryID, operationID: String,
+    cleanup: GitHubMergeCleanupProgress? = nil
+  ) async -> GitHubPullRequestMutationResult {
+    do {
+      let receipt = try await owner.submit(
+        intent, repository: id.repositoryID, checkout: checkout, operationID: operationID)
+      let outcome = receipt.mutationOutcome
+      if receipt.result != nil { await refresh(id) }
+      let report = receipt.result?.outcome == .applied ? cleanup.map(receipt.cleanupReport) : nil
+      return .init(
+        outcome: outcome,
+        appliedKind: outcome == .applied
+          ? (receipt.result?.outcome == .queued ? .scheduled : .immediate) : nil,
+        cleanup: report?.progress, cleanupSteps: report?.steps ?? [])
+    } catch ServerGitHubService.Failure.upgradeRequired {
+      return .init(failure: .ownerUpgradeRequired)
+    } catch GitHubOwnerMutationWorkflow.Failure.legacyExcluded {
+      return .init(failure: .ownerOperationExcluded)
+    } catch ServerServiceError.remote(let code, _) where code == "busy" {
+      return .init(failure: .ownerOperationExcluded)
+    } catch ServerGitHubService.Failure.unconfirmed {
+      return .init(outcome: .unresolved)
+    } catch {
+      return .init(failure: .commandNotStarted)
+    }
   }
 
   private func finalMergeFactsMatch(_ binding: GitHubMergeConfirmationBinding) async -> Bool {

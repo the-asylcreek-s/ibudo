@@ -162,7 +162,7 @@ extension GitHubProductionWorkflowCoordinator {
         await self.runtimeProvider()?.gitHubWorkflowCoordinator
           .refreshMutationProjections(
             invocation.authority, appliedCreateHead: head)
-      })
+      }, ownerMutation: ownerMutation)
     await invocation.publishOperationState()
     let result = await create.submit(
       validation.authorization, title: form.title,
@@ -170,7 +170,15 @@ extension GitHubProductionWorkflowCoordinator {
       metadata: GitHubCreatePullRequestMetadata(
         reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
         labelNames: form.labelNames),
-      operationID: invocation.operationID)
+      operationID: invocation.operationID, baseObjectID: form.baseBranch?.objectID)
+    if ownerMutation != nil, repositoryID.endpoint == .local,
+      let workflow = runtimeProvider()?.gitHubWorkflowCoordinator
+    {
+      await workflow.refreshOwnerOperations(checkout: repositoryID)
+      if result.outcome == .notApplied {
+        await workflow.refreshMutationProjections(invocation.authority)
+      }
+    }
     if result.formDisposition == .clear {
       createSessions.removeValue(forKey: formID)
     } else {
@@ -379,6 +387,8 @@ extension GitHubProductionWorkflowCoordinator {
     terminationBlocked: Bool = false,
     formDisposition: GitHubCreateFormDisposition
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    if failure == .ownerUpgradeRequired { return ownerUpgradeRequired() }
+    if failure == .ownerOperationExcluded { return mutationExcluded() }
     let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
     if failure == nil, !terminationBlocked, classified == .applied,
       formDisposition == .clear
@@ -398,7 +408,8 @@ extension GitHubProductionWorkflowCoordinator {
         dispatchResult: .unavailable(
           ActionUnavailable(
             reason:
-              "The pull request was created, but GitHub did not apply all metadata. \(message)",
+              ["The pull request was created, but GitHub did not apply all metadata.", message]
+                .filter { !$0.isEmpty }.joined(separator: " "),
             diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }

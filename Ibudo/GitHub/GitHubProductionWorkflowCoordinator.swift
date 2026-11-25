@@ -24,6 +24,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   }
 
   let backendProvider: GitHubBackendProvider
+  let ownerMutation: GitHubOwnerMutationWorkflow?
   let executor: any GitHubHTTPExecuting
   let gitRunner: any GitCommandRunning
   let operationQueue: GitOperationQueue
@@ -128,10 +129,12 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     runCleanup: @escaping GitHubPullRequestMutationService.RunCleanup,
     focusedRepoStore: GitFocusedRepoRuntimeStore,
     lifecycleTestSeam: LifecycleTestSeam = LifecycleTestSeam(),
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil,
     backendProvider: @escaping GitHubBackendProvider = { _ in nil },
     runtimeProvider: @escaping RuntimeProvider
   ) {
     self.backendProvider = backendProvider
+    self.ownerMutation = ownerMutation
     self.executor = executor
     self.gitRunner = gitRunner
     self.operationQueue = operationQueue

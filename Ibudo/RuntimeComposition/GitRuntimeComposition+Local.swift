@@ -8,6 +8,7 @@ struct GitRuntimeAssembly {
   let github: GitHubRuntimePersistenceAssembly
   let githubHTTPExecutor: any GitHubHTTPExecuting
   let githubBackendProvider: GitHubBackendProvider
+  let githubOwnerMutation: GitHubOwnerMutationWorkflow?
   let gitCommandRunner: any GitCommandRunning
 }
 
@@ -29,7 +30,11 @@ extension GitRuntimeComposition {
       && inputs.stageAll == nil && inputs.unstageAll == nil && inputs.commit == nil
     let server = usesBoundExecution ? ServerGitService(client: core.localServer.client) : nil
     if let server {
-      core.localServerStartup?.didRestart.append { [weak server] in server?.forgetServer() }
+      core.localServerStartup?.didRestart.append {
+        [weak server, runtimeReference = foundation.runtimeReference] in
+        server?.forgetServer()
+        Task { await runtimeReference.runtime?.gitHubWorkflowCoordinator.ownerDidRestart() }
+      }
     }
     let runner: any GitCommandRunning =
       server.map { ServerGitCommandRunner(server: $0) } ?? GitProcessCommandRunner()
@@ -69,7 +74,14 @@ extension GitRuntimeComposition {
       cleanupLocalAdapter: cleanupLocalAdapter)
     return GitRuntimeAssembly(
       workspace: workspace, github: github, githubHTTPExecutor: githubExecutor,
-      githubBackendProvider: githubBackendProvider, gitCommandRunner: githubGitRunner)
+      githubBackendProvider: githubBackendProvider,
+      githubOwnerMutation: server.map { ownerGit in
+        GitHubOwnerMutationWorkflow(
+          client: { try await ServerGitHubService.local(git: ownerGit, repositoryID: $0) },
+          coordinator: github.operationCoordinator,
+          reconcile: { _ = await github.reconcileUnresolved($0) })
+      },
+      gitCommandRunner: githubGitRunner)
   }
 
   private static func validateCleanupBinding(
