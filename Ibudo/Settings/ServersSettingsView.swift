@@ -215,7 +215,9 @@ private struct RemoteServerSettingsRow: View {
   }
 
   private var deviceTile: some View {
-    serverDeviceTile(reportedKind: row.deviceKind, color: color?.swiftUIColor ?? .gray)
+    serverDeviceTile(
+      reportedKind: row.deviceKind, color: color?.swiftUIColor ?? .gray,
+      glyph: color?.usesDarkText == true ? .black : .white)
   }
 
   private func showColorPicker() {
@@ -262,10 +264,10 @@ private struct RemoteServerSettingsRow: View {
   }
 }
 
-private func serverDeviceTile(reportedKind: String?, color: Color = .gray) -> some View {
+private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph: Color = .white) -> some View {
   Image(systemName: ServerDeviceKind(reported: reportedKind).symbolName)
     .font(.system(size: 16, weight: .medium))
-    .foregroundStyle(.white)
+    .foregroundStyle(glyph)
     .frame(width: 32, height: 32)
     .background(color, in: RoundedRectangle(cornerRadius: 7))
 }
