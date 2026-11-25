@@ -288,6 +288,7 @@ struct PerServerConnectionTests {
       #expect(frames.map(\.op) == ["resize", "input"])
       #expect(frames.first?.cols == 60)
       #expect(frames.first?.rows == 20)
+
       #expect(frames.first?.claim == nil)
 
       session.receive(Data(#"{"type":"status","sizeOwner":false,"cols":80,"rows":24}"#.utf8))
@@ -298,23 +299,61 @@ struct PerServerConnectionTests {
       #expect(frames.first?.claim == true)
       #expect(frames.first?.cols == 60)
       #expect(frames.first?.rows == 20)
+
+      let dragged = TerminalGridMetrics(
+        columns: 55, rows: 18, widthPixels: 550, heightPixels: 360,
+        cellWidthPixels: 10, cellHeightPixels: 20)
+      session.resizeRequested(dragged, claimOwnership: true)
+      session.memory.sendInput(Data("after drag".utf8))
+      frames = try await readUntilTerminalInput(fd)
+      #expect(frames.map(\.op) == ["resize", "input"])
+      #expect(frames.first?.claim == true)
+      #expect(frames.first?.cols == 55)
+      #expect(frames.first?.rows == 18)
+
+      session.acknowledge(columns: 55, rows: 18)
+      let owner = Data(#"{"type":"status","sizeOwner":true,"cols":55,"rows":18}"#.utf8)
+      session.receive(owner)
+      var repair: Frame?
+      for _ in 0..<4 {
+        let frame = try #require(try await readFrame(fd))
+        if frame.resizeSnapshotID != nil {
+          repair = frame
+          break
+        }
+        if frame.op == "status" { session.receive(owner) }
+      }
+      #expect(repair?.op == "status")
+      #expect(repair?.cols == 55)
+      #expect(repair?.rows == 18)
     }
   }
 
   @MainActor
-  @Test(requiresPatchedGhosttyKit)
-  func forwardedOwnerRepairsOnlyTheLatestAcknowledgedGrid() async throws {
+  @Test(requiresPatchedGhosttyKit, arguments: [true, false])
+  func ownerRepairsOnlyTheLatestAcknowledgedGrid(local: Bool) async throws {
     let peer = try ForwardedPeer()
     let controller = TerminalController()
+    let connection: ServerConnection = local
+      ? .local(LocalServerService(socketPath: peer.socket.path, start: { ("fixture", false) }))
+      : .forwarded(peer.endpoint)
     let session = LocalServerTerminalSession(
-      serverConnection: .forwarded(peer.endpoint), terminalID: "shared",
+      serverConnection: connection, terminalID: "shared",
       cwd: nil, environment: [:])
     session.controller = controller
     defer {
       session.retire()
       withExtendedLifetime(controller) {}
     }
-    try await peer.finishDetachedList()
+    if local {
+      let listFD = try await peer.accept()
+      defer { close(listFD) }
+      try #require(try await readFrame(listFD)?.op == "list")
+      try send(["type": "list"], to: listFD)
+      #expect(try await readFrame(listFD) == nil)
+    } else {
+      try await peer.finishDetachedList()
+    }
     func resize(_ columns: UInt16) {
       session.resizeRequested(
         TerminalGridMetrics(
@@ -324,10 +363,10 @@ struct PerServerConnectionTests {
     }
     session.attachSurface()
     resize(80)
-    try await peer.answerInfo()
+    if !local { try await peer.answerInfo() }
     let fd = try await peer.accept()
     defer { close(fd) }
-    try await peer.answerHello(fd)
+    if !local { try await peer.answerHello(fd) }
     try #require(try await readFrame(fd)?.op == "attach")
     session.receive(Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"data":""}"#.utf8))
 

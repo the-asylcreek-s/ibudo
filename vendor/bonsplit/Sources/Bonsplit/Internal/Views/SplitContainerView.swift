@@ -4,7 +4,8 @@ import AppKit
 private var splitContainerProgrammaticSyncDepth = 0
 
 private protocol SplitDividerTracking: NSSplitViewDelegate {
-    func trackDividerDrag(_ track: () -> Void)
+    @MainActor
+    func trackDividerDrag(in splitView: NSSplitView, _ track: () -> Void)
 }
 
 private class ThemedSplitView: NSSplitView {
@@ -22,7 +23,7 @@ private class ThemedSplitView: NSSplitView {
             return
         }
         // AppKit handles mouse-up inside its divider tracking loop.
-        tracker.trackDividerDrag { super.mouseDown(with: event) }
+        tracker.trackDividerDrag(in: self) { super.mouseDown(with: event) }
     }
 }
 
@@ -479,6 +480,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         var isDragging = false
         private var isTrackingDivider = false
         private var didMoveDivider = false
+        private var didResizeDivider = false
         /// Track child node types to detect structural changes
         var firstNodeType: SplitNode.NodeType
         var secondNodeType: SplitNode.NodeType
@@ -523,6 +525,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
                 isAnimating = false
                 isDragging = false
                 didMoveDivider = false
+                didResizeDivider = false
                 firstNodeType = newState.first.nodeType
                 secondNodeType = newState.second.nodeType
                 return
@@ -532,12 +535,23 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
             splitState = newState
         }
 
-        func trackDividerDrag(_ track: () -> Void) {
+        @MainActor
+        func trackDividerDrag(in splitView: NSSplitView, _ track: () -> Void) {
+            let observers = dividerResizeObservers(in: splitView)
             isTrackingDivider = true
             didMoveDivider = false
+            didResizeDivider = false
             track()
-            isTrackingDivider = false
             isDragging = false
+            if didResizeDivider, !observers.isEmpty {
+                splitView.layoutSubtreeIfNeeded()
+                for (view, observer, previousSize) in observers
+                    where view.bounds.size != previousSize && view.isDescendant(of: splitView)
+                        && !view.isHiddenOrHasHiddenAncestor {
+                    observer.splitDividerDidResize()
+                }
+            }
+            isTrackingDivider = false
             guard didMoveDivider else { return }
             didMoveDivider = false
 #if DEBUG
@@ -546,8 +560,19 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
             onGeometryChange?(false)
         }
 
+        private func dividerResizeObservers(in view: NSView)
+            -> [(NSView, any SplitDividerResizeObserver, NSSize)] {
+            guard !view.isHidden else { return [] }
+            if let observer = view as? any SplitDividerResizeObserver {
+                return [(view, observer, view.bounds.size)]
+            }
+            return view.subviews.flatMap { dividerResizeObservers(in: $0) }
+        }
+
         func updateDraggedDividerPosition(_ position: CGFloat) {
             lastAppliedPosition = position
+            // Snapping can preserve the saved ratio even when a pane changed size.
+            didResizeDivider = true
             guard splitState.dividerPosition != position else { return }
             didMoveDivider = true
             splitState.dividerPosition = position
