@@ -17,6 +17,7 @@ final class TerminalExitRouter {
   private let bootstrap: TerminalRuntimeBootstrap
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  private let fallbackCWD: String
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: ActivityEventStore?
   private let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
@@ -29,6 +30,7 @@ final class TerminalExitRouter {
     bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy,
     runtimeTraceRecorder: RuntimeTraceRecorder,
+    fallbackCWD: String = NSHomeDirectory(),
     activityEventStore: ActivityEventStore? = nil,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
@@ -54,6 +56,7 @@ final class TerminalExitRouter {
     self.bootstrap = bootstrap
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.lastPaneExitPolicy = lastPaneExitPolicy
+    self.fallbackCWD = fallbackCWD
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
@@ -254,7 +257,7 @@ final class TerminalExitRouter {
     let ownerStore = exitContext.store
     switch ownerStore.replaceExitedTerminalWithFreshTerminal(
       paneContentID: exitContext.paneContentID,
-      requestedCWD: exitContext.effectiveCWD ?? NSHomeDirectory()
+      requestedCWD: exitContext.effectiveCWD ?? fallbackCWD
     ) {
     case .replaced(_, let newPaneContentID):
       TerminalActivityEventRecorder.recordProcessExitReplacedPane(
