@@ -8,7 +8,7 @@ import IbudoTerminalRuntime
 /// The picker keeps this owner and pane even when the viewer selects another workspace.
 @MainActor
 struct ForwardedUploadPickerTarget {
-  static let methods = HostFileUpload.methods.union([
+  nonisolated static let methods = HostFileUpload.methods.union([
     "files.upload.destination", "files.list", "files.page",
   ])
   static let unavailable = ActionUnavailable(
@@ -109,7 +109,7 @@ extension ForwardedWorkspaceGraph {
   ) -> ActionDispatchResult {
     guard let target = uploadPickerTarget(request, context: context)
     else { return .unavailable(ForwardedUploadPickerTarget.unavailable) }
-    let parent = NSApp.keyWindow ?? NSApp.mainWindow
+    let parent = NSApp.keyWindow ?? terminalRuntimeRegistry.mainWindow ?? NSApp.mainWindow
     let coordinator = forwardedUploadPicker ?? UploadPickerCoordinator(registry: terminalRuntimeRegistry)
     forwardedUploadPicker = coordinator
     Task { @MainActor [weak self] in

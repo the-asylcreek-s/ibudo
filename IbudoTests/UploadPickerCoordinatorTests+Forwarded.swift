@@ -2,8 +2,10 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoServices
-import IbudoTerminalRuntime
+import IbudoStorage
+@testable import IbudoTerminalRuntime
 import XCTest
 
 extension UploadPickerCoordinatorTests {
@@ -15,22 +17,52 @@ extension UploadPickerCoordinatorTests {
     parent.isReleasedWhenClosed = false
     parent.makeKeyAndOrderFront(nil)
     defer { parent.orderOut(nil) }
-    let fixture = ForwardedPickerService()
+    let fixture = ForwardedPickerService(rows: try SessionRestoreFixture.validTwoTabRows())
     let client = ServerServiceClient(transport: fixture)
-    let coordinator = UploadPickerCoordinator(
-      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
-    let target = makeForwardedTarget(client: client, identity: fixture.identity, isCurrent: { true })
-    await coordinator.presentForwarded(target, context: ActionContextSnapshot(), parent: parent)
-    let model = try XCTUnwrap(coordinator.model)
+    let handshake = try await client.handshake()
+    let loaded = try await ServerSessionService.loadForwarded(
+      client: client, handshake: handshake, expectedEpoch: fixture.identity.epoch)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(.init(
+        socketPath: "/dev/null", pinnedServerID: fixture.identity.serverID,
+        expectedEpoch: fixture.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let graph = try ForwardedWorkspaceGraph(
+      handshake: handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+      configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: adapter, onWriteFailure: { XCTFail("\($0)") }, onOffline: {}, onReconnect: {})
+    defer { graph.retire() }
+    graph.terminalRuntimeRegistry.bindMainWindow(parent)
+    graph.isDisplayed = true
+    let context = graph.actionContext()
+    let pane = try XCTUnwrap(context.selectedPane?.id)
+    let session = try XCTUnwrap(adapter.handles[pane]?.localServerSession)
+    session.receive(Data(#"{"type":"snapshot","data":"","pid":123}"#.utf8))
+    let mismatched = ActionRequest(
+      id: "ssh.upload_files", payload: ["pane_id": .string("stale-pane")])
+    if case .unavailable = graph.dispatch(mismatched, context: context) {
+    } else {
+      XCTFail("A mismatched pane was accepted")
+    }
+    XCTAssertNil(graph.forwardedUploadPicker)
+    guard case .succeeded = graph.dispatch(ActionRequest(id: "ssh.upload_files"), context: context)
+    else { return XCTFail("Forwarded copy action refused the attached pane") }
+    let coordinator = try XCTUnwrap(graph.forwardedUploadPicker)
+    for _ in 0..<300 where coordinator.model == nil {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let calls = await fixture.calls
+    let model = try XCTUnwrap(coordinator.model, "Owner calls: \(calls)")
     XCTAssertEqual(model.source.endpoint, .local)
-    XCTAssertEqual(model.target.endpoint, .forwarded("origin"))
+    XCTAssertEqual(model.target.endpoint, .forwarded(pane))
     XCTAssertEqual(model.label(model.target.endpoint), "mini")
     for _ in 0..<1000 where model.target.children["/owner/launch"] == nil { await Task.yield() }
     XCTAssertEqual(model.target.folder, "/owner/launch")
     XCTAssertEqual(model.launchDestinationFolder, "/owner/launch")
     XCTAssertEqual(model.target.children["/owner/launch"]?.first?.path, "/owner/launch/child")
     model.chooseDestination(.local)
-    XCTAssertEqual(model.target.endpoint, .forwarded("origin"))
+    XCTAssertEqual(model.target.endpoint, .forwarded(pane))
 
     let folder = URL.temporaryDirectory.resolvingSymlinksInPath()
       .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -46,13 +78,15 @@ extension UploadPickerCoordinatorTests {
     model.upload()
     for _ in 0..<1000 where model.running { await Task.yield() }
     XCTAssertEqual(model.results.first?.error, .writeFailed)
-    // A later viewer selection must not replace the frozen destination used by retry.
+    graph.isDisplayed = false
     model.target.navigate("/another-folder")
     model.retryFailed()
     for _ in 0..<1000 where model.running { await Task.yield() }
     XCTAssertEqual(model.results.first?.result?.path, "/owner/launch/from-book.txt")
     let destinations = await fixture.destinations
     let received = await fixture.completed
+    let terminals = await fixture.terminals
+    XCTAssertEqual(terminals, [pane.rawValue, pane.rawValue, pane.rawValue])
     XCTAssertEqual(destinations, ["/owner/launch", "/owner/launch"])
     XCTAssertEqual(received, bytes)
     await coordinator.shutdown()
@@ -90,7 +124,8 @@ extension UploadPickerCoordinatorTests {
 }
 
 private actor ForwardedPickerService: ServerServiceTransport {
-  nonisolated let identity = ServerIdentity(serverID: "mini", epoch: "one")
+  nonisolated let identity: ServerIdentity
+  private let owner: OwnerPaneService?
   private let operation = UUID().uuidString
   private var input = Data()
   private var size = 0
@@ -99,13 +134,28 @@ private actor ForwardedPickerService: ServerServiceTransport {
   private(set) var calls: [String] = []
   private(set) var destinations: [String] = []
   private(set) var completed = Data()
+  private(set) var terminals: [String] = []
 
-  func exchange(_ request: Data, timeout _: TimeInterval) throws -> Data {
+  init(rows: SessionRowSnapshot? = nil) {
+    owner = rows.map { OwnerPaneService(rows: $0) }
+    identity = owner?.identity ?? ServerIdentity(serverID: "mini", epoch: "one")
+  }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
+    let method = try XCTUnwrap(call["method"] as? String)
+    if method == "server.info" {
+      var info = OwnerPaneService.info()
+      info["hostname"] = "mini"
+      info["methods"] = Array(ServerSessionService.methods.union(ForwardedUploadPickerTarget.methods))
+      return try serviceResponse(call, owner: identity, result: info)
+    }
+    if method.hasPrefix("session."), let owner {
+      return try await owner.exchange(request, timeout: timeout)
+    }
     let owner = try XCTUnwrap(call["identity"] as? [String: String])
     let arguments = try XCTUnwrap(call["payload"] as? [String: Any])
-    let method = try XCTUnwrap(call["method"] as? String)
     XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
     calls.append(method)
     var response: [String: Any] = [
@@ -117,7 +167,7 @@ private actor ForwardedPickerService: ServerServiceTransport {
     }
     switch method {
     case "files.upload.destination":
-      XCTAssertEqual(arguments["terminalID"] as? String, "origin")
+      terminals.append(try XCTUnwrap(arguments["terminalID"] as? String))
       response["result"] = ["home": "/owner", "directory": "/owner/launch", "source": "launch"]
     case "files.list":
       response["result"] = [
@@ -125,7 +175,7 @@ private actor ForwardedPickerService: ServerServiceTransport {
         "limited": false, "token": "", "pages": 0,
       ]
     case "files.upload.begin":
-      XCTAssertEqual(arguments["terminalID"] as? String, "origin")
+      terminals.append(try XCTUnwrap(arguments["terminalID"] as? String))
       XCTAssertEqual(arguments["name"] as? String, "from-book.txt")
       destinations.append(try XCTUnwrap(arguments["directory"] as? String))
       input = Data()
