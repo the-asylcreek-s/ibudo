@@ -5,6 +5,8 @@ import (
 	"bufio"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"sync"
@@ -17,6 +19,7 @@ import (
 
 type Snapshot = remotetool.Snapshot
 type Registration = remotetool.Registration
+type Request = remotetool.Request
 
 const DebugEnvironmentKey = remotetool.DebugEnvironmentKey
 
@@ -33,10 +36,10 @@ type Session struct {
 	closeOnce sync.Once
 	closed    bool
 	unroute   func()
-	snapshot  Snapshot
+	pty       remotetool.HostPTY
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch string) (*Session, error) {
+func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string, onChange func()) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -62,18 +65,21 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch string) (*Se
 		channel: channel,
 		dual:    dual,
 	}
+	if root, err := filepath.EvalSymlinks(workspace); err == nil && filepath.IsAbs(root) {
+		session.pty.Workspace = root
+	}
 	if err := session.listen(configChannel, remotetool.SessionAddress{
-		RemoteCapabilitySessionID: encode(locator[:]),
+		RemoteCapabilitySessionID: rand.Text(),
 		PaneContentID:             terminalID,
 		ConnectionGeneration:      epoch,
-	}); err != nil {
+	}, onChange); err != nil {
 		session.Close()
 		return nil, err
 	}
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress, onChange func()) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -88,7 +94,9 @@ func (s *Session) listen(config string, address remotetool.SessionAddress) error
 		if s.closed {
 			return false
 		}
-		s.snapshot = snapshot
+		if onChange != nil {
+			onChange()
+		}
 		return true
 	})
 	if err := s.service.Configure(remotetool.Configuration{Address: address, Channel: config}); err != nil {
@@ -132,9 +140,29 @@ func (s *Session) Environment() []string {
 }
 
 func (s *Session) Snapshot() Snapshot {
+	snapshot, _ := s.Observation()
+	return snapshot
+}
+
+func (s *Session) Observation() (Snapshot, time.Time) {
+	return s.service.Observation()
+}
+
+func (s *Session) Action(incarnation string, payload json.RawMessage) error {
+	var action Request
+	if remotetool.Decode(payload, &action) != nil || (action.Method != "tool.nvim.open" && action.Method != "tool.tmux.select") {
+		return errors.New("invalid_request")
+	}
+	if action.Address.RemoteCapabilitySessionID != incarnation {
+		return errors.New("stale_tool_identity")
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.snapshot
+	closed, owner := s.closed, s.pty
+	s.mu.Unlock()
+	if closed {
+		return errors.New("tool_unavailable")
+	}
+	return s.service.HostAction(action, owner)
 }
 
 func (s *Session) PublishTTY(tty string, pid int) error {
@@ -146,6 +174,7 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual)
 	if err == nil {
 		s.unroute = unroute
+		s.pty.TTY, s.pty.RouteRoot, s.pty.Dual = tty, s.root, s.dual
 	}
 	return err
 }
@@ -154,7 +183,6 @@ func (s *Session) Close() {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
 		s.closed = true
-		s.snapshot = Snapshot{}
 		s.mu.Unlock()
 		_ = s.ingress.Close()
 		if s.service != nil {

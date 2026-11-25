@@ -73,7 +73,11 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 		log.Printf("owner tool integration installation unavailable: %v", err)
 		return nil
 	}
-	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id)
+	var onChange func()
+	if s.host != nil {
+		onChange = func() { s.host.invalidate() }
+	}
+	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id, cmd.Dir, onChange)
 	if err != nil {
 		log.Printf("owner tool ingress unavailable: %v", err)
 		return nil

@@ -198,7 +198,10 @@ func provenTTYRoute(home, tty string, clientPID int) (ttyRoute, error) {
 }
 
 func readTTYRoute(home, tty string, clientPID int, dual bool) (ttyRoute, error) {
-	root := toolRoot(home)
+	return readTTYRouteInRoot(toolRoot(home), tty, clientPID, dual)
+}
+
+func readTTYRouteInRoot(root, tty string, clientPID int, dual bool) (ttyRoute, error) {
 	dir := ttyRouteDirectory(root, dual)
 	path := routePathInDirectory(dir, tty)
 	if !secureAsset(root, true) || !secureAsset(dir, true) || !secureAsset(path, false) {
@@ -225,7 +228,7 @@ func readTTYRoute(home, tty string, clientPID int, dual bool) (ttyRoute, error) 
 	if err != nil {
 		return ttyRoute{}, err
 	}
-	if _, err := remotecwd.Resolve(toolNamespace(home), parsed.LocatorHex()); err != nil {
+	if _, err := remotecwd.Resolve(filepath.Join(root, "remote-cwd-v1"), parsed.LocatorHex()); err != nil {
 		return ttyRoute{}, err
 	}
 	route.Dual = dual

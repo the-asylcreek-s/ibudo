@@ -445,3 +445,28 @@ seconds. While connected, it uses fresh Unix connections for `hello` and
 `server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
 and graceful shutdown reap the owned SSH children and remove their private
 socket directories. A daemon killed with SIGKILL can leave an orphan.
+
+### Owner terminal tools
+
+An owner server advertises `tools.read` and `tools.action` together. Its
+`server.info.tools` map optionally reports `found` or `missing` for `nvim`
+and `tmux`. Discovery does not include executable paths.
+
+`tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
+`state`, and an opaque `incarnation` when a bridge exists for that PTY.
+`available` includes the existing tool snapshot with its original revision
+and `expiresAtUnixMs`, the earliest registration expiry. `unavailable`
+omits the snapshot and expiry. Reattaching preserves the incarnation. A
+replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
+
+`tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
+The action uses the tool snapshot's address, registration ID, registration
+generation and capability ID. Supported methods are `tool.tmux.select`
+with `targetKind` and `targetID`, and `tool.nvim.open` with
+`absoluteRemotePath` and optional `openMode` (`current_window`,
+`vertical_split` or `horizontal_split`). Success returns an empty object.
+Before dispatch, the server verifies the host identity, PTY incarnation,
+registration lifetime, live foreground process or tmux client ownership,
+and action target. An unopened Neovim file must resolve to a regular file
+under the verified launch directory. Helper paths, IPC sockets, and channel
+secrets stay server-side.
