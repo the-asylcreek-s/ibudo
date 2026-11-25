@@ -22,20 +22,33 @@ extension LocalControlEndpoint {
       if workspaces.isEmpty, workspaceID != nil || tabID != nil {
         throw LocalControlRequestError(code: .targetNotFound)
       }
-      return .success(
-        requestID: request.requestID,
-        data: [
-          "context_generation": .number(Double(identity.contextGeneration)),
-          "windows": .array([
+      var data: [String: LocalControlJSONValue] = [
+        "context_generation": .number(Double(identity.contextGeneration)),
+        "windows": .array([
+          .object([
+            "handle": .string(LocalControlHandle.window("main").rawValue),
+            "focused_pane": workspaceStore.selectedWorkspace?.tabStore.selectedTab?
+              .focusState.selectedPaneContentID.map(paneHandle) ?? .null,
+            "workspaces": .array(workspaces.map { layoutWorkspace($0, tabID: tabID) }),
+          ])
+        ]),
+      ]
+      if workspaceID == nil, tabID == nil {
+        let local = workspaceInventoryLocalStore ?? workspaceStore
+        let sections = remoteServers()?.connectedWorkspaceSections(local: local)
+          ?? [local.workspaceSwitcherModel().local]
+        data["workspaces"] = .array(sections.flatMap { section in
+          section.workspaces.map { workspace in
             .object([
-              "handle": .string(LocalControlHandle.window("main").rawValue),
-              "focused_pane": workspaceStore.selectedWorkspace?.tabStore.selectedTab?
-                .focusState.selectedPaneContentID.map(paneHandle) ?? .null,
-              "workspaces": .array(workspaces.map { layoutWorkspace($0, tabID: tabID) }),
+              "workspace_id": .string(workspace.id.rawValue),
+              "name": .string(workspace.name),
+              "machine_id": .string(section.id),
+              "machine_name": .string(section.name),
             ])
-          ]),
-        ]
-      )
+          }
+        })
+      }
+      return .success(requestID: request.requestID, data: data)
     } catch let error as LocalControlRequestError {
       return failure(requestID: request.requestID, error: error)
     } catch {

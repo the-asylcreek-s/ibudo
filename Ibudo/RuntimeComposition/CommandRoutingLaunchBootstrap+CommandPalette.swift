@@ -77,6 +77,8 @@ extension CommandRoutingLaunchBootstrap {
         controller?.refreshResultsIfOpen()
         runtimeReference.runtime?.refreshSSHProfilePaneProjection()
       }
+    ControllerBuilder.observeWorkspaceSwitcher(
+      controller: controller, runtimeReference: runtimeReference)
     ComposerPaletteObservation(controller: controller, runtimeReference: runtimeReference).start()
     GitBranchPaletteObservation(
       controller: controller,
@@ -285,7 +287,7 @@ extension CommandRoutingLaunchBootstrap {
           }
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
-            query, rows: actionSource.rows(context: context),
+            query, rows: workspaceSwitcherRows() + actionSource.rows(context: context),
             usage: inputs.usageScoreCache.scores, context: context, limit: 50
           ).sections
         },

@@ -59,7 +59,9 @@ final class RemoteServersRuntime {
   func actionRoute(
     _ request: ActionRequest, context: ActionContextSnapshot
   ) -> ActionDispatcher.Route? {
-    guard !Self.appWideActionIDs.contains(request.id) else { return nil }
+    guard !Self.appWideActionIDs.contains(request.id),
+      !(request.id == "workspace.select" && request.payload["server"] != nil)
+    else { return nil }
     let offline = ForwardedWorkspaceGraph.offlineAction
     let graph: ForwardedWorkspaceGraph
     switch routedActionTarget {
@@ -172,6 +174,44 @@ final class RemoteServersRuntime {
         deviceKind: ServerDeviceKind(reported: row.deviceKind),
         color: row.color.flatMap(RemoteServerColor.init(hex:)))
     }
+  }
+
+  func connectedWorkspaceSections(local: WorkspaceStore) -> [WorkspaceSwitcherSection] {
+    [local.workspaceSwitcherModel().local] + workspaceSections.filter {
+      connectedGraph(for: $0.id) != nil
+    }
+  }
+
+  enum WorkspaceMachine {
+    case local
+    case remote(ForwardedWorkspaceGraph)
+    case unavailable(ActionUnavailable)
+  }
+
+  func workspaceMachine(named target: String) -> WorkspaceMachine {
+    if target.caseInsensitiveCompare("local") == .orderedSame { return .local }
+    let rows = snapshot?.servers ?? []
+    let ids = rows.filter { $0.installationID.caseInsensitiveCompare(target) == .orderedSame }
+    let matches = ids.isEmpty
+      ? rows.filter { $0.displayName.caseInsensitiveCompare(target) == .orderedSame }
+      : ids
+    guard let row = matches.first else {
+      return .unavailable(
+        ActionUnavailable(reason: "Unknown machine: \(target).", diagnosticCode: "unknown_server"))
+    }
+    guard matches.count == 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "More than one machine matches \(target). Use its installation ID.",
+          diagnosticCode: "ambiguous_server"))
+    }
+    guard let graph = connectedGraph(for: row.installationID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "\(row.displayName) is not connected.",
+          diagnosticCode: ForwardedWorkspaceGraph.offlineAction.diagnosticCode))
+    }
+    return .remote(graph)
   }
 
   func graph(for serverID: String) -> ForwardedWorkspaceGraph? {

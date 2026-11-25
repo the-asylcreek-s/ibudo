@@ -10,6 +10,11 @@ extension BuiltInActions {
     "workspace_id": ActionPayloadField(.string)
   ])
 
+  private static let workspaceSelectionPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_id": ActionPayloadField(.string),
+    "server": ActionPayloadField(.string, required: false),
+  ])
+
   private static let workspaceRenamePayloadSchema = ActionPayloadSchema(fields: [
     "name": ActionPayloadField(.string),
     "workspace_id": ActionPayloadField(.string),
@@ -34,7 +39,7 @@ extension BuiltInActions {
         title: "Select Workspace",
         category: .workspace,
         context: .workspace,
-        payloadSchema: workspaceIDPayloadSchema,
+        payloadSchema: workspaceSelectionPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.selectAvailability,
         handler: actions.select

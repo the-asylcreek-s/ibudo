@@ -320,6 +320,10 @@ struct LocalControlDispatchBridge {
       "pane_id": target.paneID?.rawValue,
     ]
     for key in LocalControlAddress.payloadFieldNames {
+      // A machine-qualified selection carries its destination separately from the origin address.
+      if key == "workspace_id", descriptor.id == "workspace.select", payload["server"] != nil {
+        continue
+      }
       guard descriptor.payloadSchema.fields[key] != nil else {
         continue
       }

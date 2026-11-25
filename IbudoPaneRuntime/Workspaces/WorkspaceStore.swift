@@ -1,7 +1,8 @@
 import Foundation
 import IbudoCore
+import Observation
 
-@MainActor
+@MainActor @Observable
 public final class WorkspaceStore {
   public static let defaultWorkspaceID = WorkspaceID("base")
 

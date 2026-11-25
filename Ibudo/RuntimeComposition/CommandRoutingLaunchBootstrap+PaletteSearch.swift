@@ -52,7 +52,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ graph: ForwardedWorkspaceGraph, context: RootSearchContext
   ) -> [RootSearchRow] {
     let panels = graph.panels
-    var rows = actionSource.rows(context: context)
+    var rows = workspaceSwitcherRows() + actionSource.rows(context: context)
     if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
       rows += SnippetRootSearchSource(
         snippets: panels.snippets.snippets, allowsEdit: panels.actionRefusal("snippet.edit") == nil
@@ -284,13 +284,56 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func nonFileRows(
     searchContext: RootSearchContext
   ) -> [RootSearchRow] {
-    actionSource.rows(context: searchContext)
+    workspaceSwitcherRows() + actionSource.rows(context: searchContext)
       + composerRows(context: searchContext)
       + tmuxSource.rows(context: searchContext)
       + remoteToolRows(context: searchContext)
       + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
       + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
         context: searchContext)
+  }
+
+  func workspaceSwitcherRows() -> [RootSearchRow] {
+    guard let runtime = inputs.runtimeReference.runtime else { return [] }
+    return Self.workspaceSwitcherSections(runtime).flatMap { section in
+      section.workspaces.map { workspace in
+        RootSearchRow(
+          id: "workspace:\(section.id):\(workspace.id.rawValue)",
+          kind: .action, title: "Switch to \(workspace.name)", subtitle: "Workspace on \(section.name)",
+          category: "Workspace", typeLabel: "Workspace", actionID: nil, shortcutLabel: nil,
+          primaryAction: RootSearchAction(
+            title: "Switch", actionID: "workspace.select",
+            payload: ["workspace_id": .string(workspace.id.rawValue), "server": .string(section.id)],
+            enabled: true),
+          secondaryActions: [])
+      }
+    }
+  }
+
+  private static func workspaceSwitcherSections(_ runtime: IbudoRuntime) -> [WorkspaceSwitcherSection] {
+    runtime.remoteServers.connectedWorkspaceSections(local: runtime.workspaceStore)
+  }
+
+  static func observeWorkspaceSwitcher(
+    controller: CommandPaletteController, runtimeReference: RuntimeReference
+  ) {
+    let trackedSections = controller.isOpen
+      ? runtimeReference.runtime.map(workspaceSwitcherSections) : nil
+    withObservationTracking {
+      if controller.isOpen, let runtime = runtimeReference.runtime {
+        _ = workspaceSwitcherSections(runtime)
+      }
+    } onChange: { [weak controller, weak runtimeReference] in
+      Task { @MainActor in
+        guard let controller, let runtimeReference else { return }
+        observeWorkspaceSwitcher(controller: controller, runtimeReference: runtimeReference)
+        if let trackedSections, let runtime = runtimeReference.runtime,
+          controller.isOpen, workspaceSwitcherSections(runtime) != trackedSections
+        {
+          controller.refreshResultsIfOpen()
+        }
+      }
+    }
   }
 
   func remoteToolRows(context: RootSearchContext) -> [RootSearchRow] {

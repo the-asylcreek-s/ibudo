@@ -276,8 +276,6 @@ final class ForwardedWorkspaceGraph {
     }, reload: reload)
   }
 
-  // The stores are not observable. Reading the projection's copy makes the switcher ask for
-  // the rows again after a rename, which changes neither the selection nor the tab strip.
   var switcherModel: WorkspaceSwitcherModel {
     projection.workspaceSwitcherModel ?? workspaceStore.workspaceSwitcherModel()
   }
