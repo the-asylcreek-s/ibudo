@@ -4,7 +4,7 @@ local uv = vim.uv or vim.loop
 local recovery_module = require("ibudo.recovery")
 local remote_module = require("ibudo.remote")
 local comments = require("ibudo.comments")
-local remote_loaded = false
+local helper_only = false
 local state = {
   loaded = false,
   socket_path = nil,
@@ -887,11 +887,11 @@ function M.setup()
   if state.loaded then
     return
   end
-  local remote_helper = remote_module.helper()
-  if remote_helper then
+  local remote_helper, dual = remote_module.helper()
+  if remote_helper and not dual then
     remote_module.setup(remote_helper)
     comments.setup({ capture = remote_module.capture_comment_transport })
-    remote_loaded = true
+    helper_only = true
     state.loaded = true
     return
   end
@@ -935,13 +935,16 @@ function M.setup()
 
   comments.setup({ capture = capture_comment_transport })
   begin_initial_registration()
+  if remote_helper then
+    remote_module.setup(remote_helper)
+  end
 end
 
 function M.unload()
   comments.unload()
-  if remote_loaded then
-    remote_module.unload()
-    remote_loaded = false
+  remote_module.unload()
+  if helper_only then
+    helper_only = false
     state.loaded = false
     return
   end

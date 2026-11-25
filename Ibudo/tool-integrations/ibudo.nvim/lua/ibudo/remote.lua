@@ -14,18 +14,34 @@ end
 
 function M.helper()
   local helper = vim.env.IBUDO_REMOTE_TOOL_HELPER
+  local dual_helper = vim.env.IBUDO_REMOTE_TOOL_DUAL_HELPER
   if vim.env.TMUX and vim.env.TMUX_PANE then
+    helper = helper or dual_helper
     local current_helper = vim.fn.expand(debug_plugin and "~/.ibudo/dev/tool-helper" or "~/.ibudo/tool-helper")
     if vim.fn.executable(current_helper) == 1 then
       helper = current_helper
     end
     if helper and helper ~= "" and vim.fn.executable(helper) == 1 then
-      local probe = vim.system({ helper, "internal-tool-route" }, { text = true, env = helper_environment() }):wait(2000)
+      local options = { text = true, env = helper_environment() }
+      local mode = vim.system({ helper, "internal-tool-route-mode" }, options):wait(2000)
+      if mode.code == 0 then
+        if mode.stdout == "dual" or mode.stdout == "remote" then
+          return helper, mode.stdout == "dual"
+        end
+        if mode.stdout == "unavailable" and not vim.env.IBUDO_SOCKET_PATH then
+          return helper
+        end
+        return nil
+      end
+      local probe = vim.system({ helper, "internal-tool-route" }, options):wait(2000)
       if probe.code ~= 4 then
         return helper
       end
     end
     return nil
+  end
+  if dual_helper and dual_helper ~= "" then
+    return dual_helper, true
   end
   if helper and helper ~= "" then
     return helper
@@ -110,7 +126,7 @@ local function report(session)
   end
   local request = context(session)
   local output = {}
-  local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, {
+  local started, job = pcall(vim.fn.jobstart, { session.helper, "internal-tool-report" }, {
     env = helper_environment(),
     stdout_buffered = true,
     on_stdout = function(_, lines)
@@ -137,7 +153,7 @@ local function report(session)
       end)
     end,
   })
-  if job <= 0 then
+  if not started or job <= 0 then
     return
   end
   session.job = job

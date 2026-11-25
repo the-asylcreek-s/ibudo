@@ -27,6 +27,7 @@ type Session struct {
 	root        string
 	helper      string
 	channel     string
+	dual        bool
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -35,7 +36,7 @@ type Session struct {
 	snapshot  Snapshot
 }
 
-func Start(home, helper string, debug bool, terminalID, epoch string) (*Session, error) {
+func Start(home, helper string, debug, dual bool, terminalID, epoch string) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -59,6 +60,7 @@ func Start(home, helper string, debug bool, terminalID, epoch string) (*Session,
 		root:    remotetool.OwnerToolRoot(home, debug),
 		helper:  helper,
 		channel: channel,
+		dual:    dual,
 	}
 	if err := session.listen(configChannel, remotetool.SessionAddress{
 		RemoteCapabilitySessionID: encode(locator[:]),
@@ -121,7 +123,12 @@ func (s *Session) accept() {
 }
 
 func (s *Session) Environment() []string {
-	return []string{"IBUDO_REMOTE_TOOL_HELPER=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
+	key := "IBUDO_REMOTE_TOOL_HELPER"
+	if s.dual {
+		// Plugins that predate dual registration only recognize the original key.
+		key = "IBUDO_REMOTE_TOOL_DUAL_HELPER"
+	}
+	return []string{key + "=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
 }
 
 func (s *Session) Snapshot() Snapshot {
@@ -136,7 +143,7 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid)
+	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual)
 	if err == nil {
 		s.unroute = unroute
 	}
