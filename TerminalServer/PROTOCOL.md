@@ -445,6 +445,85 @@ legacy GitHub workflow context with `local_owner_required` before dispatch.
 The verified direct GUI still has its legacy raw route. Managed SSH Git uses
 its existing helper transport.
 
+### GitHub mutation journal
+
+Direct and forwarded peers use the same five methods advertised in
+`server.info.methods`. Each call pins the installation and epoch and sends the
+canonical checkout `root` and its `repository` binding token from `git.discover`.
+All methods require ready host storage. Each method except `listUnfinished`
+also sends the client's stable `operationID` (1–128 bytes, no whitespace).
+
+| Method | Additional payload fields | Result |
+| --- | --- | --- |
+| `github.mutation.begin` | `kind` (`create`, `close`, or `merge`), `expectedHost`, `expectedRepository` (`owner/name`), and the fields below | Admitted status, or the existing status or receipt for the same operation ID and input. `operation_exists` denotes different input and `busy` denotes exclusion |
+| `github.mutation.progress` | None | Current status for the original bound checkout |
+| `github.mutation.complete` | None | Current status. An absent `result` means completion is pending |
+| `github.mutation.listUnfinished` | Omit `operationID` | `{operations: [...]}` for the GitHub repository resolved from the bound checkout, including records from its other checkouts |
+| `github.mutation.recover` | None | Current status for an operation in the resolved GitHub repository. Uses the requesting checkout for reconciliation reads or joins the active owner worker |
+
+A ref object contains `fullRef` (under `refs/heads/`) and `objectID` (Git SHA).
+Expected GitHub identities are checked against owner facts. The server selects
+the actual targets and credentials.
+
+- `create` sends `create` with `baseRef`, optional `baseObjectID`, local
+  `localRef`, a `head` ref object, the expected `headRepository` (`owner/name`),
+  `title`, optional `body` and `draft`, and
+  optional `metadata`. With an upstream, the owner uses its remote and ref.
+  Without one, send the configured `headRemote` and use the local branch name
+  for the head. Metadata contains optional `assignees`, `labels`, and
+  `reviewers` string arrays. Assignees accept `@me`. Reviewers accept logins
+  and teams in `owner/team` form.
+- `close` sends a positive PR `number`. The required `close` object pins
+  `baseRef`, `headRepository` (`owner/name`), and the `head` ref.
+- `merge` sends a positive PR `number` and `merge` with `baseRef`,
+  `headRepository`, `head`, `mode` (`immediate` or `deferred`), and
+  `method` (`merge`, `squash`, or `rebase`). Immediate merge may request
+  cleanup through `switchTarget` and `deleteLocalHead` ref objects, plus
+  `deleteRemoteHead: true`. Local deletion requires the exact PR head ref and
+  SHA. For a switch the owner uses the target's
+  upstream unless `switchRemote` and `switchRemoteRef` are supplied.
+
+For a begin payload that exceeds the 64 KiB host request envelope, use
+`ssh.exchange.begin` with `method: "github.mutation.begin"`. Stage the same JSON
+payload with the existing append/submit/status/page/release sequence. The
+exchange accepts up to 2 MiB of typed JSON and the encoded GitHub create body
+has a 1 MiB limit. After submission the operation ID can be polled directly.
+
+Status contains `operationID`, `kind`, `phase`, `revision`, `running`,
+`published`, and `cleanupCompleted` (bit 1 switch, bit 2 local deletion, bit
+4 remote deletion). Phases are `admitted`, `publish_dispatch`,
+`publish_confirmed`, `dispatch`, `confirmed`, `metadata_dispatch`,
+`cleanup_pending`, and `finished`. The terminal `result` has `outcome`
+(`applied`, `queued`, or `not_applied`) and can include
+`pullRequestNumber`, `failure`, `message`, `metadataIncomplete`, or
+`cleanupIncomplete`. A merge receipt may include `cleanupIssues` with a
+`step`, `status` (`failed` or `skipped`), `code`, and `message` for each
+cleanup issue. Step values are `switch_branch`, `delete_local_head`, and
+`delete_remote_head`.
+A create receipt with `published: true` and `outcome: "not_applied"`
+reports a successful push without a created PR.
+
+The worker survives connection loss once the intent commits. Startup and
+explicit recovery use owner reads to confirm ambiguous writes. Until evidence
+is conclusive the status remains unfinished and excludes competing operations
+for the GitHub repository. Startup uses the original checkout. Explicit recovery
+can establish the GitHub outcome from another bound checkout of the same
+GitHub repository. Cleanup requires the original checkout. If that checkout is
+gone, the applied receipt reports all remaining steps as incomplete through
+`cleanupIncomplete: true`, with previously completed steps retained in
+`cleanupCompleted`. Cleanup guard or effect failures leave the affected step
+incomplete and allow independent steps to continue. The applied receipt
+releases repository exclusion. A failed journal write or worker cancellation
+leaves unfinished cleanup available for recovery. Clients can use
+`changes.wait` to refresh status.
+Rebind the checkout after an epoch change before checking the same operation ID.
+
+For restart acceptance, set `IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE` to a file
+path in the debug server environment. After GitHub accepts a close, the worker
+pauses before committing the receipt while the file exists. Remove the file to
+let the worker finish, or restart the owner and poll after rebinding. The worker
+deadline releases the pause and gives the confirmed receipt time to commit.
+
 ### SSH credential metadata
 
 `server.info.methods` advertises the `ssh.credentials.*` methods below. Each

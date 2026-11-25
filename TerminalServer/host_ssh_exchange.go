@@ -79,6 +79,9 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 		if request.ID != "" || request.Offset != 0 || len(request.Data) != 0 || request.Size < 2 || request.Size > sshExchangeRequestLimit || !sshExchangeMethod(request.Method) {
 			return nil, "invalid_request"
 		}
+		if request.Method == "github.mutation.begin" && (h.githubMutator() == nil || request.Size > hostPayloadLimit) {
+			return nil, "invalid_request"
+		}
 		if sshCredentialExchangeMethod(request.Method) && !directOwnerGUI(ctx) {
 			return nil, "local_owner_required"
 		}
@@ -185,7 +188,7 @@ func sshExchangeMethod(method string) bool {
 		return true
 	}
 	switch method {
-	case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release":
+	case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release", "github.mutation.begin":
 		return true
 	case "ssh.tools.action", "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
@@ -242,6 +245,8 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 					result, code = h.executeSSHConnections(ctx, entry.method, entry.input)
 				} else if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
 					result, code = h.executeSSHImport(ctx, entry.method, entry.input, entry.id)
+				} else if entry.method == "github.mutation.begin" {
+					result, code = h.executeGitHubMutation(ctx, entry.method, entry.input)
 				} else if sshCredentialExchangeMethod(entry.method) {
 					result, code = h.executeSSHCredentials(ctx, entry.method, entry.input)
 				} else {

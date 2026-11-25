@@ -59,6 +59,7 @@ type hostServices struct {
 	uploads            hostUploads
 	identity           hostIdentity
 	git                *hostGit
+	githubRunners      sync.Map
 	storage            *hostStorage
 	storageRetry       sync.Mutex
 	sshExchanges       *sshExchanges
@@ -92,6 +93,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 			h.storage.startupError = errStorageUnavailable
 		}
 	}
+	h.recoverGitHubMutationsAtStartup()
 	return h, nil
 }
 
@@ -155,6 +157,9 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if h.githubReader() != nil {
 			info.Methods = append(info.Methods, hostGitHubReadMethods...)
 		}
+		if h.githubMutator() != nil {
+			info.Methods = append(info.Methods, hostGitHubMutationMethods...)
+		}
 		if h.owner != nil {
 			info.Methods = append(info.Methods, hostUploadMethods...)
 			info.Methods = append(info.Methods, "files.paste.begin", "files.paste.finish")
@@ -206,6 +211,12 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		result, code = h.git.execute(ctx, req.Method, req.Payload, !directOwnerGUI(ctx))
 		if code != "" {
 			return fail(code, "Git service: "+code)
+		}
+	case "github.mutation.begin", "github.mutation.progress", "github.mutation.complete", "github.mutation.listUnfinished", "github.mutation.recover":
+		var code string
+		result, code = h.executeGitHubMutation(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "GitHub mutation: "+code)
 		}
 	case "tools.read", "tools.action":
 		var code string

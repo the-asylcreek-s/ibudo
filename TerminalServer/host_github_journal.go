@@ -60,15 +60,19 @@ type githubMutationRequest struct {
 }
 
 type githubMutationIntent struct {
-	Version           int                   `json:"version"`
-	PullRequestNumber int                   `json:"pullRequestNumber,omitempty"`
-	BaseRef           string                `json:"baseRef,omitempty"`
-	BaseObjectID      string                `json:"baseObjectID,omitempty"`
-	HeadRepository    string                `json:"headRepository,omitempty"`
-	Head              githubMutationRef     `json:"head,omitzero"`
-	MergeMode         string                `json:"mergeMode,omitempty"`
-	MergeMethod       string                `json:"mergeMethod,omitempty"`
-	Cleanup           githubMutationCleanup `json:"cleanup,omitzero"`
+	Version                   int                   `json:"version"`
+	PullRequestNumber         int                   `json:"pullRequestNumber,omitempty"`
+	BaseRef                   string                `json:"baseRef,omitempty"`
+	BaseObjectID              string                `json:"baseObjectID,omitempty"`
+	HeadRepository            string                `json:"headRepository,omitempty"`
+	Head                      githubMutationRef     `json:"head,omitzero"`
+	MergeMode                 string                `json:"mergeMode,omitempty"`
+	MergeMethod               string                `json:"mergeMethod,omitempty"`
+	MetadataRequested         bool                  `json:"metadataRequested,omitempty"`
+	PreviousPullRequestNumber int                   `json:"previousPullRequestNumber,omitempty"`
+	CreatedPullRequestNumber  int                   `json:"createdPullRequestNumber,omitempty"`
+	DispatchStep              string                `json:"dispatchStep,omitempty"`
+	Cleanup                   githubMutationCleanup `json:"cleanup,omitzero"`
 }
 
 type githubMutationRef struct {
@@ -81,6 +85,8 @@ type githubMutationCleanup struct {
 	SwitchRemote           string            `json:"switchRemote,omitempty"`
 	SwitchRemoteRepository string            `json:"switchRemoteRepository,omitempty"`
 	SwitchRemoteRef        string            `json:"switchRemoteRef,omitempty"`
+	SwitchOriginalHead     githubMutationRef `json:"switchOriginalHead,omitzero"`
+	SwitchRemoteObjectID   string            `json:"switchRemoteObjectID,omitempty"`
 	LocalHead              githubMutationRef `json:"localHead,omitzero"`
 	DeleteRemoteHead       bool              `json:"deleteRemoteHead,omitempty"` // Uses the intent's verified head.
 }
@@ -104,9 +110,13 @@ type githubMutationRecord struct {
 }
 
 type githubMutationResult struct {
-	Outcome            string `json:"outcome"`
-	PullRequestNumber  int    `json:"pullRequestNumber,omitempty"`
-	MetadataIncomplete bool   `json:"metadataIncomplete,omitempty"`
+	Outcome            string                       `json:"outcome"`
+	Failure            string                       `json:"failure,omitempty"`
+	Message            string                       `json:"message,omitempty"`
+	PullRequestNumber  int                          `json:"pullRequestNumber,omitempty"`
+	MetadataIncomplete bool                         `json:"metadataIncomplete,omitempty"`
+	CleanupIncomplete  bool                         `json:"cleanupIncomplete,omitempty"`
+	CleanupIssues      []githubMutationCleanupIssue `json:"cleanupIssues,omitempty"`
 }
 
 var githubJournalHostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -250,18 +260,36 @@ func scanGitHubMutation(row interface{ Scan(...any) error }) (githubMutationReco
 	return record, nil
 }
 
+func (r githubMutationRequest) fingerprint() [sha256.Size]byte {
+	encoded, _ := json.Marshal(r)
+	return sha256.Sum256(encoded)
+}
+
+// Checkpoints record the next effect and its guards in the same revision as
+// the phase transition. No request content is copied into the intent.
+func (s *hostStorage) checkpointGitHubMutation(ctx context.Context, record githubMutationRecord, phase githubMutationPhase) (githubMutationRecord, error) {
+	if record.Intent == nil || phase < record.Phase || phase >= githubMutationFinished {
+		return githubMutationRecord{}, errGitHubMutationInvalid
+	}
+	intent, err := json.Marshal(record.Intent)
+	if err != nil {
+		return githubMutationRecord{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	return s.updateGitHubMutation(ctx, `
+		UPDATE github_mutations SET phase = ?1, intent = ?2, revision = revision + 1, updated_at = ?3
+		WHERE operation_id = ?4 AND revision = ?5 AND finished_at IS NULL`,
+		phase, string(intent), now, record.OperationID, record.Revision)
+}
+
 func (s *hostStorage) beginGitHubMutation(ctx context.Context, request githubMutationRequest) (githubMutationRecord, bool, error) {
 	if !request.normalize() {
 		return githubMutationRecord{}, false, errGitHubMutationInvalid
 	}
-	canonical, err := json.Marshal(request)
-	if err != nil {
-		return githubMutationRecord{}, false, err
-	}
-	fingerprint := sha256.Sum256(canonical)
+	fingerprint := request.fingerprint()
 	var record githubMutationRecord
 	admitted := false
-	err = s.withDatabase(ctx, func(db *sql.DB) error {
+	err := s.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil) // BEGIN IMMEDIATE via openHostDatabase.
 		if err != nil {
 			return err

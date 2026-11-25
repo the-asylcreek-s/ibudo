@@ -29,7 +29,7 @@ func readGit(t *testing.T, root string, args ...string) {
 	}
 }
 
-func TestReadListUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
+func TestTypedGitHubUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 	s, binding := fixture(t)
 	root := binding.Root
 	readGit(t, root, "remote", "add", "origin", "https://github.com/test/fork.git")
@@ -72,6 +72,14 @@ func TestReadListUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 		transport := &http.Transport{}
 		transport.RegisterProtocol("https", recordingGitHub(func(r *http.Request) (*http.Response, error) {
 			calls++
+			if r.Method == "PATCH" && r.URL.String() == "https://api.github.com/repos/test/base/pulls/12" {
+				var input struct{ State string }
+				if r.Header.Get("Authorization") != "Bearer owner-directory-token" ||
+					json.NewDecoder(r.Body).Decode(&input) != nil || input.State != "closed" {
+					t.Error("close request did not use the owner directory token and typed payload")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"number":12,"state":"closed"}`))}, nil
+			}
 			if r.URL.String() != "https://api.github.com/graphql" || r.Method != "POST" ||
 				r.Header.Get("Authorization") != "Bearer owner-directory-token" {
 				t.Error("unexpected destination, verb, or owner authentication")
@@ -98,6 +106,13 @@ func TestReadListUsesBoundCheckoutAndOwnerDirectoryHook(t *testing.T) {
 	request := ReadRequest{Root: root, Repository: binding.Repository, Filter: "closed", Selection: "repository"}
 	if reply, code := s.Read(ctx, "github.pr.list", request); code != "" || reply.Repository.NameWithOwner != "test/base" || calls != 1 {
 		t.Fatalf("list: %+v %q, calls=%d", reply, code, calls)
+	}
+	checkout, code := s.OpenMutationCheckout(ctx, binding.Repository, root)
+	if code != "" {
+		t.Fatal(code)
+	}
+	if ok, refusal := checkout.Close(ctx, 12); !ok || refusal != "" || calls != 2 {
+		t.Fatalf("close: ok=%t refusal=%q calls=%d", ok, refusal, calls)
 	}
 }
 

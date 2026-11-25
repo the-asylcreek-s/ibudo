@@ -23,6 +23,8 @@ HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 # Named after the app (IbudoServer, IbudoDebugServer) so Activity Monitor tells them apart.
 NAME="${EXECUTABLE_NAME}Server"
 SERVER="$HELPERS/$NAME.app"
+SERVER_BINARY=terminal-server
+[[ "$NAME" != IbudoDebugServer ]] || SERVER_BINARY=terminal-server-debug
 AGENTS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
 LABEL="$PRODUCT_BUNDLE_IDENTIFIER.server-at-login"
 AGENT="$AGENTS/$LABEL.plist"
@@ -72,7 +74,7 @@ fi
 rm -f "$STAMP"
 rm -rf "$HELPERS"
 mkdir -p "$SERVER/Contents/MacOS" "$SERVER/Contents/Frameworks" "$SERVER/Contents/Resources"
-cp "$SOURCE/IbudoTerminalServer.app/Contents/MacOS/terminal-server" "$SERVER/Contents/MacOS/$NAME"
+cp "$SOURCE/IbudoTerminalServer.app/Contents/MacOS/$SERVER_BINARY" "$SERVER/Contents/MacOS/$NAME"
 cp "$SOURCE/IbudoTerminalServer.app/Contents/Info.plist" "$SERVER/Contents/Info.plist"
 cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
 cp "$ICON" "$SOURCE/IbudoTerminalServer.app/Contents/Resources/host-tool-helper" "$SERVER/Contents/Resources/"

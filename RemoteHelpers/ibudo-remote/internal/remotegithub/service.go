@@ -48,6 +48,18 @@ func NewWithBaseline(git *remotegit.Service, provider func(context.Context) (map
 	s.baselineProvider = provider
 	return s
 }
+
+// NewWithOwnerRuntime uses the same GitHub service with a supplied owner
+// environment and HTTPS transport.
+func NewWithOwnerRuntime(git *remotegit.Service, environment func(context.Context, string) (map[string]string, error), transport func(map[string]string, string) (*http.Transport, error)) *Service {
+	s := New(git)
+	s.resolve = func(ctx context.Context, root string, _ map[string]string) (map[string]string, error) {
+		return environment(ctx, root)
+	}
+	s.transport = transport
+	return s
+}
+
 func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
