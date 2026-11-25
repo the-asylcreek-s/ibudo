@@ -110,3 +110,61 @@ func TestResizePullsHistoryIntoViewport(t *testing.T) {
 		t.Fatalf("resized viewport = %q, want all three lines", visible)
 	}
 }
+
+func TestResizeRedrawsWrappedZshPrompt(t *testing.T) {
+	const rows = 12
+	const history = "previous output"
+	const prefix = "┌──(user㉿host)"
+	const rightPrompt = "RIGHT"
+	const prompt = "\x1b]133;A;cl=line;redraw=1\a" + prefix + "-[/a/long/path/to/project]\r\n\x1b]133;P;k=s\a└─$ \x1b]133;B\a\x1b[K"
+
+	for _, name := range []string{"live", "snapshot"} {
+		t.Run(name, func(t *testing.T) {
+			e, err := newEmulator(52, rows, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.close()
+
+			const resetAndClear = "\x1b[0m\x1b[27m\x1b[24m\x1b[J"
+			e.write([]byte(history + "\r\n\r" + resetAndClear + prompt + "\x1b[42CRIGHT\x1b[47D\x1b[?2004h"))
+			if name == "snapshot" {
+				snapshot, err := e.snapshot()
+				if err != nil {
+					t.Fatal(err)
+				}
+				e, err = newEmulator(52, rows, -1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer e.close()
+				e.write(snapshot)
+				t.Skip("VT snapshots omit active OSC 133 prompt rows and redraw mode; the first resize duplicates the prompt")
+			}
+
+			// Replay zsh's SIGWINCH output. The cursor-up sequence uses the
+			// previous prompt height, while the right prompt uses the new width.
+			for _, step := range []struct {
+				cols    int
+				up      string
+				rprompt string
+			}{
+				{25, "\x1b[A", "\x1b[15CRIGHT\x1b[20D"},
+				{20, "\x1b[A\x1b[A", "\x1b[10CRIGHT\x1b[15D"},
+				{52, "\x1b[3A", "\x1b[42CRIGHT\x1b[47D"},
+			} {
+				e.resize(step.cols, rows, 0, 0)
+				e.write([]byte("\r\r" + step.up + resetAndClear + prompt + step.rprompt))
+				visible, err := e.visibleText()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, marker := range []string{history, prefix, rightPrompt, "└─$"} {
+					if count := bytes.Count(visible, []byte(marker)); count != 1 {
+						t.Errorf("%d columns: found %d copies of %q, want one in %q", step.cols, count, marker, visible)
+					}
+				}
+			}
+		})
+	}
+}

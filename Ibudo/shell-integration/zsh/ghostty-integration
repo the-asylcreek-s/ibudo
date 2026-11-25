@@ -68,12 +68,14 @@ _ibudo_ghostty_precmd() {
     if [[ -o prompt_percent ]]; then
         _ibudo_ghostty_clean_ps1=$PS1
         _ibudo_ghostty_clean_ps2=$PS2
-        PS1=$'%{\e]133;A;cl=line\a%}'"$PS1"$'%{\e]133;B\a%}'
-        PS2=$'%{\e]133;P;k=s\a%}'"$PS2"$'%{\e]133;B\a%}'
+        builtin local continuation=$'%{\e]133;P;k=s\a%}'
+        PS1=${PS1//$'\n'/$'\n'$continuation}
+        PS1=$'%{\e]133;A;cl=line;redraw=1\a%}'"$PS1"$'%{\e]133;B\a%}'
+        PS2=$continuation"$PS2"$'%{\e]133;B\a%}'
         _ibudo_ghostty_marked_ps1=$PS1
         _ibudo_ghostty_marked_ps2=$PS2
     else
-        builtin print -nru $_ibudo_ghostty_fd $'\e]133;A;cl=line\a'
+        builtin print -nru $_ibudo_ghostty_fd $'\e]133;A;cl=line;redraw=1\a'
     fi
 
     (( _ibudo_ghostty_prompt_state = 2 ))
