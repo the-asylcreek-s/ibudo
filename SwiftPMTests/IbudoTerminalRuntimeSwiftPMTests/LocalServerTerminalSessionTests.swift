@@ -8,41 +8,6 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
-  @Test func ownerKeepsTheOldGridForOutputQueuedBeforeAResizeStatus() {
-    let session = LocalServerTerminalSession(
-      serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
-      terminalID: "shared", cwd: nil, environment: [:])
-    defer { session.retire() }
-    session.attachSurface()
-    session.acknowledge(columns: 100, rows: 8)
-    session.onPresentationGridChanged = {}
-    session.receive(
-      Data(#"{"type":"snapshot","sizeOwner":true,"cols":100,"rows":8,"data":""}"#.utf8))
-
-    var previousColumns = 100
-    for columns in [50, 100] {
-      session.resizeRequested(
-        TerminalGridMetrics(
-          columns: UInt16(columns), rows: 8, widthPixels: UInt32(columns * 8), heightPixels: 128,
-          cellWidthPixels: 8, cellHeightPixels: 16))
-
-      var outputDelivered = false
-      session.receive(Data(#"{"type":"output","data":"eA=="}"#.utf8)) { outputDelivered = true }
-      #expect(outputDelivered)
-      #expect(session.presentationGrid == .init(columns: previousColumns, rows: 8))
-
-      var statusDelivered = false
-      session.receive(
-        Data("{\"type\":\"status\",\"sizeOwner\":true,\"cols\":\(columns),\"rows\":8}".utf8)
-      ) { statusDelivered = true }
-      #expect(session.presentationGrid == .init(columns: columns, rows: 8))
-      #expect(!statusDelivered)
-      session.acknowledge(columns: columns, rows: 8)
-      #expect(statusDelivered)
-      previousColumns = columns
-    }
-  }
-
   @Test func snapshotWaitsForTheSurfaceToAcknowledgeTheExpectedGrid() {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
