@@ -268,6 +268,7 @@ final class SessionPersistenceCoordinator {
       $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
     } ?? [])
     let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
+    let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
     return { [weak self] result in
       guard let self else { return }
       guard case .succeeded = result,
@@ -285,6 +286,7 @@ final class SessionPersistenceCoordinator {
       let workspaceSelection = workspaceStore?.selectedWorkspaceID
       let tabSelection = tabStore?.selectedTabID
       var selectCreatedTab = true
+      var dispatchRequest = request
       let retry = ServerSessionPersistence.Retry(prepare: {
         guard let tabStore else { return }
         selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
@@ -300,12 +302,14 @@ final class SessionPersistenceCoordinator {
           }
         }
         try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
+        dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
+          in: request, through: destinationPanes, store: workspaceStore)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
         let replay = Self.$replayRequest.withValue(replayRequest) {
           Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
-            withActionMediatedObservationSuppression(for: request) { perform(request, context) }
+            withActionMediatedObservationSuppression(for: dispatchRequest) { perform(dispatchRequest, context) }
           }
         }
         switch replay {
