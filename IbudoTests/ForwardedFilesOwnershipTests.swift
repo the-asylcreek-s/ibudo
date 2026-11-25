@@ -361,7 +361,6 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let (viewer, graph) = try await makeRuntime()
     let context = graph.actionContext()
     let request = ActionRequest(id: "ssh.upload_files")
-    // The fixture server predates files.upload.*, so the forwarded picker asks for an update.
     let updateRequired = ActionUnavailable(
       reason: "Update Ibudo on the remote server.", diagnosticCode: "remote_workspace_update_required")
     var messages: [String] = []
