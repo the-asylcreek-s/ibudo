@@ -28,6 +28,12 @@ These override the plan body where they differ. Ibudo is a personal tool (`docs/
    - **Viewer tables.** v13 does not drop the viewer tables that step 1 copies. Steps 1 and 3 ship together, and the login-started helper can upgrade before the new GUI first runs its import. `ViewerDatabase` keeps its one-time import whenever its marker is missing, reading those tables read-only from the live host database at v12 or v13. This is the only host database access Swift has in production. Dropping the tables is deferred to a later release. This replaces the "drop" part of amendment 3.
    - **Older live helper at login.** Login never restarts it, because a restart would end the user's shells. Login returns the typed upgrade-required state and skips the storage upgrade. The GUI's existing restart prompt performs the verified restart with the user's consent.
 
+12. **Probing an existing database (added after the step 3 R2 review).**
+   - **How to probe.** Go never copies the database or its journal to check the schema, and never opens a live file as `immutable`. It opens the live file writable and takes `BEGIN IMMEDIATE`, which excludes other writers. It then reads the ledger inside that transaction.
+   - **Hot journal.** SQLite's own hot-journal rollback is allowed, even for a database Go then refuses. A refused database gets no other write.
+   - **Busy and corrupt.** BUSY or LOCKED gives a retryable typed failure and never causes quarantine. Quarantine happens only on CORRUPT or NOTADB from the live file while the exclusive probe is held.
+   - This refines amendments 1 and 4: "bytes unchanged" for a refused schema now excludes SQLite's own journal recovery.
+
 ## Summary
 
 Start host storage in Go before accepting storage requests. Adopt each Mac namespace's existing database in place, preserve a SQLite snapshot for viewer import and rollback, and use the server state directory for standalone installs. Keep view state, command usage, file search, and GitHub client data in the app. Move the remaining Swift host reads and writes to typed RPCs before switching database ownership.
