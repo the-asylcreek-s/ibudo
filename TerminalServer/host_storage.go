@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/mattn/go-sqlite3"
 )
 
-const hostStorageSchemaVersion = 13
+const hostStorageSchemaVersion = 14
 
 type storageFailure string
 
@@ -205,6 +206,11 @@ func (s *hostStorage) probe(original os.FileInfo) error {
 		if err != nil {
 			return err
 		}
+	}
+	if version < 14 {
+		if err := applyHostV14(tx, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			return err
+		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
@@ -327,7 +333,8 @@ func validateHostLedger(tx *sql.Tx, version int) error {
 		}
 		if actual != expected || expected > version ||
 			(expected <= 12 && identifier != hostV12MigrationIDs[expected-1]) ||
-			(expected == 13 && identifier != hostV13MigrationID) {
+			(expected == 13 && identifier != hostV13MigrationID) ||
+			(expected == 14 && identifier != hostV14MigrationID) {
 			return errStorageInvalidLedger
 		}
 	}

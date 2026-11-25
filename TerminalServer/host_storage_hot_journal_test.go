@@ -23,9 +23,9 @@ func TestHostStorageHotJournal(t *testing.T) {
 	for _, tc := range []struct {
 		name, committedLedger, uncommittedLedger, failure string
 	}{
-		{name: "v13"},
-		{name: "newer", committedLedger: "INSERT INTO schema_migrations VALUES (14,'future','2026-01-01')",
-			uncommittedLedger: "DELETE FROM schema_migrations WHERE version=14", failure: "storage_schema_too_new"},
+		{name: "current"},
+		{name: "newer", committedLedger: "INSERT INTO schema_migrations VALUES (999,'future','2026-01-01')",
+			uncommittedLedger: "DELETE FROM schema_migrations WHERE version=999", failure: "storage_schema_too_new"},
 		{name: "below_12", committedLedger: "DELETE FROM schema_migrations WHERE version>=12",
 			uncommittedLedger: "INSERT INTO schema_migrations VALUES (12,'012_session_reset_cleanup','2026-01-01')", failure: "storage_schema_too_old"},
 	} {
@@ -179,7 +179,7 @@ func TestHostStorageInterruptedWriterProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Getenv("IBUDO_HOT_JOURNAL_HOLD") != "" {
-		if _, err := tx.Exec("INSERT INTO schema_migrations VALUES (14,'pending','2026-01-01')"); err != nil {
+		if _, err := tx.Exec("INSERT INTO schema_migrations VALUES (?,'pending','2026-01-01')", hostStorageSchemaVersion+1); err != nil {
 			t.Fatal(err)
 		}
 		fmt.Println("writer ready")

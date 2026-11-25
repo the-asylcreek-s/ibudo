@@ -55,7 +55,7 @@ func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 		t.Errorf("retry status: %+v", reply.Error)
 	} else {
 		var status hostStorageStatus
-		if err := json.Unmarshal(reply.Result, &status); err != nil || status.SchemaVersion != 13 {
+		if err := json.Unmarshal(reply.Result, &status); err != nil || status.SchemaVersion != 14 {
 			t.Errorf("retry status: %s, %v", reply.Result, err)
 		}
 	}
