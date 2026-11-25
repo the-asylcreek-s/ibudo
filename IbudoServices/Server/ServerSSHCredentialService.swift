@@ -229,9 +229,15 @@ public struct ServerSSHCredentialService: Sendable {
     _ method: String, _ request: Request, _ type: Reply.Type
   ) async throws -> Reply {
     guard let owner else { throw ServerServiceError.staleIdentity }
-    return try await SSHProfileExchange(client: client, identity: owner).execute(
-      method: "ssh.credentials.\(method)", payload: request, returning: type
-    ).value
+    let exchange = SSHProfileExchange(client: client, identity: owner)
+    do {
+      return try await exchange.execute(
+        method: "ssh.credentials.\(method)", payload: request, returning: type
+      ).value
+    } catch ServerSSHExchangeError.unconfirmed(let operationID) {
+      let receipt = try await exchange.receipt(id: operationID)
+      return try await exchange.result(receipt, returning: type).value
+    }
   }
 
   private struct Empty: Codable, Sendable {}

@@ -183,6 +183,71 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
     await owner.activity.drain()
   }
 
+  func testSaveRecoversCommittedProfileAfterLosingFirstReceiptPage() async throws {
+    try await checkSaveWithLostReceiptPages(pageFailures: 1, expectedOutcome: .saved)
+  }
+
+  func testStillUnknownSavePreservesKeychainItemReferencedByOwner() async throws {
+    try await checkSaveWithLostReceiptPages(pageFailures: 2, expectedOutcome: .profileSaveFailed)
+  }
+
+  private func checkSaveWithLostReceiptPages(
+    pageFailures: Int, expectedOutcome: SSHCredentialOutcome
+  ) async throws {
+    let bootstrap = try migratedTemporaryDatabase()
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    defer { owner.stop() }
+    try bootstrap.database.close()
+    let socket = try XCTUnwrap(owner.process.environment?["IBUDO_CREDENTIAL_FIXTURE_SOCKET"])
+    let transport = LosingCredentialReceiptPages(socketPath: socket, pageFailures: pageFailures)
+    let service = ServerSSHCredentialService(
+      client: ServerServiceClient(transport: transport), owner: try await owner.profiles.identity())
+    let security = RecordingSSHCredentialSecurityClient(deletionStatuses: [:], acceptsWrites: true)
+    let composition = SSHCredentialRuntimeComposition.live(
+      service: service, keychainStore: keychainStore(security),
+      activityEventStore: owner.activity, refreshProfiles: {})
+    let draft = try SSHProfileEditableDraft(displayName: "Lost receipt fixture", address: "fixture.invalid")
+    let request = try SSHCredentialProfileSaveRequest(
+      operation: .create(draft),
+      credentials: SSHCredentialCoordinationRequest(mutations: [
+        SSHCredentialFormMutation(purpose: .loginPassword, changeIntent: .create,
+          secret: SSHCredentialSecret(validating: "receipt-fixture-value"))
+      ]))
+
+    let result = await composition.saveWithAuthoritativeProfile(request)
+
+    let listed = try await owner.profiles.profiles().value
+    XCTAssertEqual(listed.count, 1)
+    guard case .valid(let committed) = listed.first else {
+      return XCTFail("The owner must have committed the profile before the response was lost")
+    }
+    XCTAssertEqual(result.coordinationResult.outcome, expectedOutcome)
+    if expectedOutcome == .saved {
+      XCTAssertTrue(result.coordinationResult.profileLinksCommitted)
+      XCTAssertEqual(result.authoritativeProfile, committed)
+    } else {
+      XCTAssertFalse(result.coordinationResult.profileLinksCommitted)
+      XCTAssertNil(result.authoritativeProfile)
+      XCTAssertEqual(result.coordinationResult.cleanupOutcome, .saved)
+      // Exercise repair with a pending row as well as the adopted claim in the failed save.
+      let id = try XCTUnwrap(committed.credentialLinks.first?.credentialID)
+      try await owner.service.recordPendingDeletion(id)
+      let repaired = await composition.repairPendingDeletions()
+      XCTAssertEqual(repaired.outcome, .saved)
+      let pending = try await pendingDeletionIDs(owner.service)
+      XCTAssertTrue(pending.isEmpty)
+    }
+    let id = try XCTUnwrap(committed.credentialLinks.first?.credentialID)
+    XCTAssertTrue(security.contains(id))
+    XCTAssertTrue(security.deletedIDs.isEmpty)
+    let calls = await transport.calls
+    XCTAssertEqual(calls["ssh.exchange.submit"], 1)
+    XCTAssertEqual(calls["ssh.exchange.status"], 1)
+    XCTAssertEqual(calls["ssh.exchange.page"], 2)
+    XCTAssertEqual(calls["ssh.exchange.release", default: 0], expectedOutcome == .saved ? 1 : 0)
+    await owner.activity.drain()
+  }
+
   func testRepairRetriesMissingKeychainItemAfterOwnerRestart() async throws {
     let bootstrap = try migratedTemporaryDatabase()
     let owner = try await SSHCredentialOwnerFixture(bootstrap)
@@ -580,6 +645,8 @@ private final class RecordingSSHCredentialSecurityClient: @unchecked Sendable {
 
   var replacementCount: Int { lock.withLock { replacements } }
 
+  func contains(_ id: SSHCredentialID) -> Bool { lock.withLock { items.contains(id) } }
+
   var client: SSHCredentialSecurityClient {
     SSHCredentialSecurityClient(
       add: { [self] query in
@@ -614,6 +681,32 @@ private final class RecordingSSHCredentialSecurityClient: @unchecked Sendable {
       if let status = deletionStatuses[id] { return status }
       return acceptsWrites && items.remove(id) == nil ? errSecItemNotFound : errSecSuccess
     }
+  }
+}
+
+private actor LosingCredentialReceiptPages: ServerServiceTransport {
+  private let transport: UnixServerServiceTransport
+  private var pageFailures: Int
+  private(set) var calls: [String: Int] = [:]
+
+  init(socketPath: String, pageFailures: Int) {
+    transport = UnixServerServiceTransport(socketPath: socketPath)
+    self.pageFailures = pageFailures
+  }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    struct Envelope: Decodable {
+      struct Service: Decodable { let method: String }
+      let service: Service
+    }
+    let method = try JSONDecoder().decode(Envelope.self, from: request).service.method
+    calls[method, default: 0] += 1
+    let reply = try await transport.exchange(request, timeout: timeout)
+    if method == "ssh.exchange.page", pageFailures > 0 {
+      pageFailures -= 1
+      throw ServerServiceError.disconnected
+    }
+    return reply
   }
 }
 
