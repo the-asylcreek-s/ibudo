@@ -728,6 +728,7 @@ targets:
           - SSHRemoteFilesOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDReceiptDelayProxyTests.swift
           - StorageLaunchBootstrapTests.swift
+          - ViewerStorageCompositionTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - SettingsConfigurationTests.swift
           - SettingsAppearanceTests.swift
