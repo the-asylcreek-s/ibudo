@@ -110,12 +110,13 @@ type githubMutationRecord struct {
 }
 
 type githubMutationResult struct {
-	Outcome            string `json:"outcome"`
-	Failure            string `json:"failure,omitempty"`
-	Message            string `json:"message,omitempty"`
-	PullRequestNumber  int    `json:"pullRequestNumber,omitempty"`
-	MetadataIncomplete bool   `json:"metadataIncomplete,omitempty"`
-	CleanupIncomplete  bool   `json:"cleanupIncomplete,omitempty"`
+	Outcome            string                       `json:"outcome"`
+	Failure            string                       `json:"failure,omitempty"`
+	Message            string                       `json:"message,omitempty"`
+	PullRequestNumber  int                          `json:"pullRequestNumber,omitempty"`
+	MetadataIncomplete bool                         `json:"metadataIncomplete,omitempty"`
+	CleanupIncomplete  bool                         `json:"cleanupIncomplete,omitempty"`
+	CleanupIssues      []githubMutationCleanupIssue `json:"cleanupIssues,omitempty"`
 }
 
 var githubJournalHostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

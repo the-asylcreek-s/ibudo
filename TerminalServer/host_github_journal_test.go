@@ -112,7 +112,7 @@ func TestGitHubJournalReceiptsSurviveReopenAndReleaseRepository(t *testing.T) {
 	}
 	final, err := s.finishGitHubMutation(ctx, first.OperationID, progress.Revision, outcome)
 	if err != nil || final.Revision != progress.Revision+1 || final.FinishedAt == "" ||
-		final.Phase != githubMutationFinished || final.Intent != nil || final.Result == nil || *final.Result != outcome {
+		final.Phase != githubMutationFinished || final.Intent != nil || final.Result == nil || !reflect.DeepEqual(*final.Result, outcome) {
 		t.Fatalf("finish = %+v, %v", final, err)
 	}
 	s = openHostStorage(path)

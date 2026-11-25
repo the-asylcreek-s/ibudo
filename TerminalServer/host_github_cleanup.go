@@ -10,7 +10,25 @@ import (
 	"ibudo-remote/gitrepository"
 )
 
+var errGitHubCleanupCheckpoint = errors.New("could not checkpoint GitHub cleanup")
+
+type githubMutationCleanupIssue struct {
+	Step    string `json:"step"`
+	Status  string `json:"status"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (issue *githubMutationCleanupIssue) Error() string { return issue.Message }
+
+func failedGitHubCleanup(code, message string) *githubMutationCleanupIssue {
+	return &githubMutationCleanupIssue{Status: "failed", Code: code, Message: message}
+}
+
 func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
+	if ctx.Err() != nil {
+		return
+	}
 	cleanup := w.record.Intent.Cleanup
 	result := githubMutationResult{Outcome: "applied", PullRequestNumber: number}
 	switchPending := cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0
@@ -31,151 +49,215 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 	}
 	local := w.checkout
 	if w.alternateCheckout && (switchPending || localDeletePending) {
-		release, ok := w.host.git.acquireGitHubWorkflowLease(w.record.CheckoutRoot)
-		if !ok {
-			return
-		}
-		defer release()
-		local = w.host.openOriginalGitHubCheckout(ctx, w.record)
-		if local == nil {
-			return
+		local = nil
+		if release, ok := w.host.git.acquireGitHubWorkflowLease(w.record.CheckoutRoot); ok {
+			defer release()
+			local = w.host.openOriginalGitHubCheckout(ctx, w.record)
 		}
 	}
-	if switchPending && (!w.switchBranch(ctx, local) ||
-		!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationSwitchedBranch)) {
-		return
+	localUnavailable := func() error {
+		return failedGitHubCleanup("github_cleanup_checkout_unavailable", "The original checkout is unavailable for cleanup.")
 	}
-	if localDeletePending && (!w.deleteLocalBranch(ctx, local) ||
-		!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedLocal)) {
-		return
+	steps := []struct {
+		bit     githubMutationCleanupSteps
+		name    string
+		pending bool
+		run     func() error
+	}{
+		{githubMutationSwitchedBranch, "switch_branch", switchPending, func() error {
+			if local == nil {
+				return localUnavailable()
+			}
+			return w.switchBranch(ctx, local)
+		}},
+		{githubMutationDeletedLocal, "delete_local_head", localDeletePending, func() error {
+			if cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0 {
+				return &githubMutationCleanupIssue{Status: "skipped", Code: "github_cleanup_local_delete_skipped",
+					Message: "Local deletion was skipped because the branch switch failed."}
+			}
+			if local == nil {
+				return localUnavailable()
+			}
+			return w.deleteLocalBranch(ctx, local)
+		}},
+		{githubMutationDeletedRemote, "delete_remote_head", remoteDeletePending, func() error {
+			return w.deleteRemoteBranch(ctx)
+		}},
 	}
-	if remoteDeletePending && (!w.deleteRemoteBranch(ctx) ||
-		!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedRemote)) {
-		return
+	for _, step := range steps {
+		if !step.pending {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		err := step.run()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			issue, ok := err.(*githubMutationCleanupIssue)
+			if !ok {
+				return // Leave the journal pending if the effect could not be checkpointed.
+			}
+			issue.Step = step.name
+			result.CleanupIssues = append(result.CleanupIssues, *issue)
+			continue
+		}
+		if !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|step.bit) {
+			return
+		}
 	}
-	w.finish(ctx, result)
+	if len(result.CleanupIssues) > 0 {
+		result.CleanupIncomplete = true
+		result.Message = "The pull request was merged, but some cleanup could not be completed."
+	}
+	if ctx.Err() == nil {
+		w.finish(ctx, result)
+	}
 }
 
-func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepository.GitHubMutationCheckout) bool {
+func (w *githubMutationWorker) switchBranch(ctx context.Context, c *gitrepository.GitHubMutationCheckout) error {
 	binding := &w.record.Intent.Cleanup
 	target := binding.SwitchTarget
+	guardFailed := failedGitHubCleanup("github_cleanup_switch_target_changed", "The selected switch target or worktree changed before cleanup.")
+	effectFailed := failedGitHubCleanup("github_cleanup_switch_failed", "The branch switch and fast-forward could not be confirmed.")
 	oid, worktree, ok := githubReadRef(ctx, c, target.FullRef)
 	if !ok || worktree != "" && worktree != w.record.CheckoutRoot {
-		return false
+		return guardFailed
 	}
 	current, ok := c.ReadGit(ctx, false, "symbolic-ref", "-q", "HEAD")
 	if !ok {
-		return false
+		return guardFailed
 	}
 	dirty, ok := c.ReadGit(ctx, false, "status", "--porcelain=v1", "--untracked-files=no")
-	if !ok || dirty != "" {
-		return false
+	if !ok {
+		return guardFailed
+	}
+	if dirty != "" {
+		return failedGitHubCleanup("github_cleanup_worktree_dirty", "The branch could not be switched because the worktree has uncommitted changes.")
 	}
 	remote := c.Remote(binding.SwitchRemote)
 	if remote.Host != w.record.Host || remote.NameWithOwner != binding.SwitchRemoteRepository || !c.FetchRemoteMatches(ctx, binding.SwitchRemote) {
-		return false
+		return guardFailed
 	}
 	live, code := c.Branch(ctx, remote.NameWithOwner, binding.SwitchRemoteRef)
 	if code != "" || !githubJournalObjectID(live.OID) ||
 		binding.SwitchRemoteObjectID != "" && !strings.EqualFold(live.OID, binding.SwitchRemoteObjectID) {
-		return false
+		return guardFailed
 	}
 	if binding.SwitchRemoteObjectID != "" && current == target.FullRef && strings.EqualFold(oid, live.OID) {
-		return true
+		return nil
 	}
 	if !strings.EqualFold(oid, target.ObjectID) {
-		return false
+		return guardFailed
 	}
 	if current != target.FullRef || binding.SwitchOriginalHead == (githubMutationRef{}) {
 		currentOID, _, ok := githubReadRef(ctx, c, current)
 		if !ok || !githubJournalObjectID(currentOID) {
-			return false
+			return guardFailed
 		}
 		original := githubMutationRef{FullRef: current, ObjectID: currentOID}
 		if binding.SwitchOriginalHead != (githubMutationRef{}) && binding.SwitchOriginalHead != original {
-			return false
+			return guardFailed
 		}
 		binding.SwitchOriginalHead = original
 	}
 	binding.SwitchRemoteObjectID = live.OID
 	if !w.checkpoint(ctx, githubMutationCleanupPending, "fetch_switch_target") {
-		return false
+		return errGitHubCleanupCheckpoint
 	}
 	_, fetched := c.Git(ctx, "fetch", "--no-tags", "--no-recurse-submodules", "--", binding.SwitchRemote, binding.SwitchRemoteRef)
 	if !gitHubGitSucceeded(fetched) {
-		return false
+		return effectFailed
 	}
 	fetchedOID, ok := c.ReadGit(ctx, false, "rev-parse", "--verify", "FETCH_HEAD")
 	if !ok || !strings.EqualFold(fetchedOID, live.OID) {
-		return false
+		return guardFailed
 	}
 	behind, ok := c.ReadGit(ctx, false, "rev-list", "--count", target.ObjectID, "^"+live.OID, "--")
 	if !ok || behind != "0" {
-		return false
+		return guardFailed
 	}
 	freshOID, freshWorktree, ok := githubReadRef(ctx, c, target.FullRef)
 	freshHead, headOK := c.ReadGit(ctx, false, "symbolic-ref", "-q", "HEAD")
 	if !ok || !headOK || freshHead != current || freshOID != oid || freshWorktree != worktree {
-		return false
+		return guardFailed
 	}
 	if current != target.FullRef {
 		if !w.checkpoint(ctx, githubMutationCleanupPending, "switch_branch") {
-			return false
+			return errGitHubCleanupCheckpoint
 		}
 		_, switched := c.Git(ctx, "switch", "--no-guess", "--", shortGitHubRef(target.FullRef))
 		if !gitHubGitSucceeded(switched) {
-			return false
+			return effectFailed
 		}
 	}
 	if !strings.EqualFold(oid, live.OID) {
 		if !w.checkpoint(ctx, githubMutationCleanupPending, "fast_forward") {
-			return false
+			return errGitHubCleanupCheckpoint
 		}
 		_, merged := c.Git(ctx, "merge", "--ff-only", "--", live.OID)
 		if !gitHubGitSucceeded(merged) {
-			return false
+			return effectFailed
 		}
 	}
 	oid, worktree, ok = githubReadRef(ctx, c, target.FullRef)
-	return ok && strings.EqualFold(oid, live.OID) && worktree == w.record.CheckoutRoot
+	if !ok || !strings.EqualFold(oid, live.OID) || worktree != w.record.CheckoutRoot {
+		return effectFailed
+	}
+	return nil
 }
 
-func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context, c *gitrepository.GitHubMutationCheckout) bool {
+func (w *githubMutationWorker) deleteLocalBranch(ctx context.Context, c *gitrepository.GitHubMutationCheckout) error {
 	intent := w.record.Intent
 	target := intent.Cleanup.LocalHead
+	guardFailed := failedGitHubCleanup("github_cleanup_local_head_changed", "The local branch changed before deletion or is checked out.")
 	if target.FullRef != intent.Head.FullRef || !strings.EqualFold(target.ObjectID, intent.Head.ObjectID) {
-		return false
+		return guardFailed
 	}
 	oid, worktree, ok := githubReadRef(ctx, c, target.FullRef)
 	if !ok || worktree != "" {
-		return false
+		return guardFailed
 	}
 	if oid == "" {
-		return true
+		return nil
 	}
-	if !strings.EqualFold(oid, target.ObjectID) || !w.checkpoint(ctx, githubMutationCleanupPending, "delete_local_head") {
-		return false
+	if !strings.EqualFold(oid, target.ObjectID) {
+		return guardFailed
+	}
+	if !w.checkpoint(ctx, githubMutationCleanupPending, "delete_local_head") {
+		return errGitHubCleanupCheckpoint
 	}
 	_, result := c.Git(ctx, "update-ref", "-d", target.FullRef, target.ObjectID)
-	return gitHubGitSucceeded(result)
+	if !gitHubGitSucceeded(result) {
+		return failedGitHubCleanup("github_cleanup_local_delete_failed", "Local branch deletion was not confirmed. Refresh before retrying.")
+	}
+	return nil
 }
 
-func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) bool {
+func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 	i := w.record.Intent
+	guardFailed := failedGitHubCleanup("github_cleanup_remote_head_changed", "The remote branch changed before deletion.")
 	// Never delete the PR's own base or a repository's default branch.
 	if i.HeadRepository == w.record.Repository && i.Head.FullRef == i.BaseRef {
-		return false
+		return guardFailed
 	}
 	head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
 	if code != "" {
-		return false
+		return guardFailed
 	}
 	if head.OID == "" {
-		return true
+		return nil
 	}
-	if !strings.EqualFold(head.OID, i.Head.ObjectID) || (head.DefaultRef == "" || head.DefaultRef == i.Head.FullRef) ||
-		!w.checkpoint(ctx, githubMutationCleanupPending, "delete_remote_head") {
-		return false
+	if !strings.EqualFold(head.OID, i.Head.ObjectID) || head.DefaultRef == "" || head.DefaultRef == i.Head.FullRef {
+		return guardFailed
 	}
-	return w.checkout.DeleteRemoteBranch(ctx, i.HeadRepository, i.Head.FullRef)
+	if !w.checkpoint(ctx, githubMutationCleanupPending, "delete_remote_head") {
+		return errGitHubCleanupCheckpoint
+	}
+	if !w.checkout.DeleteRemoteBranch(ctx, i.HeadRepository, i.Head.FullRef) {
+		return failedGitHubCleanup("github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying.")
+	}
+	return nil
 }

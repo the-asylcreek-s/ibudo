@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -114,7 +115,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
-	for _, mode := range []string{"immediate", "deferred", "cleanup_guard_changed"} {
+	for _, mode := range []string{"immediate", "deferred", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
 			f.git("push", "--", f.remoteDir, "topic:main")
@@ -139,6 +140,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(200, "[]")
 				case r.Method == "DELETE" && r.URL.Path == "/repos/fixture/project/git/refs/heads/topic":
 					deletes.Add(1)
+					if mode == "unconfirmed_remote_delete" {
+						return nil, io.ErrUnexpectedEOF
+					}
 					return fixtureHTTP(204, "")
 				case r.URL.Path == "/graphql" && strings.Contains(body, "mutation("):
 					merges.Add(1)
@@ -166,6 +170,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				case r.URL.Path == "/graphql" && strings.Contains(body, "statusCheckRollup"):
 					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","squashMergeAllowed":true,"pullRequest":{"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}}}}}`, f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
+					if mode == "moved_remote_head" && strings.Contains(body, "refs/heads/topic") {
+						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
+					}
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
 					if merged.Load() {
@@ -195,12 +202,31 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatal("merge did not dispatch")
 			}
 			cancel()
-			if mode == "cleanup_guard_changed" {
-				f.git("update-ref", "refs/heads/main", f.oid)
+			switch mode {
+			case "dirty_worktree":
+				if err := os.WriteFile(filepath.Join(repo.Root, "staged.txt"), []byte("uncommitted"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				f.git("add", "--", "staged.txt")
+			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
+				db, err := openHostDatabase(h.storage.databasePath, "rw")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				condition := "json_extract(NEW.intent, '$.dispatchStep') = 'fetch_switch_target'"
+				if mode == "cleanup_advance_failed" {
+					condition = "NEW.cleanup_completed != OLD.cleanup_completed"
+				}
+				if _, err := db.Exec("CREATE TRIGGER reject_cleanup BEFORE UPDATE ON github_mutations WHEN " + condition +
+					" BEGIN SELECT RAISE(ABORT, 'injected cleanup write failure'); END"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			close(release)
+			journalFailure := mode == "cleanup_checkpoint_failed" || mode == "cleanup_advance_failed"
 			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool {
-				return s.Result != nil || mode == "cleanup_guard_changed" && !s.Running && s.Phase == "cleanup_pending"
+				return s.Result != nil || journalFailure && !s.Running && s.Phase == "cleanup_pending"
 			})
 			if merges.Load() != 1 {
 				t.Fatalf("merge dispatches: %d", merges.Load())
@@ -217,16 +243,55 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if done.Result == nil || done.Result.Outcome != "queued" || deletes.Load() != 0 || done.CleanupCompleted != 0 {
 					t.Fatalf("queue receipt: %+v %+v", done, done.Result)
 				}
-			case "cleanup_guard_changed":
-				if done.Result != nil || done.Phase != "cleanup_pending" || done.CleanupCompleted != 0 ||
-					deletes.Load() != 0 || f.git("symbolic-ref", "HEAD") != "refs/heads/topic" {
-					t.Fatalf("stale cleanup guard: %+v %+v", done, done.Result)
+			case "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete":
+				if done.Result == nil || done.Result.Outcome != "applied" || !done.Result.CleanupIncomplete {
+					t.Fatalf("cleanup failure did not finish the merge: %+v %+v", done, done.Result)
 				}
-				f.git("update-ref", "refs/heads/main", f.baseOID)
+				if mode == "dirty_worktree" {
+					if done.CleanupCompleted != githubMutationDeletedRemote || deletes.Load() != 1 || f.git("symbolic-ref", "HEAD") != "refs/heads/topic" {
+						t.Fatalf("dirty switch did not preserve the worktree and continue to remote deletion: %+v, deletes=%d", done, deletes.Load())
+					}
+					issues := done.Result.CleanupIssues
+					if len(issues) != 2 || issues[0].Step != "switch_branch" || issues[0].Status != "failed" ||
+						issues[0].Code != "github_cleanup_worktree_dirty" || issues[1].Step != "delete_local_head" || issues[1].Status != "skipped" {
+						t.Fatalf("missing switch or local deletion diagnostics: %+v", issues)
+					}
+				} else {
+					var wantDeletes int32
+					code, message := "github_cleanup_remote_head_changed", "The remote branch changed before deletion."
+					if mode == "unconfirmed_remote_delete" {
+						wantDeletes = 1
+						code, message = "github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying."
+					}
+					if done.CleanupCompleted != githubMutationSwitchedBranch|githubMutationDeletedLocal || deletes.Load() != wantDeletes {
+						t.Fatalf("remote cleanup effect or prior progress: %+v, deletes=%d", done, deletes.Load())
+					}
+					issues := done.Result.CleanupIssues
+					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: "failed", Code: code, Message: message}
+					if len(issues) != 1 || issues[0] != want {
+						t.Fatalf("remote cleanup diagnostics: %+v", issues)
+					}
+				}
+				pending, err := h.storage.unfinishedGitHubMutations(context.Background(), "github.com", "fixture/project")
+				if err != nil || len(pending) != 0 {
+					t.Fatalf("finished merge retained exclusion: %+v %v", pending, err)
+				}
+			case "cleanup_checkpoint_failed", "cleanup_advance_failed":
+				if done.Result != nil || done.Phase != "cleanup_pending" || done.CleanupCompleted != 0 || deletes.Load() != 0 {
+					t.Fatalf("journal failure did not keep the row pending: %+v %+v, deletes=%d", done, done.Result, deletes.Load())
+				}
+				db, err := openHostDatabase(h.storage.databasePath, "rw")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = db.Exec("DROP TRIGGER reject_cleanup"); err != nil {
+					t.Fatal(err)
+				}
+				db.Close()
 				h, repo = f.host("cleanup-restart", true)
 				scope.Repository = repo.Token
 				recovered := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
-				if recovered.Result == nil || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 {
+				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d", recovered, recovered.Result, merges.Load(), deletes.Load())
 				}
 			}

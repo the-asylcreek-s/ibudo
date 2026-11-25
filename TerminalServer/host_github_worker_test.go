@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -261,7 +262,7 @@ func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 			}
 			f.git("remote", "remove", "origin")
 			retried := fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
-			if retried.Result == nil || *retried.Result != *receipt.Result || writes.Load() != 1 {
+			if retried.Result == nil || !reflect.DeepEqual(retried.Result, receipt.Result) || writes.Load() != 1 {
 				t.Fatalf("lost-reply retry: %+v", retried)
 			}
 			input.Number++

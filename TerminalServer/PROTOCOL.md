@@ -496,7 +496,10 @@ Status contains `operationID`, `kind`, `phase`, `revision`, `running`,
 `cleanup_pending`, and `finished`. The terminal `result` has `outcome`
 (`applied`, `queued`, or `not_applied`) and can include
 `pullRequestNumber`, `failure`, `message`, `metadataIncomplete`, or
-`cleanupIncomplete`.
+`cleanupIncomplete`. A merge receipt may include `cleanupIssues` with a
+`step`, `status` (`failed` or `skipped`), `code`, and `message` for each
+cleanup issue. Step values are `switch_branch`, `delete_local_head`, and
+`delete_remote_head`.
 A create receipt with `published: true` and `outcome: "not_applied"`
 reports a successful push without a created PR.
 
@@ -508,7 +511,11 @@ can establish the GitHub outcome from another bound checkout of the same
 GitHub repository. Cleanup requires the original checkout. If that checkout is
 gone, the applied receipt reports all remaining steps as incomplete through
 `cleanupIncomplete: true`, with previously completed steps retained in
-`cleanupCompleted`. Clients can use `changes.wait` to refresh status.
+`cleanupCompleted`. Cleanup guard or effect failures leave the affected step
+incomplete and allow independent steps to continue. The applied receipt
+releases repository exclusion. A failed journal write or worker cancellation
+leaves unfinished cleanup available for recovery. Clients can use
+`changes.wait` to refresh status.
 Rebind the checkout after an epoch change before checking the same operation ID.
 
 For restart acceptance, set `IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE` to a file
