@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"log"
-	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -29,13 +28,5 @@ func ensureServerAtLogin(namespace string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Only the owner GUI prepares the database and publishes its storage binding.
-	if _, err := os.Stat(filepath.Join(state, "storage-binding.json")); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			log.Print("local server login startup skipped: open Ibudo to set up storage")
-			return
-		}
-		log.Fatal(err)
-	}
-	runServerEnsure(socket, state, false)
+	runServerEnsure(socket, state, false, true)
 }

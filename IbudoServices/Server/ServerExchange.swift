@@ -112,11 +112,18 @@ struct ServerExchange: Sendable {
     // No submit retry: status on the same ID resolves a lost acknowledgement.
     do {
       let initial: Receipt
-      do { initial = try await call("submit", ID(id: receipt.id)) } catch {
+      do {
+        initial = try await call("submit", ID(id: receipt.id))
+      } catch is RejectedOwnerEpoch {
+        throw RejectedExchangeSubmit()
+      } catch {
         try Task.checkCancellation()
         initial = try await call("status", ID(id: receipt.id))
       }
       return try await completed(receipt.id, initial: initial)
+    } catch is RejectedExchangeSubmit {
+      await release(receipt.id)
+      throw RejectedOwnerEpoch()
     } catch {
       if mutation { throw Unconfirmed(id: receipt.id) }
       // Running reads cannot be released yet. Finish cleanup independently of

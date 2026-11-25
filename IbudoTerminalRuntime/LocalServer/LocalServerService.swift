@@ -83,7 +83,7 @@ public actor LocalServerService {
     let process = Process()
     process.executableURL = executable
     process.arguments = [mode, "--socket", socketPath, "--state-dir",
-      URL(fileURLWithPath: socketPath).deletingLastPathComponent().path]
+      URL(fileURLWithPath: socketPath).deletingLastPathComponent().path, "--mac-storage"]
     let output = Pipe()
     let errors = Pipe()
     process.standardInput = FileHandle.nullDevice

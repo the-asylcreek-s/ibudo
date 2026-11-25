@@ -139,11 +139,18 @@ struct SSHProfileExchange: Sendable {
     // an accepted write whose acknowledgement was lost.
     do {
       let initial: Receipt
-      do { initial = try await call("submit", ID(id: receipt.id)) } catch {
+      do {
+        initial = try await call("submit", ID(id: receipt.id))
+      } catch is RejectedOwnerEpoch {
+        throw RejectedExchangeSubmit()
+      } catch {
         try Task.checkCancellation()
         initial = try await call("status", ID(id: receipt.id))
       }
       return try await completed(receipt.id, received: data.count, initial: initial)
+    } catch is RejectedExchangeSubmit {
+      await release(receipt.id)
+      throw RejectedOwnerEpoch()
     } catch {
       guard isReadOnly(method) else {
         throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id)

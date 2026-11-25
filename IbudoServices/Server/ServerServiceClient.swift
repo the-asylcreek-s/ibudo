@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import os
 
 public protocol ServerServiceTransport: Sendable {
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data
@@ -9,6 +10,7 @@ public protocol ServerServiceTransport: Sendable {
 public struct ServerServiceClient: Sendable {
   private static let protocolVersion = 1
   private let transport: any ServerServiceTransport
+  private var localOwner: LocalOwnerEpoch?
   private let boundIdentity: ServerIdentity?
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
@@ -23,6 +25,45 @@ public struct ServerServiceClient: Sendable {
     self.recordFailure = recordFailure
   }
 
+  public func pinLocalOwner(_ handshake: ServerHandshake) throws -> ServerServiceClient {
+    guard boundIdentity == nil, handshake.info.directOwnerGUI == true,
+      handshake.info.serverOwnedStorage == true
+    else { throw ServerServiceError.unsupported }
+    var client = self
+    client.localOwner = LocalOwnerEpoch(handshake.cursor.identity)
+    return client
+  }
+
+  func withLocalOwnerEpoch<Value: Sendable>(
+    _ initial: ServerIdentity, isolation: isolated (any Actor)? = #isolation,
+    perform: (ServerIdentity) async throws -> Value
+  ) async throws -> Value {
+    guard let localOwner else { return try await perform(initial) }
+    guard initial.serverID == localOwner.serverID else { throw ServerServiceError.staleIdentity }
+    let identity = localOwner.identity
+    do {
+      return try await perform(identity)
+    } catch is RejectedOwnerEpoch {
+      let refreshed = try await handshake(expectedServerID: identity.serverID).cursor.identity
+      guard refreshed.epoch != identity.epoch else { throw ServerServiceError.staleIdentity }
+      localOwner.update(refreshed, replacing: identity)
+      do {
+        return try await perform(refreshed)
+      } catch is RejectedOwnerEpoch {
+        throw ServerServiceError.staleIdentity
+      }
+    }
+  }
+
+  func executeForLocalOwner<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Payload, identity: ServerIdentity,
+    returning: Value.Type = Value.self
+  ) async throws -> ServerServiceResult<Value> {
+    try await withLocalOwnerEpoch(identity) { epoch in
+      try await execute(method: method, payload: payload, identity: epoch, returning: returning)
+    }
+  }
+
   func bound(to identity: ServerIdentity) throws -> ServerServiceClient {
     guard boundIdentity == nil || boundIdentity == identity else {
       throw ServerServiceError.staleIdentity
@@ -35,14 +76,27 @@ public struct ServerServiceClient: Sendable {
     let response: Response<ServerInfo> = try await call(
       method: "server.info", identity: nil, payload: Empty(), timeout: 5,
       expectedServerID: expectedServerID)
-    return ServerHandshake(info: response.result!, cursor: response.cursor)
+    let info = response.result!
+    if let localOwner {
+      guard response.identity.serverID == localOwner.serverID, info.directOwnerGUI == true,
+        info.serverOwnedStorage == true
+      else { throw ServerServiceError.staleIdentity }
+    }
+    return ServerHandshake(info: info, cursor: response.cursor)
   }
 
+  public var pinnedLocalOwnerIdentity: ServerIdentity? { localOwner?.identity }
+  public var hasPinnedLocalOwner: Bool { localOwner != nil }
+
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
-    let response: Response<Empty> = try await call(
-      method: "changes.wait", identity: cursor.identity,
-      payload: Wait(after: cursor.revision), timeout: 30, minimumRevision: cursor.revision)
-    return response.cursor
+    do {
+      let response: Response<Empty> = try await call(
+        method: "changes.wait", identity: cursor.identity,
+        payload: Wait(after: cursor.revision), timeout: 30, minimumRevision: cursor.revision)
+      return response.cursor
+    } catch is RejectedOwnerEpoch {
+      throw ServerServiceError.staleIdentity
+    }
   }
 
   /// Domain adapters share envelope validation and never retry operations automatically.
@@ -125,7 +179,14 @@ public struct ServerServiceClient: Sendable {
     guard !response.identity.serverID.isEmpty, !response.identity.epoch.isEmpty else {
       throw ServerServiceError.invalidResponse
     }
-    if let identity, response.identity != identity { throw ServerServiceError.staleIdentity }
+    if let identity, response.identity != identity {
+      if localOwner != nil, response.identity.serverID == identity.serverID,
+        response.error?.code == "stale_identity", response.error?.phase == "before_execution"
+      {
+        throw RejectedOwnerEpoch()
+      }
+      throw ServerServiceError.staleIdentity
+    }
     if let error = response.error {
       if let phase = error.phase {
         throw ServerServiceError.remoteWithPhase(
@@ -171,5 +232,27 @@ public struct ServerServiceClient: Sendable {
     let result: R?
     let error: RemoteError?
     var cursor: ServerChangeCursor { ServerChangeCursor(identity: identity, revision: revision) }
+  }
+}
+
+
+struct RejectedOwnerEpoch: Error {}
+struct RejectedExchangeSubmit: Error {}
+
+private final class LocalOwnerEpoch: Sendable {
+  let serverID: String
+  private let value: OSAllocatedUnfairLock<ServerIdentity>
+
+  init(_ identity: ServerIdentity) {
+    value = OSAllocatedUnfairLock(initialState: identity)
+    serverID = identity.serverID
+  }
+
+  var identity: ServerIdentity { value.withLock { $0 } }
+
+  func update(_ identity: ServerIdentity, replacing attempted: ServerIdentity) {
+    value.withLock {
+      if $0 == attempted { $0 = identity }
+    }
   }
 }

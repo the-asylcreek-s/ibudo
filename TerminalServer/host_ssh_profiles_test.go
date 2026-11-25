@@ -3,40 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
 
 func nativeSSHHost(t *testing.T) *hostServices {
 	t.Helper()
-	db := nativeSSHDatabase(t)
-	var sequence int
-	var name, path string
-	if err := db.QueryRow("PRAGMA database_list").Scan(&sequence, &name, &path); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Dir(path)
+	dir, _ := copyV12ForStartup(t)
 	h, err := newHostServices(dir, "epoch")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := hostStorageBinding{path, h.identity.ServerID, 12, "native-generation"}
-	data, _ := json.Marshal(b)
-	for suffix, contents := range map[string][]byte{".access-lock": {}, ".generation": []byte(b.DatabaseGeneration), ".readiness.json": data} {
-		if err = os.WriteFile(path+suffix, contents, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = h.storage.bind(context.Background(), b); err != nil {
-		t.Fatal(err)
+	if h.storage.startupError != nil {
+		t.Fatal(h.storage.startupError)
 	}
 	return h
 }
@@ -104,15 +85,14 @@ func (c *sshStorageWaitContext) Done() <-chan struct{} {
 
 func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 	h := nativeSSHHost(t)
-	lock, err := os.OpenFile(h.storage.binding.DatabasePath+".access-lock", os.O_RDWR, 0)
+	db, err := openHostDatabase(h.storage.databasePath, "rw")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	defer db.Close()
+	if _, err := db.Exec("BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	ctx := &sshStorageWaitContext{Context: context.Background(), waiting: make(chan struct{})}
 	done := make(chan hostResponse, 1)
 	go func() {
@@ -125,7 +105,7 @@ func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 		t.Fatal("read did not reach storage barrier")
 	}
 	h.invalidate()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+	if _, err = db.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
 	select {

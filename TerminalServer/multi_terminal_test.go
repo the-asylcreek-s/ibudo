@@ -26,14 +26,34 @@ func testServer(t *testing.T) *server {
 	s := &server{dir: dir, terminals: make(map[string]*terminal)}
 	t.Cleanup(func() {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		// Shells killed here record their exits after TempDir removal starts.
+		// Suppress ledger writes during teardown. If a test starts host storage,
+		// wait for terminal exit activity to finish before TempDir removes the DB.
 		s.dir = ""
-		for _, term := range s.terminals {
-			term.mu.Lock()
-			term.terminate()
-			term.mu.Unlock()
+		for child := range s.children {
+			child.mu.Lock()
+			if s.terminals[child.id] == child {
+				child.terminate()
+			} else {
+				child.terminateClosedLocked()
+			}
+			child.mu.Unlock()
 		}
+		waitForStorage := s.host != nil
+		s.mu.Unlock()
+		if !waitForStorage {
+			return
+		}
+		deadline := time.Now().Add(hangupGrace + 3*time.Second)
+		for time.Now().Before(deadline) {
+			s.mu.Lock()
+			remaining := len(s.children)
+			s.mu.Unlock()
+			if remaining == 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("terminal activity did not finish before storage teardown")
 	})
 	return s
 }

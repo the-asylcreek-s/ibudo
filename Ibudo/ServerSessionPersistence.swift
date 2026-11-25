@@ -119,7 +119,8 @@ final class ServerSessionPersistence {
     }
     registry.deferUserCloseToLayout = { [weak self] id in self?.recordOrdinaryRemoval(id) == true }
     if let connection {
-      terminateUncommittedTerminal = { [identity = service.identity] id in
+      terminateUncommittedTerminal = { [service] id in
+        let identity = service.client.pinnedLocalOwnerIdentity ?? service.identity
         try await connection.terminateDetached(id, identity: identity)
       }
     }
@@ -206,7 +207,9 @@ final class ServerSessionPersistence {
       let fresh = try await service.read()
       try Task.checkCancellation()
       guard canObserveLayout, isCurrent(), !resetting else { throw CancellationError() }
-      guard fresh.cursor.identity == loaded.cursor.identity, fresh.value.lineage == lineage
+      guard SessionLayoutObserver.accepts(
+        fresh, after: loaded.cursor.identity, lineage: lineage,
+        allowsEpochChange: service.client.hasPinnedLocalOwner)
       else { throw ServerServiceError.staleIdentity }
       return fresh.value
     }

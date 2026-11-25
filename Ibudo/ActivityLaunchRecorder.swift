@@ -212,7 +212,7 @@ enum ActivityLaunchRecorder {
 
   static func recordStartup(
     configuration: ConfigurationBootstrapResult?,
-    storage: DatabaseBootstrapResult,
+    storage: DatabaseBootstrapResult? = nil,
     store: any ActivityEventSink,
     configurationTraceContext: RuntimeTraceContext? = nil,
     storageTraceContext: RuntimeTraceContext? = nil,
@@ -228,7 +228,7 @@ enum ActivityLaunchRecorder {
       )
     }
 
-    if case .recovered(let recoveryRecord) = storage.recoveryState {
+    if case .recovered(let recoveryRecord) = storage?.recoveryState {
       _ = append(
         draft(for: recoveryRecord, traceContext: storageTraceContext),
         store: store,

@@ -45,7 +45,7 @@ type sshCredentialProfileRequest struct {
 
 func (h *hostServices) executeSSHCredentials(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	if h.storage == nil {
-		return nil, "storage_bootstrap_required"
+		return nil, "storage_unavailable"
 	}
 	operation := strings.TrimPrefix(method, "ssh.credentials.")
 	var result any
@@ -88,8 +88,8 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 	switch {
 	case err == nil:
 		return result, ""
-	case errors.Is(err, errStorageBootstrapRequired):
-		return nil, "storage_bootstrap_required"
+	case storageFailureCode(err) != "":
+		return nil, storageFailureCode(err)
 	case errors.Is(err, errInvalidCredentialRequest):
 		return nil, "invalid_request"
 	case errors.Is(err, errSSHCredentialMetadata):

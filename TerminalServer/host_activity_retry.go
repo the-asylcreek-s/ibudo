@@ -5,21 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/mattn/go-sqlite3"
 )
 
 const hostActivityRetryLimit = 6
 
 func activityWriteRecoverable(err error) bool {
-	var sqliteError sqlite3.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, errStorageBootstrapRequired) || errors.Is(err, errStorageUnavailable) ||
-		(errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrBusy || sqliteError.Code == sqlite3.ErrLocked))
+		errors.Is(err, errStorageUnavailable) || errors.Is(err, errStorageBusy) ||
+		sqliteBusy(err)
 }
 
 // Call with a.mu held. Retries only persist sanitized evidence, never operations.
-// After the bounded burst, evidence stays pending for the next write or binding.
+// After the bounded burst, evidence stays pending for the next write or successful storage startup.
 func (a *hostActivity) scheduleRetry() {
 	if len(a.pending) == 0 || a.retryTimer != nil || a.retryAttempt >= hostActivityRetryLimit {
 		return
@@ -38,7 +35,7 @@ func (a *hostActivity) scheduleRetry() {
 		err := a.storage.withDatabase(ctx, func(db *sql.DB) error { return a.flushPending(ctx, db) })
 		if err != nil {
 			a.recordFailure(err)
-			if !errors.Is(err, errStorageBootstrapRequired) {
+			if a.storage.startupFailure() == nil {
 				a.scheduleRetry()
 			}
 		}

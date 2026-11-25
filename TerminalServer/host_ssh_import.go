@@ -79,7 +79,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		return sshImportCommitResult{Profiles: []sshProfile{}}, ""
 	}
 	if h.storage == nil {
-		return nil, "storage_bootstrap_required"
+		return nil, "storage_unavailable"
 	}
 	var result sshImportCommitResult
 	defer func() {
@@ -130,8 +130,8 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 	switch {
 	case err == nil:
 		return result, ""
-	case errors.Is(err, errStorageBootstrapRequired):
-		return nil, "storage_bootstrap_required"
+	case storageFailureCode(err) != "":
+		return nil, storageFailureCode(err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, "cancelled"
 	default:

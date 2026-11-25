@@ -114,7 +114,7 @@ func TestStorageStatusRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := a.storage.withDatabase(owner, func(db *sql.DB) error {
-		_, err := db.Exec("CREATE TABLE private_table(value TEXT); CREATE TABLE command_usage(value TEXT)")
+		_, err := db.Exec("CREATE TABLE private_table(value TEXT)")
 		return err
 	})
 	if err != nil {
@@ -141,11 +141,11 @@ func TestStorageStatusRPC(t *testing.T) {
 		if err := json.Unmarshal(result.Result, &reply); err != nil {
 			t.Fatal(err)
 		}
-		if reply.SchemaVersion != 12 || len(reply.AppliedMigrationVersions) != 12 || reply.TableCount != 2 {
+		if reply.SchemaVersion != 13 || len(reply.AppliedMigrationVersions) != 13 || reply.TableCount != len(hostStatusTables) {
 			t.Fatalf("unexpected status: %+v", reply)
 		}
 		if includeRowCounts {
-			if len(reply.RowCounts) != 2 || reply.RowCounts["activity_events"] != 1 || reply.RowCounts["schema_migrations"] != 12 {
+			if len(reply.RowCounts) != len(hostStatusTables) || reply.RowCounts["activity_events"] != 1 || reply.RowCounts["schema_migrations"] != 13 {
 				t.Fatalf("unexpected row counts: %+v", reply)
 			}
 		} else if len(reply.RowCounts) != 0 {

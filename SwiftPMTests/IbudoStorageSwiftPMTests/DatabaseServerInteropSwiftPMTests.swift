@@ -135,7 +135,14 @@ struct DatabaseServerInteropSwiftPMTests {
           "INSERT INTO ssh_profile_credential_links(profile_id,purpose,credential_id) VALUES ('55555555-2222-3333-4444-555555555555','login_password',?)",
         arguments: [credential])
     }
-    _ = try result.publishServerReadiness(installationID: "interop-owner")
+    try result.database.queue.write { db in
+      try db.execute(sql: """
+        INSERT INTO activity_events
+          (id, occurred_at, category, event_type, severity, status, summary, attention_state, metadata)
+        VALUES ('interop-adoption', '2026-01-01T00:00:00Z', 'system', 'interop.adoption',
+          'info', 'succeeded', 'Adopt activity', 'none', '{}')
+        """)
+    }
     let digests = try result.database.queue.read { db in
       try [id, UUID(uuidString: invalidID)!].reduce(into: [String: String]()) { values, id in
         values[id.uuidString] = try SSHProfileExactFingerprint.digest(

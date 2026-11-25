@@ -134,17 +134,17 @@ func (s sessionSnapshot) valid() bool {
 	return true
 }
 
-func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, binding hostStorageBinding, previous, next sessionSnapshot, output io.Writer) error {
+func (h *hostServices) replaceSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) error {
 	if err := deleteSessionSnapshot(ctx, tx); err != nil {
 		return err
 	}
 	if err := insertSessionSnapshot(ctx, tx, next); err != nil {
 		return err
 	}
-	return h.stageSessionMutation(ctx, tx, binding, previous, next, output)
+	return h.stageSessionMutation(ctx, tx, generation, previous, next, output)
 }
 
-func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, binding hostStorageBinding, previous, next sessionSnapshot, output io.Writer) error {
+func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, generation string, previous, next sessionSnapshot, output io.Writer) error {
 	tabs := make(map[string]bool, len(next.WorkspaceTabs))
 	for _, row := range next.WorkspaceTabs {
 		tabs[row.ID] = true
@@ -159,7 +159,7 @@ func (h *hostServices) stageSessionMutation(ctx context.Context, tx *sql.Tx, bin
 	if err != nil {
 		return err
 	}
-	token, err := h.sessionRevision(binding, stored, h.sessionCounter+1)
+	token, err := h.sessionRevision(generation, stored, h.sessionCounter+1)
 	if err != nil {
 		return err
 	}

@@ -161,3 +161,66 @@ private actor ActivityWriterTransport: ServerServiceTransport {
     return try JSONSerialization.data(withJSONObject: ["type": "service", "service": response])
   }
 }
+
+@Suite("Local owner process replacement")
+struct LocalOwnerProcessReplacementTests {
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["IBUDO_RESTART_TEST_HELPER"] != nil))
+  func pinnedStorageServicesSurviveProcessReplacement() async throws {
+    let helper = try #require(ProcessInfo.processInfo.environment["IBUDO_RESTART_TEST_HELPER"])
+    let state = URL(fileURLWithPath: helper).deletingLastPathComponent().appendingPathComponent(
+      "r-\(UUID().uuidString.prefix(6))")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let socket = state.appendingPathComponent("s")
+    let client = ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socket.path))
+    func start() throws -> Process {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: helper)
+      process.arguments = ["-test.run=^TestSSHCredentialFixtureProcess$"]
+      var environment = ProcessInfo.processInfo.environment
+      environment["IBUDO_CREDENTIAL_FIXTURE_SOCKET"] = socket.path
+      process.environment = environment
+      try process.run()
+      return process
+    }
+    func stop(_ process: Process) {
+      if process.isRunning {
+        process.terminate()
+        process.waitUntilExit()
+      }
+      try? FileManager.default.removeItem(at: socket)
+    }
+    func waitForHandshake() async throws -> ServerHandshake {
+      let deadline = ContinuousClock.now + .seconds(5)
+      while ContinuousClock.now < deadline {
+        if let handshake = try? await client.handshake() { return handshake }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      throw ServerServiceError.disconnected
+    }
+    let first = try start()
+    defer { stop(first) }
+    let before = try await waitForHandshake()
+    let owner = before.cursor.identity
+    let pinned = try client.pinLocalOwner(before)
+    let session = ServerSessionService(client: pinned, identity: owner)
+    let snippets = ServerSnippetsService(client: pinned)
+    let profiles = ServerSSHService(client: pinned)
+    let credentials = ServerSSHCredentialService(client: pinned, owner: owner)
+    let activity = ServerActivityService(client: pinned, owner: owner)
+    let snippetID = SnippetID("restart-test")
+    _ = try await snippets.create(id: snippetID, draft: SnippetDraft(title: "Before", body: "body"))
+    let earlier = try await session.read()
+    stop(first)
+    let second = try start()
+    defer { stop(second) }
+    let after = try await waitForHandshake()
+    #expect(after.cursor.identity.serverID == owner.serverID)
+    #expect(after.cursor.identity.epoch != owner.epoch)
+    #expect(try await activity.recordingHealth().cursor.identity == after.cursor.identity)
+    #expect(try await session.read().value.sessionRevision != earlier.value.sessionRevision)
+    #expect(try await snippets.snippet(id: snippetID).value?.title == "Before")
+    #expect(try await profiles.profiles().cursor.identity == after.cursor.identity)
+    #expect(try await credentials.references(profileID: UUID()).isEmpty)
+    #expect(try await ServerStorageStatus.read(client: pinned, owner: owner).schemaVersion == 13)
+  }
+}

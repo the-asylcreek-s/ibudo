@@ -186,8 +186,8 @@ func activityErrorCode(err error) string {
 		return ""
 	case errors.Is(err, errActivityTooLarge):
 		return "activity_record_too_large"
-	case errors.Is(err, errStorageBootstrapRequired):
-		return "storage_bootstrap_required"
+	case storageFailureCode(err) != "":
+		return storageFailureCode(err)
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
 	case errors.Is(err, context.DeadlineExceeded):

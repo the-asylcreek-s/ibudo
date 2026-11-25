@@ -97,6 +97,9 @@ The helper starts and updates the server:
   `outdated`, follows when that server reports another `build` than the helper's or
   reports `replaced`; macOS may refuse such a server protected folders such as Documents. A
   server that speaks another protocol is left alone and the helper exits with status 3.
+- `--ensure-at-login --storage-namespace <name>` starts the Mac namespace
+  before the GUI. A live helper without `serverOwnedStorage` stays running.
+  Login exits with status 3 and reports `storage_upgrade_required`.
 - `--restart` uses the same output. Before stopping an outdated or incompatible
   server, the helper runs the bundled executable directly with
   `--self-check --state-dir <dir>`, after confirming it runs from its application
@@ -278,10 +281,20 @@ replaced and leaves existing processes running.
 
 ### Workspace layout
 
-The native app creates and migrates the SQLite database and binds it through
-`storage.bind`. The server advertises the session transport through
-`server.info`. All socket peers can use the service. Each staged operation
-stays with the peer's initial authority and server identity.
+The server opens and migrates host storage under `owner.lock` before
+accepting connections. Standalone servers use `<state-dir>/ibudo.sqlite`.
+Mac GUI and login launchers use the existing `ibudo.sqlite` beside the
+namespace's server directory. A v12 database is backed up beside the
+original before the server commits v13. The viewer may still copy its
+legacy rows from the live database through one read-only import.
+
+`server.info` advertises `serverOwnedStorage: true` and the session methods.
+The local GUI requires this capability and `directOwnerGUI: true`.
+Forwarded peers negotiate the methods they use. Each staged operation stays
+with the peer's initial authority and server epoch. A `stale_identity`
+response with phase `before_execution` permits one local retry after a
+direct-owner handshake verifies the same installation and a new epoch.
+An unconfirmed operation keeps its original receipt and epoch.
 
 | Method | Payload | Result |
 | --- | --- | --- |
@@ -303,7 +316,7 @@ The staged `read` command accepts `{}` and returns
 arrays. `resetTerminals` contains stored cleanup keys ordered by ID.
 Each row carries its existing IDs, structural fields, payload text and
 SQLite timestamp string. The session revision is opaque and specific to
-the bound database generation and server process. The receipt's revision
+the database generation and server process. The receipt's revision
 is the host cursor for `changes.wait`.
 
 `server.info` advertises `sessionLayoutCleanup: true` when the server supports
@@ -312,7 +325,7 @@ the new build on both apps.
 
 With this capability, a staged `read` can send `{"includeLineage":true}` to
 add `lineage: {databaseGeneration,resetCounter}` to its result.
-`databaseGeneration` is the string from the bound database. `resetCounter`
+`databaseGeneration` is the string persisted in the database. `resetCounter`
 is an unsigned 64-bit integer that starts at zero each server epoch and
 advances only on a committed layout reset. Compare the generation and reset
 counter with the server identity to detect a reset even if a later replace
@@ -366,7 +379,7 @@ and `activity.get` with the expected owner identity.
 | --- | --- | --- |
 | `activity.append` | An activity record in the `activity.get` event shape, plus `producerInstance` | `{}` after commit |
 | `activity.reclassify` | `{id,expectedCategory,eventType,severity,status,summary,diagnosticCode?,metadata,message?,recovery?,durationMS?}` | `{}` after commit |
-| `storage.status` | `{includeRowCounts?}` | `{schemaVersion,appliedMigrationVersions,tableCount,rowCounts?}` |
+| `storage.status` | `{includeRowCounts?}` | `{databaseGeneration,recovered,schemaVersion,appliedMigrationVersions,tableCount,rowCounts?}` |
 
 The GUI redacts drafts before sending them and submits writes in order. Both
 activity methods accept at most 48 KiB of JSON and validate fields and scalar
@@ -383,10 +396,15 @@ missing row, category mismatch, or server-produced row returns
 `activity_foreign_producer`, respectively. Oversized requests return
 `activity_record_too_large`. A committed write advances the host cursor.
 
-Storage status reads the bound database ledger and reports a fixed set of
+Storage status reads the host database ledger and reports a fixed set of
 diagnostic tables. Optional counts include only tables present in the host
 database and exclude viewer cache tables. The app reads viewer counts
-locally.
+locally. Startup storage failures return `storage_schema_too_old`,
+`storage_schema_too_new`, `storage_invalid_ledger`, `storage_busy`, or
+`storage_unavailable`.
+Terminal-only operations remain available. A direct-owner status request retries
+failed storage startup in the running helper, including activity interruption
+repair. Terminal sessions keep running during that retry.
 
 ### SSH credential metadata
 

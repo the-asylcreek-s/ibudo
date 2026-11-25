@@ -29,7 +29,7 @@ func (r sessionResetKeys) valid() bool {
 	return true
 }
 
-func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, binding hostStorageBinding, previous sessionSnapshot, keys []string, output io.Writer) error {
+func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, generation string, previous sessionSnapshot, keys []string, output io.Writer) error {
 	if err := deleteSessionSnapshot(ctx, tx); err != nil {
 		return err
 	}
@@ -38,7 +38,7 @@ func (h *hostServices) resetSessionSnapshot(ctx context.Context, tx *sql.Tx, bin
 			return err
 		}
 	}
-	return h.stageSessionMutation(ctx, tx, binding, previous, sessionSnapshot{}, output)
+	return h.stageSessionMutation(ctx, tx, generation, previous, sessionSnapshot{}, output)
 }
 
 func acknowledgeSessionReset(ctx context.Context, tx *sql.Tx, keys []string, output io.Writer) error {

@@ -7,13 +7,15 @@ public enum ViewerDatabase {
   }
 
   public static func open(
-    beside hostDatabaseURL: URL, hostGeneration: String? = nil
+    beside hostDatabaseURL: URL, hostGeneration: String? = nil, importLegacy: Bool = true
   ) throws -> AppDatabase {
     let viewerURL = url(beside: hostDatabaseURL)
+    try FileManager.default.createDirectory(
+      at: viewerURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     let database = try AppDatabase.open(at: viewerURL)
     do {
       _ = try MigrationRunner(migrations: migrations).migrate(database)
-      try importLegacyRows(from: hostDatabaseURL, into: database)
+      if importLegacy { try importLegacyRows(from: hostDatabaseURL, into: database) }
       if let hostGeneration,
         FileSearchSnapshotCleanup.isComplete(
           databaseURL: viewerURL, databaseGeneration: hostGeneration)
@@ -49,6 +51,9 @@ public enum ViewerDatabase {
       configuration.busyMode = .timeout(5)
       let host = try DatabaseQueue(path: hostURL.path, configuration: configuration)
       try host.read { source in
+        guard try source.tableExists("command_usage"), try source.tableExists("github_cache") else {
+          throw CocoaError(.fileReadCorruptFile)
+        }
         try copyRows(
           in: "command_usage", columns: "action_id, use_count, last_used_at",
           from: source, into: destination)
