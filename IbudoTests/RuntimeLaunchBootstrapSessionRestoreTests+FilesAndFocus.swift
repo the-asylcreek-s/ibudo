@@ -6,6 +6,7 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 @testable import IbudoTerminalRuntime
+import Observation
 import XCTest
 
 @testable import IbudoAppShell
@@ -387,6 +388,16 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
 
     let model = try XCTUnwrap(harness.runtime.filePreviewRuntimeStore.model(for: "pane-preview"))
     XCTAssertEqual(model.context.location.path, fileURL.path)
+    // Startup watch setup can refresh the preview independently of runtime reconciliation.
+    if case .loading = model.state {
+      let loadCompleted = expectation(description: "Restored preview load completed")
+      withObservationTracking {
+        _ = model.state
+      } onChange: {
+        loadCompleted.fulfill()
+      }
+      await fulfillment(of: [loadCompleted], timeout: 5)
+    }
     XCTAssertEqual(model.state.resolution?.detectedType, .text)
     let snapshot = try SessionSnapshotProjection().snapshot(
       from: harness.runtime.workspaceStore,
