@@ -219,7 +219,7 @@ public struct ServerSSHCredentialService: Sendable {
     _ method: String, _ request: Request, _ type: Reply.Type
   ) async throws -> Reply {
     guard let owner else { throw ServerServiceError.staleIdentity }
-    return try await client.execute(
+    return try await client.executeForLocalOwner(
       method: "ssh.credentials.\(method)", payload: request,
       identity: owner, returning: type
     ).value
@@ -229,15 +229,20 @@ public struct ServerSSHCredentialService: Sendable {
     _ method: String, _ request: Request, _ type: Reply.Type
   ) async throws -> Reply {
     guard let owner else { throw ServerServiceError.staleIdentity }
-    let exchange = SSHProfileExchange(client: client, identity: owner)
-    do {
-      return try await exchange.execute(
-        method: "ssh.credentials.\(method)", payload: request, returning: type
-      ).value
-    } catch ServerSSHExchangeError.unconfirmed(let operationID) {
-      // Submit can be unconfirmed before Go marks the committed receipt completed.
-      let receipt = try await exchange.receipt(id: operationID, waitingForCompletion: true)
-      return try await exchange.result(receipt, returning: type).value
+    return try await client.withLocalOwnerEpoch(owner) { epoch in
+      let exchange = SSHProfileExchange(client: client, identity: epoch)
+      do {
+        return try await exchange.execute(
+          method: "ssh.credentials.\(method)", payload: request, returning: type
+        ).value
+      } catch ServerSSHExchangeError.unconfirmed(let operationID) {
+        do {
+          let receipt = try await exchange.receipt(id: operationID, waitingForCompletion: true)
+          return try await exchange.result(receipt, returning: type).value
+        } catch is RejectedOwnerEpoch {
+          throw ServerSSHExchangeError.unconfirmed(operationID: operationID)
+        }
+      }
     }
   }
 

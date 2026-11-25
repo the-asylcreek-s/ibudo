@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Viewer caches still exist in the legacy file during cutover. Their current
+// Viewer caches remain in the host file for the one-time import. Their current
 // counts come from the viewer database.
 var hostStatusTables = [...]string{
 	"schema_migrations", "storage_recovery_events", "session_windows", "session_workspaces",
@@ -18,6 +18,8 @@ var hostStatusTables = [...]string{
 }
 
 type hostStorageStatus struct {
+	DatabaseGeneration       string         `json:"databaseGeneration"`
+	Recovered                bool           `json:"recovered"`
 	SchemaVersion            int            `json:"schemaVersion"`
 	AppliedMigrationVersions []int          `json:"appliedMigrationVersions"`
 	TableCount               int            `json:"tableCount"`
@@ -35,6 +37,8 @@ func (s *hostStorage) status(ctx context.Context, payload json.RawMessage) (host
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := s.withDatabase(ctx, func(db *sql.DB) error {
+		status.DatabaseGeneration = s.generation
+		status.Recovered = s.recovered
 		versions, err := db.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version LIMIT ?", hostStorageSchemaVersion)
 		if err != nil {
 			return err

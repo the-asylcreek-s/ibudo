@@ -28,8 +28,15 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	operationPayload, _ := json.Marshal(map[string]string{"operationID": id})
 	func() {
 		// Hold the owner before its profile read so it cannot write the ledger yet.
-		h.storage.mu.Lock()
-		defer h.storage.mu.Unlock()
+		db, err := openHostDatabase(h.storage.databasePath, "rw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("BEGIN EXCLUSIVE"); err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec("ROLLBACK")
 		submit, _ := json.Marshal(sshExchangeRequest{ID: id})
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

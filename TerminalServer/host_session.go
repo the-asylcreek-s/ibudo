@@ -114,14 +114,14 @@ func readSessionSnapshot(ctx context.Context, tx *sql.Tx) (snapshot sessionSnaps
 	return snapshot, err
 }
 
-func (h *hostServices) sessionRevision(binding hostStorageBinding, snapshot sessionSnapshot, counter uint64) (string, error) {
+func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapshot, counter uint64) (string, error) {
 	digest := sha256.New()
 	err := json.NewEncoder(digest).Encode(struct {
 		Identity   hostIdentity
 		Generation string
 		Counter    uint64
 		Snapshot   sessionSnapshot
-	}{h.identity, binding.DatabaseGeneration, counter, snapshot})
+	}{h.identity, generation, counter, snapshot})
 	return hex.EncodeToString(digest.Sum(nil)), err
 }
 
@@ -192,7 +192,8 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
 	var closed []*terminal
-	err := h.storage.withBoundDatabase(ctx, func(db *sql.DB, binding hostStorageBinding) error {
+	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+		generation := h.storage.generation
 		if removedIDs != nil {
 			// Terminal creation can write activity to this database. Take the
 			// creation lock before SQLite's write lock and hold it through fencing.
@@ -214,7 +215,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if err != nil {
 			return err
 		}
-		token, err := h.sessionRevision(binding, snapshot, h.sessionCounter)
+		token, err := h.sessionRevision(generation, snapshot, h.sessionCounter)
 		if err != nil {
 			return err
 		}
@@ -227,7 +228,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			}
 			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
 			if read.IncludeLineage {
-				result.Lineage = &sessionLineage{binding.DatabaseGeneration, h.sessionResets}
+				result.Lineage = &sessionLineage{generation, h.sessionResets}
 			}
 			return json.NewEncoder(output).Encode(result)
 		case "replace":
@@ -237,14 +238,14 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 			if removedIDs != nil && !h.owner.matchesSessionRemovals(snapshot, replacement.Snapshot, removedIDs) {
 				return errSessionRemovalMismatch
 			}
-			if err := h.replaceSessionSnapshot(ctx, tx, binding, snapshot, replacement.Snapshot, output); err != nil {
+			if err := h.replaceSessionSnapshot(ctx, tx, generation, snapshot, replacement.Snapshot, output); err != nil {
 				return err
 			}
 		case "reset":
 			if token != reset.ExpectedSessionRevision {
 				return errSessionConflict
 			}
-			if err := h.resetSessionSnapshot(ctx, tx, binding, snapshot, reset.ResetTerminals, output); err != nil {
+			if err := h.resetSessionSnapshot(ctx, tx, generation, snapshot, reset.ResetTerminals, output); err != nil {
 				return err
 			}
 		}
@@ -277,8 +278,8 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		return revision, "session_conflict"
 	case errors.Is(err, errSessionRemovalMismatch):
 		return revision, "session_removal_mismatch"
-	case errors.Is(err, errStorageBootstrapRequired):
-		return revision, "storage_bootstrap_required"
+	case storageFailureCode(err) != "":
+		return revision, storageFailureCode(err)
 	default:
 		return revision, "storage_unavailable"
 	}

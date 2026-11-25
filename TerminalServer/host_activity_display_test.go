@@ -177,8 +177,14 @@ func TestGitActivityLabelsNeverCopyArguments(t *testing.T) {
 
 func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
 	h := ownerActivityHost(t)
-	// Bootstrap errors are real attempted mutations and remain visible in Activity.
-	// A missing profiles table makes the owner fail without touching its input.
+	// Simulate a write failure after the database has started.
+	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TRIGGER reject_profile BEFORE INSERT ON ssh_profiles
+			BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	_, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create", json.RawMessage(`{"draft":{"displayName":"Production","address":"host","setEnv":[{"name":"TOKEN","value":"PRIVATE_ENV"}]}}`))
 	if code != "storage_unavailable" {
 		t.Fatal(code)
@@ -213,7 +219,7 @@ func TestOwnerSSHProfileFailuresHaveSafeReceipts(t *testing.T) {
 func TestOwnerSnippetDeleteLabelDoesNotValidateUnrelatedLegacyDates(t *testing.T) {
 	h := ownerActivityHost(t)
 	err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
-		_, err := db.Exec(`CREATE TABLE snippets(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL); INSERT INTO snippets VALUES('legacy','Old snippet','PRIVATE_BODY','legacy-date','legacy-date')`)
+		_, err := db.Exec(`INSERT INTO snippets VALUES('legacy','Old snippet','PRIVATE_BODY','legacy-date','legacy-date')`)
 		return err
 	})
 	if err != nil {

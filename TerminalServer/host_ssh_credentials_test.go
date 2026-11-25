@@ -149,7 +149,7 @@ func TestSSHCredentialPendingRepairAfterKeychainDeletion(t *testing.T) {
 	}
 	prepare()
 	// Stop after the Keychain step and before acknowledging completion.
-	restarted, err := newHostServices(filepath.Dir(h.storage.statePath), "restarted")
+	restarted, err := newHostServices(filepath.Dir(h.storage.databasePath), "restarted")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,11 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHostServices(filepath.Dir(socket), epoch)
+	state := os.Getenv("IBUDO_CREDENTIAL_FIXTURE_STATE")
+	if state == "" {
+		state = filepath.Dir(socket)
+	}
+	h, err := newHostServices(state, epoch, os.Getenv("IBUDO_CREDENTIAL_FIXTURE_MAC_STORAGE") == "1")
 	if err != nil {
 		t.Fatal(err)
 	}

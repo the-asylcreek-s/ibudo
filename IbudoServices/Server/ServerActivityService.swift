@@ -25,7 +25,7 @@ public actor ServerActivityService {
   public func recordingHealth() async throws -> ServerServiceResult<OwnerActivityRecordingHealth> {
     let identity = try await identity()
     let generation = ownerGeneration
-    let result = try await client.execute(
+    let result = try await client.executeForLocalOwner(
       method: "activity.health", payload: HealthRequest(), identity: identity,
       returning: RecordingHealth.self)
     try checkOwner(identity, generation: generation)
@@ -45,6 +45,14 @@ public actor ServerActivityService {
     limit: Int, filter: ActivityEventFilter = ActivityEventFilter(), includingEventID: String? = nil
   ) async throws -> ServerServiceResult<[ActivityEventRecord]> {
     let identity = try await identity()
+    return try await client.withLocalOwnerEpoch(identity) { current in
+      try await history(identity: current, limit: limit, filter: filter, includingEventID: includingEventID)
+    }
+  }
+
+  private func history(
+    identity: ServerIdentity, limit: Int, filter: ActivityEventFilter, includingEventID: String?
+  ) async throws -> ServerServiceResult<[ActivityEventRecord]> {
     let generation = ownerGeneration
     let limit = max(1, min(10_000, limit))
     var offset = 0
@@ -119,7 +127,9 @@ public actor ServerActivityService {
 
   private func identity() async throws -> ServerIdentity {
     try Task.checkCancellation()
-    if let pinnedOwner { return pinnedOwner }
+    if let pinnedOwner {
+      return try await client.withLocalOwnerEpoch(pinnedOwner) { $0 }
+    }
     let identity = try await client.handshake(expectedServerID: owner?.serverID).cursor.identity
     try Task.checkCancellation()
     // Another handshake can finish while this actor is suspended.
@@ -133,7 +143,7 @@ public actor ServerActivityService {
 
   private func checkOwner(_ identity: ServerIdentity, generation: Int) throws {
     try Task.checkCancellation()
-    guard pinnedOwner == identity || (owner == identity && ownerGeneration == generation) else {
+    guard pinnedOwner?.serverID == identity.serverID || (owner == identity && ownerGeneration == generation) else {
       throw ServerServiceError.staleIdentity
     }
   }
@@ -141,7 +151,7 @@ public actor ServerActivityService {
   public func event(id: String) async throws -> ActivityEventRecord? {
     let identity = try await identity()
     let generation = ownerGeneration
-    let result = try await client.execute(
+    let result = try await client.executeForLocalOwner(
       method: "activity.get", payload: GetRequest(id: id), identity: identity, returning: GetReply.self)
     try checkOwner(identity, generation: generation)
     guard let event = result.value.event else { return nil }
@@ -151,7 +161,7 @@ public actor ServerActivityService {
 
   func write<Payload: Encodable & Sendable>(method: String, payload: Payload) async throws {
     guard let pinnedOwner else { throw ServerServiceError.staleIdentity }
-    let _: ServerServiceResult<WriteReply> = try await client.execute(
+    let _: ServerServiceResult<WriteReply> = try await client.executeForLocalOwner(
       method: method, payload: payload, identity: pinnedOwner)
   }
 

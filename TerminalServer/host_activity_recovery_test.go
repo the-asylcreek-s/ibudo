@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -75,19 +74,11 @@ func TestOwnerActivityRecoversAfterSQLiteWriterTimeout(t *testing.T) {
 }
 
 func TestActivityRetryBurstExhaustsAndNextWriteRecovers(t *testing.T) {
-	a, binding := activityFixture(t)
-	lock, err := os.OpenFile(binding.DatabasePath+".access-lock", os.O_RDWR, 0)
-	if err != nil {
+	a, path := activityFixture(t)
+	if err := os.Rename(path, path+".offline"); err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	if err := a.write(ctx, activityEvent("retained", "succeeded")); !errors.Is(err, context.DeadlineExceeded) {
+	if err := a.write(context.Background(), activityEvent("retained", "succeeded")); !errors.Is(err, errStorageUnavailable) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(25 * time.Second)
@@ -104,10 +95,10 @@ func TestActivityRetryBurstExhaustsAndNextWriteRecovers(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	before := a.health()
-	if before.Failures != 1+hostActivityRetryLimit || before.Pending != 1 || before.Dropped != 0 || before.LastCode != "timeout" {
+	if before.Failures != 1+hostActivityRetryLimit || before.Pending != 1 || before.Dropped != 0 || before.LastCode != "storage_unavailable" {
 		t.Fatal(before)
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+	if err := os.Rename(path+".offline", path); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.write(context.Background(), activityEvent("next", "succeeded")); err != nil {
@@ -132,9 +123,9 @@ func TestActivityConflictingPendingRowDoesNotStrandOtherEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	storage := a.storage
-	a.storage = newHostStorage(t.TempDir(), "owner")
+	a.storage = &hostStorage{startupError: errStorageUnavailable}
 	for _, event := range []hostActivityEvent{activityEvent("foreign", "succeeded"), activityEvent("other", "succeeded")} {
-		if err := a.write(ctx, event); !errors.Is(err, errStorageBootstrapRequired) {
+		if err := a.write(ctx, event); !errors.Is(err, errStorageUnavailable) {
 			t.Fatal(err)
 		}
 	}

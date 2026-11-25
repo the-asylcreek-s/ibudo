@@ -23,6 +23,8 @@ const protocolVersion = 3
 // sets it; it is empty in development builds, which never call a running server outdated.
 var buildID string
 
+var errStorageUpgradeRequired = errors.New("storage_upgrade_required: restart the local server from Ibudo to upgrade storage")
+
 var errIncompatible = errors.New("incompatible local server; restart it to use this version of Ibudo")
 
 // greet returns the hello of whatever server answers on path, compatible or not.
@@ -180,7 +182,7 @@ func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
 // ensureServer returns the ID of the server it found or started, and whether that
 // server was built from other sources than this helper or its executable was replaced.
 // A restart replaces outdated servers, incompatible servers, and servers from another app bundle.
-func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
+func ensureServer(socketPath, stateDir string, restart, macStorage bool) (string, bool, error) {
 	executable, executableErr := os.Executable()
 	return ensureServerWith(socketPath, stateDir, executable, restart, func(dir string, deadline time.Time) error {
 		if executableErr != nil {
@@ -191,10 +193,12 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 			return err
 		}
 		return runServerSelfCheck(executable, dir, deadline)
-	}, launchServer)
+	}, func(socketPath, stateDir string, deadline time.Time) (string, bool, error) {
+		return launchServer(socketPath, stateDir, deadline, macStorage)
+	}, macStorage)
 }
 
-func ensureServerWith(socketPath, stateDir, executable string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
+func ensureServerWith(socketPath, stateDir, executable string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error), requireOwnedStorage ...bool) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -223,14 +227,18 @@ func ensureServerWith(socketPath, stateDir, executable string, restart bool, che
 	if err == nil {
 		defer conn.Close()
 		compatible := serverCompatible(hello)
+		storageUpgradeRequired := len(requireOwnedStorage) > 0 && requireOwnedStorage[0] && !hello.ServerOwnedStorage
 		if !restart {
+			if storageUpgradeRequired {
+				return "", false, errStorageUpgradeRequired
+			}
 			if !compatible {
 				return "", false, errIncompatible
 			}
 			return hello.ServerID, outdated(hello), nil
 		}
 		peerPID := localPeerPID(conn)
-		replacementNeeded := !compatible || outdated(hello)
+		replacementNeeded := !compatible || storageUpgradeRequired || outdated(hello)
 		if !replacementNeeded && peerPID == hello.ServerPID {
 			currentBundle := ownerGUIForExecutable(executable)
 			runningBundle := ownerGUIForExecutable(localProcessExecutable(peerPID))
@@ -272,7 +280,7 @@ func ensureServerWith(socketPath, stateDir, executable string, restart bool, che
 	return launch(socketPath, stateDir, deadline)
 }
 
-func launchServer(socketPath, stateDir string, deadline time.Time) (string, bool, error) {
+func launchServer(socketPath, stateDir string, deadline time.Time, macStorage bool) (string, bool, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return "", false, err
@@ -289,8 +297,12 @@ func launchServer(socketPath, stateDir string, deadline time.Time) (string, bool
 	}
 	defer output.Close()
 	// -W keeps open running for as long as the server does, which is how a failed start shows.
-	open := exec.Command("/usr/bin/open", "-W", "-g", "-j", "-n", "--stdout", logPath, "--stderr", logPath, bundle,
-		"--args", "--socket", socketPath, "--state-dir", stateDir)
+	args := []string{"-W", "-g", "-j", "-n", "--stdout", logPath, "--stderr", logPath, bundle,
+		"--args", "--socket", socketPath, "--state-dir", stateDir}
+	if macStorage {
+		args = append(args, "--mac-storage")
+	}
+	open := exec.Command("/usr/bin/open", args...)
 	open.Stdout, open.Stderr = output, output
 	if err = open.Start(); err != nil {
 		return "", false, err

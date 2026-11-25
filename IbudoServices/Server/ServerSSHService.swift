@@ -29,7 +29,10 @@ public actor ServerSSHService {
   }
 
   public func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
-    try await SSHProfileExchange(client: client, identity: identity()).profiles()
+    let owner = try await identity()
+    return try await client.withLocalOwnerEpoch(owner) { epoch in
+      try await SSHProfileExchange(client: client, identity: epoch).profiles()
+    }
   }
 
   public func profile(id: UUID) async throws -> SSHProfileReadResult? {
@@ -93,8 +96,11 @@ public actor ServerSSHService {
   func exchange<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
     method: String, payload: Payload, returning: Value.Type
   ) async throws -> ServerServiceResult<Value> {
-    try await SSHProfileExchange(client: client, identity: identity()).execute(
-      method: method, payload: payload, returning: returning)
+    let owner = try await identity()
+    return try await client.withLocalOwnerEpoch(owner) { epoch in
+      try await SSHProfileExchange(client: client, identity: epoch).execute(
+        method: method, payload: payload, returning: returning)
+    }
   }
   private struct Mutation: Encodable, Sendable {
     var id: UUID?

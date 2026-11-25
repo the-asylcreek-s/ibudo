@@ -111,7 +111,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	defer h.mu.Unlock()
 	revision := h.revision
 	if h.storage == nil {
-		return revision, "storage_bootstrap_required"
+		return revision, "storage_unavailable"
 	}
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: method == "list" || method == "read"})
@@ -209,8 +209,8 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if err == nil {
 		return revision, ""
 	}
-	if errors.Is(err, errStorageBootstrapRequired) {
-		return revision, "storage_bootstrap_required"
+	if code := storageFailureCode(err); code != "" {
+		return revision, code
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return revision, "cancelled"

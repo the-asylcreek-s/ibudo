@@ -10,17 +10,10 @@ import (
 	"time"
 )
 
-func activityFixture(t *testing.T) (*hostActivity, hostStorageBinding) {
+func activityFixture(t *testing.T) (*hostActivity, string) {
 	t.Helper()
-	storage, binding := storageFixture(t)
-	err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
-		_, err := db.Exec(`CREATE TABLE activity_events(id TEXT PRIMARY KEY,occurred_at TEXT NOT NULL,category TEXT NOT NULL,event_type TEXT NOT NULL,severity TEXT NOT NULL,status TEXT NOT NULL,summary TEXT NOT NULL,message TEXT,action_id TEXT,diagnostic_code TEXT,recovery TEXT,duration_ms INTEGER,attention_state TEXT NOT NULL,workspace_id TEXT,workspace_tab_id TEXT,pane_id TEXT,pane_index_at_creation INTEGER,pane_kind TEXT,pane_title TEXT,cwd TEXT,repo_path TEXT,host_alias TEXT,remote_context TEXT,scope_type TEXT,scope_id TEXT,metadata TEXT NOT NULL,trace_id TEXT,span_id TEXT)`)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return newHostActivity(storage, hostIdentity{"owner", "epoch"}), binding
+	storage, path := storageFixture(t)
+	return newHostActivity(storage, hostIdentity{"owner", "epoch"}), path
 }
 
 func activityEvent(id, status string) hostActivityEvent {
@@ -239,15 +232,15 @@ func TestActivityPendingBootstrapAndBoundedFailureHealth(t *testing.T) {
 	a, _ := activityFixture(t)
 	ctx := context.Background()
 	storage := a.storage
-	a.storage = newHostStorage(t.TempDir(), "owner")
+	a.storage = &hostStorage{startupError: errStorageUnavailable}
 	for i := 0; i < hostActivityPendingLimit+2; i++ {
 		event := activityEvent("event/"+time.Unix(int64(i), 0).UTC().Format("150405"), "started")
-		if !errors.Is(a.write(ctx, event), errStorageBootstrapRequired) {
+		if !errors.Is(a.write(ctx, event), errStorageUnavailable) {
 			t.Fatal("missing binding accepted")
 		}
 	}
 	health := a.health()
-	if health.Pending != hostActivityPendingLimit || health.Dropped != 2 || health.LastCode != "storage_bootstrap_required" {
+	if health.Pending != hostActivityPendingLimit || health.Dropped != 2 || health.LastCode != "storage_unavailable" {
 		t.Fatal(health)
 	}
 	a.storage = storage
@@ -266,16 +259,16 @@ func TestActivityPendingBootstrapAndBoundedFailureHealth(t *testing.T) {
 func TestActivityBootstrapCompletionRetriesPreserveOneOutcome(t *testing.T) {
 	a, _ := activityFixture(t)
 	storage := a.storage
-	a.storage = newHostStorage(t.TempDir(), "owner")
+	a.storage = &hostStorage{startupError: errStorageUnavailable}
 	ctx := context.Background()
 	started := activityEvent("operation", "started")
 	started.OccurredAt = time.Now().Add(-time.Minute)
-	if !errors.Is(a.write(ctx, started), errStorageBootstrapRequired) {
+	if !errors.Is(a.write(ctx, started), errStorageUnavailable) {
 		t.Fatal("expected pending start")
 	}
 	final := activityEvent("operation", "succeeded")
 	for _, event := range []hostActivityEvent{final, final, started} {
-		if !errors.Is(a.write(ctx, event), errStorageBootstrapRequired) {
+		if !errors.Is(a.write(ctx, event), errStorageUnavailable) {
 			t.Fatal("expected pending retry")
 		}
 	}
@@ -295,11 +288,11 @@ func TestActivityBootstrapCompletionRetriesPreserveOneOutcome(t *testing.T) {
 func TestActivityBoundCompletionFlushesPendingStartBeforeStorageReady(t *testing.T) {
 	a, _ := activityFixture(t)
 	storage := a.storage
-	a.storage = newHostStorage(t.TempDir(), "owner")
+	a.storage = &hostStorage{startupError: errStorageUnavailable}
 	ctx := context.Background()
 	started := activityEvent("operation", "started")
 	started.OccurredAt = time.Now().Add(-time.Minute)
-	if !errors.Is(a.write(ctx, started), errStorageBootstrapRequired) {
+	if !errors.Is(a.write(ctx, started), errStorageUnavailable) {
 		t.Fatal("expected pending start")
 	}
 	// Binding is visible before its storageReady callback acquires the writer.

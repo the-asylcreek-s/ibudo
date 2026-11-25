@@ -17,13 +17,7 @@ func sessionFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
 	h := &hostServices{storage: storage, identity: hostIdentity{"owner", "epoch"}, sessions: newHostExchanges(), changed: make(chan struct{})}
-	sessionSQL(t, h, `
- CREATE TABLE session_windows(id TEXT PRIMARY KEY, selected_workspace_id TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
- CREATE TABLE session_workspaces(id TEXT PRIMARY KEY, window_id TEXT NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
- CREATE TABLE session_workspace_tabs(id TEXT PRIMARY KEY, window_id TEXT NOT NULL, workspace_id TEXT NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
- CREATE TABLE session_pane_tabs(id TEXT PRIMARY KEY, workspace_tab_id TEXT NOT NULL, position INTEGER NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
- CREATE TABLE session_layout_snapshots(workspace_tab_id TEXT PRIMARY KEY, layout_version INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL);
- CREATE TABLE session_reset_terminals(id TEXT PRIMARY KEY NOT NULL);`)
+
 	return h
 }
 
@@ -64,7 +58,7 @@ func TestSessionNativeInterop(t *testing.T) {
 	if code != "" || result.SessionRevision == reply.SessionRevision {
 		t.Fatal(result, code)
 	}
-	data, err := os.ReadFile(h.storage.binding.DatabasePath)
+	data, err := os.ReadFile(h.storage.databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,10 +67,10 @@ func TestSessionNativeInterop(t *testing.T) {
 	}
 }
 
-func TestSessionReadUnboundAndLegacyImportRejected(t *testing.T) {
-	h := &hostServices{storage: newHostStorage(t.TempDir(), "owner")}
+func TestSessionReadWithFailedStorageAndLegacyImportRejected(t *testing.T) {
+	h := &hostServices{storage: &hostStorage{startupError: errStorageUnavailable}}
 	for input, expected := range map[string]string{
-		"{}": "storage_bootstrap_required", "null": "invalid_request",
+		"{}": "storage_unavailable", "null": "invalid_request",
 		`{"includeLegacyViewerState":true}`: "invalid_request",
 	} {
 		_, code := h.writeSessionOperation(context.Background(), "read", strings.NewReader(input), &bytes.Buffer{}, "")
@@ -89,7 +83,7 @@ func TestSessionReadUnboundAndLegacyImportRejected(t *testing.T) {
 func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	h := sessionFixture(t)
 	payload := strings.Repeat("x", hostPayloadLimit+1)
-	sessionSQL(t, h, "INSERT INTO session_windows VALUES ('window','base',?,'stored timestamp')", payload)
+	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base',?,'stored timestamp')", payload)
 	call := func(operation string, request hostExchangeRequest, owner bool) (any, string) {
 		data, _ := json.Marshal(request)
 		return h.sessions.execute(operation, data, owner, []string{"read"}, h.writeSessionOperation)

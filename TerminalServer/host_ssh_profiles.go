@@ -29,7 +29,7 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 		defer func() { h.recordSSHProfileMutation(method, payload, resultValue, resultCode, displayName) }()
 	}
 	if h.storage == nil {
-		return nil, "storage_bootstrap_required"
+		return nil, "storage_unavailable"
 	}
 	var result any
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
@@ -110,8 +110,8 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 	if err == nil {
 		return result, ""
 	}
-	if errors.Is(err, errStorageBootstrapRequired) {
-		return nil, "storage_bootstrap_required"
+	if code := storageFailureCode(err); code != "" {
+		return nil, code
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, "cancelled"

@@ -29,21 +29,22 @@ enum StorageLaunchBootstrap {
 
   @MainActor
   static func recordOwnerSummary(
-    client: ServerServiceClient, owner: ServerIdentity, viewerDatabase: AppDatabase,
-    storage: DatabaseBootstrapResult, recorder: AppLifecycleRecording
-  ) async {
+    status: ServerStorageStatus, viewerDatabase: AppDatabase, recorder: AppLifecycleRecording
+  ) {
     do {
-      let host = try await ServerStorageStatus.read(client: client, owner: owner)
       let viewer = try DatabaseSummaryStore(viewerDatabase: viewerDatabase).launchSummary()
       let detail = [
-        "schema_version=\(host.schemaVersion)",
-        "applied_migrations=\(host.appliedMigrationVersions.count)",
-        "pending_migrations=\(storage.pendingMigrations.count)",
-        "tables=\(host.tableCount)",
+        "schema_version=\(status.schemaVersion)",
+        "applied_migrations=\(status.appliedMigrationVersions.count)",
+        "tables=\(status.tableCount)",
         "viewer_schema_version=\(viewer.schemaVersion)",
         "viewer_tables=\(viewer.tableCount)",
       ].joined(separator: " ")
-      recordSummary(detail, recovery: storage.recoveryState, recorder: recorder)
+      if status.recovered == true {
+        recorder.record(.storageBootstrapRecovered(detail))
+      } else {
+        recorder.record(.storageBootstrapOpened(detail))
+      }
     } catch {
       recorder.record(.warning("server.storage_status.read_failed " + failureDetail(error)))
     }

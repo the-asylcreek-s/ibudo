@@ -16,7 +16,7 @@ func (h *hostServices) writeSSHProfileList(ctx context.Context, payload json.Raw
 		return "invalid_request"
 	}
 	if h.storage == nil {
-		return "storage_bootstrap_required"
+		return "storage_unavailable"
 	}
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -47,8 +47,8 @@ func (h *hostServices) writeSSHProfileList(ctx context.Context, payload json.Raw
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, errStorageBootstrapRequired):
-		return "storage_bootstrap_required"
+	case storageFailureCode(err) != "":
+		return storageFailureCode(err)
 	case errors.Is(err, io.ErrShortWrite):
 		return "too_large"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

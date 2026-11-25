@@ -3,166 +3,272 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sync"
-	"syscall"
-	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 )
 
-const hostStorageSchemaVersion = 12
+const hostStorageSchemaVersion = 13
 
-var errStorageBootstrapRequired = errors.New("storage_bootstrap_required")
-var errStorageUnavailable = errors.New("storage_unavailable")
+type storageFailure string
 
-type hostStorageBinding struct {
-	DatabasePath       string `json:"databasePath"`
-	InstallationID     string `json:"installationID"`
-	SchemaVersion      int    `json:"schemaVersion"`
-	DatabaseGeneration string `json:"databaseGeneration"`
+func (f storageFailure) Error() string { return string(f) }
+
+const (
+	errStorageUnavailable   storageFailure = "storage_unavailable"
+	errStorageSchemaTooOld  storageFailure = "storage_schema_too_old"
+	errStorageSchemaTooNew  storageFailure = "storage_schema_too_new"
+	errStorageInvalidLedger storageFailure = "storage_invalid_ledger"
+)
+
+func storageFailureCode(err error) string {
+	var failure storageFailure
+	if errors.As(err, &failure) {
+		return string(failure)
+	}
+	return ""
 }
 
 type hostStorage struct {
-	mu             sync.RWMutex
-	statePath      string
-	installationID string
-	binding        *hostStorageBinding
+	databasePath string
+	generation   string
+	recovered    bool
+	startupError error
 }
 
-func newHostStorage(dir, installationID string) *hostStorage {
-	s := &hostStorage{statePath: filepath.Join(dir, "storage-binding.json"), installationID: installationID}
-	data, err := os.ReadFile(s.statePath)
-	var binding hostStorageBinding
-	if err == nil && json.Unmarshal(data, &binding) == nil && s.validBinding(binding) {
-		s.binding = &binding
+func hostDatabasePath(stateDir string, macStorage bool) string {
+	if macStorage {
+		stateDir = filepath.Dir(stateDir)
+	}
+	return filepath.Join(stateDir, "ibudo.sqlite")
+}
+
+func newHostStorage(dir string, macStorage bool) *hostStorage {
+	s := &hostStorage{databasePath: hostDatabasePath(dir, macStorage)}
+	if err := s.start(); err != nil {
+		log.Printf("host storage startup: %v", err)
+		s.startupError = errStorageUnavailable
+		if storageFailureCode(err) != "" {
+			s.startupError = err
+		}
 	}
 	return s
 }
 
-func (s *hostStorage) validBinding(b hostStorageBinding) bool {
-	return filepath.IsAbs(b.DatabasePath) && filepath.Clean(b.DatabasePath) == b.DatabasePath && b.InstallationID == s.installationID && b.SchemaVersion == hostStorageSchemaVersion && b.DatabaseGeneration != ""
+func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) error) error {
+	if s == nil {
+		return errStorageUnavailable
+	}
+	if s.startupError != nil {
+		return s.startupError
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	db, err := openHostDatabase(s.databasePath, "rw")
+	if err != nil {
+		return errStorageUnavailable
+	}
+	defer db.Close()
+	if err = db.PingContext(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errStorageUnavailable
+	}
+	return operation(db)
 }
 
-// Bind is called only after native bootstrap has completed. The readiness file
-// is written under its exclusive lease, so replaced databases cannot inherit a
-// stale binding from a previous server process.
-func (s *hostStorage) bind(ctx context.Context, binding hostStorageBinding) error {
-	if !s.validBinding(binding) {
-		return errStorageBootstrapRequired
+func openHostDatabase(path, mode string) (*sql.DB, error) {
+	uri := url.URL{Scheme: "file", Path: path}
+	query := url.Values{
+		"mode": {mode}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"}, "_txlock": {"immediate"},
 	}
-	if err := s.withBinding(ctx, binding, func(*sql.DB) error { return nil }); err != nil {
-		return err
+	if mode == "immutable" {
+		query.Set("mode", "ro")
+		query.Set("immutable", "1")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	data, err := json.Marshal(binding)
+	uri.RawQuery = query.Encode()
+	db, err := sql.Open("sqlite3", uri.String())
+	if err == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, err
+}
+
+func (s *hostStorage) start() error {
+	info, err := os.Stat(s.databasePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return s.create("")
+	}
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(s.statePath), ".storage-binding-*")
+	if !info.Mode().IsRegular() {
+		return errStorageUnavailable
+	}
+	path, err := filepath.EvalSymlinks(s.databasePath)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
-	if _, err = file.Write(data); err == nil {
-		err = file.Sync()
+	s.databasePath = path
+	version, generation, err := inspectHostDatabase(path)
+	if err != nil {
+		var sqliteError sqlite3.Error
+		if errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrCorrupt || sqliteError.Code == sqlite3.ErrNotADB) {
+			moved, moveErr := quarantineHostDatabase(s.databasePath)
+			if moveErr != nil {
+				return moveErr
+			}
+			return s.create(moved)
+		}
+		return err
 	}
-	closeErr := file.Close()
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(file.Name(), s.statePath); err != nil {
+	if err := file.Close(); err != nil {
 		return err
 	}
-	s.binding = &binding
+	if version == 12 {
+		generation, err = upgradeV12(s.databasePath)
+		if err != nil {
+			return err
+		}
+	}
+	s.generation = generation
 	return nil
 }
 
-func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) error) error {
-	return s.withBoundDatabase(ctx, func(db *sql.DB, _ hostStorageBinding) error { return operation(db) })
+// Read the ledger without publishing a WAL read mark to the live -shm file.
+func hostLedgerPath(path string) (string, string, error) {
+	wal, err := os.Stat(path + "-wal")
+	if errors.Is(err, os.ErrNotExist) || (err == nil && wal.Size() == 0) {
+		return path, "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	// SQLite may update a WAL read mark even for a read-only connection.
+	// Give the ledger probe its own database and WAL files.
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".ibudo-inspect-*")
+	if err != nil {
+		return "", "", err
+	}
+	copyPath := filepath.Join(dir, "ibudo.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		if err := copyHostLedgerFile(path+suffix, copyPath+suffix); err != nil {
+			os.RemoveAll(dir)
+			return "", "", err
+		}
+	}
+	return copyPath, dir, nil
 }
 
-func (s *hostStorage) withBoundDatabase(ctx context.Context, operation func(*sql.DB, hostStorageBinding) error) error {
-	s.mu.RLock()
-	if s.binding == nil {
-		s.mu.RUnlock()
-		return errStorageBootstrapRequired
+func copyHostLedgerFile(sourcePath, copyPath string) error {
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return err
 	}
-	binding := *s.binding
-	s.mu.RUnlock()
-	return s.withBinding(ctx, binding, func(db *sql.DB) error { return operation(db, binding) })
+	defer source.Close()
+	destination, err := os.OpenFile(copyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(destination, source)
+	return errors.Join(err, destination.Close())
 }
 
-func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBinding, operation func(*sql.DB) error) error {
-	// Do not create a database, lock, or directory before native bootstrap.
-	lock, err := os.OpenFile(binding.DatabasePath+".access-lock", os.O_RDWR, 0)
+func inspectHostDatabase(path string) (int, string, error) {
+	ledger, dir, err := hostLedgerPath(path)
 	if err != nil {
-		return errStorageBootstrapRequired
+		return 0, "", err
 	}
-	defer lock.Close()
-	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != syscall.EWOULDBLOCK {
-			break
-		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
+	mode := "ro"
+	if dir != "" {
+		defer os.RemoveAll(dir)
+	} else if _, err := os.Stat(path + "-journal"); errors.Is(err, os.ErrNotExist) {
+		mode = "immutable"
+	} else if err != nil {
+		return 0, "", err
 	}
+	db, err := openHostDatabase(ledger, mode)
 	if err != nil {
-		return errStorageUnavailable
+		return 0, "", err
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	data, err := os.ReadFile(binding.DatabasePath + ".readiness.json")
-	var readiness hostStorageBinding
-	if err != nil || json.Unmarshal(data, &readiness) != nil || readiness != binding {
-		return errStorageBootstrapRequired
-	}
-	generation, err := os.ReadFile(binding.DatabasePath + ".generation")
-	if err != nil || string(generation) != binding.DatabaseGeneration {
-		return errStorageBootstrapRequired
-	}
-	// SQLite derives the permissions of new sidecars from the database.
-	// Tightening is best-effort so a chmod failure cannot block storage.
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		_ = os.Chmod(binding.DatabasePath+suffix, 0600)
-	}
-	uri := url.URL{Scheme: "file", Path: binding.DatabasePath}
-	// Deferred transactions fail at once, without the busy wait, when the app
-	// writes between this owner's read and its write.
-	query := url.Values{"mode": {"rw"}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"}, "_txlock": {"immediate"}}
-	uri.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite3", uri.String())
-	if err != nil {
-		return errStorageUnavailable
-	}
-	// Closing inside the lease is essential: recovery may replace this inode.
 	defer db.Close()
-	db.SetMaxOpenConns(1)
-	var version, minimum, count int
-	if err = db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0), COALESCE(MIN(version), 0), COUNT(DISTINCT version) FROM schema_migrations").Scan(&version, &minimum, &count); err != nil {
-		return errStorageUnavailable
+	var hasLedger bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')").Scan(&hasLedger); err != nil {
+		return 0, "", err
 	}
-	if version != hostStorageSchemaVersion || minimum != 1 || count != hostStorageSchemaVersion {
-		return errStorageBootstrapRequired
+	if !hasLedger {
+		return 0, "", errStorageInvalidLedger
 	}
-	return operation(db)
+	var version int
+	if err := db.QueryRow("SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil {
+		return 0, "", ledgerError(err)
+	}
+	if version > hostStorageSchemaVersion {
+		return 0, "", errStorageSchemaTooNew
+	}
+	var minimum, count int
+	if err := db.QueryRow("SELECT COALESCE(MIN(version),0), COUNT(*) FROM schema_migrations").Scan(&minimum, &count); err != nil {
+		return 0, "", ledgerError(err)
+	}
+	if count == 0 || minimum != 1 || count != version {
+		return 0, "", errStorageInvalidLedger
+	}
+	if version < 12 {
+		return 0, "", errStorageSchemaTooOld
+	}
+	if err := validateHostLedger(db, version); err != nil {
+		return 0, "", err
+	}
+	if version == 12 {
+		return version, "", nil
+	}
+	var generation string
+	if err := db.QueryRow("SELECT generation FROM host_storage_metadata WHERE id=1").Scan(&generation); err != nil {
+		return 0, "", ledgerError(err)
+	}
+	if !sshUUID(generation) {
+		return 0, "", errStorageInvalidLedger
+	}
+	return version, generation, nil
+}
+
+func ledgerError(err error) error {
+	var sqliteError sqlite3.Error
+	if errors.Is(err, sql.ErrNoRows) || errors.As(err, &sqliteError) && sqliteError.Code == sqlite3.ErrError {
+		return fmt.Errorf("%w: %v", errStorageInvalidLedger, err)
+	}
+	return err
+}
+
+func validateHostLedger(db *sql.DB, version int) error {
+	rows, err := db.Query("SELECT version, identifier FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return ledgerError(err)
+	}
+	defer rows.Close()
+	for expected := 1; rows.Next(); expected++ {
+		var actual int
+		var identifier string
+		if err := rows.Scan(&actual, &identifier); err != nil {
+			return fmt.Errorf("%w: %v", errStorageInvalidLedger, err)
+		}
+		if actual != expected || expected > version ||
+			(expected <= 12 && identifier != hostV12MigrationIDs[expected-1]) ||
+			(expected == 13 && identifier != hostV13MigrationID) {
+			return errStorageInvalidLedger
+		}
+	}
+	return rows.Err()
 }

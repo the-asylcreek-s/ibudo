@@ -57,28 +57,29 @@ type request struct {
 	CellHeight int `json:"cellHeight"`
 }
 type event struct {
-	ProtocolVersion int              `json:"protocolVersion,omitempty"`
-	Type            string           `json:"type"`
-	Data            []byte           `json:"data,omitempty"`
-	TerminalID      string           `json:"terminalID,omitempty"`
-	Backend         string           `json:"backend,omitempty"`
-	PID             int              `json:"pid,omitempty"`
-	ServerPID       int              `json:"serverPID,omitempty"`
-	ServerID        string           `json:"serverID,omitempty"`
-	Build           string           `json:"build,omitempty"`
-	Replaced        bool             `json:"replaced,omitempty"`
-	Sequence        uint64           `json:"sequence"`
-	Cols            int              `json:"cols,omitempty"`
-	Rows            int              `json:"rows,omitempty"`
-	SizeOwner       *bool            `json:"sizeOwner,omitempty"`
-	Code            string           `json:"code,omitempty"`
-	Message         string           `json:"message,omitempty"`
-	Busy            bool             `json:"busy"`
-	Exited          bool             `json:"exited"`
-	ExitCode        *int             `json:"exitCode,omitempty"`
-	Terminals       []event          `json:"terminals,omitempty"`
-	Context         *terminalContext `json:"context,omitempty"`
-	snapshotCause   string
+	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
+	Type               string           `json:"type"`
+	Data               []byte           `json:"data,omitempty"`
+	TerminalID         string           `json:"terminalID,omitempty"`
+	Backend            string           `json:"backend,omitempty"`
+	PID                int              `json:"pid,omitempty"`
+	ServerPID          int              `json:"serverPID,omitempty"`
+	ServerID           string           `json:"serverID,omitempty"`
+	Build              string           `json:"build,omitempty"`
+	ServerOwnedStorage bool             `json:"serverOwnedStorage,omitempty"`
+	Replaced           bool             `json:"replaced,omitempty"`
+	Sequence           uint64           `json:"sequence"`
+	Cols               int              `json:"cols,omitempty"`
+	Rows               int              `json:"rows,omitempty"`
+	SizeOwner          *bool            `json:"sizeOwner,omitempty"`
+	Code               string           `json:"code,omitempty"`
+	Message            string           `json:"message,omitempty"`
+	Busy               bool             `json:"busy"`
+	Exited             bool             `json:"exited"`
+	ExitCode           *int             `json:"exitCode,omitempty"`
+	Terminals          []event          `json:"terminals,omitempty"`
+	Context            *terminalContext `json:"context,omitempty"`
+	snapshotCause      string
 
 	ResizeSnapshotID string `json:"resizeSnapshotID,omitempty"`
 }
@@ -743,7 +744,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, Replaced: s.executable.replaced()})
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -933,9 +934,9 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
-func runServerEnsure(socket, dir string, restart bool) {
-	id, outdated, err := ensureServer(socket, dir, restart)
-	if errors.Is(err, errIncompatible) {
+func runServerEnsure(socket, dir string, restart, macStorage bool) {
+	id, outdated, err := ensureServer(socket, dir, restart, macStorage)
+	if errors.Is(err, errIncompatible) || errors.Is(err, errStorageUpgradeRequired) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)
 	}
@@ -952,7 +953,8 @@ func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
-	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server after GUI setup")
+	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server at login")
+	macStorage := flag.Bool("mac-storage", false, "store the Mac namespace database beside the server state directory")
 	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
@@ -985,7 +987,7 @@ func main() {
 		return
 	}
 	if *ensure || *restart {
-		runServerEnsure(*socket, *dir, *restart)
+		runServerEnsure(*socket, *dir, *restart, *macStorage)
 		return
 	}
 	if *socket == "" || *dir == "" {
@@ -1021,7 +1023,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
-	s.host, err = newHostServices(*dir, s.id)
+	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)
 	}

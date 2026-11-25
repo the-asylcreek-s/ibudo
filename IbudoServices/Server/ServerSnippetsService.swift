@@ -16,8 +16,10 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   }
 
   public func listSnippets() async throws -> ServerServiceResult<[Snippet]> {
-    let exchange = try await ServerExchange(namespace: "snippets", client: client, identity: identity())
-    return try await exchange.listSnippets()
+    let owner = try await identity()
+    return try await client.withLocalOwnerEpoch(owner) { epoch in
+      try await ServerExchange(namespace: "snippets", client: client, identity: epoch).listSnippets()
+    }
   }
 
   public func snippet(id: SnippetID) async throws -> ServerServiceResult<Snippet?> {
@@ -54,6 +56,8 @@ public actor ServerSnippetsService: ServerSnippetsServing {
       return try await exchange.recover(operation.id, returning: ServerSnippetMutationResult.self)
     } catch is ServerExchange.Unconfirmed {
       throw ServerSnippetMutationError.unconfirmed(operation)
+    } catch is RejectedOwnerEpoch {
+      throw ServerSnippetMutationError.unconfirmed(operation)
     }
   }
 
@@ -70,12 +74,14 @@ public actor ServerSnippetsService: ServerSnippetsServing {
 
   private func execute(_ method: String, request: Request) async throws -> ServerServiceResult<Reply> {
     let identity = try await identity()
-    let exchange = ServerExchange(namespace: "snippets", client: client, identity: identity)
-    do {
-      return try await exchange.execute(
-        method, payload: request, mutation: method != "read", returning: Reply.self)
-    } catch let error as ServerExchange.Unconfirmed {
-      throw ServerSnippetMutationError.unconfirmed(.init(id: error.id, identity: identity))
+    return try await client.withLocalOwnerEpoch(identity) { epoch in
+      let exchange = ServerExchange(namespace: "snippets", client: client, identity: epoch)
+      do {
+        return try await exchange.execute(
+          method, payload: request, mutation: method != "read", returning: Reply.self)
+      } catch let error as ServerExchange.Unconfirmed {
+        throw ServerSnippetMutationError.unconfirmed(.init(id: error.id, identity: epoch))
+      }
     }
   }
 

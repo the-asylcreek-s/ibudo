@@ -18,9 +18,9 @@ func sessionCleanupFixture(t *testing.T) (*server, sessionReadResult, sessionSna
 	s.host = sessionFixture(t)
 	s.host.owner = s
 	sessionSQL(t, s.host, `
-INSERT INTO session_windows VALUES ('window','base','{}','now');
+INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','{}','now');
 INSERT INTO session_workspaces VALUES ('base','window',0,'{}','now');
-INSERT INTO session_workspace_tabs VALUES ('tab','window','base',0,'{}','now');
+INSERT INTO session_workspace_tabs (id,window_id,workspace_id,position,payload,updated_at) VALUES ('tab','window','base',0,'{}','now');
 INSERT INTO session_pane_tabs VALUES ('kept','tab',0,'terminal','{}','now');
 INSERT INTO session_pane_tabs VALUES ('managed','tab',1,'terminal','{}','now');
 INSERT INTO session_pane_tabs VALUES ('removed','tab',2,'terminal','{}','now');

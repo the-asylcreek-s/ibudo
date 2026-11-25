@@ -37,25 +37,25 @@ extension IbudoRuntime {
   }
 
   func installActivityDiagnostics(
-    storage: DatabaseBootstrapResult, writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan,
-    owner: ServerIdentity? = nil, viewerDatabase: AppDatabase? = nil
+    storage: DatabaseBootstrapResult? = nil, writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan,
+    ownerService: ServerSessionService? = nil, viewerDatabase: AppDatabase? = nil
   ) {
-    let recovery = storage.recoveryState
-    let pending = storage.pendingMigrations.map(\.version)
-    if let owner, let viewerDatabase {
-      let client = localServer.client
+    if let ownerService, let viewerDatabase {
+      let client = ownerService.client
       let viewer = DatabaseSummaryStore(viewerDatabase: viewerDatabase)
       readStorageDiagnostics = {
         let status = try await ServerStorageStatus.read(
-          client: client, owner: owner, includeRowCounts: true)
+          client: client, owner: ownerService.identity, includeRowCounts: true)
         let viewerCounts = try await viewer.rowCounts()
         return DatabaseDiagnosticsReport(
           schemaVersion: status.schemaVersion, appliedMigrationVersions: status.appliedMigrationVersions,
-          pendingMigrationVersions: pending, rowCounts: (status.rowCounts ?? [:]).merging(viewerCounts) { _, viewer in viewer },
-          recoveryState: recovery == .opened ? .opened : .recovered)
+          pendingMigrationVersions: [], rowCounts: (status.rowCounts ?? [:]).merging(viewerCounts) { _, viewer in viewer },
+          recoveryState: status.recovered == true ? .recovered : .opened)
       }
-    } else {
-      let fixture = DatabaseSummaryStore(database: database)
+    } else if let storage {
+      let fixture = DatabaseSummaryStore(database: storage.database)
+      let recovery = storage.recoveryState
+      let pending = storage.pendingMigrations.map(\.version)
       readStorageDiagnostics = {
         try await fixture.diagnostics(recoveryState: recovery, pendingMigrationVersions: pending)
       }

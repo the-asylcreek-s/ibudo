@@ -187,15 +187,11 @@ func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 	}
 }
 
-func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
+func TestOwnerTerminalLossRecordedOnceAcrossRepeatedStartup(t *testing.T) {
 	h := ownerActivityHost(t)
 	previous := &server{id: "prior-epoch", host: h}
 	previous.recordTerminalOwnerEvent(ownerSecret, "created", nil, false, hostActivityContext{CWD: activityText("/Users/test/work")})
-	storage := h.storage
-	storage.mu.Lock()
-	binding := storage.binding
-	storage.binding = nil
-	storage.mu.Unlock()
+
 	dir := t.TempDir()
 	data, _ := json.Marshal([]ledgerEntry{{ID: ownerSecret}})
 	if err := os.WriteFile(filepath.Join(dir, "terminals.json"), data, 0600); err != nil {
@@ -205,15 +201,7 @@ func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
 	if err := s.loadLedger(); err != nil {
 		t.Fatal(err)
 	}
-	if health := h.activity.health(); health.Pending != 1 {
-		t.Fatal(health)
-	}
-	storage.mu.Lock()
-	storage.binding = binding
-	storage.mu.Unlock()
-	if err := h.activity.storageReady(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+
 	if err := s.loadLedger(); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +223,7 @@ func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
 	}
 	// Retention can remove the original creation row after loss is recorded.
 	// A replay still recovers the already recorded context and remains a no-op.
-	if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
+	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec("DELETE FROM activity_events WHERE event_type='terminal.created'")
 		return err
 	}); err != nil {
@@ -254,12 +242,6 @@ func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
 
 func TestOwnerSnippetRecordsCommittedMutationAndFailedAttempt(t *testing.T) {
 	h := ownerActivityHost(t)
-	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
-		_, err := db.Exec(`CREATE TABLE snippets(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	input := `{"id":"id","title":"Deploy preview","body":"` + ownerSecret + `"}`
 	if _, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(input), io.Discard, "exchange"); code != "" {
 		t.Fatal(code)

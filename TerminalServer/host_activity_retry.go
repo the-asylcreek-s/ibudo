@@ -14,7 +14,7 @@ const hostActivityRetryLimit = 6
 func activityWriteRecoverable(err error) bool {
 	var sqliteError sqlite3.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, errStorageBootstrapRequired) || errors.Is(err, errStorageUnavailable) ||
+		errors.Is(err, errStorageUnavailable) ||
 		(errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrBusy || sqliteError.Code == sqlite3.ErrLocked))
 }
 
@@ -38,7 +38,7 @@ func (a *hostActivity) scheduleRetry() {
 		err := a.storage.withDatabase(ctx, func(db *sql.DB) error { return a.flushPending(ctx, db) })
 		if err != nil {
 			a.recordFailure(err)
-			if !errors.Is(err, errStorageBootstrapRequired) {
+			if a.storage.startupError == nil {
 				a.scheduleRetry()
 			}
 		}
