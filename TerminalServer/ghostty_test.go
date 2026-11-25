@@ -168,3 +168,67 @@ func TestResizeRedrawsWrappedZshPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteOwnerResizeReplay(t *testing.T) {
+	const rows = 12
+	const clear = "\x1b[0m\x1b[27m\x1b[24m\x1b[J"
+	const prompt = "\x1b]133;A;cl=line;redraw=1\a┌──(user㉿host)-[/a/long/path/to/project]\r\n\x1b]133;P;k=s\a└─$ \x1b]133;B\a\x1b[K"
+	create := func() *emulator {
+		e, err := newEmulator(52, rows, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(e.close)
+		e.write([]byte("previous output\r\n" + prompt + "\x1b[42CRIGHT\x1b[47D"))
+		return e
+	}
+	server, owner := create(), create()
+	oldWidthRedraw := []byte("\r\r\x1b[A" + clear + prompt + "\x1b[42CRIGHT\x1b[47D")
+	newWidthRedraw := []byte("\r\r\x1b[A" + clear + prompt + "\x1b[15CRIGHT\x1b[20D")
+
+	// The host-managed surface acknowledges the new grid before asking the
+	// server to resize. Old output can already be in the viewer's queue.
+	owner.resize(25, rows, 0, 0)
+	owner.write(oldWidthRedraw)
+	server.write(oldWidthRedraw)
+	server.resize(25, rows, 0, 0)
+	server.write(newWidthRedraw)
+	owner.write(newWidthRedraw)
+
+	ownerViewer := &viewer{out: make(chan event, 1)}
+	followerViewer := &viewer{out: make(chan event, 1)}
+	term := &terminal{cols: 25, rows: rows, emu: server, sizeOwner: ownerViewer}
+	repair := request{ResizeSnapshotID: "resize-1", Cols: 25, Rows: rows}
+	term.sendResizeSnapshot(followerViewer, repair)
+	if len(followerViewer.out) != 0 {
+		t.Fatal("repair sent to a follower")
+	}
+	term.sendResizeSnapshot(ownerViewer, request{ResizeSnapshotID: "stale", Cols: 52, Rows: rows})
+	if len(ownerViewer.out) != 0 {
+		t.Fatal("repair sent for a stale grid")
+	}
+	term.sendResizeSnapshot(ownerViewer, repair)
+	select {
+	case snapshot := <-ownerViewer.out:
+		if snapshot.Type != "snapshot" || snapshot.ResizeSnapshotID != repair.ResizeSnapshotID {
+			t.Fatalf("unexpected resize response: %+v", snapshot)
+		}
+		owner.write(snapshot.Data)
+	default:
+		t.Fatal("owner did not receive the repair snapshot")
+	}
+	server.write([]byte("ls"))
+	owner.write([]byte("ls"))
+
+	want, err := server.activeText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := owner.activeText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("owner = %q, server = %q", got, want)
+	}
+}

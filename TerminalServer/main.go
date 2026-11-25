@@ -50,6 +50,7 @@ type request struct {
 	Recreate             bool    `json:"recreate,omitempty"`
 	HostDefaults         bool    `json:"hostDefaults,omitempty"`
 	Claim                bool    `json:"claim,omitempty"`
+	ResizeSnapshotID     string  `json:"resizeSnapshotID,omitempty"`
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
@@ -77,6 +78,8 @@ type event struct {
 	Terminals       []event          `json:"terminals,omitempty"`
 	Context         *terminalContext `json:"context,omitempty"`
 	snapshotCause   string
+
+	ResizeSnapshotID string `json:"resizeSnapshotID,omitempty"`
 }
 
 const (
@@ -179,7 +182,7 @@ func (v *viewer) resync() ([]event, error) {
 	var events []event
 	// A released terminal has exited, so its deferred events are all that remain.
 	if t.emu != nil {
-		snapshot, err := t.snapshotEvent("lagging_viewer", t.sizeOwner == v)
+		snapshot, err := t.snapshotEvent("lagging_viewer", t.sizeOwner == v, "")
 		if err != nil {
 			return nil, err
 		}
@@ -753,7 +756,7 @@ func (s *server) handle(conn net.Conn) {
 			if firstViewer {
 				target.resize(r, cols, rows)
 			}
-			snapshot, err := target.snapshotEvent("attach", firstViewer)
+			snapshot, err := target.snapshotEvent("attach", firstViewer, "")
 			if err != nil {
 				v.send(snapshotError(err, "attach_retry"))
 				target.mu.Unlock()
@@ -843,6 +846,7 @@ func (s *server) handle(conn net.Conn) {
 			v.send(t.status(v))
 		case "status":
 			v.send(t.status(v))
+			t.sendResizeSnapshot(v, r)
 		case "context":
 			if t.emu == nil {
 				v.send(event{Type: "error", Message: "terminal closed"})
@@ -858,7 +862,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "snapshot":
 			if t.emu != nil {
-				snapshot, err := t.snapshotEvent("snapshot_request", t.sizeOwner == v)
+				snapshot, err := t.snapshotEvent("snapshot_request", t.sizeOwner == v, "")
 				if err != nil {
 					v.send(snapshotError(err, ""))
 				} else {
