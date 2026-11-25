@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 import XCTest
 
@@ -118,6 +119,43 @@ extension LiveSessionLayoutTests {
     }
   }
 
+  func testReplayedDragRefusesWhenItsDestinationPaneWasReplaced() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let peer = try fixture.peerStore()
+    let peerTabs = peer.selectedTabStore
+    _ = peerTabs.selectPaneContent("pane-b", in: "tab-a")
+    XCTAssertEqual(peerTabs.createLocalTerminalPane(in: "tab-a", paneID: "replacement"), .created("replacement"))
+    _ = peerTabs.closePaneContent("pane-b", in: "tab-a")
+    let peerTab = try XCTUnwrap(peerTabs.selectedTab)
+    XCTAssertEqual(peerTab.layoutState.slotRecords.first { $0.id == "stable-slot-b" }?.contentIDs, ["replacement"])
+
+    var refusals: [String] = []
+    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+
+    fixture.dispatch(ActionRequest(id: "pane.move_to_slot", payload: [
+      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-a"),
+      "target_slot_id": .string("stable-slot-b"),
+    ]))
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatchRename("Queued rename")
+    await fixture.transport.resumeReadPage()
+    try await eventually { fixture.writer.revision == "saved" || !refusals.isEmpty }
+    try await fixture.stop()
+
+    XCTAssertEqual(refusals, ["The layout changed. Try moving the pane again."])
+    let tab = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab)
+    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "stable-slot-a" }?.contentIDs, ["pane-a"])
+    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "stable-slot-b" }?.contentIDs, ["replacement"])
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
+    XCTAssertEqual(fixture.writer.revision, "saved")
+  }
+
   func testRenameRefusesDeletedWorkspaceAndStillSavesQueuedRename() async throws {
     var initial = try liveLayoutRows()
     let surviving = try SessionRestoreFixture.rows(
@@ -162,7 +200,19 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
   }
 
-  func testRefusedSplitDoesNotReplayQueuedDragIntoPeerSlot() async throws {
+  func testConcurrentSplitsCommitWithDistinctSlots() async throws {
+    try await assertConcurrentSplits()
+  }
+
+  func testQueuedDragFollowsThePaneInTheRemintedSlot() async throws {
+    try await assertConcurrentSplits(queuedAction: "pane.move_to_slot")
+  }
+
+  func testQueuedSplitDropFollowsThePaneInTheRemintedSlot() async throws {
+    try await assertConcurrentSplits(queuedAction: "pane.split_with_pane")
+  }
+
+  private func assertConcurrentSplits(queuedAction: ActionID? = nil) async throws {
     let peer = try await Fixture(forwarded: true)
     let peerGraph = try XCTUnwrap(peer.remote?.graph(for: peer.transport.identity.serverID))
     _ = try XCTUnwrap(peerGraph.selectedSurface())
@@ -183,7 +233,7 @@ extension LiveSessionLayoutTests {
     fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
     await fixture.transport.enqueueReply(.conflict)
     await fixture.transport.enqueueReply(.layout("peer", peerSnapshot, resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("unexpected-drag"))
+    await fixture.transport.enqueueReply(.mutation("saved"))
     await fixture.transport.pauseNextReadPage()
 
     fixture.dispatch(ActionRequest(id: "pane.split_right", payload: target))
@@ -193,19 +243,39 @@ extension LiveSessionLayoutTests {
     XCTAssertNotEqual(localPane, peerPane)
     XCTAssertEqual(localSlot, peerSlot)
     try await eventually { await fixture.transport.readPagePaused }
-    fixture.dispatch(ActionRequest(id: "pane.move_to_slot", payload: [
-      "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"),
-      "target_slot_id": .string(localSlot.rawValue),
-    ]))
+    if let queuedAction {
+      var payload: [String: ActionPayload] = [
+        "workspace_tab_id": .string("tab-a"), "pane_id": .string("pane-b"),
+        "target_slot_id": .string(localSlot.rawValue),
+      ]
+      if queuedAction == "pane.split_with_pane" { payload["edge"] = .string("right") }
+      fixture.dispatch(ActionRequest(id: queuedAction, payload: payload))
+    }
     await fixture.transport.resumeReadPage()
-    try await eventually { !refusals.isEmpty }
+    try await eventually { fixture.writer.revision == "saved" || !refusals.isEmpty }
     try await fixture.stop()
 
-    XCTAssertEqual(refusals, Array(repeating: "The layout changed. Try creating the pane again.", count: 2))
-    let slots = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab).layoutState.slotRecords
+    XCTAssertTrue(refusals.isEmpty, "\(refusals)")
+    XCTAssertEqual(fixture.writer.revision, "saved")
+    let layout = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab).layoutState
+    let slots = layout.slotRecords
     XCTAssertEqual(slots.first { $0.id == peerSlot }?.contentIDs, [peerPane])
+    let remintedSlot = try XCTUnwrap(slots.first { $0.contentIDs.contains(localPane) })
+    XCTAssertNotEqual(remintedSlot.id, peerSlot)
+    XCTAssertEqual(Set(remintedSlot.contentIDs), queuedAction == "pane.move_to_slot" ? [localPane, "pane-b"] : [localPane])
+    if queuedAction == "pane.split_with_pane" {
+      let movedSlot = try XCTUnwrap(slots.first { $0.contentIDs.contains("pane-b") })
+      XCTAssertTrue(hasSplit(layout.root, first: remintedSlot.id, second: movedSlot.id))
+    }
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial"])
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
+  }
+
+  private func hasSplit(_ node: SerializedSplitLayoutNode, first: PaneSlotID, second: PaneSlotID) -> Bool {
+    guard case .split(let branch) = node else { return false }
+    return (branch.first.leafSlotID == first && branch.second.leafSlotID == second)
+      || hasSplit(branch.first, first: first, second: second)
+      || hasSplit(branch.second, first: first, second: second)
   }
 
   func testReplayedTabCreationKeepsSelectionWhenAnotherPaneWasOpenedInIt() async throws {

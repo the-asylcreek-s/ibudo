@@ -4,20 +4,54 @@ import IbudoPaneRuntime
 
 @MainActor
 enum SessionLayoutActionReplay {
-  struct SplitSlotCollision: Error {
-    let refusal: ServerServiceError
-  }
-
   private static let creationIDs: Set<ActionID> = [
     "workspace.create", "workspace_tab.create", "terminal.new_pane", "pane.split_right", "pane.split_down",
   ]
+  private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
 
   static func supports(_ id: ActionID) -> Bool {
-    creationIDs.contains(id) || [
+    creationIDs.contains(id) || slotTargetIDs.contains(id) || [
       "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete", "pane.close",
-      "pane.reorder_in_slot", "pane.move_to_slot", "pane.split_with_pane",
+      "pane.reorder_in_slot",
       "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
     ].contains(id.rawValue)
+  }
+
+  static func destinationPane(in request: ActionRequest, store: WorkspaceStore?) -> PaneContentID? {
+    guard slotTargetIDs.contains(request.id),
+      let slotID = value("target_slot_id", request),
+      let slot = addressedTab(in: request, store: store)?.layoutState.slotRecords.first(where: {
+        $0.id.rawValue == slotID
+      })
+    else { return nil }
+
+    // A split drop can move a pane out of its own slot. Prefer a pane that stays there.
+    let sourceID = value("pane_id", request)
+    if let selected = slot.selectedContentID, selected.rawValue != sourceID { return selected }
+    return slot.contentIDs.first { $0.rawValue != sourceID } ?? slot.contentIDs.first
+  }
+
+  static func resolvingDestination(
+    in request: ActionRequest, through paneID: PaneContentID?, store: WorkspaceStore?
+  ) throws -> ActionRequest {
+    guard slotTargetIDs.contains(request.id) else { return request }
+    guard let paneID,
+      let slot = addressedTab(in: request, store: store)?.layoutState.slotRecords.first(where: {
+        $0.contentIDs.contains(paneID)
+      })
+    else {
+      let operation = request.id == "pane.move_to_slot" ? "moving" : "splitting"
+      throw ServerServiceError.remote(
+        code: "session_retry_refused", message: "The layout changed. Try \(operation) the pane again.")
+    }
+    var payload = request.payload
+    payload["target_slot_id"] = .string(slot.id.rawValue)
+    return ActionRequest(id: request.id, payload: payload)
+  }
+
+  private static func addressedTab(in request: ActionRequest, store: WorkspaceStore?) -> WorkspaceTabRecord? {
+    guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) }) else { return nil }
+    return store?.workspace(containingTabID: tabID)?.tabStore.tabs.first { $0.id == tabID }
   }
 
   static func addCreationIDs(
@@ -55,17 +89,6 @@ enum SessionLayoutActionReplay {
       throw ServerServiceError.remote(
         code: "session_retry_refused", message: "The workspace is no longer available.")
     }
-    if request.id == "pane.move_to_slot" {
-      guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) }),
-        let owner = store.workspace(containingTabID: tabID),
-        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
-        let slotID = value("target_slot_id", request),
-        tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slotID })
-      else {
-        throw ServerServiceError.remote(
-          code: "session_retry_refused", message: "The layout changed. Try moving the pane again.")
-      }
-    }
     guard creationIDs.contains(request.id) else { return }
     let refusal = ServerServiceError.remote(
       code: "session_retry_refused", message: "The layout changed. Try creating the pane again.")
@@ -83,13 +106,8 @@ enum SessionLayoutActionReplay {
     } else if request.id != "workspace.create" {
       guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) })
         ?? context.workspaceTab?.id,
-        let owner = store.workspace(containingTabID: tabID),
-        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID })
+        store.workspace(containingTabID: tabID) != nil
       else { throw refusal }
-      if request.id == "pane.split_right" || request.id == "pane.split_down",
-        let slotID = value("new_slot_id", request),
-        tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slotID })
-      { throw SplitSlotCollision(refusal: refusal) }
     }
   }
 
