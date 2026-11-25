@@ -46,6 +46,9 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		env["TERM"] = "xterm-256color"
 		env["COLORTERM"] = "truecolor"
 		env["TERM_PROGRAM"] = "ghostty"
+		if env["LANG"] == "" && env["LC_ALL"] == "" && env["LC_CTYPE"] == "" {
+			env["LANG"] = hostUTF8Locale()
+		}
 		base.Dir = home
 		if isAbsoluteDirectory(r.CWD) {
 			base.Dir = r.CWD
