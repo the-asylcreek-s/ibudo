@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import XCTest
 
@@ -65,6 +66,41 @@ extension LiveSessionLayoutTests {
     adapter.emitProcessExit("pane-c", status: .exited(code: 0))
 
     try await eventually { store.tabs.map(\.id) == ["tab-a"] }
+    try await fixture.stop()
+  }
+
+  func testForwardedLastPaneExitUsesTheLastReadPolicyWhenTheReadFails() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(
+      forwarded: true, adapter: adapter,
+      initialRows: SessionRestoreFixture.validTwoTabRows(),
+      serverExitPolicy: .closeWorkspaceTab)
+    let store = fixture.store.selectedTabStore
+    await fixture.transport.failNextServerInfo(with: ServerServiceError.disconnected)
+    await fixture.transport.enqueueReply(.mutation("committed"))
+
+    adapter.emitProcessExit("pane-c", status: .exited(code: 0))
+
+    try await eventually { store.tabs.map(\.id) == ["tab-a"] }
+    try await fixture.stop()
+  }
+
+  func testForwardedLastPaneExitFromAStaleServerChangesNoLayout() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(
+      forwarded: true, adapter: adapter,
+      initialRows: SessionRestoreFixture.validTwoTabRows(),
+      serverExitPolicy: .closeWorkspaceTab)
+    let store = fixture.store.selectedTabStore
+    await fixture.transport.failNextServerInfo(with: ServerServiceError.staleIdentity)
+
+    adapter.emitProcessExit("pane-c", status: .exited(code: 0))
+
+    try await eventually { await fixture.transport.serverInfoFailures.isEmpty }
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(store.tabs.map(\.id), ["tab-a", "tab-b"])
+    let replaces = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(replaces.isEmpty)
     try await fixture.stop()
   }
 }

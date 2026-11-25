@@ -120,8 +120,13 @@ final class IbudoAppLaunch {
     let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
     let service = try await localBinding.bindStorage()
     do {
-      try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-        configuration: configurationBootstrap.result, to: service)
+      do {
+        try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+          configuration: configurationBootstrap.result, to: service)
+      } catch {
+        // Local terminals don't read the published policy, so a failed publish must not block launch.
+        lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+      }
       let loaded = try await LocalTerminalServer.readSession(
         afterCleaningUp: service, on: localServer)
       let databaseURL = storageBootstrap.result.databaseURL

@@ -17,7 +17,7 @@ final class TerminalExitRouter {
   private let registry: TerminalRuntimeRegistry
   private let bootstrap: TerminalRuntimeBootstrap
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
-  private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  private var lastPaneExitPolicy: TerminalLastPaneExitPolicy
   private let fallbackCWD: String
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: ActivityEventStore?
@@ -76,12 +76,24 @@ final class TerminalExitRouter {
       return
     }
     Task {
-      let current = try? await service.client.handshake(expectedServerID: service.serverID)
-      guard let current, current.cursor.identity == service.identity else {
+      let current: ServerHandshake
+      do {
+        current = try await service.client.handshake(expectedServerID: service.serverID)
+      } catch ServerServiceError.staleIdentity {
+        perform(nil)
+        return
+      } catch {
+        // A transient read failure uses the last policy read from this server, so the exit is not dropped.
+        perform(lastPaneExitPolicy)
+        return
+      }
+      guard current.cursor.identity == service.identity else {
         perform(nil)
         return
       }
-      perform(current.info.whenLastPaneExits ?? .default)
+      let policy = current.info.whenLastPaneExits ?? .default
+      lastPaneExitPolicy = policy
+      perform(policy)
     }
   }
 

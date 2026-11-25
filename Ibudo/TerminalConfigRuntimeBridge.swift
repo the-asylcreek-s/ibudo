@@ -1,5 +1,4 @@
 import Foundation
-import GhosttyTerminal
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
@@ -39,18 +38,15 @@ struct TerminalConfigRuntimeBridge {
   func ownerPolicy(
     configuration: ConfigurationBootstrapResult?,
     whenLastPaneExits: TerminalLastPaneExitPolicy? = nil
-  ) throws -> OwnerPolicy {
+  ) throws -> TerminalOwnerLaunchPolicy {
     let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
-    guard let resolved = GhosttyTerminalRuntimeAdapter.resolveHostConfiguration(for: effective)
+    guard
+      let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+        for: effective,
+        shellIntegration: TerminalShellIntegrationConfigScanner.explicitStatus(in: effective) != .disabled,
+        whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default)
     else { throw ServerServiceError.invalidResponse }
-    let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
-    return OwnerPolicy(
-      shell: shell.isEmpty ? "/bin/sh" : shell,
-      command: resolved.command,
-      environment: resolved.environment,
-      locale: getenv("LANG").map { String(cString: $0) },
-      shellIntegration: TerminalShellIntegrationConfigScanner.explicitStatus(in: effective) != .disabled,
-      whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default)
+    return policy
   }
 
   func publishOwnerPolicy(
@@ -61,16 +57,6 @@ struct TerminalConfigRuntimeBridge {
     let policy = try ownerPolicy(configuration: configuration, whenLastPaneExits: whenLastPaneExits)
     let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(
       method: "terminal.policy.set", payload: policy, identity: service.identity)
-  }
-
-  struct OwnerPolicy: Encodable, Sendable {
-    let version = 1
-    let shell: String
-    let command: TerminalResolvedCommand?
-    let environment: [String: String]
-    let locale: String?
-    let shellIntegration: Bool
-    let whenLastPaneExits: TerminalLastPaneExitPolicy
   }
 
   private struct PolicyReceipt: Decodable, Sendable {}
