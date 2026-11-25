@@ -17,6 +17,11 @@ These override the plan body where they differ. Ibudo is a personal tool (`docs/
    - (3) Go owns path, creation, v12 adoption, v13, backup, recovery and login start. The Swift host bootstrap and `storage.bind` are removed.
    - Tests that fail first, per the plan body, trimmed to the cases above. Step 3 must include: a fresh state directory with no app ever run serves layout, snippets, profiles and activity; a v12 fixture adopted with rows intact; below-12 and newer refused with the bytes unchanged; corrupt-at-open recovery.
 
+9. **Step 2 is split, and credential replacement keeps today's order (added 25 Nov after the first step-2 writer stopped).**
+   - **2a: activity.** Append and reclassify, diagnostics and event lookups, the ordered async writer.
+   - **2b: SSH credential metadata.** Its own writer run after 2a merges.
+   - **Credential replacement.** In 2b, keep the existing order: Keychain write first, then the metadata timestamp, now through the RPC (`IbudoServices/SSH/SSHCredentialCoordinator.swift:500`). Don't add persisted replacement intent. The crash window between the two calls already exists today and only leaves a stale timestamp. Durable intent before side effects and repair after partial failure apply to credential creation and deletion cleanup. Those already have pending work (`IbudoStorage/SSH/SSHCredentialMigration.swift:39`).
+
 ## Summary
 
 Start host storage in Go before accepting storage requests. Adopt each Mac namespace's existing database in place, preserve a SQLite snapshot for viewer import and rollback, and use the server state directory for standalone installs. Keep view state, command usage, file search, and GitHub client data in the app. Move the remaining Swift host reads and writes to typed RPCs before switching database ownership.
