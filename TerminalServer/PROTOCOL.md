@@ -354,6 +354,40 @@ pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
 
+### Activity and storage status
+
+`server.info.methods` advertises `activity.append`, `activity.reclassify`,
+and `storage.status`. All three require the current installation and process
+identity and the direct signed owner GUI. Forwarded peers receive
+`local_owner_required`. History and reveal continue to use `activity.history`
+and `activity.get` with the expected owner identity.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `activity.append` | An activity record in the `activity.get` event shape, plus `producerInstance` | `{}` after commit |
+| `activity.reclassify` | `{id,expectedCategory,eventType,severity,status,summary,diagnosticCode?,metadata,message?,recovery?,durationMS?}` | `{}` after commit |
+| `storage.status` | `{includeRowCounts?}` | `{schemaVersion,appliedMigrationVersions,tableCount,rowCounts?}` |
+
+The GUI redacts drafts before sending them and submits writes in order. Both
+activity methods accept at most 48 KiB of JSON and validate fields and scalar
+metadata. Append uses the supplied stable ID and a normalized RFC 3339
+timestamp. The server sets the client producer attribution and prunes rows
+older than 30 days and rows beyond the most recent 10,000 in the same
+transaction. A duplicate ID returns `activity_conflict`.
+
+Reclassification preserves the ID, timestamp, context, attention, action,
+trace, and producer attribution. It replaces the classification and metadata.
+Omitted message, recovery, and duration retain their previous values. A
+missing row, category mismatch, or server-produced row returns
+`activity_missing`, `activity_category_mismatch`, or
+`activity_foreign_producer`, respectively. Oversized requests return
+`activity_record_too_large`. A committed write advances the host cursor.
+
+Storage status reads the bound database ledger and reports a fixed set of
+diagnostic tables. Optional counts include only tables present in the host
+database and exclude viewer cache tables. The app reads viewer counts
+locally.
+
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
