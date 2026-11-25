@@ -1,0 +1,143 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+import XCTest
+
+extension RemoteServersRuntimeTests {
+  func testRestoresDisplayedServerFromDiskAndClearsOnLocalSelection() async throws {
+    let root = try makeDisplayRestoreRoot()
+    let first = try makeDisplayRestoreRuntime(root: root)
+    try await connectDisplayRestoreServer(first)
+    let selection = ServerResourceReference(
+      serverID: displayRestoreOwner.serverID, resourceID: "project")
+    guard case .succeeded = first.dispatchSwitcherAction(.select(selection), confirmation: .none)
+    else { return XCTFail("Remote workspace selection failed") }
+    XCTAssertEqual(try savedDisplayServerID(root), displayRestoreOwner.serverID)
+
+    let relaunched = try makeDisplayRestoreRuntime(root: root)
+    XCTAssertTrue(relaunched.workspaceServices.isLocal)
+    try await connectDisplayRestoreServer(relaunched)
+    XCTAssertEqual(relaunched.activeServerID, displayRestoreOwner.serverID)
+    XCTAssertEqual(relaunched.activeGraph?.isDisplayed, true)
+    XCTAssertEqual(relaunched.activeGraph?.workspaceStore.selectedWorkspaceID, "project")
+    XCTAssertEqual(relaunched.activeGraph?.tabStripModel.selectedTabID, "tab-b")
+
+    relaunched.activateLocal()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: displayRestoreFile(root).path))
+    await first.finishWorkspaceSaving()
+    await relaunched.finishWorkspaceSaving()
+  }
+
+  func testSelectingThisMacCancelsDisplayRestoreDuringConnection() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let runtime = try makeDisplayRestoreRuntime(root: root)
+    runtime.apply(try listing(UUID(), owner: displayRestoreOwner), identity: displayRestoreViewer)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .loading)
+
+    runtime.activateLocal()
+    try await assertStaysLocalAfterConnection(runtime, root: root)
+  }
+
+  func testMissingServerCancelsDisplayRestoreEvenIfItIsAddedAgain() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let runtime = try makeDisplayRestoreRuntime(root: root)
+    runtime.apply(try listing(nil, owner: displayRestoreOwner), identity: displayRestoreViewer)
+
+    try await connectDisplayRestoreServer(runtime)
+    try await assertStaysLocalAfterConnection(runtime, root: root)
+  }
+
+  func testOfflineServerCancelsDisplayRestoreEvenIfItReconnects() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let runtime = try makeDisplayRestoreRuntime(root: root)
+    let id = UUID()
+    runtime.apply(
+      try listing(id, owner: displayRestoreOwner, connected: false), identity: displayRestoreViewer)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
+
+    try await connectDisplayRestoreServer(runtime, id: id)
+    try await assertStaysLocalAfterConnection(runtime, root: root)
+  }
+
+  func testFailedGraphLoadCancelsDisplayRestoreEvenIfRetryConnects() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    var firstAttempt = true
+    let runtime = try makeDisplayRestoreRuntime(root: root) {
+      if firstAttempt { throw ServerServiceError.disconnected }
+    }
+    runtime.apply(try listing(UUID(), owner: displayRestoreOwner), identity: displayRestoreViewer)
+    try await waitUntil {
+      if case .unavailable = runtime.workspaceSections.first?.status { return true }
+      return false
+    }
+
+    firstAttempt = false
+    try await runtime.retry(serverID: displayRestoreOwner.serverID)
+    try await assertStaysLocalAfterConnection(runtime, root: root)
+  }
+
+  private var displayRestoreOwner: ServerIdentity {
+    ServerIdentity(serverID: "book-installation", epoch: "book-process")
+  }
+
+  private var displayRestoreViewer: ServerIdentity {
+    ServerIdentity(serverID: "local", epoch: "local-process")
+  }
+
+  private func makeDisplayRestoreRoot() throws -> URL {
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    addTeardownBlock { try FileManager.default.removeItem(at: root) }
+    return root
+  }
+
+  private func displayRestoreFile(_ root: URL) -> URL {
+    root.appendingPathComponent("displayed-server.json")
+  }
+
+  private func seedDisplayedServer(_ root: URL) throws {
+    try JSONEncoder().encode(displayRestoreOwner.serverID).write(to: displayRestoreFile(root))
+  }
+
+  private func savedDisplayServerID(_ root: URL) throws -> String? {
+    let file = displayRestoreFile(root)
+    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+    return try JSONDecoder().decode(String.self, from: Data(contentsOf: file))
+  }
+
+  private func makeDisplayRestoreRuntime(
+    root: URL, beforeLoad: @escaping @MainActor () throws -> Void = {}
+  ) throws -> RemoteServersRuntime {
+    let rows = try twoWorkspaceRows()
+    let transport = SessionPersistenceTransport(
+      replies: [.layout("book", ServerSessionSnapshot(rows: rows))], identity: displayRestoreOwner)
+    let runtime = RemoteServersRuntime(client: .init(transport: LocalRequestSpy())) { _, epoch in
+      try beforeLoad()
+      return try await Self.load(transport, epoch: epoch)
+    }
+    runtime.configureWorkspaceLoading(
+      viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: { _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    return runtime
+  }
+
+  private func connectDisplayRestoreServer(_ runtime: RemoteServersRuntime, id: UUID = UUID())
+    async throws
+  {
+    runtime.apply(try listing(id, owner: displayRestoreOwner), identity: displayRestoreViewer)
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+  }
+
+  private func assertStaysLocalAfterConnection(_ runtime: RemoteServersRuntime, root: URL) async throws {
+    try await waitUntil { runtime.workspaceSections.first?.status == .connected }
+    XCTAssertTrue(runtime.workspaceServices.isLocal)
+    XCTAssertNil(try savedDisplayServerID(root))
+    await runtime.finishWorkspaceSaving()
+  }
+}
