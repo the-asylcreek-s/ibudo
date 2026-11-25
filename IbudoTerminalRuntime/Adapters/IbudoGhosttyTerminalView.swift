@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 public protocol TerminalPaneHostView: AnyObject {
   func updatePaneFrame(_ bounds: NSRect, flipped: Bool)
   func claimSizeForUserInput()
+  func claimSizeForDividerResize(to size: CGSize)
 }
 
 @MainActor
@@ -117,6 +118,11 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
 
   func claimSizeForUserInput() {
     serverSession?.claimSizeForUserInput()
+  }
+
+  func claimSizeForDividerResize(to size: CGSize) {
+    guard let metrics = gridMetrics(forViewSize: size) else { return }
+    serverSession?.resizeRequested(metrics, claimOwnership: true)
   }
 
   func updatePaneFrame(_ bounds: NSRect, flipped: Bool) {

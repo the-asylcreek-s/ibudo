@@ -160,7 +160,7 @@ final class LocalServerTerminalSession {
     connectWhenReady()
   }
 
-  func resizeRequested(_ size: TerminalGridMetrics) {
+  func resizeRequested(_ size: TerminalGridMetrics, claimOwnership: Bool = false) {
     requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
     let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
     let cellsChanged = cells != cellSize
@@ -171,6 +171,7 @@ final class LocalServerTerminalSession {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
       sendResize(acknowledgedGrid)
     }
+    if claimOwnership { claimSizeForUserInput() }
     connectWhenReady()
   }
 
@@ -182,9 +183,7 @@ final class LocalServerTerminalSession {
     if waitingForGrid?.grid == grid { finishWaitingForGrid(deliver: true) }
     if connection != nil, presentationGrid == nil {
       sendResize(grid)
-      if gridChanged, sizeOwner == true, !serverConnection.isLocal {
-        resizeSnapshot = (UUID().uuidString, grid, .now + .milliseconds(250))
-      }
+      if gridChanged, sizeOwner == true { scheduleResizeSnapshot(for: grid) }
     } else if connection == nil {
       connectWhenReady()
     }
@@ -223,6 +222,10 @@ final class LocalServerTerminalSession {
       "op": "status", "resizeSnapshotID": snapshot.id,
       "cols": snapshot.grid.columns, "rows": snapshot.grid.rows,
     ]
+  }
+
+  private func scheduleResizeSnapshot(for grid: Grid) {
+    resizeSnapshot = (UUID().uuidString, grid, .now + .milliseconds(250))
   }
 
   func detachSurface() {
@@ -691,7 +694,11 @@ final class LocalServerTerminalSession {
       presentationGrid = grid
       proposePaneGridIfFollowing()
     } else {
-      if previouslyFollowing { proposedSize = (grid, cellSize) }
+      if let previousGrid = presentationGrid {
+        proposedSize = (grid, cellSize)
+        // The grid may already have been acknowledged before the claim was confirmed.
+        if previousGrid != grid { scheduleResizeSnapshot(for: grid) }
+      }
       presentationGrid = nil
     }
   }

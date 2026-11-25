@@ -1,4 +1,5 @@
 import AppKit
+import Bonsplit
 import IbudoAppShell
 import IbudoCore
 import IbudoTerminalRuntime
@@ -100,7 +101,7 @@ private final class WeakTerminalHostContainer {
 }
 
 @MainActor
-final class TerminalHostContainerView: NSView {
+final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
   private let registry: TerminalRuntimeRegistry
   private let repairCoordinator: TerminalHostRepairCoordinator
   private var paneContentID: PaneContentID
@@ -286,6 +287,11 @@ final class TerminalHostContainerView: NSView {
     } else {
       hostedView.frame = bounds
     }
+  }
+
+  func splitDividerDidResize() {
+    guard hostedViewIsAttached, isVisible else { return }
+    (hostedView as? any TerminalPaneHostView)?.claimSizeForDividerResize(to: bounds.size)
   }
 
   override func mouseDown(with event: NSEvent) {

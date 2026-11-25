@@ -48,7 +48,7 @@ detaches the viewer; it does not terminate the shell.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.
   This is an observation, not a lock against a job starting after the response.
-  A forwarded owner can add `resizeSnapshotID`, `cols` and `rows` after a
+  A size owner can add `resizeSnapshotID`, `cols` and `rows` after a
   resize. If the viewer still owns that grid, the server sends a best-effort
   `snapshot` carrying the same ID to every attached viewer, after the owner's
   normal status reply. Each snapshot carries the recipient's `sizeOwner` value.

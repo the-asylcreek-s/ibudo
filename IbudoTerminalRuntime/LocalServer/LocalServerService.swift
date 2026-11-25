@@ -5,12 +5,22 @@ import IbudoServices
 public actor LocalServerService {
   public nonisolated let socketPath: String
   public nonisolated let client: ServerServiceClient
+  private let start: @Sendable () throws -> Reached
   public nonisolated var protectedSocketPath: String { socketPath + ".protected" }
 
   public init(socketPath: String, client: ServerServiceClient? = nil) {
+    self.init(socketPath: socketPath, client: client, start: {
+      try Self.runHelper("--ensure", socketPath: socketPath)
+    })
+  }
+
+  init(socketPath: String, client: ServerServiceClient? = nil,
+    start: @escaping @Sendable () throws -> (id: String, outdated: Bool)
+  ) {
     self.socketPath = socketPath
     self.client =
       client ?? ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
+    self.start = start
   }
 
   /// Receives the most recently reached server ID on assignment and future IDs before
@@ -44,8 +54,7 @@ public actor LocalServerService {
   @discardableResult
   public func ensureRunning() async throws -> Bool {
     if let pending { return try await report(pending.value) }
-    let socketPath = socketPath
-    let task = Task.detached { try Self.runHelper("--ensure", socketPath: socketPath) }
+    let task = Task.detached(operation: start)
     pending = task
     defer { pending = nil }
     return try await report(task.value)
