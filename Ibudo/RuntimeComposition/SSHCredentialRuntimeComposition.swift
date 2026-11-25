@@ -36,7 +36,7 @@ struct SSHCredentialRuntimeComposition: Sendable {
       UUID, SSHInvalidProfileDeletionToken
     ) async -> SSHCredentialCoordinationResult
   typealias LoadConfigured =
-    @Sendable (UUID) throws ->
+    @Sendable (UUID) async throws ->
     [SSHCredentialPurpose: SSHCredentialPresentation]
 
   private let saveOperation: SaveWithAuthoritativeProfile
@@ -173,8 +173,8 @@ struct SSHCredentialRuntimeComposition: Sendable {
 
   func configuredCredentials(
     profileID: UUID
-  ) throws -> [SSHCredentialPurpose: SSHCredentialPresentation] {
-    try loadConfiguredOperation(profileID)
+  ) async throws -> [SSHCredentialPurpose: SSHCredentialPresentation] {
+    try await loadConfiguredOperation(profileID)
   }
 
   private func refreshingCommittedMutation(

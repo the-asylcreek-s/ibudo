@@ -782,7 +782,7 @@ struct IbudoApp: App {
           },
           loadConfiguredSSHCredentials: { profileID in
             guard usesLocalPanels, isCurrentPanelOwner() else { return [:] }
-            return try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
+            return try await sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
           },
           focusTransitionCoordinator: runtime?.workspaceServices.isLocal != false
             ? runtime?.focusTransitionCoordinator : nil,

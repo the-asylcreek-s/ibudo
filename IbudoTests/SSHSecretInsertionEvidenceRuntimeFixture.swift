@@ -25,6 +25,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     UUID(uuidString: "ee964163-aae8-4892-9561-8b7a2a71637b")!)
   let runtime: IbudoRuntime
 
+  private let owner: SSHCredentialOwnerFixture
   private let profileRuntime: SSHProfileRuntimeStore
   private let traceWriter: RuntimeTraceFileWriter
 
@@ -35,12 +36,15 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     retrieve: @escaping SSHSecretInsertionCoordinator.Retrieval,
     diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
-  ) throws {
+  ) async throws {
     self.root = root
     databaseURL = root.appendingPathComponent("ibudo.sqlite")
     traceURL = root.appendingPathComponent("runtime.trace.ndjson")
-    database = try AppDatabase.open(at: databaseURL)
-    let journalMode = try database.queue.writeWithoutTransaction { db in
+    let bootstrap = try DatabaseBootstrapper(
+      pathResolver: .testing(databaseURL: databaseURL)
+    ).bootstrap()
+    database = bootstrap.database
+    let journalMode = try await database.queue.writeWithoutTransaction { db in
       let mode = try String.fetchOne(db, sql: "PRAGMA journal_mode=WAL")
       try db.execute(sql: "PRAGMA wal_autocheckpoint=0")
       return mode
@@ -48,32 +52,31 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     guard journalMode == "wal" else {
       throw SSHSecretInsertionEvidenceRuntimeFailure.walSetupFailed
     }
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     self.credentialID = credentialID
-    let credentialStore = SSHCredentialStore(database: database)
-    try credentialStore.recordPendingDeletion(credentialID: credentialID)
-    try credentialStore.recordPendingDeletion(credentialID: privateKeyCredentialID)
-    guard
-      case .succeeded(let creation) = try credentialStore.createProfile(
-        draft: try SSHProfileEditableDraft(
-          displayName: "profile-name-sentinel-ssh-secret-insertion",
-          address: "host-sentinel-ssh-secret-insertion.invalid",
-          username: "username-sentinel-ssh-secret-insertion"),
-        links: [
-          SSHCredentialLinkWrite(purpose: .loginPassword, credentialID: credentialID),
-          SSHCredentialLinkWrite(
-            purpose: .privateKeyPassphrase,
-            credentialID: privateKeyCredentialID),
-          SSHCredentialLinkWrite(
-            purpose: .administratorPassword,
-            credentialID: credentialID),
-        ])
-    else {
-      throw SSHSecretInsertionEvidenceRuntimeFailure.profileSetupFailed
+    let owner = try await SSHCredentialOwnerFixture(bootstrap)
+    self.owner = owner
+    do {
+      try await owner.service.recordPendingDeletion(credentialID)
+      try await owner.service.recordPendingDeletion(privateKeyCredentialID)
+      let draft = try SSHProfileEditableDraft(
+        displayName: "profile-name-sentinel-ssh-secret-insertion",
+        address: "host-sentinel-ssh-secret-insertion.invalid",
+        username: "username-sentinel-ssh-secret-insertion")
+      let outcome = try await owner.service.commit(.create(draft), links: [
+        SSHCredentialLinkMutation(purpose: .loginPassword, credentialID: credentialID),
+        SSHCredentialLinkMutation(purpose: .privateKeyPassphrase, credentialID: privateKeyCredentialID),
+        SSHCredentialLinkMutation(purpose: .administratorPassword, credentialID: credentialID),
+      ])
+      guard case .committed(let created?, _) = outcome else {
+        throw SSHSecretInsertionEvidenceRuntimeFailure.profileSetupFailed
+      }
+      profile = created
+    } catch {
+      owner.stop()
+      throw error
     }
-    profile = creation.profile
-    let profileStore = SSHProfileStore(database: database)
-    profileRuntime = SSHProfileRuntimeStore(loadProfiles: profileStore.listProfiles)
+    let profileService = owner.profiles
+    profileRuntime = SSHProfileRuntimeStore(loadProfiles: { try await profileService.profiles().value })
     traceWriter = RuntimeTraceFileWriter(traceURL: traceURL)
     let traceRecorder = RuntimeTraceRecorder(writer: traceWriter)
     let activityStore = ActivityEventStore(database: database)
@@ -85,8 +88,8 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
       copyToPasteboard: { _ in },
       pasteboardCopyResult: { _ in false },
       sshProfileSearchRuntime: profileRuntime,
-      sshCurrentProfileRead: profileStore.profile(id:),
-      sshCredentialReferences: credentialStore.references(profileID:),
+      sshCurrentProfileRead: profileService.profile(id:),
+      readLocalSSHCredentialProfile: owner.service.profile(id:),
       sshCredentialRetrieve: retrieve,
       sshSecretInsertionDiagnostics: diagnostics,
       recorder: recorder,
@@ -170,6 +173,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
   }
 
   func close(retaining window: NSWindow) async {
+    owner.stop()
     window.contentView = nil
     if window.isKeyWindow {
       NSApp.windows.first { $0 !== window && $0.canBecomeKey }?.makeKey()

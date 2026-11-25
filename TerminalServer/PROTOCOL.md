@@ -388,6 +388,52 @@ diagnostic tables. Optional counts include only tables present in the host
 database and exclude viewer cache tables. The app reads viewer counts
 locally.
 
+### SSH credential metadata
+
+`server.info.methods` advertises the `ssh.credentials.*` methods below. Each
+requires the current installation and process identity and the direct signed
+owner GUI. A forwarded caller or a caller whose authorization has been
+revoked receives `local_owner_required`. A mismatched identity receives
+`stale_identity` before any database operation.
+
+| Method suffix | Payload | Result |
+| --- | --- | --- |
+| `profile` | `{id}` | `{profile}`, including invalid profiles or null |
+| `references` | `{id}` | `{references: [{purpose,reference:{id,createdAt,updatedAt}}]}` |
+| `preflight` | `{id,expectedRevision}` | `{outcome,references?}`, with outcome `available`, `missing`, `stale`, or `unavailable` |
+| `create` | `{draft,links}` | Profile mutation result |
+| `update` | `{id,expectedRevision,draft,links}` | Profile mutation result |
+| `unlink` | `{id,expectedRevision,purpose}` | Profile mutation result |
+| `delete` | `{id,expectedRevision}` | Profile mutation result |
+| `deleteInvalid` | `{id,token}` | Profile mutation result |
+| `advanceUpdatedAt` | `{credentialID}` | `{}` after commit |
+| `pending.record` | `{credentialID}` | `{}` |
+| `pending.upperBound` | `{}` | `{cursor}`, null when empty |
+| `pending.page` | `{after?,through}` | `{work,nextCursor}`, at most three IDs |
+| `pending.prepare` | `{credentialID}` | `{disposition}`: `deleteItem`, `preserveReferencedItem`, or `missing` |
+| `pending.complete`, `pending.discard` | `{credentialID}` | `{}` |
+
+A credential ID uses `{rawValue: UUID}`, and a purpose link uses
+`{purpose,credentialID}`. References encode dates as seconds since 2001-01-01,
+like profile dates. Pending cursors use `{createdAt,credentialID}` with Unix
+seconds and order by timestamp then ID. Pages exclude `after` and include
+`through`. The mutation result uses `{outcome,profile?,cleanupWork?}`. Successful
+mutations return `cleanupWork: {credentialIDs}`. Create, update, and unlink
+also return the committed profile. Revision or recovery token conflicts
+return `stale`. Profile mutations and timestamp writes advance the host
+cursor after commit. Profile read, create, update, and unlink also support
+the `ssh.exchange.*` staging protocol for large drafts or results. Every
+request for a credential exchange, including status and release, requires
+the direct owner.
+
+Swift records pending work before adding a new Keychain item. The profile
+transaction replaces links, adopts claimed metadata, and queues orphan
+cleanup atomically. Cleanup checks current references before Swift deletes
+the item. If Keychain reports the item missing on retry, Swift can still
+complete the pending work. Replacement writes Keychain first and then
+advances the metadata timestamp. Credential material stays in Keychain
+and is absent from every payload.
+
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,

@@ -29,7 +29,7 @@ final class ManagedSSHServerBootstrap {
   private func sessionHandshake() async throws -> ServerHandshake {
     let handshake = try await localServer.client.handshake()
     let methods = ServerSessionService.methods.union(ServerActivityWriter.methods)
-      .union([ServerStorageStatus.method])
+      .union([ServerStorageStatus.method]).union(ServerSSHCredentialService.methods)
     guard methods.isSubset(of: handshake.info.methods) else {
       throw SessionMethodsMissing()
     }

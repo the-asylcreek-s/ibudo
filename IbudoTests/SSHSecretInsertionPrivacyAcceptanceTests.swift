@@ -103,7 +103,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     let lifecycle = InMemoryLifecycleRecorder()
     let adapter = SSHSecretInsertionEvidenceTerminalRuntimeAdapter()
     let secret = Self.secret
-    let fixture = try SSHSecretInsertionEvidenceRuntimeFixture(
+    let fixture = try await SSHSecretInsertionEvidenceRuntimeFixture(
       root: root,
       adapter: adapter,
       credentialID: credentialID,

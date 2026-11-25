@@ -209,8 +209,7 @@ enum RuntimeLaunchBootstrap {
         @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
           SSHCredentialCoordinationResult
       )? = nil,
-    sshCredentialReferences:
-      (@Sendable (UUID) throws -> [SSHCredentialLinkedReference])? = nil,
+    readLocalSSHCredentialProfile: (@Sendable (UUID) async throws -> SSHProfileReadResult?)? = nil,
     sshCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval? = nil,
     sshSecretInsertionDiagnostics:
       @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
@@ -313,8 +312,6 @@ enum RuntimeLaunchBootstrap {
     let connectionService = sshService
     let sshService = sshService ?? ServerSSHService(client: localServer.client)
     let sshProfileBackend = sshProfileBackend ?? ServerSSHProfileActionBackend(service: sshService)
-    let sshCredentialProfileStore = SSHProfileStore(database: database)
-    let sshCredentialStore = SSHCredentialStore(database: database)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
@@ -468,7 +465,7 @@ enum RuntimeLaunchBootstrap {
           return try? SSHPaneLaunchIdentity(profile: profile)
         },
         readProfile: currentProfileRead,
-        readLocalCredentialProfile: sshCredentialProfileStore.profile(id:),
+        readLocalCredentialProfile: readLocalSSHCredentialProfile ?? { _ in nil },
         readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
         readInvalidDeletionToken: { profileID in
           switch try await sshService.invalidDeletionToken(id: profileID) {
@@ -503,7 +500,6 @@ enum RuntimeLaunchBootstrap {
           .succeeded(SSHProfileMutationAcknowledgement())
         },
         recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
-        credentialReferences: sshCredentialReferences ?? sshCredentialStore.references(profileID:),
         retrieveCredential: sshCredentialRetrieve ?? { credentialID in
           Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
             .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }

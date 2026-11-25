@@ -1,38 +1,20 @@
 import Foundation
 import IbudoCore
 import IbudoServices
-import IbudoStorage
 
 extension SSHCredentialRuntimeComposition {
   static func live(
-    database: AppDatabase,
-    refreshProfiles: @escaping @Sendable () -> Void,
-    diagnostics: @escaping SSHCredentialDiagnostics.Sink = { _ in }
-  ) -> Self {
-    live(
-      database: database,
-      keychainStore: SSHCredentialKeychainStore(),
-      refreshProfiles: refreshProfiles,
-      diagnostics: diagnostics)
-  }
-
-  static func live(
-    database: AppDatabase,
+    service: ServerSSHCredentialService,
     keychainStore: SSHCredentialKeychainStore,
-    activityEventStore: (any ActivityEventSink)? = nil,
+    activityEventStore: any ActivityEventSink,
     refreshProfiles: @escaping @Sendable () -> Void,
     diagnostics: @escaping SSHCredentialDiagnostics.Sink = { _ in },
-    scheduleRepair: @escaping ScheduleRepair = { operation in
-      Task { await operation() }
-    }
+    scheduleRepair: @escaping ScheduleRepair = { operation in Task { await operation() } }
   ) -> Self {
-    let profileStore = SSHProfileStore(database: database)
-    let credentialStore = SSHCredentialStore(database: database)
-    let activityStore = activityEventStore ?? ActivityEventStore(database: database)
+    let storage = service.coordinatorStorage
+    let activityStore = activityEventStore
     let coordinator = SSHCredentialCoordinator(
-      storage: storageAdapter(
-        profileStore: profileStore,
-        credentialStore: credentialStore),
+      storage: storage,
       keychain: keychainAdapter(keychainStore),
       diagnostics: diagnostics)
     return Self(
@@ -51,14 +33,14 @@ extension SSHCredentialRuntimeComposition {
         return result
       },
       deletePurpose: { id, revision, purpose in
-        let name = credentialProfileName(profileStore, id: id)
+        let name = await credentialProfileName(service, id: id)
         let result = await coordinator.deletePurpose(profileID: id, expectedRevision: revision, purpose: purpose)
         recordCredentialActivity(activityStore, operation: "credential_delete", summary: "Delete SSH profile credential",
           profileID: id, displayName: name, result: result)
         return result
       },
       deleteProfile: { id, revision in
-        let name = credentialProfileName(profileStore, id: id)
+        let name = await credentialProfileName(service, id: id)
         let result = await coordinator.deleteProfile(profileID: id, expectedRevision: revision)
         recordCredentialActivity(activityStore, operation: "delete", summary: "Delete SSH profile",
           profileID: id, displayName: name, result: result)
@@ -73,7 +55,7 @@ extension SSHCredentialRuntimeComposition {
         return result
       },
       repairPendingDeletions: {
-        let hadPendingWork = (try? credentialStore.pendingDeletionDrainUpperBound()) != nil
+        let hadPendingWork = (try? await storage.pendingDeletionDrainUpperBound()) != nil
         let result = await coordinator.repairPendingDeletions()
         if hadPendingWork || result.outcome != .saved {
           recordCredentialActivity(activityStore, operation: "credential_repair", summary: "Repair SSH credential cleanup",
@@ -85,12 +67,12 @@ extension SSHCredentialRuntimeComposition {
       deleteInvalidProfile: { profileID, token in
         let result: SSHCredentialCoordinationResult
         do {
-          switch try credentialStore.deleteInvalidProfile(id: profileID, token: token) {
-          case .succeeded(let deletion) where deletion.mutationCommitted:
-            result = await coordinator.cleanupCommittedDeletion(deletion.cleanupWork)
+          switch try await service.deleteInvalidProfile(id: profileID, token: token) {
+          case .committed(_, let work):
+            result = await coordinator.cleanupCommittedDeletion(work)
           case .stale:
             result = boundedResult(.staleProfile)
-          case .succeeded, .missing, .unavailable, .failed:
+          case .missing, .unavailable, .failed:
             result = boundedResult(.failed)
           }
         } catch {
@@ -102,15 +84,17 @@ extension SSHCredentialRuntimeComposition {
       },
       loadConfigured: { profileID in
         Dictionary(
-          uniqueKeysWithValues: try credentialStore.references(profileID: profileID).map {
+          uniqueKeysWithValues: try await service.references(profileID: profileID).map {
             ($0.purpose, $0.reference.presentation)
           })
       },
       refreshProfiles: refreshProfiles)
   }
 
-  private static func credentialProfileName(_ store: SSHProfileStore, id: UUID) -> String? {
-    guard let stored = try? store.profile(id: id), case .valid(let profile) = stored else { return nil }
+  private static func credentialProfileName(
+    _ service: ServerSSHCredentialService, id: UUID
+  ) async -> String? {
+    guard case .valid(let profile) = try? await service.profile(id: id) else { return nil }
     return profile.displayName
   }
 
@@ -146,83 +130,6 @@ extension SSHCredentialRuntimeComposition {
         "cleanup_outcome": result.cleanupOutcome.map { .string($0.rawValue) } ?? .null]))
   }
 
-  private static func storageAdapter(
-    profileStore: SSHProfileStore,
-    credentialStore: SSHCredentialStore
-  ) -> SSHCredentialCoordinatorStorage {
-    SSHCredentialCoordinatorStorage(
-      preflight: { profileID, expectedRevision in
-        guard let stored = try profileStore.profile(id: profileID) else { return .missing }
-        guard case .valid(let profile) = stored else { return .unavailable }
-        guard profile.profileRevision == expectedRevision.rawValue else { return .stale }
-        return .available(
-          revision: expectedRevision,
-          references: try credentialStore.references(profileID: profileID).map {
-            SSHCredentialLinkedState(purpose: $0.purpose, reference: $0.reference)
-          })
-      },
-      recordPendingDeletion: credentialStore.recordPendingDeletion,
-      commit: { operation, links in
-        let writes = links.map {
-          SSHCredentialLinkWrite(purpose: $0.purpose, credentialID: $0.credentialID)
-        }
-        switch operation {
-        case .create(let draft):
-          return mapMutation(try credentialStore.createProfile(draft: draft, links: writes))
-        case .update(let profileID, let revision, let draft):
-          return mapMutation(
-            try credentialStore.updateProfile(
-              id: profileID,
-              expectedRevision: revision,
-              draft: draft,
-              links: writes))
-        }
-      },
-      advanceUpdatedAt: { id in
-        guard try credentialStore.advanceUpdatedAtAfterSecretMutation(credentialID: id) != nil
-        else { throw SSHCredentialRuntimeCompositionError.missingCredentialMetadata }
-      },
-      pendingDeletionDrainUpperBound: {
-        try credentialStore.pendingDeletionDrainUpperBound().map {
-          SSHCredentialPendingDeletionCursor(
-            createdAt: $0.createdAt, credentialID: $0.credentialID)
-        }
-      },
-      pendingDeletionWork: { cursor, upperBound in
-        let page = try credentialStore.pendingDeletionWork(
-          after: cursor.map { ($0.createdAt, $0.credentialID) },
-          through: (upperBound.createdAt, upperBound.credentialID))
-        return SSHCredentialPendingDeletionPage(
-          work: page.work,
-          nextCursor: page.next.map {
-            SSHCredentialPendingDeletionCursor(
-              createdAt: $0.createdAt, credentialID: $0.credentialID)
-          })
-      },
-      prepareCleanup: { id in
-        switch try credentialStore.preparePendingDeletion(credentialID: id) {
-        case .deleteItem: .deleteItem
-        case .preserveReferencedItem: .preserveReferencedItem
-        case .missing: .missing
-        }
-      },
-      completeCleanup: credentialStore.completePendingDeletion,
-      discardPendingDeletion: credentialStore.discardPendingDeletion,
-      unlink: { profileID, revision, purpose in
-        mapMutation(
-          try credentialStore.unlink(
-            profileID: profileID,
-            expectedRevision: revision,
-            purpose: purpose))
-      },
-      deleteProfile: { profileID, revision in
-        mapDeletion(
-          try credentialStore.deleteProfile(
-            id: profileID,
-            expectedRevision: revision))
-      })
-  }
-
   private static func keychainAdapter(
     _ store: SSHCredentialKeychainStore
   ) -> SSHCredentialCoordinatorKeychain {
@@ -245,33 +152,6 @@ extension SSHCredentialRuntimeComposition {
     }
   }
 
-  private static func mapMutation(
-    _ outcome: SSHProfileMutationOutcome<SSHCredentialProfileMutationResult>
-  ) -> SSHCredentialStorageMutationOutcome {
-    switch outcome {
-    case .succeeded(let result):
-      .committed(profile: result.profile, cleanupWork: result.cleanupWork)
-    case .stale: .stale
-    case .missing: .missing
-    case .unavailable: .unavailable
-    case .failed: .failed
-    }
-  }
-
-  private static func mapDeletion(
-    _ outcome: SSHProfileMutationOutcome<SSHCredentialProfileDeletionResult>
-  ) -> SSHCredentialStorageMutationOutcome {
-    switch outcome {
-    case .succeeded(let result) where result.mutationCommitted:
-      .committed(profile: nil, cleanupWork: result.cleanupWork)
-    case .succeeded: .failed
-    case .stale: .stale
-    case .missing: .missing
-    case .unavailable: .unavailable
-    case .failed: .failed
-    }
-  }
-
   private static func boundedResult(
     _ outcome: SSHCredentialOutcome
   ) -> SSHCredentialCoordinationResult {
@@ -285,8 +165,4 @@ extension SSHCredentialRuntimeComposition {
       preconditionFailure("Invalid bounded runtime result")
     }
   }
-}
-
-private enum SSHCredentialRuntimeCompositionError: Error {
-  case missingCredentialMetadata
 }
