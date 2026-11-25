@@ -168,6 +168,56 @@ func TestScrollbackLineLimitTrimsHistory(t *testing.T) {
 	}
 }
 
+func TestHostDefaultsLaunchSetsUTF8Locale(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	for _, key := range []string{"LANG", "LC_ALL", "LC_CTYPE"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &server{}
+	cmd, err := s.launch(request{HostDefaults: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "LANG=") && strings.HasSuffix(entry, ".UTF-8") {
+			return
+		}
+	}
+	t.Fatal("host-default shell did not receive a UTF-8 LANG")
+}
+
+func TestHostDefaultsLaunchPreservesLocale(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	keys := []string{"LANG", "LC_ALL", "LC_CTYPE"}
+	for _, key := range keys {
+		t.Setenv(key, "")
+	}
+	s := &server{}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "C")
+			cmd, err := s.launch(request{HostDefaults: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range keys {
+				want := name + "="
+				if name == key {
+					want += "C"
+				}
+				if !slices.Contains(cmd.Env, want) {
+					t.Errorf("host-default shell environment is missing %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestHostDefaultsLaunch(t *testing.T) {
 	s := testServer(t)
 	s.resourcesRoot = t.TempDir()

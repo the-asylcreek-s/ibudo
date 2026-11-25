@@ -26,6 +26,9 @@ detaches the viewer; it does not terminate the shell.
   uses the serving process's environment, without its `IBUDO_` variables, and
   its `SHELL` as a login shell (default `/bin/zsh`). The server sets `HOME` from `os.UserHomeDir`,
   `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=ghostty`.
+  If `LANG`, `LC_ALL`, and `LC_CTYPE` are all empty or unset, the server sets
+  `LANG` to the serving Mac's `AppleLocale` as an installed UTF-8 locale, with
+  `en_US.UTF-8` as the fallback. The server resolves this default once per process.
   The shell starts in that home unless `cwd` is an absolute path to an
   existing directory on the server. This flag can be combined with `recreate`.
   Client `environment`, `command`, and managed attachments are rejected with
