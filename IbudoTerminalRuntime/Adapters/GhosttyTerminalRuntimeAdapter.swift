@@ -138,7 +138,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       launchEnvironment: launchEnvironment
     )
     let viewState = TerminalViewState(
-      configSource: configSource(for: effectiveConfiguration),
+      configSource: Self.configSource(for: effectiveConfiguration),
       theme: TerminalTheme()
     )
     // Constructing the controller above initializes Ghostty's process locale.
@@ -337,7 +337,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       launchEnvironment: baseEnvironment
     )
     let viewState = TerminalViewState(
-      configSource: configSource(for: effectiveConfiguration),
+      configSource: Self.configSource(for: effectiveConfiguration),
       theme: TerminalTheme()
     )
     let acceptedConfiguration = acceptedInitialConfiguration(
@@ -539,7 +539,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let reloadConfiguration = configurationWithAdapterEnvironment(configuration, handle: handle)
     // Imported files can change without changing the generated config or its fingerprint.
     let didApply = handle.viewState.controller.updateConfigSource(
-      configSource(for: reloadConfiguration))
+      Self.configSource(for: reloadConfiguration))
     guard didApply else {
       return .failed(
         TerminalConfigReloadFailure(

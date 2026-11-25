@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,28 @@ type launchCommand struct {
 	Kind      string   `json:"kind"`
 	Value     string   `json:"value,omitempty"`
 	Arguments []string `json:"arguments,omitempty"`
+}
+
+func (c launchCommand) argv() ([]string, error) {
+	switch c.Kind {
+	case "shell":
+		if strings.TrimSpace(c.Value) == "" || len(c.Arguments) != 0 || strings.ContainsRune(c.Value, 0) {
+			return nil, fmt.Errorf("invalid shell command")
+		}
+		return []string{"/bin/bash", "--noprofile", "--norc", "-c", "exec -l " + c.Value}, nil
+	case "direct":
+		if len(c.Arguments) == 0 || c.Arguments[0] == "" || c.Value != "" {
+			return nil, fmt.Errorf("invalid direct command")
+		}
+		for _, arg := range c.Arguments {
+			if strings.ContainsRune(arg, 0) {
+				return nil, fmt.Errorf("invalid command argument")
+			}
+		}
+		return append([]string(nil), c.Arguments...), nil
+	default:
+		return nil, fmt.Errorf("unknown command kind %q", c.Kind)
+	}
 }
 
 const serverIDEnvironmentKey = "IBUDO_APP_BOOT_ID"
@@ -37,6 +60,7 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		base.Dir = env["HOME"]
 	}
 	shell := env["SHELL"]
+	var policy terminalPolicy
 	if r.HostDefaults {
 		home, err := os.UserHomeDir()
 		if err != nil || !isAbsoluteDirectory(home) {
@@ -46,6 +70,21 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		env["TERM"] = "xterm-256color"
 		env["COLORTERM"] = "truecolor"
 		env["TERM_PROGRAM"] = "ghostty"
+		if s.host != nil {
+			policy, err = loadTerminalPolicy(s.host.terminalPolicyPath)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if policy.Locale != "" {
+			for key := range env {
+				if strings.HasPrefix(key, "LC_") {
+					delete(env, key)
+				}
+			}
+			env["LANG"] = policy.Locale
+		}
+		maps.Copy(env, policy.Environment)
 		if env["LANG"] == "" && env["LC_ALL"] == "" && env["LC_CTYPE"] == "" {
 			env["LANG"] = hostUTF8Locale()
 		}
@@ -53,10 +92,18 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		if isAbsoluteDirectory(r.CWD) {
 			base.Dir = r.CWD
 		}
+		if policy.Shell != "" {
+			env["SHELL"] = policy.Shell
+		}
+		shell = env["SHELL"]
 		if shell == "" {
 			shell = "/bin/zsh"
 		}
-		if r.Command == nil && filepath.Base(shell) == "zsh" {
+		if policy.Command != nil {
+			r.Command = policy.Command
+		}
+		if (r.Command == nil || policy.ShellIntegration != nil) &&
+			(policy.ShellIntegration == nil || *policy.ShellIntegration) && filepath.Base(shell) == "zsh" {
 			s.addZshShellIntegration(env)
 		}
 	} else if r.CWD != "" {
@@ -78,31 +125,21 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	args := []string{"/bin/zsh", "-f"}
 	login := false
 	if r.Command != nil {
-		switch r.Command.Kind {
-		case "shell":
-			if strings.TrimSpace(r.Command.Value) == "" || len(r.Command.Arguments) != 0 {
-				return nil, fmt.Errorf("invalid shell command")
-			}
-			args = []string{"/bin/bash", "--noprofile", "--norc", "-c", "exec -l " + r.Command.Value}
-		case "direct":
-			if len(r.Command.Arguments) == 0 || r.Command.Arguments[0] == "" || r.Command.Value != "" {
-				return nil, fmt.Errorf("invalid direct command")
-			}
-			args = append([]string(nil), r.Command.Arguments...)
-		default:
-			return nil, fmt.Errorf("unknown command kind %q", r.Command.Kind)
+		var err error
+		args, err = r.Command.argv()
+		if err != nil {
+			return nil, err
 		}
 	} else if r.Environment != nil || r.HostDefaults {
 		if shell == "" {
 			shell = "/bin/sh"
 		}
-		args = []string{shell}
+		args = append([]string{shell}, policy.Arguments...)
 		login = true
 	}
-	for _, arg := range args {
-		if strings.ContainsRune(arg, 0) {
-			return nil, fmt.Errorf("invalid command argument")
-		}
+
+	if strings.ContainsRune(args[0], 0) {
+		return nil, fmt.Errorf("invalid command argument")
 	}
 	path, err := executablePath(args[0], env["PATH"], base.Dir)
 	if err != nil {

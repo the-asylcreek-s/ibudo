@@ -239,6 +239,43 @@ A terminal-only v2 server responds `{"type":"error","message":"attach first",...
 to the service request. Clients classify this immediately as unsupported and
 close the connection. They do not restart that server or disturb its terminals.
 
+### Terminal policy
+
+The direct owning GUI publishes the entire policy with `terminal.policy.set`.
+The payload is the policy object and the result is `{}`. The request requires
+the pinned identity. Forwarded peers receive `local_owner_required`.
+`server.info.methods` includes `terminal.policy.set` and
+`server.info.whenLastPaneExits` reports the exit policy, defaulting to
+`new_terminal`. Launch settings are private to the owner.
+
+The server atomically replaces the private `terminal-policy.json` in
+`--state-dir`. Standalone owners can install the same file by atomically
+renaming it into place. Only `version: 1` is required.
+
+```json
+{
+  "version": 1,
+  "shell": "/bin/zsh",
+  "arguments": ["-i"],
+  "environment": {"EDITOR": "vim"},
+  "locale": "en_US.UTF-8",
+  "shellIntegration": true,
+  "whenLastPaneExits": "close_workspace_tab"
+}
+```
+
+New `hostDefaults` terminals use the configured shell and arguments as a login
+shell. An optional `command` with the attach command schema takes precedence.
+An explicit locale clears inherited `LC_*` settings and sets `LANG`.
+Configured environment variables are then applied. Setting `shellIntegration`
+to `false` disables server zsh injection. When omitted, the server injects
+for its default zsh login launch if the integration assets are available.
+The supported exit values are `new_terminal` and `close_workspace_tab`.
+
+Changes apply to new processes. Removing the file restores the original
+host defaults. An invalid file prevents new host-default launches until
+replaced and leaves existing processes running.
+
 ### Workspace layout
 
 The native app creates and migrates the SQLite database and binds it through

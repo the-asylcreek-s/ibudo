@@ -15,6 +15,7 @@ final class AppConfigurationOwner {
   private(set) var terminalApplicationPending = false
   private(set) var terminalSummary: TerminalConfigReloadSummary?
   private(set) var revision = 0
+  var didReload: ((ConfigurationBootstrapResult) -> Void)?
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
@@ -189,6 +190,7 @@ final class AppConfigurationOwner {
           terminalApplicationError = nil
         }
       }
+      didReload?(current)
       if !current.diagnostics.isEmpty {
         recordFailure(code: "settings_reload_source_diagnostics")
       }

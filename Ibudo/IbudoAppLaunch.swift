@@ -120,6 +120,8 @@ final class IbudoAppLaunch {
     let (storageBootstrap, localBinding, viewerDatabase) = try localStorage.get()
     let service = try await localBinding.bindStorage()
     do {
+      try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+        configuration: configurationBootstrap.result, to: service)
       let loaded = try await LocalTerminalServer.readSession(
         afterCleaningUp: service, on: localServer)
       let databaseURL = storageBootstrap.result.databaseURL
@@ -133,6 +135,23 @@ final class IbudoAppLaunch {
           owner: .local(viewerDatabase: viewerDatabase), viewState: viewState,
           committedRows: committedRows),
         appDelegate: appDelegate, loadedLayout: loaded)
+      if let owner = runtime?.settingsConfiguration {
+        // Exit behavior is a restart setting. Publish the same effective value the local router uses.
+        let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
+        var pendingPublication: Task<Void, Never>?
+        owner.didReload = { [lifecycleRecorder] configuration in
+          let previous = pendingPublication
+          pendingPublication = Task {
+            await previous?.value
+            do {
+              try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+                configuration: configuration, whenLastPaneExits: exitPolicy, to: service)
+            } catch {
+              lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+            }
+          }
+        }
+      }
     } catch {
       recordLaunchFailure(error)
       throw error
