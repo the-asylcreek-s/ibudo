@@ -39,7 +39,7 @@ type Session struct {
 	pty       remotetool.HostPTY
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string, onChange func()) (*Session, error) {
+func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -72,14 +72,14 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace s
 		RemoteCapabilitySessionID: rand.Text(),
 		PaneContentID:             terminalID,
 		ConnectionGeneration:      epoch,
-	}, onChange); err != nil {
+	}); err != nil {
 		session.Close()
 		return nil, err
 	}
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress, onChange func()) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -88,16 +88,10 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, onCha
 	if err != nil {
 		return err
 	}
-	s.service = remotetool.New(func(snapshot Snapshot) bool {
+	s.service = remotetool.New(func(Snapshot) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.closed {
-			return false
-		}
-		if onChange != nil {
-			onChange()
-		}
-		return true
+		return !s.closed
 	})
 	if err := s.service.Configure(remotetool.Configuration{Address: address, Channel: config}); err != nil {
 		return err

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -378,5 +379,67 @@ func TestHostToolsSelectOnlyOwningTmuxClient(t *testing.T) {
 	closer.kind(t, "terminated")
 	if got := readToolState(t, s, observation.TerminalID); got.State != "unavailable" || got.Snapshot != nil {
 		t.Fatalf("closed terminal retained tool context: %+v", got)
+	}
+}
+
+func TestHostToolContextUpdateDoesNotAdvanceHostRevision(t *testing.T) {
+	s, home := hostToolFixture(t)
+	t.Setenv("TMUX", "")
+	const id = "tool-revision"
+	c := connectTest(t, s)
+	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true})
+	attached := c.kind(t, "snapshot")
+
+	s.mu.Lock()
+	tools := s.terminals[id].tools
+	s.mu.Unlock()
+	if tools == nil {
+		t.Fatal("missing owner tool bridge")
+	}
+
+	report := func(request hosttools.Request) []byte {
+		t.Helper()
+		input, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		helper := exec.Command(filepath.Join(home, ".ibudo", "tool-helper"), "internal-tool-report")
+		helper.Env = append(os.Environ(), tools.Environment()...)
+		helper.Stdin = bytes.NewReader(input)
+		output, err := helper.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", request.Method, err, output)
+		}
+		return output
+	}
+	registration := hosttools.Request{
+		Method: "tool.register", ProcessID: attached.PID, RPCPath: "/tmp/ibudo-revision-fixture.sock",
+	}
+	registration.Address.ToolKind = "nvim"
+	registration.Address.ToolInstanceID = "revision-fixture"
+	registration.Address.ToolGeneration = 1
+	var registered hosttools.Registration
+	if err := json.Unmarshal(report(registration), &registered); err != nil {
+		t.Fatal(err)
+	}
+	before := readToolState(t, s, id)
+	if before.Snapshot == nil {
+		t.Fatal("tool registration was not visible")
+	}
+	hostRevision := s.host.currentRevision()
+	update := toolAction("tool.context.update", registered)
+	file := filepath.Join(home, "after.txt")
+	update.Sequence = 1
+	update.CurrentFile = &file
+	report(update)
+
+	after := readToolState(t, s, id)
+	if after.Snapshot == nil || after.Snapshot.Revision <= before.Snapshot.Revision ||
+		len(after.Snapshot.Registrations) != 1 || after.Snapshot.Registrations[0].CurrentFile == nil ||
+		*after.Snapshot.Registrations[0].CurrentFile != file {
+		t.Fatalf("tool context update was not visible: %+v", after.Snapshot)
+	}
+	if got := s.host.currentRevision(); got != hostRevision {
+		t.Fatalf("tool context update advanced host revision from %d to %d", hostRevision, got)
 	}
 }
