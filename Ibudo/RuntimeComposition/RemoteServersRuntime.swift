@@ -119,6 +119,7 @@ final class RemoteServersRuntime {
 
   private let service: RemoteServersService
   private let profilesService: ServerSSHService
+  private let viewStateLogger = Logger(subsystem: "com.ibudo.app", category: "SessionViewState")
   private(set) var snapshot: RemoteServersSnapshot?
   private(set) var loadFailed = false
   @ObservationIgnored var displayedFlag: OSAllocatedUnfairLock<Bool>? {
@@ -131,6 +132,8 @@ final class RemoteServersRuntime {
   private(set) var activeServerID: String? {
     didSet {
       guard oldValue != activeServerID else { return }
+      pendingDisplayedServerID = nil
+      saveDisplayedServerID()
       workspaceSelectionRevision = UUID()
       updateDisplayedFlag()
       if let oldValue { graph(for: oldValue)?.isDisplayed = false }
@@ -148,6 +151,7 @@ final class RemoteServersRuntime {
   private var observer: Task<Void, Never>?
   private var retries: Set<UUID> = []
   private var isQuitting = false
+  private var pendingDisplayedServerID: String?
 
   private let loadLayout: LayoutLoader
   private var graphConfiguration:
@@ -220,7 +224,14 @@ final class RemoteServersRuntime {
   }
 
   func activateLocal() {
+    cancelPendingDisplayRestore()
     activeServerID = nil
+  }
+
+  func cancelPendingDisplayRestore() {
+    guard pendingDisplayedServerID != nil else { return }
+    pendingDisplayedServerID = nil
+    saveDisplayedServerID()
   }
 
   func dispatchSwitcherAction(
@@ -369,6 +380,38 @@ final class RemoteServersRuntime {
       LocalTerminalServer.makeTerminalRuntimeAdapter
   ) {
     graphConfiguration = (viewStateRoot, configuration, trace, adapter)
+    guard let displayedServerFile else { return }
+    do {
+      pendingDisplayedServerID = try JSONDecoder().decode(
+        String.self, from: Data(contentsOf: displayedServerFile))
+    } catch CocoaError.fileReadNoSuchFile {
+      pendingDisplayedServerID = nil
+    } catch {
+      pendingDisplayedServerID = nil
+      viewStateLogger.warning("Could not read the displayed server: \(error)")
+    }
+  }
+
+  private var displayedServerFile: URL? {
+    graphConfiguration?.viewStateRoot.appendingPathComponent("displayed-server.json")
+  }
+
+  private func saveDisplayedServerID() {
+    guard let displayedServerFile else { return }
+    do {
+      if let activeServerID {
+        try FileManager.default.createDirectory(
+          at: displayedServerFile.deletingLastPathComponent(), withIntermediateDirectories: true,
+          attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(activeServerID).write(to: displayedServerFile, options: .atomic)
+      } else {
+        try FileManager.default.removeItem(at: displayedServerFile)
+      }
+    } catch CocoaError.fileNoSuchFile where activeServerID == nil {
+      // This Mac is already the default.
+    } catch {
+      viewStateLogger.warning("Could not save the displayed server: \(error)")
+    }
   }
 
   func startObserving() {
@@ -412,6 +455,17 @@ final class RemoteServersRuntime {
 
   func apply(_ listing: RemoteServersSnapshot, identity: ServerIdentity) {
     guard !isQuitting else { return }
+    if let pendingDisplayedServerID {
+      let row = listing.servers.first { $0.installationID == pendingDisplayedServerID }
+      switch row?.status {
+      case .connecting:
+        break
+      case .connected where row?.endpoint != nil:
+        break
+      default:
+        cancelPendingDisplayRestore()
+      }
+    }
     if let activeServerID, !listing.servers.contains(where: { $0.installationID == activeServerID })
     {
       activateLocal()
@@ -513,7 +567,11 @@ final class RemoteServersRuntime {
         }
         entries[row.id]?.graph = graph
         entries[row.id]?.status = .connected
-        graph.isDisplayed = activeServerID == row.installationID
+        if pendingDisplayedServerID == row.installationID {
+          activeServerID = row.installationID
+        } else {
+          graph.isDisplayed = activeServerID == row.installationID
+        }
         graph.observeLayout(loaded: loaded.layout, isCurrent: { [weak self, weak graph] in
           guard let self, let graph else { return false }
           return !isQuitting && entries[row.id]?.generation == generation && isCurrent(graph)
@@ -522,6 +580,9 @@ final class RemoteServersRuntime {
         })
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
+        if pendingDisplayedServerID == row.installationID {
+          cancelPendingDisplayRestore()
+        }
         let reason: String
         if case ServerServiceError.versionMismatch = error {
           reason =
@@ -623,8 +684,12 @@ final class RemoteServersRuntime {
   func remove(_ id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
     try await service.remove(id: id, identity: identity)
-    if snapshot?.servers.first(where: { $0.id == id })?.installationID == activeServerID {
-      activateLocal()
+    if let serverID = snapshot?.servers.first(where: { $0.id == id })?.installationID {
+      if serverID == activeServerID {
+        activateLocal()
+      } else if serverID == pendingDisplayedServerID {
+        cancelPendingDisplayRestore()
+      }
     }
     removeEntry(id)
   }

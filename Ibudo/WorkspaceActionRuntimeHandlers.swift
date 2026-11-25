@@ -91,6 +91,7 @@ extension WorkspaceActionHandlers {
         if runtime.workspaceStore.selectedWorkspaceID == workspaceID,
           runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
         {
+          runtime.remoteServers.cancelPendingDisplayRestore()
           return succeeded("workspace.select")
         }
         switch runtime.selectWorkspace(workspaceID) {

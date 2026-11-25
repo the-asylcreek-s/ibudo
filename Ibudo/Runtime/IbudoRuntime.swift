@@ -543,6 +543,7 @@ extension IbudoRuntime {
   }
 
   private func scheduleSelectedWorkspaceActivationReconciles() {
+    remoteServers.cancelPendingDisplayRestore()
     scheduleFilePreviewRuntimeReconcile()
     scheduleFileTreeRuntimeReconcile()
     scheduleGitFocusedRepoRuntimeReconcile()

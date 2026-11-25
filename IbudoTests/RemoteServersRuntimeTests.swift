@@ -850,7 +850,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
       adapter: adapter)
   }
 
-  private static func load(
+  static func load(
     _ transport: SessionPersistenceTransport, epoch: String, methods: [String] = []
   ) async throws -> RemoteServersRuntime.LayoutLoad {
     let info = try JSONDecoder().decode(
