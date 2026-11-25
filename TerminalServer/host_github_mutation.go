@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"ibudo-remote/gitrepository"
+)
+
+var hostGitHubMutationMethods = []string{
+	"github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
+	"github.mutation.listUnfinished", "github.mutation.recover",
+}
+
+type hostGitHubMutator interface {
+	ValidateCheckoutBinding(context.Context, string, string) bool
+	OpenGitHubMutationCheckout(context.Context, string, string) (*gitrepository.GitHubMutationCheckout, string)
+}
+
+func (h *hostServices) githubMutator() hostGitHubMutator {
+	if h.git == nil || h.storage == nil {
+		return nil
+	}
+	service, _ := h.git.service.(hostGitHubMutator)
+	return service
+}
+
+type githubMutationScope struct {
+	Root        string `json:"root"`
+	Repository  string `json:"repository"` // Owner Git binding token.
+	OperationID string `json:"operationID,omitempty"`
+}
+
+type githubMutationInput struct {
+	Kind               string             `json:"kind"`
+	ExpectedHost       string             `json:"expectedHost"`
+	ExpectedRepository string             `json:"expectedRepository"`
+	Number             int                `json:"number,omitempty"`
+	Close              *githubCloseInput  `json:"close,omitempty"`
+	Create             *githubCreateInput `json:"create,omitempty"`
+	Merge              *githubMergeInput  `json:"merge,omitempty"`
+}
+
+type githubCloseInput struct {
+	BaseRef        string            `json:"baseRef"`
+	Head           githubMutationRef `json:"head"`
+	HeadRepository string            `json:"headRepository"`
+}
+
+type githubCreateInput struct {
+	BaseRef      string               `json:"baseRef"`
+	BaseObjectID string               `json:"baseObjectID,omitempty"`
+	HeadRemote   string               `json:"headRemote,omitempty"`
+	Head         githubMutationRef    `json:"head"`
+	LocalRef     string               `json:"localRef"`
+	Title        string               `json:"title"`
+	Body         string               `json:"body,omitempty"`
+	Draft        bool                 `json:"draft,omitempty"`
+	Metadata     githubCreateMetadata `json:"metadata,omitzero"`
+}
+
+type githubCreateMetadata struct {
+	Assignees []string `json:"assignees,omitempty"`
+	Labels    []string `json:"labels,omitempty"`
+	Reviewers []string `json:"reviewers,omitempty"`
+}
+
+type githubMergeInput struct {
+	BaseRef          string            `json:"baseRef"`
+	Head             githubMutationRef `json:"head"`
+	HeadRepository   string            `json:"headRepository"`
+	Mode             string            `json:"mode"`
+	Method           string            `json:"method"`
+	SwitchTarget     githubMutationRef `json:"switchTarget,omitzero"`
+	SwitchRemote     string            `json:"switchRemote,omitempty"`
+	SwitchRemoteRef  string            `json:"switchRemoteRef,omitempty"`
+	DeleteLocalHead  githubMutationRef `json:"deleteLocalHead,omitzero"`
+	DeleteRemoteHead bool              `json:"deleteRemoteHead,omitempty"`
+}
+
+func (p githubMutationInput) valid() bool {
+	if _, _, ok := normalizeGitHubJournalRepository(p.ExpectedHost, p.ExpectedRepository); !ok {
+		return false
+	}
+	if p.Number < 0 || p.Number > math.MaxInt32 {
+		return false
+	}
+	switch p.Kind {
+	case "close":
+		if p.Number == 0 || p.Create != nil || p.Merge != nil {
+			return false
+		}
+		if p.Close == nil {
+			return true
+		}
+		_, _, ok := normalizeGitHubJournalRepository(p.ExpectedHost, p.Close.HeadRepository)
+		return ok && githubJournalBranch(p.Close.BaseRef) && p.Close.Head.valid()
+	case "create":
+		c := p.Create
+		if p.Number != 0 || p.Close != nil || p.Merge != nil || c == nil || !githubJournalBranch(c.BaseRef) ||
+			!githubJournalBranch(c.LocalRef) || !c.Head.valid() ||
+			c.BaseObjectID != "" && !githubJournalObjectID(c.BaseObjectID) ||
+			c.HeadRemote != "" && !githubMutationRemoteName(c.HeadRemote) ||
+			strings.TrimSpace(c.Title) == "" || len(c.Title) > 1024 || len(c.Body) > gitrepository.GitHubMutationInputLimit ||
+			strings.ContainsRune(c.Title, 0) || strings.ContainsRune(c.Body, 0) {
+			return false
+		}
+		for _, values := range [][]string{c.Metadata.Assignees, c.Metadata.Labels, c.Metadata.Reviewers} {
+			if len(values) > 100 {
+				return false
+			}
+			for _, value := range values {
+				if strings.TrimSpace(value) == "" || len(value) > 256 || strings.ContainsRune(value, 0) {
+					return false
+				}
+			}
+		}
+		return true
+	case "merge":
+		m := p.Merge
+		if p.Number == 0 || p.Close != nil || p.Create != nil || m == nil || !m.Head.valid() || !githubJournalBranch(m.BaseRef) ||
+			(m.Method != "merge" && m.Method != "squash" && m.Method != "rebase") {
+			return false
+		}
+		if _, _, ok := normalizeGitHubJournalRepository(p.ExpectedHost, m.HeadRepository); !ok {
+			return false
+		}
+		c := m.cleanup()
+		if m.Mode == "deferred" {
+			return c == (githubMutationCleanup{})
+		}
+		return m.Mode == "immediate" && c.valid() &&
+			(c.SwitchRemote == "" || githubMutationRemoteName(c.SwitchRemote)) &&
+			(c.LocalHead == (githubMutationRef{}) || c.LocalHead.ObjectID == m.Head.ObjectID)
+	default:
+		return false
+	}
+}
+
+func (m githubMergeInput) cleanup() githubMutationCleanup {
+	return githubMutationCleanup{SwitchTarget: m.SwitchTarget, SwitchRemote: m.SwitchRemote,
+		SwitchRemoteRef: m.SwitchRemoteRef, LocalHead: m.DeleteLocalHead, DeleteRemoteHead: m.DeleteRemoteHead}
+}
+
+func githubMutationRemoteName(name string) bool {
+	return len(name) <= 256 && !strings.HasPrefix(name, "-") && githubJournalBranch("refs/heads/"+name)
+}
+
+type githubMutationStatus struct {
+	OperationID      string                     `json:"operationID"`
+	Kind             string                     `json:"kind"`
+	Phase            string                     `json:"phase"`
+	Revision         int64                      `json:"revision"`
+	Running          bool                       `json:"running"`
+	Published        bool                       `json:"published"`
+	CleanupCompleted githubMutationCleanupSteps `json:"cleanupCompleted"`
+	Result           *githubMutationResult      `json:"result,omitempty"`
+}
+
+func (h *hostServices) githubStatus(record githubMutationRecord) githubMutationStatus {
+	phases := [...]string{"admitted", "publish_dispatch", "publish_confirmed", "dispatch",
+		"confirmed", "metadata_dispatch", "cleanup_pending", "finished"}
+	phase := "unknown"
+	if record.Phase >= 0 && int(record.Phase) < len(phases) {
+		phase = phases[record.Phase]
+	}
+	_, running := h.githubRunners.Load(record.OperationID)
+	return githubMutationStatus{record.OperationID, record.Kind, phase, record.Revision,
+		running && record.Result == nil, record.Published, record.CleanupCompleted, record.Result}
+}
+
+func githubMutationError(err error) string {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "unknown_operation"
+	case errors.Is(err, errGitHubMutationInvalid):
+		return "invalid_request"
+	case errors.Is(err, errGitHubMutationIDConflict):
+		return "operation_exists"
+	case errors.Is(err, errGitHubMutationRepoBusy):
+		return "busy"
+	default:
+		return activityErrorCode(err)
+	}
+}
+
+func (h *hostServices) executeGitHubMutation(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	service := h.githubMutator()
+	if service == nil {
+		return nil, "unavailable"
+	}
+	if err := h.storage.startupFailure(); err != nil {
+		return nil, githubMutationError(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var scope githubMutationScope
+	var input githubMutationInput
+	if len(payload) > hostPayloadLimit || !utf8.Valid(payload) {
+		return nil, "invalid_request"
+	}
+	if method == "github.mutation.begin" {
+		var request struct {
+			githubMutationScope
+			githubMutationInput
+		}
+		if decodeSSHRequest(payload, &request) != nil || !request.githubMutationInput.valid() {
+			return nil, "invalid_request"
+		}
+		scope, input = request.githubMutationScope, request.githubMutationInput
+	} else if decodeSSHRequest(payload, &scope) != nil {
+		return nil, "invalid_request"
+	}
+	if (method != "github.mutation.listUnfinished" && !githubJournalName(scope.OperationID, 128)) ||
+		(method == "github.mutation.listUnfinished" && scope.OperationID != "") {
+		return nil, "invalid_request"
+	}
+	if method != "github.mutation.begin" && !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
+		return nil, "invalid_repository"
+	}
+	switch method {
+	case "github.mutation.begin":
+		return h.beginGitHubMutation(ctx, service, scope, input)
+	case "github.mutation.progress", "github.mutation.complete":
+		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+		if err != nil {
+			return nil, githubMutationError(err)
+		}
+		if record.CheckoutRoot != scope.Root {
+			return nil, "unknown_operation"
+		}
+		return h.githubStatus(record), ""
+	case "github.mutation.listUnfinished", "github.mutation.recover":
+		checkout, code := service.OpenGitHubMutationCheckout(ctx, scope.Repository, scope.Root)
+		if code != "" {
+			return nil, code
+		}
+		if method == "github.mutation.recover" {
+			record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+			if err != nil {
+				return nil, githubMutationError(err)
+			}
+			if record.Host != checkout.Base.Host || record.Repository != checkout.Base.NameWithOwner {
+				return nil, "unknown_operation"
+			}
+			h.scheduleGitHubRecovery(record)
+			return h.githubStatus(record), ""
+		}
+		records, err := h.storage.unfinishedGitHubMutations(ctx, checkout.Base.Host, checkout.Base.NameWithOwner)
+		if err != nil {
+			return nil, githubMutationError(err)
+		}
+		statuses := make([]githubMutationStatus, 0, len(records))
+		for _, record := range records {
+			statuses = append(statuses, h.githubStatus(record))
+		}
+		return struct {
+			Operations []githubMutationStatus `json:"operations"`
+		}{statuses}, ""
+	}
+	return nil, "unsupported_method"
+}
+
+func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitHubMutator, scope githubMutationScope, input githubMutationInput) (any, string) {
+	encoded, _ := json.Marshal(input)
+	request := githubMutationRequest{OperationID: scope.OperationID, CheckoutRoot: scope.Root,
+		Host: input.ExpectedHost, Repository: input.ExpectedRepository, Kind: input.Kind, RequestDigest: sha256.Sum256(encoded)}
+	if !request.normalize() {
+		return nil, "invalid_request"
+	}
+	fingerprint := request.fingerprint()
+	receipt := func() (any, string, bool) {
+		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil, "", false
+		case err != nil:
+			return nil, githubMutationError(err), true
+		case !bytes.Equal(record.fingerprint, fingerprint[:]):
+			return nil, "operation_exists", true
+		default:
+			return h.githubStatus(record), "", true
+		}
+	}
+	result, code, found := receipt()
+	if !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
+		return nil, "invalid_repository"
+	}
+	if found {
+		return result, code
+	}
+	release, ok := h.git.acquireGitHubWorkflowLease(scope.Root)
+	if !ok {
+		if result, code, found := receipt(); found {
+			return result, code
+		}
+		return nil, "busy"
+	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
+	checkout, code := service.OpenGitHubMutationCheckout(ctx, scope.Repository, scope.Root)
+	if code != "" {
+		return nil, code
+	}
+	if request.Host != checkout.Base.Host || request.Repository != checkout.Base.NameWithOwner {
+		return nil, "stale_context"
+	}
+	intent, code := prepareGitHubMutation(ctx, checkout, input)
+	if code != "" {
+		return nil, code
+	}
+	request.Intent = intent
+	// Claim the runner before committing the visible row so recovery cannot
+	// take over an admitted operation before its owner starts it.
+	if _, loaded := h.githubRunners.LoadOrStore(scope.OperationID, struct{}{}); loaded {
+		if result, code, found := receipt(); found {
+			return result, code
+		}
+		return nil, "busy"
+	}
+	record, admitted, err := h.storage.beginGitHubMutation(ctx, request)
+	if !admitted {
+		h.githubRunners.Delete(scope.OperationID)
+		if err != nil {
+			return nil, githubMutationError(err)
+		}
+		return h.githubStatus(record), ""
+	}
+	started = true
+	h.invalidate()
+	go h.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {
+		defer release()
+		h.applyGitHubMutation(workerCtx, checkout, record, input)
+	})
+	return h.githubStatus(record), ""
+}
+
+// Held until the owner worker exits, including when the viewer disconnects.
+func (g *hostGit) acquireGitHubWorkflowLease(root string) (func(), bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cleanLocked()
+	if g.leases[root] != nil {
+		return nil, false
+	}
+	lease := &hostGitLease{ownerWorkflow: true}
+	g.leases[root] = lease
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.revokeLocked(root, lease)
+	}, true
+}

@@ -1,0 +1,366 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func (f *githubWorkflowFixture) fixtureBranch(oid string) string {
+	branch := "null"
+	if oid != "" {
+		branch = fmt.Sprintf(`{"target":{"oid":%q}}`, oid)
+	}
+	return fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","owner":{"login":"fixture","__typename":"User"},"defaultBranchRef":{"name":"main"},"ref":%s}}}`, branch)
+}
+
+func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
+	for _, reject := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reject=%t", reject), func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			var creates, issues, reviews atomic.Int32
+			formBody := "secret-form-body"
+			if reject {
+				// Escaping a supported body can exceed the host line bound.
+				formBody = strings.Repeat("secret-form-body\n", 4000)
+			}
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				body := fixtureJSON(r)
+				switch {
+				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
+					if strings.Contains(body, "refs/heads/main") {
+						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
+					}
+					head, _ := exec.Command("git", "--git-dir", f.remoteDir, "rev-parse", "--verify", "refs/heads/topic").Output()
+					return fixtureHTTP(200, f.fixtureBranch(strings.TrimSpace(string(head))))
+				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequests"):
+					return fixtureHTTP(200, `{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequests":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}`)
+				case r.Method == "POST" && r.URL.Path == "/repos/fixture/project/pulls":
+					creates.Add(1)
+					expected, _ := json.Marshal(map[string]any{"base": "main", "body": formBody, "draft": true, "head": "topic", "title": "Fixture PR"})
+					if body != string(expected) {
+						t.Error("create payload differs from typed form")
+					}
+					if reject {
+						return fixtureHTTP(422, `{"message":"sensitive-upstream-error"}`)
+					}
+					return fixtureHTTP(201, `{"number":7}`)
+				case r.Method == "GET" && r.URL.Path == "/user":
+					return fixtureHTTP(200, `{"login":"fixture-owner"}`)
+				case r.Method == "PATCH" && r.URL.Path == "/repos/fixture/project/issues/7":
+					issues.Add(1)
+					if body != `{"assignees":["fixture-owner"],"labels":["ready"]}` {
+						t.Errorf("metadata payload: %s", body)
+					}
+					return fixtureHTTP(200, "{}")
+				case r.Method == "POST" && r.URL.Path == "/repos/fixture/project/pulls/7/requested_reviewers":
+					reviews.Add(1)
+					if body != `{"reviewers":["person"],"team_reviewers":["team"]}` {
+						t.Errorf("reviewer payload: %s", body)
+					}
+					return fixtureHTTP(422, `{"message":"sensitive-upstream-error"}`)
+				default:
+					t.Errorf("unexpected request: %s %s %s", r.Method, r.URL.Path, body)
+					return fixtureHTTP(500, "{}")
+				}
+			}
+			h, repo := f.host("epoch", false)
+			scope := githubMutationScope{repo.Root, repo.Token, "create"}
+			input := githubMutationInput{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+				Create: &githubCreateInput{BaseRef: "refs/heads/main", BaseObjectID: f.baseOID,
+					HeadRemote: "origin", Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic",
+					Title: "Fixture PR", Body: formBody, Draft: true,
+					Metadata: githubCreateMetadata{Assignees: []string{"@me"}, Labels: []string{"ready"}, Reviewers: []string{"person", "fixture/team"}}}}
+			if reject {
+				fixtureBeginViaExchange(t, h, scope, input)
+			} else {
+				fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
+			}
+			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			if !done.Published || creates.Load() != 1 {
+				t.Fatalf("publish/create result: %+v %+v, creates=%d", done, done.Result, creates.Load())
+			}
+			if reject {
+				if done.Result.Outcome != "not_applied" || issues.Load()+reviews.Load() != 0 {
+					t.Fatalf("pushed but not created: %+v", done.Result)
+				}
+			} else if done.Result.Outcome != "applied" || !done.Result.MetadataIncomplete || issues.Load() != 1 || reviews.Load() != 1 {
+				t.Fatalf("partial success: %+v, issues=%d reviews=%d", done.Result, issues.Load(), reviews.Load())
+			}
+			receipt := fixtureMutationRPC(t, h, context.Background(), "complete", scope, githubMutationInput{})
+			for _, secret := range []string{"owner-secret", "secret-form-body", "sensitive-upstream-error"} {
+				if strings.Contains(string(receipt.Result), secret) {
+					t.Fatalf("receipt leaked %s", secret)
+				}
+				for _, suffix := range []string{"", "-wal"} {
+					data, _ := os.ReadFile(h.storage.databasePath + suffix)
+					if strings.Contains(string(data), secret) {
+						t.Fatalf("journal leaked %s", secret)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
+	for _, mode := range []string{"immediate", "deferred", "cleanup_guard_changed"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			f.git("push", "--", f.remoteDir, "topic:main")
+			var merged, queued atomic.Bool
+			var merges, deletes atomic.Int32
+			started, release := make(chan struct{}), make(chan struct{})
+			t.Cleanup(func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			})
+			deferred := mode == "deferred"
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				body := fixtureJSON(r)
+				switch {
+				case r.Method == "GET" && r.URL.Path == "/repos/fixture/project/rules/branches/main":
+					if deferred {
+						return fixtureHTTP(200, `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`)
+					}
+					return fixtureHTTP(200, "[]")
+				case r.Method == "DELETE" && r.URL.Path == "/repos/fixture/project/git/refs/heads/topic":
+					deletes.Add(1)
+					return fixtureHTTP(204, "")
+				case r.URL.Path == "/graphql" && strings.Contains(body, "mutation("):
+					merges.Add(1)
+					operation := "mergePullRequest"
+					if deferred {
+						operation = "enablePullRequestAutoMerge"
+					}
+					if !strings.Contains(body, operation) || !strings.Contains(body, f.oid) || !strings.Contains(body, "SQUASH") {
+						t.Errorf("merge payload: %s", body)
+					}
+					close(started)
+					<-release
+					merged.Store(!deferred)
+					queued.Store(deferred)
+					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"%s":{"pullRequest":{"id":"pr-node"}}}}`, operation))
+				case r.URL.Path == "/graphql" && strings.Contains(body, "viewerCanEnableAutoMerge"):
+					queue, request := "null", "null"
+					if deferred {
+						queue = `{"configuration":{"mergeMethod":"SQUASH"}}`
+					}
+					if queued.Load() {
+						request = `{"mergeMethod":"SQUASH"}`
+					}
+					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequest":{"baseRefName":"main","viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s}}}}`, queue, request))
+				case r.URL.Path == "/graphql" && strings.Contains(body, "statusCheckRollup"):
+					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","squashMergeAllowed":true,"pullRequest":{"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}}}}}`, f.oid))
+				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
+					return fixtureHTTP(200, f.fixtureBranch(f.oid))
+				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
+					if merged.Load() {
+						return fixtureHTTP(200, f.fixturePR("MERGED"))
+					}
+					return fixtureHTTP(200, f.fixturePR("OPEN"))
+				default:
+					t.Errorf("unexpected request: %s %s %s", r.Method, r.URL.Path, body)
+					return fixtureHTTP(500, "{}")
+				}
+			}
+			h, repo := f.host("epoch", false)
+			scope := githubMutationScope{repo.Root, repo.Token, "merge"}
+			m := &githubMergeInput{BaseRef: "refs/heads/main", Mode: mode, Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}
+			if !deferred {
+				m.Mode = "immediate"
+				m.SwitchTarget = githubMutationRef{"refs/heads/main", f.baseOID}
+				m.SwitchRemote, m.SwitchRemoteRef = "origin", "refs/heads/main"
+				m.DeleteLocalHead, m.DeleteRemoteHead = m.Head, true
+			}
+			input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project", Merge: m}
+			ctx, cancel := context.WithCancel(context.Background())
+			fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "begin", scope, input))
+			select {
+			case <-started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("merge did not dispatch")
+			}
+			cancel()
+			if mode == "cleanup_guard_changed" {
+				f.git("update-ref", "refs/heads/main", f.oid)
+			}
+			close(release)
+			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool {
+				return s.Result != nil || mode == "cleanup_guard_changed" && !s.Running && s.Phase == "cleanup_pending"
+			})
+			if merges.Load() != 1 {
+				t.Fatalf("merge dispatches: %d", merges.Load())
+			}
+			switch mode {
+			case "immediate":
+				if done.Result == nil || done.Result.Outcome != "applied" ||
+					done.CleanupCompleted != githubMutationAllCleanup || deletes.Load() != 1 ||
+					f.git("symbolic-ref", "HEAD") != "refs/heads/main" || f.git("rev-parse", "HEAD") != f.oid ||
+					f.git("for-each-ref", "refs/heads/topic") != "" {
+					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d", done, done.Result, deletes.Load())
+				}
+			case "deferred":
+				if done.Result == nil || done.Result.Outcome != "queued" || deletes.Load() != 0 || done.CleanupCompleted != 0 {
+					t.Fatalf("queue receipt: %+v %+v", done, done.Result)
+				}
+			case "cleanup_guard_changed":
+				if done.Result != nil || done.Phase != "cleanup_pending" || done.CleanupCompleted != 0 ||
+					deletes.Load() != 0 || f.git("symbolic-ref", "HEAD") != "refs/heads/topic" {
+					t.Fatalf("stale cleanup guard: %+v %+v", done, done.Result)
+				}
+				f.git("update-ref", "refs/heads/main", f.baseOID)
+				h, repo = f.host("cleanup-restart", true)
+				scope.Repository = repo.Token
+				recovered := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+				if recovered.Result == nil || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 {
+					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d", recovered, recovered.Result, merges.Load(), deletes.Load())
+				}
+			}
+		})
+	}
+}
+
+func TestGitHubMutationRejectsUnboundSpoofedStaleAndDenied(t *testing.T) {
+	f := newGitHubWorkflowFixture(t)
+	var reads, writes atomic.Int32
+	f.transport = func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/graphql" || !strings.Contains(fixtureJSON(r), "query(") {
+			writes.Add(1)
+			return fixtureHTTP(500, "{}")
+		}
+		reads.Add(1)
+		return fixtureHTTP(200, f.fixturePR("OPEN"))
+	}
+	h, repo := f.host("epoch", false)
+	scope := githubMutationScope{repo.Root, repo.Token, "stale"}
+	input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+		Merge: &githubMergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.baseOID}}}
+	for _, direct := range []bool{false, true} {
+		ctx := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: direct})
+		wrong := scope
+		wrong.Root = filepath.Dir(wrong.Root)
+		if r := fixtureMutationRPC(t, h, ctx, "begin", wrong, input); r.Error == nil || r.Error.Code != "invalid_repository" {
+			t.Fatalf("unbound root: %+v", r.Error)
+		}
+		wrongTarget := input
+		wrongTarget.ExpectedHost = "attacker.example"
+		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, wrongTarget); r.Error == nil || r.Error.Code != "stale_context" {
+			t.Fatalf("spoofed target: %+v", r.Error)
+		}
+		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "stale_context" {
+			t.Fatalf("stale head: %+v", r.Error)
+		}
+		original := h.storage
+		h.storage = &hostStorage{startupError: errStorageUnavailable}
+		if r := fixtureMutationRPC(t, h, ctx, "begin", scope, input); r.Error == nil || r.Error.Code != "storage_unavailable" {
+			t.Fatalf("denied storage: %+v", r.Error)
+		}
+		h.storage = original
+	}
+	if reads.Load() != 2 || writes.Load() != 0 || f.environments.Load() != 4 {
+		t.Fatalf("rejected requests reached unexpected work, reads=%d writes=%d envs=%d", reads.Load(), writes.Load(), f.environments.Load())
+	}
+}
+
+func fixtureBeginViaExchange(t *testing.T, h *hostServices, scope githubMutationScope, input githubMutationInput) {
+	t.Helper()
+	ctx := context.Background()
+	payload, err := json.Marshal(struct {
+		githubMutationScope
+		githubMutationInput
+	}{scope, input})
+	if err != nil || len(payload) <= hostRequestLimit {
+		t.Fatalf("expected oversized typed payload: %d %v", len(payload), err)
+	}
+	call := func(method string, request sshExchangeRequest) sshExchangeReceipt {
+		t.Helper()
+		data, _ := json.Marshal(request)
+		reply := h.execute(ctx, hostRequest{Version: 1, ID: "exchange", Identity: &h.identity, Method: "ssh.exchange." + method, Payload: data})
+		var receipt sshExchangeReceipt
+		if reply.Error != nil || json.Unmarshal(reply.Result, &receipt) != nil || receipt.Error != "" {
+			t.Fatalf("exchange %s: %+v %s", method, reply.Error, reply.Result)
+		}
+		return receipt
+	}
+	digest := sha256.Sum256(payload)
+	entry := call("begin", sshExchangeRequest{Method: "github.mutation.begin", Size: len(payload), Digest: hex.EncodeToString(digest[:])})
+	for offset := 0; offset < len(payload); offset += sshExchangeChunk {
+		call("append", sshExchangeRequest{ID: entry.ID, Offset: offset, Data: payload[offset:min(offset+sshExchangeChunk, len(payload))]})
+	}
+	call("submit", sshExchangeRequest{ID: entry.ID})
+	deadline := time.Now().Add(10 * time.Second)
+	for entry = call("status", sshExchangeRequest{ID: entry.ID}); entry.State != "completed"; entry = call("status", sshExchangeRequest{ID: entry.ID}) {
+		if time.Now().After(deadline) {
+			t.Fatal("begin exchange pending")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	call("release", sshExchangeRequest{ID: entry.ID})
+}
+
+func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
+	for _, phase := range []githubMutationPhase{githubMutationPublishDispatch, githubMutationDispatch, githubMutationMetadataDispatch} {
+		t.Run(fmt.Sprintf("phase=%d", phase), func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			var reads, writes atomic.Int32
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				body := fixtureJSON(r)
+				if r.URL.Path != "/graphql" || r.Method != "POST" || !strings.Contains(body, "query(") {
+					writes.Add(1)
+					return fixtureHTTP(500, "{}")
+				}
+				reads.Add(1)
+				if strings.Contains(body, "qualifiedName") {
+					return fixtureHTTP(200, f.fixtureBranch(f.oid))
+				}
+				if !strings.Contains(body, `"base":"main"`) || !strings.Contains(body, `"head":"topic"`) {
+					t.Errorf("creation recovery lacked the exact base and head refs: %s", body)
+				}
+				return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[
+					{"number":8,"state":"CLOSED","baseRefName":"main","headRefName":"topic","headRefOid":%q,"headRepository":{"nameWithOwner":"fixture/project"}},
+					{"number":9,"state":"OPEN","baseRefName":"main","headRefName":"topic","headRefOid":%q,"headRepository":{"nameWithOwner":"fixture/project"}},
+					{"number":10,"state":"OPEN","baseRefName":"main","headRefName":"topic","headRefOid":%q,"headRepository":{"nameWithOwner":"other/project"}},
+					{"number":11,"state":"CLOSED","baseRefName":"main","headRefName":"topic","headRefOid":%q,"headRepository":{"nameWithOwner":"fixture/project"}}]}}}}`,
+					f.oid, f.baseOID, f.oid, f.oid))
+			}
+			previous, _ := f.host("previous", false)
+			intent := githubMutationIntent{Version: 1, BaseRef: "refs/heads/main",
+				Head: githubMutationRef{"refs/heads/topic", f.oid}, HeadRepository: "fixture/project",
+				PreviousPullRequestNumber: 8, MetadataRequested: true}
+			if phase == githubMutationMetadataDispatch {
+				intent.CreatedPullRequestNumber = 11
+			}
+			f.seed(previous, "interrupted-create", "create", intent, phase)
+			h, repo := f.host("restart", true)
+			done := fixtureAwait(t, h, githubMutationScope{repo.Root, repo.Token, "interrupted-create"}, func(s githubMutationStatus) bool { return s.Result != nil })
+			if writes.Load() != 0 {
+				t.Fatalf("recovery replayed %d effects", writes.Load())
+			}
+			switch phase {
+			case githubMutationPublishDispatch:
+				if !done.Published || done.Result.Outcome != "not_applied" || reads.Load() != 1 {
+					t.Fatalf("push-only receipt: %+v %+v reads=%d", done, done.Result, reads.Load())
+				}
+			case githubMutationDispatch, githubMutationMetadataDispatch:
+				if done.Result.Outcome != "applied" || done.Result.PullRequestNumber != 11 ||
+					!done.Result.MetadataIncomplete || (phase == githubMutationMetadataDispatch && reads.Load() != 0) {
+					t.Fatalf("reconciled create: %+v, reads=%d", done.Result, reads.Load())
+				}
+			}
+		})
+	}
+}
