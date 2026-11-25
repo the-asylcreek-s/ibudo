@@ -176,6 +176,16 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	offset += copy(result[offset:], unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length)))
 	return result[:offset], nil
 }
+
+// pwdReport copies the raw OSC 7 payload while the caller holds the terminal lock.
+func (e *emulator) pwdReport() string {
+	var pwd C.GhosttyString
+	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_PWD, unsafe.Pointer(&pwd)) != C.GHOSTTY_SUCCESS || pwd.len == 0 {
+		return ""
+	}
+	return C.GoStringN((*C.char)(unsafe.Pointer(pwd.ptr)), C.int(pwd.len))
+}
+
 func (e *emulator) cursorSequence() []byte {
 	var cursor C.GhosttyColorRgb
 	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, unsafe.Pointer(&cursor)) == C.GHOSTTY_SUCCESS {

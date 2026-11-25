@@ -408,3 +408,39 @@ seconds. While connected, it uses fresh Unix connections for `hello` and
 `server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
 and graceful shutdown reap the owned SSH children and remove their private
 socket directories. A daemon killed with SIGKILL can leave an orphan.
+
+### Ordinary terminal file uploads
+
+The server advertises `files.upload.destination`, `files.upload.begin`,
+`files.upload.append`, `files.upload.commit`, `files.upload.status`,
+`files.upload.cancel`, and `files.upload.release` in `server.info.methods`.
+These use the host service envelope and its installation/epoch validation.
+Uploads require a live ordinary terminal on this server. Managed SSH terminals
+use their own protocol.
+
+- `destination {terminalID}` returns `{home,directory,source}`. A valid last
+  OSC 7 report gives source `osc7`. With no report, the server uses the terminal's
+  launch directory and source `launch`. An unusable directory returns an empty
+  `directory` and source `unusable`, so the viewer can require folder selection.
+- `begin {terminalID,directory,name,size,collision}` pins the approved absolute
+  directory and opens a private sibling partial. `name` is one UTF-8 basename
+  of at most 255 bytes without control characters. `collision` is `keepBoth`,
+  `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
+  may be in flight.
+- `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
+  exact received offset, up to the declared size. After an interrupted response,
+  use `status {id}` to recover that offset before deciding whether to resend.
+- `commit {id,digest}` takes the streamed SHA-256 as 64 hexadecimal digits.
+  The server checks the size, digest, pinned directory and original terminal
+  before publishing. Keep-both adds a numbered suffix on collision. Skip keeps
+  the existing entry. Replace atomically replaces a file or symlink entry and
+  refuses a directory.
+- Receipts contain `id,state,size,received`, with `path` for `published` and
+  `skipped` and an `error` code for `failed`. Other states are `staging` and
+  `cancelled`. Repeat commit or query status on the original ID after an
+  interrupted commit response. A changed server epoch leaves the result
+  unconfirmed. Only the original authority class can use the ID.
+- `cancel {id}` removes an unpublished partial and preserves a published
+  receipt. `release {id}` discards the operation and any remaining partial.
+  Idle operations and receipts expire after ten minutes. At most 128 terminal
+  receipts are retained. A process crash may leave a partial in a picked folder.

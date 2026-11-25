@@ -50,6 +50,7 @@ type hostInfo struct {
 type hostServices struct {
 	deviceKind     string
 	owner          *server
+	uploads        hostUploads
 	identity       hostIdentity
 	git            *hostGit
 	storage        *hostStorage
@@ -131,6 +132,9 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
 		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "changes.wait", "storage.bind", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		if h.owner != nil {
+			info.Methods = append(info.Methods, hostUploadMethods...)
+		}
 		if h.remoteServers != nil {
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename")
 		}
@@ -242,6 +246,15 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 	case "ports.scan":
 		result = scanHostPorts(ctx)
+	case "files.upload.destination", "files.upload.begin", "files.upload.append", "files.upload.commit", "files.upload.status", "files.upload.cancel", "files.upload.release":
+		if h.owner == nil {
+			return fail("unavailable", "Host uploads are unavailable.")
+		}
+		var code string
+		result, code = h.executeUpload(ctx, strings.TrimPrefix(req.Method, "files.upload."), req.Payload)
+		if code != "" {
+			return fail(code, "Upload service: "+code)
+		}
 	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":
 		var code string
 		result, code = h.executeFiles(ctx, req.Method, req.Payload)

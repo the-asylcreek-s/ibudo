@@ -1,0 +1,293 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"hash"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	hostUploadMaxSize     = 1 << 30
+	hostUploadMaxActive   = 8
+	hostUploadMaxReceipts = 128
+)
+
+var hostUploadMethods = []string{
+	"files.upload.destination", "files.upload.begin", "files.upload.append", "files.upload.commit",
+	"files.upload.status", "files.upload.cancel", "files.upload.release",
+}
+
+type hostUploads struct {
+	mu       sync.Mutex
+	active   map[string]*hostUpload
+	receipts map[string]*hostUpload
+}
+
+type hostUpload struct {
+	term                                                    *terminal
+	directOwner                                             bool
+	directory, displayedDirectory, name, partial, collision string
+	root                                                    *os.Root
+	file                                                    *os.File
+	hash                                                    hash.Hash
+	timer                                                   *time.Timer
+	touched                                                 time.Time
+	receipt                                                 uploadReceipt
+}
+
+type uploadReceipt struct {
+	ID       string `json:"id"`
+	State    string `json:"state"`
+	Size     int64  `json:"size"`
+	Received int64  `json:"received"`
+	Path     string `json:"path,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+func decodeUpload[T any](payload json.RawMessage) (T, bool) {
+	var input *T
+	if decodeSSHRequest(payload, &input) != nil || input == nil {
+		var zero T
+		return zero, false
+	}
+	return *input, true
+}
+
+func (h *hostServices) executeUpload(ctx context.Context, op string, payload json.RawMessage) (any, string) {
+	switch op {
+	case "destination":
+		req, ok := decodeUpload[struct{ TerminalID string }](payload)
+		if !ok || !validTerminalID(req.TerminalID) {
+			return nil, "invalid_request"
+		}
+		return h.owner.uploadDestination(req.TerminalID)
+	case "begin":
+		req, ok := decodeUpload[uploadBegin](payload)
+		if !ok {
+			return nil, "invalid_request"
+		}
+		return h.beginUpload(req, directOwnerGUI(ctx))
+	}
+
+	var id, digest string
+	var offset int64
+	var data []byte
+	switch op {
+	case "append":
+		req, ok := decodeUpload[struct {
+			ID     string
+			Offset *int64
+			Data   []byte
+		}](payload)
+		if !ok || req.Offset == nil || len(req.Data) == 0 || len(req.Data) > hostExchangeChunkSize {
+			return nil, "invalid_request"
+		}
+		id, offset, data = req.ID, *req.Offset, req.Data
+	case "commit":
+		req, ok := decodeUpload[struct{ ID, Digest string }](payload)
+		sum, err := hex.DecodeString(req.Digest)
+		if !ok || err != nil || len(sum) != sha256.Size {
+			return nil, "invalid_request"
+		}
+		id, digest = req.ID, hex.EncodeToString(sum)
+	default:
+		req, ok := decodeUpload[struct{ ID string }](payload)
+		if !ok {
+			return nil, "invalid_request"
+		}
+		id = req.ID
+	}
+	x := &h.uploads
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	u := x.active[id]
+	if u == nil {
+		u = x.receipts[id]
+	}
+	if u == nil || u.directOwner != directOwnerGUI(ctx) {
+		return nil, "missing_operation"
+	}
+	u.touched = time.Now()
+	u.timer.Reset(hostExchangeLifetime)
+	switch op {
+	case "status":
+	case "append":
+		if u.file == nil || offset != u.receipt.Received || int64(len(data)) > u.receipt.Size-offset {
+			return nil, "invalid_request"
+		}
+		if _, err := u.file.Write(data); err != nil {
+			x.finish(u, "failed", "write_failed")
+			return nil, u.receipt.Error
+		}
+		u.hash.Write(data)
+		u.receipt.Received += int64(len(data))
+	case "commit":
+		if u.file != nil {
+			if u.receipt.Received != u.receipt.Size {
+				return nil, "incomplete"
+			}
+			h.commitUpload(u, digest)
+		}
+		if u.receipt.Error != "" {
+			return nil, u.receipt.Error
+		}
+	case "cancel":
+		if u.file != nil {
+			x.finish(u, "cancelled", "")
+		}
+	case "release":
+		x.remove(u)
+	}
+	return u.receipt, ""
+}
+
+type uploadBegin struct {
+	TerminalID, Directory, Name, Collision string
+	Size                                   *int64
+}
+
+func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, string) {
+	if !validTerminalID(req.TerminalID) || !validUploadName(req.Name) || req.Size == nil ||
+		*req.Size < 0 || *req.Size > hostUploadMaxSize {
+		return nil, "invalid_request"
+	}
+	switch req.Collision {
+	case "keepBoth", "skip", "replace":
+	default:
+		return nil, "invalid_request"
+	}
+	directory := resolveUploadDirectory(req.Directory)
+	if directory == "" {
+		return nil, "invalid_destination"
+	}
+
+	x := &h.uploads
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if len(x.active) >= hostUploadMaxActive {
+		return nil, "busy"
+	}
+	term, unlock := h.owner.lockUploadTerminal(req.TerminalID, nil)
+	if term == nil {
+		return nil, "terminal_unavailable"
+	}
+	unlock()
+
+	id, err := sshNewUUID()
+	if err != nil {
+		return nil, "unavailable"
+	}
+	root, err := os.OpenRoot(req.Directory)
+	if err != nil {
+		return nil, "invalid_destination"
+	}
+	partial := ".ibudo-upload-" + id + ".partial"
+	file, err := root.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		root.Close()
+		return nil, "write_failed"
+	}
+	u := &hostUpload{term: term, directOwner: directOwner, directory: directory, displayedDirectory: req.Directory, name: req.Name, partial: partial,
+		collision: req.Collision, root: root, file: file, hash: sha256.New(), touched: time.Now(),
+		receipt: uploadReceipt{ID: id, State: "staging", Size: *req.Size}}
+	if x.active == nil {
+		x.active = make(map[string]*hostUpload)
+	}
+	x.active[id] = u
+	u.timer = time.AfterFunc(hostExchangeLifetime, func() {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if x.active[id] != u && x.receipts[id] != u {
+			return
+		}
+		if remaining := hostExchangeLifetime - time.Since(u.touched); remaining > 0 {
+			u.timer.Reset(remaining)
+			return
+		}
+		x.remove(u)
+	})
+	return u.receipt, ""
+}
+
+func validUploadName(name string) bool {
+	return name != "" && name != "." && name != ".." && len(name) <= 255 && utf8.ValidString(name) &&
+		!strings.ContainsRune(name, '/') && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+func (h *hostServices) commitUpload(u *hostUpload, digest string) {
+	x := &h.uploads
+	if hex.EncodeToString(u.hash.Sum(nil)) != digest {
+		x.finish(u, "failed", "digest_mismatch")
+		return
+	}
+	if err := u.file.Sync(); err != nil {
+		x.finish(u, "failed", "write_failed")
+		return
+	}
+	term, unlock := h.owner.lockUploadTerminal(u.term.id, u.term)
+	if term == nil {
+		x.finish(u, "failed", "terminal_unavailable")
+		return
+	}
+	defer unlock()
+	pinned, pinnedErr := u.root.Stat(".")
+	displayed, displayErr := os.Stat(u.displayedDirectory)
+	canonical, canonicalErr := os.Stat(u.directory)
+	if pinnedErr != nil || displayErr != nil || canonicalErr != nil ||
+		!os.SameFile(pinned, displayed) || !os.SameFile(pinned, canonical) {
+		x.finish(u, "failed", "stale_destination")
+		return
+	}
+	name, state, code := publishHostUpload(u.root, u.partial, u.name, u.collision)
+	if code != "" {
+		x.finish(u, "failed", code)
+		return
+	}
+	u.receipt.Path = filepath.Join(u.directory, name)
+	x.finish(u, state, "")
+}
+
+func (u *hostUpload) cleanup() {
+	if u.file != nil {
+		u.file.Close()
+		u.root.Remove(u.partial)
+		u.root.Close()
+		u.file, u.root, u.hash = nil, nil, nil
+	}
+}
+
+func (x *hostUploads) remove(u *hostUpload) {
+	u.cleanup()
+	u.timer.Stop()
+	delete(x.active, u.receipt.ID)
+	delete(x.receipts, u.receipt.ID)
+}
+
+func (x *hostUploads) finish(u *hostUpload, state, code string) {
+	u.cleanup()
+	delete(x.active, u.receipt.ID)
+	u.receipt.State, u.receipt.Error = state, code
+	u.term = nil
+	if x.receipts == nil {
+		x.receipts = make(map[string]*hostUpload)
+	}
+	if len(x.receipts) >= hostUploadMaxReceipts {
+		var oldest *hostUpload
+		for _, receipt := range x.receipts {
+			if oldest == nil || receipt.touched.Before(oldest.touched) {
+				oldest = receipt
+			}
+		}
+		x.remove(oldest)
+	}
+	x.receipts[u.receipt.ID] = u
+}
