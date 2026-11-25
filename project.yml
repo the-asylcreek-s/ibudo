@@ -673,6 +673,7 @@ targets:
           - RemoteServersRuntimeTests.swift
           - RemoteServersRuntimeTests+LocalControlConfirmation.swift
           - RemoteServersRuntimeTests+DisplayRestore.swift
+          - RemoteServersRuntimeTests+WorkspaceSwitching.swift
           - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedPaletteActionsTests.swift
@@ -1054,6 +1055,7 @@ targets:
       - IbudoTests/RemoteServersRuntimeTests.swift
       - IbudoTests/RemoteServersRuntimeTests+LocalControlConfirmation.swift
       - IbudoTests/RemoteServersRuntimeTests+DisplayRestore.swift
+      - IbudoTests/RemoteServersRuntimeTests+WorkspaceSwitching.swift
       - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift

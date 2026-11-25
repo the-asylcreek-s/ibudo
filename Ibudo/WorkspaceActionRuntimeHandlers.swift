@@ -72,7 +72,7 @@ extension WorkspaceActionHandlers {
   }
 
   private static func selectHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
-    { request, _, _ in
+    { request, _, confirmation in
       guard Thread.isMainThread else {
         return failure(
           actionID: "workspace.select",
@@ -88,21 +88,45 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return missingWorkspaceID(actionID: "workspace.select")
         }
-        if runtime.workspaceStore.selectedWorkspaceID == workspaceID,
-          runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
-        {
-          runtime.remoteServers.cancelPendingDisplayRestore()
-          return succeeded("workspace.select")
+        guard let server = payloadString("server", in: request) else {
+          return selectLocalWorkspace(workspaceID, runtime: runtime)
         }
-        switch runtime.selectWorkspace(workspaceID) {
-        case .selected:
-          return succeeded("workspace.select")
-        case .notFound:
-          return workspaceNotFound()
-        case .singleWorkspace:
-          return singleWorkspace()
+        switch runtime.remoteServers.workspaceMachine(named: server) {
+        case .local:
+          return RemoteServersRuntime.$actionTarget.withValue(.local) {
+            let result = selectLocalWorkspace(workspaceID, runtime: runtime)
+            if case .succeeded = result { runtime.remoteServers.activateLocal() }
+            return result
+          }
+        case .remote(let graph):
+          let target = ServerResourceReference(
+            serverID: graph.serverID, resourceID: workspaceID.rawValue)
+          return RemoteServersRuntime.$actionTarget.withValue(.forwarded(graph)) {
+            runtime.remoteServers.dispatchSwitcherAction(.select(target), confirmation: confirmation)
+          }
+        case .unavailable(let reason):
+          return .unavailable(reason)
         }
       }
+    }
+  }
+
+  private static func selectLocalWorkspace(
+    _ workspaceID: WorkspaceID, runtime: IbudoRuntime
+  ) -> ActionDispatchResult {
+    if runtime.workspaceStore.selectedWorkspaceID == workspaceID,
+      runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
+    {
+      runtime.remoteServers.cancelPendingDisplayRestore()
+      return succeeded("workspace.select")
+    }
+    switch runtime.selectWorkspace(workspaceID) {
+    case .selected:
+      return succeeded("workspace.select")
+    case .notFound:
+      return workspaceNotFound()
+    case .singleWorkspace:
+      return singleWorkspace()
     }
   }
 
@@ -271,7 +295,16 @@ extension WorkspaceActionHandlers {
         guard let workspaceID = payloadWorkspaceID(in: request) else {
           return .unavailable(missingWorkspaceIDUnavailable())
         }
-        return runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
+        let store: WorkspaceStore
+        let machine = payloadString("server", in: request).map {
+          runtime.remoteServers.workspaceMachine(named: $0)
+        } ?? .local
+        switch machine {
+        case .local: store = runtime.workspaceStore
+        case .remote(let graph): store = graph.workspaceStore
+        case .unavailable(let reason): return .unavailable(reason)
+        }
+        return store.workspaces.contains(where: { $0.id == workspaceID })
           ? .available
           : .unavailable(workspaceNotFoundUnavailable())
       }

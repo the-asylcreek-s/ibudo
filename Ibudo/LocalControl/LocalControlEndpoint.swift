@@ -57,6 +57,7 @@ struct LocalControlEndpoint {
   var sshProfilesSnapshot: @MainActor () -> SSHProfilesRuntimeSnapshot = { .initialLoading }
   var reads = LocalControlReads()
   var remoteServers: @MainActor () -> RemoteServersRuntime? = { nil }
+  var workspaceInventoryLocalStore: WorkspaceStore?
 
   private func scope(for request: LocalControlRequest) -> (Self, RemoteServersRuntime.ActionTarget?)
   {
@@ -65,6 +66,7 @@ struct LocalControlEndpoint {
       return (self, .local)
     }
     var scoped = self
+    scoped.workspaceInventoryLocalStore = workspaceStore
     scoped.workspaceStore = graph.workspaceStore
     scoped.bridge.resolver = LocalControlTargetResolver(
       workspaceStore: graph.workspaceStore, identity: identity,
