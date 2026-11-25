@@ -505,9 +505,10 @@ explicit recovery use owner reads to confirm ambiguous writes. Until evidence
 is conclusive the status remains unfinished and excludes competing operations
 for the GitHub repository. Startup uses the original checkout. Explicit recovery
 can establish the GitHub outcome from another bound checkout of the same
-GitHub repository. Local cleanup still runs in the original checkout. If that
-checkout is gone, the applied receipt reports unfinished local cleanup with
-`cleanupIncomplete: true`. Clients can use `changes.wait` to refresh status.
+GitHub repository. Cleanup requires the original checkout. If that checkout is
+gone, the applied receipt reports all remaining steps as incomplete through
+`cleanupIncomplete: true`, with previously completed steps retained in
+`cleanupCompleted`. Clients can use `changes.wait` to refresh status.
 Rebind the checkout after an epoch change before checking the same operation ID.
 
 For restart acceptance, set `IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE` to a file

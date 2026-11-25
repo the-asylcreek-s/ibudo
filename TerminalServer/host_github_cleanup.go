@@ -13,15 +13,22 @@ import (
 func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 	cleanup := w.record.Intent.Cleanup
 	result := githubMutationResult{Outcome: "applied", PullRequestNumber: number}
-	if cleanup == (githubMutationCleanup{}) {
+	switchPending := cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0
+	localDeletePending := cleanup.LocalHead.FullRef != "" && w.record.CleanupCompleted&githubMutationDeletedLocal == 0
+	remoteDeletePending := cleanup.DeleteRemoteHead && w.record.CleanupCompleted&githubMutationDeletedRemote == 0
+	if !switchPending && !localDeletePending && !remoteDeletePending {
+		w.finish(ctx, result)
+		return
+	}
+	if _, err := os.Lstat(filepath.Join(w.record.CheckoutRoot, ".git")); errors.Is(err, os.ErrNotExist) {
+		result.CleanupIncomplete = true
+		result.Message = "Cleanup could not finish because the original checkout is gone."
 		w.finish(ctx, result)
 		return
 	}
 	if w.record.Phase < githubMutationCleanupPending && !w.checkpoint(ctx, githubMutationCleanupPending, "") {
 		return
 	}
-	switchPending := cleanup.SwitchTarget.FullRef != "" && w.record.CleanupCompleted&githubMutationSwitchedBranch == 0
-	localDeletePending := cleanup.LocalHead.FullRef != "" && w.record.CleanupCompleted&githubMutationDeletedLocal == 0
 	local := w.checkout
 	if w.alternateCheckout && (switchPending || localDeletePending) {
 		release, ok := w.host.git.acquireGitHubWorkflowLease(w.record.CheckoutRoot)
@@ -29,35 +36,22 @@ func (w *githubMutationWorker) finishMerge(ctx context.Context, number int) {
 			return
 		}
 		defer release()
-		_, err := os.Lstat(filepath.Join(w.record.CheckoutRoot, ".git"))
-		if errors.Is(err, os.ErrNotExist) {
-			result.CleanupIncomplete = true
-			result.Message = "Local cleanup could not finish because the original checkout is gone."
-		} else {
-			local = w.host.openOriginalGitHubCheckout(ctx, w.record)
-			if local == nil {
-				return
-			}
-		}
-	}
-	if !result.CleanupIncomplete {
-		if switchPending && (!w.switchBranch(ctx, local) ||
-			!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationSwitchedBranch)) {
-			return
-		}
-		if localDeletePending && (!w.deleteLocalBranch(ctx, local) ||
-			!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedLocal)) {
+		local = w.host.openOriginalGitHubCheckout(ctx, w.record)
+		if local == nil {
 			return
 		}
 	}
-	if cleanup.DeleteRemoteHead && w.record.CleanupCompleted&githubMutationDeletedRemote == 0 {
-		if w.deleteRemoteBranch(ctx) {
-			if !w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedRemote) {
-				return
-			}
-		} else if !result.CleanupIncomplete {
-			return
-		}
+	if switchPending && (!w.switchBranch(ctx, local) ||
+		!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationSwitchedBranch)) {
+		return
+	}
+	if localDeletePending && (!w.deleteLocalBranch(ctx, local) ||
+		!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedLocal)) {
+		return
+	}
+	if remoteDeletePending && (!w.deleteRemoteBranch(ctx) ||
+		!w.advance(ctx, githubMutationCleanupPending, w.record.CleanupCompleted|githubMutationDeletedRemote)) {
+		return
 	}
 	w.finish(ctx, result)
 }

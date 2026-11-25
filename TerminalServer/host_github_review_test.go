@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -146,21 +147,39 @@ func TestGitHubCleanupRefMustBePRHead(t *testing.T) {
 }
 
 func TestGitHubRecoverFromAlternateCheckout(t *testing.T) {
+	t.Run("local and remote pending", func(t *testing.T) { testGitHubRecoverFromAlternateCheckout(t, true) })
+	t.Run("remote pending", func(t *testing.T) { testGitHubRecoverFromAlternateCheckout(t, false) })
+}
+
+func testGitHubRecoverFromAlternateCheckout(t *testing.T, deleteLocal bool) {
 	old := newGitHubWorkflowFixture(t)
 	h, _ := old.host("old", false)
 	head := githubMutationRef{"refs/heads/topic", old.oid}
+	cleanup := githubMutationCleanup{DeleteRemoteHead: true}
+	if deleteLocal {
+		cleanup.LocalHead = head
+	}
 	old.seed(h, "merge", "merge", githubMutationIntent{Version: 1, PullRequestNumber: 7, Head: head,
 		HeadRepository: "fixture/project", BaseRef: "refs/heads/main", MergeMode: "immediate", MergeMethod: "squash",
-		Cleanup: githubMutationCleanup{LocalHead: head}}, githubMutationDispatch)
+		Cleanup: cleanup}, githubMutationDispatch)
 	if err := os.Rename(old.root, filepath.Join(t.TempDir(), "moved")); err != nil {
 		t.Fatal(err)
 	}
 	f := newGitHubWorkflowFixture(t)
 	f.git("branch", "kept", f.oid)
 	f.state = old.state
+	var deletes atomic.Int32
 	f.transport = func(r *http.Request) (*http.Response, error) {
-		if r.Method != "POST" || r.URL.Path != "/graphql" || !strings.Contains(fixtureJSON(r), "query(") {
-			t.Error("recovery attempted a write")
+		if r.Method == "DELETE" {
+			deletes.Add(1)
+			return nil, io.ErrUnexpectedEOF
+		}
+		query := fixtureJSON(r)
+		if r.Method != "POST" || r.URL.Path != "/graphql" || !strings.Contains(query, "query(") {
+			t.Error("recovery attempted an unexpected request")
+		}
+		if strings.Contains(query, "qualifiedName") {
+			return fixtureHTTP(200, old.fixtureBranch(old.oid))
 		}
 		return fixtureHTTP(200, old.fixturePR("MERGED"))
 	}
@@ -180,6 +199,9 @@ func TestGitHubRecoverFromAlternateCheckout(t *testing.T) {
 			t.Fatal("alternate checkout recovery retained the exclusion")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if got := deletes.Load(); got != 0 {
+		t.Fatalf("recovery dispatched %d remote branch deletions with the original checkout missing", got)
 	}
 	if f.git("symbolic-ref", "HEAD") != "refs/heads/topic" {
 		t.Fatal("cleanup altered the requesting checkout")
