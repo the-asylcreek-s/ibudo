@@ -827,7 +827,7 @@ final class LiveSessionLayoutTests: XCTestCase {
       let localWriter = loaded.map {
         ServerSessionPersistence(
           service: service, revision: $0.value.sessionRevision,
-          owner: .local(removedTabCleanup: nil), viewState: viewState)
+          owner: .local(viewerDatabase: nil), viewState: viewState)
       }
       let viewer = try RuntimeLaunchBootstrap.runtime(
         localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,

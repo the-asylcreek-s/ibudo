@@ -35,6 +35,7 @@ struct RuntimeLaunchInputs {
     let localBinding: ManagedSSHServerBootstrap?
     let configuration: ConfigurationBootstrapResult?
     let database: AppDatabase
+    let viewerDatabase: AppDatabase
     let runtimeTraceRecorder: RuntimeTraceRecorder?
     let activityEventStore: ActivityEventStore?
     let recorder: AppLifecycleRecording

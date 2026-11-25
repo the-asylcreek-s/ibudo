@@ -137,6 +137,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
     try database.close()
 
     let reopened = try AppDatabase.open(at: databaseURL)
+    reopened.updateFileSearchMembership(from: try SessionStore(database: reopened).currentSessionRows())
     let resumedCleanup = FileSearchSnapshotCleanup(database: reopened, startedBefore: cutoff)
     await resumedCleanup.runOnce(databaseURL: databaseURL, databaseGeneration: "test-generation")
     try await reopened.queue.read { db throws -> Void in
@@ -305,7 +306,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
   }
 
   @Test
-  func savingSessionEnqueuesClosedTabBacklogForBoundedPruning() async throws {
+  func committedMembershipEnqueuesClosedTabBacklogForBoundedPruning() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     try seedVersionFiveRows(database)
     try await database.queue.write { db in
@@ -330,8 +331,9 @@ struct FileSearchIndexMigrationSwiftPMTests {
     }
     let session = SessionStore(database: database)
     var replacement = try session.currentSessionRows()
+    database.updateFileSearchMembership(from: replacement)
     replacement.workspaceTabs.removeAll()
-    try session.replaceCurrentSession(replacement, updatedAt: Date())
+    database.updateFileSearchMembership(from: replacement)
 
     let beforeCleanup = try rowCounts(in: database)
     #expect(beforeCleanup["file_tree_index"] == 1)

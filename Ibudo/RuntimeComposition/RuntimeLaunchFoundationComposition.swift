@@ -62,7 +62,7 @@ enum RuntimeLaunchFoundationComposition {
     prelude: RuntimeLaunchPreludeAssembly
   ) -> RuntimeLaunchFoundationAssembly {
     let traceRecorder = prelude.traceRecorder
-    let usageStore = CommandUsageStore(database: inputs.core.database)
+    let usageStore = CommandUsageStore(database: inputs.core.viewerDatabase)
     let snippetStore = inputs.files.localSnippetStore
     let serverService = ServerSnippetsService(client: inputs.core.localServer.client)
     let snippetsService = inputs.files.snippetsService ?? serverService

@@ -22,7 +22,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       filesServices: .localFixture, configuration: nil, database: viewerDB,
       serverSessionPersistence: ServerSessionPersistence(
         service: .init(client: .init(transport: local), identity: local.identity),
-        revision: "viewer", owner: .local(removedTabCleanup: nil)),
+        revision: "viewer", owner: .local(viewerDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
     let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
       try await self.loadLayout(transport, expectedEpoch: epoch, liveLayout: true)
@@ -88,7 +88,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let viewerWriter = ServerSessionPersistence(
       service: ServerSessionService(client: localServer.client, identity: viewerIdentity),
       revision: "viewer",
-      owner: .local(removedTabCleanup: viewerDB.requestFileSearchCleanup))
+      owner: .local(viewerDatabase: viewerDB))
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer, filesServices: .localFixture, configuration: nil,
       database: viewerDB, sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),

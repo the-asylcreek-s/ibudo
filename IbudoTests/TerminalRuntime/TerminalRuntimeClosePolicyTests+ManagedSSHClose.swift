@@ -475,7 +475,7 @@ extension TerminalRuntimeClosePolicyTests {
     let writer = ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: sessionTransport), identity: sessionTransport.identity),
-      revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup))
+      revision: "first", owner: .local(viewerDatabase: database))
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/close-policy-ibudo-test.sock"),

@@ -14,18 +14,9 @@ public struct SessionStore: Sendable {
     updatedAt: Date
   ) throws {
     let normalized = snapshot.withUpdatedAt(updatedAt)
-    let tabIDs = Set(normalized.workspaceTabs.map(\.id))
-    let removedTabs = try database.queue.write { db in
-      // A new tab can index before its first session save.
-      let removed = try Row.fetchAll(db, sql: "SELECT id, workspace_id FROM session_workspace_tabs")
-        .filter { !tabIDs.contains($0["id"]) }
-        .map { FileSearchSnapshotCleanup.Scope.closedTab(workspace: $0["workspace_id"], tab: $0["id"]) }
+    try database.queue.write { db in
       try Self.deleteSessionRows(in: db)
       try Self.insert(normalized, in: db)
-      return removed
-    }
-    for tab in removedTabs {
-      database.fileSearchCleanupRequests.continuation.yield(tab)
     }
   }
 

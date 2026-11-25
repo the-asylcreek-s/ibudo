@@ -3,6 +3,33 @@ import GRDB
 import IbudoCore
 import OSLog
 
+struct FileSearchMembership: Equatable, Sendable {
+  let workspaceByTab: [String: String]
+  let tabByPane: [String: String]
+
+  init(_ rows: SessionRowSnapshot) {
+    workspaceByTab = rows.workspaceTabs.reduce(into: [:]) { $0[$1.id] = $1.workspaceID }
+    tabByPane = rows.paneTabs.reduce(into: [:]) { $0[$1.id] = $1.workspaceTabID }
+  }
+
+  func removals(from current: Self) -> [FileSearchSnapshotCleanup.Scope] {
+    let removedTabs = workspaceByTab.compactMap { tab, workspace -> FileSearchSnapshotCleanup.Scope? in
+      guard current.workspaceByTab[tab] != workspace else { return nil }
+      return .removed(workspace: workspace, tab: tab, pane: nil)
+    }
+    let removedPanes = tabByPane.compactMap { pane, tab -> FileSearchSnapshotCleanup.Scope? in
+      guard let workspace = workspaceByTab[tab], current.workspaceByTab[tab] == workspace,
+        current.tabByPane[pane] != tab else { return nil }
+      return .removed(workspace: workspace, tab: tab, pane: pane)
+    }
+    return removedTabs + removedPanes
+  }
+
+  func contains(workspace: String, tab: String, pane: String) -> Bool {
+    workspaceByTab[tab] == workspace && tabByPane[pane] == tab
+  }
+}
+
 public struct FileSearchSnapshotCleanup: Sendable {
   private let database: AppDatabase
   private let cutoff: String
@@ -68,7 +95,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
 
   enum Scope: Sendable {
     case backlog
-    case closedTab(workspace: String, tab: String)
+    case removed(workspace: String, tab: String, pane: String?)
     case root(FileSearchRootIdentity)
 
     var isRoot: Bool {
@@ -80,8 +107,13 @@ public struct FileSearchSnapshotCleanup: Sendable {
       switch self {
       case .backlog:
         ("1", [])
-      case .closedTab(let workspace, let tab):
-        ("old.workspace_id = ? AND old.workspace_tab_id = ?", [workspace, tab])
+      case .removed(let workspace, let tab, let pane):
+        if let pane {
+          ("old.workspace_id = ? AND old.workspace_tab_id = ? AND old.source_pane_content_id = ?",
+           [workspace, tab, pane])
+        } else {
+          ("old.workspace_id = ? AND old.workspace_tab_id = ?", [workspace, tab])
+        }
       case .root(let root):
         (
           """
@@ -107,12 +139,12 @@ public struct FileSearchSnapshotCleanup: Sendable {
     case snapshots = "file_tree_index"
     case records = "search_records"
 
-    func obsolete(in scope: Scope) -> String {
+    func obsolete(in scope: Scope, hasMembership: Bool) -> String {
       switch self {
       case .snapshots:
         switch scope {
-        case .closedTab:
-          return Self.closedTab
+        case .removed:
+          return Self.absentFromMembership
         case .backlog, .root:
           let sameGeneration = """
             newer.root_generation = old.root_generation
@@ -152,7 +184,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
                 AND (\(order))
             )
             """
-          if case .backlog = scope { return "\(Self.closedTab) OR \(Self.closedPane) OR \(superseded)" }
+          if case .backlog = scope, hasMembership { return "\(Self.absentFromMembership) OR \(superseded)" }
           return superseded
         }
       case .records:
@@ -198,19 +230,10 @@ public struct FileSearchSnapshotCleanup: Sendable {
       "\(alias).status IN ('ready', 'limited', 'stale')"
     }
 
-    private static let closedTab = """
-      NOT EXISTS (
-        SELECT 1 FROM session_workspace_tabs t
-        WHERE t.id = old.workspace_tab_id AND t.workspace_id = old.workspace_id
-      )
+    private static let absentFromMembership = """
+      NOT file_search_member(old.workspace_id, old.workspace_tab_id, old.source_pane_content_id)
       """
 
-    private static let closedPane = """
-      NOT EXISTS (
-        SELECT 1 FROM session_pane_tabs p
-        WHERE p.id = old.source_pane_content_id AND p.workspace_tab_id = old.workspace_tab_id
-      )
-      """
   }
 
   private func batchSelection(
@@ -222,7 +245,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
     switch scope {
     case .backlog:
       key = ["rowid"]
-    case .closedTab:
+    case .removed:
       key = ["root_path", "source_pane_content_id", "root_generation", "index_generation", "content_revision"]
         + (table == .records ? ["id"] : [])
     case .root:
@@ -254,6 +277,26 @@ public struct FileSearchSnapshotCleanup: Sendable {
   ) throws -> [DatabaseValue]? {
     let selection = batchSelection(in: table, after: cursor, limit: limit, scope: scope)
     return try database.queue.writeWithoutTransaction { db in
+      let membership = database.fileSearchMembership.withLock { $0 }
+      if case .removed = scope, membership == nil { return nil }
+
+      let membershipFunction: DatabaseFunction?
+      if table == .snapshots, !scope.isRoot, let membership {
+        let function = DatabaseFunction("file_search_member", argumentCount: 3, pure: true) { values in
+          guard let workspace = String.fromDatabaseValue(values[0]),
+            let tab = String.fromDatabaseValue(values[1]),
+            let pane = String.fromDatabaseValue(values[2]) else { return true }
+          return membership.contains(workspace: workspace, tab: tab, pane: pane)
+        }
+        db.add(function: function)
+        membershipFunction = function
+      } else {
+        membershipFunction = nil
+      }
+      defer {
+        if let membershipFunction { db.remove(function: membershipFunction) }
+      }
+
       // Keep a contention wait from monopolizing the shared queue.
       let busyTimeout = try Int.fetchOne(db, sql: "PRAGMA busy_timeout") ?? 0
       try db.execute(sql: "PRAGMA busy_timeout = 10")
@@ -274,7 +317,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
         }
         let deleteSQL = """
           DELETE FROM \(table.rawValue) AS old
-          WHERE rowid IN (\(placeholders)) AND updated_at < ? AND (\(table.obsolete(in: scope)))
+          WHERE rowid IN (\(placeholders)) AND updated_at < ? AND (\(table.obsolete(in: scope, hasMembership: membership != nil)))
           """
         // Only cache the fixed-size DELETE. Final batches have varying placeholder counts.
         let statement = try rows.count == limit

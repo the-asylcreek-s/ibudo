@@ -83,7 +83,7 @@ public struct DatabaseBootstrapper {
     }
 
     if FileSearchSnapshotCleanup.isComplete(databaseURL: databaseURL, databaseGeneration: generation) {
-      compactFileSearchStorage(database)
+      Self.compactFileSearchStorage(database)
     }
 
     return DatabaseBootstrapResult(
@@ -97,7 +97,7 @@ public struct DatabaseBootstrapper {
     )
   }
 
-  private func compactFileSearchStorage(_ database: AppDatabase) {
+  static func compactFileSearchStorage(_ database: AppDatabase) {
     do {
       try database.queue.writeWithoutTransaction { db in
         let freePages = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
