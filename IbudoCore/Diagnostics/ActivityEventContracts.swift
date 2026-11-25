@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum ActivityEventCategory: String, CaseIterable, Equatable, Sendable {
   case config
@@ -267,6 +268,27 @@ public protocol ActivityEventSink: Sendable {
 extension ActivityEventSink {
   public func submitReclassification(_ update: ActivityEventReclassification) throws {
     try submitReclassification(update, keepingDisplayName: false)
+  }
+
+  /// Waits for pending writes for at most `timeout`. Quit uses this so a stalled server cannot hold it.
+  /// Returns false when the deadline passed first.
+  @discardableResult
+  public func drain(within timeout: Duration) async -> Bool {
+    await withCheckedContinuation { continuation in
+      let settled = OSAllocatedUnfairLock(initialState: false)
+      let finish: @Sendable (Bool) -> Void = { drained in
+        let first = settled.withLock { done in
+          defer { done = true }
+          return !done
+        }
+        if first { continuation.resume(returning: drained) }
+      }
+      Task { await drain(); finish(true) }
+      Task {
+        try? await Task.sleep(for: timeout)
+        finish(false)
+      }
+    }
   }
 }
 

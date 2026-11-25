@@ -141,7 +141,7 @@ extension IbudoRuntime {
         self.terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
       }
       await sessionTermination.value
-      await activityEventStore.drain()
+      await activityEventStore.drain(within: .seconds(3))
       span.finish(attributes: ["outcome": .string("ready_to_terminate")])
       return true
     }

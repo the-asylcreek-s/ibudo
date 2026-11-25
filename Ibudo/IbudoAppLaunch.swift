@@ -528,7 +528,7 @@ final class IbudoAppLaunch {
           gitBranchInputModalCoordinator.shutdown()
           await remoteServers.finishWorkspaceSaving()
           await initializedRuntime.uploadPickerCoordinator?.shutdown()
-          await initializedRuntime.activityEventStore.drain()
+          await initializedRuntime.activityEventStore.drain(within: .seconds(3))
           await diagnosticsRuntime.writer?.flush()
         }
         return shouldTerminate
