@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,13 +46,12 @@ func TestHostStorageHotJournal(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			committed := readStartupFile(t, path)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestHostStorageInterruptedWriterProcess$")
 			cmd.Env = append(os.Environ(), "IBUDO_HOT_JOURNAL_DB="+path, "IBUDO_HOT_JOURNAL_SQL="+tc.uncommittedLedger)
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("interrupted writer: %v\n%s", err, output)
 			}
-			before := readStartupFile(t, path)
-			journal := readStartupFile(t, path+"-journal")
 			db, err := openHostDatabase(path, "ro")
 			if err != nil {
 				t.Fatal(err)
@@ -70,19 +73,81 @@ func TestHostStorageHotJournal(t *testing.T) {
 				if _, code = h.writeSessionOperation(context.Background(), "read", strings.NewReader("{}"), &out, ""); code != tc.failure {
 					t.Errorf("layout failure = %q, want %q", code, tc.failure)
 				}
-				if !bytes.Equal(before, readStartupFile(t, path)) ||
-					!bytes.Equal(journal, readStartupFile(t, path+"-journal")) {
-					t.Error("refusal changed live database or journal bytes")
+				if !bytes.Equal(committed, readStartupFile(t, path)) {
+					t.Error("refused database differs from the committed bytes after rollback")
 				}
-				return
-			}
-			if code != "" || !strings.Contains(out.String(), `"title":"committed"`) {
+				if inventory, err := filepath.Glob(path + ".*"); err != nil || len(inventory) != 0 {
+					t.Fatalf("refused database artifacts: %v, %v", inventory, err)
+				}
+			} else if code != "" || !strings.Contains(out.String(), `"title":"committed"`) {
 				t.Errorf("read after crash = %q, %s", code, out.String())
 			}
 			if _, err := os.Stat(path + "-journal"); !os.IsNotExist(err) {
 				t.Errorf("live journal still exists: %v", err)
 			}
 		})
+	}
+}
+
+func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ibudo.sqlite")
+	if storage := newHostStorage(dir, false); storage.startupFailure() != nil {
+		t.Fatal(storage.startupFailure())
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHostStorageInterruptedWriterProcess$")
+	cmd.Env = append(os.Environ(), "IBUDO_HOT_JOURNAL_DB="+path, "IBUDO_HOT_JOURNAL_HOLD=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	defer func() {
+		if !waited {
+			stdin.Close()
+			if err := cmd.Wait(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "writer ready\n" {
+		t.Fatalf("writer failed to start: %q, %v", line, err)
+	}
+	main := readStartupFile(t, path)
+	journal := readStartupFile(t, path+"-journal")
+	h, err := newHostServices(dir, "live-writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := storageFailureCode(h.storage.startupFailure()); code != "storage_busy" {
+		t.Errorf("startup while writer still holds the lock: %q, want storage_busy", code)
+	}
+	if inventory, err := filepath.Glob(path + "*.corrupt-*"); err != nil || len(inventory) != 0 {
+		t.Fatalf("quarantine inventory: %v, %v", inventory, err)
+	}
+	if !bytes.Equal(main, readStartupFile(t, path)) || !bytes.Equal(journal, readStartupFile(t, path+"-journal")) {
+		t.Error("startup changed database or journal while the writer was active")
+	}
+	stdin.Close()
+	err = cmd.Wait()
+	waited = true
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	req := hostRequest{Version: hostProtocolVersion, ID: "retry", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}")}
+	reply := h.execute(owner, req)
+	var status hostStorageStatus
+	if err := json.Unmarshal(reply.Result, &status); reply.Error != nil || err != nil || status.SchemaVersion != hostStorageSchemaVersion {
+		t.Fatalf("retry after writer rolled back: %s, %+v, %v", reply.Result, reply.Error, err)
 	}
 }
 
@@ -95,12 +160,31 @@ func TestHostStorageInterruptedWriterProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("IBUDO_TEST_ORPHAN_WAL") != "" {
+		if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO schema_migrations VALUES (999,'future','2026-01-01')"); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(0) // Leave committed WAL frames without a writer connection.
+	}
 	if _, err := db.Exec("PRAGMA journal_mode=DELETE; PRAGMA cache_size=4"); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("IBUDO_HOT_JOURNAL_HOLD") != "" {
+		if _, err := tx.Exec("INSERT INTO schema_migrations VALUES (14,'pending','2026-01-01')"); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println("writer ready")
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	if change := os.Getenv("IBUDO_HOT_JOURNAL_SQL"); change != "" {
 		if _, err := tx.Exec(change); err != nil {

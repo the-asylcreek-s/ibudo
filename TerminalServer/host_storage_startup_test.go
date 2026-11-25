@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -141,7 +142,7 @@ func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 	if old.Lineage == nil {
 		t.Error("missing original generation")
 	}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if err := os.WriteFile(path+suffix, []byte("corrupt"+suffix), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -150,10 +151,14 @@ func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
 		matches, err := filepath.Glob(path + suffix + ".corrupt-*")
-		if err != nil || len(matches) != 1 || string(readStartupFile(t, matches[0])) != "corrupt"+suffix {
-			t.Errorf("%s quarantine = %v, %v", suffix, matches, err)
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("%s quarantine = %v, %v", suffix, matches, err)
+		}
+		// SQLite can rebuild the shared-memory WAL index during the live probe.
+		if suffix != "-shm" && string(readStartupFile(t, matches[0])) != "corrupt"+suffix {
+			t.Errorf("%s quarantine changed the source bytes", suffix)
 		}
 	}
 	replacement := startupLayout(t, h)
@@ -261,18 +266,15 @@ func schemaDefinitions(t *testing.T, db *sql.DB) [][4]string {
 	return definitions
 }
 
-func TestHostStorageRefusesNewerLedgerInWALWithoutTouchingFiles(t *testing.T) {
+func TestHostStorageRefusesNewerLedgerInWALWithoutCheckpointing(t *testing.T) {
 	dir, path := copyV12ForStartup(t)
-	writer, err := openHostDatabase(path, "rw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	if _, err := writer.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO schema_migrations VALUES (999,'future','2026-01-01')"); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHostStorageInterruptedWriterProcess$")
+	cmd.Env = append(os.Environ(), "IBUDO_HOT_JOURNAL_DB="+path, "IBUDO_TEST_ORPHAN_WAL=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("write uncheckpointed schema: %v\n%s", err, output)
 	}
 	before := make(map[string][]byte)
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range []string{"", "-wal"} {
 		before[suffix] = readStartupFile(t, path+suffix)
 	}
 	h, err := newHostServices(dir, "refusal")

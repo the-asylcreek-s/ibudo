@@ -119,6 +119,8 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			h.trace.serviceFailure(req.Method, req.ID, code, time.Since(started))
 		}
 		switch code {
+		case string(errStorageBusy):
+			message = "Another process is using workspace storage. Retry when it is available."
 		case string(errStorageSchemaTooOld):
 			message = "Open the previous version of Ibudo once to upgrade this database."
 		case string(errStorageSchemaTooNew):

@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -23,6 +23,7 @@ func (f storageFailure) Error() string { return string(f) }
 
 const (
 	errStorageUnavailable   storageFailure = "storage_unavailable"
+	errStorageBusy          storageFailure = "storage_busy"
 	errStorageSchemaTooOld  storageFailure = "storage_schema_too_old"
 	errStorageSchemaTooNew  storageFailure = "storage_schema_too_new"
 	errStorageInvalidLedger storageFailure = "storage_invalid_ledger"
@@ -111,11 +112,17 @@ func (s *hostStorage) withDatabase(ctx context.Context, operation func(*sql.DB) 
 func openHostDatabase(path, mode string) (*sql.DB, error) {
 	uri := url.URL{Scheme: "file", Path: path}
 	query := url.Values{
-		"mode": {mode}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"}, "_txlock": {"immediate"},
+		"mode": {mode}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"},
 	}
-	if mode == "immutable" {
-		query.Set("mode", "ro")
-		query.Set("immutable", "1")
+	if mode == "probe" {
+		if hostStorageProbeRegistration != 0 {
+			return nil, fmt.Errorf("register SQLite probe settings: code %d", hostStorageProbeRegistration)
+		}
+		query.Set("mode", "rw")
+		query.Set("ibudo_storage_probe", "1")
+	}
+	if query.Get("mode") == "rw" {
+		query.Set("_txlock", "immediate")
 	}
 	uri.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite3", uri.String())
@@ -141,18 +148,8 @@ func (s *hostStorage) start() error {
 		return err
 	}
 	s.databasePath = path
-	version, generation, err := inspectHostDatabase(path)
-	if err != nil {
-		var sqliteError sqlite3.Error
-		if errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrCorrupt || sqliteError.Code == sqlite3.ErrNotADB) {
-			moved, moveErr := quarantineHostDatabase(s.databasePath)
-			if moveErr != nil {
-				return moveErr
-			}
-			return s.create(moved)
-		}
-		return err
-	}
+	// SQLite can fall back to opening a read-only file even with mode=rw.
+	// Reject it before any backup is published.
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
@@ -160,16 +157,43 @@ func (s *hostStorage) start() error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(path + "-journal"); err == nil {
-		if err := rollBackHostJournal(path); err != nil {
-			return err
+	err = s.probe(info)
+	if sqliteBusy(err) {
+		return errStorageBusy
+	}
+	return err
+}
+
+func (s *hostStorage) probe(original os.FileInfo) error {
+	db, err := openHostDatabase(s.databasePath, "probe")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	// The DSN makes Begin issue BEGIN IMMEDIATE. SQLite resolves hot journals
+	// here, and the transaction excludes other SQLite writers through commit.
+	tx, err := db.Begin()
+	if err != nil {
+		if sqliteCorrupt(err) {
+			return s.recoverBeforeTransaction(original)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	defer tx.Rollback()
+
+	version, generation, err := inspectHostDatabase(tx)
+	if err != nil {
+		if sqliteCorrupt(err) {
+			return s.recoverCorrupt()
+		}
 		return err
 	}
 	if version == 12 {
-		generation, err = upgradeV12(s.databasePath)
+		generation, err = upgradeV12(s.databasePath, tx)
 		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
 			return err
 		}
 	}
@@ -177,95 +201,74 @@ func (s *hostStorage) start() error {
 	return nil
 }
 
-// Let SQLite inspect committed state on private copies when it may need to
-// roll back a hot journal or update a WAL read mark.
-func hostLedgerPath(path string) (string, string, error) {
-	suffixes := []string{""}
-	for _, suffix := range []string{"-wal", "-journal"} {
-		info, err := os.Stat(path + suffix)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return "", "", err
-		}
-		if suffix == "-journal" || info.Size() != 0 {
-			suffixes = append(suffixes, suffix)
-		}
-	}
-	if len(suffixes) == 1 {
-		return path, "", nil
-	}
-	dir, err := os.MkdirTemp(filepath.Dir(path), ".ibudo-inspect-*")
-	if err != nil {
-		return "", "", err
-	}
-	copyPath := filepath.Join(dir, "ibudo.sqlite")
-	for _, suffix := range suffixes {
-		if err := copyHostLedgerFile(path+suffix, copyPath+suffix); err != nil {
-			os.RemoveAll(dir)
-			return "", "", err
-		}
-	}
-	return copyPath, dir, nil
+func sqliteBusy(err error) bool {
+	var sqliteError sqlite3.Error
+	return errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrBusy || sqliteError.Code == sqlite3.ErrLocked)
 }
 
-func rollBackHostJournal(path string) error {
-	db, err := openHostDatabase(path, "rw")
+func sqliteCorrupt(err error) bool {
+	var sqliteError sqlite3.Error
+	return errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrCorrupt || sqliteError.Code == sqlite3.ErrNotADB)
+}
+
+func (s *hostStorage) recoverCorrupt() error {
+	moved, err := quarantineHostDatabase(s.databasePath)
 	if err != nil {
 		return err
 	}
-	// The first schema read triggers SQLite's rollback on this connection.
-	var version int
-	err = db.QueryRow("PRAGMA schema_version").Scan(&version)
-	return errors.Join(err, db.Close())
+	return s.create(moved)
 }
 
-func copyHostLedgerFile(sourcePath, copyPath string) error {
-	source, err := os.Open(sourcePath)
+// A corrupt header can prevent SQLite from entering the transaction. Take
+// SQLite's Unix file lock bytes before renaming, and abandon the diagnosis
+// if the file changed since the live probe.
+func (s *hostStorage) recoverBeforeTransaction(original os.FileInfo) error {
+	file, err := os.OpenFile(s.databasePath, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
-	destination, err := os.OpenFile(copyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	defer file.Close()
+	const pendingByte = 0x40000000
+	const lockBytes = 512 // pending byte, reserved byte, and 510 shared bytes
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: pendingByte, Len: lockBytes}
+	if err := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock); err != nil {
+		if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EAGAIN) {
+			return errStorageBusy
+		}
+		return err
+	}
+	locked, err := file.Stat()
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(destination, source)
-	return errors.Join(err, destination.Close())
+	named, err := os.Stat(s.databasePath)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(locked, original) || !os.SameFile(locked, named) ||
+		locked.Size() != original.Size() || !locked.ModTime().Equal(original.ModTime()) {
+		return errStorageBusy
+	}
+	return s.recoverCorrupt()
 }
 
-func inspectHostDatabase(path string) (int, string, error) {
-	ledger, dir, err := hostLedgerPath(path)
-	if err != nil {
-		return 0, "", err
-	}
-	mode := "immutable"
-	if dir != "" {
-		defer os.RemoveAll(dir)
-		mode = "rw"
-	}
-	db, err := openHostDatabase(ledger, mode)
-	if err != nil {
-		return 0, "", err
-	}
-	defer db.Close()
+func inspectHostDatabase(tx *sql.Tx) (int, string, error) {
 	var hasLedger bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')").Scan(&hasLedger); err != nil {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')").Scan(&hasLedger); err != nil {
 		return 0, "", err
 	}
 	if !hasLedger {
 		return 0, "", errStorageInvalidLedger
 	}
 	var version int
-	if err := db.QueryRow("SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil {
+	if err := tx.QueryRow("SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&version); err != nil {
 		return 0, "", ledgerError(err)
 	}
 	if version > hostStorageSchemaVersion {
 		return 0, "", errStorageSchemaTooNew
 	}
 	var minimum, count int
-	if err := db.QueryRow("SELECT COALESCE(MIN(version),0), COUNT(*) FROM schema_migrations").Scan(&minimum, &count); err != nil {
+	if err := tx.QueryRow("SELECT COALESCE(MIN(version),0), COUNT(*) FROM schema_migrations").Scan(&minimum, &count); err != nil {
 		return 0, "", ledgerError(err)
 	}
 	if count == 0 || minimum != 1 || count != version {
@@ -274,14 +277,14 @@ func inspectHostDatabase(path string) (int, string, error) {
 	if version < 12 {
 		return 0, "", errStorageSchemaTooOld
 	}
-	if err := validateHostLedger(db, version); err != nil {
+	if err := validateHostLedger(tx, version); err != nil {
 		return 0, "", err
 	}
 	if version == 12 {
 		return version, "", nil
 	}
 	var generation string
-	if err := db.QueryRow("SELECT generation FROM host_storage_metadata WHERE id=1").Scan(&generation); err != nil {
+	if err := tx.QueryRow("SELECT generation FROM host_storage_metadata WHERE id=1").Scan(&generation); err != nil {
 		return 0, "", ledgerError(err)
 	}
 	if !sshUUID(generation) {
@@ -298,8 +301,8 @@ func ledgerError(err error) error {
 	return err
 }
 
-func validateHostLedger(db *sql.DB, version int) error {
-	rows, err := db.Query("SELECT version, identifier FROM schema_migrations ORDER BY version")
+func validateHostLedger(tx *sql.Tx, version int) error {
+	rows, err := tx.Query("SELECT version, identifier FROM schema_migrations ORDER BY version")
 	if err != nil {
 		return ledgerError(err)
 	}

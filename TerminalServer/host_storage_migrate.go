@@ -79,7 +79,7 @@ func (s *hostStorage) create(movedPath string) error {
 	return nil
 }
 
-func upgradeV12(path string) (string, error) {
+func upgradeV12(path string, tx *sql.Tx) (string, error) {
 	generation := ""
 	if legacy, err := os.ReadFile(path + ".generation"); err == nil && sshUUID(string(legacy)) {
 		generation = string(legacy)
@@ -89,19 +89,18 @@ func upgradeV12(path string) (string, error) {
 			return "", err
 		}
 	}
-	db, err := openHostDatabase(path, "rw")
+	// VACUUM INTO needs its own connection. The migration transaction keeps
+	// the committed snapshot stable by holding the SQLite writer lock.
+	reader, err := openHostDatabase(path, "ro")
 	if err != nil {
 		return "", err
 	}
-	defer db.Close()
+	defer reader.Close()
 	now := time.Now().UTC()
-	if err := backupHostDatabase(db, path, now); err != nil {
+	if err := backupHostDatabase(reader, path, now); err != nil {
 		return "", err
 	}
-	err = withHostMigration(db, func(tx *sql.Tx) error {
-		return applyHostV13(tx, generation, now.Format(time.RFC3339))
-	})
-	return generation, err
+	return generation, applyHostV13(tx, generation, now.Format(time.RFC3339))
 }
 
 func withHostMigration(db *sql.DB, migrate func(*sql.Tx) error) error {

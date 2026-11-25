@@ -125,7 +125,7 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 		method = "other"
 	}
 	switch code {
-	case "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor", "unsupported_method", "cancelled", "timeout", "too_large", "busy", "storage_schema_too_old", "storage_schema_too_new", "storage_invalid_ledger", "storage_unavailable", "local_owner_required", "missing_connection", "lease_lost", "invalid_repository", "operation_exists", "source_changed", "activity_conflict", "activity_invalid",
+	case "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor", "unsupported_method", "cancelled", "timeout", "too_large", "busy", "storage_schema_too_old", "storage_schema_too_new", "storage_invalid_ledger", "storage_busy", "storage_unavailable", "local_owner_required", "missing_connection", "lease_lost", "invalid_repository", "operation_exists", "source_changed", "activity_conflict", "activity_invalid",
 		"not_found", "permission_denied", "not_directory", "is_directory", "file_changed", "invalid_path", "unsupported_encoding", "internal_error":
 	default:
 		code = "operation_failed"

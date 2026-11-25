@@ -5,17 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/mattn/go-sqlite3"
 )
 
 const hostActivityRetryLimit = 6
 
 func activityWriteRecoverable(err error) bool {
-	var sqliteError sqlite3.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, errStorageUnavailable) ||
-		(errors.As(err, &sqliteError) && (sqliteError.Code == sqlite3.ErrBusy || sqliteError.Code == sqlite3.ErrLocked))
+		errors.Is(err, errStorageUnavailable) || errors.Is(err, errStorageBusy) ||
+		sqliteBusy(err)
 }
 
 // Call with a.mu held. Retries only persist sanitized evidence, never operations.

@@ -400,7 +400,8 @@ Storage status reads the host database ledger and reports a fixed set of
 diagnostic tables. Optional counts include only tables present in the host
 database and exclude viewer cache tables. The app reads viewer counts
 locally. Startup storage failures return `storage_schema_too_old`,
-`storage_schema_too_new`, `storage_invalid_ledger`, or `storage_unavailable`.
+`storage_schema_too_new`, `storage_invalid_ledger`, `storage_busy`, or
+`storage_unavailable`.
 Terminal-only operations remain available. A direct-owner status request retries
 failed storage startup in the running helper, including activity interruption
 repair. Terminal sessions keep running during that retry.
