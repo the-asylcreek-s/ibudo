@@ -313,7 +313,7 @@ private struct WorkspaceSwitcherMenu: View {
       ForEach(model.sections) { section in
         let isRemote = section.id != model.local.id
         let showsHeader = model.showsSectionHeaders
-        let nameInset = headerNameInset(isRemote: isRemote)
+        let nameInset = Self.rowInset
         if showsHeader {
           if isRemote {
             Divider().padding(.vertical, 4)
@@ -381,12 +381,9 @@ private struct WorkspaceSwitcherMenu: View {
     }
   }
 
-  private func headerNameInset(isRemote: Bool) -> CGFloat {
-    let statusInset =
-      isRemote ? AppChromeStyle.workspaceSwitcherStatusDotSize + Self.headerItemSpacing : 0
-    return Self.headerHorizontalPadding + AppChromeStyle.toolbarIconSize + Self.headerItemSpacing
-      + statusInset
-  }
+  // One inset for every machine keeps the workspace columns aligned across groups.
+  private static let rowInset =
+    headerHorizontalPadding + AppChromeStyle.toolbarIconSize + headerItemSpacing
 
   private func sectionHeader(
     _ section: WorkspaceSwitcherSection,
