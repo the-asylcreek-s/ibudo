@@ -99,6 +99,7 @@ final class SSHImagePasteCoordinator {
     let deliver: @MainActor (String) -> Bool
     var complete: @MainActor () async -> Void = {}
     var stagedBatch = false
+    var quotePaths = false
     var onFailure: @MainActor () -> Void = {}
   }
   var observer: (@MainActor (SSHImagePasteEvent) -> Void)?
@@ -171,7 +172,7 @@ final class SSHImagePasteCoordinator {
         self.emit(operation, .uploading)
         paths = try await operation.upload(SSHImagePasteTransfer.timestamp(operation.capturedAt))
         let uploadedPath =
-          operation.stagedBatch || operation.clipboardMetadata?.conversion == .originalFiles
+          operation.quotePaths || operation.clipboardMetadata?.conversion == .originalFiles
           ? paths.map(SSHImagePasteTransfer.quote).joined(separator: " ") : paths[0]
         self.emit(operation, .acknowledged, paths: paths)
         try Task.checkCancellation()
