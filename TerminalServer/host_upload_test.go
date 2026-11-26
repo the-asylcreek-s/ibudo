@@ -136,7 +136,7 @@ func TestHostUploadPublishesAndRecoversReceipts(t *testing.T) {
 	if err := json.Unmarshal(info.Result, &caps); err != nil {
 		t.Fatal(err)
 	}
-	for _, suffix := range []string{"destination", "begin", "append", "commit", "status", "cancel", "release"} {
+	for _, suffix := range []string{"destination", "begin", "beginHost", "append", "commit", "status", "cancel", "release"} {
 		if !slices.Contains(caps.Methods, "files.upload."+suffix) {
 			t.Errorf("missing upload method %s", suffix)
 		}
@@ -275,4 +275,73 @@ func TestHostUploadBeginRejectsReplacedBatchDirectory(t *testing.T) {
 	delete(args, "destinationIdentity")
 	legacy := uploadTestCall(t, s, "begin", args, "")
 	uploadTestCall(t, s, "release", map[string]any{"id": legacy.ID}, "")
+}
+
+func TestHostUploadBeginHost(t *testing.T) {
+	s := testServer(t)
+	var err error
+	s.host, err = newHostServices(s.dir, "upload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.host.owner = s
+	for _, scenario := range []string{"publish", "replaced directory", "stageID", "relative directory", "missing directory", "terminalID"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := []byte("host upload without a terminal")
+			args := map[string]any{"directory": dir, "name": "a.txt", "size": len(data), "collision": "keepBoth"}
+			switch scenario {
+			case "stageID":
+				args["stageID"] = "batch"
+			case "relative directory":
+				args["directory"] = "relative"
+			case "missing directory":
+				delete(args, "directory")
+			case "terminalID":
+				args["terminalID"] = "unused"
+			}
+			if scenario != "publish" && scenario != "replaced directory" {
+				uploadTestCall(t, s, "beginHost", args, "invalid_request")
+				return
+			}
+			begin := uploadTestCall(t, s, "beginHost", args, "")
+			if begin.State != "staging" || begin.DestinationIdentity.Inode == 0 {
+				t.Fatalf("begin receipt: %+v", begin)
+			}
+			id := map[string]any{"id": begin.ID}
+			uploadTestCall(t, s, "append", map[string]any{"id": begin.ID, "offset": 0, "data": data}, "")
+			commit := map[string]any{"id": begin.ID, "digest": fmt.Sprintf("%x", sha256.Sum256(data))}
+			if scenario == "replaced directory" {
+				moved := filepath.Join(t.TempDir(), "moved")
+				if err := os.Rename(dir, moved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				uploadTestCall(t, s, "commit", commit, "stale_destination")
+				for _, folder := range []string{dir, moved} {
+					if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+						t.Fatalf("%s: leftover entries %v (%v)", folder, entries, err)
+					}
+				}
+			} else {
+				published := uploadTestCall(t, s, "commit", commit, "")
+				if published.State != "published" || published.Path != filepath.Join(dir, "a.txt") {
+					t.Fatalf("commit receipt: %+v", published)
+				}
+				if got, err := os.ReadFile(published.Path); err != nil || !bytes.Equal(got, data) {
+					t.Fatalf("published bytes differ: %v", err)
+				}
+				if status := uploadTestCall(t, s, "status", id, ""); status != published {
+					t.Fatalf("lost commit receipt: %+v", status)
+				}
+			}
+			uploadTestCall(t, s, "release", id, "")
+			uploadTestCall(t, s, "status", id, "missing_operation")
+		})
+	}
 }
