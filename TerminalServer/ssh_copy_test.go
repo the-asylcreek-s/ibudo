@@ -97,11 +97,7 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 						return err
 					}
 				}
-				read, err := readSSHCopyFile(ctx, files, source, initial.Revision, 0, 1)
-				if err != nil || read.Size != size {
-					return errSSHCopySourceChanged
-				}
-				return nil
+				return validateSSHCopySource(ctx, files, source, initial.Revision, size)
 			})
 			if starts != 2 {
 				t.Fatal("filesystem did not renew during copy", starts)
@@ -124,6 +120,48 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 				if err != nil || !bytes.Equal(actual, data) {
 					t.Fatal("copy content mismatch", err)
 				}
+			}
+		})
+	}
+}
+
+type sshCopyTestReader func(context.Context, sshclient.Channel, []byte) (sshclient.Frame, error)
+
+func (f sshCopyTestReader) Request(ctx context.Context, channel sshclient.Channel, payload []byte) (sshclient.Frame, error) {
+	return f(ctx, channel, payload)
+}
+
+func TestSSHCopyDistinguishesReadFailuresFromSourceChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, helperCode, want string
+		err                    error
+	}{
+		{name: "permission", helperCode: "permission_denied", want: "permission_denied"},
+		{name: "timeout", err: context.DeadlineExceeded, want: "transfer_failed"},
+		{name: "changed", helperCode: "file_changed", want: "source_changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := sshCopyTestReader(func(context.Context, sshclient.Channel, []byte) (sshclient.Frame, error) {
+				payload, _ := json.Marshal(map[string]string{"code": tc.helperCode})
+				return sshclient.Frame{MessageKind: "error", Payload: payload}, tc.err
+			})
+			for _, phase := range []string{"chunk", "final_probe"} {
+				t.Run(phase, func(t *testing.T) {
+					var size int64
+					if phase == "chunk" {
+						size = 1
+					}
+					j := &sshUploadJob{status: sshUploadStatus{State: "receiving", ExpectedSize: size}, cancel: func() {}}
+					j.runCopy(context.Background(), reader, "/source", "revision", size, func(ctx context.Context) error {
+						if phase == "chunk" {
+							t.Fatal("reached final probe after failed chunk")
+						}
+						return validateSSHCopySource(ctx, reader, "/source", "revision", size)
+					})
+					if j.status.State != "failed" || j.status.Error != tc.want {
+						t.Fatalf("want failed/%s, got %+v", tc.want, j.status)
+					}
+				})
 			}
 		})
 	}
