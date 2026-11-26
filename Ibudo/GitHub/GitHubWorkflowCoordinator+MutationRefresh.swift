@@ -205,16 +205,24 @@ extension GitHubProductionWorkflowCoordinator {
 
     let shouldRefreshCheckout = refreshCheckout && !Task.isCancelled
     if terminal || shouldRefreshCheckout {
+      let backend = await backendProvider(repositoryID)
+      // Both branches share the outer scope's checkout lease, so they don't wait on
+      // each other. Each opens its own GitHub context, so a GitHub timeout in one
+      // can't cancel the other's reads.
       scheduleOwnerRefresh(checkout: repositoryID) { [weak self] in
         let refreshProjections = terminal && !workflow.isTerminating
         async let projections: Void? = refreshProjections
-          ? workflow.refreshOwnerMutationProjections(
-            authority, appliedCreateHead: appliedCreateHead, refreshCurrent: switchTarget == nil)
+          ? GitHubEnvironmentScope.withRepository(repositoryID, backend: backend, fresh: true) {
+            await workflow.refreshOwnerMutationProjections(
+              authority, appliedCreateHead: appliedCreateHead, refreshCurrent: switchTarget == nil)
+          }
           : nil
         if shouldRefreshCheckout {
-          await self?.refreshOwnerCheckout(
-            invocation, workflow: workflow, switchTarget: switchTarget,
-            appliedCreateHead: appliedCreateHead)
+          await GitHubEnvironmentScope.withRepository(repositoryID, backend: backend, fresh: true) {
+            await self?.refreshOwnerCheckout(
+              invocation, workflow: workflow, switchTarget: switchTarget,
+              appliedCreateHead: appliedCreateHead)
+          }
         }
         _ = await projections
       }

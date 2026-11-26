@@ -290,10 +290,12 @@ extension GitRepositoryExecutionRuntimeTests {
     XCTAssertEqual(checksStarted, 1)
     XCTAssertEqual(localStarted, localCleanup ? 1 : 0)
     if localCleanup {
+      // Separate GitHub contexts, so a timeout in one can't cancel the other.
       let checksScope = await checkGate.scope
       let localScope = await localGate.scope
       XCTAssertNotNil(checksScope)
-      XCTAssertTrue(checksScope === localScope)
+      XCTAssertNotNil(localScope)
+      XCTAssertFalse(checksScope === localScope)
     }
 
     await checkGate.release()
