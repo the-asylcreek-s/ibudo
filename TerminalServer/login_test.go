@@ -62,7 +62,7 @@ func TestLoginLeavesOlderLiveHelperRunning(t *testing.T) {
 	if err := <-replied; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "ibudo.sqlite")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "server.sqlite")); !os.IsNotExist(err) {
 		t.Fatalf("login touched storage: %v", err)
 	}
 }

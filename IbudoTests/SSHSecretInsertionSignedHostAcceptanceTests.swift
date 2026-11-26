@@ -27,7 +27,7 @@ final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
       isDirectory: true)
     XCTAssertEqual(
       try AppDiagnosticsBootstrap.databasePathResolver(environment: environment).databaseURL(),
-      acceptanceRoot.appendingPathComponent("ibudo.sqlite"))
+      acceptanceRoot.appendingPathComponent("server.sqlite"))
 
     let signing = try SSHSecretInsertionSignedAcceptanceSigning.capture()
     XCTAssertEqual(signing.identifier, "com.ibudo.app.debug")

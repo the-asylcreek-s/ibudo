@@ -8,7 +8,7 @@ final class ViewerStorageCompositionTests: XCTestCase {
   func testRuntimeUsesViewerDatabaseForImportedUsageAndGitHubMutation() async throws {
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let resolver = DatabasePathResolver.testing(
-      databaseURL: directory.appendingPathComponent("ibudo.sqlite"))
+      databaseURL: directory.appendingPathComponent("server.sqlite"))
     let host = try DatabaseBootstrapper(pathResolver: resolver).bootstrap()
     let action = ActionID("viewer.fixture")
     let usage = CommandUsageStore(database: host.database)

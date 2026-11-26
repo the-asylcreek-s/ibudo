@@ -39,7 +39,7 @@ func TestFreshServerStartsHostStorageWithoutGUI(t *testing.T) {
 
 func TestHostStorageFreshCreateAdoptsDatabaseThatAppearedBeforePublish(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ibudo.sqlite")
+	path := filepath.Join(dir, "server.sqlite")
 	existing := newHostStorage(t.TempDir(), false)
 	ctx := context.Background()
 	if err := existing.withDatabase(ctx, func(db *sql.DB) error {
@@ -170,7 +170,7 @@ func TestHostStorageRefusesIncompatibleNativeSchemaWithoutWrites(t *testing.T) {
 
 func TestHostStorageRecoversCorruptDatabaseAtOpen(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ibudo.sqlite")
+	path := filepath.Join(dir, "server.sqlite")
 	initial, err := newHostServices(dir, "recovery-test")
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +239,7 @@ func copyV12ForStartup(t *testing.T) (string, string) {
 		t.Skip("requires native startup fixture")
 	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ibudo.sqlite")
+	path := filepath.Join(dir, "server.sqlite")
 	if err := os.WriteFile(path, readStartupFile(t, source), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// The GUI app's own database, beside the server-owned `ibudo.sqlite`.
+/// The GUI app's own database, beside the server-owned `server.sqlite`.
 public enum ViewerDatabase {
   public static let fileName = "client.sqlite"
 

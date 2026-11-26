@@ -92,10 +92,14 @@ final class IbudoAppLaunch {
     URL(fileURLWithPath: localServer.socketPath).deletingLastPathComponent().deletingLastPathComponent()
   }
 
+  private var hostDatabaseURL: URL {
+    storageRoot.appendingPathComponent(DatabasePathResolver.hostDatabaseFileName)
+  }
+
   func loadFixture(appDelegate: AppDelegate) {
     do {
       let viewer = try StorageLaunchBootstrap.openViewer(
-        beside: storageRoot.appendingPathComponent("ibudo.sqlite"), importLegacy: false,
+        beside: hostDatabaseURL, importLegacy: false,
         recorder: lifecycleRecorder)
       let activity = ServerActivityWriter(
         service: ServerActivityService(client: localServer.client), onFailure: { _ in })
@@ -112,8 +116,12 @@ final class IbudoAppLaunch {
   func loadWorkspace(appDelegate: AppDelegate) async throws {
     let service = try await localOwner.sessionService()
     let status = try await ServerStorageStatus.read(client: service.client, owner: service.identity)
+    // An older running owner can report ready while still using the legacy name.
+    guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
+      throw ManagedSSHServerBootstrap.SessionMethodsMissing()
+    }
     let viewerDatabase = try StorageLaunchBootstrap.openViewer(
-      beside: storageRoot.appendingPathComponent("ibudo.sqlite"),
+      beside: hostDatabaseURL,
       hostGeneration: status.databaseGeneration, recorder: lifecycleRecorder)
     let credentialService = ServerSSHCredentialService(client: service.client, owner: service.identity)
     #if DEBUG
@@ -505,7 +513,7 @@ final class IbudoAppLaunch {
     if !isRunningUnderXCTest, let databaseGeneration = status?.databaseGeneration {
       let cleanup = FileSearchSnapshotCleanup(
         database: viewerDatabase, startedBefore: launchStartedAt)
-      let databaseURL = ViewerDatabase.url(beside: storageRoot.appendingPathComponent("ibudo.sqlite"))
+      let databaseURL = ViewerDatabase.url(beside: hostDatabaseURL)
       fileSearchCleanupTask = Task.detached(priority: .background) {
         await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
       }

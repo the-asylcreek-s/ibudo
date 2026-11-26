@@ -9,7 +9,7 @@ struct DatabaseRecoverySwiftPMTests {
   @Test
   func bootstrapMovesCorruptDatabaseAsideAndCreatesFreshDatabase() throws {
     let directoryURL = StorageTestFixture.temporaryDirectoryURL()
-    let databaseURL = directoryURL.appendingPathComponent("ibudo.sqlite")
+    let databaseURL = directoryURL.appendingPathComponent("server.sqlite")
     try FileManager.default.createDirectory(
       at: directoryURL,
       withIntermediateDirectories: true

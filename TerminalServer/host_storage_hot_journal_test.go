@@ -31,7 +31,7 @@ func TestHostStorageHotJournal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			path := filepath.Join(dir, "ibudo.sqlite")
+			path := filepath.Join(dir, "server.sqlite")
 			storage := newHostStorage(dir, false)
 			if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
 				if _, err := db.Exec(`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<63)
@@ -92,7 +92,7 @@ func TestHostStorageHotJournal(t *testing.T) {
 
 func TestHostStorageWaitsForLiveRollbackJournalWriter(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ibudo.sqlite")
+	path := filepath.Join(dir, "server.sqlite")
 	if storage := newHostStorage(dir, false); storage.startupFailure() != nil {
 		t.Fatal(storage.startupFailure())
 	}
@@ -166,7 +166,11 @@ func TestHostStorageInterruptedWriterProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Getenv("IBUDO_TEST_ORPHAN_WAL") != "" {
-		if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO schema_migrations VALUES (999,'future','2026-01-01')"); err != nil {
+		change := os.Getenv("IBUDO_HOT_JOURNAL_SQL")
+		if change == "" {
+			change = "INSERT INTO schema_migrations VALUES (999,'future','2026-01-01')"
+		}
+		if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; " + change); err != nil {
 			t.Fatal(err)
 		}
 		os.Exit(0) // Leave committed WAL frames without a writer connection.

@@ -180,7 +180,7 @@ struct ViewerDatabaseSwiftPMTests {
     in root: URL = StorageTestFixture.temporaryDirectoryURL()
   ) throws -> (DatabasePathResolver, AppDatabase) {
     let resolver = DatabasePathResolver.testing(
-      databaseURL: root.appendingPathComponent("ibudo.sqlite"))
+      databaseURL: root.appendingPathComponent("server.sqlite"))
     let host = try DatabaseBootstrapper(pathResolver: resolver).bootstrap().database
     return (resolver, host)
   }

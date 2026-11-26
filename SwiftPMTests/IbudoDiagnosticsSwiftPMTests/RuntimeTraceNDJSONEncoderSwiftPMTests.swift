@@ -14,7 +14,7 @@ struct RuntimeTraceNDJSONEncoderSwiftPMTests {
       startedAt: Date(timeIntervalSince1970: 1_800_000_000),
       endedAt: Date(timeIntervalSince1970: 1_800_000_001),
       status: .failed,
-      attributes: ["storage.path": .string("/tmp/ibudo.sqlite")],
+      attributes: ["storage.path": .string("/tmp/server.sqlite")],
       events: [
         RuntimeTraceEvent(
           name: "storage.recovered", occurredAt: Date(timeIntervalSince1970: 1_800_000_001))

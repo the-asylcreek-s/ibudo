@@ -38,7 +38,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) async throws {
     self.root = root
-    databaseURL = root.appendingPathComponent("ibudo.sqlite")
+    databaseURL = root.appendingPathComponent("server.sqlite")
     traceURL = root.appendingPathComponent("runtime.trace.ndjson")
     let bootstrap = try DatabaseBootstrapper(
       pathResolver: .testing(databaseURL: databaseURL)
