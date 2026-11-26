@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
+
+	"ibudo-remote/internal/remotegit"
 )
 
 // ApplyMetadata shares the create receipt's partial-success semantics. The
@@ -66,11 +67,52 @@ func (c *MutationCheckout) ApplyMetadata(ctx context.Context, number int, assign
 	return complete
 }
 
-func (c *MutationCheckout) DeleteRemoteBranch(ctx context.Context, repository, fullRef string) bool {
-	if !validRepositoryName(repository) || !headRef(fullRef) {
+func (c *MutationCheckout) RemoteBranchDeletionTarget(ctx context.Context, repository string) (id, defaultRef, code string) {
+	if !validRepositoryName(repository) {
+		return "", "", "invalid_request"
+	}
+	repo := remotegit.GitHubRepository{Host: c.Base.Host, NameWithOwner: repository}
+	var data struct {
+		Repository struct {
+			ID               string
+			Owner            struct{ Login string }
+			DefaultBranchRef *struct{ Name string }
+		}
+	}
+	code = c.service.graphQLRead(ctx, c.work, repo, "", "", "id owner { login } defaultBranchRef { name }", nil, &data)
+	if code != "" {
+		return "", "", code
+	}
+	r := data.Repository
+	owner, _, _ := strings.Cut(repository, "/")
+	if r.ID == "" || !strings.EqualFold(r.Owner.Login, owner) || r.DefaultBranchRef == nil || r.DefaultBranchRef.Name == "" {
+		return "", "", "malformedOutput"
+	}
+	return r.ID, "refs/heads/" + r.DefaultBranchRef.Name, ""
+}
+
+func (c *MutationCheckout) DeleteRemoteBranch(ctx context.Context, repositoryID, fullRef, oid string) bool {
+	if repositoryID == "" || !headRef(fullRef) || oid == "" {
 		return false
 	}
-	ref := strings.TrimPrefix(fullRef, "refs/heads/")
-	ok, _ := c.mutate(ctx, "DELETE", "repos/"+repository+"/git/refs/heads/"+url.PathEscape(ref), nil, nil)
-	return ok
+	body := map[string]any{
+		"query": "mutation($input:UpdateRefsInput!){updateRefs(input:$input){__typename}}",
+		"variables": map[string]any{"input": map[string]any{
+			"repositoryId": repositoryID,
+			"refUpdates": []map[string]string{{
+				"name": fullRef, "beforeOid": strings.ToLower(oid),
+				"afterOid": "0000000000000000000000000000000000000000",
+			}},
+		}},
+	}
+	var response struct {
+		Data struct {
+			UpdateRefs struct {
+				Type string `json:"__typename"`
+			}
+		}
+		Errors []json.RawMessage
+	}
+	ok, _ := c.mutate(ctx, "POST", "graphql", body, &response)
+	return ok && len(response.Errors) == 0 && response.Data.UpdateRefs.Type == "UpdateRefsPayload"
 }

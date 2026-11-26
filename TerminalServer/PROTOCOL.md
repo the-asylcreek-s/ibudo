@@ -508,7 +508,10 @@ Status contains `operationID`, `kind`, `phase`, `revision`, `running`,
 `cleanupIncomplete`. A merge receipt may include `cleanupIssues` with a
 `step`, `status` (`failed` or `skipped`), `code`, and `message` for each
 cleanup issue. Step values are `switch_branch`, `delete_local_head`, and
-`delete_remote_head`.
+`delete_remote_head`. Remote head deletion uses the merged PR's head OID as
+a condition on the write. If a read after an unconfirmed deletion shows the
+branch has moved, cleanup records `delete_remote_head` as `skipped` with code
+`github_cleanup_remote_head_changed`.
 A create receipt with `published: true` and `outcome: "not_applied"`
 reports a successful push without a created PR.
 
