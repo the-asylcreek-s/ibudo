@@ -170,8 +170,7 @@ import Testing
     if mode == "sameOwner" {
       #expect(events == ["capture", "ssh.copy.begin", "ssh.upload.release"])
     } else if mode == "sameOwnerChanged" {
-      #expect(events.prefix(3) == ["capture", "ssh.copy.begin", "ssh.upload.status"])
-      #expect(events.last == "ssh.upload.release")
+      #expect(events == ["capture", "ssh.copy.begin", "ssh.upload.status", "ssh.upload.release"])
     } else {
       #expect(
         events == [

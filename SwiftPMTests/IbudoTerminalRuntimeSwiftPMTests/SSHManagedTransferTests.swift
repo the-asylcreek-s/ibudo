@@ -165,6 +165,22 @@ struct SSHManagedTransferTests {
     #expect(await owner.methods == ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"])
   }
 
+  @Test(arguments: ["failed", "cancelled", "unconfirmed"], [false, true])
+  func commitReleasesOnlyDefinitiveFailures(state: String, polled: Bool) async throws {
+    let owner = ManagedUploadStub(size: 0, commitState: state, pollCommit: polled)
+    let expected: SSHFileUploadError =
+      state == "failed" ? .remote("collision") : state == "cancelled" ? .cancelled : .unconfirmed
+    await #expect(throws: expected) {
+      try await make(owner).upload(
+        emptyReader, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: {}, progress: { _ in }, finalizing: {})
+    }
+    var methods = ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"]
+    if polled { methods.append("ssh.upload.status") }
+    if state != "unconfirmed" { methods.append("ssh.upload.release") }
+    #expect(await owner.methods == methods)
+  }
+
   @Test func destinationInvalidatedDuringSourceProbeNeverBegins() async throws {
     let owner = ManagedUploadStub(size: 0)
     let invalidation = TransferInvalidation()
@@ -286,6 +302,9 @@ private actor ManagedUploadStub {
   let loseCommit: Bool
   let beginReply: TransferSuspension?
   let cancelState: String
+  let commitState: String
+  let pollCommit: Bool
+  private var committed = false
   var methods: [String] = []
   var chunks: [Int] = []
   var received: Int64 = 0
@@ -296,12 +315,14 @@ private actor ManagedUploadStub {
   private var destination = "/dest"
   init(
     size: Int64, loseCommit: Bool = false, beginReply: TransferSuspension? = nil,
-    cancelState: String = "failed"
+    cancelState: String = "failed", commitState: String = "completed", pollCommit: Bool = false
   ) {
     self.size = size
     self.loseCommit = loseCommit
     self.beginReply = beginReply
     self.cancelState = cancelState
+    self.commitState = commitState
+    self.pollCommit = pollCommit
   }
   func request(_ method: String, _ request: ServerSSHUploadRequest) async throws -> Data {
     methods.append(method)
@@ -352,11 +373,15 @@ private actor ManagedUploadStub {
     case "ssh.upload.commit":
       hash = request.sha256
       if loseCommit { throw ServerServiceError.disconnected }
-      state = "completed"
-      result = [
-        "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
-        "path": destination + "/" + basename, "bytes": size,
-      ]
+      committed = true
+      state = pollCommit ? "finalizing" : commitState
+      if state == "completed" {
+        result = [
+          "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
+          "path": destination + "/" + basename, "bytes": size,
+        ]
+      }
+    case "ssh.upload.status" where committed: state = commitState
     case "ssh.upload.cancel": state = cancelState
     default: break
     }
@@ -364,6 +389,7 @@ private actor ManagedUploadStub {
       "id": id, "state": state, "received": received, "expectedSize": size,
     ]
     if !result.isEmpty { value["result"] = result }
+    if state == "failed" && committed { value["error"] = "collision" }
     return try JSONSerialization.data(withJSONObject: value)
   }
 }
