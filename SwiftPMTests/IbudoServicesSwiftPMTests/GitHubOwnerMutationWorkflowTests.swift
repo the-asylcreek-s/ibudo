@@ -360,6 +360,8 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await transport.operations.isEmpty)
     #expect(await reads.ids == [detail.summary.id])
     let token = await service.confirmMerge(binding)
+    // The follow must outlast a dropped owner connection after the sheet is gone.
+    await transport.dropCompleteAfterCleanupPending()
     let result = await service.merge(
       binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge",
       confirmedSummary: detail.summary, onCleanup: onCleanup)
@@ -371,12 +373,15 @@ struct GitHubOwnerMutationWorkflowTests {
       #expect(result.appliedKind == .immediate)
       #expect(result.cleanupSteps.isEmpty)
       #expect(await refreshes.ids.isEmpty)
-      #expect(await transport.operations == ["github.mutation.begin:merge", "github.mutation.complete:merge"])
-      // The follow must outlast a dropped owner connection after the sheet is gone.
-      await transport.disconnectNextComplete()
+      // The background follow may already have polled again.
+      #expect(
+        await transport.operations.prefix(2) == [
+          "github.mutation.begin:merge", "github.mutation.complete:merge",
+        ])
       await transport.finishOperation()
       var reports = reports.makeAsyncIterator()
       completed = try #require(await reports.next())
+      #expect(await transport.droppedCompletes == 1)
     } else {
       #expect(await transport.operations == ["github.mutation.begin:merge"])
       completed = result

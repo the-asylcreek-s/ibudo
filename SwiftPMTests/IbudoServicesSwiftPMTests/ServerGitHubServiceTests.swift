@@ -189,8 +189,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
   }
 
   func finishOperation() { finishedOperation = true }
-  func disconnectNextComplete() { disconnectsComplete = true }
-  private var disconnectsComplete = false
+  func dropCompleteAfterCleanupPending() { dropsAfterCleanupPending = true }
+  private var dropsAfterCleanupPending = false
+  private var cleanupPendingReplies = 0
+  private(set) var droppedCompletes = 0
   func restart() { epoch = "new-epoch" }
   private var restartBeforeBegin: Bool
   private var epoch = "epoch"
@@ -329,10 +331,11 @@ actor GitHubOwnerStub: ServerServiceTransport {
         ]
       case "github.mutation.complete":
         if let mergeReceipt {
-          if disconnectsComplete {
-            disconnectsComplete = false
+          if dropsAfterCleanupPending, cleanupPendingReplies > 0, droppedCompletes == 0 {
+            droppedCompletes += 1
             throw ServerServiceError.disconnected
           }
+          if !finishedOperation { cleanupPendingReplies += 1 }
           result = [
             "operationID": operation, "kind": "merge",
             "phase": finishedOperation ? "finished" : "cleanup_pending",
