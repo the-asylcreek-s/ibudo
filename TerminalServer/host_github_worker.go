@@ -287,6 +287,16 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 		w.refuse(ctx, code)
 		return
 	}
+	plan := "push"
+	if strings.EqualFold(head.OID, i.Head.ObjectID) {
+		plan = "none"
+	} else if head.OID == "" {
+		plan = "publish"
+	}
+	if input.Publish.Plan != plan || !strings.EqualFold(*input.Publish.ExpectedRemoteHead, head.OID) {
+		w.refuse(ctx, "stale_context")
+		return
+	}
 	if head.OwnerKind != "User" && (head.OwnerKind != "Organization" || i.HeadRepository != w.record.Repository) {
 		w.refuse(ctx, "unsupported_head_owner")
 		return
@@ -323,7 +333,7 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 		w.refuse(ctx, "stale_context")
 		return
 	}
-	if !strings.EqualFold(head.OID, i.Head.ObjectID) {
+	if plan != "none" {
 		if !tracked && head.OID != "" || !c.PushRemoteMatches(ctx, remote) {
 			w.refuse(ctx, "stale_context")
 			return

@@ -261,7 +261,7 @@ struct ServerGitHubServiceExchangeTests {
       baseRef: "refs/heads/main", baseObjectID: nil, headRepository: "owner/repo",
       headRemote: "origin", head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40)),
       localRef: "refs/heads/topic", title: "Large form", body: body, draft: false,
-      metadata: .empty)), repository: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo"),
+      metadata: .empty, publish: .init(plan: .publish, expectedRemoteHead: nil))), repository: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo"),
       operationID: "large-create")
     #expect(status.operationID == "large-create")
     #expect(await transport.requestCounts["github.mutation.begin"] == nil)

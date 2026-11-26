@@ -169,6 +169,7 @@ final class GitHubWorkflowCoordinator {
     {
       return .available
     }
+    if isOwnerFormRetry(request, targetID: targetID) { return .available }
     if Self.mutationActionIDs.contains(request.id),
       focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
         .operationOwnership?.excludesMutations == true
@@ -437,7 +438,8 @@ final class GitHubWorkflowCoordinator {
       confirmed = nil
     }
     guard let target = targets[targetID],
-      let authority = validatedAuthority(for: "github.merge_pull_request", target: target)
+      let authority = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID)
+        ?? validatedAuthority(for: "github.merge_pull_request", target: target)
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
     let authorization: WorkflowMutationAuthorization
     switch confirmation {
@@ -654,6 +656,9 @@ final class GitHubWorkflowCoordinator {
   private func createMutationAuthority(targetID: String, formID: String) async
     -> WorkflowAuthority?
   {
+    if let retry = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID) {
+      return retry
+    }
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }

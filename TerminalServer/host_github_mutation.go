@@ -67,6 +67,25 @@ type githubCreateInput struct {
 	Body           string               `json:"body,omitempty"`
 	Draft          bool                 `json:"draft,omitempty"`
 	Metadata       githubCreateMetadata `json:"metadata,omitzero"`
+	Publish        githubCreatePublish  `json:"publish"`
+}
+
+type githubCreatePublish struct {
+	Plan               string  `json:"plan"`
+	ExpectedRemoteHead *string `json:"expectedRemoteHead"`
+}
+
+func (p githubCreatePublish) valid() bool {
+	if p.ExpectedRemoteHead == nil {
+		return false
+	}
+	switch p.Plan {
+	case "publish":
+		return *p.ExpectedRemoteHead == ""
+	case "none", "push":
+		return githubJournalObjectID(*p.ExpectedRemoteHead)
+	}
+	return false
 }
 
 type githubCreateMetadata struct {
@@ -101,11 +120,11 @@ func (p githubMutationInput) valid() bool {
 			return false
 		}
 		_, _, ok := normalizeGitHubJournalRepository(p.ExpectedHost, p.Close.HeadRepository)
-		return ok && githubJournalBranch(p.Close.BaseRef) && p.Close.Head.valid()
+		return (p.Close.HeadRepository == "" || ok) && githubJournalBranch(p.Close.BaseRef) && p.Close.Head.valid()
 	case "create":
 		c := p.Create
 		if p.Number != 0 || p.Close != nil || p.Merge != nil || c == nil || !githubJournalBranch(c.BaseRef) ||
-			!githubJournalBranch(c.LocalRef) || !c.Head.valid() || !c.validSource() ||
+			!githubJournalBranch(c.LocalRef) || !c.Head.valid() || !c.validSource() || !c.Publish.valid() ||
 			c.BaseObjectID != "" && !githubJournalObjectID(c.BaseObjectID) ||
 			c.HeadRemote != "" && !githubMutationRemoteName(c.HeadRemote) ||
 			strings.TrimSpace(c.Title) == "" || len(c.Title) > 1024 || len(c.Body) > gitrepository.GitHubMutationInputLimit ||

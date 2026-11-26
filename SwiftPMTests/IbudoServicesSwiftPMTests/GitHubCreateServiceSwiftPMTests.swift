@@ -28,7 +28,7 @@ struct GitHubCreateServiceSwiftPMTests {
       operationID: "create")
     #expect(result.outcome == .applied)
     #expect(result.formDisposition == .clear)
-    #expect(result.failure == .metadataUpdateFailed(""))
+    #expect(result.failure == .ownerMetadataIncomplete(nil))
     #expect(await transport.operations == ["github.mutation.begin:create"])
     #expect(await gitRunner.requests.isEmpty)
     #expect(await runner.requests.isEmpty)

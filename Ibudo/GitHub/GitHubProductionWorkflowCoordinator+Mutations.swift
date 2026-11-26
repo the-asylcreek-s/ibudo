@@ -243,6 +243,15 @@ extension GitHubProductionWorkflowCoordinator {
       let summary = invocation.authority.pullRequest,
       session.presentation.pullRequestID == summary.id
     else { return nil }
+    if let retry = session.ownerRetry,
+      mergeBinding(
+        formID: invocation.formID, authority: invocation.authority,
+        checks: retry.binding.checks, mergeAuthority: retry.binding.authorization.authority)
+        == retry.binding
+    {
+      let confirmationID = await session.service.confirmMerge(retry.binding)
+      return .init(binding: retry.binding, confirmationID: confirmationID)
+    }
     do {
       async let detail = service.pullRequestDetail(summary.id)
       async let resolved = service.resolveRepository(summary.id.repositoryID)
@@ -289,6 +298,15 @@ extension GitHubProductionWorkflowCoordinator {
       authorization.binding, confirmationID: authorization.confirmationID,
       workingRepositoryID: invocation.authority.binding.localRepositoryID,
       operationID: invocation.operationID)
+    if let ownerMutation, repositoryID.endpoint == .local {
+      let pending = await ownerMutation.hasPending(
+        invocation.authority.binding.repositoryID, checkout: repositoryID)
+      if pending, result.outcome == .unresolved {
+        mergeSessions[formID]?.ownerRetry = (invocation.authority, authorization.binding)
+      } else if !pending {
+        mergeSessions[formID]?.ownerRetry = nil
+      }
+    }
     if ownerMutation != nil, repositoryID.endpoint == .local, result.outcome == .applied,
       !authorization.binding.cleanup.requested.isEmpty
     {
@@ -301,7 +319,7 @@ extension GitHubProductionWorkflowCoordinator {
     if case .succeeded = mapped.dispatchResult {
       mergeSessions.removeValue(forKey: formID)
     }
-    return mapped
+    return mergeSessions[formID]?.ownerRetry != nil ? Self.ownerReceiptPending(mapped) : mapped
   }
 
   private func refreshOwnerMutation(

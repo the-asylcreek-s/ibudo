@@ -3,6 +3,13 @@ import IbudoCore
 import IbudoServices
 
 extension GitHubWorkflowCoordinator {
+  func isOwnerFormRetry(_ request: ActionRequest, targetID: String) -> Bool {
+    guard request.id == "github.create_pull_request" || request.id == "github.merge_pull_request",
+      case .string(let formID) = request.payload["form_id"]
+    else { return false }
+    return executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID) != nil
+  }
+
   func ownerOwnership(
     checkout: GitRepositoryID, repository: GitHubRepositoryID
   ) -> GitHubOperationOwnership? {

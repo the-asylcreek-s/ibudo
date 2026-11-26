@@ -70,14 +70,21 @@ func makeGitHubOwnerService(_ transport: GitHubOwnerStub) async throws -> Server
 actor GitHubOwnerStub: ServerServiceTransport {
   let journal: Bool
   let dropBegin: Bool
+  let loseFirstReceipt: Bool
+  let runningBegin: Bool
   private var restartBeforeBegin: Bool
   private var epoch = "epoch"
   private(set) var rejectedOperations: [String] = []
   private(set) var operations: [String] = []
 
-  init(journal: Bool = true, dropBegin: Bool = true, restartBeforeBegin: Bool = false) {
+  init(
+    journal: Bool = true, dropBegin: Bool = true, restartBeforeBegin: Bool = false,
+    loseFirstReceipt: Bool = false, runningBegin: Bool = false
+  ) {
     self.journal = journal
     self.dropBegin = dropBegin
+    self.loseFirstReceipt = loseFirstReceipt
+    self.runningBegin = runningBegin
     self.restartBeforeBegin = restartBeforeBegin
   }
 
@@ -123,7 +130,9 @@ actor GitHubOwnerStub: ServerServiceTransport {
       operations.append("\(method):\(operation)")
       switch method {
       case "github.mutation.begin":
-        if dropBegin { throw ServerServiceError.disconnected }
+        if dropBegin && (!loseFirstReceipt || operations.count == 1) {
+          throw ServerServiceError.disconnected
+        }
         let kind = try #require(payload["kind"] as? String)
         let input = try #require(payload[kind] as? [String: Any])
         let head = try #require(input["head"] as? [String: String])
@@ -138,6 +147,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
           #expect(input["body"] as? String == "Body")
           #expect(input["sourceRef"] as? String == "refs/heads/topic")
           #expect(input["headRemote"] as? String == "team")
+          #expect(
+            (input["publish"] as? [String: String]) == [
+              "plan": "none", "expectedRemoteHead": head["objectID"] ?? "",
+            ])
           #expect((input["metadata"] as? [String: [String]])?["labels"] == ["ready"])
           receipt["metadataIncomplete"] = true
         case "merge":
@@ -153,13 +166,15 @@ actor GitHubOwnerStub: ServerServiceTransport {
           ]
         default:
           #expect(payload["number"] as? Int == 7)
+          if operation == "deleted-head" { #expect(input["headRepository"] == nil) }
         }
         result = [
           "operationID": operation, "kind": kind, "phase": "finished", "revision": 2,
-          "running": false, "published": kind == "create", "cleanupCompleted": 0,
-          "result": receipt,
+          "running": runningBegin, "published": kind == "create", "cleanupCompleted": 0,
+          "result": runningBegin ? NSNull() : receipt as Any,
         ]
       case "github.mutation.complete":
+        if loseFirstReceipt || runningBegin { throw ServerServiceError.disconnected }
         result = [
           "operationID": operation, "kind": "close", "phase": "finished", "revision": 2,
           "running": false, "published": false, "cleanupCompleted": 0,

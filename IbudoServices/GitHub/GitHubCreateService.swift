@@ -30,6 +30,7 @@ public enum GitHubCreateExecutionFailure: Equatable, Sendable {
   case rejected(String)
   case metadataUpdateFailed(String)
   case persistenceFailed
+  case ownerMetadataIncomplete(String?)
   case ownerUpgradeRequired
   case ownerOperationExcluded
 }
@@ -242,8 +243,12 @@ public final class GitHubCreateService: @unchecked Sendable {
     let input = authorization.input
     guard let localRef = input.localFullRef, let body = String(data: body, encoding: .utf8)
     else { return .init(failure: .staleContext) }
+    let plan: ServerGitHubMutation.Create.Publish.Plan = switch authorization.publishPlan {
+    case .none: .none
+    case .push: .push
+    case .publish: .publish
+    }
     do {
-      guard try await revalidate(authorization) else { return .init(failure: .staleContext) }
       let status = try await owner.submit(
         .create(.init(
           baseRef: "refs/heads/\(input.baseRefName)", baseObjectID: baseObjectID?.rawValue,
@@ -251,23 +256,28 @@ public final class GitHubCreateService: @unchecked Sendable {
           headRemote: input.upstream?.remoteName ?? input.selectedRemote?.remoteName,
           head: .init(fullRef: input.headFullRef, objectID: input.localHeadObjectID.rawValue),
           localRef: localRef.hasPrefix("refs/heads/") ? localRef : input.headFullRef,
-          sourceRef: localRef, title: title, body: body, draft: draft, metadata: metadata)),
+          sourceRef: localRef, title: title, body: body, draft: draft, metadata: metadata,
+          publish: .init(plan: plan, expectedRemoteHead: authorization.liveHead.objectID))),
         repository: input.baseRepositoryID, checkout: input.localRepositoryID,
-        operationID: operationID)
+        operationID: operationID, validate: { try await self.revalidate(authorization) })
       let outcome = status.mutationOutcome
       if outcome == .applied {
         await refreshApplied(authorization)
         return .init(
           outcome: outcome,
           failure: status.result?.metadataIncomplete == true
-            ? .metadataUpdateFailed(status.result?.message ?? "") : nil,
+            ? .ownerMetadataIncomplete(status.result?.message) : nil,
           pushSucceeded: status.published, formDisposition: .clear)
       }
-      if status.published { await refreshLocalTruth(authorization) }
+      if status.published, !Task.isCancelled { await refreshLocalTruth(authorization) }
       return .init(outcome: outcome, pushSucceeded: status.published)
     } catch ServerGitHubService.Failure.upgradeRequired {
       return .init(failure: .ownerUpgradeRequired)
-    } catch GitHubOwnerMutationWorkflow.Failure.legacyExcluded {
+    } catch GitHubOwnerMutationWorkflow.Failure.staleContext {
+      return .init(failure: .staleContext)
+    } catch GitHubOwnerMutationWorkflow.Failure.legacyExcluded,
+      GitHubOwnerMutationWorkflow.Failure.pendingReceipt
+    {
       return .init(failure: .ownerOperationExcluded)
     } catch ServerServiceError.remote(let code, _) where code == "busy" {
       return .init(failure: .ownerOperationExcluded)

@@ -1,12 +1,12 @@
 import Foundation
 import IbudoCore
 
-public enum ServerGitHubMutation: Sendable {
+public enum ServerGitHubMutation: Equatable, Sendable {
   case create(Create)
   case close(number: Int, PullRequest)
   case merge(number: Int, Merge)
 
-  public struct Ref: Encodable, Sendable {
+  public struct Ref: Encodable, Equatable, Sendable {
     public let fullRef: String
     public let objectID: String
 
@@ -16,19 +16,19 @@ public enum ServerGitHubMutation: Sendable {
     }
   }
 
-  public struct PullRequest: Encodable, Sendable {
+  public struct PullRequest: Encodable, Equatable, Sendable {
     public let baseRef: String
-    public let headRepository: String
+    public let headRepository: String?
     public let head: Ref
 
-    public init(baseRef: String, headRepository: String, head: Ref) {
+    public init(baseRef: String, headRepository: String?, head: Ref) {
       self.baseRef = baseRef
       self.headRepository = headRepository
       self.head = head
     }
   }
 
-  public struct Create: Encodable, Sendable {
+  public struct Create: Encodable, Equatable, Sendable {
     public let baseRef: String
     public let baseObjectID: String?
     public let headRepository: String
@@ -40,12 +40,13 @@ public enum ServerGitHubMutation: Sendable {
     public let body: String
     public let draft: Bool
     public let metadata: Metadata
+    public let publish: Publish
 
     public init(
       baseRef: String, baseObjectID: String?, headRepository: String, headRemote: String?,
       head: Ref, localRef: String, sourceRef: String? = nil, title: String, body: String,
       draft: Bool,
-      metadata: GitHubCreatePullRequestMetadata
+      metadata: GitHubCreatePullRequestMetadata, publish: Publish
     ) {
       self.baseRef = baseRef
       self.baseObjectID = baseObjectID
@@ -57,19 +58,32 @@ public enum ServerGitHubMutation: Sendable {
       self.title = title
       self.body = body
       self.draft = draft
+      self.publish = publish
       self.metadata = Metadata(
         assignees: metadata.assigneeLogins, labels: metadata.labelNames,
         reviewers: metadata.reviewerHandles)
     }
 
-    public struct Metadata: Encodable, Sendable {
+    public struct Publish: Encodable, Equatable, Sendable {
+      public enum Plan: String, Encodable, Sendable { case none, push, publish }
+
+      public let plan: Plan
+      public let expectedRemoteHead: String
+
+      public init(plan: Plan, expectedRemoteHead: GitObjectID?) {
+        self.plan = plan
+        self.expectedRemoteHead = expectedRemoteHead?.rawValue ?? ""
+      }
+    }
+
+    public struct Metadata: Encodable, Equatable, Sendable {
       let assignees: [String]
       let labels: [String]
       let reviewers: [String]
     }
   }
 
-  public struct Merge: Encodable, Sendable {
+  public struct Merge: Encodable, Equatable, Sendable {
     public let pullRequest: PullRequest
     public let mode: GitHubMergeConsequence
     public let method: GitHubMergeMethod

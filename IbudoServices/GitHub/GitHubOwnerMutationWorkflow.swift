@@ -1,15 +1,29 @@
 import Foundation
 import IbudoCore
 
-public struct GitHubOwnerMutationWorkflow: Sendable {
+public actor GitHubOwnerMutationWorkflow {
   public enum Failure: Error, Equatable, Sendable {
     case legacyExcluded
+    case pendingReceipt
+    case staleContext
   }
 
   public typealias Client = @Sendable (GitRepositoryID) async throws -> ServerGitHubService
   private let client: Client
   private let coordinator: GitHubOperationCoordinator
   private let reconcile: @Sendable (GitHubDurableUnresolvedMutation) async -> Void
+
+  private struct Attempt {
+    let owner: ServerGitHubService
+    let operationID: String
+    let checkout: GitRepositoryID
+    let intent: ServerGitHubMutation
+  }
+
+  private var pending: [GitHubRepositoryID: Attempt] = [:]
+  private var submitting: Set<GitHubRepositoryID> = []
+  private var admitted: Set<String> = []
+  private var waits: [String: Task<ServerGitHubMutationStatus, Never>] = [:]
 
   public init(
     client: @escaping Client, coordinator: GitHubOperationCoordinator,
@@ -32,13 +46,70 @@ public struct GitHubOwnerMutationWorkflow: Sendable {
 
   func submit(
     _ intent: ServerGitHubMutation, repository: GitHubRepositoryID,
-    checkout: GitRepositoryID, operationID: String
+    checkout: GitRepositoryID, operationID: String,
+    validate: @Sendable () async throws -> Bool = { true }
   ) async throws -> ServerGitHubMutationStatus {
-    let owner = try await client(checkout)
-    try owner.requireJournal()
-    try await drainLegacy(repository)
-    let status = try await owner.begin(intent, repository: repository, operationID: operationID)
-    return await wait(status) { try await owner.complete(operationID) }
+    guard submitting.insert(repository).inserted else { throw Failure.pendingReceipt }
+    defer { submitting.remove(repository) }
+    let attempt: Attempt
+    if let previous = pending[repository], previous.checkout == checkout, previous.intent == intent
+    {
+      // Replay the acknowledged user intent to the same installation. The owner
+      // returns the original receipt or validates the original guards before dispatch.
+      attempt = previous
+    } else {
+      if let previous = pending[repository] {
+        guard let status = try? await previous.owner.complete(previous.operationID),
+          status.result != nil
+        else { throw Failure.pendingReceipt }
+        pending[repository] = nil
+      }
+      let owner = try await client(checkout)
+      try owner.requireJournal()
+      try await drainLegacy(repository)
+      guard try await validate() else { throw Failure.staleContext }
+      try Task.checkCancellation()
+      attempt = Attempt(owner: owner, operationID: operationID, checkout: checkout, intent: intent)
+    }
+
+    let status: ServerGitHubMutationStatus
+    do {
+      status = try await attempt.owner.begin(
+        attempt.intent, repository: repository, operationID: attempt.operationID)
+    } catch ServerGitHubService.Failure.unconfirmed(let owner, let id) {
+      pending[repository] = attempt
+      throw ServerGitHubService.Failure.unconfirmed(owner: owner, operationID: id)
+    }
+
+    admitted.insert(operationID)
+    let task = Task {
+      await wait(status) { try await attempt.owner.complete(attempt.operationID) }
+    }
+    waits[operationID] = task
+    let receipt = await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    waits[operationID] = nil
+    pending[repository] = receipt.result == nil ? attempt : nil
+    return receipt
+  }
+
+  public func hasPending(_ repository: GitHubRepositoryID, checkout: GitRepositoryID) -> Bool {
+    pending[repository]?.checkout == checkout
+  }
+
+  public func isAdmitted(_ operationID: String) -> Bool {
+    admitted.contains(operationID)
+  }
+
+  public func forgetAdmission(_ operationID: String) {
+    admitted.remove(operationID)
+  }
+
+  public func cancelWaits() {
+    for wait in waits.values { wait.cancel() }
   }
 
   public func listUnfinished(checkout: GitRepositoryID) async throws
@@ -114,11 +185,10 @@ extension ServerGitHubMutationStatus {
 }
 
 extension ServerGitHubMutation.PullRequest {
-  init?(_ presentation: GitHubPullRequestPresentationIdentity) {
-    guard let headRepository = presentation.headRepositoryID else { return nil }
+  init(_ presentation: GitHubPullRequestPresentationIdentity) {
     self.init(
       baseRef: "refs/heads/\(presentation.baseRefName)",
-      headRepository: headRepository.nameWithOwner,
+      headRepository: presentation.headRepositoryID?.nameWithOwner,
       head: .init(
         fullRef: "refs/heads/\(presentation.headRefName)",
         objectID: presentation.headObjectID.rawValue))

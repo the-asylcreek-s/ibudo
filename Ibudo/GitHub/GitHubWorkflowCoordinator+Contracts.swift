@@ -10,6 +10,7 @@ protocol GitHubWorkflowExecuting: AnyObject {
   func resolveCreateSubmission(
     _ invocation: GitHubWorkflowCoordinator.WorkflowCreateSubmissionInvocation
   ) -> GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection?
+  func ownerRetryAuthority(formID: String, targetID: String) -> GitHubWorkflowCoordinator.WorkflowAuthority?
   func invalidateCreateSubmission(_ formID: String)
   func submitCreate(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
@@ -43,6 +44,7 @@ protocol GitHubWorkflowExecuting: AnyObject {
 }
 
 extension GitHubWorkflowExecuting {
+  func ownerRetryAuthority(formID: String, targetID: String) -> GitHubWorkflowCoordinator.WorkflowAuthority? { nil }
   func cancelCheckout(repositoryID: GitRepositoryID) {}
 }
 

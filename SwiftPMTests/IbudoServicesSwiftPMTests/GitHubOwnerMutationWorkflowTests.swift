@@ -4,6 +4,104 @@ import Testing
 @testable import IbudoServices
 
 struct GitHubOwnerMutationWorkflowTests {
+  @Test
+  func ambiguousSubmissionKeepsItsOwnerAndIDAcrossDifferentAttempts() async throws {
+    let transport = GitHubOwnerStub(loseFirstReceipt: true)
+    let owner = try await makeGitHubOwnerService(transport)
+    let replacementTransport = GitHubOwnerStub(dropBegin: false)
+    let replacement = try await makeGitHubOwnerService(replacementTransport)
+    let connections = OwnerConnectionSequence([owner, replacement])
+    let workflow = GitHubOwnerMutationWorkflow(
+      client: { _ in await connections.next() }, coordinator: emptyCoordinator(),
+      reconcile: { _ in })
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let checkout = GitRepositoryID(root: "/repo")
+    let first = ownerCloseIntent(number: 7)
+    await #expect(throws: ServerGitHubService.Failure.unconfirmed(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: "original"
+    )) {
+      _ = try await workflow.submit(
+        first, repository: repository, checkout: checkout, operationID: "original")
+    }
+    await #expect(throws: GitHubOwnerMutationWorkflow.Failure.pendingReceipt) {
+      _ = try await workflow.submit(
+        ownerCloseIntent(number: 8), repository: repository, checkout: checkout,
+        operationID: "different")
+    }
+    let receipt = try await workflow.submit(
+      first, repository: repository, checkout: checkout, operationID: "retry",
+      validate: {
+        Issue.record("Receipt retry revalidated the original effect")
+        return false
+      })
+    #expect(receipt.operationID == "original")
+    #expect(receipt.result?.outcome == .applied)
+    #expect(
+      await transport.operations == [
+        "github.mutation.begin:original", "github.mutation.complete:original",
+        "github.mutation.complete:original", "github.mutation.begin:original",
+      ])
+    #expect(await replacementTransport.operations.isEmpty)
+  }
+
+  @Test
+  func quittingCancelsTheLocalWaitForAVerifiedDurableAdmission() async throws {
+    let transport = GitHubOwnerStub(dropBegin: false, runningBegin: true)
+    let owner = try await makeGitHubOwnerService(transport)
+    let workflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: emptyCoordinator(), reconcile: { _ in })
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let checkout = GitRepositoryID(root: "/repo")
+    let submission = Task {
+      try await workflow.submit(
+        ownerCloseIntent(number: 7), repository: repository, checkout: checkout, operationID: "quit"
+      )
+    }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while await !workflow.isAdmitted("quit"), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await workflow.isAdmitted("quit"))
+    await workflow.cancelWaits()
+    let lastStatus = try await submission.value
+    #expect(lastStatus.running)
+    #expect(lastStatus.result == nil)
+    #expect(await transport.operations == ["github.mutation.begin:quit"])
+  }
+
+  @Test
+  func localCloseAdmitsADeletedHeadRepository() async throws {
+    let fixture = try GitHubMutationFixture()
+    let live = try fixture.summary()
+    let summary = try GitHubPullRequestSummary(
+      id: live.id, title: live.title, state: .open, isDraft: false,
+      baseRefName: live.baseRefName, headRefName: live.headRefName,
+      headObjectID: live.headObjectID, headRepositoryID: nil, crossRepository: .yes,
+      mergeability: live.mergeability, mergeState: live.mergeState, url: live.url,
+      updatedAt: live.updatedAt)
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: "deleted", contextGeneration: 4)
+    let detail = try GitHubPullRequestDetail(
+      summary: summary, checks: GitHubCheckSummary(counts: GitHubCheckCounts()))
+    let transport = GitHubOwnerStub(dropBegin: false)
+    let owner = try await makeGitHubOwnerService(transport)
+    let coordinator = emptyCoordinator()
+    let runner = RecordingGitHubRunner([])
+    let service = GitHubPullRequestMutationService(
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { _ in detail },
+      readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable },
+      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let binding = GitHubCloseConfirmationBinding(presentation: presentation)
+    let confirmation = await service.confirmClose(binding)
+    let result = await service.close(
+      binding, confirmationID: confirmation, localRepositoryRoot: "/repo",
+      operationID: "deleted-head")
+    #expect(result.outcome == .applied)
+    #expect(await transport.operations == ["github.mutation.begin:deleted-head"])
+    #expect(await runner.requests.isEmpty)
+  }
+
   @Test(arguments: [true, false])
   func localCloseRequiresConfirmationAndNeverFallsBackToRawWrites(journal: Bool) async throws {
     let fixture = try GitHubMutationFixture()
@@ -132,4 +230,20 @@ private actor LegacyRecoveryFixture {
     attempts += 1
     return attempts == 1 ? .unresolved : .applied
   }
+}
+
+private func ownerCloseIntent(number: Int) -> ServerGitHubMutation {
+  .close(
+    number: number,
+    .init(
+      baseRef: "refs/heads/main", headRepository: "owner/repo",
+      head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40))))
+}
+
+private actor OwnerConnectionSequence {
+  var owners: [ServerGitHubService]
+
+  init(_ owners: [ServerGitHubService]) { self.owners = owners }
+
+  func next() -> ServerGitHubService { owners.removeFirst() }
 }

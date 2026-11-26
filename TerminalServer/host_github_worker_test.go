@@ -323,3 +323,33 @@ func TestGitHubStartupReadRecoveryAndExclusion(t *testing.T) {
 		t.Fatalf("undispatched recovery called GitHub: %+v", receipt.Result)
 	}
 }
+
+func TestGitHubCloseVerifiesDeletedHeadRepository(t *testing.T) {
+	for _, deleted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("deleted=%t", deleted), func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			var writes atomic.Int32
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/graphql" {
+					pr := f.fixturePR("OPEN")
+					if deleted {
+						pr = strings.Replace(pr, `"headRepository":{"nameWithOwner":"fixture/project"}`, `"headRepository":null`, 1)
+					}
+					return fixtureHTTP(200, pr)
+				}
+				writes.Add(1)
+				return fixtureHTTP(200, `{"number":7,"state":"closed"}`)
+			}
+			h, repo := f.host("epoch", false)
+			scope := githubMutationScope{repo.Root, repo.Token, "close-deleted-head"}
+			input := f.closeInput()
+			input.Close.HeadRepository = ""
+			fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
+			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			if deleted && (done.Result.Outcome != "applied" || writes.Load() != 1) ||
+				!deleted && (done.Result.Failure != "stale_context" || writes.Load() != 0) {
+				t.Fatalf("wrong close result: %+v, writes=%d", done.Result, writes.Load())
+			}
+		})
+	}
+}

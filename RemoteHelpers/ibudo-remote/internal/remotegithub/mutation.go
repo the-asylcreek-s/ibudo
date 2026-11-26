@@ -87,13 +87,25 @@ type MutationPR struct {
 
 func (c *MutationCheckout) PullRequest(ctx context.Context, number int) (MutationPR, string) {
 	var data struct {
-		Repository struct{ PullRequest MutationPR }
+		Repository struct {
+			PullRequest struct {
+				MutationPR
+				HeadRepository json.RawMessage `json:"headRepository"`
+			}
+		}
 	}
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
 		"pullRequest(number:$number) { id "+pullRequestFields+" }", map[string]any{"number": number}, &data)
-	pr := data.Repository.PullRequest
-	if code == "" && (pr.Number != number || pr.ID == "" || pr.State == "") {
-		code = "notFound"
+	wire := data.Repository.PullRequest
+	pr := wire.MutationPR
+	if code == "" {
+		switch {
+		case pr.Number != number || pr.ID == "" || pr.State == "":
+			code = "notFound"
+		case json.Unmarshal(wire.HeadRepository, &pr.HeadRepository) != nil ||
+			string(wire.HeadRepository) != "null" && pr.HeadRepository.NameWithOwner == "":
+			code = "malformedOutput"
+		}
 	}
 	return pr, code
 }

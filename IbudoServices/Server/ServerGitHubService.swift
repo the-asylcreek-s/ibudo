@@ -4,7 +4,7 @@ import IbudoCore
 public struct ServerGitHubService: Sendable {
   public enum Failure: Error, Equatable, Sendable {
     case upgradeRequired
-    case unconfirmed(operationID: String)
+    case unconfirmed(owner: ServerIdentity, operationID: String)
   }
 
   private static let journalMethods: Set<String> = [
@@ -44,6 +44,8 @@ public struct ServerGitHubService: Sendable {
       return current
     }
   }
+
+  var ownerIdentity: ServerIdentity { client.pinnedLocalOwnerIdentity ?? binding.identity }
 
   public func requireJournal() throws {
     guard Self.journalMethods.isSubset(of: methods) else { throw Failure.upgradeRequired }
@@ -97,7 +99,7 @@ public struct ServerGitHubService: Sendable {
       }).value {
         return receipt
       }
-      throw Failure.unconfirmed(operationID: operationID)
+      throw Failure.unconfirmed(owner: ownerIdentity, operationID: operationID)
     }
   }
 
