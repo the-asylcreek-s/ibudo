@@ -289,6 +289,12 @@ extension GitRepositoryExecutionRuntimeTests {
     let localStarted = await localGate.calls
     XCTAssertEqual(checksStarted, 1)
     XCTAssertEqual(localStarted, localCleanup ? 1 : 0)
+    if localCleanup {
+      let checksScope = await checkGate.scope
+      let localScope = await localGate.scope
+      XCTAssertNotNil(checksScope)
+      XCTAssertTrue(checksScope === localScope)
+    }
 
     await checkGate.release()
     await localGate.release()
@@ -443,11 +449,13 @@ private actor GitHubRefreshWatcherPressure {
 
 private actor GitHubRefreshGate {
   private(set) var calls = 0
+  private(set) var scope: GitHubEnvironmentScope.Snapshot?
   private var continuation: CheckedContinuation<Void, Never>?
   private var released = false
 
   func pause() async {
     calls += 1
+    scope = GitHubEnvironmentScope.current
     guard !released else { return }
     await withCheckedContinuation { continuation = $0 }
   }

@@ -16,6 +16,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private let advertisesGit: Bool
   private let previewText: String?
   private let githubMethods: Set<String>
+  private var requireConcurrentHTTP = false
   private(set) var githubRequests: [String] = []
   private(set) var githubCloseOperations: [String] = []
   private var closedPullRequest = false
@@ -25,6 +26,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var recoveryRunning = false
 
   func configureCreateRemote(_ url: String) { createRemoteURL = url }
+  func requireConcurrentGitHubHTTP() { requireConcurrentHTTP = true }
   func seedRecovery() { recoveryPending = true }
   func finishRecovery() { recoveryPending = false }
   private(set) var fileRequests: [String] = []
@@ -37,6 +39,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var stagedPaths: [String] = []
   private(set) var renamedBranches: [String] = []
   private(set) var stashAttempts = 0
+  private(set) var leaseAcquires = 0
   private(set) var leaseReleases = 0
   private var waitingWatch = false
   private var cancelledWatch = false
@@ -160,6 +163,8 @@ actor GitOwnerFixture: ServerServiceTransport {
       result = try githubResponse(method, payload: payload)
     case "git.command.start":
       result = try await start(payload)
+    case "git.command.input":
+      result = [:]
     case "git.command.page":
       let id = try XCTUnwrap(payload["id"] as? String)
       result = ["data": try XCTUnwrap(pages[id]).base64EncodedString()]
@@ -170,6 +175,7 @@ actor GitOwnerFixture: ServerServiceTransport {
       result = [:]
     case "git.lease.acquire", "git.lease.renew":
       XCTAssertEqual(payload["root"] as? String, root)
+      if method == "git.lease.acquire" { leaseAcquires += 1 }
       result = ["lease": identity.serverID + "-lease"]
     case "git.command.cancel":
       commandCancels += 1
@@ -298,12 +304,34 @@ actor GitOwnerFixture: ServerServiceTransport {
       "stdoutTruncated": false, "stderrTruncated": false,
     ]
     var output = ""
-    if request["method"] as? String == "git.discover" {
+    switch request["method"] as? String {
+    case "github.begin":
+      result["context"] = "github-context"
+    case "github.http":
+      if requireConcurrentHTTP {
+        do { try await wait { githubRequests.filter { $0 == "github.http" }.count >= 2 } }
+        catch {
+          XCTFail("Both merge sheet reads must reach the server concurrently")
+          throw error
+        }
+      }
+      XCTAssertEqual(request["context"] as? String, "github-context")
+      XCTAssertEqual(payload["lease"] as? String, identity.serverID + "-lease")
+      result["outcome"] = "responseReceived"
+      result["statusCode"] = 200
+      if request["path"] as? String == "graphql" {
+        output = """
+          {"data":{"repository":{"pullRequest":{"commits":{"nodes":[
+          {"commit":{"oid":"\(oid)","statusCheckRollup":null}}
+          ]}}}}}
+          """
+      }
+    case "git.discover":
       let cwd = try XCTUnwrap(request["cwd"] as? String)
       discoveryPaths.append(cwd)
       result["repositories"] = cwd == root || cwd == root + "/owner-subdir"
         ? [["root": root, "token": identity.serverID + "-repo"]] : []
-    } else {
+    default:
       XCTAssertEqual(request["root"] as? String, root)
       XCTAssertEqual(request["repository"] as? String, identity.serverID + "-repo")
       switch verb {
