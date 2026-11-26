@@ -196,23 +196,36 @@ extension GitHubProductionWorkflowCoordinator {
     formID: String, context: ActionContextSnapshot
   ) async {
     let repositoryID = invocation.authority.binding.localRepositoryID
-    if !GitHubEnvironmentScope.contains(repositoryID) {
-      return await GitHubEnvironmentScope.withRepository(
-        repositoryID, backend: await backendProvider(repositoryID)
-      ) {
-        await refreshMergePresentation(invocation, formID: formID, context: context)
-      }
+    // The loads share one scope and one checkout lease. Merge is enabled only after
+    // the scope ends, because the owner refuses a merge while another lease is held.
+    let loaded = await GitHubEnvironmentScope.withRepository(
+      repositoryID, backend: await backendProvider(repositoryID)
+    ) {
+      await loadMergePresentation(invocation, formID: formID, context: context)
     }
+    guard let loaded, !Task.isCancelled, contextIsCurrent(context) else { return }
+    mergeSessions[formID] = loaded.session
+    guard modalCoordinator.updateMerge(formID: formID, presentation: loaded.presentation) else {
+      mergeSessions.removeValue(forKey: formID)
+      return
+    }
+  }
+
+  private func loadMergePresentation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
+    formID: String, context: ActionContextSnapshot
+  ) async -> (session: MergeSession, presentation: GitHubMergePullRequestFormPresentation)? {
+    let repositoryID = invocation.authority.binding.localRepositoryID
     let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
     async let liveChecks = usesOwner ? mergeSheetChecks(invocation.authority) : nil
     guard let authority = await invocation.prepare() else {
-      guard !Task.isCancelled, contextIsCurrent(context) else { return }
+      guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
       modalCoordinator.failMergeLoading(
         formID: formID,
         message:
           "GitHub merge options could not be loaded. Close this dialog and Sync before trying again."
       )
-      return
+      return nil
     }
     let prepared = GitHubWorkflowCoordinator.WorkflowPresentationInvocation(
       targetID: invocation.targetID, authority: authority, context: context)
@@ -220,36 +233,31 @@ extension GitHubProductionWorkflowCoordinator {
       let summary = authority.pullRequest,
       let mergeAuthority = authority.mergeAuthority,
       let presentation = presentationIdentity(prepared)
-    else { return }
+    else { return nil }
     async let cleanupContext = mergeCleanupContext(summary: summary, invocation: prepared)
     let sheetDetail: GitHubPullRequestDetail?
     if usesOwner {
       guard let checks = await liveChecks else {
-        guard !Task.isCancelled, contextIsCurrent(context) else { return }
+        guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
         modalCoordinator.failMergeLoading(
           formID: formID, message: "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
-        return
+        return nil
       }
       sheetDetail = GitHubPullRequestDetail(summary: summary, checks: checks)
     } else {
       sheetDetail = nil
     }
     let cleanup = await cleanupContext
-    guard !Task.isCancelled, contextIsCurrent(context) else { return }
+    guard !Task.isCancelled, contextIsCurrent(context) else { return nil }
     let mutation = pullRequestMutationService(
       presentation: presentation, authority: authority)
-    mergeSessions[formID] = MergeSession(
-      service: mutation, presentation: presentation,
-      authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail)
-    guard
-      modalCoordinator.updateMerge(
-        formID: formID,
-        presentation: Self.mergePresentation(
-          summary: summary, authority: mergeAuthority, cleanup: cleanup))
-    else {
-      mergeSessions.removeValue(forKey: formID)
-      return
-    }
+    return (
+      session: MergeSession(
+        service: mutation, presentation: presentation,
+        authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail),
+      presentation: Self.mergePresentation(
+        summary: summary, authority: mergeAuthority, cleanup: cleanup)
+    )
   }
 
   func mergeSheetChecks(
