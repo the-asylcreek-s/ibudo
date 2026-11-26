@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// Client caches remain in the host file for the one-time import. Their current
-// counts come from the client database.
 var hostStatusTables = [...]string{
 	"schema_migrations", "storage_recovery_events", "session_windows", "session_workspaces",
 	"session_workspace_tabs", "session_pane_tabs", "session_layout_snapshots", "snippets",

@@ -37,7 +37,10 @@ func TestHostStorageMigratesToV14(t *testing.T) {
 					t.Errorf("journal count = %d, %v", count, err)
 				}
 				if version != 0 {
-					checkV14FixtureData(t, db)
+					var body string
+					if err := db.QueryRow("SELECT body FROM snippets WHERE id = 'snippet'").Scan(&body); err != nil || body != "host-data" {
+						t.Errorf("fixture snippet = %q, %v", body, err)
+					}
 				}
 				return nil
 			}); err != nil {
@@ -118,8 +121,13 @@ func v14Fixture(t *testing.T, version int) string {
 			INSERT INTO command_usage VALUES ('command', 7, ?)`, timestamp, timestamp, timestamp, timestamp, timestamp); err != nil {
 			return err
 		}
-		if version == 13 {
-			return applyHostV13(tx, v14FixtureGeneration, timestamp)
+		if version >= 13 {
+			if err := applyHostV13(tx, v14FixtureGeneration, timestamp); err != nil {
+				return err
+			}
+		}
+		if version >= 14 {
+			return applyHostV14(tx, timestamp)
 		}
 		return nil
 	})
@@ -147,11 +155,11 @@ func checkV14FixtureData(t *testing.T, db *sql.DB) {
 	}
 }
 
-func TestHostStorageRefusesMismatchedV13AndV14LedgerIdentifiers(t *testing.T) {
-	for _, version := range []int{13, 14} {
+func TestHostStorageRefusesMismatchedServerLedgerIdentifiers(t *testing.T) {
+	for _, version := range []int{13, 14, 15} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
-			path := v14Fixture(t, 13)
-			if version == 14 {
+			path := v14Fixture(t, min(version, 14))
+			if version == 15 {
 				if err := openHostStorage(path).startupFailure(); err != nil {
 					t.Fatal(err)
 				}

@@ -10,6 +10,7 @@ import (
 
 const hostV13MigrationID = "013_server_owned_storage"
 const hostV14MigrationID = "014_github_mutation_journal"
+const hostV15MigrationID = "015_drop_legacy_client_tables"
 
 const hostSchemaV13 = `
 CREATE TABLE host_storage_metadata (
@@ -61,6 +62,19 @@ func applyHostV14(tx *sql.Tx, timestamp string) error {
 	return err
 }
 
+const hostSchemaV15 = `
+DROP TABLE command_usage;
+DROP TABLE github_cache;
+`
+
+func applyHostV15(tx *sql.Tx, timestamp string) error {
+	if _, err := tx.Exec(hostSchemaV15); err != nil {
+		return err
+	}
+	_, err := tx.Exec("INSERT INTO schema_migrations VALUES (15, ?, ?)", hostV15MigrationID, timestamp)
+	return err
+}
+
 func (s *hostStorage) create(movedPath string) error {
 	generation, err := sshNewUUID()
 	if err != nil {
@@ -93,6 +107,9 @@ func (s *hostStorage) create(movedPath string) error {
 			return err
 		}
 		if err := applyHostV14(tx, now); err != nil {
+			return err
+		}
+		if err := applyHostV15(tx, now); err != nil {
 			return err
 		}
 		if movedPath == "" {
