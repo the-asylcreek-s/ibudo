@@ -377,8 +377,15 @@ extension GitHubProductionWorkflowCoordinator {
           workflowProvider()?.isTerminating != true
         else { return }
         await refreshAfterMerge(invocation, binding: binding, result: result)
-        guard !Task.isCancelled, let cleanup = result.cleanup, !cleanup.remaining.isEmpty
-        else { return }
+        guard !Task.isCancelled else { return }
+        if result.outcome == .unresolved {
+          // The owner stopped before writing a receipt; its startup recovery finishes the row.
+          modalCoordinator.showMergeCleanupIssues(
+            "The pull request was merged, but branch cleanup has not finished. "
+              + "It resumes when the Ibudo server restarts.")
+          return
+        }
+        guard let cleanup = result.cleanup, !cleanup.remaining.isEmpty else { return }
         modalCoordinator.showMergeCleanupIssues(
           Self.mergeCleanupResultReason(cleanup: cleanup, steps: result.cleanupSteps))
       }
