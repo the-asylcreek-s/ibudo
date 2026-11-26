@@ -59,11 +59,62 @@ public struct GitHubService: Sendable {
     self.timeout = timeout
   }
 
+  var forwardedOwner: ServerGitHubService? {
+    GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub
+  }
+
+  func readForwarded(
+    _ read: ServerGitHubRead, repository: GitHubRepositoryID? = nil
+  ) async throws -> ServerGitHubReadResult<ServerGitHubJSON> {
+    guard let forwardedOwner else { throw GitHubServiceError.environmentUnavailable }
+    do {
+      let result: ServerGitHubReadResult<ServerGitHubJSON> = try await forwardedOwner.read(read)
+      guard try repository.map({ try result.repository.validatedID() == $0 }) ?? true else {
+        throw GitHubServiceError.repositoryUnresolved
+      }
+      return result
+    } catch ServerServiceError.remote("authenticationRequired", _) {
+      throw GitHubServiceError.authenticationRequired(candidateHost: repository?.host)
+    } catch ServerServiceError.remote("repositoryUnresolved", _) {
+      throw GitHubServiceError.repositoryUnresolved
+    }
+  }
+
+  private func forwardedRepository(
+    expected: GitHubRepositoryID? = nil
+  ) async throws -> GitHubResolvedRepository {
+    let result = try await readForwarded(.repository, repository: expected)
+    let repositoryID = try result.repository.validatedID()
+    let data = try graphQLData(result.data.graphQLBody())
+    return try resolvedRepository(data: data, expected: repositoryID, usesOwnerIdentity: true)
+  }
+
+  public func forwardedHead(
+    fullRef: String, remote: String?, expected: GitHubRepositoryID? = nil
+  ) async throws -> GitHubCreateHeadObservation {
+    let result = try await readForwarded(.head(fullRef: fullRef, remote: remote))
+    guard result.headRef == fullRef, let head = try result.headRepository?.validatedID(),
+      expected == nil || expected == head
+    else { throw GitHubServiceError.repositoryUnresolved }
+    return try GitHubParsers.createHeadObservation(
+      result.data.graphQLBody(), repository: head, fullRef: fullRef)
+  }
+
   public func resolveRepository(
     at currentDirectory: String, candidateHost: String? = nil
   ) async throws -> GitHubResolvedRepository {
     guard currentDirectory.hasPrefix("/"), currentDirectory != "/" else {
       throw GitHubServiceError.repositoryUnresolved
+    }
+    if let scope = GitHubEnvironmentScope.current, forwardedOwner != nil {
+      guard GitRepositoryPath.lexicalRoot(currentDirectory) == scope.repositoryID.root else {
+        throw GitHubServiceError.repositoryUnresolved
+      }
+      let repository = try await forwardedRepository()
+      guard candidateHost == nil || candidateHost == repository.id.host else {
+        throw GitHubServiceError.repositoryUnresolved
+      }
+      return repository
     }
     let repository: GitRepositoryID
     if let scope = GitHubEnvironmentScope.current, scope.remoteBackend != nil {
@@ -88,6 +139,7 @@ public struct GitHubService: Sendable {
   public func resolveRepository(_ candidate: GitHubRepositoryID) async throws
     -> GitHubResolvedRepository
   {
+    if forwardedOwner != nil { return try await forwardedRepository(expected: candidate) }
     let input = try graphQLInput(
       repository: candidate,
       selection: """
@@ -95,24 +147,39 @@ public struct GitHubService: Sendable {
         rebaseMergeAllowed viewerDefaultMergeMethod
         """, viewer: true)
     let body = try await graphQL(host: candidate.host, input: input)
-    let data = try graphQLData(body)
+    return try resolvedRepository(data: graphQLData(body), expected: candidate)
+  }
+
+  private func resolvedRepository(
+    data: [String: Any], expected: GitHubRepositoryID, usesOwnerIdentity: Bool = false
+  ) throws -> GitHubResolvedRepository {
     guard let viewer = data["viewer"] as? [String: Any],
       let login = viewer["login"] as? String, !login.isEmpty
-    else { throw GitHubServiceError.authenticationRequired(candidateHost: candidate.host) }
-    guard let value = data["repository"] as? [String: Any] else {
+    else { throw GitHubServiceError.authenticationRequired(candidateHost: expected.host) }
+    guard var value = data["repository"] as? [String: Any] else {
       throw GitHubServiceError.repositoryUnresolved
     }
+    if usesOwnerIdentity { value["nameWithOwner"] = expected.nameWithOwner }
     let repository: GitHubResolvedRepository
     do {
       repository = try GitHubParsers.repository(JSONSerialization.data(withJSONObject: value))
     } catch { throw GitHubServiceError.malformedOutput }
-    guard repository.id == candidate else { throw GitHubServiceError.repositoryUnresolved }
+    guard repository.id == expected else { throw GitHubServiceError.repositoryUnresolved }
     return repository
   }
 
   public func pullRequests(_ query: GitHubPullRequestListQuery) async throws
     -> [GitHubPullRequestSummary]
   {
+    if forwardedOwner != nil {
+      let result = try await readForwarded(
+        .list(filter: query.filter, selection: query.currentBranch == nil ? .repository : .currentBranch),
+        repository: query.repositoryID)
+      if let current = query.currentBranch, result.headRef != current.headFullRef {
+        throw GitHubServiceError.repositoryUnresolved
+      }
+      return try listRows(body: result.data.graphQLBody(), repositoryID: query.repositoryID)
+    }
     let states: [String]
     switch query.filter {
     case .open: states = ["OPEN"]
@@ -132,12 +199,18 @@ public struct GitHubService: Sendable {
         }
         """, definitions: ",$states:[PullRequestState!],$head:String", variables: variables)
     let body = try await graphQL(host: query.repositoryID.host, input: input)
+    return try listRows(body: body, repositoryID: query.repositoryID)
+  }
+
+  private func listRows(body: Data, repositoryID: GitHubRepositoryID) throws
+    -> [GitHubPullRequestSummary]
+  {
     let repository = try graphQLRepository(body)
     guard let connection = repository["pullRequests"] as? [String: Any],
       let nodes = connection["nodes"] as? [[String: Any]]
     else { throw GitHubServiceError.malformedOutput }
     return try parsePullRequests(
-      JSONSerialization.data(withJSONObject: nodes), repository: query.repositoryID)
+      JSONSerialization.data(withJSONObject: nodes), repository: repositoryID)
   }
 
   public func currentPullRequest(_ identity: GitHubCurrentBranchQueryIdentity) async throws
@@ -148,6 +221,18 @@ public struct GitHubService: Sendable {
     guard let remoteHeadObjectID = identity.head.objectID else { return nil }
     guard identity.head.repositoryID.host == identity.repositoryID.host else {
       throw GitHubServiceError.malformedOutput
+    }
+    if forwardedOwner != nil {
+      let result = try await readForwarded(.current, repository: identity.repositoryID)
+      if case .null = result.data { return nil }
+      guard result.headRef == identity.head.fullRef,
+        try result.headRepository?.validatedID() == identity.head.repositoryID,
+        let summary = try parsePullRequests(
+          JSONEncoder().encode([result.data]), repository: identity.repositoryID).first,
+        summary.state == .open, summary.headRepositoryID == identity.head.repositoryID,
+        summary.headRefName == headRef, summary.headObjectID == remoteHeadObjectID
+      else { throw GitHubServiceError.malformedOutput }
+      return summary
     }
     let body = try await graphQL(
       host: identity.repositoryID.host, input: currentPullRequestInput(identity.head))
@@ -165,11 +250,17 @@ public struct GitHubService: Sendable {
   }
 
   public func pullRequest(_ id: GitHubPullRequestID) async throws -> GitHubPullRequestSummary {
-    let input = try graphQLInput(
-      repository: id.repositoryID,
-      selection: "pullRequest(number:$number) { \(Self.pullRequestSelection) }",
-      definitions: ",$number:Int!", variables: ["number": id.number])
-    let body = try await graphQL(host: id.repositoryID.host, input: input)
+    let body: Data
+    if forwardedOwner != nil {
+      body = try await readForwarded(.detail(number: id.number), repository: id.repositoryID)
+        .data.graphQLBody()
+    } else {
+      let input = try graphQLInput(
+        repository: id.repositoryID,
+        selection: "pullRequest(number:$number) { \(Self.pullRequestSelection) }",
+        definitions: ",$number:Int!", variables: ["number": id.number])
+      body = try await graphQL(host: id.repositoryID.host, input: input)
+    }
     let repository = try graphQLRepository(body)
     guard let value = repository["pullRequest"] as? [String: Any],
       let summary = try parsePullRequests(
@@ -233,6 +324,18 @@ public struct GitHubService: Sendable {
   public func mergeAuthority(repository: GitHubResolvedRepository, number: Int) async throws
     -> GitHubPullRequestMergeAuthority
   {
+    if forwardedOwner != nil {
+      let result = try await readForwarded(.mergeAuthority(number: number), repository: repository.id)
+      guard let rules = result.rules else { throw GitHubServiceError.mergeQueueAuthorityUnavailable }
+      do {
+        return try GitHubParsers.mergeAuthority(
+          result.data.graphQLBody(), repository: repository.id, number: number,
+          allowedMethods: repository.allowedMergeMethods, defaultMethod: repository.defaultMergeMethod,
+          exactBaseRules: GitHubParsers.exactBaseMergeRules(JSONEncoder().encode(rules)))
+      } catch GitHubParseError.authorityUnavailable {
+        throw GitHubServiceError.mergeQueueAuthorityUnavailable
+      }
+    }
     let body: Data
     do {
       body = try await graphQL(
@@ -308,7 +411,10 @@ public struct GitHubService: Sendable {
   private func parsePullRequests(
     _ data: Data, repository: GitHubRepositoryID
   ) throws -> [GitHubPullRequestSummary] {
-    do { return try GitHubParsers.pullRequests(data, repository: repository) } catch {
+    do {
+      return try GitHubParsers.pullRequests(
+        data, repository: repository, includesAvatars: forwardedOwner == nil)
+    } catch {
       throw GitHubServiceError.malformedOutput
     }
   }

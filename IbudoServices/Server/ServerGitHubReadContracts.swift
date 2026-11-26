@@ -33,8 +33,8 @@ public struct ServerGitHubReadResult<Value: Decodable & Sendable>: Decodable, Se
     public let nameWithOwner: String
   }
 
-  public struct Rule: Decodable, Sendable {
-    public struct Parameters: Decodable, Sendable {
+  public struct Rule: Codable, Sendable {
+    public struct Parameters: Codable, Sendable {
       public let allowedMergeMethods: [String]?
       public let mergeMethod: String?
 
@@ -84,5 +84,43 @@ struct ServerGitHubReadPayload: Encodable, Sendable {
       try fields.encode(field.rawValue, forKey: .field)
       try fields.encodeIfPresent(query, forKey: .query)
     }
+  }
+}
+
+// The owner returns GitHub's data object. Preserve it for the existing GitHub
+// decoders, which also validate URLs, refs and repository identities.
+enum ServerGitHubJSON: Codable, Sendable {
+  case object([String: Self]), array([Self]), string(String), number(Double), bool(Bool), null
+
+  init(from decoder: Decoder) throws {
+    let value = try decoder.singleValueContainer()
+    if value.decodeNil() { self = .null }
+    else if let object = try? value.decode([String: Self].self) { self = .object(object) }
+    else if let array = try? value.decode([Self].self) { self = .array(array) }
+    else if let string = try? value.decode(String.self) { self = .string(string) }
+    else if let bool = try? value.decode(Bool.self) { self = .bool(bool) }
+    else { self = .number(try value.decode(Double.self)) }
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var value = encoder.singleValueContainer()
+    switch self {
+    case .object(let object): try value.encode(object)
+    case .array(let array): try value.encode(array)
+    case .string(let string): try value.encode(string)
+    case .number(let number): try value.encode(number)
+    case .bool(let bool): try value.encode(bool)
+    case .null: try value.encodeNil()
+    }
+  }
+
+  func graphQLBody() throws -> Data {
+    try JSONEncoder().encode(["data": self])
+  }
+}
+
+extension ServerGitHubReadResult.Repository {
+  func validatedID() throws -> GitHubRepositoryID {
+    try GitHubRepositoryID(host: host, nameWithOwner: nameWithOwner)
   }
 }

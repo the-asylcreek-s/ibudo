@@ -20,7 +20,7 @@ public struct GitHubCreateRemoteResolver: Sendable {
       throw GitHubServiceError.malformedOutput
     }
     let repositories = try await repositories(
-      localRepositoryID: localRepositoryID, host: host)
+      localRepositoryID: localRepositoryID, host: host, headFullRef: headFullRef)
     let shortRef = String(headFullRef.dropFirst("refs/heads/".count))
     var remotes: [String: GitHubCreateRemoteObservation] = [:]
     for (name, repositoryID) in repositories {
@@ -34,7 +34,7 @@ public struct GitHubCreateRemoteResolver: Sendable {
   }
 
   public func repositories(
-    localRepositoryID: GitRepositoryID, host: String
+    localRepositoryID: GitRepositoryID, host: String, headFullRef: String? = nil
   ) async throws -> [String: GitHubRepositoryID] {
     let names = try await output(["remote"], repositoryID: localRepositoryID)
       .split(whereSeparator: \Character.isNewline).map(String.init).sorted()
@@ -43,7 +43,8 @@ public struct GitHubCreateRemoteResolver: Sendable {
       guard
         let url = try? await output(
           ["remote", "get-url", "--", name], repositoryID: localRepositoryID),
-        let repositoryID = try? await GitHubRemoteURLResolver().resolve(url, root: localRepositoryID.root),
+        let repositoryID = try? await GitHubRemoteURLResolver().resolve(
+          url, root: localRepositoryID.root, headFullRef: headFullRef, remote: name),
         repositoryID.host == host
       else { continue }
       repositories[name] = repositoryID

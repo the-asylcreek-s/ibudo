@@ -6,6 +6,97 @@ import Testing
 
 struct ServerGitHubServiceTests {
   @Test
+  func aForwardedBindingRejectsAReplacementBeforeSendingTheRead() async throws {
+    let transport = GitHubOwnerStub(journal: false)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let forwarded = try ServerGitHubService.forwarded(
+      client: client, handshake: handshake,
+      binding: .init(
+        identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding")))
+    await transport.restart()
+    await #expect(throws: ServerServiceError.staleIdentity) {
+      let _: ServerGitHubReadResult<String?> = try await forwarded.read(.current)
+    }
+    #expect(await transport.operations.isEmpty)
+    let reconnected = try await client.handshake()
+    let owner = try ServerGitHubService.forwarded(
+      client: client, handshake: reconnected,
+      binding: .init(
+        identity: reconnected.cursor.identity, repository: .init(root: "/repo", token: "rebound")))
+    let current: ServerGitHubReadResult<String?> = try await owner.read(.current)
+    #expect(current.data == nil)
+    #expect(await transport.operations == ["github.pr.current:"])
+  }
+
+  @Test
+  func twoAppsObserveTheSameOwnerOperationWithoutResubmitting() async throws {
+    let transport = GitHubOwnerStub(dropBegin: false, runningBegin: true)
+    let local = try await makeGitHubOwnerService(transport)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let forwarded = try ServerGitHubService.forwarded(
+      client: client, handshake: handshake,
+      binding: .init(
+        identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding")))
+    let operationID = "shared-close"
+    let status = try await forwarded.begin(
+      .close(number: 7, .init(
+        baseRef: "refs/heads/main", headRepository: "owner/repo",
+        head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40)))),
+      repository: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo"),
+      operationID: operationID)
+    #expect(status.running)
+    #expect(try await local.listUnfinished().map(\.operationID) == [operationID])
+    #expect(try await forwarded.listUnfinished().map(\.operationID) == [operationID])
+    await transport.finishOperation()
+    #expect(try await local.complete(operationID).result?.outcome == .applied)
+    #expect(try await forwarded.complete(operationID).result?.outcome == .applied)
+    #expect(await transport.operations.filter { $0.hasPrefix("github.mutation.begin") }.count == 1)
+  }
+
+  @Test
+  func forwardedPeerReadsAndSubmitsThroughPinnedOwner() async throws {
+    let transport = GitHubOwnerStub(dropBegin: false, supportsList: true)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let binding = ServerGitRepositoryBinding(
+      identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding"))
+    let owner = try ServerGitHubService.forwarded(
+      client: client, handshake: handshake, binding: binding)
+    let backend = GitHubRemoteBackend(
+      server: ServerGitService(client: client), binding: binding, forwardedGitHub: owner)
+    try await GitHubEnvironmentScope.withRepository(binding.repositoryID, backend: backend) {
+      let service = GitHubService(executor: RejectUnexpectedGitHubHTTP())
+      let repository = try await service.resolveRepository(at: "/repo")
+      let query = try GitHubPullRequestListQuery(
+        repositoryID: repository.id, selection: .initial, generation: 0)
+      let rows = try await service.pullRequests(query)
+      #expect(rows.map(\.url.absoluteString) == ["https://github.com/owner/repo/pull/7"])
+      #expect(rows.first?.author?.avatarURL == nil)
+    }
+    let current: ServerGitHubReadResult<String?> = try await owner.read(.current)
+    #expect(current.data == nil)
+    let receipt = try await owner.begin(
+      .close(number: 7, .init(
+        baseRef: "refs/heads/main", headRepository: "owner/repo",
+        head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40)))),
+      repository: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo"),
+      operationID: "forwarded-close")
+    #expect(receipt.result?.outcome == .applied)
+    #expect(await transport.operations == [
+      "github.pr.repository:", "github.pr.list:", "github.pr.current:",
+      "github.mutation.begin:forwarded-close",
+    ])
+    #expect(throws: ServerServiceError.staleIdentity) {
+      try ServerGitHubService.forwarded(
+        client: client, handshake: handshake,
+        binding: .init(
+          identity: .init(serverID: "replacement", epoch: "epoch"), repository: binding.repository))
+    }
+  }
+
+  @Test
   func lostBeginChecksTheSameOwnerReceipt() async throws {
     let transport = GitHubOwnerStub()
     let service = try await makeGitHubOwnerService(transport)
@@ -55,6 +146,13 @@ struct ServerGitHubServiceTests {
 
 }
 
+private struct RejectUnexpectedGitHubHTTP: GitHubHTTPExecuting {
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    Issue.record("Forwarded reads must use the typed owner client")
+    return .init(outcome: .notDispatched, failure: .invalidRequest)
+  }
+}
+
 func makeGitHubOwnerService(_ transport: GitHubOwnerStub) async throws -> ServerGitHubService {
   let client = ServerServiceClient(transport: transport)
   let handshake = try await client.handshake()
@@ -69,11 +167,17 @@ func makeGitHubOwnerService(_ transport: GitHubOwnerStub) async throws -> Server
 
 actor GitHubOwnerStub: ServerServiceTransport {
   let journal: Bool
+  let supportsList: Bool
   let dropBegin: Bool
   let loseFirstReceipt: Bool
   let runningBegin: Bool
   let unknownOperationAfterReceiptFailures: Int?
   private var receiptLookups = 0
+  private var lastAdmittedOperationID: String?
+  private var finishedOperation = false
+
+  func finishOperation() { finishedOperation = true }
+  func restart() { epoch = "new-epoch" }
   private var restartBeforeBegin: Bool
   private var epoch = "epoch"
   private(set) var rejectedOperations: [String] = []
@@ -82,9 +186,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
   init(
     journal: Bool = true, dropBegin: Bool = true, restartBeforeBegin: Bool = false,
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
-    unknownOperationAfterReceiptFailures: Int? = nil
+    unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false
   ) {
     self.journal = journal
+    self.supportsList = supportsList
     self.dropBegin = dropBegin
     self.loseFirstReceipt = loseFirstReceipt
     self.runningBegin = runningBegin
@@ -119,6 +224,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
         "hostname": "test", "home": "/home", "os": "darwin",
         "directOwnerGUI": true, "serverOwnedStorage": true,
         "methods": ["github.pr.current"]
+          + (supportsList ? ["github.pr.repository", "github.pr.list"] : [])
           + (journal
             ? [
               "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
@@ -137,6 +243,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
         if dropBegin && (!loseFirstReceipt || operations.count == 1) {
           throw ServerServiceError.disconnected
         }
+        lastAdmittedOperationID = operation
         let kind = try #require(payload["kind"] as? String)
         let input = try #require(payload[kind] as? [String: Any])
         let head = try #require(input["head"] as? [String: String])
@@ -177,6 +284,17 @@ actor GitHubOwnerStub: ServerServiceTransport {
           "running": runningBegin, "published": kind == "create", "cleanupCompleted": 0,
           "result": runningBegin ? NSNull() : receipt as Any,
         ]
+      case "github.mutation.listUnfinished":
+        let unfinished: [[String: Any]]
+        if runningBegin, let lastAdmittedOperationID, !finishedOperation {
+          unfinished = [[
+            "operationID": lastAdmittedOperationID, "kind": "close", "phase": "admitted",
+            "revision": 1, "running": true, "published": false, "cleanupCompleted": 0,
+          ]]
+        } else {
+          unfinished = []
+        }
+        result = ["operations": unfinished]
       case "github.mutation.complete":
         receiptLookups += 1
         if let failures = unknownOperationAfterReceiptFailures {
@@ -189,11 +307,32 @@ actor GitHubOwnerStub: ServerServiceTransport {
             ],
           ])
         }
-        if loseFirstReceipt || runningBegin { throw ServerServiceError.disconnected }
+        if loseFirstReceipt || runningBegin && !finishedOperation { throw ServerServiceError.disconnected }
         result = [
           "operationID": operation, "kind": "close", "phase": "finished", "revision": 2,
           "running": false, "published": false, "cleanupCompleted": 0,
           "result": ["outcome": "applied", "pullRequestNumber": 7],
+        ]
+      case "github.pr.repository":
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["viewer": ["login": "owner"], "repository": [
+            "url": "https://github.com/owner/repo", "defaultBranchRef": ["name": "main"],
+            "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+          ]],
+        ]
+      case "github.pr.list":
+        result = [
+          "repository": ["host": "github.com", "nameWithOwner": "owner/repo"],
+          "data": ["repository": ["pullRequests": ["nodes": [[
+            "number": 7, "title": "Forwarded PR", "state": "OPEN", "isDraft": false,
+            "baseRefName": "main", "headRefName": "topic",
+            "headRefOid": String(repeating: "a", count: 40),
+            "headRepository": ["nameWithOwner": "owner/repo"], "isCrossRepository": false,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "url": "https://github.com/owner/repo/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
+            "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
+          ]]]]],
         ]
       case "github.pr.current":
         result = [

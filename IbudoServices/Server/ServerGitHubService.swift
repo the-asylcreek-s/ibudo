@@ -7,21 +7,29 @@ public struct ServerGitHubService: Sendable {
     case unconfirmed(owner: ServerIdentity, operationID: String)
   }
 
-  private static let journalMethods: Set<String> = [
+  public static let listMethods: Set<String> = [
+    "github.pr.repository", "github.pr.list", "github.pr.current",
+    "github.pr.detail", "github.pr.checks", "github.pr.head",
+  ]
+
+  public static let journalMethods: Set<String> = [
     "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
     "github.mutation.listUnfinished", "github.mutation.recover",
   ]
+  public static let mutationMethods = journalMethods.subtracting(["github.mutation.recover"])
   private let client: ServerServiceClient
   private let methods: Set<String>
+  private let isForwarded: Bool
   private let binding: ServerGitRepositoryBinding
   private let rebind: @Sendable (ServerIdentity) async throws -> ServerGitRepositoryBinding
 
   init(
     client: ServerServiceClient, handshake: ServerHandshake, binding: ServerGitRepositoryBinding,
-    rebind: @escaping @Sendable (ServerIdentity) async throws -> ServerGitRepositoryBinding
+    isForwarded: Bool = false, rebind: @escaping @Sendable (ServerIdentity) async throws -> ServerGitRepositoryBinding
   ) {
     self.client = client
     self.methods = Set(handshake.info.methods)
+    self.isForwarded = isForwarded
     self.binding = binding
     self.rebind = rebind
   }
@@ -45,10 +53,23 @@ public struct ServerGitHubService: Sendable {
     }
   }
 
+  public static func forwarded(
+    client: ServerServiceClient, handshake: ServerHandshake, binding: ServerGitRepositoryBinding
+  ) throws -> Self {
+    guard binding.identity == handshake.cursor.identity else {
+      throw ServerServiceError.staleIdentity
+    }
+    return Self(
+      client: try client.bound(to: binding.identity), handshake: handshake, binding: binding,
+      isForwarded: true,
+      rebind: { _ in throw ServerServiceError.staleIdentity })
+  }
+
   var ownerIdentity: ServerIdentity { client.pinnedLocalOwnerIdentity ?? binding.identity }
 
   public func requireJournal() throws {
-    guard Self.journalMethods.isSubset(of: methods) else { throw Failure.upgradeRequired }
+    let required = isForwarded ? Self.mutationMethods : Self.journalMethods
+    guard required.isSubset(of: methods) else { throw Failure.upgradeRequired }
   }
 
   public func read<Value: Decodable & Sendable>(
@@ -116,7 +137,7 @@ public struct ServerGitHubService: Sendable {
   }
 
   public func listUnfinished() async throws -> [ServerGitHubMutationStatus] {
-    try requireJournal()
+    try requireJournalMethod("github.mutation.listUnfinished")
     return try await withBinding { scope, identity in
       let result: ServerServiceResult<Unfinished> = try await client.execute(
         method: "github.mutation.listUnfinished", payload: scope, identity: identity, timeout: 30)
@@ -131,11 +152,19 @@ public struct ServerGitHubService: Sendable {
   private func status(_ method: String, operationID: String) async throws
     -> ServerGitHubMutationStatus
   {
-    try requireJournal()
+    try requireJournalMethod("github.mutation." + method)
     return try await withBinding(operationID: operationID) { scope, identity in
       let result: ServerServiceResult<ServerGitHubMutationStatus> = try await client.execute(
         method: "github.mutation." + method, payload: scope, identity: identity, timeout: 30)
       return try result.value.validating(operationID)
+    }
+  }
+
+  private func requireJournalMethod(_ method: String) throws {
+    if isForwarded {
+      guard methods.contains(method) else { throw Failure.upgradeRequired }
+    } else {
+      try requireJournal()
     }
   }
 

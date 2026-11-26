@@ -60,7 +60,9 @@ public struct GitRemoteCommandRunner: GitCommandRunning {
     wire.stderrLimit = UInt64(request.stderrLimit)
     // Full environment snapshots are local-only. Never serialize credential-bearing state.
     guard request.environmentSnapshot == nil else { return failure() }
-    if let scope = GitHubEnvironmentScope.current, scope.repositoryID == repositoryID {
+    if let scope = GitHubEnvironmentScope.current, scope.repositoryID == repositoryID,
+      scope.remoteBackend?.forwardedGitHub == nil
+    {
       do { wire.githubContext = try await scope.remoteContext() } catch { return failure() }
       wire.githubFetchRepositories = GitHubEnvironmentScope.allowedFetchRepositories
     }
