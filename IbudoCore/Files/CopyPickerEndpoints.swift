@@ -9,6 +9,10 @@ public enum CopyPickerOwner: Hashable, Sendable {
     return nil
   }
 
+  public func endpoint(sshPane: PaneContentID?) -> CopyPickerEndpoint {
+    sshPane.map { .ssh(self, $0) } ?? filesystem
+  }
+
   public var filesystem: CopyPickerEndpoint {
     switch self {
     case .local: .local
@@ -101,23 +105,31 @@ public struct CopyPickerEndpoints: Sendable {
 
   public subscript(_ id: CopyPickerEndpoint) -> CopyPickerEndpointOption? { options[id] }
 
-  public func defaults(origin: CopyPickerEndpoint, folder: String?) -> Selection? {
-    guard options[origin] != nil else { return nil }
-    return Selection(source: .local, destination: origin, folder: folder)
+  public func defaults(
+    owner: CopyPickerOwner, sshPane: PaneContentID?, folder: String?
+  ) -> Selection? {
+    let destination = owner.endpoint(sshPane: sshPane)
+    guard options[destination] != nil else { return nil }
+    return Selection(source: .local, destination: destination, folder: folder)
   }
 
   public func disabledReason(source: CopyPickerEndpoint, destination: CopyPickerEndpoint) -> String? {
     if source == .local && destination == .local {
       return "Choose a source or destination outside This Mac."
     }
-    if case .server = source { return "Copying from a server filesystem is unavailable." }
+    if let reason = disabledReason(for: source, asSource: true)
+      ?? disabledReason(for: destination, asSource: false)
+    { return reason }
     if destination.kind == .forwarded && source != .local {
       return "Copying to a server filesystem currently requires a file on This Mac."
     }
-    return endpointReason(source) ?? endpointReason(destination)
+    return nil
   }
 
-  private func endpointReason(_ endpoint: CopyPickerEndpoint) -> String? {
+  public func disabledReason(for endpoint: CopyPickerEndpoint, asSource: Bool) -> String? {
+    if asSource, case .server = endpoint {
+      return "Copying from a server filesystem is unavailable."
+    }
     guard let option = options[endpoint] else { return "This endpoint is unavailable." }
     if case .ssh(.server, _) = endpoint {
       return "Copying through a server-owned SSH session is unavailable."

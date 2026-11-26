@@ -45,7 +45,7 @@ final class IbudoRuntime {
       oldValue.displayedFlag = nil
       remoteServers.onLocalWorkspaceDisplayChanged = oldValue.onLocalWorkspaceDisplayChanged
       oldValue.onLocalWorkspaceDisplayChanged = nil
-      remoteServers.claimUploadPickerFocus = oldValue.claimUploadPickerFocus
+      remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
     }
   }
   let localGraphID = UUID()
@@ -479,7 +479,9 @@ final class IbudoRuntime {
       guard !SessionPersistenceCoordinator.isReplayingAction else { return }
       self?.focusSelectedLocalWorkspacePane()
     }
-    remoteServers.claimUploadPickerFocus = { [weak self] in self?.claimUploadPickerFocus() }
+    remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
+      self?.prepareUploadPicker(request, context: context, owner: graph)
+    }
     remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
       fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
     }
