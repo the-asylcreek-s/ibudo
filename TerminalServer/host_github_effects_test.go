@@ -115,9 +115,10 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
+			resume := mode == "already_deleted_remote_head" || strings.HasPrefix(mode, "resume_")
 			f.git("push", "--", f.remoteDir, "topic:main")
 			if mode != "already_deleted_remote_head" {
 				f.git("push", "--", f.remoteDir, "topic:topic")
@@ -126,8 +127,11 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				return f.git("--git-dir", f.remoteDir, "for-each-ref", "--format=%(objectname)", "refs/heads/topic")
 			}
 			var newerOID string
-			if mode == "moved_remote_head" {
+			if mode == "moved_remote_head" || mode == "resume_moved_remote_head" {
 				newerOID = f.git("commit-tree", f.oid+"^{tree}", "-p", f.oid, "-m", "pushed during cleanup")
+			}
+			if mode == "resume_moved_remote_head" {
+				f.git("push", "--", f.remoteDir, newerOID+":refs/heads/topic")
 			}
 			var merged, queued atomic.Bool
 			var merges, deletes, readbacks, deletionTargets, remoteHeadReads atomic.Int32
@@ -151,6 +155,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(200, "[]")
 				case r.URL.Path == "/graphql" && strings.Contains(body, "updateRefs("):
 					deletes.Add(1)
+					if resume && remoteHeadReads.Load() == 0 {
+						t.Error("recovery dispatched deletion before reading the remote head")
+					}
 					var request struct {
 						Variables struct {
 							Input struct {
@@ -235,7 +242,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "defaultBranchRef"):
 					deletionTargets.Add(1)
-					if newerOID != "" {
+					if mode == "moved_remote_head" {
 						f.git("push", "--", f.remoteDir, newerOID+":refs/heads/topic")
 					}
 					defaultBranch := "main"
@@ -244,7 +251,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					}
 					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","id":"head-repo-node","owner":{"login":"fixture"},"defaultBranchRef":{"name":%q}}}}`, defaultBranch))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
-					if merged.Load() {
+					if resume || merged.Load() {
 						readbacks.Add(1)
 						return fixtureHTTP(200, f.fixturePR("MERGED"))
 					}
@@ -256,6 +263,35 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			h, repo := f.host("epoch", false)
 			scope := githubMutationScope{repo.Root, repo.Token, "merge"}
+			if resume {
+				ctx := context.Background()
+				f.seed(h, scope.OperationID, "merge", githubMutationIntent{
+					Version: 1, PullRequestNumber: 7, BaseRef: "refs/heads/main", MergeMode: "immediate", MergeMethod: "squash",
+					Head: githubMutationRef{"refs/heads/topic", f.oid}, HeadRepository: "fixture/project",
+					Cleanup: githubMutationCleanup{DeleteRemoteHead: true}, DispatchStep: "delete_remote_head",
+				}, githubMutationCleanupPending)
+				fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, githubMutationInput{}))
+				done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+				wantDeletes := int32(0)
+				if mode == "resume_matching_remote_head" {
+					wantDeletes = 1
+				}
+				if done.Result.Outcome != "applied" || merges.Load() != 0 ||
+					remoteHeadReads.Load() != 1 || deletes.Load() != wantDeletes || remoteHead() != newerOID {
+					t.Fatalf("resumed deletion: %+v, tip reads=%d, writes=%d, remote head=%q", done.Result, remoteHeadReads.Load(), deletes.Load(), remoteHead())
+				}
+				if mode == "resume_moved_remote_head" {
+					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: "skipped",
+						Code: "github_cleanup_remote_head_changed", Message: "The remote branch changed before deletion."}
+					issues := done.Result.CleanupIssues
+					if !done.Result.CleanupIncomplete || done.CleanupCompleted != 0 || len(issues) != 1 || issues[0] != want {
+						t.Fatalf("moved tip receipt: %+v, completed=%d", done.Result, done.CleanupCompleted)
+					}
+				} else if done.Result.CleanupIncomplete || done.CleanupCompleted != githubMutationDeletedRemote {
+					t.Fatalf("resumed deletion incomplete: %+v, completed=%d", done.Result, done.CleanupCompleted)
+				}
+				return
+			}
 			m := &githubMergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}
 			if !deferred {
 				m.Mode = "immediate"
@@ -310,7 +346,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "already_deleted_remote_head":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation":
 				wantReadbacks := int32(1)
 				if mode == "immediate" {
 					wantReadbacks = 0
@@ -324,12 +360,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					f.git("for-each-ref", "refs/heads/topic") != "" || remoteHead() != "" {
 					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d, remote head=%q", done, done.Result, deletes.Load(), remoteHead())
 				}
-				wantRemoteReads := int32(0)
-				if mode == "already_deleted_remote_head" {
-					wantRemoteReads = 1 // Only after the rejected deletion.
-				}
-				if deletionTargets.Load() != 1 || remoteHeadReads.Load() != wantRemoteReads {
-					t.Fatalf("remote reads: metadata=%d tip=%d, want 1, %d", deletionTargets.Load(), remoteHeadReads.Load(), wantRemoteReads)
+				if deletionTargets.Load() != 1 || remoteHeadReads.Load() != 0 {
+					t.Fatalf("remote reads: metadata=%d tip=%d, want 1, 0", deletionTargets.Load(), remoteHeadReads.Load())
 				}
 			case "deferred":
 				if done.Result == nil || done.Result.Outcome != "queued" || deletes.Load() != 0 || done.CleanupCompleted != 0 {

@@ -243,6 +243,20 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 	if i.HeadRepository == w.record.Repository && i.Head.FullRef == i.BaseRef {
 		return guardFailed
 	}
+	headChanged := *guardFailed
+	headChanged.Status = "skipped"
+	if w.recovering {
+		head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
+		if code != "" {
+			return guardFailed
+		}
+		if head.OID == "" {
+			return nil
+		}
+		if !strings.EqualFold(head.OID, i.Head.ObjectID) {
+			return &headChanged
+		}
+	}
 	repositoryID, defaultRef, code := w.checkout.RemoteBranchDeletionTarget(ctx, i.HeadRepository)
 	if code != "" || defaultRef == i.Head.FullRef {
 		return guardFailed
@@ -261,8 +275,7 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 			return nil
 		}
 		if !strings.EqualFold(head.OID, i.Head.ObjectID) {
-			guardFailed.Status = "skipped"
-			return guardFailed
+			return &headChanged
 		}
 	}
 	return failedGitHubCleanup("github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying.")

@@ -80,6 +80,7 @@ type githubMutationWorker struct {
 	host              *hostServices
 	checkout          *gitrepository.GitHubMutationCheckout
 	record            githubMutationRecord
+	recovering        bool
 	alternateCheckout bool
 }
 

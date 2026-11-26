@@ -509,8 +509,10 @@ Status contains `operationID`, `kind`, `phase`, `revision`, `running`,
 `step`, `status` (`failed` or `skipped`), `code`, and `message` for each
 cleanup issue. Step values are `switch_branch`, `delete_local_head`, and
 `delete_remote_head`. Remote head deletion uses the merged PR's head OID as
-a condition on the write. If a read after an unconfirmed deletion shows the
-branch has moved, cleanup records `delete_remote_head` as `skipped` with code
+a condition on the write. Recovery checks the remote tip before a pending
+deletion and marks an already absent branch complete without another write.
+If recovery or a read after an unconfirmed deletion finds a moved tip, cleanup
+records `delete_remote_head` as `skipped` with code
 `github_cleanup_remote_head_changed`.
 A create receipt with `published: true` and `outcome: "not_applied"`
 reports a successful push without a created PR.

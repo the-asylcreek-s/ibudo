@@ -38,7 +38,7 @@ func (h *hostServices) scheduleGitHubRecovery(record githubMutationRecord, reque
 		if err != nil || current.Result != nil || current.Intent == nil {
 			return
 		}
-		w := githubMutationWorker{host: h, record: current, checkout: requestingCheckout,
+		w := githubMutationWorker{host: h, record: current, checkout: requestingCheckout, recovering: true,
 			alternateCheckout: requestingCheckout != nil && requestingRoot != current.CheckoutRoot}
 		if current.Phase == githubMutationAdmitted || current.Phase == githubMutationPublishConfirmed ||
 			current.Phase == githubMutationMetadataDispatch && current.Intent.CreatedPullRequestNumber > 0 {
