@@ -137,14 +137,26 @@ extension ServerSSHService {
   ) async throws
     -> RemoteCapabilityFrame
   {
-    try await requireOwner(resource)
-    return try await SSHProfileExchange(client: client, identity: resource.owner).execute(
-      method: "ssh.files.request",
-      payload: SSHFilesRequest(
-        connectionID: resource.connectionID, generation: resource.generation, sessionID: sessionID,
-        payload: payload),
-      returning: RemoteCapabilityFrame.self
-    ).value
+    do {
+      try await requireOwner(resource)
+      return try await SSHProfileExchange(client: client, identity: resource.owner).execute(
+        method: "ssh.files.request",
+        payload: SSHFilesRequest(
+          connectionID: resource.connectionID, generation: resource.generation,
+          sessionID: sessionID,
+          payload: payload),
+        returning: RemoteCapabilityFrame.self
+      ).value
+    } catch ServerServiceError.staleIdentity {
+      throw SSHRemoteFilesError.staleContext
+    } catch ServerServiceError.remote(let code, _)
+      where
+      code == "stale_generation" || code == "stale_session"
+    {
+      throw SSHRemoteFilesError.staleContext
+    } catch ServerServiceError.remote("helper_unavailable", _) {
+      throw SSHRemoteFilesError.unavailable
+    }
   }
 
   func requireOwner(_ resource: ServerSSHConnectionResource) async throws {
