@@ -7,17 +7,18 @@ import Testing
 
 struct ClientDatabaseSwiftPMTests {
   private let action = ActionID("viewer.fixture")
-  private let query = GitHubCacheQueryKey.binding(localRepositoryRoot: "/repo")
 
   @Test
   func corruptDatabaseIsPreservedAndReplacedBeforeLaunchComposition() throws {
-    let (resolver, _) = try makeHost()
-    let clientURL = try ClientDatabase.url(beside: resolver.databaseURL())
+    let hostURL = StorageTestFixture.temporaryDirectoryURL().appendingPathComponent("server.sqlite")
+    let clientURL = ClientDatabase.url(beside: hostURL)
+    try FileManager.default.createDirectory(
+      at: clientURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     let garbage = Data("not a SQLite database".utf8)
     try garbage.write(to: clientURL)
 
     var backup: URL?
-    let clientDatabase = try ClientDatabase.open(beside: resolver.databaseURL()) { backup = $0 }
+    let clientDatabase = try ClientDatabase.open(beside: hostURL) { backup = $0 }
     #expect(try DatabaseSummaryStore(clientDatabase: clientDatabase).launchSummary().tableCount == 4)
     let usage = CommandUsageStore(database: clientDatabase)
     try usage.recordUse(actionID: action)
@@ -32,9 +33,9 @@ struct ClientDatabaseSwiftPMTests {
 
   @Test
   func newerSchemaIsRefusedAndPreserved() throws {
-    let (resolver, _) = try makeHost()
-    let clientURL = try ClientDatabase.url(beside: resolver.databaseURL())
-    let clientDatabase = try openEmptyClient(resolver)
+    let hostURL = StorageTestFixture.temporaryDirectoryURL().appendingPathComponent("server.sqlite")
+    let clientURL = ClientDatabase.url(beside: hostURL)
+    let clientDatabase = try ClientDatabase.open(beside: hostURL)
     let newerVersion = try #require(ClientDatabase.migrations.last?.version) + 1
     try clientDatabase.queue.write { db in
       try db.execute(
@@ -43,79 +44,27 @@ struct ClientDatabaseSwiftPMTests {
     try clientDatabase.close()
     let original = try Data(contentsOf: clientURL)
 
-    #expect(throws: NewerDatabaseSchemaError.self) { try openClient(resolver) }
+    #expect(throws: NewerDatabaseSchemaError.self) { try ClientDatabase.open(beside: hostURL) }
     #expect(try Data(contentsOf: clientURL) == original)
-  }
-
-  @Test
-  func importsLegacyUsageAndGitHubStateOnlyOnce() throws {
-    let (resolver, host) = try makeHost()
-    let usage = CommandUsageStore(database: host)
-    let github = GitHubCacheStore(database: host, installationID: "owner", ttl: 60)
-    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
-    let unresolved = try GitHubDurableUnresolvedMutation(
-      operationID: "pending-close", kind: .close,
-      target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 4)),
-      intendedConsequence: .close)
-    try usage.recordUse(actionID: action)
-    try github.saveQuery(repository, for: query)
-    try github.saveUnresolved(unresolved)
-    let clientDatabase = try openClient(resolver)
-    let clientUsage = CommandUsageStore(database: clientDatabase)
-    let clientGitHub = GitHubCacheStore(database: clientDatabase, installationID: "owner", ttl: 60)
-    #expect(try clientUsage.usageEntry(actionID: action) == usage.usageEntry(actionID: action))
-    #expect(try clientGitHub.loadQuery(GitHubRepositoryID.self, for: query)?.value == repository)
-    #expect(try clientGitHub.loadUnresolved() == [unresolved])
-    try clientUsage.recordUse(actionID: action)
-    try clientDatabase.close()
-
-    let reopened = try openClient(resolver)
-    #expect(try CommandUsageStore(database: reopened).usageEntry(actionID: action)?.useCount == 2)
-    #expect(try GitHubCacheStore(database: reopened, installationID: "owner", ttl: 60).loadUnresolved() == [unresolved])
-    #expect(try usage.usageEntry(actionID: action)?.useCount == 1)
-  }
-
-  @Test
-  func failedImportRollsBackAndRetries() throws {
-    let (resolver, host) = try makeHost()
-    try CommandUsageStore(database: host).recordUse(actionID: action)
-    try GitHubCacheStore(database: host, installationID: "owner", ttl: 60).saveQuery("cached", for: query)
-    let clientDatabase = try openEmptyClient(resolver)
-    try clientDatabase.queue.write { db in
-      try db.execute(
-        sql: """
-          CREATE TRIGGER reject_import BEFORE INSERT ON github_cache
-          BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END
-          """)
-    }
-    #expect(throws: DatabaseError.self) { try openClient(resolver) }
-    #expect(try CommandUsageStore(database: clientDatabase).usageHistory(limit: 1).isEmpty)
-    try clientDatabase.queue.write { db in try db.execute(sql: "DROP TRIGGER reject_import") }
-
-    let retry = try openClient(resolver)
-    #expect(try CommandUsageStore(database: retry).usageEntry(actionID: action)?.useCount == 1)
-    #expect(
-      try GitHubCacheStore(database: retry, installationID: "owner", ttl: 60).loadQuery(String.self, for: query)?.value
-        == "cached")
   }
 
   @Test
   func storageNamespacesUseDifferentClientDatabases() throws {
     let root = StorageTestFixture.temporaryDirectoryURL()
-    let (first, host) = try makeHost(in: root.appendingPathComponent("Ibudo"))
-    let (second, _) = try makeHost(in: root.appendingPathComponent("IbudoDebug"))
-    try CommandUsageStore(database: host).recordUse(actionID: action)
+    let productionURL = root.appendingPathComponent("Ibudo/server.sqlite")
+    let debugURL = root.appendingPathComponent("IbudoDebug/server.sqlite")
+    let production = CommandUsageStore(database: try ClientDatabase.open(beside: productionURL))
+    let debug = CommandUsageStore(database: try ClientDatabase.open(beside: debugURL))
+    try production.recordUse(actionID: action)
 
-    let production = CommandUsageStore(database: try openClient(first))
-    let debug = CommandUsageStore(database: try openClient(second))
     #expect(try production.usageEntry(actionID: action)?.useCount == 1)
     #expect(try debug.usageHistory(limit: 1).isEmpty)
   }
 
   @Test
   func cleanupWorksWithoutSessionTables() throws {
-    let (resolver, _) = try makeHost()
-    let clientDatabase = try openClient(resolver)
+    let hostURL = StorageTestFixture.temporaryDirectoryURL().appendingPathComponent("server.sqlite")
+    let clientDatabase = try ClientDatabase.open(beside: hostURL)
     #expect(try !clientDatabase.tableExists("session_workspace_tabs"))
     let roots = try [
       ("open", "live-pane"),
@@ -174,24 +123,5 @@ struct ClientDatabaseSwiftPMTests {
           "live-pane"
         ]
       })
-  }
-
-  private func makeHost(
-    in root: URL = StorageTestFixture.temporaryDirectoryURL()
-  ) throws -> (DatabasePathResolver, AppDatabase) {
-    let resolver = DatabasePathResolver.testing(
-      databaseURL: root.appendingPathComponent("server.sqlite"))
-    let host = try DatabaseBootstrapper(pathResolver: resolver).bootstrap().database
-    return (resolver, host)
-  }
-
-  private func openClient(_ resolver: DatabasePathResolver) throws -> AppDatabase {
-    try ClientDatabase.open(beside: resolver.databaseURL())
-  }
-
-  private func openEmptyClient(_ resolver: DatabasePathResolver) throws -> AppDatabase {
-    let database = try AppDatabase.open(at: ClientDatabase.url(beside: resolver.databaseURL()))
-    _ = try MigrationRunner(migrations: ClientDatabase.migrations).migrate(database)
-    return database
   }
 }

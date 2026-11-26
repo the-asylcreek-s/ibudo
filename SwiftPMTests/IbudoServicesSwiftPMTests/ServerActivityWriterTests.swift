@@ -221,6 +221,6 @@ struct LocalOwnerProcessReplacementTests {
     #expect(try await snippets.snippet(id: snippetID).value?.title == "Before")
     #expect(try await profiles.profiles().cursor.identity == after.cursor.identity)
     #expect(try await credentials.references(profileID: UUID()).isEmpty)
-    #expect(try await ServerStorageStatus.read(client: pinned, owner: owner).schemaVersion == 14)
+    #expect(try await ServerStorageStatus.read(client: pinned, owner: owner).schemaVersion == 15)
   }
 }

@@ -16,27 +16,24 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
     let bootstrap = try DatabaseBootstrapper(
       pathResolver: .testing(databaseURL: root.appendingPathComponent("server.sqlite"))
     ).bootstrap()
-    let usage = CommandUsageStore(database: bootstrap.database)
-    try usage.recordUse(actionID: ActionID("interop.viewer"))
     let owner = try await SSHCredentialOwnerFixture(bootstrap)
     defer { owner.stop() }
     try bootstrap.database.close()
-    let importRoot = root.appendingPathComponent("import", isDirectory: true)
-    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
-    let source = importRoot.appendingPathComponent("server.sqlite")
+    let viewerRoot = root.appendingPathComponent("viewer", isDirectory: true)
+    try FileManager.default.createDirectory(at: viewerRoot, withIntermediateDirectories: true)
+    let source = viewerRoot.appendingPathComponent("server.sqlite")
     try FileManager.default.copyItem(at: bootstrap.databaseURL, to: source)
     try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: source.path)
     let sourceBytes = try Data(contentsOf: source)
     let ownerClient = LocalServerService(socketPath: owner.socketPath).client
     let local = LocalServerService(
-      socketPath: importRoot.appendingPathComponent("server/socket").path, client: ownerClient)
+      socketPath: viewerRoot.appendingPathComponent("server/socket").path, client: ownerClient)
     let launch = IbudoAppLaunch(localServer: local)
     try await launch.loadWorkspace(appDelegate: AppDelegate())
-    let clientURL = importRoot.appendingPathComponent(ClientDatabase.fileName)
+    let clientURL = viewerRoot.appendingPathComponent(ClientDatabase.fileName)
     let clientDatabase = try AppDatabase.open(at: clientURL)
     defer { try? clientDatabase.close() }
-    XCTAssertEqual(try CommandUsageStore(database: clientDatabase)
-      .usageEntry(actionID: ActionID("interop.viewer"))?.useCount, 1)
+    XCTAssertTrue(try clientDatabase.tableExists("command_usage"))
     XCTAssertFalse(try clientDatabase.tableExists("ssh_credentials"))
     XCTAssertEqual(try Data(contentsOf: source), sourceBytes)
     XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions]

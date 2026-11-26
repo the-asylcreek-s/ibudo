@@ -100,7 +100,7 @@ func TestHostStorageAdoptsNativeV12WithWALBackup(t *testing.T) {
 		t.Errorf("adoption generation = %q, want %q", h.storage.generation, generation)
 	}
 	if err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
-		checkAdoptedRows(t, db, 14)
+		checkAdoptedRows(t, db, hostStorageSchemaVersion)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
