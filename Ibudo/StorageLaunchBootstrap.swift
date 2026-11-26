@@ -28,12 +28,10 @@ enum StorageLaunchBootstrap {
   }
 
   static func openClient(
-    beside hostDatabaseURL: URL, hostGeneration: String? = nil, importLegacy: Bool = true,
+    beside hostDatabaseURL: URL, hostGeneration: String? = nil,
     recorder: AppLifecycleRecording
   ) throws -> AppDatabase {
-    try ClientDatabase.open(
-      beside: hostDatabaseURL, hostGeneration: hostGeneration, importLegacy: importLegacy
-    ) { backupURL in
+    try ClientDatabase.open(beside: hostDatabaseURL, hostGeneration: hostGeneration) { backupURL in
       recorder.record(.storageBootstrapRecovered("database=client backup=\(backupURL.lastPathComponent)"))
     }
   }

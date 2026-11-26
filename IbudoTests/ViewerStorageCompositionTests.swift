@@ -5,23 +5,21 @@ import XCTest
 
 @MainActor
 final class ViewerStorageCompositionTests: XCTestCase {
-  func testRuntimeUsesClientDatabaseForImportedUsageAndGitHubMutation() async throws {
+  func testRuntimeUsesClientDatabaseForViewerStorage() async throws {
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let resolver = DatabasePathResolver.testing(
       databaseURL: directory.appendingPathComponent("server.sqlite"))
     let host = try DatabaseBootstrapper(pathResolver: resolver).bootstrap()
     let action = ActionID("viewer.fixture")
-    let usage = CommandUsageStore(database: host.database)
+    let clientDatabase = try ClientDatabase.open(beside: host.databaseURL)
+    let usage = CommandUsageStore(database: clientDatabase)
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
     let mutation = try GitHubDurableUnresolvedMutation(
       operationID: "pending-close", kind: .close,
       target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 4)),
       intendedConsequence: .close)
     try usage.recordUse(actionID: action)
-    let hostCache = GitHubCacheStore(database: host.database, installationID: nil, ttl: 60)
-    try hostCache.saveUnresolved(mutation)
-    let clientDatabase = try ClientDatabase.open(beside: host.databaseURL)
-    try hostCache.deleteUnresolved(repositoryID: repository)
+    try GitHubCacheStore(database: clientDatabase, installationID: nil, ttl: 60).saveUnresolved(mutation)
 
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil, database: host.database,
@@ -33,9 +31,8 @@ final class ViewerStorageCompositionTests: XCTestCase {
     XCTAssertEqual(disposition, .reconcile(mutation))
     XCTAssertEqual(try runtime.commandUsageStore.usageEntry(actionID: action)?.useCount, 1)
     try runtime.commandUsageStore.recordUse(actionID: action)
-    XCTAssertEqual(try usage.usageEntry(actionID: action)?.useCount, 1)
-    XCTAssertEqual(
-      try CommandUsageStore(database: clientDatabase).usageEntry(actionID: action)?.useCount, 2)
+    XCTAssertEqual(try usage.usageEntry(actionID: action)?.useCount, 2)
+    XCTAssertNil(try CommandUsageStore(database: host.database).usageEntry(actionID: action))
 
     let searchDirectory = directory.appendingPathComponent("files")
     try FileManager.default.createDirectory(at: searchDirectory, withIntermediateDirectories: true)

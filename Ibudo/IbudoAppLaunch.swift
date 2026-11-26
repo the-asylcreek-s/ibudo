@@ -99,8 +99,7 @@ final class IbudoAppLaunch {
   func loadFixture(appDelegate: AppDelegate) {
     do {
       let clientDatabase = try StorageLaunchBootstrap.openClient(
-        beside: hostDatabaseURL, importLegacy: false,
-        recorder: lifecycleRecorder)
+        beside: hostDatabaseURL, recorder: lifecycleRecorder)
       let activity = ServerActivityWriter(
         service: ServerActivityService(client: localServer.client), onFailure: { _ in })
       try compose(
