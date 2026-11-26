@@ -1,4 +1,5 @@
 import Bonsplit
+import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
@@ -172,6 +173,8 @@ enum RuntimeLaunchFoundationComposition {
           workspaceServicesIdentity: { runtimeReference.runtime?.workspaceServicesIdentity },
           openSettings: { runtimeReference.runtime?.openSettings() },
           addServer: { runtimeReference.runtime?.openSettings(addServer: true) },
+          setServerEnabledAvailability: makeSetServerEnabledAvailability(runtimeReference),
+          setServerEnabled: makeSetServerEnabledHandler(runtimeReference),
           copyToPasteboard: inputs.presentation.copyToPasteboard,
           needsCwdSensitiveContextPreflight: { context in
             guard let runtime = runtimeReference.runtime, runtime.workspaceServices.isLocal else {
@@ -193,5 +196,89 @@ enum RuntimeLaunchFoundationComposition {
           }
         )
       )
+  }
+
+  private static func makeSetServerEnabledAvailability(
+    _ runtimeReference: RuntimeReference
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      guard Thread.isMainThread else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Remote server actions must run on the main thread.",
+            diagnosticCode: "remote_server_action_off_main_thread"))
+      }
+      return MainActor.assumeIsolated {
+        guard let runtime = runtimeReference.runtime else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Remote servers are unavailable.",
+              diagnosticCode: "missing_remote_servers_runtime"))
+        }
+        guard case .string(let server)? = request.payload["server"] else {
+          return .unavailable(
+            ActionUnavailable(reason: "Missing remote server.", diagnosticCode: "missing_server"))
+        }
+        switch runtime.remoteServers.remoteServer(named: server) {
+        case .row: return .available
+        case .unavailable(let reason): return .unavailable(reason)
+        }
+      }
+    }
+  }
+
+  private static func makeSetServerEnabledHandler(
+    _ runtimeReference: RuntimeReference
+  ) -> AsyncActionHandler {
+    enum Resolution {
+      case ready(RemoteServersRuntime, RemoteServerRow, Bool)
+      case refused(ActionDispatchResult)
+    }
+    return { request, _, _, _ in
+      let resolution = await MainActor.run { () -> Resolution in
+        guard let runtime = runtimeReference.runtime else {
+          return .refused(
+            .unavailable(
+              ActionUnavailable(
+                reason: "Remote servers are unavailable.",
+                diagnosticCode: "missing_remote_servers_runtime")))
+        }
+        guard case .string(let server)? = request.payload["server"] else {
+          return .refused(
+            .unavailable(
+              ActionUnavailable(
+                reason: "Missing remote server.", diagnosticCode: "missing_server")))
+        }
+        switch runtime.remoteServers.remoteServer(named: server) {
+        case .row(let row):
+          return .ready(runtime.remoteServers, row, request.id == "servers.turn_on")
+        case .unavailable(let reason):
+          return .refused(.unavailable(reason))
+        }
+      }
+      switch resolution {
+      case .refused(let result):
+        return result
+      case .ready(let servers, let row, let enabled):
+        do {
+          try await servers.setEnabled(enabled, id: row.id)
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        } catch {
+          let explanation = RemoteServerExplanation(error: error, remoteName: row.displayName)
+          return .failed(
+            ActionDispatchFailure(
+              message: "\(explanation.message) \(explanation.fix)",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: request.id,
+                domain: .system,
+                severity: .error,
+                recovery: .retryable,
+                message: explanation.message,
+                diagnosticCode: "remote_server_toggle_failed"
+              )
+            ))
+        }
+      }
+    }
   }
 }

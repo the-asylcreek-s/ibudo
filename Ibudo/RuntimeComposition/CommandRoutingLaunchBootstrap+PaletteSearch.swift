@@ -70,7 +70,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     _ graph: ForwardedWorkspaceGraph, context: RootSearchContext
   ) -> [RootSearchRow] {
     let panels = graph.panels
-    var rows = workspaceSwitcherRows() + actionSource.rows(context: context)
+    var rows = workspaceSwitcherRows() + remoteServerRows() + actionSource.rows(context: context)
     if panels.supports(ForwardedWorkspacePanels.snippetReadMethods) {
       rows += SnippetRootSearchSource(
         snippets: panels.snippets.snippets, allowsEdit: panels.actionRefusal("snippet.edit") == nil
@@ -342,13 +342,50 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func nonFileRows(
     searchContext: RootSearchContext
   ) -> [RootSearchRow] {
-    workspaceSwitcherRows() + actionSource.rows(context: searchContext)
+    workspaceSwitcherRows() + remoteServerRows() + actionSource.rows(context: searchContext)
       + composerRows(context: searchContext)
       + tmuxSource.rows(context: searchContext)
       + remoteToolRows(context: searchContext)
       + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
       + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
         context: searchContext)
+  }
+
+  func remoteServerRows() -> [RootSearchRow] {
+    guard let servers = inputs.runtimeReference.runtime?.remoteServers.snapshot?.servers else {
+      return []
+    }
+    let nameCounts = Dictionary(
+      servers.map { ($0.displayName.lowercased(), 1) }, uniquingKeysWith: +)
+    return servers.map { row in
+      let turningOff = row.isEnabled
+      let actionID: ActionID = turningOff ? "servers.turn_off" : "servers.turn_on"
+      let verb = turningOff ? "Turn Off" : "Turn On"
+      let rowPrefix = turningOff ? "turn_off" : "turn_on"
+      let detail: String? =
+        (nameCounts[row.displayName.lowercased()] ?? 0) > 1
+        ? [row.target, row.profileLabel, row.hostname]
+          .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .first(where: { !$0.isEmpty }) ?? String(row.installationID.prefix(8))
+        : nil
+      let subtitle = ["Remote server", detail, row.status.title].compactMap { $0 }
+        .joined(separator: " · ")
+      return RootSearchRow(
+        id: "server:\(rowPrefix):\(row.id.uuidString)",
+        kind: .action,
+        title: "\(verb) \(row.displayName)",
+        subtitle: subtitle,
+        category: "Server",
+        typeLabel: "Server",
+        actionID: nil,
+        shortcutLabel: nil,
+        primaryAction: RootSearchAction(
+          title: verb,
+          actionID: actionID,
+          payload: ["server": .string(row.id.uuidString)],
+          enabled: true),
+        secondaryActions: [])
+    }
   }
 
   func workspaceSwitcherRows() -> [RootSearchRow] {
@@ -372,21 +409,25 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     runtime.remoteServers.connectedWorkspaceSections(local: runtime.workspaceStore)
   }
 
+  private static func observedPaletteSections(_ runtime: IbudoRuntime) -> [WorkspaceSwitcherSection] {
+    [runtime.workspaceStore.workspaceSwitcherModel().local] + runtime.remoteServers.workspaceSections
+  }
+
   static func observeWorkspaceSwitcher(
     controller: CommandPaletteController, runtimeReference: RuntimeReference
   ) {
     let trackedSections = controller.isOpen
-      ? runtimeReference.runtime.map(workspaceSwitcherSections) : nil
+      ? runtimeReference.runtime.map(observedPaletteSections) : nil
     withObservationTracking {
       if controller.isOpen, let runtime = runtimeReference.runtime {
-        _ = workspaceSwitcherSections(runtime)
+        _ = observedPaletteSections(runtime)
       }
     } onChange: { [weak controller, weak runtimeReference] in
       Task { @MainActor in
         guard let controller, let runtimeReference else { return }
         observeWorkspaceSwitcher(controller: controller, runtimeReference: runtimeReference)
         if let trackedSections, let runtime = runtimeReference.runtime,
-          controller.isOpen, workspaceSwitcherSections(runtime) != trackedSections
+          controller.isOpen, observedPaletteSections(runtime) != trackedSections
         {
           controller.refreshResultsIfOpen()
         }

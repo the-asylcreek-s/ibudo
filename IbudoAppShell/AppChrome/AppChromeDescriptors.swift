@@ -473,6 +473,7 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
   public enum Status: Equatable, Sendable {
     case connected
     case offline
+    case off
     case connecting
     case loading
     case unavailable(reason: String)
@@ -481,6 +482,7 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
       switch self {
       case .connected: "Connected"
       case .offline: "Offline"
+      case .off: "Off"
       case .connecting: "Connecting…"
       case .loading: "Loading…"
       case .unavailable(let reason): reason
@@ -536,7 +538,7 @@ public struct WorkspaceSwitcherSection: Equatable, Identifiable, Sendable {
     switch status {
     case .connected: .sectionAction(.create(serverID: id))
     case .offline, .unavailable: .sectionAction(.retry(serverID: id))
-    case .connecting, .loading: nil
+    case .connecting, .loading, .off: nil
     }
   }
 

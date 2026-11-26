@@ -22,6 +22,7 @@ type savedRemoteServer struct {
 	DisplayName    string `json:"displayName"`
 	InstallationID string `json:"installationID"`
 	Color          string `json:"color,omitempty"`
+	Disabled       bool   `json:"disabled,omitempty"`
 }
 
 type remoteServerEndpoint struct {
@@ -109,6 +110,12 @@ func newRemoteServers(dir, installation string, invalidate func() uint64, loadPr
 	r.unavailable = err != nil
 	r.mu.Lock()
 	for _, entry := range saved {
+		if entry.Disabled {
+			r.entries = append(r.entries, &remoteServerEntry{
+				row: remoteServerRow{savedRemoteServer: entry, Status: "off"},
+			})
+			continue
+		}
 		r.start(remoteServerRow{savedRemoteServer: entry, Status: "connecting"}, nil)
 	}
 	r.mu.Unlock()
@@ -255,7 +262,7 @@ func (r *remoteServers) retry(id string) string {
 		return "registry_unavailable"
 	}
 	for _, entry := range r.entries {
-		if entry.row.ID == strings.ToUpper(id) && entry.row.Status != "connecting" {
+		if entry.row.ID == strings.ToUpper(id) && !entry.row.Disabled && entry.row.Status != "connecting" {
 			select {
 			case entry.retry <- struct{}{}:
 			default:
@@ -264,6 +271,67 @@ func (r *remoteServers) retry(id string) string {
 		}
 	}
 	return ""
+}
+
+func (r *remoteServers) setEnabled(id string, enabled bool) string {
+	r.mu.Lock()
+	if r.unavailable || r.ctx.Err() != nil {
+		r.mu.Unlock()
+		return "registry_unavailable"
+	}
+	id = strings.ToUpper(id)
+	disabled := !enabled
+	for _, entry := range r.entries {
+		if entry.row.ID != id {
+			continue
+		}
+		if entry.row.Disabled == disabled {
+			var done chan struct{}
+			if disabled {
+				done = entry.done
+			}
+			r.mu.Unlock()
+			if done != nil {
+				<-done
+			}
+			return ""
+		}
+		rows := r.savedRows("")
+		for i := range rows {
+			if rows[i].ID == id {
+				rows[i].Disabled = disabled
+				break
+			}
+		}
+		if saveRemoteServers(r.path, rows) != nil {
+			r.mu.Unlock()
+			return "registry_unavailable"
+		}
+		entry.row.Disabled = disabled
+		entry.row.Reason = nil
+		entry.row.Endpoint = nil
+		if disabled {
+			entry.row.Status = "off"
+			stop, done := entry.stop, entry.done
+			entry.stop = nil
+			if stop != nil {
+				stop()
+			}
+			r.invalidate()
+			r.mu.Unlock()
+			if done != nil {
+				<-done
+			}
+			return ""
+		}
+		entry.row.Status = "connecting"
+		r.launchSupervisor(entry, entry.row, nil)
+		r.invalidate()
+		r.mu.Unlock()
+		return ""
+	}
+	r.mu.Unlock()
+	return "registry_unavailable"
 }
 
 func (r *remoteServers) remove(id string) string {
@@ -281,10 +349,16 @@ func (r *remoteServers) remove(id string) string {
 			return "registry_unavailable"
 		}
 		r.entries = append(r.entries[:i], r.entries[i+1:]...)
-		entry.stop()
+		stop, done := entry.stop, entry.done
+		entry.stop = nil
+		if stop != nil {
+			stop()
+		}
 		r.invalidate()
 		r.mu.Unlock()
-		<-entry.done
+		if done != nil {
+			<-done
+		}
 		return ""
 	}
 	r.mu.Unlock()
@@ -293,14 +367,28 @@ func (r *remoteServers) remove(id string) string {
 
 // Start is called while holding mu.
 func (r *remoteServers) start(row remoteServerRow, link *remoteServerLink) {
-	ctx, cancel := context.WithCancel(r.ctx)
-	entry := &remoteServerEntry{row, make(chan struct{}, 1), cancel, make(chan struct{})}
+	entry := &remoteServerEntry{row: row}
 	r.entries = append(r.entries, entry)
+	r.launchSupervisor(entry, row, link)
+}
+
+// launchSupervisor is called while holding mu.
+func (r *remoteServers) launchSupervisor(entry *remoteServerEntry, row remoteServerRow, link *remoteServerLink) {
+	prevDone := entry.done
+	ctx, cancel := context.WithCancel(r.ctx)
+	retry := make(chan struct{}, 1)
+	done := make(chan struct{})
+	entry.retry = retry
+	entry.stop = cancel
+	entry.done = done
 	r.workers.Add(1)
 	go func() {
 		defer r.workers.Done()
-		defer close(entry.done)
-		r.supervise(ctx, entry, row, link)
+		defer close(done)
+		if prevDone != nil {
+			<-prevDone
+		}
+		r.supervise(ctx, entry, retry, row, link)
 	}()
 }
 
@@ -308,7 +396,7 @@ func (r *remoteServers) publish(ctx context.Context, entry *remoteServerEntry, r
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() == nil {
-		if row.Status == "connecting" {
+		if row.Status == "connecting" && entry.retry != nil {
 			// A Retry arriving just as a new attempt starts is coalesced into it.
 			select {
 			case <-entry.retry:
@@ -326,7 +414,7 @@ func (r *remoteServers) publish(ctx context.Context, entry *remoteServerEntry, r
 	}
 }
 
-func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry, row remoteServerRow, link *remoteServerLink) {
+func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry, retry <-chan struct{}, row remoteServerRow, link *remoteServerLink) {
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
@@ -358,7 +446,7 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 		}
 		if link != nil {
 			connectedAt := time.Now()
-			code = monitorRemoteServer(ctx, entry.retry, link)
+			code = monitorRemoteServer(ctx, retry, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
 				backoff = time.Second
 			}
@@ -379,7 +467,7 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 			timer := time.NewTimer(min(backoff+rand.N(backoff/10), 30*time.Second))
 			select {
 			case <-ctx.Done():
-			case <-entry.retry:
+			case <-retry:
 				backoff = time.Second
 			case <-timer.C:
 				backoff = min(2*backoff, 30*time.Second)
