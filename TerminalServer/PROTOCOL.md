@@ -18,7 +18,10 @@ detaches the viewer; it does not terminate the shell.
   `scrollbackLimit` (bytes) and `scrollbackLimitLines` (lines) for the headless
   emulator. The terminal policy supplies the limits when both fields are
   omitted, and for all `hostDefaults` launches even if an older viewer sends
-  these fields. The defaults are 10,000,000 bytes and unlimited lines.
+  these fields. The owner app publishes its effective Ghostty limits, so
+  forwarded panes normally match the owner's own (Ghostty's default is
+  50,000,000 bytes). When no policy is published, or the policy omits a limit,
+  the server falls back to 10,000,000 bytes and unlimited lines.
   Whichever limit is reached first trims history. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
