@@ -36,7 +36,7 @@ public struct UploadPickerResult: Identifiable, Sendable {
   public var canRetry: Bool {
     guard let error else { return false }
     switch error {
-    case .unconfirmed, .cancelled, .staleSession, .sourceUnavailable, .sourceChanged,
+    case .unconfirmed, .cancelled, .staleSession, .staleDestination, .sourceUnavailable, .sourceChanged,
       .sourceNotRegular:
       return false
     default:

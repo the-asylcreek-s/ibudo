@@ -15,6 +15,7 @@ final class UploadPickerTransport {
   private let forwarded: ForwardedUploadPickerTarget?
   private let forwardedHome: String?
   private var forwardedDirectory: String?
+  private var forwardedDirectoryIdentity: HostFileUpload.DestinationIdentity?
   private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
   private var sessions: [UploadPickerSide: SSHCapturedUploadSession] = [:]
@@ -47,6 +48,7 @@ final class UploadPickerTransport {
     sources = [:]
     destination = nil
     forwardedDirectory = nil
+    forwardedDirectoryIdentity = nil
     await files.reset()
   }
   func home(
@@ -99,6 +101,7 @@ final class UploadPickerTransport {
     sources = [:]
     destination = nil
     forwardedDirectory = nil
+    forwardedDirectoryIdentity = nil
     let sourceSession = sessions[.source]
     let targetSession = sessions[.destination]
     do {
@@ -153,7 +156,10 @@ final class UploadPickerTransport {
         throw SSHFileUploadError.staleSession
       }
       return try await forwarded.upload.upload(
-        file, to: directory, policy: policy, isCurrent: forwarded.isCurrent,
+        file, to: directory, policy: policy, destinationIdentity: forwardedDirectoryIdentity,
+        onBegin: { identity in
+          if self.forwardedDirectoryIdentity == nil { self.forwardedDirectoryIdentity = identity }
+        }, isCurrent: forwarded.isCurrent,
         progress: { await gate.update($0) }, finalizing: finalizing)
     }
     guard let destination else { throw SSHFileUploadError.sourceUnavailable }

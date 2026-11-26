@@ -264,6 +264,7 @@ public final class UploadPickerModel {
           .outcome, batch: batch, session: session, file: file, attempt: attempt,
           bytes: result?.bytes ?? attemptTransferred, result: result, error: failure,
           started: attemptStarted)
+        if failure == .staleDestination { break }
         if failure == .staleSession || failure == .unconfirmed { batchTask?.cancel() }
       }
       running = false
