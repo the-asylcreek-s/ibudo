@@ -258,6 +258,9 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 		if !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
 			return nil, "invalid_repository"
 		}
+		// The runner commits its receipt before it exits. Sampling it before the
+		// row read means a stopped runner can't hide a receipt it just wrote.
+		_, running := h.githubRunners.Load(scope.OperationID)
 		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
 		if err != nil {
 			return nil, githubMutationError(err)
@@ -265,7 +268,9 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 		if record.CheckoutRoot != scope.Root {
 			return nil, "unknown_operation"
 		}
-		return h.githubStatus(record), ""
+		status := h.githubStatus(record)
+		status.Running = running && record.Result == nil
+		return status, ""
 	case "github.mutation.listUnfinished", "github.mutation.recover":
 		checkout, code := service.OpenGitHubMutationCheckout(ctx, scope.Repository, scope.Root)
 		if code != "" {
