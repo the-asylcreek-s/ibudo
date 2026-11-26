@@ -1,0 +1,278 @@
+import CryptoKit
+import Foundation
+import IbudoCore
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+actor OwnerPaneService: ServerServiceTransport {
+  static let profileID = UUID()
+  static let connectionID = UUID().uuidString
+  static let generation = UUID().uuidString
+  let identity: ServerIdentity
+  private(set) var methods: [String] = []
+  let layout: SessionPersistenceTransport
+  private(set) var connected = 0
+  private(set) var closed = 0
+  private(set) var connectionReads = 0
+  private(set) var profileReads = 0
+  private let listsProfiles: Bool
+  private var omittedMethods: Set<String>
+
+  private struct Operation {
+    let method: String
+    var input = Data()
+    var output: Data?
+  }
+  private var operations: [String: Operation] = [:]
+  private var connection: ServerSSHConnectionResource?
+  private let readyHelper: Bool
+  private var uploadSize: Int64 = 0
+  private var uploadDestination = ""
+  private var uploadBasename = ""
+  private var uploadBody = Data()
+  private(set) var uploads: [String] = []
+  private(set) var completedUploads: [Data] = []
+  private let uploadID = "ffe71f9d-f67f-468a-8d99-4d577aacf454"
+  static let helperID = "owner-copy-helper"
+  private let pauseCloseReply: Bool
+  private let liveLayout: Bool
+  private var closeReply: CheckedContinuation<Void, Never>?
+  var hasHeldCloseReply: Bool { closeReply != nil }
+
+  init(
+    rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
+    listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch",
+    readyHelper: Bool = false
+  ) {
+    identity = ServerIdentity(serverID: "remote-owner", epoch: epoch)
+    self.listsProfiles = listsProfiles
+    self.readyHelper = readyHelper
+    if readyHelper { connection = Self.persistedResource(owner: identity) }
+    self.omittedMethods = omittedMethods
+    self.pauseCloseReply = pauseCloseReply
+    self.liveLayout = liveLayout
+    let replies =
+      [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: liveLayout ? 0 : nil)]
+      + (1...20).map { SessionPersistenceTransport.Reply.mutation("layout-\($0)") }
+    layout = SessionPersistenceTransport(replies: replies, identity: identity)
+  }
+
+  static func persistedResource(owner: ServerIdentity) -> ServerSSHConnectionResource {
+    ServerSSHConnectionResource(
+      owner: owner, connectionID: connectionID, generation: generation,
+      terminalID: "ssh-\(connectionID)",
+      profileID: profileID.uuidString, profileRevision: 1)
+  }
+
+  func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
+
+  func advertiseClose() { omittedMethods.remove("ssh.close") }
+
+  func resumeCloseReply() {
+    closeReply?.resume()
+    closeReply = nil
+  }
+
+  static func info(liveLayout: Bool = false) -> [String: Any] {
+    [
+      "hostname": "owner", "home": "/owner", "os": "darwin", "hostDefaults": true,
+      "sessionLayoutCleanup": liveLayout,
+      "methods": Array(
+        ServerSessionService.methods.union([
+          "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
+          "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
+          "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
+          "ssh.tools.read", "ssh.connect", "ssh.close",
+        ])),
+    ]
+  }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
+    let method = try XCTUnwrap(call["method"] as? String)
+    methods.append(method)
+    if method.hasPrefix("session.") || method == "changes.wait" {
+      return try await layout.exchange(request, timeout: timeout)
+    }
+
+    let result: [String: Any]
+    if method == "server.info" {
+      var info = Self.info(liveLayout: liveLayout)
+      var advertised = Set(info["methods"] as? [String] ?? [])
+      if readyHelper {
+        advertised.formUnion(["ssh.upload.append", "ssh.upload.commit", "ssh.upload.release"])
+      }
+      if listsProfiles {
+        advertised.formUnion(["ssh.profiles.list", "ssh.profiles.update"])
+      }
+      info["methods"] = Array(advertised.subtracting(omittedMethods))
+      result = info
+    } else {
+      XCTAssertEqual(
+        call["identity"] as? [String: String],
+        ["serverID": identity.serverID, "epoch": identity.epoch])
+      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+      switch method {
+      case "ssh.connections.read":
+        connectionReads += 1
+        XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+        XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+        result = try snapshot()
+      case "ssh.tools.read":
+        XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+        XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+        XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
+        result = ["comments": [] as [String]]
+      case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.release":
+        result = try upload(method, payload)
+      case "ssh.exchange.begin":
+        let id = UUID().uuidString
+        let operation = Operation(method: try XCTUnwrap(payload["method"] as? String))
+        operations[id] = operation
+        result = receipt(id, operation)
+      default:
+        let id = try XCTUnwrap(payload["id"] as? String)
+        var operation = try XCTUnwrap(operations[id])
+        switch method {
+        case "ssh.exchange.append":
+          operation.input.append(
+            try XCTUnwrap(
+              Data(base64Encoded: try XCTUnwrap(payload["data"] as? String))))
+          operations[id] = operation
+          result = receipt(id, operation)
+        case "ssh.exchange.submit":
+          if operation.method == "ssh.connect" {
+            let saved = await layout.submissions.last?.snapshot?.paneTabs
+            XCTAssertTrue(
+              saved?.contains {
+                $0.payload.contains("pendingServerConnection") && $0.payload.contains(id)
+              } == true)
+          }
+          operation.output = try submit(id, operation)
+          operations[id] = operation
+          result = receipt(id, operation)
+        case "ssh.exchange.status":
+          result = receipt(id, operation)
+        case "ssh.exchange.page":
+          let output = try XCTUnwrap(operation.output)
+          if pauseCloseReply, operation.method == "ssh.close" {
+            await withCheckedContinuation { closeReply = $0 }
+          }
+          result = [
+            "id": id, "offset": 0, "size": output.count, "data": output.base64EncodedString(),
+          ]
+        case "ssh.exchange.release":
+          operations[id] = nil
+          result = receipt(id, operation)
+        default:
+          throw ServerServiceError.unsupported
+        }
+      }
+    }
+    return try serviceResponse(call, owner: identity, result: result)
+  }
+
+  private func submit(_ id: String, _ operation: Operation) throws -> Data {
+    let input = try jsonObject(operation.input)
+    switch operation.method {
+    case "ssh.profiles.read", "ssh.profiles.list":
+      let profile = try SSHProfile(
+        id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
+        address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+      if operation.method == "ssh.profiles.list" {
+        return try JSONEncoder().encode(SSHProfileReadResult.valid(profile)) + Data([10])
+      }
+      profileReads += 1
+      XCTAssertEqual(input["id"] as? String, Self.profileID.uuidString)
+      return try JSONSerialization.data(withJSONObject: [
+        "profile": JSONSerialization.jsonObject(
+          with: JSONEncoder().encode(
+            SSHProfileReadResult.valid(profile)))
+      ])
+    case "ssh.upload.begin":
+      return try JSONSerialization.data(withJSONObject: upload(operation.method, input))
+    case "ssh.connect":
+      XCTAssertEqual(input["profileID"] as? String, Self.profileID.uuidString)
+      XCTAssertEqual(input["expectedRevision"] as? Int, 1)
+      XCTAssertNil(input["environment"])
+      XCTAssertNil(input["executable"])
+      connected += 1
+      connection = ServerSSHConnectionResource(
+        owner: identity, connectionID: Self.connectionID, generation: Self.generation,
+        terminalID: "ssh-\(Self.connectionID)", profileID: Self.profileID.uuidString,
+        profileRevision: 1,
+        operationID: id)
+    case "ssh.close":
+      XCTAssertEqual(input["connectionID"] as? String, connection?.connectionID)
+      XCTAssertEqual(input["generation"] as? String, connection?.generation)
+      closed += 1
+    default:
+      throw ServerServiceError.unsupported
+    }
+    return try JSONSerialization.data(withJSONObject: snapshot())
+  }
+
+  private func snapshot() throws -> [String: Any] {
+    var value: [String: Any] = [
+      "resource": try JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(XCTUnwrap(connection))),
+      "state": closed == 0 ? "connected" : "disconnected", "closed": closed != 0,
+    ]
+    if readyHelper {
+      value["helper"] = [
+        "generation": "helper-generation", "sessionID": Self.helperID, "state": "ready",
+        "capabilities": ["control", "filesystem.transport"],
+      ]
+    }
+    return value
+  }
+
+  private func upload(_ method: String, _ payload: [String: Any]) throws -> [String: Any] {
+    XCTAssertTrue(readyHelper)
+    XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+    XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+    XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
+    uploads.append(method)
+    var state = "receiving"
+    var result: [String: Any]?
+    if method == "ssh.upload.begin" {
+      uploadSize = try XCTUnwrap(payload["expectedSize"] as? Int64)
+      uploadDestination = try XCTUnwrap(payload["destination"] as? String)
+      uploadBasename = try XCTUnwrap(payload["basename"] as? String)
+      uploadBody = Data()
+    } else {
+      XCTAssertEqual(payload["id"] as? String, uploadID)
+      switch method {
+      case "ssh.upload.append":
+        XCTAssertEqual(payload["offset"] as? Int, uploadBody.count)
+        uploadBody.append(try XCTUnwrap(Data(base64Encoded: XCTUnwrap(payload["data"] as? String))))
+      case "ssh.upload.commit":
+        XCTAssertEqual(Int64(uploadBody.count), uploadSize)
+        let digest = SHA256.hash(data: uploadBody).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(payload["sha256"] as? String, digest)
+        completedUploads.append(uploadBody)
+        state = "completed"
+        result = [
+          "type": "result", "operationID": uploadID, "outcome": "uploaded",
+          "basename": uploadBasename, "path": uploadDestination + "/" + uploadBasename,
+          "bytes": uploadBody.count,
+        ]
+      case "ssh.upload.release": state = "completed"
+      default: throw ServerServiceError.unsupported
+      }
+    }
+    var reply: [String: Any] = [
+      "id": uploadID, "state": state, "received": uploadBody.count, "expectedSize": uploadSize,
+    ]
+    if let result { reply["result"] = result }
+    return reply
+  }
+
+  private func receipt(_ id: String, _ op: Operation) -> [String: Any] {
+    [
+      "id": id, "state": op.output == nil ? "staging" : "completed", "received": op.input.count,
+      "size": op.output?.count ?? 0, "revision": 1,
+    ]
+  }
+}

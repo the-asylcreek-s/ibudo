@@ -37,10 +37,21 @@ public enum SSHFileCopyDestination: Sendable {
 public struct SSHFileCopyReader: Sendable {
   public let basename: String
   public let size: Int64
-  let validate: @Sendable () async throws -> Void
-  let readChunk: @Sendable (Int64, Int) async throws -> Data
+  public let validate: @Sendable () async throws -> Void
+  public let readChunk: @Sendable (Int64, Int) async throws -> Data
 
-  func read(offset: Int64, maxBytes: Int) async throws -> Data {
+  public init(
+    basename: String, size: Int64,
+    validate: @escaping @Sendable () async throws -> Void,
+    readChunk: @escaping @Sendable (Int64, Int) async throws -> Data
+  ) {
+    self.basename = basename
+    self.size = size
+    self.validate = validate
+    self.readChunk = readChunk
+  }
+
+  public func read(offset: Int64, maxBytes: Int) async throws -> Data {
     guard offset >= 0, offset <= size, maxBytes > 0,
       maxBytes <= SSHFileUploadTransfer.chunkSize
     else { throw SSHFileUploadError.protocolFailure }
@@ -48,6 +59,25 @@ public struct SSHFileCopyReader: Sendable {
     let bytes = try await readChunk(offset, max(1, count))
     guard bytes.count == count else { throw SSHFileUploadError.sourceChanged }
     return bytes
+  }
+
+  static func remote(
+    basename: String, size: Int64,
+    read: @escaping @Sendable (Int64, Int) async throws -> SSHRemoteFileRead
+  ) -> Self {
+    Self(
+      basename: basename, size: size,
+      validate: {
+        let probe = try await read(0, 1)
+        guard probe.size == size else { throw SSHFileUploadError.sourceChanged }
+      },
+      readChunk: { offset, count in
+        let chunk = try await read(offset, count)
+        guard chunk.size == size, let bytes = chunk.data else {
+          throw SSHFileUploadError.sourceChanged
+        }
+        return bytes
+      })
   }
 
   public static func local(_ file: SSHLocalUploadFile) -> Self {
@@ -61,8 +91,9 @@ public struct SSHFileCopyReader: Sendable {
         var received = 0
         while received < count {
           let result = bytes.withUnsafeMutableBytes {
-            pread(descriptor, $0.baseAddress!.advanced(by: received), count - received,
-                  offset + Int64(received))
+            pread(
+              descriptor, $0.baseAddress!.advanced(by: received), count - received,
+              offset + Int64(received))
           }
           if result < 0, errno == EINTR { continue }
           guard result > 0 else { throw SSHFileUploadError.sourceChanged }

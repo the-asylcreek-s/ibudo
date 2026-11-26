@@ -66,6 +66,7 @@ struct SSHManagedTransfer: Sendable {
         try Task.checkCancellation()
         try await validate()
         let bytes = try await source.read(offset: sent, maxBytes: 32_768)
+        try await validate()
         hash.update(data: bytes)
         var append = command
         append.offset = sent
@@ -108,6 +109,41 @@ struct SSHManagedTransfer: Sendable {
         throw SSHFileUploadError.unconfirmed
       }
       if Task.isCancelled && !committing { throw SSHFileUploadError.cancelled }
+      throw error
+    }
+  }
+
+  func copy(
+    _ copy: ServerSSHCopyRequest, basename: String,
+    begin: @Sendable (Data) async throws -> Data,
+    validate: @Sendable () async throws -> Void,
+    progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult {
+    try await validate()
+    try Task.checkCancellation()
+    let accepted = try JSONDecoder().decode(
+      ServerSSHUploadStatus.self, from: await begin(JSONEncoder().encode(copy)))
+    try validateAcceptance(accepted, expectedSize: copy.size)
+    var command = reference
+    command.id = accepted.id
+    do {
+      let status = try await wait(
+        accepted, command: command, validate: validate, progress: progress, finalizing: finalizing)
+      let result = try result(
+        status, basename: basename, size: copy.size,
+        destination: copy.directory, policy: copy.collisionPolicy)
+      await release(command)
+      do {
+        try await validate()
+        try Task.checkCancellation()
+      } catch { throw SSHFileUploadError.unconfirmed }
+      return result
+    } catch {
+      // Cancel the transfer while leaving the owner connection and helper session intact.
+      let cancelled = await cancel(command)
+      if cancelled?.state == "completed" || cancelled?.state == "unconfirmed" || cancelled == nil {
+        throw SSHFileUploadError.unconfirmed
+      }
       throw error
     }
   }
