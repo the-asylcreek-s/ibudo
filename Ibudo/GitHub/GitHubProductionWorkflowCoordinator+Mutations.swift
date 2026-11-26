@@ -376,13 +376,13 @@ extension GitHubProductionWorkflowCoordinator {
         guard let self, !Task.isCancelled, !discarded,
           workflowProvider()?.isTerminating != true
         else { return }
-        await refreshAfterMerge(invocation, binding: binding, result: result)
+        // The sheet only dismissed after the owner confirmed the merge.
+        await refreshAfterMerge(invocation, binding: binding, result: result, mergeConfirmed: true)
         guard !Task.isCancelled else { return }
         if result.outcome == .unresolved {
-          // The owner stopped before writing a receipt; its startup recovery finishes the row.
           modalCoordinator.showMergeCleanupIssues(
-            "The pull request was merged, but branch cleanup has not finished. "
-              + "It resumes when the Ibudo server restarts.")
+            "The pull request was merged, but Ibudo could not confirm that branch cleanup "
+              + "finished. Refresh the repository to check its branches.")
           return
         }
         guard let cleanup = result.cleanup, !cleanup.remaining.isEmpty else { return }
@@ -394,13 +394,17 @@ extension GitHubProductionWorkflowCoordinator {
 
   private func refreshAfterMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
-    binding: GitHubMergeConfirmationBinding, result: GitHubPullRequestMutationResult
+    binding: GitHubMergeConfirmationBinding, result: GitHubPullRequestMutationResult,
+    mergeConfirmed: Bool = false
   ) async {
+    // Cleanup without a receipt may have changed the checkout and the PR lists anyway.
+    let cleanupUnconfirmed = mergeConfirmed && result.outcome == .unresolved
     let ranLocalCleanup = result.cleanupSteps.contains {
       $0.step != .deleteRemoteHead && $0.status != .skipped
     }
     await finishOwnerMutation(
-      invocation, outcome: result.outcome, refreshCheckout: ranLocalCleanup,
+      invocation, outcome: cleanupUnconfirmed ? .applied : result.outcome,
+      refreshCheckout: ranLocalCleanup || cleanupUnconfirmed,
       switchTarget: result.cleanup?.completed.contains(.switchBranch) == true
         ? binding.cleanupBindings?.switchTarget : nil)
   }
