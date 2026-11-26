@@ -11,6 +11,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
   private let registry: TerminalRuntimeRegistry
   private var headlessTransfer: UploadPickerModel?
   private var startingTransfer = false
+  private var openingForwarded = false
   private(set) var model: UploadPickerModel?
   private(set) var panel: NSPanel?
   private weak var parent: NSWindow?
@@ -23,9 +24,33 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
 
   init(registry: TerminalRuntimeRegistry) { self.registry = registry }
 
+  func presentForwarded(
+    _ target: ForwardedUploadPickerTarget, context: ActionContextSnapshot, parent: NSWindow?,
+    finishFocus: (@MainActor () -> Void)? = nil
+  ) async {
+    guard !openingForwarded, panel == nil, parent?.attachedSheet == nil, parent != nil,
+      target.isCurrent()
+    else { finishFocus?(); return }
+    openingForwarded = true
+    defer { openingForwarded = false }
+    guard let destination = try? await target.upload.destination(), target.isCurrent()
+    else { finishFocus?(); return }
+    let transport = UploadPickerTransport(
+      registry: registry, forwarded: target, forwardedHome: destination.home)
+    let model = makeModel(originWindowID: context.focusedWindowID, transport: transport)
+    model.sessions = [UploadPickerSession(id: target.paneID, label: target.label)]
+    model.fixedDestination = target.endpoint
+    model.launchDestinationFolder = destination.source == "launch" ? destination.directory : nil
+    model.chooseDestination(
+      target.endpoint, initialFolder: destination.directory.isEmpty ? nil : destination.directory,
+      requiresSelection: destination.source == "unusable")
+    present(context: context, parent: parent, finishFocus: finishFocus, forwardedModel: model)
+  }
+
   func present(
     context: ActionContextSnapshot, parent: NSWindow?,
-    target: UploadPickerTarget? = nil, finishFocus: (@MainActor () -> Void)? = nil
+    target: UploadPickerTarget? = nil, finishFocus: (@MainActor () -> Void)? = nil,
+    forwardedModel: UploadPickerModel? = nil
   ) {
     guard panel == nil, let parent, parent.attachedSheet == nil else {
       finishFocus?()
@@ -42,7 +67,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     self.parent = parent
     previousResponder = parent.firstResponder
     self.finishFocus = finishFocus
-    let model = makeModel(originWindowID: context.focusedWindowID)
+    let model = forwardedModel ?? makeModel(originWindowID: context.focusedWindowID)
     model.close = { [weak self] in self?.close() }
     self.model = model
     let panel = NSPanel(
@@ -61,7 +86,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     parent.beginSheet(panel) { [weak self] _ in
       MainActor.assumeIsolated { self?.didClose() }
     }
-    if let origin = target?.paneID ?? context.commandDeliveryTargetPane?.id
+    if forwardedModel == nil, let origin = target?.paneID ?? context.commandDeliveryTargetPane?.id
       ?? context.selectedPane?.id,
       model.sessions.contains(where: { $0.id == origin })
     {

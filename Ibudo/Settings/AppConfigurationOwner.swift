@@ -15,15 +15,16 @@ final class AppConfigurationOwner {
   private(set) var terminalApplicationPending = false
   private(set) var terminalSummary: TerminalConfigReloadSummary?
   private(set) var revision = 0
+  var didReload: ((ConfigurationBootstrapResult) -> Void)?
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
   private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
 
   init(
     configuration: ConfigurationBootstrapResult,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     editor: ConfigurationSourceEditor = ConfigurationSourceEditor()
   ) {
     current = configuration
@@ -189,6 +190,7 @@ final class AppConfigurationOwner {
           terminalApplicationError = nil
         }
       }
+      didReload?(current)
       if !current.diagnostics.isEmpty {
         recordFailure(code: "settings_reload_source_diagnostics")
       }
@@ -227,7 +229,7 @@ final class AppConfigurationOwner {
   }
 
   private func recordFailure(code: String) {
-    _ = try? activityEventStore?.append(
+    try? activityEventStore?.submit(
       ActivityEventDraft(
         category: .config,
         eventType: "settings.configuration", severity: .error, status: .failed,

@@ -804,6 +804,7 @@ final class LiveSessionLayoutTests: XCTestCase {
     init(
       forwarded: Bool, liveLayout: Bool = true, adapter: RecordingClosePolicyTerminalRuntimeAdapter? = nil,
       initialRows: SessionRowSnapshot? = nil,
+      serverExitPolicy: TerminalLastPaneExitPolicy? = nil,
       localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
@@ -812,6 +813,7 @@ final class LiveSessionLayoutTests: XCTestCase {
         replies: [.layout("initial", ServerSessionSnapshot(rows: rows),
                           resetCounter: liveLayout ? 0 : nil)])
       self.transport = transport
+      if let serverExitPolicy { await transport.setTerminalExitPolicy(serverExitPolicy) }
       root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
       let client = ServerServiceClient(transport: transport)
       let service = ServerSessionService(
@@ -827,7 +829,7 @@ final class LiveSessionLayoutTests: XCTestCase {
       let localWriter = loaded.map {
         ServerSessionPersistence(
           service: service, revision: $0.value.sessionRevision,
-          owner: .local(removedTabCleanup: nil), viewState: viewState)
+          owner: .local(clientDatabase: nil), viewState: viewState)
       }
       let viewer = try RuntimeLaunchBootstrap.runtime(
         localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,
@@ -858,7 +860,9 @@ final class LiveSessionLayoutTests: XCTestCase {
         let runtime = RemoteServersRuntime(client: localServer.client) { _, epoch in
           let info = try JSONDecoder().decode(ServerInfo.self, from: Data("""
             {"hostname":"host","home":"/repo","os":"darwin","hostDefaults":true,
-             "sessionLayoutCleanup":\(liveLayout),"methods":\(Self.encodedMethods)}
+             "sessionLayoutCleanup":\(liveLayout),
+             "methods":\(Self.encodedMethods(hasTerminalPolicy: serverExitPolicy != nil)),
+             "whenLastPaneExits":"\((serverExitPolicy ?? .default).rawValue)"}
             """.utf8))
           let handshake = ServerHandshake(
             info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 99))
@@ -941,10 +945,10 @@ final class LiveSessionLayoutTests: XCTestCase {
         identity: viewerIdentity)
     }
 
-    private static var encodedMethods: String {
-      get throws {
-        String(decoding: try JSONEncoder().encode(ServerSessionService.methods.sorted()), as: UTF8.self)
-      }
+    private static func encodedMethods(hasTerminalPolicy: Bool) throws -> String {
+      var methods = ServerSessionService.methods.sorted()
+      if hasTerminalPolicy { methods.append("terminal.policy.set") }
+      return String(decoding: try JSONEncoder().encode(methods), as: UTF8.self)
     }
 
     private static func listing(

@@ -206,6 +206,8 @@ public struct LocalToolIntegrationInstaller: Sendable {
     } catch {
       throw LocalToolIntegrationInstallationError.unsafeDestination
     }
+    let lock = try acquireInstallLock(in: destination.deletingLastPathComponent())
+    defer { close(lock) }
     if try itemTypeIfPresent(at: destination) != nil {
       let destinationSnapshot: LocalToolIntegrationTreeSnapshot
       do {
@@ -241,6 +243,31 @@ public struct LocalToolIntegrationInstaller: Sendable {
     return .installed
   }
 
+  private func acquireInstallLock(in directory: URL) throws -> Int32 {
+    let url = directory.appending(path: ".install.lock")
+    let fd = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK, mode_t(0o600))
+    guard fd >= 0 else { throw LocalToolIntegrationInstallationError.unsafeDestination }
+    var info = stat()
+    guard fstat(fd, &info) == 0,
+      info.st_mode & S_IFMT == S_IFREG,
+      info.st_mode & 0o022 == 0,
+      info.st_uid == geteuid(),
+      info.st_nlink == 1
+    else {
+      close(fd)
+      throw LocalToolIntegrationInstallationError.unsafeDestination
+    }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+      guard errno == EWOULDBLOCK, ContinuousClock.now < deadline else {
+        close(fd)
+        throw LocalToolIntegrationInstallationError.replacementFailed
+      }
+      usleep(20_000)
+    }
+    return fd
+  }
+
   private func prepareDestinationRoot(fileManager: FileManager = .default) throws {
     guard try itemTypeIfPresent(at: homeDirectoryURL, fileManager: fileManager) == .typeDirectory
     else {
@@ -258,11 +285,16 @@ public struct LocalToolIntegrationInstaller: Sendable {
           throw LocalToolIntegrationInstallationError.unsafeDestination
         }
       } else {
-        try fileManager.createDirectory(
-          at: directory,
-          withIntermediateDirectories: false,
-          attributes: [.posixPermissions: 0o700]
-        )
+        do {
+          try fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+          )
+        } catch {
+          guard try itemTypeIfPresent(at: directory, fileManager: fileManager) == .typeDirectory
+          else { throw error }
+        }
       }
     }
   }

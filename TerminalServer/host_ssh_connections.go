@@ -90,7 +90,7 @@ func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, 
 		return nil, "invalid_request"
 	}
 	if h.storage == nil {
-		return nil, "storage_bootstrap_required"
+		return nil, "storage_unavailable"
 	}
 	var profile sshProfile
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
@@ -125,8 +125,8 @@ func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, 
 		case "missing_profile", "invalid_profile", "stale_revision":
 			return nil, err.Error()
 		}
-		if errors.Is(err, errStorageBootstrapRequired) {
-			return nil, "storage_bootstrap_required"
+		if code := storageFailureCode(err); code != "" {
+			return nil, code
 		}
 		return nil, "storage_unavailable"
 	}

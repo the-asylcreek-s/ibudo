@@ -21,7 +21,7 @@ private struct PaneCloseLifecycleContext {
   let store: WorkspaceTabStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
-  let activityEventStore: ActivityEventStore?
+  let activityEventStore: (any ActivityEventSink)?
   let confirmation: ActionDispatchConfirmation
   let closingPane: PaneContentRecord?
   let onPaneClosed: PaneClosedHandler?
@@ -187,7 +187,7 @@ extension PaneActionHandlers {
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     confirmation: ActionDispatchConfirmation,
     managedSSHPaneIDs: Set<PaneContentID> = [],
@@ -288,7 +288,7 @@ extension PaneActionHandlers {
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     confirmation: ActionDispatchConfirmation = .none,
     managedSSHPaneIDs: Set<PaneContentID>,
@@ -478,7 +478,7 @@ extension PaneActionHandlers {
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     runtimeTraceRecorder: RuntimeTraceRecorder?,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     confirmation: ActionDispatchConfirmation,
     managedSSHPaneIDs: Set<PaneContentID>,
     preflightOnly: Bool,

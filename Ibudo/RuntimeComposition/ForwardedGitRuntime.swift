@@ -24,6 +24,7 @@ final class ForwardedGitRuntime {
   private let persistence: SessionPersistenceCoordinator
   private let trace: RuntimeTraceRecorder
   private let server: ServerGitService
+  private(set) var github: ForwardedGitHubRuntime?
   private var reconcileTask: Task<Void, Never>?
   private var needsReconcile = false
   private var active = true
@@ -42,6 +43,9 @@ final class ForwardedGitRuntime {
     copyText: { text in
       NSPasteboard.general.clearContents()
       return NSPasteboard.general.setString(text, forType: .string)
+    },
+    refreshGitHub: { [weak self] repositoryID, effect in
+      await self?.github?.refreshAfterGitRemoteSync(repositoryID, effect: effect)
     })
 
   var store: GitFocusedRepoRuntimeStore { assembly.runtimeStore }
@@ -112,6 +116,12 @@ final class ForwardedGitRuntime {
     persistence = graph.sessionPersistenceCoordinator
     self.trace = trace
     server = ServerGitService(client: graph.serviceClient)
+    if ForwardedGitHubRuntime.supportsReads(graph.handshake) {
+      github = ForwardedGitHubRuntime(
+        graph: graph, server: server, store: store, runner: assembly.commandRunner,
+        queue: assembly.operationQueue, trace: trace)
+      store.didUpdateResolvedContext = { [weak self] context in self?.github?.capture(context) }
+    }
     if graph.files.supports(ForwardedFilesRuntime.previewMethods) {
       store.openSidebarFilePreview = { [weak self] captured, path in
         guard let self else { return "The repository context is unavailable." }
@@ -171,6 +181,8 @@ final class ForwardedGitRuntime {
   func invalidate() {
     active = false
     reconcileTask?.cancel()
+    github?.invalidate()
+    store.didUpdateResolvedContext = nil
     coordinator.beginTermination()
     diff.beginTermination()
     branchModal.invalidateIfNeeded()

@@ -637,7 +637,8 @@ struct IbudoApp: App {
               }
               return nativeWorkspaceTabGitPanelTransientState(
                 tabID: graph.workspaceStore.selectedTabStore.selectedTabID, store: git.store,
-                coordinator: git.coordinator, installationID: graph.serverID)
+                coordinator: git.coordinator, installationID: graph.serverID,
+                forwardedPullRequestActions: git.github?.sidebarActions)
             }
             return nativeWorkspaceTabGitPanelTransientState(
               tabID: runtime.workspaceTabStore.selectedTabID,
@@ -690,7 +691,6 @@ struct IbudoApp: App {
                 context: context
               )
             case .selectPullRequestFilter(let filter):
-              guard runtime.workspaceServices.isLocal else { return }
               guard
                 let targetID = store
                   .currentActionGitHubProjection(context: context)?.repositoryTargetID
@@ -782,7 +782,7 @@ struct IbudoApp: App {
           },
           loadConfiguredSSHCredentials: { profileID in
             guard usesLocalPanels, isCurrentPanelOwner() else { return [:] }
-            return try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
+            return try await sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
           },
           focusTransitionCoordinator: runtime?.workspaceServices.isLocal != false
             ? runtime?.focusTransitionCoordinator : nil,
@@ -856,7 +856,7 @@ struct IbudoApp: App {
         newTabMenuButton
         openBrowserMenuButton
         commandPaletteMenuButton
-        uploadFilesMenuButton.disabled(runtime?.workspaceServices.isLocal == false)
+        uploadFilesMenuButton
         Divider()
         viewMenuCommands
       }

@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoStorage
+import XCTest
 
 enum RootSearchRowFixture {
   static func action(
@@ -85,5 +86,17 @@ enum SSHProfileActionFixture {
     let profile = profiles.first { $0.address == address }!
     return ActionRequest(
       id: "ssh.connect_profile", payload: ["profile_id": .string(profile.id.uuidString)])
+  }
+}
+
+extension ActivityEventSink {
+  func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) throws
+    -> [ActivityEventRecord]
+  {
+    try XCTUnwrap(self as? ActivityEventStore).recent(limit: limit, filter: filter)
+  }
+
+  func count(filter: ActivityEventFilter = ActivityEventFilter()) throws -> Int {
+    try XCTUnwrap(self as? ActivityEventStore).count(filter: filter)
   }
 }

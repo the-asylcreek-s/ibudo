@@ -48,6 +48,18 @@ func NewWithBaseline(git *remotegit.Service, provider func(context.Context) (map
 	s.baselineProvider = provider
 	return s
 }
+
+// NewWithOwnerRuntime uses the same GitHub service with a supplied owner
+// environment and HTTPS transport.
+func NewWithOwnerRuntime(git *remotegit.Service, environment func(context.Context, string) (map[string]string, error), transport func(map[string]string, string) (*http.Transport, error)) *Service {
+	s := New(git)
+	s.resolve = func(ctx context.Context, root string, _ map[string]string) (map[string]string, error) {
+		return environment(ctx, root)
+	}
+	s.transport = transport
+	return s
+}
+
 func (s *Service) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,15 +157,7 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
 	defer cancel()
-	baseline := s.baseline
-	if s.baselineProvider != nil {
-		var err error
-		baseline, err = s.baselineProvider(ctx)
-		if err != nil {
-			return failure("environmentUnavailable")
-		}
-	}
-	env, err := s.resolve(ctx, request.Root, baseline)
+	env, err := s.ownerEnvironment(ctx, request.Root)
 	if err != nil {
 		if ctx.Err() != nil {
 			return failure(contextFailure(ctx))
@@ -188,6 +192,17 @@ func (s *Service) begin(ctx context.Context, request remotegit.Request) remotegi
 	})
 	s.contexts[id] = w
 	return remotegit.Result{Context: id}
+}
+func (s *Service) ownerEnvironment(ctx context.Context, root string) (map[string]string, error) {
+	baseline := s.baseline
+	if s.baselineProvider != nil {
+		var err error
+		baseline, err = s.baselineProvider(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.resolve(ctx, root, baseline)
 }
 func contextFailure(ctx context.Context) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

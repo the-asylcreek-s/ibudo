@@ -11,6 +11,8 @@ BUILD="$ROOT/.build/terminal-server"
 SOURCE="$BUILD/ghostty"
 APP="$BUILD/IbudoTerminalServer.app"
 BINARY="$APP/Contents/MacOS/terminal-server"
+DEBUG_BINARY="$APP/Contents/MacOS/terminal-server-debug"
+HOST_HELPER="$APP/Contents/Resources/host-tool-helper"
 REV=108cacb17ed8990840cd14abfce43d8ed8503ca1 # libghostty-vt 1.0.1
 MODE="${1:-build}"
 case "$MODE" in build|--check) [[ $# -le 1 ]] ;; go) ;; *) echo "Usage: $0 [--check | go <args>]" >&2; exit 2 ;; esac
@@ -43,7 +45,7 @@ server_fingerprint() {
 
 if [[ "$MODE" == --check ]]; then
   # Both stamps: a failed Go build can leave an older server beside a newer libghostty-vt.
-  if [[ ! -x "$BINARY" || "$(cat "$BUILD/terminal-server.fingerprint" 2>/dev/null)" != "$(server_fingerprint)" ||
+  if [[ ! -x "$BINARY" || ! -x "$DEBUG_BINARY" || ! -x "$HOST_HELPER" || "$(cat "$BUILD/terminal-server.fingerprint" 2>/dev/null)" != "$(server_fingerprint)" ||
         ! -f "$BUILD/vt/lib/libghostty-vt.dylib" || "$(cat "$BUILD/vt.fingerprint" 2>/dev/null)" != "$(vt_fingerprint)" ]]; then
     echo "The terminal server build is missing or stale. Run just terminal-server-build." >&2
     exit 1
@@ -92,8 +94,18 @@ SERVER_FINGERPRINT="$(server_fingerprint)"
 # The fingerprint is the server's build identity: the app offers a restart when a running server reports another.
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
   -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" .)
+(cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false -tags ibudo_debug \
+  -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server-debug.new" .)
 mkdir -p "$APP/Contents/MacOS"
 cp "$SERVER/Info.plist" "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+rsync -a --delete "$ROOT/Ibudo/tool-integrations/" "$APP/Contents/Resources/tool-integrations/"
+# Build the native tool client from the same Go sources as the server ingress.
+(cd "$ROOT/RemoteHelpers/ibudo-remote" && CGO_ENABLED=0 GOTOOLCHAIN="$toolchain" \
+  go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$BUILD/host-tool-helper.new" ./cmd/ibudo-remote)
+chmod 0755 "$BUILD/host-tool-helper.new"
+mv "$BUILD/host-tool-helper.new" "$HOST_HELPER"
 mv "$BUILD/terminal-server.new" "$BINARY"
+mv "$BUILD/terminal-server-debug.new" "$DEBUG_BINARY"
 printf '%s\n' "$SERVER_FINGERPRINT" > "$BUILD/terminal-server.fingerprint"
 printf '%s\n' "$BINARY"

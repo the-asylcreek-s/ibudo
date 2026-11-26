@@ -27,7 +27,7 @@ final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
       isDirectory: true)
     XCTAssertEqual(
       try AppDiagnosticsBootstrap.databasePathResolver(environment: environment).databaseURL(),
-      acceptanceRoot.appendingPathComponent("ibudo.sqlite"))
+      acceptanceRoot.appendingPathComponent("server.sqlite"))
 
     let signing = try SSHSecretInsertionSignedAcceptanceSigning.capture()
     XCTAssertEqual(signing.identifier, "com.ibudo.app.debug")
@@ -64,7 +64,7 @@ final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
     let sessionFactory = SSHSecretInsertionControlledSessionFactory(secretByteCount: secret.count)
     let adapter = GhosttyTerminalRuntimeAdapter(
       localServerSocketPath: "/nonexistent/ibudo-test.sock", sshSessionFactory: sessionFactory)
-    let fixture = try SSHSecretInsertionEvidenceRuntimeFixture(
+    let fixture = try await SSHSecretInsertionEvidenceRuntimeFixture(
       root: runtimeRoot,
       adapter: adapter,
       credentialID: credentialID,

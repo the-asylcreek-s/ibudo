@@ -14,8 +14,11 @@ enum LocalTerminalServer {
     let namespace =
       isRunningUnderXCTest
       ? "IbudoXCTest" : AppStorageNamespace.resolve(from: Bundle.main.infoDictionary)
-    let socketPath = URL.applicationSupportDirectory
-      .appendingPathComponent(namespace, isDirectory: true)
+    let root = !isRunningUnderXCTest
+      ? (try? AppDiagnosticsBootstrap.databasePathResolver().databaseURL().deletingLastPathComponent())
+      : nil
+    let socketPath = (root ?? URL.applicationSupportDirectory
+      .appendingPathComponent(namespace, isDirectory: true))
       .appendingPathComponent("server/server.sock")
       .path
     return LocalServerService(socketPath: socketPath)

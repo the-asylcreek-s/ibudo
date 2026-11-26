@@ -65,6 +65,7 @@ final class SSHSecretInsertionRuntimeComposition {
         SSHSecretInsertionPaneIdentity?
     let readProfile: @MainActor (UUID) -> SSHSecretInsertionProfileState
     let readCredentialLinks: @MainActor (UUID) throws -> [SSHSecretInsertionCredentialLink]
+    let verifyCredentialLink: @MainActor (SSHSecretInsertionTarget) async -> Bool
     let processSnapshot: @MainActor (PaneContentID) -> SSHSecretInsertionProcessState?
     let isFocusRealized: @MainActor (PaneContentID, AnyObject) -> Bool
     let supportsDelivery: @MainActor (PaneContentID, SSHProcessGeneration) -> Bool
@@ -88,6 +89,7 @@ final class SSHSecretInsertionRuntimeComposition {
       readProfile: @escaping @MainActor (UUID) -> SSHSecretInsertionProfileState,
       readCredentialLinks:
         @escaping @MainActor (UUID) throws -> [SSHSecretInsertionCredentialLink],
+      verifyCredentialLink: @escaping @MainActor (SSHSecretInsertionTarget) async -> Bool,
       processSnapshot:
         @escaping @MainActor (PaneContentID) -> SSHSecretInsertionProcessState?,
       isFocusRealized: @escaping @MainActor (PaneContentID, AnyObject) -> Bool,
@@ -111,6 +113,7 @@ final class SSHSecretInsertionRuntimeComposition {
       self.resolvePane = resolvePane
       self.readProfile = readProfile
       self.readCredentialLinks = readCredentialLinks
+      self.verifyCredentialLink = verifyCredentialLink
       self.processSnapshot = processSnapshot
       self.isFocusRealized = isFocusRealized
       self.supportsDelivery = supportsDelivery
@@ -214,14 +217,17 @@ final class SSHSecretInsertionRuntimeComposition {
         guard let self else { return false }
         prepared = await self.dependencies.prepareDelivery(
           captured.target.paneContentID, captured.target.processGeneration, purpose)
-        return prepared != nil
-          && self.resolve(
+        guard prepared != nil,
+          await self.dependencies.verifyCredentialLink(captured.target)
+        else { return false }
+        return self.resolve(
             purpose, window: self.dependencies.resolveWindow(), requiresRealizedFocus: true,
             allowingInFlight: captured.target) == captured
       },
       deliver: { [weak self] target, bytes in
         guard let self,
           await self.dependencies.awaitPostRetrievalReadiness(),
+          await self.dependencies.verifyCredentialLink(target),
           self.resolve(
             purpose,
             window: self.dependencies.resolveWindow(),
@@ -375,21 +381,18 @@ extension SSHSecretInsertionRuntimeComposition {
           }
         },
         readProfile: { profileID in
-          do {
-            guard let result = try inputs.ssh.readLocalCredentialProfile(profileID) else {
-              return .missing
-            }
-            guard case .valid = result else { return .invalid }
-            return .valid
-          } catch {
-            return .missing
-          }
+          inputs.ssh.profileSnapshot().contains { $0.id == profileID } ? .valid : .missing
         },
         readCredentialLinks: { profileID in
-          try inputs.ssh.credentialReferences(profileID).map {
-            SSHSecretInsertionCredentialLink(
-              purpose: $0.purpose,
-              credentialID: $0.reference.id)
+          inputs.ssh.profileSnapshot().first { $0.id == profileID }?.credentialLinks.map {
+            SSHSecretInsertionCredentialLink(purpose: $0.purpose, credentialID: $0.credentialID)
+          } ?? []
+        },
+        verifyCredentialLink: { target in
+          guard case .valid(let profile) = try? await inputs.ssh.readLocalCredentialProfile(target.profileID)
+          else { return false }
+          return profile.credentialLinks.contains {
+            $0.purpose == target.purpose && $0.credentialID == target.credentialID
           }
         },
         processSnapshot: { paneID in

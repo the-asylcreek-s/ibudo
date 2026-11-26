@@ -1,22 +1,20 @@
 import Foundation
 import IbudoAppShell
+import IbudoCore
+import IbudoServices
 import IbudoStorage
 
 enum StorageLaunchBootstrap {
   static func bootstrap(
     bootstrapper: DatabaseBootstrapper,
-    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    deferSummaryToOwner: Bool = false
   ) throws -> DatabaseBootstrapResult {
     do {
       let result = try bootstrapper.bootstrap()
-      let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
-      let detail = summaryDetail(summary)
-
-      switch result.recoveryState {
-      case .opened:
-        recorder.record(.storageBootstrapOpened(detail))
-      case .recovered:
-        recorder.record(.storageBootstrapRecovered(detail))
+      if !deferSummaryToOwner {
+        let summary = try DatabaseSummaryStore(database: result.database).launchSummary()
+        recordSummary(summaryDetail(summary), recovery: result.recoveryState, recorder: recorder)
       }
       return result
     } catch {
@@ -26,6 +24,49 @@ enum StorageLaunchBootstrap {
         throw error
       }
       fatalError("Storage bootstrap failed: \(detail)")
+    }
+  }
+
+  static func openClient(
+    beside hostDatabaseURL: URL, hostGeneration: String? = nil, importLegacy: Bool = true,
+    recorder: AppLifecycleRecording
+  ) throws -> AppDatabase {
+    try ClientDatabase.open(
+      beside: hostDatabaseURL, hostGeneration: hostGeneration, importLegacy: importLegacy
+    ) { backupURL in
+      recorder.record(.storageBootstrapRecovered("database=client backup=\(backupURL.lastPathComponent)"))
+    }
+  }
+
+  @MainActor
+  static func recordOwnerSummary(
+    status: ServerStorageStatus, clientDatabase: AppDatabase, recorder: AppLifecycleRecording
+  ) {
+    do {
+      let clientSummary = try DatabaseSummaryStore(clientDatabase: clientDatabase).launchSummary()
+      let detail = [
+        "schema_version=\(status.schemaVersion)",
+        "applied_migrations=\(status.appliedMigrationVersions.count)",
+        "tables=\(status.tableCount)",
+        "viewer_schema_version=\(clientSummary.schemaVersion)",
+        "viewer_tables=\(clientSummary.tableCount)",
+      ].joined(separator: " ")
+      if status.recovered == true {
+        recorder.record(.storageBootstrapRecovered(detail))
+      } else {
+        recorder.record(.storageBootstrapOpened(detail))
+      }
+    } catch {
+      recorder.record(.warning("server.storage_status.read_failed " + failureDetail(error)))
+    }
+  }
+
+  private static func recordSummary(
+    _ detail: String, recovery: DatabaseRecoveryState, recorder: AppLifecycleRecording
+  ) {
+    switch recovery {
+    case .opened: recorder.record(.storageBootstrapOpened(detail))
+    case .recovered: recorder.record(.storageBootstrapRecovered(detail))
     }
   }
 

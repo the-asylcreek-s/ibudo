@@ -4,6 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoServices
 import IbudoStorage
 
 extension IbudoRuntime {
@@ -24,9 +25,7 @@ extension IbudoRuntime {
       services: { [weak self] in await self?.diagnosticsServices() ?? ActivityDiagnosticsServices() },
       history: { [weak self] in self?.terminalRuntimeRegistry.remoteToolDiagnostics ?? [] },
       readDatabase: { [weak self] in
-        guard let self, let metadata = self.diagnosticsStorageMetadata else { return nil }
-        return try await DatabaseSummaryStore(database: database).diagnostics(
-          recoveryState: metadata.recovery, pendingMigrationVersions: metadata.pending)
+        try await self?.readStorageDiagnostics?()
       },
       readFailures: { [activityEventStore] in try await activityEventStore.failedDiagnostics() },
       writer: { [weak self] in self?.diagnosticsWriter?.healthSnapshot() },
@@ -37,9 +36,31 @@ extension IbudoRuntime {
       })
   }
 
-  func installActivityDiagnostics(storage: DatabaseBootstrapResult,
-                                  writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan) {
-    diagnosticsStorageMetadata = (storage.recoveryState, storage.pendingMigrations.map(\.version))
+  func installActivityDiagnostics(
+    storage: DatabaseBootstrapResult? = nil, writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan,
+    ownerService: ServerSessionService? = nil, clientDatabase: AppDatabase? = nil
+  ) {
+    if let ownerService, let clientDatabase {
+      let client = ownerService.client
+      let clientSummary = DatabaseSummaryStore(clientDatabase: clientDatabase)
+      readStorageDiagnostics = {
+        let status = try await ServerStorageStatus.read(
+          client: client, owner: ownerService.identity, includeRowCounts: true)
+        let clientCounts = try await clientSummary.rowCounts()
+        return DatabaseDiagnosticsReport(
+          schemaVersion: status.schemaVersion, appliedMigrationVersions: status.appliedMigrationVersions,
+          pendingMigrationVersions: [],
+          rowCounts: (status.rowCounts ?? [:]).merging(clientCounts) { _, clientCount in clientCount },
+          recoveryState: status.recovered == true ? .recovered : .opened)
+      }
+    } else if let storage {
+      let fixture = DatabaseSummaryStore(database: storage.database)
+      let recovery = storage.recoveryState
+      let pending = storage.pendingMigrations.map(\.version)
+      readStorageDiagnostics = {
+        try await fixture.diagnostics(recoveryState: recovery, pendingMigrationVersions: pending)
+      }
+    }
     diagnosticsWriter = writer
     let mode: ActivityDiagnosticsRestore.Mode
     switch restorePlan.mode {

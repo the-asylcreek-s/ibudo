@@ -5,13 +5,13 @@ import IbudoDiagnostics
 import IbudoStorage
 
 struct GitHubWorkflowActivityRecorder {
-  let store: ActivityEventStore
+  let store: (any ActivityEventSink)?
   let traceRecorder: RuntimeTraceRecorder
 
   func begin(actionID: ActionID, context: ActivityEventContext = ActivityEventContext(),
     displayName: String? = nil) -> String {
     let operationID = UUID().uuidString
-    _ = try? store.append(
+    try? store?.submit(
       ActivityEventDraft(
         id: operationID, category: .github, eventType: "\(actionID.rawValue).started",
         severity: .info, status: .started, summary: "\(Self.actionName(actionID)) started.",
@@ -29,17 +29,15 @@ struct GitHubWorkflowActivityRecorder {
     diagnosticCode: String? = nil
   ) {
     let presentation = Self.presentation(for: outcome)
-    let displayName = (try? store.event(id: operationID))?.draft.metadata["display_name"]
-    _ = try? store.reclassify(
-      GitHubActivityEventReclassification(
-        eventID: operationID, eventType: "\(actionID.rawValue).\(outcome.rawValue)",
+    try? store?.submitReclassification(
+      ActivityEventReclassification(
+        eventID: operationID, expectedCategory: .github, eventType: "\(actionID.rawValue).\(outcome.rawValue)",
         severity: presentation.severity, status: presentation.status,
         summary: "\(Self.actionName(actionID)): \(presentation.summary)", diagnosticCode: diagnosticCode,
         metadata: [
           "operation_id": .string(operationID), "result": .string(outcome.rawValue),
-          "display_name": displayName ?? .null,
         ]
-      ))
+      ), keepingDisplayName: true)
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "action.id": .string(actionID.rawValue), "operation.id": .string(operationID),
       "result": .string(outcome.rawValue),

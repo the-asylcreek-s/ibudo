@@ -17,12 +17,12 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     let metadata = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
       sourceType: NSPasteboard.PasteboardType.png.rawValue, conversion: .originalPNG)
     let captured = SSHImagePasteClipboard.capture(board)
-    XCTAssertEqual(captured, .png(bytes, metadata))
+    XCTAssertEqual(captured, .image(.init(bytes: bytes, metadata: metadata)))
     XCTAssertEqual(board.changeCount, change)
     XCTAssertEqual(board.string(forType: .string), "original")
     board.clearContents()
     board.setString("later", forType: .string)
-    XCTAssertEqual(captured, .png(bytes, metadata))
+    XCTAssertEqual(captured, .image(.init(bytes: bytes, metadata: metadata)))
   }
 
   func testTextAndPlaintextFileURLsPassThroughAndMalformedImageIsRejectedWithoutMutation() {
@@ -42,7 +42,7 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     XCTAssertEqual(board.data(forType: .tiff), Data([1, 2]))
   }
 
-  func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() throws {
+  func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let original = try bitmap()
@@ -51,9 +51,16 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     let change = board.changeCount
     let offeredTypes = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
       conversion: .convertedToPNG).offeredTypes
-    guard case .png(let data, let metadata) = SSHImagePasteClipboard.capture(board) else {
-      return XCTFail("TIFF must be converted")
+    guard case .image(let image) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("TIFF must be captured")
     }
+    XCTAssertEqual(image.bytes, tiff)
+    XCTAssertEqual(board.changeCount, change)
+    XCTAssertEqual(board.data(forType: .tiff), tiff)
+    XCTAssertNil(board.data(forType: .png))
+    board.clearContents()
+    board.setString("later", forType: .string)
+    let data = try await image.pngData(isCurrent: { true })
     let decoded = try XCTUnwrap(NSBitmapImageRep(data: data))
     XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
     XCTAssertEqual(decoded.pixelsWide, 4)
@@ -64,31 +71,45 @@ final class SSHImagePasteClipboardTests: XCTestCase {
       decoded.getPixel(&actual, atX: x, y: 0)
       XCTAssertEqual(actual, [x * 85, 128, 64, x == 0 ? 0 : x == 1 ? 128 : 255])
     }
-    XCTAssertEqual(metadata.conversion, .convertedToPNG)
-    XCTAssertEqual(metadata.offeredTypes, offeredTypes)
-    XCTAssertEqual(metadata.sourceType, "public.tiff")
-    XCTAssertEqual(board.changeCount, change)
-    XCTAssertEqual(board.data(forType: .tiff), tiff)
-    XCTAssertNil(board.data(forType: .png))
-    board.clearContents()
-    board.setString("later", forType: .string)
-    XCTAssertEqual(metadata.offeredTypes, offeredTypes)
+    XCTAssertEqual(image.metadata.conversion, .convertedToPNG)
+    XCTAssertEqual(image.metadata.offeredTypes, offeredTypes)
+    XCTAssertEqual(image.metadata.sourceType, "public.tiff")
   }
 
-  func testMalformedRepresentationDoesNotHideUsableJPEG() throws {
+  func testMalformedRepresentationDoesNotHideUsableJPEG() async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     board.setData(Data([1, 2]), forType: .tiff)
     let jpeg = try XCTUnwrap(bitmap().representation(using: .jpeg, properties: [:]))
     board.setData(jpeg, forType: .init("public.jpeg"))
-    guard case .png(let data, let metadata) = SSHImagePasteClipboard.capture(board) else {
-      return XCTFail("JPEG must be converted")
+    guard case .image(let image) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("JPEG must be captured")
     }
+    let data = try await image.pngData(isCurrent: { true })
     let decoded = try XCTUnwrap(NSBitmapImageRep(data: data))
     XCTAssertEqual(decoded.pixelsWide, 4)
     XCTAssertEqual(decoded.pixelsHigh, 2)
-    XCTAssertEqual(metadata.sourceType, "public.jpeg")
-    XCTAssertEqual(metadata.conversion, .convertedToPNG)
+    XCTAssertEqual(image.metadata.sourceType, "public.jpeg")
+    XCTAssertEqual(image.metadata.conversion, .convertedToPNG)
+  }
+
+  func testConversionDiscardsPNGWhenThePaneBecomesStale() async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setData(try bitmap().representation(using: .tiff, properties: [:]), forType: .tiff)
+    guard case .image(let image) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("TIFF must be captured")
+    }
+    var checks = 0
+    do {
+      _ = try await image.pngData {
+        checks += 1
+        return checks == 1
+      }
+      XCTFail("Stale pane received converted PNG")
+    } catch is CancellationError {
+      XCTAssertEqual(checks, 2)
+    }
   }
 
   private func bitmap() throws -> NSBitmapImageRep {

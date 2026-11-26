@@ -4,6 +4,16 @@ import IbudoStorage
 
 @MainActor
 enum SessionLayoutObserver {
+  static func accepts(
+    _ read: ServerServiceResult<ServerSessionService.ReadResult>, after identity: ServerIdentity,
+    lineage: ServerSessionService.Lineage, allowsEpochChange: Bool
+  ) -> Bool {
+    if read.cursor.identity == identity { return read.value.lineage == lineage }
+    return allowsEpochChange && read.cursor.identity.serverID == identity.serverID
+      && read.value.lineage?.databaseGeneration == lineage.databaseGeneration
+      && read.value.lineage?.resetCounter == 0
+  }
+
   static func start(
     service: ServerSessionService, cursor initialCursor: ServerChangeCursor,
     lineage: ServerSessionService.Lineage, coordinator: SessionPersistenceCoordinator,
@@ -13,23 +23,30 @@ enum SessionLayoutObserver {
   ) -> Task<Void, Never> {
     Task { [weak coordinator] in
       var cursor = initialCursor
+      var currentLineage = lineage
       while !Task.isCancelled, isCurrent(), coordinator?.observedLayoutRevision != nil {
         do {
-          let wake = try await service.client.waitForChanges(after: cursor)
+          do {
+            let wake = try await service.client.waitForChanges(after: cursor)
+            if wake == cursor { continue }
+          } catch ServerServiceError.staleIdentity where service.client.hasPinnedLocalOwner {
+            // A revision cursor is local to its process. Read a new snapshot.
+          }
           try Task.checkCancellation()
           guard isCurrent(), let previousRevision = coordinator?.observedLayoutRevision else { return }
-          if wake == cursor { continue }
 
           let read = try await service.read()
           try Task.checkCancellation()
           guard isCurrent(), let coordinator else { return }
-          guard read.cursor.identity == initialCursor.identity, read.value.lineage == lineage else {
-            throw ServerServiceError.staleIdentity
-          }
+          guard let nextLineage = read.value.lineage,
+            accepts(read, after: cursor.identity, lineage: currentLineage,
+                    allowsEpochChange: service.client.hasPinnedLocalOwner)
+          else { throw ServerServiceError.staleIdentity }
           if try await coordinator.reconcileObservedLayout(
             read.value, previousRevision: previousRevision, isCurrent: isCurrent, install: install
           ) {
             cursor = read.cursor
+            currentLineage = nextLineage
           }
         } catch {
           guard !Task.isCancelled, isCurrent() else { return }

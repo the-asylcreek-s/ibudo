@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,48 +39,61 @@ type hostResponse struct {
 }
 
 type hostInfo struct {
-	DeviceKind     string   `json:"deviceKind,omitempty"`
-	Hostname       string   `json:"hostname"`
-	Home           string   `json:"home"`
-	OS             string   `json:"os"`
-	Methods        []string `json:"methods"`
-	DirectOwnerGUI bool     `json:"directOwnerGUI"`
-	HostDefaults   bool     `json:"hostDefaults"`
-	SessionCleanup bool     `json:"sessionLayoutCleanup,omitempty"`
+	DeviceKind         string            `json:"deviceKind,omitempty"`
+	Hostname           string            `json:"hostname"`
+	Home               string            `json:"home"`
+	OS                 string            `json:"os"`
+	Methods            []string          `json:"methods"`
+	Tools              map[string]string `json:"tools,omitempty"`
+	ServerOwnedStorage bool              `json:"serverOwnedStorage"`
+	DirectOwnerGUI     bool              `json:"directOwnerGUI"`
+	HostDefaults       bool              `json:"hostDefaults"`
+	SessionCleanup     bool              `json:"sessionLayoutCleanup,omitempty"`
+	WhenLastPaneExits  string            `json:"whenLastPaneExits"`
 }
 
 type hostServices struct {
-	deviceKind     string
-	owner          *server
-	identity       hostIdentity
-	git            *hostGit
-	storage        *hostStorage
-	sshExchanges   *sshExchanges
-	snippets       *hostExchanges
-	sessions       *hostExchanges
-	sessionMu      sync.Mutex
-	sessionCounter uint64
-	sessionResets  uint64
-	activity       *hostActivity
-	trace          *hostTrace
-	mu             sync.Mutex
-	revision       uint64
-	changed        chan struct{}
+	terminalPolicyPath string
+	deviceKind         string
+	owner              *server
+	uploads            hostUploads
+	identity           hostIdentity
+	git                *hostGit
+	githubRunners      sync.Map
+	storage            *hostStorage
+	storageRetry       sync.Mutex
+	sshExchanges       *sshExchanges
+	snippets           *hostExchanges
+	sessions           *hostExchanges
+	sessionMu          sync.Mutex
+	sessionCounter     uint64
+	sessionResets      uint64
+	activity           *hostActivity
+	trace              *hostTrace
+	mu                 sync.Mutex
+	revision           uint64
+	changed            chan struct{}
 
 	remoteServers *remoteServers
 }
 
-func newHostServices(dir, epoch string) (*hostServices, error) {
+func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, error) {
 	id, err := loadHostIdentity(dir)
 	if err != nil {
 		return nil, err
 	}
-	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: newHostStorage(dir, id)}
+	h := &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), snippets: newHostExchanges(), sessions: newHostExchanges(), storage: newHostStorage(dir, len(macStorage) > 0 && macStorage[0])}
 	h.deviceKind = hostDeviceKind()
+	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = newHostActivity(h.storage, h.identity)
 	h.trace = newHostTrace(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
-	_ = h.activity.storageReady(context.Background())
+	if h.storage.startupError == nil {
+		if err := h.activity.storageReady(context.Background()); err != nil {
+			h.storage.startupError = errStorageUnavailable
+		}
+	}
+	h.recoverGitHubMutationsAtStartup()
 	return h, nil
 }
 
@@ -106,6 +121,14 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if h != nil {
 			h.trace.serviceFailure(req.Method, req.ID, code, time.Since(started))
 		}
+		switch code {
+		case string(errStorageBusy):
+			message = "Another process is using workspace storage. Retry when it is available."
+		case string(errStorageSchemaTooOld):
+			message = "Open the previous version of Ibudo once to upgrade this database."
+		case string(errStorageSchemaTooNew):
+			message = "This database is from a newer version of Ibudo. Update Ibudo to open it."
+		}
 		response.Error = &hostServiceError{Code: code, Message: message}
 		return response
 	}
@@ -119,22 +142,50 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	if req.ID == "" || len(req.ID) > 128 || len(req.Payload) > hostPayloadLimit {
 		return fail("invalid_request", "Invalid host service request.")
 	}
-	if req.Method != "server.info" && (req.Identity == nil || *req.Identity != h.identity) {
-		return fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
-	}
-	if req.Identity != nil && *req.Identity != h.identity {
-		return fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
+	if req.Identity == nil && req.Method != "server.info" || req.Identity != nil && *req.Identity != h.identity {
+		response = fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
+		response.Error.Phase = "before_execution"
+		return response
 	}
 	var result any
 	switch req.Method {
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "changes.wait", "storage.bind", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		info.Methods = append(info.Methods, sshCredentialOwnerMethods...)
+		if h.githubReader() != nil {
+			info.Methods = append(info.Methods, hostGitHubReadMethods...)
+		}
+		if h.githubMutator() != nil {
+			info.Methods = append(info.Methods, hostGitHubMutationMethods...)
+		}
+		if h.owner != nil {
+			info.Methods = append(info.Methods, hostUploadMethods...)
+			info.Methods = append(info.Methods, "files.paste.begin", "files.paste.finish")
+			info.Methods = append(info.Methods, "tools.read", "tools.action")
+			info.Tools = discoverHostTools()
+		}
 		if h.remoteServers != nil {
 			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename")
 		}
+		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
+		info.WhenLastPaneExits = policy.WhenLastPaneExits
+		if info.WhenLastPaneExits == "" {
+			info.WhenLastPaneExits = defaultLastPaneExit
+		}
 		result = info
+	case "terminal.policy.set":
+		if !directOwnerGUI(ctx) {
+			return fail("local_owner_required", "Terminal policy requires the direct owning GUI.")
+		}
+		if _, err := decodeTerminalPolicy(req.Payload); err != nil {
+			return fail("invalid_request", "Invalid terminal policy.")
+		}
+		if err := saveTerminalPolicy(h.terminalPolicyPath, req.Payload); err != nil {
+			return fail("terminal_policy_unavailable", "Could not save the terminal policy.")
+		}
+		result = struct{}{}
 	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename":
 		var failure remoteServerFailure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
@@ -146,33 +197,32 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if req.Method != "servers.list" {
 			response.Revision = h.currentRevision()
 		}
-	case "storage.bind":
+	case "storage.status":
 		if !directOwnerGUI(ctx) {
-			return fail("local_owner_required", "Storage binding requires the direct owning GUI.")
+			return fail("local_owner_required", "Storage status requires the direct owning GUI.")
 		}
-		var binding hostStorageBinding
-		if decodeSSHRequest(req.Payload, &binding) != nil {
-			return fail("invalid_request", "Invalid storage binding.")
+		var code string
+		result, code = h.storageStatus(ctx, req.Payload)
+		if code != "" {
+			return fail(code, "Storage status: "+code)
 		}
-		h.sessionMu.Lock()
-		err := errStorageBootstrapRequired
-		if h.storage != nil {
-			err = h.storage.bind(ctx, binding)
-		}
-		h.sessionMu.Unlock()
-		if err != nil {
-			return fail("storage_bootstrap_required", "Native storage bootstrap must complete first.")
-		}
-		_ = h.activity.storageReady(ctx)
-		h.invalidate()
-		response.Revision = h.currentRevision()
-		result = struct{}{}
-
 	case "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch":
 		var code string
-		result, code = h.git.execute(ctx, req.Method, req.Payload)
+		result, code = h.git.execute(ctx, req.Method, req.Payload, !directOwnerGUI(ctx))
 		if code != "" {
 			return fail(code, "Git service: "+code)
+		}
+	case "github.mutation.begin", "github.mutation.progress", "github.mutation.complete", "github.mutation.listUnfinished", "github.mutation.recover":
+		var code string
+		result, code = h.executeGitHubMutation(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "GitHub mutation: "+code)
+		}
+	case "tools.read", "tools.action":
+		var code string
+		result, code = h.executeTools(req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Host tools: "+code)
 		}
 	case "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply":
 		var code string
@@ -211,7 +261,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 	case "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release":
 		var code string
-		result, code = h.executeSSHExchange(req.Method, req.Payload)
+		result, code = h.executeSSHExchange(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "SSH exchange: "+code)
 		}
@@ -228,6 +278,29 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code != "" {
 			return fail(code, "Session exchange: "+code)
 		}
+	case "ssh.credentials.profile", "ssh.credentials.references", "ssh.credentials.preflight",
+		"ssh.credentials.create", "ssh.credentials.update", "ssh.credentials.unlink", "ssh.credentials.delete",
+		"ssh.credentials.deleteInvalid", "ssh.credentials.advanceUpdatedAt", "ssh.credentials.pending.record",
+		"ssh.credentials.pending.upperBound", "ssh.credentials.pending.page", "ssh.credentials.pending.prepare",
+		"ssh.credentials.pending.complete", "ssh.credentials.pending.discard":
+		if !directOwnerGUI(ctx) {
+			return fail("local_owner_required", "SSH credential metadata requires the direct owning GUI.")
+		}
+		var code string
+		result, code = h.executeSSHCredentials(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH credential metadata: "+code)
+		}
+		response.Revision = h.currentRevision()
+	case "activity.append", "activity.reclassify":
+		if !directOwnerGUI(ctx) {
+			return fail("local_owner_required", "Activity writes require the direct owning GUI.")
+		}
+		if code := h.activity.executeOwnerWrite(ctx, req.Method, req.Payload); code != "" {
+			return fail(code, "Activity service: "+code)
+		}
+		response.Revision = h.invalidate()
+		result = struct{}{}
 	case "activity.history", "activity.get", "activity.health":
 		var code string
 		result, code = h.activity.execute(ctx, req.Method, req.Payload)
@@ -242,6 +315,24 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 	case "ports.scan":
 		result = scanHostPorts(ctx)
+	case "files.paste.begin", "files.paste.finish":
+		if h.owner == nil {
+			return fail("unavailable", "Host paste is unavailable.")
+		}
+		var code string
+		result, code = h.executePaste(ctx, strings.TrimPrefix(req.Method, "files.paste."), req.Payload)
+		if code != "" {
+			return fail(code, "Paste service: "+code)
+		}
+	case "files.upload.destination", "files.upload.begin", "files.upload.append", "files.upload.commit", "files.upload.status", "files.upload.cancel", "files.upload.release":
+		if h.owner == nil {
+			return fail("unavailable", "Host uploads are unavailable.")
+		}
+		var code string
+		result, code = h.executeUpload(ctx, strings.TrimPrefix(req.Method, "files.upload."), req.Payload)
+		if code != "" {
+			return fail(code, "Upload service: "+code)
+		}
 	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":
 		var code string
 		result, code = h.executeFiles(ctx, req.Method, req.Payload)
@@ -274,7 +365,18 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		response.Revision = h.currentRevision()
 		result = struct{}{}
 	default:
-		return fail("unsupported_method", "This server does not support the requested method.")
+		reader := h.githubReader()
+		if reader == nil || !slices.Contains(hostGitHubReadMethods, req.Method) {
+			return fail("unsupported_method", "This server does not support the requested method.")
+		}
+		var code string
+		result, code = reader.ReadGitHub(ctx, req.Method, req.Payload)
+		if code == "authenticationRequired" {
+			return fail(code, "GitHub authentication is required on the repository owner.")
+		}
+		if code != "" {
+			return fail(code, "GitHub read failed.")
+		}
 	}
 	if ctx.Err() != nil {
 		return fail("cancelled", "The read was cancelled.")

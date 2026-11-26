@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -16,9 +17,10 @@ final class TerminalExitRouter {
   private let registry: TerminalRuntimeRegistry
   private let bootstrap: TerminalRuntimeBootstrap
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
-  private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  private var lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  private let fallbackCWD: String
   private let runtimeTraceRecorder: RuntimeTraceRecorder
-  private let activityEventStore: ActivityEventStore?
+  private let activityEventStore: (any ActivityEventSink)?
   private let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   private let focusPane: PaneFocusHandler
 
@@ -29,7 +31,8 @@ final class TerminalExitRouter {
     bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore? = nil,
+    fallbackCWD: String = NSHomeDirectory(),
+    activityEventStore: (any ActivityEventSink)? = nil,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -54,17 +57,54 @@ final class TerminalExitRouter {
     self.bootstrap = bootstrap
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.lastPaneExitPolicy = lastPaneExitPolicy
+    self.fallbackCWD = fallbackCWD
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.focusPane = focusPane
   }
 
+  func withForwardedExitPolicy(
+    for paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
+    handshake: ServerHandshake, perform: @escaping @MainActor (TerminalLastPaneExitPolicy?) -> Void
+  ) {
+    guard handshake.info.methods.contains("terminal.policy.set"),
+      let exit = context(for: paneID), exit.paneCount == 1, !exit.closePending,
+      !(exit.isSavedSSHProfile && report.status == .exited(code: 255))
+    else {
+      perform(lastPaneExitPolicy)
+      return
+    }
+    Task {
+      let current: ServerHandshake
+      do {
+        current = try await service.client.handshake(expectedServerID: service.serverID)
+      } catch ServerServiceError.staleIdentity {
+        perform(nil)
+        return
+      } catch {
+        // A transient read failure uses the last policy read from this server, so the exit is not dropped.
+        perform(lastPaneExitPolicy)
+        return
+      }
+      guard current.cursor.identity == service.identity else {
+        perform(nil)
+        return
+      }
+      let policy = current.info.whenLastPaneExits ?? .default
+      lastPaneExitPolicy = policy
+      perform(policy)
+    }
+  }
+
   func handleExit(paneContentID: PaneContentID, status: TerminalProcessExitStatus) {
     handleExit(paneContentID: paneContentID, report: .statusOnly(status))
   }
 
-  func handleExit(paneContentID: PaneContentID, report: TerminalProcessExitReport) {
+  func handleExit(
+    paneContentID: PaneContentID, report: TerminalProcessExitReport,
+    policy: TerminalLastPaneExitPolicy? = nil
+  ) {
     registry.recordSSHProcessExit(paneContentID, report: report)
     guard let exitContext = context(for: paneContentID) else {
       registry.processExited(paneContentID, report: report)
@@ -89,7 +129,7 @@ final class TerminalExitRouter {
       return
     }
 
-    switch lastPaneExitPolicy {
+    switch policy ?? lastPaneExitPolicy {
     case .newTerminal:
       replaceExitedPane(exitContext, report: report)
     case .closeWorkspaceTab:
@@ -254,7 +294,7 @@ final class TerminalExitRouter {
     let ownerStore = exitContext.store
     switch ownerStore.replaceExitedTerminalWithFreshTerminal(
       paneContentID: exitContext.paneContentID,
-      requestedCWD: exitContext.effectiveCWD ?? NSHomeDirectory()
+      requestedCWD: exitContext.effectiveCWD ?? fallbackCWD
     ) {
     case .replaced(_, let newPaneContentID):
       TerminalActivityEventRecorder.recordProcessExitReplacedPane(
@@ -309,7 +349,7 @@ final class TerminalExitRouter {
           removedTerminalPaneIDs: [exitContext.paneContentID]
         )
       )
-    case .paneNotFound, .notTerminal:
+    case .paneNotFound, .notTerminal, .duplicatePaneContentID:
       registry.processExited(exitContext.paneContentID, report: report)
       return
     }

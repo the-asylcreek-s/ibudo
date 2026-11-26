@@ -30,6 +30,9 @@ public enum GitHubCreateExecutionFailure: Equatable, Sendable {
   case rejected(String)
   case metadataUpdateFailed(String)
   case persistenceFailed
+  case ownerMetadataIncomplete(String?)
+  case ownerUpgradeRequired
+  case ownerOperationExcluded
 }
 
 public struct GitHubCreateExecutionResult: Equatable, Sendable {
@@ -71,6 +74,7 @@ public final class GitHubCreateService: @unchecked Sendable {
   private let readConsequence: ReadConsequence?
   private let githubService: GitHubService
   private let timeout: TimeInterval
+  private let ownerMutation: GitHubOwnerMutationWorkflow?
 
   public init(
     executor: any GitHubHTTPExecuting, gitRunner: GitCommandRunning,
@@ -78,7 +82,8 @@ public final class GitHubCreateService: @unchecked Sendable {
     observeLocal: @escaping ObserveLocal, observeHead: @escaping ObserveHead,
     readConsequence: ReadConsequence? = nil,
     refreshLocalTruth: @escaping RefreshApplied,
-    refreshApplied: @escaping RefreshApplied, timeout: TimeInterval = 30
+    refreshApplied: @escaping RefreshApplied, timeout: TimeInterval = 30,
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil
   ) {
     self.gitRunner = gitRunner
     self.operationQueue = operationQueue
@@ -90,6 +95,7 @@ public final class GitHubCreateService: @unchecked Sendable {
     self.readConsequence = readConsequence
     self.githubService = GitHubService(executor: executor, timeout: timeout)
     self.timeout = timeout
+    self.ownerMutation = ownerMutation
   }
 
   public func authorize(
@@ -118,6 +124,11 @@ public final class GitHubCreateService: @unchecked Sendable {
           operationID: operationID)
       }
     }
+    if let ownerMutation, authorization.input.localRepositoryID.endpoint == .local {
+      return await submitToOwner(
+        ownerMutation, authorization: authorization, title: title, body: body,
+        draft: draft, metadata: metadata, operationID: operationID)
+    }
     guard
       let durableHead = try? GitHubHeadRefIdentity(
         repositoryID: authorization.input.headRepositoryID,
@@ -137,7 +148,9 @@ public final class GitHubCreateService: @unchecked Sendable {
 
     var pushed = false
     do {
-      guard try await revalidate(authorization) else {
+      let duplicate = GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub == nil
+        ? try await consequenceExists(authorization) : false
+      guard !duplicate, try await revalidate(authorization) else {
         try await operationCoordinator.completeActive(record, outcome: .notApplied)
         return GitHubCreateExecutionResult(failure: .staleContext)
       }
@@ -224,8 +237,60 @@ public final class GitHubCreateService: @unchecked Sendable {
     return nil
   }
 
+  private func submitToOwner(
+    _ owner: GitHubOwnerMutationWorkflow, authorization: GitHubCreateAuthorization,
+    title: String, body: Data, draft: Bool, metadata: GitHubCreatePullRequestMetadata,
+    operationID: String
+  ) async -> GitHubCreateExecutionResult {
+    let input = authorization.input
+    guard let localRef = input.localFullRef, let body = String(data: body, encoding: .utf8)
+    else { return .init(failure: .staleContext) }
+    let plan: ServerGitHubMutation.Create.Publish.Plan = switch authorization.publishPlan {
+    case .none: .none
+    case .push: .push
+    case .publish: .publish
+    }
+    do {
+      let status = try await owner.submit(
+        .create(.init(
+          baseRef: "refs/heads/\(input.baseRefName)",
+          headRepository: input.headRepositoryID.nameWithOwner,
+          headRemote: input.upstream?.remoteName ?? input.selectedRemote?.remoteName,
+          head: .init(fullRef: input.headFullRef, objectID: input.localHeadObjectID.rawValue),
+          localRef: localRef.hasPrefix("refs/heads/") ? localRef : input.headFullRef,
+          sourceRef: localRef, title: title, body: body, draft: draft, metadata: metadata,
+          publish: .init(plan: plan, expectedRemoteHead: authorization.liveHead.objectID))),
+        repository: input.baseRepositoryID, checkout: input.localRepositoryID,
+        operationID: operationID, validate: { try await self.revalidate(authorization) })
+      let outcome = status.mutationOutcome
+      if outcome == .applied {
+        await refreshApplied(authorization)
+        return .init(
+          outcome: outcome,
+          failure: status.result?.metadataIncomplete == true
+            ? .ownerMetadataIncomplete(status.result?.message) : nil,
+          pushSucceeded: status.published, formDisposition: .clear)
+      }
+      if status.published, !Task.isCancelled { await refreshLocalTruth(authorization) }
+      return .init(outcome: outcome, pushSucceeded: status.published)
+    } catch ServerGitHubService.Failure.upgradeRequired {
+      return .init(failure: .ownerUpgradeRequired)
+    } catch GitHubOwnerMutationWorkflow.Failure.staleContext {
+      return .init(failure: .staleContext)
+    } catch GitHubOwnerMutationWorkflow.Failure.legacyExcluded,
+      GitHubOwnerMutationWorkflow.Failure.pendingReceipt
+    {
+      return .init(failure: .ownerOperationExcluded)
+    } catch ServerServiceError.remote(let code, _) where code == "busy" {
+      return .init(failure: .ownerOperationExcluded)
+    } catch ServerGitHubService.Failure.unconfirmed {
+      return .init(outcome: .unresolved)
+    } catch {
+      return .init(failure: .createNotStarted)
+    }
+  }
+
   private func revalidate(_ authorization: GitHubCreateAuthorization) async throws -> Bool {
-    guard try await consequenceExists(authorization) == false else { return false }
     let local = try await observeLocal()
     let live = try await observeHead(
       authorization.input.headRepositoryID, authorization.input.headFullRef)

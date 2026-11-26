@@ -13,12 +13,16 @@ detaches the viewer; it does not terminate the shell.
   viewers, the next attach takes ownership and applies its requested grid.
   Further attachments use the current grid. A successful attach sends a
   `snapshot` followed by a `status`, both carrying the grid and the attaching
-  viewer's `sizeOwner`. Startup cwd/environment apply only on creation, as
-  does optional `scrollbackLimit`: Ghostty's
-  `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
-  10,000,000, and optional `scrollbackLimitLines`: Ghostty's
-  `scrollback-limit-lines`, with no line limit when omitted. Whichever limit is
-  reached first trims history. Appearance defaults refresh before each attachment
+  viewer's `sizeOwner`. Startup cwd/environment and scrollback limits apply
+  only on creation. Attach requests without `hostDefaults` can supply
+  `scrollbackLimit` (bytes) and `scrollbackLimitLines` (lines) for the headless
+  emulator. The terminal policy supplies the limits when both fields are
+  omitted, and for all `hostDefaults` launches even if an older viewer sends
+  these fields. The owner app publishes its effective Ghostty limits, so
+  forwarded panes normally match the owner's own (Ghostty's default is
+  50,000,000 bytes). When no policy is published, or the policy omits a limit,
+  the server falls back to 10,000,000 bytes and unlimited lines.
+  Whichever limit is reached first trims history. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
@@ -97,6 +101,9 @@ The helper starts and updates the server:
   `outdated`, follows when that server reports another `build` than the helper's or
   reports `replaced`; macOS may refuse such a server protected folders such as Documents. A
   server that speaks another protocol is left alone and the helper exits with status 3.
+- `--ensure-at-login --storage-namespace <name>` starts the Mac namespace
+  before the GUI. A live helper without `serverOwnedStorage` stays running.
+  Login exits with status 3 and reports `storage_upgrade_required`.
 - `--restart` uses the same output. Before stopping an outdated or incompatible
   server, the helper runs the bundled executable directly with
   `--self-check --state-dir <dir>`, after confirming it runs from its application
@@ -239,12 +246,65 @@ A terminal-only v2 server responds `{"type":"error","message":"attach first",...
 to the service request. Clients classify this immediately as unsupported and
 close the connection. They do not restart that server or disturb its terminals.
 
+### Terminal policy
+
+The direct owning GUI publishes the entire policy with `terminal.policy.set`.
+The payload is the policy object and the result is `{}`. The request requires
+the pinned identity. Forwarded peers receive `local_owner_required`.
+`server.info.methods` includes `terminal.policy.set` and
+`server.info.whenLastPaneExits` reports the exit policy, defaulting to
+`new_terminal`. Launch settings are private to the owner.
+
+The server atomically replaces the private `terminal-policy.json` in
+`--state-dir`. Standalone owners can install the same file by atomically
+renaming it into place. Only `version: 1` is required.
+
+```json
+{
+  "version": 1,
+  "shell": "/bin/zsh",
+  "arguments": ["-i"],
+  "environment": {"EDITOR": "vim"},
+  "locale": "en_US.UTF-8",
+  "shellIntegration": true,
+  "scrollbackLimit": 10000000,
+  "scrollbackLimitLines": 2000,
+  "whenLastPaneExits": "close_workspace_tab"
+}
+```
+
+New `hostDefaults` terminals use the configured shell and arguments as a login
+shell. An optional `command` with the attach command schema takes precedence.
+An explicit locale clears inherited `LC_*` settings and sets `LANG`.
+Configured environment variables are then applied. Setting `shellIntegration`
+to `false` disables server zsh injection. When omitted, the server injects
+for its default zsh login launch if the integration assets are available.
+The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
+and defaults as their attach counterparts.
+The supported exit values are `new_terminal` and `close_workspace_tab`.
+
+Changes apply to new processes. Removing the file restores the original
+host defaults. An invalid file prevents new host-default launches until
+replaced and leaves existing processes running.
+
 ### Workspace layout
 
-The native app creates and migrates the SQLite database and binds it through
-`storage.bind`. The server advertises the session transport through
-`server.info`. All socket peers can use the service. Each staged operation
-stays with the peer's initial authority and server identity.
+The server opens and migrates host storage under `owner.lock` before
+accepting connections. Standalone servers use `<state-dir>/server.sqlite`.
+Mac GUI and login launchers use `server.sqlite` beside the namespace's server
+directory. On upgrade, the server moves the legacy `ibudo.sqlite` and its
+companion files to the new names. It refuses storage if both databases exist.
+A v12 database is backed up beside the original before the server commits v13.
+The GUI opens `client.sqlite` after the server reports storage is ready and can
+copy legacy rows from the live server database through one read-only import.
+
+`server.info` advertises `serverOwnedStorage: true` and the session methods.
+The local GUI requires this capability and `directOwnerGUI: true`.
+Forwarded peers negotiate the methods they use. Each staged operation stays
+with the peer's initial authority and server epoch. A `stale_identity`
+response with phase `before_execution` permits one local retry after a
+direct-owner handshake verifies the same installation and a new epoch.
+An unconfirmed operation keeps its original receipt and epoch.
 
 | Method | Payload | Result |
 | --- | --- | --- |
@@ -266,7 +326,7 @@ The staged `read` command accepts `{}` and returns
 arrays. `resetTerminals` contains stored cleanup keys ordered by ID.
 Each row carries its existing IDs, structural fields, payload text and
 SQLite timestamp string. The session revision is opaque and specific to
-the bound database generation and server process. The receipt's revision
+the database generation and server process. The receipt's revision
 is the host cursor for `changes.wait`.
 
 `server.info` advertises `sessionLayoutCleanup: true` when the server supports
@@ -275,7 +335,7 @@ the new build on both apps.
 
 With this capability, a staged `read` can send `{"includeLineage":true}` to
 add `lineage: {databaseGeneration,resetCounter}` to its result.
-`databaseGeneration` is the string from the bound database. `resetCounter`
+`databaseGeneration` is the string persisted in the database. `resetCounter`
 is an unsigned 64-bit integer that starts at zero each server epoch and
 advances only on a committed layout reset. Compare the generation and reset
 counter with the server identity to detect a reset even if a later replace
@@ -316,6 +376,227 @@ The app derives keys and excludes re-adopted local terminals and managed or
 pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
+
+### Activity and storage status
+
+`server.info.methods` advertises `activity.append`, `activity.reclassify`,
+and `storage.status`. All three require the current installation and process
+identity and the direct signed owner GUI. Forwarded peers receive
+`local_owner_required`. History and reveal continue to use `activity.history`
+and `activity.get` with the expected owner identity.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `activity.append` | An activity record in the `activity.get` event shape, plus `producerInstance` | `{}` after commit |
+| `activity.reclassify` | `{id,expectedCategory,eventType,severity,status,summary,diagnosticCode?,metadata,message?,recovery?,durationMS?}` | `{}` after commit |
+| `storage.status` | `{includeRowCounts?}` | `{databaseGeneration,recovered,schemaVersion,appliedMigrationVersions,tableCount,rowCounts?}` |
+
+The GUI redacts drafts before sending them and submits writes in order. Both
+activity methods accept at most 48 KiB of JSON and validate fields and scalar
+metadata. Append uses the supplied stable ID and a normalized RFC 3339
+timestamp. The server sets the client producer attribution and prunes rows
+older than 30 days and rows beyond the most recent 10,000 in the same
+transaction. A duplicate ID returns `activity_conflict`.
+
+Reclassification preserves the ID, timestamp, context, attention, action,
+trace, and producer attribution. It replaces the classification and metadata.
+Omitted message, recovery, and duration retain their previous values. A
+missing row, category mismatch, or server-produced row returns
+`activity_missing`, `activity_category_mismatch`, or
+`activity_foreign_producer`, respectively. Oversized requests return
+`activity_record_too_large`. A committed write advances the host cursor.
+
+Storage status reads the host database ledger and reports a fixed set of
+diagnostic tables. Optional counts include only tables present in the host
+database and exclude client cache tables. The app reads client counts
+locally. Startup storage failures return `storage_schema_too_old`,
+`storage_schema_too_new`, `storage_invalid_ledger`, `storage_filename_conflict`,
+`storage_busy`, or `storage_unavailable`. A filename conflict means an adoption
+destination already exists. Both files are preserved for inspection.
+Terminal-only operations remain available. A direct-owner status request retries
+failed storage startup in the running helper, including activity interruption
+repair. Terminal sessions keep running during that retry.
+
+### GitHub pull request reads
+
+Both direct and forwarded peers can use the methods advertised in
+`server.info.methods`. Each request requires the pinned host identity and a
+payload with the canonical checkout `root` and the `repository` binding token
+returned by `git.discover`. Add the fields listed for the method. The owner
+derives the base repository and API host from Git config, then resolves
+GitHub authentication in the checkout's shell environment.
+
+| Method | Additional payload fields | Result in `data` |
+| --- | --- | --- |
+| `github.pr.repository` | None | `viewer.login` and `repository` metadata, including default branch and merge settings |
+| `github.pr.list` | `filter` (`open`, `closed`, `merged`, or `all`) and `selection` (`repository` or `currentBranch`) | Up to 30 rows in `repository.pullRequests.nodes`. The current branch selection uses the owner's upstream head ref |
+| `github.pr.current` | None | The open PR summary matching the checked-out branch's published upstream, base repository and live head OID, or `null` |
+| `github.pr.detail` | Positive PR `number` | `repository.pullRequest` summary, including state, refs and mergeability |
+| `github.pr.checks` | Positive PR `number` and optional `cursor` | Up to 100 status contexts with pagination and the commit OID in `repository.pullRequest.commits`. Verify the OID across pages |
+| `github.pr.head` | `fullRef` under `refs/heads/` and optional Git `remote` name | GitHub owner and ref target in `repository`. A missing ref is `null`. With no remote, the lookup uses the base repository |
+| `github.pr.createMetadata` | `field` (`reviewer`, `assignee`, or `label`) and optional search `query` | The matching repository connection. Reviewer searches also include `viewer.login` |
+| `github.pr.mergeAuthority` | Positive PR `number` | Queue and auto-merge facts in `repository.pullRequest`. The result also includes a top-level `rules` array with merge-related rule parameters for the PR's exact base branch |
+
+Success includes `repository: {host, nameWithOwner}` for the owner-derived base
+and a `data` field. When resolved, `headRef` identifies the branch used by
+current, branch-scoped list, and head reads. `headRepository: {host, nameWithOwner}`
+identifies a GitHub head on the base host. A branch-scoped list can use an
+upstream ref from a mirror. The current PR lookup requires a GitHub head on
+the base host. A detached or unpublished branch returns `null` for current
+and an empty branch-scoped list. Checks use the opaque `endCursor` of the
+preceding page.
+
+Methods reject unknown request fields. The owner constructs API destinations,
+verbs and GraphQL documents and caps each upstream response body at 512 KiB.
+Failures return a fixed code and message. Missing owner authentication returns
+`authenticationRequired`.
+
+Forwarded `git.command.start` rejects raw `github.*` and requests carrying a
+legacy GitHub workflow context with `local_owner_required` before dispatch.
+The verified direct GUI still has its legacy raw route. Managed SSH Git uses
+its existing helper transport.
+
+### GitHub mutation journal
+
+Direct and forwarded peers use the same five methods advertised in
+`server.info.methods`. Each call pins the installation and epoch and sends the
+canonical checkout `root` and its `repository` binding token from `git.discover`.
+All methods require ready host storage. Each method except `listUnfinished`
+also sends the client's stable `operationID` (1–128 bytes, no whitespace).
+
+| Method | Additional payload fields | Result |
+| --- | --- | --- |
+| `github.mutation.begin` | `kind` (`create`, `close`, or `merge`), `expectedHost`, `expectedRepository` (`owner/name`), and the fields below | Admitted status, or the existing status or receipt for the same operation ID and input. `operation_exists` denotes different input and `busy` denotes exclusion |
+| `github.mutation.progress` | None | Current status for the original bound checkout |
+| `github.mutation.complete` | None | Current status. An absent `result` means completion is pending |
+| `github.mutation.listUnfinished` | Omit `operationID` | `{operations: [...]}` for the GitHub repository resolved from the bound checkout, including records from its other checkouts |
+| `github.mutation.recover` | None | Current status for an operation in the resolved GitHub repository. Uses the requesting checkout for reconciliation reads or joins the active owner worker |
+
+A ref object contains `fullRef` (under `refs/heads/`) and `objectID` (Git SHA).
+Expected GitHub identities are checked against owner facts. The server selects
+the actual targets and credentials.
+
+- `create` sends `create` with `baseRef`, local
+  `localRef`, a `head` ref object, the expected `headRepository` (`owner/name`),
+  `title`, optional `body` and `draft`, and
+  optional `metadata`. With an upstream, the owner uses its remote and ref.
+  Without one, send the configured `headRemote` and use the local branch name
+  for the head. To use an explicit form selection, send `sourceRef` and
+  `headRemote`. The source must be `localRef` or the selected remote's
+  tracking ref for `head.fullRef`. The owner checks the source OID,
+  and a remote-tracking selection must already match the live GitHub head.
+  Send `publish: {plan, expectedRemoteHead}` with the confirmed plan
+  (`none`, `push`, or `publish`) and the observed remote SHA. Use an
+  empty string for an explicitly absent remote head. The owner rejects
+  a changed plan or live SHA before dispatching any effects.
+  Metadata contains optional `assignees`, `labels`, and
+  `reviewers` string arrays. Assignees accept `@me`. Reviewers accept logins
+  and teams in `owner/team` form.
+- `close` sends a positive PR `number`. The required `close` object pins
+  `baseRef`, `headRepository` (`owner/name`, or absent for a deleted
+  head repository), and the `head` ref.
+- `merge` sends a positive PR `number` and `merge` with `baseRef`,
+  `headRepository`, `head`, `mode` (`immediate` or `deferred`), and
+  `method` (`merge`, `squash`, or `rebase`). Immediate merge may request
+  cleanup through `switchTarget` and `deleteLocalHead` ref objects, plus
+  `deleteRemoteHead: true`. Local deletion requires the exact PR head ref and
+  SHA. For a switch the owner uses the target's
+  upstream unless `switchRemote` and `switchRemoteRef` are supplied.
+
+For a begin payload that exceeds the 64 KiB host request envelope, use
+`ssh.exchange.begin` with `method: "github.mutation.begin"`. Stage the same JSON
+payload with the existing append/submit/status/page/release sequence. The
+exchange accepts up to 2 MiB of typed JSON and the encoded GitHub create body
+has a 1 MiB limit. After submission the operation ID can be polled directly.
+
+Status contains `operationID`, `kind`, `phase`, `revision`, `running`,
+`published`, and `cleanupCompleted` (bit 1 switch, bit 2 local deletion, bit
+4 remote deletion). Phases are `admitted`, `publish_dispatch`,
+`publish_confirmed`, `dispatch`, `confirmed`, `metadata_dispatch`,
+`cleanup_pending`, and `finished`. For a merge, `cleanup_pending` confirms
+that GitHub applied the merge. Cleanup may still be running or awaiting
+recovery, and its outcome is reported in the terminal receipt.
+The terminal `result` has `outcome`
+(`applied`, `queued`, or `not_applied`) and can include
+`pullRequestNumber`, `failure`, `message`, `metadataIncomplete`, or
+`cleanupIncomplete`. A merge receipt may include `cleanupIssues` with a
+`step`, `status` (`failed` or `skipped`), `code`, and `message` for each
+cleanup issue. Step values are `switch_branch`, `delete_local_head`, and
+`delete_remote_head`. Remote head deletion uses the merged PR's head OID as
+a condition on the write. Recovery checks the remote tip before a pending
+deletion and marks an already absent branch complete without another write.
+If recovery or a read after an unconfirmed deletion finds a moved tip, cleanup
+records `delete_remote_head` as `skipped` with code
+`github_cleanup_remote_head_changed`.
+A create receipt with `published: true` and `outcome: "not_applied"`
+reports a successful push without a created PR.
+
+The worker survives connection loss once the intent commits. Startup and
+explicit recovery use owner reads to confirm ambiguous writes. Until evidence
+is conclusive the status remains unfinished and excludes competing operations
+for the GitHub repository. Startup uses the original checkout. Explicit recovery
+can establish the GitHub outcome from another bound checkout of the same
+GitHub repository. Cleanup requires the original checkout. If that checkout is
+gone, the applied receipt reports all remaining steps as incomplete through
+`cleanupIncomplete: true`, with previously completed steps retained in
+`cleanupCompleted`. Cleanup guard or effect failures leave the affected step
+incomplete and allow independent steps to continue. The applied receipt
+releases repository exclusion. A failed journal write or worker cancellation
+leaves unfinished cleanup available for recovery. Clients can use
+`changes.wait` to refresh status.
+Rebind the checkout after an epoch change before checking the same operation ID.
+
+For restart acceptance, set `IBUDO_DEBUG_PAUSE_AFTER_GITHUB_CLOSE` to a file
+path in the debug server environment. After GitHub accepts a close, the worker
+pauses before committing the receipt while the file exists. Remove the file to
+let the worker finish, or restart the owner and poll after rebinding. The worker
+deadline releases the pause and gives the confirmed receipt time to commit.
+
+### SSH credential metadata
+
+`server.info.methods` advertises the `ssh.credentials.*` methods below. Each
+requires the current installation and process identity and the direct signed
+owner GUI. A forwarded caller or a caller whose authorization has been
+revoked receives `local_owner_required`. A mismatched identity receives
+`stale_identity` before any database operation.
+
+| Method suffix | Payload | Result |
+| --- | --- | --- |
+| `profile` | `{id}` | `{profile}`, including invalid profiles or null |
+| `references` | `{id}` | `{references: [{purpose,reference:{id,createdAt,updatedAt}}]}` |
+| `preflight` | `{id,expectedRevision}` | `{outcome,references?}`, with outcome `available`, `missing`, `stale`, or `unavailable` |
+| `create` | `{draft,links}` | Profile mutation result |
+| `update` | `{id,expectedRevision,draft,links}` | Profile mutation result |
+| `unlink` | `{id,expectedRevision,purpose}` | Profile mutation result |
+| `delete` | `{id,expectedRevision}` | Profile mutation result |
+| `deleteInvalid` | `{id,token}` | Profile mutation result |
+| `advanceUpdatedAt` | `{credentialID}` | `{}` after commit |
+| `pending.record` | `{credentialID}` | `{}` |
+| `pending.upperBound` | `{}` | `{cursor}`, null when empty |
+| `pending.page` | `{after?,through}` | `{work,nextCursor}`, at most three IDs |
+| `pending.prepare` | `{credentialID}` | `{disposition}`: `deleteItem`, `preserveReferencedItem`, or `missing` |
+| `pending.complete`, `pending.discard` | `{credentialID}` | `{}` |
+
+A credential ID uses `{rawValue: UUID}`, and a purpose link uses
+`{purpose,credentialID}`. References encode dates as seconds since 2001-01-01,
+like profile dates. Pending cursors use `{createdAt,credentialID}` with Unix
+seconds and order by timestamp then ID. Pages exclude `after` and include
+`through`. The mutation result uses `{outcome,profile?,cleanupWork?}`. Successful
+mutations return `cleanupWork: {credentialIDs}`. Create, update, and unlink
+also return the committed profile. Revision or recovery token conflicts
+return `stale`. Profile mutations and timestamp writes advance the host
+cursor after commit. Profile read, create, update, and unlink also support
+the `ssh.exchange.*` staging protocol for large drafts or results. Every
+request for a credential exchange, including status and release, requires
+the direct owner.
+
+Swift records pending work before adding a new Keychain item. The profile
+transaction replaces links, adopts claimed metadata, and queues orphan
+cleanup atomically. Cleanup checks current references before Swift deletes
+the item. If Keychain reports the item missing on retry, Swift can still
+complete the pending work. Replacement writes Keychain first and then
+advances the metadata timestamp. Credential material stays in Keychain
+and is absent from every payload.
 
 ### Saved remote servers
 
@@ -408,3 +689,98 @@ seconds. While connected, it uses fresh Unix connections for `hello` and
 `server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
 and graceful shutdown reap the owned SSH children and remove their private
 socket directories. A daemon killed with SIGKILL can leave an orphan.
+
+### Ordinary terminal file uploads
+
+The server advertises `files.upload.destination`, `files.upload.begin`,
+`files.upload.append`, `files.upload.commit`, `files.upload.status`,
+`files.upload.cancel`, and `files.upload.release` in `server.info.methods`.
+These use the host service envelope and its installation/epoch validation.
+Uploads require a live ordinary terminal on this server. Managed SSH terminals
+use their own protocol.
+
+- `destination {terminalID}` returns `{home,directory,source}`. A valid last
+  OSC 7 report gives source `osc7`. With no report, the server uses the terminal's
+  launch directory and source `launch`. An unusable directory returns an empty
+  `directory` and source `unusable`, so the viewer can require folder selection.
+- `begin {terminalID,directory,name,size,collision}` pins the approved absolute
+  directory and opens a private sibling partial. `name` is one UTF-8 basename
+  of at most 255 bytes without control characters. `collision` is `keepBoth`,
+  `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
+  may be in flight.
+- An ordinary `begin` receipt also includes `destinationIdentity {device,inode}`,
+  two unsigned 64-bit integers identifying the pinned directory. A batch sends
+  the first receipt's identity with each later `begin` in `destinationIdentity`.
+  If the directory is missing or has a different identity, `begin` returns
+  `stale_destination` before creating a partial. Omitting the identity allows
+  each upload to open the current directory independently.
+- `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
+  exact received offset, up to the declared size. After an interrupted response,
+  use `status {id}` to recover that offset before deciding whether to resend.
+- `commit {id,digest}` takes the streamed SHA-256 as 64 hexadecimal digits.
+  The server checks the size, digest, pinned directory and original terminal
+  before publishing. Keep-both adds a numbered suffix on collision. Skip keeps
+  the existing entry. Keep-both and skip publish with a hard link so they never
+  overwrite, so they fail with `publish_failed` on volumes without hard links,
+  such as exFAT. Replace atomically replaces a file or symlink entry and
+  refuses a directory.
+- `begin` fails with `server_stopping` once the server has started a graceful
+  shutdown. Shutdown removes the partials of active uploads.
+- Receipts contain `id,state,size,received`, with `path` for `published` and
+  `skipped` and an `error` code for `failed`. Other states are `staging` and
+  `cancelled`. Repeat commit or query status on the original ID after an
+  interrupted commit response. A changed server epoch leaves the result
+  unconfirmed. Only the original authority class can use the ID.
+- `cancel {id}` removes an unpublished partial and preserves a published
+  receipt. `release {id}` discards the operation and any remaining partial.
+  Idle operations and receipts expire after ten minutes. At most 128 terminal
+  receipts are retained. A process crash may leave a partial in a picked folder.
+
+### Forwarded clipboard staging
+
+The same host service advertises `files.paste.begin` and `files.paste.finish`.
+The viewer uses both plus the upload methods to stage a clipboard selection on
+the same installation and epoch as its ordinary terminal.
+
+- `files.paste.begin {terminalID,kind,count}` returns
+  `{id,state:"staging",directory}`. Kind is `png` with count 1 or `files` with
+  count 1–32. The server creates a private mode-0700 batch directory under
+  `os.TempDir()/ibudo-paste`, itself mode 0700.
+- A staged `files.upload.begin` sends `stageID`, omits `directory` and
+  `destinationIdentity`, and uses `keepBoth` on the original terminal. The batch
+  accepts up to 32 files and 256 MiB total. A PNG batch accepts one `image.png`
+  up to 64 MiB. The 32 KiB chunks and eight in-flight uploads are shared with
+  picked-file transfers.
+- `files.paste.finish {id,disposition:"keep"}` seals a complete batch and
+  returns `{id,state:"sealed"}`. Only then may the viewer paste the committed
+  paths. Repeating keep returns the same state and preserves its seal time.
+  `disposition:"abort"` cancels outstanding uploads and removes the batch, even
+  after sealing. Repeating abort is safe.
+- The server sweeps its staging root at startup and before new batches. A
+  sealed marker and the directory mtime determine retention. Sealed batches
+  expire after 24 hours. Unsealed batches expire after 10 minutes idle.
+
+### Owner terminal tools
+
+An owner server advertises `tools.read` and `tools.action` together. Its
+`server.info.tools` map optionally reports `found` or `missing` for `nvim`
+and `tmux`. Discovery does not include executable paths.
+
+`tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
+`state`, and an opaque `incarnation` when a bridge exists for that PTY.
+`available` includes the existing tool snapshot with its original revision
+and `expiresAtUnixMs`, the earliest registration expiry. `unavailable`
+omits the snapshot and expiry. Reattaching preserves the incarnation. A
+replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
+
+`tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
+The action uses the tool snapshot's address, registration ID, registration
+generation and capability ID. Supported methods are `tool.tmux.select`
+with `targetKind` and `targetID`, and `tool.nvim.open` with
+`absoluteRemotePath` and optional `openMode` (`current_window`,
+`vertical_split` or `horizontal_split`). Success returns an empty object.
+Before dispatch, the server verifies the host identity, PTY incarnation,
+registration lifetime, live foreground process or tmux client ownership,
+and action target. An unopened Neovim file must resolve to a regular file
+under the verified launch directory. Helper paths, IPC sockets, and channel
+secrets stay server-side.

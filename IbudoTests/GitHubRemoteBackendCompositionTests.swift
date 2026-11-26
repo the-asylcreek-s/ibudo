@@ -7,6 +7,55 @@ import XCTest
 
 @MainActor
 final class GitHubRemoteBackendCompositionTests: XCTestCase {
+  func testMergeSheetLoadsUseOneServerLeaseAndGitHubContext() async throws {
+    let transport = GitOwnerFixture(
+      identity: .init(serverID: "fixture", epoch: "epoch"), file: "file")
+    await transport.requireConcurrentGitHubHTTP()
+    let server = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await server.discover(path: "/repo")
+    let backend = GitHubRemoteBackend(server: server, binding: try XCTUnwrap(bindings.first))
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: backend.repositoryID, repositoryID: repository, contextGeneration: 1)
+    let summary = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repository)
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil)
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let queue = GitOperationQueue()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: GitHubRoutingHTTPExecutor(),
+      gitRunner: GitHubRoutingGitRunner(), operationQueue: queue, operationCoordinator: coordinator,
+      runCleanup: { _ in fatalError("Unexpected cleanup") },
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
+        traceRecorder: nil),
+      ownerMutation: .init(
+        client: { _ in throw ServerServiceError.unsupported },
+        coordinator: coordinator, reconcile: { _ in }),
+      backendProvider: { _ in backend })
+
+    await production.refreshMergePresentation(.init(
+      targetID: "target", authority: authority, context: .init(),
+      prepare: {
+        await GitHubEnvironmentScope.withRepository(backend.repositoryID, backend: backend) {
+          let response = await GitHubRoutingHTTPExecutor().execute(
+            GitHubHTTPRequest(host: repository.host, path: "repos/owner/repository"))
+          XCTAssertEqual(response.statusCode, 200)
+        }
+        return nil
+      }), formID: "form", context: .init())
+
+    let acquires = await transport.leaseAcquires
+    XCTAssertEqual(acquires, 1)
+    let releases = await transport.leaseReleases
+    XCTAssertEqual(releases, 1)
+    let requests = await transport.githubRequests
+    XCTAssertEqual(requests.filter { $0 == "github.begin" }.count, 1)
+    XCTAssertEqual(requests.filter { $0 == "github.http" }.count, 2)
+  }
+
   func testBackendRequiresNegotiatedCapabilityAndExactEndpoint() async throws {
     let fixture = try GitHubBackendFixture()
     await fixture.transport.setSupported(false)

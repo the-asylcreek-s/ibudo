@@ -172,6 +172,7 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
       try database.close()
       let reopened = try AppDatabase.open(at: url)
       defer { try? reopened.close() }
+      reopened.updateFileSearchMembership(from: saved)
       let cleanup = FileSearchSnapshotCleanup(database: reopened, startedBefore: .now.addingTimeInterval(1))
       reopened.fileSearchCleanupRequests.continuation.finish()
       await cleanup.run(databaseURL: url, databaseGeneration: "test")
@@ -195,6 +196,8 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
       try database.close()
       let reopened = try AppDatabase.open(at: url)
       defer { try? reopened.close() }
+      reopened.updateFileSearchMembership(
+        from: SessionRowSnapshot(windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .now))
       let nextLaunch = FileSearchSnapshotCleanup(database: reopened, startedBefore: .now)
       reopened.fileSearchCleanupRequests.continuation.finish()
       await nextLaunch.run(databaseURL: url, databaseGeneration: "test")
@@ -221,7 +224,7 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
     let directory = StorageTestFixture.temporaryDirectoryURL()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let url = directory.appendingPathComponent("ibudo.sqlite")
+    let url = directory.appendingPathComponent("server.sqlite")
     let database = try AppDatabase.open(at: url)
     defer { try? database.close() }
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)

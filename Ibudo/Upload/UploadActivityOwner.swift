@@ -15,7 +15,7 @@ final class UploadActivityOwner {
     var failed = false
     var cancelled = false
   }
-  private let store: ActivityEventStore
+  private let store: any ActivityEventSink
   private let trace: RuntimeTraceRecorder
   private let notifications: ImagePasteNotificationService
   private let resultIsVisible: (UUID, UUID) -> Bool
@@ -25,7 +25,7 @@ final class UploadActivityOwner {
   private var batches: [UUID: Batch] = [:]
   private var pending: [FileUploadNotificationResponse] = []
 
-  init(store: ActivityEventStore, trace: RuntimeTraceRecorder,
+  init(store: any ActivityEventSink, trace: RuntimeTraceRecorder,
        notifications: ImagePasteNotificationService,
        resultIsVisible: @escaping (UUID, UUID) -> Bool,
        reveal: @escaping (UUID, UUID, UUID) -> Bool,
@@ -44,7 +44,9 @@ final class UploadActivityOwner {
         attributes: eventID.map { ["attempt_id": .string($0)] } ?? [:])
         .finish(status: outcome.hasSuffix("failed") ? .failed : .succeeded)
     }
-    notifications.bindUploadResponseHandler { [weak self] in self?.respond($0) }
+    notifications.bindUploadResponseHandler { [weak self] response in
+      Task { await self?.respond(response) }
+    }
   }
 
   func receive(_ event: UploadPickerObservation) {
@@ -68,7 +70,7 @@ final class UploadActivityOwner {
       attempts[id] = Attempt(span: span)
       notifications.prepareUploadPermission(eventID: id.uuidString)
       do {
-        _ = try store.append(ActivityEventDraft(id: id.uuidString, category: .ssh,
+        try store.submit(ActivityEventDraft(id: id.uuidString, category: .ssh,
           eventType: "ssh.file_upload", severity: .info, status: .started, summary: "Copying file",
           context: ActivityEventContext(paneID: event.session, paneKind: .sshTerminal,
             scopeType: .pane, scopeID: event.session.rawValue),
@@ -94,7 +96,7 @@ final class UploadActivityOwner {
       : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
       : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing copy" : "Copying file"
     do {
-      _ = try store.reclassify(ActivityEventReclassification(eventID: id.uuidString,
+      try store.submitReclassification(ActivityEventReclassification(eventID: id.uuidString,
         expectedCategory: .ssh, eventType: "ssh.file_upload",
         severity: failed ? .error : unconfirmed ? .warning : .info,
         status: unconfirmed || cancelled ? .blocked : failed ? .failed : finished ? .succeeded : .started,
@@ -120,10 +122,10 @@ final class UploadActivityOwner {
   func retryPendingResponses() {
     let responses = pending
     pending.removeAll()
-    responses.forEach(respond)
+    for response in responses { Task { await respond(response) } }
   }
-  private func respond(_ response: FileUploadNotificationResponse) {
-    guard let record = try? store.event(id: response.eventID), record.draft.eventType == "ssh.file_upload" else {
+  private func respond(_ response: FileUploadNotificationResponse) async {
+    guard let record = try? await store.readEvent(id: response.eventID), record.draft.eventType == "ssh.file_upload" else {
       if !revealActivity(nil, response.eventID) { pending.append(response) }
       return
     }

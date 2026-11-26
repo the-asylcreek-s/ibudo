@@ -93,14 +93,7 @@ extension DatabaseMigration {
         updated_at TEXT NOT NULL
       )
       """,
-      """
-      CREATE TABLE IF NOT EXISTS github_cache (
-        cache_key TEXT PRIMARY KEY,
-        payload TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )
-      """,
+      githubCacheTableSQL,
       """
       CREATE TABLE IF NOT EXISTS file_tree_index (
         id TEXT PRIMARY KEY,
@@ -123,6 +116,15 @@ extension DatabaseMigration {
       "CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events (created_at)",
     ]
   )
+
+  static let githubCacheTableSQL = """
+      CREATE TABLE IF NOT EXISTS github_cache (
+        cache_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+      """
 
   public static let commandUsageSchema = DatabaseMigration(
     version: 2,

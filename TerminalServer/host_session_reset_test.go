@@ -11,9 +11,9 @@ import (
 
 func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
 	h := sessionFixture(t)
-	sessionSQL(t, h, `INSERT INTO session_windows VALUES ('window','base','not JSON','now');
+	sessionSQL(t, h, `INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','not JSON','now');
  INSERT INTO session_workspaces VALUES ('base','window',1,'{}','now');
- INSERT INTO session_workspace_tabs VALUES ('tab','window','base',0,'{}','now');
+ INSERT INTO session_workspace_tabs (id,window_id,workspace_id,position,payload,updated_at) VALUES ('tab','window','base',0,'{}','now');
  INSERT INTO session_reset_terminals VALUES ('previous');`)
 	if legacy := sessionRead(t, h); legacy.Lineage != nil {
 		t.Fatal("legacy read included lineage")
@@ -79,7 +79,7 @@ func TestSessionResetAndAcknowledgeKeepOpaqueKeys(t *testing.T) {
 
 func TestSessionResetRollsBackWhenResultCannotBeStaged(t *testing.T) {
 	h := sessionFixture(t)
-	sessionSQL(t, h, "INSERT INTO session_windows VALUES ('window','base','payload','now')")
+	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','payload','now')")
 	const lineageRead = `{"includeLineage":true}`
 	before := sessionReadPayload(t, h, lineageRead)
 	data, _ := json.Marshal(sessionResetRequest{before.SessionRevision, sessionResetKeys{[]string{"key"}}})

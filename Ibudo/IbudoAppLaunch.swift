@@ -9,8 +9,7 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
 
-/// Native bootstrap runs before contacting the server. Workspace composition starts only
-/// after the server has returned its authoritative rows.
+/// Workspace composition starts after the owner has returned its authoritative rows.
 @MainActor
 @Observable
 final class IbudoAppLaunch {
@@ -43,10 +42,9 @@ final class IbudoAppLaunch {
   private let launchStartedAt: Date
   private let diagnosticsRuntime: AppDiagnosticsBootstrap.AppDiagnosticsRuntime
   private let configurationBootstrap: AppDiagnosticsBootstrap.TracedConfigurationBootstrap
-  private let localStorage:
-    Result<(AppDiagnosticsBootstrap.TracedStorageBootstrap, ManagedSSHServerBootstrap), Error>
+  private let localOwner: ManagedSSHServerBootstrap
 
-  init() {
+  init(localServer suppliedServer: LocalServerService? = nil) {
     launchStartedAt = Date()
     diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
@@ -77,59 +75,107 @@ final class IbudoAppLaunch {
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
-    let localServer = LocalTerminalServer.makeLocalService()
+    let localServer = suppliedServer ?? LocalTerminalServer.makeLocalService()
     self.localServer = localServer
-    let localStorage = Result {
-      let storage = try AppDiagnosticsBootstrap.bootstrapStorageWithTrace(
-        recorder: lifecycleRecorder, runtimeTraceRecorder: runtimeTraceRecorder)
-      let binding = ManagedSSHServerBootstrap(
-        localServer: localServer, storage: storage.result, recorder: lifecycleRecorder)
-      return (storage, binding)
-    }
-    self.localStorage = localStorage
-    switch localStorage {
-    case .success((_, let binding)):
-      localServerStartup =
-        isRunningUnderXCTest
-        ? nil
-        : LocalServerStartup(
-          ensureRunning: localServer.ensureRunning,
-          restartServer: localServer.restart,
-          checkOutdatedServer: binding.checkCapabilities)
-    case .failure(let error):
-      localServerStartup = LocalServerStartup(
-        ensureRunning: { throw error },
-        restartServer: { throw error })
-    }
+    let localOwner = ManagedSSHServerBootstrap(localServer: localServer)
+    self.localOwner = localOwner
+    localServerStartup =
+      isRunningUnderXCTest
+      ? nil
+      : LocalServerStartup(
+        ensureRunning: localServer.ensureRunning,
+        restartServer: localServer.restart,
+        checkOutdatedServer: localOwner.checkCapabilities)
+  }
+
+  private var storageRoot: URL {
+    URL(fileURLWithPath: localServer.socketPath).deletingLastPathComponent().deletingLastPathComponent()
+  }
+
+  private var hostDatabaseURL: URL {
+    storageRoot.appendingPathComponent(DatabasePathResolver.hostDatabaseFileName)
   }
 
   func loadFixture(appDelegate: AppDelegate) {
     do {
-      let (storageBootstrap, _) = try localStorage.get()
+      let clientDatabase = try StorageLaunchBootstrap.openClient(
+        beside: hostDatabaseURL, importLegacy: false,
+        recorder: lifecycleRecorder)
+      let activity = ServerActivityWriter(
+        service: ServerActivityService(client: localServer.client), onFailure: { _ in })
       try compose(
-        rows: SessionStore(database: storageBootstrap.result.database).currentSessionRows(),
-        serverSessionPersistence: nil, appDelegate: appDelegate)
+        rows: SessionRowSnapshot(
+          windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .now),
+        serverSessionPersistence: nil, activityStore: activity, appDelegate: appDelegate,
+        clientDatabase: clientDatabase)
     } catch {
       recordLaunchFailure(error)
     }
   }
 
   func loadWorkspace(appDelegate: AppDelegate) async throws {
-    let (storageBootstrap, localBinding) = try localStorage.get()
-    let service = try await localBinding.bindStorage()
+    let service = try await localOwner.sessionService()
+    let status = try await ServerStorageStatus.read(client: service.client, owner: service.identity)
+    // An older running owner can report ready while still using the legacy name.
+    guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
+      throw ManagedSSHServerBootstrap.SessionMethodsMissing()
+    }
+    let clientDatabase = try StorageLaunchBootstrap.openClient(
+      beside: hostDatabaseURL,
+      hostGeneration: status.databaseGeneration, recorder: lifecycleRecorder)
+    let credentialService = ServerSSHCredentialService(client: service.client, owner: service.identity)
+    #if DEBUG
+      try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)
+    #endif
+    let trace = diagnosticsRuntime.traceRecorder
+    let activityStore = ServerActivityWriter(
+      service: ServerActivityService(client: service.client, owner: service.identity),
+      onFailure: { method in
+        trace.startSpan(
+          name: "storage.activity_event.write_failed", category: .storage,
+          attributes: ["method": .string(method)]
+        ).finish(status: .failed)
+      })
+    StorageLaunchBootstrap.recordOwnerSummary(
+      status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
     do {
+      do {
+        try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+          configuration: configurationBootstrap.result, to: service)
+      } catch {
+        // Local terminals don't read the published policy, so a failed publish must not block launch.
+        lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+      }
       let loaded = try await LocalTerminalServer.readSession(
         afterCleaningUp: service, on: localServer)
-      let databaseURL = storageBootstrap.result.databaseURL
-      let viewState = SessionViewStateStore(
-        root: databaseURL.deletingLastPathComponent(), serverID: service.serverID)
+      let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
+      let committedRows = loaded.value.snapshot.storageRows
       try compose(
-        rows: viewState.load(loaded.value.snapshot.storageRows),
+        rows: viewState.load(committedRows),
         serverSessionPersistence: ServerSessionPersistence(
           service: service, revision: loaded.value.sessionRevision,
-          owner: .local(removedTabCleanup: storageBootstrap.result.database.requestFileSearchCleanup),
-          viewState: viewState),
-        appDelegate: appDelegate, loadedLayout: loaded)
+          owner: .local(clientDatabase: clientDatabase), viewState: viewState,
+          committedRows: committedRows),
+        activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
+        ownerService: service, status: status, loadedLayout: loaded,
+        credentialService: credentialService)
+      if let owner = runtime?.settingsConfiguration {
+        // Exit behavior is a restart setting. Publish the same effective value the local router uses.
+        let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
+        var pendingPublication: Task<Void, Never>?
+        owner.didReload = { [lifecycleRecorder] configuration in
+          let previous = pendingPublication
+          pendingPublication = Task {
+            await previous?.value
+            do {
+              try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+                configuration: configuration, whenLastPaneExits: exitPolicy, to: service)
+            } catch {
+              lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+            }
+          }
+        }
+      }
     } catch {
       recordLaunchFailure(error)
       throw error
@@ -142,12 +188,12 @@ final class IbudoAppLaunch {
 
   private func compose(
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
-    appDelegate: AppDelegate,
-    loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil
+    activityStore: any ActivityEventSink, appDelegate: AppDelegate, clientDatabase: AppDatabase,
+    ownerService: ServerSessionService? = nil, status: ServerStorageStatus? = nil,
+    loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil,
+    credentialService: ServerSSHCredentialService? = nil
   ) throws {
     let localServer = self.localServer
-    let (storageBootstrap, localBinding) = try localStorage.get()
-    let storage = storageBootstrap.result
     let configuration = configurationBootstrap.result
     let diagnosticsRuntime = self.diagnosticsRuntime
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
@@ -155,14 +201,14 @@ final class IbudoAppLaunch {
     let windowAppearanceController = self.windowAppearanceController
     let snippetEditIntentState = self.snippetEditIntentState
     let sshProfileActionPresentationState = self.sshProfileActionPresentationState
-    let activityStore = ActivityEventStore(database: storage.database)
-    let sshService = ServerSSHService(client: localServer.client)
-    let snippetsService = ServerSnippetsService(client: localServer.client)
+    let ownerClient = ownerService?.client ?? localServer.client
+    let sshService = ServerSSHService(client: ownerClient)
+    let snippetsService = ServerSnippetsService(client: ownerClient)
     let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
-    let sshCredentialStore = SSHCredentialStore(database: storage.database)
+    let sshCredentialService = credentialService
+      ?? ServerSSHCredentialService(client: localServer.client, owner: nil)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     #if DEBUG
-      try SSHSecretInsertionUIEvidenceHarness.prepareStorage(database: storage.database)
       let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
       let terminalRuntimeAdapterFactory: TerminalRuntimeAdapterFactory?
       if let adapter = SSHSecretInsertionUIEvidenceHarness.terminalAdapter() {
@@ -192,8 +238,9 @@ final class IbudoAppLaunch {
       invalidationState: sshProfilesInvalidationState
     )
     let sshCredentialRuntime = SSHCredentialRuntimeComposition.live(
-      database: storage.database,
+      service: sshCredentialService,
       keychainStore: sshCredentialKeychainStore,
+      activityEventStore: activityStore,
       refreshProfiles: {
         Task { @MainActor in sshProfileSearchRuntime.refresh() }
       },
@@ -218,10 +265,8 @@ final class IbudoAppLaunch {
     )
     ActivityLaunchRecorder.recordStartup(
       configuration: configuration,
-      storage: storage,
       store: activityStore,
       configurationTraceContext: configurationBootstrap.traceContext,
-      storageTraceContext: storageBootstrap.traceContext,
       runtimeTraceRecorder: runtimeTraceRecorder,
       recorder: lifecycleRecorder
     )
@@ -256,9 +301,10 @@ final class IbudoAppLaunch {
     let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer,
       localServerStartup: localServerStartup,
-      localBinding: localBinding,
+      localBinding: localOwner,
       configuration: runtimeConfiguration,
-      database: storage.database,
+      database: clientDatabase,
+      clientDatabase: clientDatabase,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,
       openSnippetEditor: { snippet in
@@ -288,7 +334,7 @@ final class IbudoAppLaunch {
       },
       sshCoordinateProfileDeletion: ServerSSHProfileDeletionComposition(
         backend: sshProfileBackend,
-        credentials: sshCredentialStore,
+        credentials: sshCredentialService,
         credentialRuntime: sshCredentialRuntime,
         refreshProfiles: { sshProfileSearchRuntime.refresh() }
       ).delete,
@@ -298,7 +344,7 @@ final class IbudoAppLaunch {
           expectedRevision: revision,
           purpose: purpose)
       },
-      sshCredentialReferences: sshCredentialStore.references(profileID:),
+      readLocalSSHCredentialProfile: sshCredentialService.profile(id:),
       sshCredentialRetrieve: sshCredentialRetrieve,
       sshSecretInsertionDiagnostics:
         AppDiagnosticsBootstrap
@@ -338,7 +384,8 @@ final class IbudoAppLaunch {
       }
     )
     initializedRuntime.installActivityDiagnostics(
-      storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
+      writer: diagnosticsRuntime.writer, restorePlan: restorePlan,
+      ownerService: ownerService, clientDatabase: clientDatabase)
     workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
       selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
       tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
@@ -449,8 +496,8 @@ final class IbudoAppLaunch {
       }
     }
     remoteServers.configureWorkspaceLoading(
-      viewStateRoot: storage.databaseURL.deletingLastPathComponent(),
-      configuration: configuration, trace: runtimeTraceRecorder)
+      viewStateRoot: storageRoot,
+      configuration: configuration, trace: runtimeTraceRecorder, clientDatabase: clientDatabase)
     localServerStartup?.didBecomeReady = {
       sshProfileSearchRuntime.refresh()
       remoteServers.startObserving()
@@ -463,11 +510,10 @@ final class IbudoAppLaunch {
       startupRepairTask: sshCredentialStartupRepairTask)
     Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
     var fileSearchCleanupTask: Task<Void, Never>?
-    if !isRunningUnderXCTest {
+    if !isRunningUnderXCTest, let databaseGeneration = status?.databaseGeneration {
       let cleanup = FileSearchSnapshotCleanup(
-        database: storage.database, startedBefore: launchStartedAt)
-      let databaseURL = storage.databaseURL
-      let databaseGeneration = storage.databaseGeneration
+        database: clientDatabase, startedBefore: launchStartedAt)
+      let databaseURL = ClientDatabase.url(beside: hostDatabaseURL)
       fileSearchCleanupTask = Task.detached(priority: .background) {
         await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
       }
@@ -484,6 +530,7 @@ final class IbudoAppLaunch {
           gitBranchInputModalCoordinator.shutdown()
           await remoteServers.finishWorkspaceSaving()
           await initializedRuntime.uploadPickerCoordinator?.shutdown()
+          await initializedRuntime.activityEventStore.drain(within: .seconds(3))
           await diagnosticsRuntime.writer?.flush()
         }
         return shouldTerminate

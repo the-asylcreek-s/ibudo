@@ -3,14 +3,14 @@ import IbudoCore
 import IbudoServices
 
 extension GitHubWorkflowCoordinator {
-  func refresh(targetID: String) async -> GitActionResult {
+  func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID] else {
       return .unavailable(GitHubActionHandlers.missingTarget())
     }
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        await self.refresh(targetID: targetID)
+        await self.refresh(targetID: targetID, recoverUnfinished: recoverUnfinished)
       }
     }
     await awaitRestoration()
@@ -24,23 +24,30 @@ extension GitHubWorkflowCoordinator {
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
         targetID: targetID, target: target)
-      guard await prepareForSync(repositoryID: binding.repositoryID) else {
-        await reproject(targetID: targetID)
-        finishActivity(
-          operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-          outcome: .notApplied, diagnosticCode: "github_sync_excluded")
-        return .unavailable(Self.syncUnavailable())
+      if recoverUnfinished {
+        guard await prepareForSync(repositoryID: binding.repositoryID),
+          try await trackedRead({
+            await self.recoverOwnerOperations(checkout: target.localRepositoryID)
+          })
+        else {
+          await reproject(targetID: targetID)
+          finishActivity(
+            operationID: activityOperationID, actionID: "github.refresh_pull_requests",
+            outcome: .notApplied, diagnosticCode: "github_sync_excluded")
+          return .unavailable(Self.syncUnavailable())
+        }
       }
-      if target.binding != nil {
+      if forwardedMethods == nil, target.binding != nil {
         guard
           try await trackedRead({
             await self.repositoryStore.refreshMetadata(binding: binding)
           })
         else { throw GitHubServiceError.repositoryUnresolved }
       }
-      guard
-        let refreshedTarget = await refreshCurrentAuthority(
-          targetID: targetID, target: preparedTarget, binding: binding)
+      let current = await refreshCurrentAuthority(
+        targetID: targetID, target: preparedTarget, binding: binding)
+      guard let refreshedTarget = current ?? (forwardedMethods == nil ? nil : targets[targetID]),
+        isCurrentRepositoryTarget(targetID, target: refreshedTarget)
       else { throw GitHubServiceError.malformedOutput }
       guard
         let selection = await repositoryStore.model(
@@ -224,7 +231,7 @@ extension GitHubWorkflowCoordinator {
         try await self.preparePullRequestListTarget(targetID: targetID, target: target)
       }
     }
-    if let binding = target.binding,
+    if forwardedMethods == nil, let binding = target.binding,
       await repositoryStore.model(for: target.localRepositoryID)?.binding == binding
     {
       return (target, binding)

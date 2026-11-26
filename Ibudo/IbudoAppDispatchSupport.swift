@@ -11,7 +11,7 @@ enum IbudoCommandMenuDescriptor {
 }
 
 struct UserDispatchOutcomeSinks {
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let lifecycleRecorder: AppLifecycleRecording
 }

@@ -199,7 +199,7 @@ struct GitPanelPullRequestActions: View {
       .buttonStyle(GitPanelButtonStyle())
       .foregroundStyle(AppChromeStyle.secondaryText)
       .disabled(model.syncRequest == nil)
-      .help("Refresh pull requests")
+      .help(model.offersRecovery ? "Refresh pull requests and recover unfinished operations" : "Refresh pull requests")
       .accessibilityLabel("Refresh pull requests")
       .accessibilityIdentifier("github-pull-requests-sync")
 

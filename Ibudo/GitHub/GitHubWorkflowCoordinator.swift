@@ -22,6 +22,12 @@ final class GitHubWorkflowCoordinator {
   let resolveCreateRemotes: ResolveCreateRemotes
   let resolveMergeAuthority: ResolveMergeAuthority
   private let reconcileUnresolved: ReconcileUnresolved?
+  let ownerMutation: GitHubOwnerMutationWorkflow?
+  var projectionDidChange: @MainActor () -> Void = {}
+  let forwardedMethods: Set<String>?
+  private var ownerMutationsInFlight: Set<GitHubRepositoryID> = []
+  var ownerUnfinished: [GitRepositoryID: [ServerGitHubMutationStatus]] = [:]
+  var ownerOperationWatches: [GitRepositoryID: Task<Void, Never>] = [:]
   private let activityRecorder: GitHubWorkflowActivityRecorder
   private let browserHandoff: @MainActor () -> GitHubBrowserHandoff
   private let copyToPasteboard: @Sendable (String) -> Bool
@@ -63,7 +69,7 @@ final class GitHubWorkflowCoordinator {
     focusedRepoStore: GitFocusedRepoRuntimeStore,
     operationCoordinator: GitHubOperationCoordinator,
     restoration: Task<Void, Error>,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: (any ActivityEventSink)?,
     traceRecorder: RuntimeTraceRecorder,
     backendProvider: @escaping GitHubBackendProvider = { _ in nil },
     resolveRepository: @escaping ResolveRepository = {
@@ -82,7 +88,8 @@ final class GitHubWorkflowCoordinator {
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     },
     reconcileUnresolved: ReconcileUnresolved? = nil,
-    executorReference: GitHubWorkflowExecutorReference,
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil,
+    forwardedMethods: Set<String>? = nil, executorReference: GitHubWorkflowExecutorReference,
     browserHandoff: @escaping @MainActor () -> GitHubBrowserHandoff,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false }
   ) {
@@ -99,6 +106,8 @@ final class GitHubWorkflowCoordinator {
     self.resolveCreateRemotes = resolveCreateRemotes
     self.resolveMergeAuthority = resolveMergeAuthority
     self.reconcileUnresolved = reconcileUnresolved
+    self.ownerMutation = ownerMutation
+    self.forwardedMethods = forwardedMethods
     self.executorReference = executorReference
     self.browserHandoff = browserHandoff
     self.copyToPasteboard = copyToPasteboard
@@ -164,9 +173,11 @@ final class GitHubWorkflowCoordinator {
     {
       return .available
     }
+    if isOwnerFormRetry(request, targetID: targetID) { return .available }
     if Self.mutationActionIDs.contains(request.id),
-      focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
-        .operationOwnership?.excludesMutations == true
+      target.binding.map({ ownerMutationsInFlight.contains($0.repositoryID) }) == true
+        || focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
+          .operationOwnership?.excludesMutations == true
     {
       return .unavailable(
         ActionUnavailable(
@@ -200,7 +211,7 @@ final class GitHubWorkflowCoordinator {
     }
     return browserHandoff().open(
       url: summary.url, repositoryID: summary.id.repositoryID,
-      workspaceTabID: target.workspaceTabID, destination: destination)
+      workspaceTabID: target.workspaceTabID, destination: forwardedMethods == nil ? destination : .systemBrowser)
   }
 
   func copyPullRequestURL(targetID: String) -> GitActionResult {
@@ -432,7 +443,8 @@ final class GitHubWorkflowCoordinator {
       confirmed = nil
     }
     guard let target = targets[targetID],
-      let authority = validatedAuthority(for: "github.merge_pull_request", target: target)
+      let authority = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID)
+        ?? validatedAuthority(for: "github.merge_pull_request", target: target)
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
     let authorization: WorkflowMutationAuthorization
     switch confirmation {
@@ -521,7 +533,7 @@ final class GitHubWorkflowCoordinator {
   private func captureTarget(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity?,
     pullRequest: GitHubPullRequestSummary, workspaceTabID: WorkspaceTabID,
-    localFullRef: String?, localHeadObjectID: GitObjectID,
+    localFullRef: String?, localHeadObjectID: GitObjectID?,
     workingTreeDirty: Bool, publishedUpstream: GitHubPublishedUpstream?,
     slice: TargetSlice
   ) -> String {
@@ -634,6 +646,9 @@ final class GitHubWorkflowCoordinator {
         createCapability: nil)
     }
     guard live.state == .open else { return nil }
+    if forwardedMethods != nil, actionID == "github.checkout_pull_request",
+      target.localHeadObjectID == nil
+    { return nil }
     if actionID == "github.checkout_pull_request"
       || actionID == "github.open_merge_pull_request_modal"
       || actionID == "github.merge_pull_request"
@@ -649,6 +664,9 @@ final class GitHubWorkflowCoordinator {
   private func createMutationAuthority(targetID: String, formID: String) async
     -> WorkflowAuthority?
   {
+    if let retry = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID) {
+      return retry
+    }
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }
@@ -805,6 +823,7 @@ final class GitHubWorkflowCoordinator {
   func reproject(targetID: String, readinessToken: UUID? = nil) async {
     guard readyTargetIDs.contains(targetID), let target = targets[targetID] else { return }
     let repository = await repositoryStore.model(for: target.localRepositoryID)
+    guard !isTerminating, isCurrentRepositoryTarget(targetID, target: target) else { return }
     if let readinessToken {
       guard targetReadinessTokens[targetID] == readinessToken,
         isCurrentRepositoryTarget(targetID, target: target)
@@ -836,11 +855,11 @@ final class GitHubWorkflowCoordinator {
     let list = listProjection?.value ?? []
     var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
     for summary in list {
-      guard let binding, let localHeadObjectID = target.localHeadObjectID else { continue }
+      guard let binding, forwardedMethods != nil || target.localHeadObjectID != nil else { continue }
       let id = captureTarget(
         binding: binding, currentQuery: currentQuery, pullRequest: summary,
         workspaceTabID: target.workspaceTabID,
-        localFullRef: target.localFullRef, localHeadObjectID: localHeadObjectID,
+        localFullRef: target.localFullRef, localHeadObjectID: target.localHeadObjectID,
         workingTreeDirty: target.workingTreeDirty,
         publishedUpstream: target.publishedUpstream,
         slice: .list(selectedList))
@@ -849,9 +868,11 @@ final class GitHubWorkflowCoordinator {
     let ownership: GitHubOperationOwnership?
     if let repositoryID = binding?.repositoryID {
       ownership = await operationCoordinator.ownership(for: repositoryID)
+        ?? ownerOwnership(checkout: target.localRepositoryID, repository: repositoryID)
     } else {
       ownership = nil
     }
+    guard !isTerminating, isCurrentRepositoryTarget(targetID, target: target) else { return }
     focusedRepoStore.projectGitHub(
       workspaceTabID: target.workspaceTabID,
       localRepositoryID: target.localRepositoryID,
@@ -862,8 +883,10 @@ final class GitHubWorkflowCoordinator {
       operationOwnership: ownership, checkoutProgress: checkoutProgress[target.localRepositoryID],
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
+      supportsOwnerRecovery: supportsOwnerRecovery,
       accessFailure: accessFailures[target.localRepositoryID],
       remoteAvailable: remoteAvailableRepositories.contains(target.localRepositoryID))
+    projectionDidChange()
   }
 
   private func runMutation(
@@ -891,6 +914,15 @@ final class GitHubWorkflowCoordinator {
         diagnosticCode: result.diagnosticCode)
       return result
     }
+    let ownerRepository = ownerMutation != nil && authority.binding.localRepositoryID.endpoint == .local
+      && actionID != "github.checkout_pull_request" ? authority.binding.repositoryID : nil
+    if let ownerRepository, !ownerMutationsInFlight.insert(ownerRepository).inserted {
+      let result = GitHubProductionWorkflowCoordinator.mutationExcluded()
+      finishActivity(operationID: operationID, actionID: actionID, outcome: result.outcome,
+        diagnosticCode: result.diagnosticCode)
+      return result
+    }
+    defer { if let ownerRepository { ownerMutationsInFlight.remove(ownerRepository) } }
     if actionID == "github.checkout_pull_request" {
       guard checkoutProgress[authority.binding.localRepositoryID] == nil else {
         finishActivity(
@@ -931,27 +963,6 @@ final class GitHubWorkflowCoordinator {
       wait: { _ = try? await task.value })
     defer { activeReads.removeValue(forKey: id) }
     return try await task.value
-  }
-
-  private func requestConfirmation(
-    targetID: String, authority: WorkflowAuthority, consequence: ConfirmationConsequence,
-    authorization: WorkflowMutationAuthorization,
-    context: ActionContextSnapshot?
-  ) -> ActionDispatchResult {
-    let confirmationID = UUID().uuidString
-    let prompt = Self.confirmationPrompt(
-      id: confirmationID, authority: authority, consequence: consequence,
-      authorization: authorization)
-    pendingConfirmations[confirmationID] = PendingConfirmation(
-      targetID: targetID, consequence: consequence, authority: authority,
-      authorization: authorization, context: context)
-    if consequence != .merge {
-      executorReference.executor.presentConfirmation(
-        WorkflowConfirmationInvocation(
-          targetID: targetID, authority: authority, consequence: consequence,
-          prompt: prompt, context: context))
-    }
-    return .requiresConfirmation(prompt)
   }
 
   private func consumeConfirmation(

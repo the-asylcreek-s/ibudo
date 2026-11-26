@@ -9,39 +9,6 @@ public enum ActivityEventStoreReclassificationError: Error, Equatable, Sendable 
   case foreignProducer
 }
 
-public struct ActivityEventReclassification: Equatable, Sendable {
-  public let eventID: String
-  public let expectedCategory: ActivityEventCategory
-  public let eventType: String
-  public let severity: ActivityEventSeverity
-  public let status: ActivityEventStatus
-  public let summary: String
-  public let diagnosticCode: String?
-  public let metadata: [String: ActivityMetadataValue]
-  public let message: String?
-  public let recovery: RecoveryKind?
-  public let durationMS: Int?
-
-  public init(
-    eventID: String, expectedCategory: ActivityEventCategory, eventType: String,
-    severity: ActivityEventSeverity, status: ActivityEventStatus, summary: String,
-    diagnosticCode: String? = nil, metadata: [String: ActivityMetadataValue] = [:],
-    message: String? = nil, recovery: RecoveryKind? = nil, durationMS: Int? = nil
-  ) {
-    self.eventID = eventID
-    self.expectedCategory = expectedCategory
-    self.eventType = eventType
-    self.severity = severity
-    self.status = status
-    self.summary = summary
-    self.diagnosticCode = diagnosticCode
-    self.metadata = metadata
-    self.message = message
-    self.recovery = recovery
-    self.durationMS = durationMS
-  }
-}
-
 public struct GitHubActivityEventReclassification: Equatable, Sendable {
   public let eventID: String
   public let eventType: String
@@ -667,4 +634,23 @@ private enum JSONMetadataValue: Decodable {
       debugDescription: "Unsupported metadata value type"
     )
   }
+}
+
+extension ActivityEventStore: ActivityEventSink {
+  public func submit(_ draft: ActivityEventDraft) throws {
+    _ = try append(draft)
+  }
+
+  public func submitReclassification(
+    _ update: ActivityEventReclassification, keepingDisplayName: Bool
+  ) throws {
+    let update = keepingDisplayName ? try update.retainingDisplayName(from: event(id: update.eventID)) : update
+    _ = try reclassify(update)
+  }
+
+  public func readEvent(id: String) async throws -> ActivityEventRecord? {
+    try event(id: id)
+  }
+
+  public func drain() async {}
 }

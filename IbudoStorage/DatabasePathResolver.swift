@@ -1,6 +1,8 @@
 import Foundation
 
 public struct DatabasePathResolver {
+  public static let hostDatabaseFileName = "server.sqlite"
+
   private let explicitDatabaseURL: URL?
   private let fileManager: FileManager
   private let storageNamespace: String
@@ -42,7 +44,7 @@ public struct DatabasePathResolver {
     return
       applicationSupportURL
       .appendingPathComponent(storageNamespace, isDirectory: true)
-      .appendingPathComponent("ibudo.sqlite", isDirectory: false)
+      .appendingPathComponent(Self.hostDatabaseFileName, isDirectory: false)
   }
 
   public func createDatabaseDirectoryIfNeeded() throws {

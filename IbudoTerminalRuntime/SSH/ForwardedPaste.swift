@@ -1,0 +1,114 @@
+import AppKit
+import IbudoCore
+import IbudoServices
+
+@MainActor
+struct ForwardedPaste {
+  let upload: HostFileUpload
+  let coordinator: SSHImagePasteCoordinator
+
+  func enqueue(
+    from board: NSPasteboard, pane: PaneContentID, attachment: SSHProcessGeneration,
+    isCurrent: @escaping @MainActor @Sendable () -> Bool,
+    deliver: @escaping @MainActor (String) -> Bool,
+    onFailure: @escaping @MainActor () -> Void
+  ) -> Bool {
+    let origin = SSHImagePasteOrigin(
+      paneContentID: pane, processGeneration: attachment, workspaceTabID: nil, windowID: nil)
+    let metadata: SSHImagePasteClipboardMetadata
+    let makeReaders: @MainActor () async throws -> [SSHFileCopyReader]
+    let byteCount: Int
+    let fileCount: Int
+    let kind: String
+    switch SSHImagePasteClipboard.captureForwarded(
+      board, canReadImage: coordinator.canCaptureImage(in: pane))
+    {
+    case .none, .unsupported: return false
+    case .invalidImage(let invalid, let error):
+      coordinator.reject(origin: origin, clipboardMetadata: invalid, code: error.rawValue)
+      onFailure()
+      return true
+    case .invalidFiles(let invalid, let code):
+      coordinator.reject(origin: origin, clipboardMetadata: invalid, code: code)
+      onFailure()
+      return true
+    case .image(let image):
+      metadata = image.metadata
+      kind = "png"
+      byteCount = image.bytes.count
+      fileCount = 1
+      makeReaders = {
+        let bytes = try await image.pngData(isCurrent: isCurrent)
+        return [
+          SSHFileCopyReader(
+            basename: "image.png", size: Int64(bytes.count), validate: {},
+            readChunk: { offset, count in
+              let start = Int(offset)
+              return bytes.subdata(in: start..<start + count)
+            })
+        ]
+      }
+    case .files(let files, let captured):
+      let limit: Int64 = 256 << 20
+      guard files.allSatisfy({ $0.size <= limit }),
+        files.reduce(Int64(0), { $0 + $1.size }) <= limit
+      else { onFailure(); return true }
+      metadata = captured
+      kind = "files"
+      byteCount = files.reduce(0) { $0 + Int($1.size) }
+      fileCount = files.count
+      makeReaders = { files.map(SSHFileCopyReader.local) }
+    }
+
+    var stageID: String?
+    let operation = SSHImagePasteCoordinator.Operation(
+      origin: origin, byteCount: byteCount, fileCount: fileCount, clipboardMetadata: metadata,
+      upload: { _ in
+        let readers = try await makeReaders()
+        let staged = try await upload.stagePaste(readers, kind: kind, isCurrent: isCurrent)
+        stageID = staged.id
+        return staged.paths
+      },
+      cleanup: { _ in
+        guard let stageID else { return false }
+        return await upload.abortPaste(stageID)
+      },
+      isCurrent: isCurrent, deliver: deliver, stagedBatch: true, quotePaths: true, onFailure: onFailure)
+    coordinator.enqueue(operation)
+    return true
+  }
+}
+
+extension TerminalRuntimeRegistry {
+  public func bindForwardedPaste(
+    client: ServerServiceClient, identity: ServerIdentity, methods: Set<String>,
+    isCurrent: @escaping @MainActor @Sendable (PaneContentID) -> Bool
+  ) {
+    guard let adapter = adapter as? GhosttyTerminalRuntimeAdapter else { return }
+    guard HostFileUpload.pasteMethods.isSubset(of: methods) else {
+      adapter.forwardedPasteHandler = nil
+      return
+    }
+    adapter.forwardedPasteHandler = { [weak self, weak adapter] pane, board in
+      guard let self, let adapter, isCurrent(pane),
+        let attachment = adapter.forwardedUploadAttachment(pane, requireInput: true)
+      else { return false }
+      let route = ForwardedPaste(
+        upload: HostFileUpload(client: client, identity: identity, terminalID: pane.rawValue),
+        coordinator: imagePasteCoordinator)
+      return route.enqueue(
+        from: board, pane: pane, attachment: attachment,
+        isCurrent: { [weak adapter] in
+          isCurrent(pane) && adapter?.forwardedUploadAttachment(pane, requireInput: true) == attachment
+        },
+        deliver: { [weak adapter] text in
+          guard let handle = adapter?.handles[pane], handle.state == .running else { return false }
+          return handle.viewState.paste(text: text)
+        },
+        onFailure: { [weak adapter] in
+          (adapter?.handles[pane]?.view as? IbudoGhosttyTerminalView)?.presentPasteFailure(
+            "Could not paste into this remote terminal.")
+        })
+    }
+  }
+}

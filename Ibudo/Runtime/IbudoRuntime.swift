@@ -34,7 +34,7 @@ final class IbudoRuntime {
   var uploadPickerCoordinator: UploadPickerCoordinator?
   var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
-  var diagnosticsStorageMetadata: (recovery: DatabaseRecoveryState, pending: [Int])?
+  var readStorageDiagnostics: (@Sendable () async throws -> DatabaseDiagnosticsReport)?
   var diagnosticsWriter: RuntimeTraceFileWriter?
   var settingsConfiguration: AppConfigurationOwner?
   var settingsWindowController: SettingsWindowController?
@@ -45,6 +45,7 @@ final class IbudoRuntime {
       oldValue.displayedFlag = nil
       remoteServers.onLocalWorkspaceDisplayChanged = oldValue.onLocalWorkspaceDisplayChanged
       oldValue.onLocalWorkspaceDisplayChanged = nil
+      remoteServers.claimUploadPickerFocus = oldValue.claimUploadPickerFocus
     }
   }
   let localGraphID = UUID()
@@ -116,7 +117,7 @@ final class IbudoRuntime {
   let localServer: LocalServerService
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let commandRoutingRuntime: CommandRoutingRuntime
   let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
@@ -137,6 +138,7 @@ final class IbudoRuntime {
     executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
   let gitHubHTTPExecutor: any GitHubHTTPExecuting
   let gitHubBackendProvider: GitHubBackendProvider
+  let gitHubOwnerMutation: GitHubOwnerMutationWorkflow?
   let gitCommandRunner: any GitCommandRunning
   let gitHubRestoration: Task<Void, Error>
   let gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference
@@ -173,6 +175,7 @@ final class IbudoRuntime {
         repository: repository, number: number)
     },
     reconcileUnresolved: gitHubReconcileUnresolved,
+    ownerMutation: gitHubOwnerMutation,
     executorReference: gitHubWorkflowExecutorReference,
     browserHandoff: { [unowned self] in
       GitHubBrowserHandoff(
@@ -199,6 +202,7 @@ final class IbudoRuntime {
     runCleanup: gitHubRunCleanup,
     focusedRepoStore: gitFocusedRepoRuntimeStore,
     lifecycleTestSeam: gitHubWorkflowLifecycleTestSeam,
+    ownerMutation: gitHubOwnerMutation,
     backendProvider: gitHubBackendProvider,
     runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
@@ -275,7 +279,7 @@ final class IbudoRuntime {
     remoteDisplayed: OSAllocatedUnfairLock<Bool>,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
-    activityEventStore: ActivityEventStore,
+    activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     commandRoutingRuntime: CommandRoutingRuntime,
     workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,
@@ -298,6 +302,7 @@ final class IbudoRuntime {
     gitRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring,
     gitHubHTTPExecutor: any GitHubHTTPExecuting,
     gitHubBackendProvider: @escaping GitHubBackendProvider = { _ in nil },
+    gitHubOwnerMutation: GitHubOwnerMutationWorkflow? = nil,
     gitCommandRunner: any GitCommandRunning,
     gitHubRestoration: Task<Void, Error>,
     gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference,
@@ -369,6 +374,7 @@ final class IbudoRuntime {
     self.gitOperationQueue = gitOperationQueue
     self.gitHubHTTPExecutor = gitHubHTTPExecutor
     self.gitHubBackendProvider = gitHubBackendProvider
+    self.gitHubOwnerMutation = gitHubOwnerMutation
     self.gitCommandRunner = gitCommandRunner
     self.gitHubRestoration = gitHubRestoration
     self.gitHubWorkflowExecutorReference = gitHubWorkflowExecutorReference
@@ -473,6 +479,7 @@ final class IbudoRuntime {
       guard !SessionPersistenceCoordinator.isReplayingAction else { return }
       self?.focusSelectedLocalWorkspacePane()
     }
+    remoteServers.claimUploadPickerFocus = { [weak self] in self?.claimUploadPickerFocus() }
     remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
       fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
     }

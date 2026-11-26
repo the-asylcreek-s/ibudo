@@ -67,7 +67,9 @@ public actor ServerFilesService {
     return chunk
   }
 
-  public func list(_ request: LocalFileTreeListRequest) async -> LocalFileTreeListResult {
+  public func list(
+    _ request: LocalFileTreeListRequest, owner expectedOwner: ServerIdentity? = nil
+  ) async -> LocalFileTreeListResult {
     struct Payload: Encodable, Sendable {
       let root: String
       let path: String
@@ -102,7 +104,8 @@ public actor ServerFilesService {
     var state: FileTreeDirectoryState = .unavailable(.invalidPath)
     do {
       guard let identity else { throw ServerServiceError.invalidResponse }
-      let owner = try await self.identity()
+      let owner: ServerIdentity
+      if let expectedOwner { owner = expectedOwner } else { owner = try await self.identity() }
       let reply = try await client.execute(
         method: "files.list",
         payload: Payload(

@@ -24,7 +24,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
-  let activityEventStore: ActivityEventStore?
+  let activityEventStore: (any ActivityEventSink)?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
@@ -64,7 +64,7 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
@@ -93,7 +93,7 @@ extension PaneActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,

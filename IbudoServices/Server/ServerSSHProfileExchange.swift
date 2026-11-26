@@ -107,8 +107,11 @@ struct SSHProfileExchange: Sendable {
     -> Receipt
   {
     try Task.checkCancellation()
-    let data = try JSONEncoder().encode(payload)
-    guard data.count <= Self.requestLimit else { throw ServerServiceError.tooLarge }
+    let encoder = JSONEncoder()
+    if method == "github.mutation.begin" { encoder.outputFormatting = .withoutEscapingSlashes }
+    let data = try encoder.encode(payload)
+    let limit = method == "github.mutation.begin" ? 2 * 1_024 * 1_024 : Self.requestLimit
+    guard data.count <= limit else { throw ServerServiceError.tooLarge }
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     let receipt = try await begin(Begin(method: method, size: data.count, digest: digest))
     guard UUID(uuidString: receipt.id) != nil, receipt.state == "staging", receipt.received == 0
@@ -139,11 +142,18 @@ struct SSHProfileExchange: Sendable {
     // an accepted write whose acknowledgement was lost.
     do {
       let initial: Receipt
-      do { initial = try await call("submit", ID(id: receipt.id)) } catch {
+      do {
+        initial = try await call("submit", ID(id: receipt.id))
+      } catch is RejectedOwnerEpoch {
+        throw RejectedExchangeSubmit()
+      } catch {
         try Task.checkCancellation()
         initial = try await call("status", ID(id: receipt.id))
       }
       return try await completed(receipt.id, received: data.count, initial: initial)
+    } catch is RejectedExchangeSubmit {
+      await release(receipt.id)
+      throw RejectedOwnerEpoch()
     } catch {
       guard isReadOnly(method) else {
         throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id)
@@ -223,7 +233,7 @@ struct SSHProfileExchange: Sendable {
   private func isReadOnly(_ method: String) -> Bool {
     [
       "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
-      "ssh.profiles.invalidDeletionToken", "ssh.import.preview",
+      "ssh.profiles.invalidDeletionToken", "ssh.import.preview", "ssh.credentials.profile",
     ].contains(method)
   }
 

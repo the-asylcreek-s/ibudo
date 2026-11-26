@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IbudoCore
 
@@ -174,7 +175,7 @@ extension WorkspaceTabStore {
       return .notTerminal(paneContentID)
     }
 
-    let newPaneID = nextFreshPaneContentID()
+    let newPaneID = Self.replacementID(for: paneContentID)
     let newPane = PaneContentRecord(
       id: newPaneID,
       displayIndex: previousPane.displayIndex,
@@ -183,8 +184,23 @@ extension WorkspaceTabStore {
       titleOverride: previousPane.titleOverride,
       fallbackTitle: previousPane.fallbackTitle
     )
-    _ = replacePaneContent(paneContentID, with: newPane, in: tabs[tabIndex].id)
+    guard case .replaced = replacePaneContent(paneContentID, with: newPane, in: tabs[tabIndex].id)
+    else { return .duplicatePaneContentID(newPaneID) }
     return .replaced(oldPaneContentID: paneContentID, newPaneContentID: newPaneID)
+  }
+
+  // UUIDv5 over the persisted pane ID, using Ibudo's fixed terminal replacement namespace.
+  private static func replacementID(for paneID: PaneContentID) -> PaneContentID {
+    let namespace = UUID(uuidString: "651C89B6-67FC-4FA4-B8B5-A3C64DB1BB2D")!.uuid
+    var name = withUnsafeBytes(of: namespace) { Data($0) }
+    name.append(contentsOf: paneID.rawValue.utf8)
+    var bytes = Array(Insecure.SHA1.hash(data: name).prefix(16))
+    bytes[6] = (bytes[6] & 0x0f) | 0x50
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    return PaneContentID(UUID(uuid: (
+      bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+      bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )).uuidString)
   }
 
 }

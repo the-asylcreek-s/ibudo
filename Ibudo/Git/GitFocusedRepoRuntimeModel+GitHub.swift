@@ -10,6 +10,7 @@ struct GitFocusedRepoGitHubProjection {
   var checkoutProgress: GitHubCheckoutProgress?
   var requiresRemoteSelection = false
   var supportsCurrentBranchFilter = false
+  var supportsOwnerRecovery = true
   var remoteAvailable = false
   var accessFailure: GitHubFailureClass?
 }
@@ -21,7 +22,7 @@ extension GitFocusedRepoRuntimeModel {
     pullRequestTargetIDs: [GitHubPullRequestID: String],
     operationOwnership: GitHubOperationOwnership?, checkoutProgress: GitHubCheckoutProgress? = nil,
     requiresRemoteSelection: Bool = false,
-    supportsCurrentBranchFilter: Bool = false,
+    supportsCurrentBranchFilter: Bool = false, supportsOwnerRecovery: Bool = true,
     accessFailure: GitHubFailureClass? = nil, remoteAvailable: Bool = false
   ) {
     gitHubProjection = GitFocusedRepoGitHubProjection(
@@ -30,7 +31,7 @@ extension GitFocusedRepoRuntimeModel {
       pullRequestTargetIDs: pullRequestTargetIDs,
       operationOwnership: operationOwnership, checkoutProgress: checkoutProgress,
       requiresRemoteSelection: requiresRemoteSelection,
-      supportsCurrentBranchFilter: supportsCurrentBranchFilter,
+      supportsCurrentBranchFilter: supportsCurrentBranchFilter, supportsOwnerRecovery: supportsOwnerRecovery,
       remoteAvailable: remoteAvailable, accessFailure: accessFailure)
     panelPresentationRevision += 1
   }

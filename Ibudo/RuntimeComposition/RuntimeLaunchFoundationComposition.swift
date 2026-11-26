@@ -22,7 +22,7 @@ struct RuntimeLaunchFoundationAssembly {
   let snippetLoader: SnippetRuntimeLoader
   let initialSnippets: [Snippet]
   let initialSnippetLoadState: SnippetsPanelLoadState
-  let activityEventStore: ActivityEventStore
+  let activityEventStore: any ActivityEventSink
   let usageScoreCache: CommandUsageScoreCache
   let controllerReference: CommandPaletteControllerReference
   let runtimeReference: RuntimeReference
@@ -62,7 +62,7 @@ enum RuntimeLaunchFoundationComposition {
     prelude: RuntimeLaunchPreludeAssembly
   ) -> RuntimeLaunchFoundationAssembly {
     let traceRecorder = prelude.traceRecorder
-    let usageStore = CommandUsageStore(database: inputs.core.database)
+    let usageStore = CommandUsageStore(database: inputs.core.clientDatabase)
     let snippetStore = inputs.files.localSnippetStore
     let serverService = ServerSnippetsService(client: inputs.core.localServer.client)
     let snippetsService = inputs.files.snippetsService ?? serverService

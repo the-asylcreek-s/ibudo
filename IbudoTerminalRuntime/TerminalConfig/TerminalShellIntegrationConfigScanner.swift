@@ -1,8 +1,8 @@
 import Foundation
 import IbudoCore
 
-public enum TerminalShellIntegrationConfigScanner {
-  public static func explicitStatus(
+enum TerminalShellIntegrationConfigScanner {
+  static func explicitStatus(
     in configuration: EffectiveTerminalConfiguration
   ) -> TerminalShellIntegrationStatus? {
     scan(configuration.postRecursiveContents)

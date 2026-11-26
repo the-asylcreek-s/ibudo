@@ -1,11 +1,72 @@
+import AppKit
 import CryptoKit
 import Foundation
-import IbudoCore
+@_spi(SSHCapabilityLifecycle) import IbudoCore
 import Testing
 
 @testable import IbudoTerminalRuntime
 
 struct SSHManagedTransferTests {
+  @MainActor @Test(arguments: [false, true])
+  func managedPasteDeliveryFailureCleansStagedDirectory(isFile: Bool) async throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let file = URL(filePath: #filePath)
+    let png = Data([137, 80, 78, 71, 0, 255, 10, 13])
+    let size: Int64
+    if isFile {
+      try #require(board.writeObjects([file as NSURL]))
+      size = try SSHLocalUploadFile.capture(file).size
+    } else {
+      try #require(board.setData(png, forType: .png))
+      size = Int64(png.count)
+    }
+    let owner = ManagedUploadStub(size: size)
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    let pane: PaneContentID = "managed-paste"
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let pasteboard = RecordingTerminalPasteboard(initialText: "original")
+    adapter.pasteSucceeds = false
+    adapter.clipboardTextProvider = { pasteboard.string }
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    registry.sshProcessLifecycleStore.apply(
+      .execSucceeded, paneContentID: pane, generation: process.generation)
+    registry.entries[pane] = Entry(paneContentID: pane, state: .running, isSSH: true)
+    registry.sshRemoteCWDBindings[pane] = .init(
+      processGeneration: process.generation, channel: nil,
+      launchIdentity: .testProfile(address: "example.invalid"), capabilityEnvironment: [:],
+      managedResource: resource)
+    let generation = SSHCapabilityConnectionGeneration()
+    let helper = try JSONDecoder().decode(
+      ServerSSHHelperSnapshot.self,
+      from: Data(#"{"generation":"helper","sessionID":"helper","state":"ready","capabilities":["control","filesystem.transport"]}"#.utf8))
+    registry.sshRemoteCapabilityGenerations[pane] = generation
+    registry.sshRemoteCapabilitySnapshots[pane] = .init(
+      ownerHelper: helper, paneContentID: pane, generation: generation)
+    registry.bindManagedSSHTransferRequest { _, _, method, payload in
+      let request = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: payload)
+      return try await owner.request(method, request)
+    }
+    var failure: SSHImagePasteEvent?
+    registry.bindImagePasteObserver { event in
+      if event.phase == .failed { failure = event }
+    }
+
+    try #require(registry.captureImagePaste(in: pane, pasteboard: board))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while failure == nil && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    #expect(adapter.deliveredPasteTexts.count == 1)
+    #expect(failure?.diagnosticCode == SSHImagePasteError.deliveryFailed.rawValue)
+    #expect(await owner.methods.suffix(2) == ["ssh.upload.release", "ssh.paste.cleanup"])
+    #expect(await owner.stagedDirectory == nil)
+  }
+
   @Test func identityChangeDuringReceiptReleaseRemainsUnconfirmed() async throws {
     let owner = ManagedUploadStub(size: 0)
     let transfer = make(owner)
@@ -144,12 +205,17 @@ private actor TransferInvalidation {
 
 private actor ManagedUploadStub {
   let id = "11111111-2222-3333-4444-555555555555"
+  let pasteID = "55555555-4444-3333-2222-111111111111"
   let size: Int64
   let loseCommit: Bool
   var methods: [String] = []
   var chunks: [Int] = []
   var received: Int64 = 0
   var hash: String?
+  var stagedDirectory: String?
+  private var pasteReleased = false
+  private var basename = "source.bin"
+  private var destination = "/dest"
   init(size: Int64, loseCommit: Bool = false) {
     self.size = size
     self.loseCommit = loseCommit
@@ -159,12 +225,32 @@ private actor ManagedUploadStub {
     #expect(
       request.connectionID == "connection" && request.generation == "generation"
         && request.sessionID == "helper")
+    if method.hasPrefix("ssh.paste.") {
+      switch method {
+      case "ssh.paste.create":
+        stagedDirectory = "/tmp/ibudo-paste-\(pasteID)-0123456789"
+        return try JSONSerialization.data(withJSONObject: [
+          "id": pasteID, "directory": try #require(stagedDirectory),
+        ])
+      case "ssh.paste.cleanup":
+        #expect(request.id == pasteID)
+        if pasteReleased { throw ServerServiceError.remote(code: "missing_paste", message: "Released") }
+        stagedDirectory = nil
+      case "ssh.paste.release":
+        #expect(request.id == pasteID)
+        pasteReleased = true
+      default: throw ServerServiceError.unsupported
+      }
+      return try JSONSerialization.data(withJSONObject: ["id": pasteID])
+    }
     if method != "ssh.upload.begin" { #expect(request.id == id) }
     var state = "receiving"
     var result: [String: Any] = [:]
     switch method {
     case "ssh.upload.begin":
       #expect(request.expectedSize == size)
+      basename = try #require(request.basename)
+      destination = try #require(request.destination)
       state = "starting"
     case "ssh.upload.append":
       let data = try #require(request.data)
@@ -176,8 +262,8 @@ private actor ManagedUploadStub {
       if loseCommit { throw ServerServiceError.disconnected }
       state = "completed"
       result = [
-        "type": "result", "operationID": id, "outcome": "uploaded", "basename": "source.bin",
-        "path": "/dest/source.bin", "bytes": size,
+        "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
+        "path": destination + "/" + basename, "bytes": size,
       ]
     case "ssh.upload.cancel": state = "failed"
     default: break

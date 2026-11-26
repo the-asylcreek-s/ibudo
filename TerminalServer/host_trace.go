@@ -113,7 +113,7 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 	// Method and error text can originate in an untrusted request or helper.
 	// Unknown values are categorized, never copied into diagnostic output.
 	switch method {
-	case "server.info", "storage.bind", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
+	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
 		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.watch",
 		"ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
 		"ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
@@ -125,7 +125,7 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 		method = "other"
 	}
 	switch code {
-	case "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor", "unsupported_method", "cancelled", "timeout", "too_large", "busy", "storage_bootstrap_required", "local_owner_required", "missing_connection", "lease_lost", "invalid_repository", "operation_exists", "source_changed", "activity_conflict", "activity_invalid",
+	case "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor", "unsupported_method", "cancelled", "timeout", "too_large", "busy", "storage_schema_too_old", "storage_schema_too_new", "storage_invalid_ledger", "storage_filename_conflict", "storage_busy", "storage_unavailable", "local_owner_required", "missing_connection", "lease_lost", "invalid_repository", "operation_exists", "source_changed", "activity_conflict", "activity_invalid",
 		"not_found", "permission_denied", "not_directory", "is_directory", "file_changed", "invalid_path", "unsupported_encoding", "internal_error":
 	default:
 		code = "operation_failed"

@@ -126,7 +126,7 @@ enum DiffRuntimeComposition {
       hostAlias: hostAlias,
       scopeType: .pane, scopeID: event.paneID)
     guard let draft = DiffRuntimeActivityDraftFactory.draft(for: event, context: context) else { return }
-    _ = try? foundation.activityEventStore.append(draft)
+    try? foundation.activityEventStore.submit(draft)
   }
 }
 

@@ -66,7 +66,7 @@ struct AppShellView: View {
     ) async -> SSHProfileEditorCredentialSaveResult
   private let cancelSSHCredentialSaveAuthorization: @MainActor () -> Void
   private let loadConfiguredSSHCredentials:
-    (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
+    (UUID) async throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
@@ -344,7 +344,7 @@ struct AppShellView: View {
       ) async -> SSHProfileEditorCredentialSaveResult = { _ in .failedWithoutProfileMutation() },
     cancelSSHCredentialSaveAuthorization: @escaping @MainActor () -> Void = {},
     loadConfiguredSSHCredentials:
-      @escaping (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
+      @escaping (UUID) async throws -> [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
@@ -546,13 +546,13 @@ struct AppShellView: View {
       snippetsPanelState.openEditor(editor)
       snippetEditIntentState?.clear()
     }
-    .onChange(of: sshProfileActionPresentationState?.request) { _, request in
-      guard let request else { return }
-      sshProfilesPanelState.presentLoadingConfiguredCredentials(
+    .task(id: sshProfileActionPresentationState?.request) {
+      guard let request = sshProfileActionPresentationState?.request else { return }
+      await sshProfilesPanelState.presentLoadingConfiguredCredentials(
         request,
         matching: matchingSSHProfile(for: request),
         load: loadConfiguredSSHCredentials)
-      sshProfileActionPresentationState?.clear()
+      if !Task.isCancelled { sshProfileActionPresentationState?.clear() }
     }
   }
 

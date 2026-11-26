@@ -243,11 +243,46 @@ struct ServerSSHProfileExchangeTests {
 
 }
 
+struct ServerGitHubServiceExchangeTests {
+  @Test
+  func createStagesAnOversizedFormWithTheOriginalOperationID() async throws {
+    let transport = ProfileExchangeStub(result: """
+      {"operationID":"large-create","kind":"create","phase":"admitted","revision":1,
+       "running":true,"published":false,"cleanupCompleted":0}
+      """, rawResult: true)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let owner = ServerGitHubService(
+      client: try client.pinLocalOwner(handshake), handshake: handshake,
+      binding: .init(identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "binding")),
+      rebind: { _ in throw ServerServiceError.staleIdentity })
+    let body = String(repeating: "line / λ\n", count: 10_000)
+    let status = try await owner.begin(.create(.init(
+      baseRef: "refs/heads/main", headRepository: "owner/repo",
+      headRemote: "origin", head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40)),
+      localRef: "refs/heads/topic", title: "Large form", body: body, draft: false,
+      metadata: .empty, publish: .init(plan: .publish, expectedRemoteHead: nil))), repository: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo"),
+      operationID: "large-create")
+    #expect(status.operationID == "large-create")
+    #expect(await transport.requestCounts["github.mutation.begin"] == nil)
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == 1)
+    #expect(await transport.requestCounts["ssh.exchange.release"] == 1)
+    #expect(await transport.stagedMethod == "github.mutation.begin")
+    let payload = try #require(JSONSerialization.jsonObject(with: await transport.input) as? [String: Any])
+    #expect(payload["operationID"] as? String == "large-create")
+    let create = try #require(payload["create"] as? [String: Any])
+    #expect(create["baseRef"] as? String == "refs/heads/main")
+    #expect(create["body"] as? String == body)
+  }
+}
+
 private struct ExchangeValue: Codable, Sendable { let value: String }
 
 private actor ProfileExchangeStub: ServerServiceTransport {
   nonisolated let id = UUID().uuidString
   private let result: String
+  private let rawResult: Bool
+  private(set) var stagedMethod: String?
   private let terminalError: Bool
   private var failPage: Bool
   private let pauseAppend: Bool
@@ -275,9 +310,10 @@ private actor ProfileExchangeStub: ServerServiceTransport {
   init(
     result: String, terminalError: Bool = false, failPage: Bool = false, pauseAppend: Bool = false,
     pauseBegin: Bool = false, runningOnSubmit: Bool = false,
-    busyBegins: Int = 0, failBegin: Bool = false
+    busyBegins: Int = 0, failBegin: Bool = false, rawResult: Bool = false
   ) {
     self.result = result
+    self.rawResult = rawResult
     self.terminalError = terminalError
     self.failPage = failPage
     self.pauseAppend = pauseAppend
@@ -328,7 +364,17 @@ private actor ProfileExchangeStub: ServerServiceTransport {
     requestCounts[method, default: 0] += 1
     var reply: [String: Any]
     switch method {
+    case "server.info":
+      reply = [
+        "hostname": "test", "home": "/home", "os": "darwin",
+        "directOwnerGUI": true, "serverOwnedStorage": true,
+        "methods": [
+          "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
+          "github.mutation.listUnfinished", "github.mutation.recover",
+        ],
+      ]
     case "ssh.exchange.begin":
+      stagedMethod = payload["method"] as? String
       if failBegin { throw ServerServiceError.disconnected }
       if busyBegins > 0 {
         busyBegins -= 1
@@ -370,7 +416,7 @@ private actor ProfileExchangeStub: ServerServiceTransport {
       #expect(input.count == expectedSize)
       #expect(
         SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined() == expectedDigest)
-      output = try JSONEncoder().encode(ExchangeValue(value: result))
+      output = rawResult ? Data(result.utf8) : try JSONEncoder().encode(ExchangeValue(value: result))
       state = runningOnSubmit ? "running" : "completed"
       throw ServerServiceError.disconnected
     case "ssh.exchange.status":

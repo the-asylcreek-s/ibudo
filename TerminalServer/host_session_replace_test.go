@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -125,9 +124,9 @@ func (failingSessionOutput) Write([]byte) (int, error) { return 0, errors.New("r
 
 func TestSessionReplaceRollbackRemovedTabsAndLegacyWrites(t *testing.T) {
 	h := sessionFixture(t)
-	sessionSQL(t, h, `INSERT INTO session_windows VALUES ('window','base','legacy','now');
+	sessionSQL(t, h, `INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','legacy','now');
  INSERT INTO session_workspaces VALUES ('base','window',1,'{}','now');
- INSERT INTO session_workspace_tabs VALUES ('removed','window','base',0,'{}','now');`)
+ INSERT INTO session_workspace_tabs (id,window_id,workspace_id,position,payload,updated_at) VALUES ('removed','window','base',0,'{}','now');`)
 	initial := sessionRead(t, h)
 	next := initial.Snapshot
 	next.WorkspaceTabs = []sessionWorkspaceTab{}
@@ -163,28 +162,16 @@ func TestSessionRevisionExpiresWithEpochAndDatabaseGeneration(t *testing.T) {
 	h := sessionFixture(t)
 	const lineageRead = `{"includeLineage":true}`
 	initial := sessionReadPayload(t, h, lineageRead)
-	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.binding.DatabaseGeneration || initial.Lineage.ResetCounter != 0 {
+	if initial.Lineage == nil || initial.Lineage.DatabaseGeneration != h.storage.generation || initial.Lineage.ResetCounter != 0 {
 		t.Fatal(initial.Lineage)
 	}
 	restarted := &hostServices{identity: hostIdentity{h.identity.ServerID, "restarted"}, storage: h.storage, changed: make(chan struct{})}
 	if _, _, code := sessionReplace(t, restarted, initial.SessionRevision, initial.Snapshot); code != "session_conflict" {
 		t.Fatal(code)
 	}
-	// Bind another native database with the same empty rows.
-	other := sessionFixture(t)
-	generation := *other.storage.binding
-	generation.DatabaseGeneration = "new-generation"
-	data, _ := json.Marshal(generation)
-	if err := os.WriteFile(generation.DatabasePath+".readiness.json", data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(generation.DatabasePath+".generation", []byte(generation.DatabaseGeneration), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.storage.bind(context.Background(), generation); err != nil {
-		t.Fatal(err)
-	}
-	if read := sessionReadPayload(t, h, lineageRead); read.Lineage == nil || read.Lineage.DatabaseGeneration != generation.DatabaseGeneration {
+	// Replace storage with a fresh database with the same empty rows.
+	h.storage = sessionFixture(t).storage
+	if read := sessionReadPayload(t, h, lineageRead); read.Lineage == nil || read.Lineage.DatabaseGeneration != h.storage.generation {
 		t.Fatal(read.Lineage)
 	}
 	if _, _, code := sessionReplace(t, h, initial.SessionRevision, initial.Snapshot); code != "session_conflict" {

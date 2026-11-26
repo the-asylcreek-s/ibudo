@@ -158,8 +158,9 @@ enum RuntimeLaunchBootstrap {
     filesServices: FilesRuntimeServices? = nil,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
+    clientDatabase: AppDatabase? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { text in
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
@@ -208,8 +209,7 @@ enum RuntimeLaunchBootstrap {
         @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
           SSHCredentialCoordinationResult
       )? = nil,
-    sshCredentialReferences:
-      (@Sendable (UUID) throws -> [SSHCredentialLinkedReference])? = nil,
+    readLocalSSHCredentialProfile: (@Sendable (UUID) async throws -> SSHProfileReadResult?)? = nil,
     sshCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval? = nil,
     sshSecretInsertionDiagnostics:
       @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
@@ -312,8 +312,6 @@ enum RuntimeLaunchBootstrap {
     let connectionService = sshService
     let sshService = sshService ?? ServerSSHService(client: localServer.client)
     let sshProfileBackend = sshProfileBackend ?? ServerSSHProfileActionBackend(service: sshService)
-    let sshCredentialProfileStore = SSHProfileStore(database: database)
-    let sshCredentialStore = SSHCredentialStore(database: database)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
@@ -342,6 +340,7 @@ enum RuntimeLaunchBootstrap {
       }
       return .succeeded
     }
+    let clientDatabase = clientDatabase ?? database
     let inputs = RuntimeLaunchInputs(
       core: RuntimeLaunchInputs.Core(
         localServer: localServer,
@@ -349,6 +348,7 @@ enum RuntimeLaunchBootstrap {
         localBinding: localBinding,
         configuration: configuration,
         database: database,
+        clientDatabase: clientDatabase,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
         recorder: recorder,
@@ -402,7 +402,8 @@ enum RuntimeLaunchBootstrap {
         treeOpenExternally: fileTreeOpenExternally
       ),
       git: RuntimeLaunchInputs.Git(
-        configuration, database,
+        configuration, clientDatabase,
+        installationID: localBinding?.localOwnerIdentity?.serverID,
         githubHTTPExecutor: githubHTTPExecutor,
         githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
         githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
@@ -465,7 +466,7 @@ enum RuntimeLaunchBootstrap {
           return try? SSHPaneLaunchIdentity(profile: profile)
         },
         readProfile: currentProfileRead,
-        readLocalCredentialProfile: sshCredentialProfileStore.profile(id:),
+        readLocalCredentialProfile: readLocalSSHCredentialProfile ?? { _ in nil },
         readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
         readInvalidDeletionToken: { profileID in
           switch try await sshService.invalidDeletionToken(id: profileID) {
@@ -500,7 +501,6 @@ enum RuntimeLaunchBootstrap {
           .succeeded(SSHProfileMutationAcknowledgement())
         },
         recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
-        credentialReferences: sshCredentialReferences ?? sshCredentialStore.references(profileID:),
         retrieveCredential: sshCredentialRetrieve ?? { credentialID in
           Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
             .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
@@ -590,7 +590,7 @@ extension RuntimeLaunchBootstrap {
   static func recordSSHImportDiagnostic(
     _ diagnostic: SSHImportDiagnostic,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore
+    activityEventStore: any ActivityEventSink
   ) {
     let projection = sshImportDiagnosticProjection(diagnostic)
     let span = runtimeTraceRecorder.startSpan(
@@ -599,7 +599,7 @@ extension RuntimeLaunchBootstrap {
       status: diagnostic.result == "failed"
         ? .failed
         : diagnostic.result == "cancelled" ? .cancelled : .succeeded)
-    _ = try? activityEventStore.append(
+    try? activityEventStore.submit(
       ActivityEventDraft(
         category: .ssh, eventType: "ssh.import",
         severity: diagnostic.result == "failed" ? .error : .info,

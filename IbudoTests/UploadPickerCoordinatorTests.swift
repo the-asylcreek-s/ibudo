@@ -2,11 +2,40 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
 @MainActor
 final class UploadPickerCoordinatorTests: XCTestCase {
+  func testForwardedWorkspaceRegistersCopyFilesAction() async throws {
+    let rows = SessionRowSnapshot(
+      windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
+    let owner = OwnerPaneService(rows: rows)
+    let client = ServerServiceClient(transport: owner)
+    let handshake = try await client.handshake()
+    let loaded = try await ServerSessionService.loadForwarded(
+      client: client, handshake: handshake, expectedEpoch: owner.identity.epoch)
+    let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let graph = try ForwardedWorkspaceGraph(
+      handshake: handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: HeadlessTerminalRuntimeAdapter(), onWriteFailure: { XCTFail("\($0)") },
+      onOffline: {}, onReconnect: {})
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    let action = ActionRequest(id: "ssh.upload_files")
+    XCTAssertTrue(graph.actionRegistry.contains(id: action.id))
+    if case .unavailable = graph.dispatch(action) {
+    } else {
+      XCTFail("An older server accepted a copy action")
+    }
+    let requests = await owner.methods
+    XCTAssertFalse(requests.contains(where: { $0.hasPrefix("files.upload.") }))
+  }
+
   func testHeadlessCaptureFeedsPrepareAndCopiesBytes() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

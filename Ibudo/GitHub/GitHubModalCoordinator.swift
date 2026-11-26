@@ -109,6 +109,7 @@ final class GitHubModalCoordinator: NSObject {
   private var submissionIsTerminal = false
   private var retainsCreateValueOnTerminalCancel = false
   private var createRequest: GitHubCreateModalRequest?
+  private var mergeDidDismiss: (() -> Void)?
   var mergeRequest: GitHubMergeModalRequest?
   private var confirmationRequest: GitHubConfirmationModalRequest?
 
@@ -213,6 +214,25 @@ final class GitHubModalCoordinator: NSObject {
   func failMergeLoading(formID: String, message: String) {
     guard mergeRequest?.formID == formID, continuation != nil else { return }
     mergeStateForTesting?.failLoading(message)
+  }
+
+  func afterMergeDismissal(formID: String, _ operation: @escaping () -> Void) {
+    if mergeRequest?.formID == formID, continuation != nil {
+      mergeDidDismiss = operation
+    } else {
+      operation()
+    }
+  }
+
+  func showMergeCleanupIssues(_ details: String) {
+    let alert = NSAlert()
+    alert.messageText = "Merge completed with cleanup issues"
+    alert.informativeText = details
+    if let window = sheetParentWindow ?? presentationWindow(origin: nil) {
+      alert.beginSheetModal(for: window)
+    } else {
+      alert.runModal()
+    }
   }
 
   func invalidateIfNeeded() {
@@ -404,8 +424,11 @@ final class GitHubModalCoordinator: NSObject {
     if isValid(targetID ?? "", context), origin?.isValid(for: context) == true {
       _ = origin?.restore()
     }
+    let mergeDidDismiss = self.mergeDidDismiss
+    self.mergeDidDismiss = nil
     clearSession()
     continuation.resume(returning: outcome)
+    mergeDidDismiss?()
     if clearsPresentationReferencesOnCompletion {
       clearPresentationReferences()
       clearsPresentationReferencesOnCompletion = false
@@ -515,8 +538,13 @@ final class GitHubModalCoordinator: NSObject {
     createStateForTesting?.requestTitleFocus()
   }
 
+  static let ownerReceiptPendingCode = "github_owner_receipt_pending"
+
   private func retryAllowed(for unavailable: ActionUnavailable) -> Bool {
-    mode == .create
+    if unavailable.diagnosticCode == Self.ownerReceiptPendingCode {
+      return mode == .create || mode == .merge
+    }
+    return mode == .create
       && unavailable.diagnosticCode != "github_create_unresolved"
       && unavailable.diagnosticCode != "github_create_metadata_incomplete"
   }

@@ -28,7 +28,7 @@ final class StorageLaunchBootstrapTests: XCTestCase {
       code: 14,
       userInfo: [
         NSLocalizedDescriptionKey:
-          "unable to open /Users/example/Library/Application Support/Ibudo/ibudo.sqlite"
+          "unable to open /Users/example/Library/Application Support/Ibudo/server.sqlite"
       ]
     )
 

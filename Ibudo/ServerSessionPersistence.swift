@@ -31,7 +31,7 @@ final class ServerSessionPersistence {
   }
 
   enum Owner {
-    case local(removedTabCleanup: ((String, String) -> Void)?)
+    case local(clientDatabase: AppDatabase?)
     case forwarded(onWriteFailure: (Error) -> Void)
   }
 
@@ -60,12 +60,13 @@ final class ServerSessionPersistence {
 
   init(
     service: ServerSessionService, revision: String, owner: Owner,
-    viewState: SessionViewStateStore? = nil
+    viewState: SessionViewStateStore? = nil, committedRows: SessionRowSnapshot? = nil
   ) {
     self.service = service
     self.revision = revision
     self.owner = owner
     self.viewState = viewState
+    updateFileSearchMembership(committedRows)
   }
 
   var acceptsStructuralActions: Bool {
@@ -118,7 +119,8 @@ final class ServerSessionPersistence {
     }
     registry.deferUserCloseToLayout = { [weak self] id in self?.recordOrdinaryRemoval(id) == true }
     if let connection {
-      terminateUncommittedTerminal = { [identity = service.identity] id in
+      terminateUncommittedTerminal = { [service] id in
+        let identity = service.client.pinnedLocalOwnerIdentity ?? service.identity
         try await connection.terminateDetached(id, identity: identity)
       }
     }
@@ -189,6 +191,7 @@ final class ServerSessionPersistence {
     else { return }
     observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
     acceptOrdinaryIDs(in: loaded.value.snapshot.storageRows)
+    updateFileSearchMembership(loaded.value.snapshot.storageRows)
     restartObservation = { [weak self, weak coordinator] fresh in
       guard let self, let coordinator, isCurrent() else { return }
       observeLayout(
@@ -204,7 +207,9 @@ final class ServerSessionPersistence {
       let fresh = try await service.read()
       try Task.checkCancellation()
       guard canObserveLayout, isCurrent(), !resetting else { throw CancellationError() }
-      guard fresh.cursor.identity == loaded.cursor.identity, fresh.value.lineage == lineage
+      guard SessionLayoutObserver.accepts(
+        fresh, after: loaded.cursor.identity, lineage: lineage,
+        allowsEpochChange: service.client.hasPinnedLocalOwner)
       else { throw ServerServiceError.staleIdentity }
       return fresh.value
     }
@@ -273,6 +278,7 @@ final class ServerSessionPersistence {
     stopObservingLayout()
     switch owner {
     case .local:
+      updateFileSearchMembership(nil)
       failed = true
       discardPending(error)
     case .forwarded(let onWriteFailure):
@@ -353,7 +359,9 @@ final class ServerSessionPersistence {
     let keys = try SessionResetTerminalIntent.keys(for: loaded.snapshot.storageRows.paneTabs)
     let reply = try await service.reset(
       expectedRevision: loaded.sessionRevision, resetTerminals: keys)
-    accept(reply)
+    revision = reply.sessionRevision
+    updateFileSearchMembership(
+      SessionRowSnapshot(windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .now))
     return loaded.lineage
   }
 
@@ -396,6 +404,7 @@ final class ServerSessionPersistence {
     try install(stripped)
     observedSharedRows = shared
     revision = read.sessionRevision
+    updateFileSearchMembership(rows)
   }
 
   private func settleLayout(
@@ -485,19 +494,17 @@ final class ServerSessionPersistence {
     let reply = try await service.replace(
       ServerSessionSnapshot(rows: rows), expectedRevision: revision, removedTerminalIDs: removedIDs)
     guard !suspended else { throw ServerServiceError.disconnected }
-    accept(reply)
+    revision = reply.sessionRevision
+    updateFileSearchMembership(rows)
     if committedOrdinaryIDs != nil { acceptOrdinaryIDs(in: rows) }
     sharedBaseline = comparison
     observedSharedRows = comparison
     await cleanUncommittedTerminals(closedUncommittedIDs)
   }
 
-  private func accept(_ reply: ServerSessionService.MutationResult) {
-    revision = reply.sessionRevision
-    if case .local(let cleanup?) = owner {
-      for tab in reply.removedTabs {
-        cleanup(tab.workspaceID, tab.tabID)
-      }
+  private func updateFileSearchMembership(_ rows: SessionRowSnapshot?) {
+    if case .local(let clientDatabase) = owner {
+      clientDatabase?.updateFileSearchMembership(from: rows)
     }
   }
 }

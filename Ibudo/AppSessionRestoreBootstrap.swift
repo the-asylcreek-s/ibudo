@@ -12,7 +12,7 @@ enum AppSessionRestoreBootstrap {
     configuration: ConfigurationBootstrapResult?,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
     try plan(
@@ -26,7 +26,7 @@ enum AppSessionRestoreBootstrap {
     configuration: ConfigurationBootstrapResult?,
     defaultTerminalCWD: String,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    activityEventStore: ActivityEventStore? = nil,
+    activityEventStore: (any ActivityEventSink)? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) throws -> SessionRestorePlan {
     let restorePlan = try SessionRestorePlanner(defaultTerminalCWD: defaultTerminalCWD).plan(
@@ -140,7 +140,7 @@ enum AppSessionRestoreBootstrap {
   private static func appendWarningActivityEvents(
     _ warnings: [SessionRestoreWarning],
     mode: SessionRestoreMode,
-    activityEventStore: ActivityEventStore?,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?,
     recorder: AppLifecycleRecording,
     traceContext: RuntimeTraceContext?

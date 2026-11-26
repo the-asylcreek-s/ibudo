@@ -35,8 +35,9 @@ struct RuntimeLaunchInputs {
     let localBinding: ManagedSSHServerBootstrap?
     let configuration: ConfigurationBootstrapResult?
     let database: AppDatabase
+    let clientDatabase: AppDatabase
     let runtimeTraceRecorder: RuntimeTraceRecorder?
-    let activityEventStore: ActivityEventStore?
+    let activityEventStore: (any ActivityEventSink)?
     let recorder: AppLifecycleRecording
     let usageScores: (@Sendable () throws -> [ActionID: Int])?
     let localPortScanner: any LocalPortScanning
@@ -117,6 +118,7 @@ struct RuntimeLaunchInputs {
 
     init(
       _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
+      installationID: String?,
       githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
       githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
       githubWorkflowLifecycleTestSeam:
@@ -140,7 +142,8 @@ struct RuntimeLaunchInputs {
       stashMutationService: GitStashMutationService? = nil,
       mutationService: GitRepositoryMutationService? = nil
     ) {
-      self.githubPersistence = GitHubRuntimePersistenceComposition.make(configuration, database)
+      self.githubPersistence = GitHubRuntimePersistenceComposition.make(
+        configuration, database, installationID: installationID)
       self.githubHTTPExecutor = githubHTTPExecutor
       self.githubWorkflowExecutorFactory = githubWorkflowExecutorFactory
       self.githubWorkflowLifecycleTestSeam = githubWorkflowLifecycleTestSeam
@@ -196,7 +199,7 @@ struct RuntimeLaunchInputs {
     let profileSnapshot: @MainActor () -> [SSHProfile]
     let resolveProfileIdentity: @Sendable (UUID) async throws -> SSHPaneLaunchIdentity?
     let readProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
-    let readLocalCredentialProfile: @Sendable (UUID) throws -> SSHProfileReadResult?
+    let readLocalCredentialProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
     let readRecoveryIntent: @Sendable (UUID) async throws -> SSHProfileRecoveryReadOutcome
     let readInvalidDeletionToken:
       @Sendable (UUID) async throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
@@ -243,7 +246,6 @@ struct RuntimeLaunchInputs {
       @Sendable (UUID, Date) throws ->
         SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
     let recordLaunchAttemptDiagnostic: @Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void
-    let credentialReferences: @Sendable (UUID) throws -> [SSHCredentialLinkedReference]
     let retrieveCredential: SSHSecretInsertionCoordinator.Retrieval
     let secretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
   }

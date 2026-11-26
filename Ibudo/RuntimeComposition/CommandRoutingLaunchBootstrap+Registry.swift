@@ -394,86 +394,9 @@ extension CommandRoutingLaunchBootstrap {
 
     private func makeGitHubActions() -> GitHubActionHandlers {
       let runtimeReference = foundation.runtimeReference
-      return GitHubActionHandlers(
-        availability: { request, context in
-          guard Thread.isMainThread else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return MainActor.assumeIsolated {
-            runtimeReference.runtime?.gitHubWorkflowCoordinator.availability(
-              request, context: context)
-              ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-        },
-        refreshPullRequests: { targetID, _ in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.refresh(targetID: targetID)
-        },
-        selectPullRequestList: { targetID, filter, currentBranch, _ in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.selectPullRequestList(
-            targetID: targetID, filter: filter, showsCurrentBranch: currentBranch)
-        },
-        openCreatePullRequestModal: { targetID, context in
-          runtimeReference.runtime?.gitHubWorkflowCoordinator.openCreatePullRequest(
-            targetID: targetID, context: context)
-            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
-        },
-        createPullRequest: { targetID, formID, _ in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.createPullRequest(
-            targetID: targetID, formID: formID)
-        },
-        openPullRequest: { targetID, destination, _ in
-          runtimeReference.runtime?.gitHubWorkflowCoordinator.openPullRequest(
-            targetID: targetID, destination: destination)
-            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
-        },
-        copyPullRequestURL: { targetID, _ in
-          runtimeReference.runtime?.gitHubWorkflowCoordinator.copyPullRequestURL(
-            targetID: targetID)
-            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
-        },
-        checkoutPullRequest: { targetID, confirmation, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
-            targetID: targetID, confirmation: confirmation, context: context)
-        },
-        cancelCheckout: { targetID, _ in
-          await runtimeReference.runtime?.gitHubWorkflowCoordinator.cancelCheckout(
-            targetID: targetID)
-            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
-        },
-        closePullRequest: { targetID, confirmation, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.closePullRequest(
-            targetID: targetID, confirmation: confirmation, context: context)
-        },
-        openMergePullRequestModal: { targetID, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.openMergePullRequest(
-            targetID: targetID, context: context)
-        },
-        mergePullRequest: { targetID, formID, confirmation, context in
-          guard let runtime = runtimeReference.runtime else {
-            return .unavailable(GitHubActionHandlers.unavailableRuntime())
-          }
-          return await runtime.gitHubWorkflowCoordinator.mergePullRequest(
-            targetID: targetID, formID: formID, confirmation: confirmation,
-            context: context)
-        })
+      return CommandRoutingLaunchBootstrap.gitHubActions { _, _ in
+        runtimeReference.runtime?.gitHubWorkflowCoordinator
+      }
     }
 
     private func makeChangesPaneActions() -> ChangesPaneActionHandlers {
@@ -623,8 +546,95 @@ extension CommandRoutingLaunchBootstrap {
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
     if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
+    if actionID == "ssh.upload_files" { return ForwardedUploadPickerTarget.methods }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
     return []
+  }
+
+  private static func gitHubActions(
+    _ coordinator: @escaping @MainActor @Sendable (ActionID, ActionContextSnapshot)
+      -> GitHubWorkflowCoordinator?
+  ) -> GitHubActionHandlers {
+    return GitHubActionHandlers(
+      availability: { request, context in
+        guard Thread.isMainThread else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return MainActor.assumeIsolated {
+          coordinator(request.id, context)?.availability(
+            request, context: context)
+            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+      },
+      refreshPullRequests: { targetID, context in
+        guard let workflow = coordinator("github.refresh_pull_requests", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.refresh(targetID: targetID)
+      },
+      selectPullRequestList: { targetID, filter, currentBranch, context in
+        guard let workflow = coordinator("github.select_pull_request_list", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.selectPullRequestList(
+          targetID: targetID, filter: filter, showsCurrentBranch: currentBranch)
+      },
+      openCreatePullRequestModal: { targetID, context in
+        coordinator("github.open_create_pull_request_modal", context)?.openCreatePullRequest(
+          targetID: targetID, context: context)
+          ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+      },
+      createPullRequest: { targetID, formID, context in
+        guard let workflow = coordinator("github.create_pull_request", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.createPullRequest(
+          targetID: targetID, formID: formID)
+      },
+      openPullRequest: { targetID, destination, context in
+        coordinator("github.open_pull_request", context)?.openPullRequest(
+          targetID: targetID, destination: destination)
+          ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+      },
+      copyPullRequestURL: { targetID, context in
+        coordinator("github.copy_pull_request_url", context)?.copyPullRequestURL(
+          targetID: targetID)
+          ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+      },
+      checkoutPullRequest: { targetID, confirmation, context in
+        guard let workflow = coordinator("github.checkout_pull_request", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.checkoutPullRequest(
+          targetID: targetID, confirmation: confirmation, context: context)
+      },
+      cancelCheckout: { targetID, context in
+        await coordinator("github.cancel_checkout", context)?.cancelCheckout(
+          targetID: targetID)
+          ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+      },
+      closePullRequest: { targetID, confirmation, context in
+        guard let workflow = coordinator("github.close_pull_request", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.closePullRequest(
+          targetID: targetID, confirmation: confirmation, context: context)
+      },
+      openMergePullRequestModal: { targetID, context in
+        guard let workflow = coordinator("github.open_merge_pull_request_modal", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.openMergePullRequest(
+          targetID: targetID, context: context)
+      },
+      mergePullRequest: { targetID, formID, confirmation, context in
+        guard let workflow = coordinator("github.merge_pull_request", context) else {
+          return .unavailable(GitHubActionHandlers.unavailableRuntime())
+        }
+        return await workflow.mergePullRequest(
+          targetID: targetID, formID: formID, confirmation: confirmation,
+          context: context)
+      })
   }
 
   static func makeForwardedRegistry(for graph: ForwardedWorkspaceGraph) throws -> ActionRegistry {
@@ -654,6 +664,18 @@ extension CommandRoutingLaunchBootstrap {
       resolveProfileIdentity: { profileID in
         guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
         return try SSHPaneLaunchIdentity(profile: profile)
+      },
+      uploadFilesAvailability: { [weak graph] request, context in
+        MainActor.assumeIsolated {
+          graph?.uploadPickerTarget(request, context: context) == nil
+            ? .unavailable(ForwardedUploadPickerTarget.unavailable) : .available
+        }
+      },
+      uploadFiles: { [weak graph] request, context, _ in
+        MainActor.assumeIsolated {
+          graph?.showUploadPicker(request, context: context)
+            ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+        }
       },
       profileActions: graph.panels.profileActions(),
       createPaneIdentity: { [weak graph] identity, context in
@@ -713,6 +735,16 @@ extension CommandRoutingLaunchBootstrap {
         }),
       gitBranchActions: .make { [weak graph] in graph?.git?.store },
       remoteSyncActions: .make { [weak graph] in graph?.git?.coordinator },
+      gitHubActions: gitHubActions { [weak graph] id, context in
+        guard let graph else { return nil }
+        let current = graph.actionContext()
+        guard current.workspace?.id == context.workspace?.id,
+          current.workspaceTab?.id == context.workspaceTab?.id,
+          current.repo?.root == context.repo?.root,
+          current.repo?.contextGeneration == context.repo?.contextGeneration
+        else { return nil }
+        return graph.git?.github?.coordinator(for: id)
+      },
       changesPaneActions: ChangesPaneActionHandlers(
         availability: { [weak graph] paneID, kind in
           graph?.git?.diff.changesPaneActionAvailability(kind, for: paneID)
@@ -734,15 +766,20 @@ extension CommandRoutingLaunchBootstrap {
       case .terminal: $0.id == "terminal.new_pane"
       case .filePreview: ForwardedFilesRuntime.previewActionIDs.contains($0.id)
       case .fileTree: ForwardedFilesRuntime.treeActionIDs.contains($0.id)
-      case .git: $0.id.rawValue.hasPrefix("git.")
+      case .git:
+        $0.id.rawValue.hasPrefix("git.")
+          || ($0.id.rawValue.hasPrefix("github.")
+            && ForwardedGitHubRuntime.supportsReads(graph.handshake))
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
-      case .ssh: $0.id == "ssh.connect_profile" || ForwardedWorkspacePanels.profilesActions.contains($0.id)
+      case .ssh:
+        $0.id == "ssh.connect_profile" || $0.id == "ssh.upload_files"
+          || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser: true
       case .system: $0.id == "input.send_key"
       default: false
       }
     }
-    return try ActionRegistry(descriptors: supported.map { descriptor in
+    return try ActionRegistry(descriptors: (supported + graph.tools.descriptors()).map { descriptor in
       ActionDescriptor(
         id: descriptor.id, title: descriptor.title, category: descriptor.category,
         context: descriptor.context, payloadSchema: descriptor.payloadSchema,

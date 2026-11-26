@@ -14,7 +14,7 @@ import (
 
 const hostActivityPendingLimit = 256
 
-// Only owners call this API. Transport deliberately exposes no append method.
+// Server producers use this API. Direct GUI writes use the separate typed RPCs.
 // Summaries use operation labels and bounded display context, never commands or output.
 type hostActivityEvent struct {
 	ID             string
@@ -91,7 +91,7 @@ func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error
 		a.recordFailure(err)
 		if activityWriteRecoverable(err) {
 			a.retainPending(event)
-			if !errors.Is(err, errStorageBootstrapRequired) {
+			if a.storage.startupFailure() == nil {
 				if a.retryTimer == nil {
 					a.retryAttempt = 0
 				}
@@ -132,20 +132,14 @@ func (a *hostActivity) retainPending(event hostActivityEvent) {
 	a.pending = append(a.pending, event)
 }
 
-// Call after a verified binding, and once at startup when a persisted binding is
-// already ready. Pending evidence is bounded and contains no mutation replay.
+// Repair interrupted writes before the server starts serving requests.
 func (a *hostActivity) storageReady(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	err := a.storage.withDatabase(ctx, func(db *sql.DB) error {
-		if err := a.reconcile(ctx, db); err != nil {
-			return err
-		}
-		return a.flushPending(ctx, db)
-	})
+	err := a.repairStorage(ctx, a.storage)
 	if err != nil {
 		a.recordFailure(err)
-		if activityWriteRecoverable(err) && !errors.Is(err, errStorageBootstrapRequired) {
+		if activityWriteRecoverable(err) && a.storage.startupFailure() == nil {
 			a.retryAttempt = 0
 			a.scheduleRetry()
 		}
@@ -153,7 +147,16 @@ func (a *hostActivity) storageReady(ctx context.Context) error {
 	return err
 }
 
-// A bound database may become visible before storageReady acquires the mutex.
+// Call with the activity lock held.
+func (a *hostActivity) repairStorage(ctx context.Context, storage *hostStorage) error {
+	return storage.withDatabase(ctx, func(db *sql.DB) error {
+		if err := a.reconcile(ctx, db); err != nil {
+			return err
+		}
+		return a.flushPending(ctx, db)
+	})
+}
+
 // Flush earlier evidence before any new outcome so its original order survives.
 func (a *hostActivity) flushPending(ctx context.Context, db *sql.DB) error {
 	for len(a.pending) > 0 {

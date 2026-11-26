@@ -6,6 +6,7 @@ public struct GitHubRemoteBackend: Sendable {
   public let receipt: GitRemoteExecutionReceipt?
   public let server: ServerGitService?
   public let serverBinding: ServerGitRepositoryBinding?
+  public let forwardedGitHub: ServerGitHubService?
   public let binding: GitRemoteRepositoryBinding
   public var repositoryID: GitRepositoryID {
     if let serverBinding { return serverBinding.repositoryID }
@@ -17,6 +18,7 @@ public struct GitHubRemoteBackend: Sendable {
     transport: any GitHubRemoteTransporting, receipt: GitRemoteExecutionReceipt,
     binding: GitRemoteRepositoryBinding
   ) {
+    self.forwardedGitHub = nil
     self.server = nil
     self.serverBinding = nil
     self.transport = transport
@@ -24,7 +26,11 @@ public struct GitHubRemoteBackend: Sendable {
     self.binding = binding
   }
 
-  public init(server: ServerGitService, binding: ServerGitRepositoryBinding) {
+  public init(
+    server: ServerGitService, binding: ServerGitRepositoryBinding,
+    forwardedGitHub: ServerGitHubService? = nil
+  ) {
+    self.forwardedGitHub = forwardedGitHub
     self.server = server
     self.serverBinding = binding
     self.binding = binding.repository
@@ -33,6 +39,7 @@ public struct GitHubRemoteBackend: Sendable {
   }
 
   public init(unavailable repositoryID: GitRepositoryID) {
+    self.forwardedGitHub = nil
     self.server = nil
     self.serverBinding = nil
     self.binding = GitRemoteRepositoryBinding(root: repositoryID.root, token: "")
@@ -49,6 +56,7 @@ public struct GitHubRemoteBackend: Sendable {
   func perform(_ request: GitHubRemoteRequest, input: Data = Data()) async throws
     -> GitHubRemoteResponse
   {
+    guard forwardedGitHub == nil else { throw ServerServiceError.unsupported }
     var request = request
     request.repository = binding.token
     request.root = binding.root

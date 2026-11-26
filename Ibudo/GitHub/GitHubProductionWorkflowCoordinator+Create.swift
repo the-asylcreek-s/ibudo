@@ -21,7 +21,8 @@ extension GitHubProductionWorkflowCoordinator {
         backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
           try await GitHubCreateRemoteResolver(runner: self.gitRunner).repositories(
             localRepositoryID: invocation.authority.binding.localRepositoryID,
-            host: metadata.repositoryID.host)
+            host: metadata.repositoryID.host,
+            headFullRef: invocation.authority.localFullRef ?? "refs/heads/\(metadata.defaultBranch)")
         }
       guard let branchValue = self.createBranchValue(invocation.authority), let repositories else { return }
       let choices = GitHubCreateBranchSelectionPolicy.choices(
@@ -133,36 +134,37 @@ extension GitHubProductionWorkflowCoordinator {
     defer { unregisterModalMutationOperation(invocation.operationID) }
     await lifecycleTestSeam.beforeModalMutationStart()
     let observer = createObserver(
-      root: validation.capture.repositoryID.root,
+      capture: validation.capture,
       repositories: session.remoteRepositories)
+    let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
+    let head = switch validation.authorization.publishPlan {
+    case .none(let head), .push(_, let head), .publish(_, let head): head
+    }
     let create = GitHubCreateService(
       executor: executor, gitRunner: gitRunner,
       operationQueue: operationQueue, operationCoordinator: operationCoordinator,
       observeLocal: { try await observer.observe(validation.capture) },
-      observeHead: { [service] in
-        try await service.createHeadObservation(repository: $0, fullRef: $1)
+      observeHead: { [service, remote = validation.capture.selectedRemoteName] repository, fullRef in
+        try await service.createHeadObservation(repository: repository, fullRef: fullRef, remote: remote)
       },
       readConsequence: { [service] in try await service.createConsequence($0) },
       refreshLocalTruth: { [weak self] _ in
+        guard !usesOwner else { return }
         await self?.refreshLocal(
           invocation.authority, domains: [.branch, .status, .history],
           operationID: "github-create-\(invocation.targetID)")
       },
       refreshApplied: { [weak self] authorization in
-        guard let self else { return }
+        guard let self, !usesOwner else { return }
         if authorization.publishPlan.requiresPush {
           await self.refreshLocal(
             invocation.authority, domains: [.branch, .status, .history],
             operationID: "github-create-applied-\(invocation.targetID)")
         }
-        let head =
-          switch authorization.publishPlan {
-          case .none(let head), .push(_, let head), .publish(_, let head): head
-          }
-        await self.runtimeProvider()?.gitHubWorkflowCoordinator
+        await self.workflowProvider()?
           .refreshMutationProjections(
             invocation.authority, appliedCreateHead: head)
-      })
+      }, ownerMutation: ownerMutation)
     await invocation.publishOperationState()
     let result = await create.submit(
       validation.authorization, title: form.title,
@@ -171,12 +173,24 @@ extension GitHubProductionWorkflowCoordinator {
         reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
         labelNames: form.labelNames),
       operationID: invocation.operationID)
+    if usesOwner {
+      let appliedHead = result.outcome == .applied ? head : nil
+      await finishOwnerMutation(
+        invocation, outcome: result.outcome, refreshCheckout: result.pushSucceeded,
+        appliedCreateHead: appliedHead)
+    }
     if result.formDisposition == .clear {
       createSessions.removeValue(forKey: formID)
+    } else if let ownerMutation, repositoryID.endpoint == .local,
+      await ownerMutation.hasPending(invocation.authority.binding.repositoryID, checkout: repositoryID)
+    {
+      createSessions[formID]?.ownerRetry = true
     } else {
+      createSessions[formID]?.ownerRetry = false
       invalidateCreateValidation(formID: formID)
     }
-    return mapCreateResult(result)
+    let mapped = mapCreateResult(result)
+    return createSessions[formID]?.ownerRetry == true ? Self.ownerReceiptPending(mapped) : mapped
   }
 
   private func createCapture(
@@ -201,15 +215,17 @@ extension GitHubProductionWorkflowCoordinator {
   }
 
   private func createObserver(
-    root: String,
+    capture: GitHubCreateLocalCapture,
     repositories: [String: GitHubRepositoryID]
   ) -> GitHubCreateLocalRepositoryObserver {
-    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self] name in
-      guard let expected = repositories[name],
-        let current = try await self?.remoteRepositoryID(name: name, root: root),
-        current == expected
-      else { return nil }
-      return current
+    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self, service] name in
+      guard let expected = repositories[name] else { return nil }
+      if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub != nil {
+        return try await service.forwardedHead(
+          fullRef: capture.headFullRef, remote: name, expected: expected).repositoryID
+      }
+      let current = try await self?.remoteRepositoryID(name: name, root: capture.repositoryID.root)
+      return current == expected ? current : nil
     }
   }
 
@@ -292,11 +308,10 @@ extension GitHubProductionWorkflowCoordinator {
     }
     do {
       let observer = createObserver(
-        root: authority.binding.localRepositoryID.root,
-        repositories: session.remoteRepositories)
+        capture: capture, repositories: session.remoteRepositories)
       let input = try await observer.observe(capture)
       let liveHead = try await service.createHeadObservation(
-        repository: input.headRepositoryID, fullRef: input.headFullRef)
+        repository: input.headRepositoryID, fullRef: input.headFullRef, remote: capture.selectedRemoteName)
       let create = GitHubCreateService(
         executor: executor, gitRunner: gitRunner,
         operationQueue: operationQueue, operationCoordinator: operationCoordinator,
@@ -379,6 +394,8 @@ extension GitHubProductionWorkflowCoordinator {
     terminationBlocked: Bool = false,
     formDisposition: GitHubCreateFormDisposition
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    if failure == .ownerUpgradeRequired { return ownerUpgradeRequired() }
+    if failure == .ownerOperationExcluded { return mutationExcluded() }
     let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
     if failure == nil, !terminationBlocked, classified == .applied,
       formDisposition == .clear
@@ -393,12 +410,21 @@ extension GitHubProductionWorkflowCoordinator {
             reason: reason, diagnosticCode: "github_create_rejected")),
         outcome: classified, diagnosticCode: "github_create_rejected")
     }
+    if case .ownerMetadataIncomplete(let message) = failure, classified == .applied {
+      return .init(
+        dispatchResult: .unavailable(ActionUnavailable(
+          reason: message.flatMap { $0.isEmpty ? nil : $0 }
+            ?? "The pull request was created, but GitHub did not apply all metadata.",
+          diagnosticCode: "github_create_metadata_incomplete")),
+        outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
+    }
     if case .metadataUpdateFailed(let message) = failure, classified == .applied {
       return .init(
         dispatchResult: .unavailable(
           ActionUnavailable(
             reason:
-              "The pull request was created, but GitHub did not apply all metadata. \(message)",
+              ["The pull request was created, but GitHub did not apply all metadata.", message]
+                .filter { !$0.isEmpty }.joined(separator: " "),
             diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }

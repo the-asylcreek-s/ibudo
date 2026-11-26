@@ -33,6 +33,62 @@ extension GitHubWorkflowCoordinator {
     await reprojectRepository(binding.repositoryID)
   }
 
+  func invalidateOwnerMutationProjections(
+    binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?, operationID: String? = nil
+  ) async {
+    if let pullRequestID {
+      mergeAuthorities[binding.localRepositoryID]?[pullRequestID] = nil
+    } else {
+      mergeAuthorities[binding.localRepositoryID] = nil
+    }
+    await repositoryStore.invalidateMutationProjections(binding: binding, pullRequestID: pullRequestID)
+    if let operationID {
+      ownerUnfinished[binding.localRepositoryID]?.removeAll { $0.operationID == operationID }
+    }
+    await reprojectRepository(binding.repositoryID)
+  }
+
+  func refreshOwnerMutationProjections(
+    _ authority: WorkflowAuthority, appliedCreateHead: GitHubHeadRefIdentity?,
+    refreshCurrent: Bool
+  ) async {
+    let binding = authority.binding
+    let currentQuery = refreshCurrent ? mutationCurrentQuery(
+      authority, appliedCreateHead: appliedCreateHead) : nil
+    if appliedCreateHead != nil, let currentQuery, ownerMutationCurrentBranchMatches(authority) {
+      await rebindAppliedCreate(authority, currentQuery: currentQuery)
+    }
+    guard !Task.isCancelled,
+      let model = await repositoryStore.model(for: binding.localRepositoryID),
+      model.binding == binding,
+      let query = try? GitHubPullRequestListQuery(
+        repositoryID: binding.repositoryID, selection: model.selectedList,
+        generation: binding.contextGeneration)
+    else { return }
+    let listAccepted = await repositoryStore.refreshList(binding: binding, query: query)
+    await reprojectRepository(binding.repositoryID)
+    guard !Task.isCancelled else { return }
+
+    if let currentQuery, ownerMutationCurrentBranchMatches(authority) {
+      _ = await repositoryStore.refreshCurrent(binding: binding, query: currentQuery)
+      await reprojectRepository(binding.repositoryID)
+    }
+
+    guard listAccepted, !Task.isCancelled else { return }
+    _ = await repositoryStore.refreshOpenChecks(
+      binding: binding, selection: query.selection, includingCurrent: refreshCurrent)
+    await reprojectRepository(binding.repositoryID)
+  }
+
+  private func ownerMutationCurrentBranchMatches(_ authority: WorkflowAuthority) -> Bool {
+    guard let tabID = authority.workspaceTabID,
+      let targetID = localTargets[tabID], let target = targets[targetID],
+      target.binding == authority.binding
+    else { return false }
+    return target.localFullRef == authority.localFullRef
+      && target.localHeadObjectID == authority.localHeadObjectID
+  }
+
   private func mutationCurrentQuery(
     _ authority: WorkflowAuthority,
     appliedCreateHead: GitHubHeadRefIdentity?
@@ -78,8 +134,9 @@ extension GitHubWorkflowCoordinator {
     await repositoryStore.persistCurrentQuery(
       GitHubPersistedCurrentQuery(query: currentQuery, upstream: upstream),
       localRepositoryID: target.localRepositoryID)
-    guard let model = await repositoryStore.model(for: target.localRepositoryID),
-      model.selectedList.currentBranch != nil,
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target),
+      let model = await repositoryStore.model(for: target.localRepositoryID),
+      model.binding == authority.binding, model.selectedList.currentBranch != nil,
       let selection = try? GitHubPullRequestListSelection(
         filter: model.selectedList.filter,
         currentBranch: GitHubPullRequestCurrentBranchScope(
@@ -123,5 +180,96 @@ extension GitHubWorkflowCoordinator {
       await repositoryStore.acceptNoCurrent(binding: binding)
     }
     await reproject(targetID: targetID)
+  }
+}
+
+extension GitHubProductionWorkflowCoordinator {
+  func finishOwnerMutation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
+    outcome: GitHubMutationOutcome?, refreshCheckout: Bool = false,
+    switchTarget: GitHubLocalRefIdentity? = nil,
+    appliedCreateHead: GitHubHeadRefIdentity? = nil
+  ) async {
+    let authority = invocation.authority
+    let repositoryID = authority.binding.localRepositoryID
+    guard ownerMutation != nil, repositoryID.endpoint == .local,
+      let workflow = workflowProvider()
+    else { return }
+
+    let terminal = outcome != nil && outcome != .unresolved
+    if terminal {
+      await workflow.invalidateOwnerMutationProjections(
+        binding: authority.binding, pullRequestID: authority.pullRequest?.id,
+        operationID: invocation.operationID)
+    }
+
+    let shouldRefreshCheckout = refreshCheckout && !Task.isCancelled
+    if terminal || shouldRefreshCheckout {
+      // Both branches share the outer scope's checkout lease and backend, so they
+      // don't wait on each other. Each opens its own GitHub context, so a GitHub
+      // timeout in one can't cancel the other's reads.
+      scheduleOwnerRefresh(checkout: repositoryID) { [weak self] in
+        let backend = GitHubEnvironmentScope.current?.remoteBackend
+        let refreshProjections = terminal && !workflow.isTerminating
+        async let projections: Void? = refreshProjections
+          ? GitHubEnvironmentScope.withRepository(repositoryID, backend: backend, fresh: true) {
+            await workflow.refreshOwnerMutationProjections(
+              authority, appliedCreateHead: appliedCreateHead, refreshCurrent: switchTarget == nil)
+          }
+          : nil
+        if shouldRefreshCheckout {
+          await GitHubEnvironmentScope.withRepository(repositoryID, backend: backend, fresh: true) {
+            await self?.refreshOwnerCheckout(
+              invocation, workflow: workflow, switchTarget: switchTarget,
+              appliedCreateHead: appliedCreateHead)
+          }
+        }
+        _ = await projections
+      }
+    }
+
+    if terminal {
+      schedule { await workflow.refreshOwnerOperations(checkout: repositoryID) }
+    } else {
+      await workflow.refreshOwnerOperations(checkout: repositoryID)
+    }
+  }
+
+  private func refreshOwnerCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
+    workflow: GitHubWorkflowCoordinator, switchTarget: GitHubLocalRefIdentity?,
+    appliedCreateHead: GitHubHeadRefIdentity?
+  ) async {
+    let authority = invocation.authority
+    let originalTargetID = authority.workspaceTabID.flatMap { workflow.localTargets[$0] }
+    await refreshLocal(
+      authority, domains: [.branch, .status, .history],
+      operationID: invocation.operationID, requireCurrentGeneration: true)
+    let expectedRef = switchTarget?.fullRef ?? (appliedCreateHead == nil ? nil : authority.localFullRef)
+    guard let expectedRef, !Task.isCancelled, !workflow.isTerminating,
+      let tabID = authority.workspaceTabID,
+      let context = focusedRepoStore.model(for: tabID)?.state.resolvedContext,
+      context.repositoryID == authority.binding.localRepositoryID,
+      context.contextGeneration == authority.binding.contextGeneration,
+      GitHubWorkflowCoordinator.localIdentity(context.snapshot)?.fullRef == expectedRef,
+      let targetID = workflow.localTargets[tabID],
+      switchTarget != nil || targetID != originalTargetID,
+      await workflow.waitUntilTargetReady(targetID)
+    else { return }
+    _ = await workflow.refresh(targetID: targetID, recoverUnfinished: false)
+  }
+
+  private func scheduleOwnerRefresh(
+    checkout: GitRepositoryID, _ operation: @escaping @MainActor () async -> Void
+  ) {
+    schedule { [weak self] in
+      guard let self, !Task.isCancelled else { return }
+      // The submission's lease ends when dispatch returns.
+      await ServerGitOperationScope.$current.withValue(nil) {
+        await GitHubEnvironmentScope.withRepository(
+          checkout, backend: await self.backendProvider(checkout), fresh: true,
+          operation: operation)
+      }
+    }
   }
 }

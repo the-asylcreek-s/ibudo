@@ -21,7 +21,7 @@ final class SSHCredentialKeychainProtectedAddTests: XCTestCase {
       fileURLWithPath: try XCTUnwrap(
         environment["IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT"]),
       isDirectory: true)
-    let databaseURL = storageRoot.appendingPathComponent("ibudo.sqlite")
+    let databaseURL = storageRoot.appendingPathComponent("server.sqlite")
     XCTAssertEqual(
       try AppDiagnosticsBootstrap.databasePathResolver(environment: environment).databaseURL(),
       databaseURL)

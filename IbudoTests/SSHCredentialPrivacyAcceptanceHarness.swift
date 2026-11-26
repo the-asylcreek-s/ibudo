@@ -32,16 +32,17 @@ struct SSHCredentialPrivacyAcceptanceEvidence {
 enum SSHCredentialPrivacyAcceptanceHarness {
   @MainActor
   static func capture() async throws -> SSHCredentialPrivacyAcceptanceEvidence {
-    let fixture = try SSHCredentialPrivacyFixture()
+    let fixture = try await SSHCredentialPrivacyFixture()
     var database: AppDatabase? = fixture.database
     defer {
+      fixture.owner.stop()
       try? database?.close()
       fixture.defaults.removePersistentDomain(forName: fixture.defaultsName)
       try? FileManager.default.removeItem(at: fixture.root)
     }
     let execution = try await SSHCredentialPrivacyFlows(fixture: fixture).run()
     let pendingIsBounded = try inspectPendingDeletion(in: fixture.database)
-    let surfaces = try captureSurfaces(fixture: fixture, execution: execution)
+    let surfaces = try await captureSurfaces(fixture: fixture, execution: execution)
     let leaks = SSHCredentialPrivacySentinels.values.filter { sentinel in
       surfaces.flatMap(\.artifacts).contains { $0.range(of: Data(sentinel.utf8)) != nil }
     }
@@ -52,6 +53,7 @@ enum SSHCredentialPrivacyAcceptanceHarness {
       }
     }
     fixture.security.clearTransientValues()
+    fixture.owner.stop()
     try fixture.database.close()
     database = nil
     try FileManager.default.removeItem(at: fixture.root)
@@ -77,18 +79,24 @@ enum SSHCredentialPrivacyAcceptanceHarness {
   private static func captureSurfaces(
     fixture: SSHCredentialPrivacyFixture,
     execution: SSHCredentialPrivacyFlowExecution
-  ) throws -> [SSHCredentialPrivacySurfaceEvidence] {
+  ) async throws -> [SSHCredentialPrivacySurfaceEvidence] {
+    await fixture.owner.activity.drain()
     let databaseFiles = try FileManager.default.contentsOfDirectory(
       at: fixture.root,
       includingPropertiesForKeys: nil
     ).compactMap { try? Data(contentsOf: $0) }
+      .filter { !$0.isEmpty } // The bootstrap lock is an empty file.
     let defaults = String(
       describing: fixture.defaults.persistentDomain(forName: fixture.defaultsName) ?? [:])
     let diagnostics = fixture.diagnostics.diagnosticArtifacts
-    let codable = [
-      try JSONEncoder().encode(
-        SSHCredentialStore(database: fixture.database).pendingDeletionWork())
-    ]
+    let service = fixture.owner.service
+    let work: SSHCredentialDeletionCleanupWork
+    if let bound = try await service.pendingDeletionDrainUpperBound() {
+      work = try await service.pendingDeletionWork(after: nil, through: bound).work
+    } else {
+      work = try SSHCredentialDeletionCleanupWork(credentialIDs: [])
+    }
+    let codable = [try JSONEncoder().encode(work)]
     let restoration = try restorationArtifacts()
     let structural = try structuralBoundaryEvidence()
     let pasteboard = try pasteboardArtifact(before: execution.pasteboardBefore)
@@ -315,9 +323,9 @@ private final class SSHCredentialPrivacyFixture {
   let security = SSHCredentialPrivacySecurityBoundary()
   let diagnostics = SSHCredentialPrivacyDiagnosticSink()
   let runtime: SSHCredentialRuntimeComposition
-  let profileStore: SSHProfileStore
+  let owner: SSHCredentialOwnerFixture
 
-  init() throws {
+  init() async throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "ibudo-ssh-credential-privacy-\(UUID().uuidString)",
       isDirectory: true)
@@ -325,17 +333,20 @@ private final class SSHCredentialPrivacyFixture {
     defaultsName = "com.ibudo.ssh-credential.privacy.\(UUID().uuidString)"
     defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    profileStore = SSHProfileStore(database: database)
+    let bootstrap = try DatabaseBootstrapper(
+      pathResolver: .testing(databaseURL: databaseURL)
+    ).bootstrap()
+    database = bootstrap.database
+    owner = try await SSHCredentialOwnerFixture(bootstrap)
     let keychain = SSHCredentialKeychainStore(
       service: "com.ibudo.ssh-credential.privacy-acceptance.v2",
       security: security.client,
       accessControlFactory: { _, _ in NSObject() },
       mutationAuthenticationUI: .fail)
     runtime = SSHCredentialRuntimeComposition.live(
-      database: database,
+      service: owner.service,
       keychainStore: keychain,
+      activityEventStore: owner.activity,
       refreshProfiles: {},
       diagnostics: diagnostics.record)
   }
@@ -387,7 +398,7 @@ private final class SSHCredentialPrivacyFlows {
     try await exerciseProfileDeletionFailure()
     try await exerciseFailure()
     try exerciseCancel()
-    try await exerciseDuplication(profile: try currentProfile(replaced.id))
+    try await exerciseDuplication(profile: try await currentProfile(replaced.id))
     return SSHCredentialPrivacyFlowExecution(
       actionRequests: actionRequests,
       accessibilityArtifacts: accessibilityArtifacts,
@@ -464,7 +475,7 @@ private final class SSHCredentialPrivacyFlows {
       currentDraft: nil,
       sentinel: SSHCredentialPrivacySentinels.reuse,
       flow: "reuse and unshare")
-    let configured = try fixture.runtime.configuredCredentials(profileID: shared.id)
+    let configured = try await fixture.runtime.configuredCredentials(profileID: shared.id)
     let unshare = try editor(
       operation: .edit(
         profileID: shared.id,
@@ -555,13 +566,14 @@ private final class SSHCredentialPrivacyFlows {
   }
 
   private func profileHandlers() -> SSHProfileActionHandlers {
-    let store = fixture.profileStore
+    let service = fixture.owner.profiles
+    let backend = ServerSSHProfileActionBackend(service: service)
     let runtime = fixture.runtime
     return SSHProfileActionHandlers(
-      readProfile: store.profile,
-      readRecoveryIntent: store.recoveryIntent,
+      readProfile: service.profile,
+      readRecoveryIntent: service.recoveryIntent,
       readInvalidDeletionToken: { profileID in
-        switch try store.invalidDeletionToken(id: profileID) {
+        switch try await service.invalidDeletionToken(id: profileID) {
         case .succeeded(let token):
           return .succeeded(SSHInvalidProfileDeletionIntent(profileID: profileID, token: token))
         case .missing: return .missing
@@ -570,13 +582,13 @@ private final class SSHCredentialPrivacyFlows {
         case .failed(let code): return .failed(code)
         }
       },
-      createProfile: store.createProfile,
-      updateProfile: store.updateProfile,
-      recoverProfile: store.recoverProfile,
-      duplicateProfile: store.duplicateProfile,
-      deleteProfile: store.deleteProfile,
-      deleteInvalidProfile: store.deleteInvalidProfile,
-      setFavorite: store.setFavorite,
+      createProfile: { try await backend.profileMutation(.create($0)) },
+      updateProfile: { try await backend.profileMutation(.update($0, $1, $2)) },
+      recoverProfile: { try await backend.profileMutation(.recover($0, $1, $2)) },
+      duplicateProfile: { try await backend.profileMutation(.duplicate($0, $1)) },
+      deleteProfile: { try await backend.deletion(.delete($0, $1)) },
+      deleteInvalidProfile: { try await backend.deletion(.deleteInvalid($0, $1)) },
+      setFavorite: { try await backend.profileMutation(.favorite($0, $1, $2)) },
       coordinateProfileDeletion: { target in
         switch target {
         case .valid(let id, let revision):
@@ -595,8 +607,8 @@ private final class SSHCredentialPrivacyFlows {
       present: { _ in .succeeded })
   }
 
-  private func currentProfile(_ id: UUID) throws -> SSHProfile {
-    guard case .valid(let profile) = try XCTUnwrap(fixture.profileStore.profile(id: id)) else {
+  private func currentProfile(_ id: UUID) async throws -> SSHProfile {
+    guard case .valid(let profile) = try await fixture.owner.service.profile(id: id) else {
       throw SSHCredentialPrivacyFailure.missingProfile
     }
     return profile
@@ -618,7 +630,7 @@ private final class SSHCredentialPrivacyFlows {
       operation: operation,
       draft: draft,
       configuredCredentials: configured.isEmpty && profile != nil
-        ? try fixture.runtime.configuredCredentials(profileID: profile!.id)
+        ? Dictionary(uniqueKeysWithValues: (profile?.credentialLinks ?? []).map { ($0.purpose, .configured) })
         : configured,
       administratorUsesLogin: administratorUsesLogin)
   }

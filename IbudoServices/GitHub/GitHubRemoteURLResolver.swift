@@ -5,9 +5,15 @@ import IbudoCore
 struct GitHubRemoteURLResolver: Sendable {
   var executor: any GitProcessExecuting = GitFoundationProcessExecutor()
 
-  func resolve(_ remoteURL: String, root: String) async throws -> GitHubRepositoryID {
+  func resolve(
+    _ remoteURL: String, root: String, headFullRef: String? = nil, remote: String? = nil
+  ) async throws -> GitHubRepositoryID {
     let candidate = try GitHubPublishedHeadResolver.repositoryID(remoteURL)
     guard requiresTranslation(remoteURL, candidate: candidate) else { return candidate }
+    let service = GitHubService()
+    if service.forwardedOwner != nil, let headFullRef, let remote {
+      return try await service.forwardedHead(fullRef: headFullRef, remote: remote).repositoryID
+    }
     if let scope = GitHubEnvironmentScope.current, scope.remoteBackend != nil {
       let inspection = try await scope.inspect(host: candidate.host, remoteURL: remoteURL)
       return try GitHubRepositoryID(

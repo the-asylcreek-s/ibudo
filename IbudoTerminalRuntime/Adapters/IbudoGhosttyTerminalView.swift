@@ -16,6 +16,7 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
   private let isForwarded: Bool
+  private let pasteboard: NSPasteboard
   private static let transferUnavailable =
     "File, image and rich-text transfers are unavailable in remote workspaces. You can paste plain text."
 
@@ -30,10 +31,11 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
   init(
     frame: NSRect,
     paneContentID: PaneContentID,
-    adapter: GhosttyTerminalRuntimeAdapter
+    adapter: GhosttyTerminalRuntimeAdapter, pasteboard: NSPasteboard = .general
   ) {
     self.paneContentID = paneContentID
     self.adapter = adapter
+    self.pasteboard = pasteboard
     isForwarded = !adapter.serverConnection.isLocal
     super.init(frame: frame)
     if isForwarded {
@@ -151,8 +153,9 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
 
   private func handleSpecialPaste() -> Bool {
     if !isForwarded { return adapter?.imagePasteHandler?(paneContentID) == true }
-    guard Self.refusesTransfer(from: .general) else { return false }
-    presentTransferUnavailable()
+    if adapter?.forwardedPasteHandler?(paneContentID, pasteboard) == true { return true }
+    guard Self.refusesTransfer(from: pasteboard) else { return false }
+    presentPasteFailure(Self.transferUnavailable)
     return true
   }
 
@@ -170,10 +173,10 @@ final class IbudoGhosttyTerminalView: TerminalView, TerminalPaneHostView {
     }
   }
 
-  private func presentTransferUnavailable() {
+  func presentPasteFailure(_ message: String) {
     guard let window, window.isVisible, window.attachedSheet == nil else { return }
     let alert = NSAlert()
-    alert.messageText = Self.transferUnavailable
+    alert.messageText = message
     alert.beginSheetModal(for: window)
   }
 

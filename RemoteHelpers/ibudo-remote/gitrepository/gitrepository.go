@@ -3,11 +3,14 @@ package gitrepository
 
 import (
 	"context"
-	"ibudo-remote/internal/remotegit"
-	"ibudo-remote/internal/remotegithub"
+	"encoding/json"
+	"net/http"
 	"os"
 	"runtime"
 	"strings"
+
+	"ibudo-remote/internal/remotegit"
+	"ibudo-remote/internal/remotegithub"
 )
 
 type Request = remotegit.Request
@@ -29,6 +32,14 @@ func New() *Service {
 	git.RestrictReadCommands = runtime.GOOS == "darwin"
 	return &Service{git: git, github: remotegithub.NewWithBaseline(git, remotegithub.LaunchdBaseline)}
 }
+
+// NewWithOwnerGitHubRuntime supplies the environment and transport for an embedded owner service.
+func NewWithOwnerGitHubRuntime(environment func(context.Context, string) (map[string]string, error), transport func(map[string]string, string) (*http.Transport, error)) *Service {
+	s := New()
+	s.github = remotegithub.NewWithOwnerRuntime(s.git, environment, transport)
+	return s
+}
+
 func (s *Service) Close()                                  { s.github.Close() }
 func (s *Service) ValidateBinding(token, root string) bool { return s.git.ValidateBinding(token, root) }
 func (s *Service) Execute(ctx context.Context, request Request, input *os.File, emit func(Event) error) Result {
@@ -39,4 +50,29 @@ func (s *Service) Execute(ctx context.Context, request Request, input *os.File, 
 		return s.github.Git(ctx, request, input, emit)
 	}
 	return s.git.Execute(ctx, request, input, emit)
+}
+
+type GitHubReadResult = remotegithub.ReadResult
+
+func (s *Service) ReadGitHub(ctx context.Context, method string, payload json.RawMessage) (GitHubReadResult, string) {
+	var request remotegithub.ReadRequest
+	if err := remotegit.Decode(payload, &request); err != nil {
+		return GitHubReadResult{}, "invalid_request"
+	}
+	return s.github.Read(ctx, method, request)
+}
+
+type GitHubMutationCheckout = remotegithub.MutationCheckout
+type GitHubMutationPR = remotegithub.MutationPR
+type GitHubMutationMergeSnapshot = remotegithub.MutationMergeSnapshot
+type GitHubMutationMergeAuthority = remotegithub.MutationMergeAuthority
+
+const GitHubMutationInputLimit = remotegithub.MutationInputLimit
+
+func (s *Service) ValidateCheckoutBinding(ctx context.Context, token, root string) bool {
+	return s.git.ValidateCheckoutBinding(ctx, token, root)
+}
+
+func (s *Service) OpenGitHubMutationCheckout(ctx context.Context, token, root string) (*GitHubMutationCheckout, string) {
+	return s.github.OpenMutationCheckout(ctx, token, root)
 }

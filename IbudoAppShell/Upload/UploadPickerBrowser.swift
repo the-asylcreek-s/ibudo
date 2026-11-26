@@ -8,11 +8,21 @@ public enum UploadPickerEndpoint: Hashable, Sendable {
   case local
   case remote(PaneContentID)
 
-  public enum Kind: String, Sendable { case local, managedSSH }
-  public var kind: Kind { self == .local ? .local : .managedSSH }
+  case forwarded(PaneContentID)
+
+  public enum Kind: String, Sendable { case local, managedSSH, forwarded }
+  public var kind: Kind {
+    switch self {
+    case .local: .local
+    case .remote: .managedSSH
+    case .forwarded: .forwarded
+    }
+  }
   public var paneID: PaneContentID? {
-    if case .remote(let pane) = self { return pane }
-    return nil
+    switch self {
+    case .local: nil
+    case .remote(let pane), .forwarded(let pane): pane
+    }
   }
 }
 
@@ -58,7 +68,9 @@ public final class UploadPickerBrowser {
     self.list = list
   }
 
-  public func choose(_ endpoint: UploadPickerEndpoint, initialFolder: String? = nil) {
+  public func choose(
+    _ endpoint: UploadPickerEndpoint, initialFolder: String? = nil, requiresSelection: Bool = false
+  ) {
     self.endpoint = endpoint
     generation = UUID()
     requests = [:]
@@ -75,6 +87,7 @@ public final class UploadPickerBrowser {
         guard generation == request, self.endpoint == endpoint else { return }
         error = nil
         navigate(initialFolder ?? path)
+        if requiresSelection { folder = "" }
       } catch {
         guard generation == request, self.endpoint == endpoint else { return }
         self.error = Self.message(error)

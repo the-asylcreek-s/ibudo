@@ -68,9 +68,11 @@ extension GhosttyTerminalRuntimeAdapter {
   internal func shellIntegrationStatus(
     for request: LocalTerminalLaunchRequest
   ) -> TerminalShellIntegrationStatus {
-    if let configuredStatus = request.effectiveConfiguration.flatMap({
-      TerminalShellIntegrationConfigScanner.explicitStatus(in: $0)
-    }), configuredStatus == .disabled {
+    if let configuration = request.effectiveConfiguration,
+      Self.isShellIntegrationDisabled(
+        in: configuration,
+        finalizedValue: TerminalController.isShellIntegrationDisabled(for: Self.configSource(for: configuration)))
+    {
       return .disabled
     }
 
@@ -81,6 +83,13 @@ extension GhosttyTerminalRuntimeAdapter {
       fileExists: shellIntegrationFileExists
     )
     return launchEnvironment == request.environment ? .unavailable : .injected
+  }
+
+  private static func isShellIntegrationDisabled(
+    in configuration: EffectiveTerminalConfiguration,
+    finalizedValue: Bool?
+  ) -> Bool {
+    finalizedValue ?? (TerminalShellIntegrationConfigScanner.explicitStatus(in: configuration) == .disabled)
   }
 
   internal func configurationWithAdapterEnvironment(
@@ -97,7 +106,14 @@ extension GhosttyTerminalRuntimeAdapter {
     )
   }
 
-  internal func configSource(
+  public static func resolveHostConfiguration(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> TerminalResolvedHostConfiguration? {
+    TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
+      .resolvedHostConfiguration
+  }
+
+  internal static func configSource(
     for configuration: EffectiveTerminalConfiguration
   ) -> TerminalController.ConfigSource {
     guard configuration.usesRecursiveConfigSandwich else {
@@ -198,5 +214,39 @@ extension GhosttyTerminalRuntimeAdapter {
       message: "This terminal is still running.",
       destructive: true
     )
+  }
+}
+
+/// The owner app's effective launch settings, published to its server as `terminal.policy.set`.
+public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
+  public let version = 1
+  public let shell: String
+  public let command: TerminalResolvedCommand?
+  public let environment: [String: String]
+  public let locale: String?
+  public let shellIntegration: Bool
+  public let whenLastPaneExits: TerminalLastPaneExitPolicy
+  public let scrollbackLimit: UInt
+  public let scrollbackLimitLines: UInt?
+}
+
+extension GhosttyTerminalRuntimeAdapter {
+  public static func ownerLaunchPolicy(
+    for configuration: EffectiveTerminalConfiguration,
+    whenLastPaneExits: TerminalLastPaneExitPolicy
+  ) -> TerminalOwnerLaunchPolicy? {
+    let controller = TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
+    guard let resolved = controller.resolvedHostConfiguration else { return nil }
+    let finalizedValue = controller.lastConfigurationIssue == nil ? controller.isShellIntegrationDisabled : nil
+    let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
+    return TerminalOwnerLaunchPolicy(
+      shell: shell.isEmpty ? "/bin/sh" : shell,
+      command: resolved.command,
+      environment: resolved.environment,
+      locale: getenv("LANG").map { String(cString: $0) },
+      shellIntegration: !isShellIntegrationDisabled(in: configuration, finalizedValue: finalizedValue),
+      whenLastPaneExits: whenLastPaneExits,
+      scrollbackLimit: resolved.scrollbackLimit,
+      scrollbackLimitLines: resolved.scrollbackLimitLines)
   }
 }

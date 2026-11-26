@@ -27,31 +27,23 @@ enum SSHSecretInsertionUIEvidenceHarness {
         && environment["IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT"] != nil
     }
 
-    static func prepareStorage(database: AppDatabase) throws {
+    static func prepareStorage(service: ServerSSHCredentialService) async throws {
       guard isEnabled, profile == nil else { return }
-      let credentialStore = SSHCredentialStore(database: database)
-      try credentialStore.recordPendingDeletion(credentialID: credentialID)
-      try credentialStore.recordPendingDeletion(credentialID: privateKeyCredentialID)
-      let result = try credentialStore.createProfile(
-        draft: try SSHProfileEditableDraft(
-          displayName: "SSH Secret Insertion Production Evidence",
-          address: "host-sentinel-ssh-secret-insertion.invalid",
-          username: "username-sentinel-ssh-secret-insertion"),
-        links: [
-          SSHCredentialLinkWrite(
-            purpose: .loginPassword,
-            credentialID: credentialID),
-          SSHCredentialLinkWrite(
-            purpose: .privateKeyPassphrase,
-            credentialID: privateKeyCredentialID),
-          SSHCredentialLinkWrite(
-            purpose: .administratorPassword,
-            credentialID: credentialID),
-        ])
-      guard case .succeeded(let created) = result else {
+      try await service.recordPendingDeletion(credentialID)
+      try await service.recordPendingDeletion(privateKeyCredentialID)
+      let draft = try SSHProfileEditableDraft(
+        displayName: "SSH Secret Insertion Production Evidence",
+        address: "host-sentinel-ssh-secret-insertion.invalid",
+        username: "username-sentinel-ssh-secret-insertion")
+      let result = try await service.commit(.create(draft), links: [
+        SSHCredentialLinkMutation(purpose: .loginPassword, credentialID: credentialID),
+        SSHCredentialLinkMutation(purpose: .privateKeyPassphrase, credentialID: privateKeyCredentialID),
+        SSHCredentialLinkMutation(purpose: .administratorPassword, credentialID: credentialID),
+      ])
+      guard case .committed(let created?, _) = result else {
         throw SSHSecretInsertionUIEvidenceFailure.profileSetupFailed
       }
-      profile = created.profile
+      profile = created
     }
 
     static func configuration(

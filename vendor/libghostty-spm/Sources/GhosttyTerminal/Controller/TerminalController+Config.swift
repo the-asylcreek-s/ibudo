@@ -18,6 +18,32 @@ extension TerminalController {
         )
     }
 
+    public var isShellIntegrationDisabled: Bool {
+        guard let config else { return false }
+        return Self.isShellIntegrationDisabled(in: config)
+    }
+
+    /// Resolves the launch setting before the host constructs its shell environment.
+    /// Returns nil when the requested configuration cannot be loaded.
+    public static func isShellIntegrationDisabled(for source: ConfigSource) -> Bool? {
+        initializeRuntimeIfNeeded()
+        guard case let .success(prepared) = prepareConfig(source: source) else { return nil }
+        defer {
+            ghostty_config_free(prepared.rawValue)
+            removeManagedConfigURLs(prepared.managedConfigURLs)
+        }
+        return isShellIntegrationDisabled(in: prepared.rawValue)
+    }
+
+    private static func isShellIntegrationDisabled(in config: ghostty_config_t) -> Bool {
+        let key = "shell-integration"
+        var value: UnsafePointer<CChar>?
+        guard ghostty_config_get(config, &value, key, UInt(key.utf8.count)), let value else {
+            return false
+        }
+        return String(cString: value) == "none"
+    }
+
     @discardableResult
     public func updateConfigSource(_ source: ConfigSource) -> Bool {
         // No same-source short-circuit: a host re-giving `.file(path)` is

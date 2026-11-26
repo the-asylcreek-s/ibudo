@@ -2,12 +2,11 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoServices
-import IbudoStorage
 
 /// Only credential-linked deletion crosses the local authentication boundary.
 struct ServerSSHProfileDeletionComposition: Sendable {
   let backend: ServerSSHProfileActionBackend
-  let credentials: SSHCredentialStore
+  let credentials: ServerSSHCredentialService
   let credentialRuntime: SSHCredentialRuntimeComposition
   let refreshProfiles: @MainActor @Sendable () -> Void
 
@@ -25,7 +24,7 @@ struct ServerSSHProfileDeletionComposition: Sendable {
         profileID = id
         operation = .deleteInvalid(id, token)
       }
-      if try !credentials.references(profileID: profileID).isEmpty {
+      if try await !credentials.references(profileID: profileID).isEmpty {
         switch target {
         case .valid(let id, let revision):
           return await credentialRuntime.deleteProfile(profileID: id, expectedRevision: revision)

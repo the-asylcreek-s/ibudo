@@ -455,7 +455,7 @@ final class ServerSessionPersistenceTests: XCTestCase {
     return ServerSessionPersistence(
       service: ServerSessionService(
         client: ServerServiceClient(transport: transport), identity: transport.identity),
-      revision: "first", owner: .local(removedTabCleanup: database.requestFileSearchCleanup),
+      revision: "first", owner: .local(clientDatabase: database),
       viewState: viewState)
   }
 
@@ -557,6 +557,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var exchanges: [String: Exchange] = [:]
   private var revision: UInt64 = 1
   private var replacementEpoch: String?
+  private var terminalExitPolicy: TerminalLastPaneExitPolicy?
+  private(set) var serverInfoFailures: [Error] = []
   private(set) var waits: [UInt64] = []
   private var waiters: [String: CheckedContinuation<UInt64, Error>] = [:]
   private var nextPausedPageMethod: String?
@@ -583,6 +585,12 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   func wakeAfterNextWrite() { publishOwnWrite = true }
 
   func enqueueReply(_ reply: Reply) { replies.append(reply) }
+
+  func setTerminalExitPolicy(_ policy: TerminalLastPaneExitPolicy) {
+    terminalExitPolicy = policy
+  }
+
+  func failNextServerInfo(with error: Error) { serverInfoFailures.append(error) }
 
   func setReplies(_ replies: [Reply]) { self.replies = replies }
 
@@ -652,9 +660,16 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
     switch operation {
     case "server.info":
-      return try envelopeReply(
-        requestID, result: ["hostname": "mini", "home": "/remote-home", "os": "darwin",
-                            "methods": Array(ServerSessionService.methods), "hostDefaults": true])
+      if !serverInfoFailures.isEmpty { throw serverInfoFailures.removeFirst() }
+      var info: [String: Any] = [
+        "hostname": "mini", "home": "/remote-home", "os": "darwin",
+        "methods": ServerSessionService.methods.sorted(), "hostDefaults": true,
+      ]
+      if let terminalExitPolicy {
+        info["methods"] = ServerSessionService.methods.sorted() + ["terminal.policy.set"]
+        info["whenLastPaneExits"] = terminalExitPolicy.rawValue
+      }
+      return try envelopeReply(requestID, result: info)
     case "changes.wait":
       if snippetListReleased {
         snippetObservationStarted = true

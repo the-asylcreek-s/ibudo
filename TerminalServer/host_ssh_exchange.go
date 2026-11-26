@@ -67,7 +67,7 @@ func (x *sshExchanges) expire(id string) {
 	delete(x.entries, id)
 }
 
-func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage) (any, string) {
+func (h *hostServices) executeSSHExchange(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var request sshExchangeRequest
 	if decodeSSHRequest(payload, &request) != nil {
 		return nil, "invalid_request"
@@ -78,6 +78,12 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 	if method == "ssh.exchange.begin" {
 		if request.ID != "" || request.Offset != 0 || len(request.Data) != 0 || request.Size < 2 || request.Size > sshExchangeRequestLimit || !sshExchangeMethod(request.Method) {
 			return nil, "invalid_request"
+		}
+		if request.Method == "github.mutation.begin" && (h.githubMutator() == nil || request.Size > hostPayloadLimit) {
+			return nil, "invalid_request"
+		}
+		if sshCredentialExchangeMethod(request.Method) && !directOwnerGUI(ctx) {
+			return nil, "local_owner_required"
 		}
 		digest, err := hex.DecodeString(request.Digest)
 		if err != nil || len(digest) != sha256.Size {
@@ -101,6 +107,10 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 	entry := x.entries[request.ID]
 	if entry == nil {
 		return nil, "missing_operation"
+	}
+	ownerOnly := sshCredentialExchangeMethod(entry.method)
+	if ownerOnly && !directOwnerGUI(ctx) {
+		return nil, "local_owner_required"
 	}
 	entry.timer.Reset(sshExchangeLifetime)
 	switch method {
@@ -128,7 +138,17 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 			}
 			entry.receipt.State = "running"
 			entry.receipt.Revision = h.currentRevision()
-			go h.runSSHExchange(entry)
+			if ownerOnly {
+				// Credential cleanup can follow a failed submission. Keep the
+				// metadata transaction tied to the authorized request lifetime.
+				x.mu.Unlock()
+				func() {
+					defer x.mu.Lock()
+					h.runSSHExchange(ctx, entry)
+				}()
+			} else {
+				go h.runSSHExchange(context.Background(), entry)
+			}
 		}
 	case "ssh.exchange.status":
 		if request.Offset != 0 || len(request.Data) != 0 {
@@ -164,8 +184,11 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 }
 
 func sshExchangeMethod(method string) bool {
+	if sshCredentialExchangeMethod(method) {
+		return true
+	}
 	switch method {
-	case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release":
+	case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release", "github.mutation.begin":
 		return true
 	case "ssh.tools.action", "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
@@ -174,8 +197,17 @@ func sshExchangeMethod(method string) bool {
 	}
 }
 
-func (h *hostServices) runSSHExchange(entry *sshExchange) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func sshCredentialExchangeMethod(method string) bool {
+	switch method {
+	case "ssh.credentials.profile", "ssh.credentials.create", "ssh.credentials.update", "ssh.credentials.unlink":
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	file, err := os.CreateTemp("", "ibudo-ssh-exchange-*")
 	code := ""
@@ -213,6 +245,10 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 					result, code = h.executeSSHConnections(ctx, entry.method, entry.input)
 				} else if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
 					result, code = h.executeSSHImport(ctx, entry.method, entry.input, entry.id)
+				} else if entry.method == "github.mutation.begin" {
+					result, code = h.executeGitHubMutation(ctx, entry.method, entry.input)
+				} else if sshCredentialExchangeMethod(entry.method) {
+					result, code = h.executeSSHCredentials(ctx, entry.method, entry.input)
 				} else {
 					result, code = h.executeSSHProfiles(ctx, entry.method, entry.input)
 				}
@@ -224,7 +260,7 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 		}
 	}
 	revision := entry.receipt.Revision
-	if sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.connect" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
+	if (sshCredentialExchangeMethod(entry.method) && entry.method != "ssh.credentials.profile") || sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.connect" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
 		revision = h.currentRevision()
 	}
 	x := h.sshExchanges

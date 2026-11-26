@@ -54,11 +54,11 @@ public enum GitHubParsers {
   }
 
   public static func pullRequests(
-    _ data: Data, repository: GitHubRepositoryID
+    _ data: Data, repository: GitHubRepositoryID, includesAvatars: Bool = true
   ) throws -> [GitHubPullRequestSummary] {
     let wires: [PullRequestWire] = try decode([PullRequestWire].self, from: data)
     guard wires.count <= 30 else { throw GitHubParseError.rowLimitExceeded }
-    return try wires.map { try pullRequest($0, repository: repository) }
+    return try wires.map { try pullRequest($0, repository: repository, includesAvatars: includesAvatars) }
   }
 
   public static func currentPullRequests(
@@ -282,7 +282,7 @@ public enum GitHubParsers {
   }
 
   private static func pullRequest(
-    _ wire: PullRequestWire, repository: GitHubRepositoryID
+    _ wire: PullRequestWire, repository: GitHubRepositoryID, includesAvatars: Bool = true
   ) throws -> GitHubPullRequestSummary {
     do {
       let headRepository = try wire.headRepository.map { value in
@@ -308,7 +308,9 @@ public enum GitHubParsers {
         crossRepository: crossRepository(wire.isCrossRepository),
         mergeability: mergeability(wire.mergeable), mergeState: mergeState(wire.mergeStateStatus),
         url: url, updatedAt: date,
-        author: wire.author.map { GitHubAuthor(login: $0.login, avatarURL: $0.avatarUrl.flatMap(URL.init(string:))) })
+        author: wire.author.map {
+          GitHubAuthor(login: $0.login, avatarURL: includesAvatars ? $0.avatarUrl.flatMap(URL.init(string:)) : nil)
+        })
     } catch let error as GitHubParseError { throw error } catch {
       throw GitHubParseError.malformedOutput
     }

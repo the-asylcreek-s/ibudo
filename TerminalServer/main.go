@@ -27,6 +27,7 @@ import (
 	"unsafe"
 
 	"github.com/creack/pty"
+	"ibudo-remote/hosttools"
 )
 
 type request struct {
@@ -56,28 +57,29 @@ type request struct {
 	CellHeight int `json:"cellHeight"`
 }
 type event struct {
-	ProtocolVersion int              `json:"protocolVersion,omitempty"`
-	Type            string           `json:"type"`
-	Data            []byte           `json:"data,omitempty"`
-	TerminalID      string           `json:"terminalID,omitempty"`
-	Backend         string           `json:"backend,omitempty"`
-	PID             int              `json:"pid,omitempty"`
-	ServerPID       int              `json:"serverPID,omitempty"`
-	ServerID        string           `json:"serverID,omitempty"`
-	Build           string           `json:"build,omitempty"`
-	Replaced        bool             `json:"replaced,omitempty"`
-	Sequence        uint64           `json:"sequence"`
-	Cols            int              `json:"cols,omitempty"`
-	Rows            int              `json:"rows,omitempty"`
-	SizeOwner       *bool            `json:"sizeOwner,omitempty"`
-	Code            string           `json:"code,omitempty"`
-	Message         string           `json:"message,omitempty"`
-	Busy            bool             `json:"busy"`
-	Exited          bool             `json:"exited"`
-	ExitCode        *int             `json:"exitCode,omitempty"`
-	Terminals       []event          `json:"terminals,omitempty"`
-	Context         *terminalContext `json:"context,omitempty"`
-	snapshotCause   string
+	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
+	Type               string           `json:"type"`
+	Data               []byte           `json:"data,omitempty"`
+	TerminalID         string           `json:"terminalID,omitempty"`
+	Backend            string           `json:"backend,omitempty"`
+	PID                int              `json:"pid,omitempty"`
+	ServerPID          int              `json:"serverPID,omitempty"`
+	ServerID           string           `json:"serverID,omitempty"`
+	Build              string           `json:"build,omitempty"`
+	ServerOwnedStorage bool             `json:"serverOwnedStorage,omitempty"`
+	Replaced           bool             `json:"replaced,omitempty"`
+	Sequence           uint64           `json:"sequence"`
+	Cols               int              `json:"cols,omitempty"`
+	Rows               int              `json:"rows,omitempty"`
+	SizeOwner          *bool            `json:"sizeOwner,omitempty"`
+	Code               string           `json:"code,omitempty"`
+	Message            string           `json:"message,omitempty"`
+	Busy               bool             `json:"busy"`
+	Exited             bool             `json:"exited"`
+	ExitCode           *int             `json:"exitCode,omitempty"`
+	Terminals          []event          `json:"terminals,omitempty"`
+	Context            *terminalContext `json:"context,omitempty"`
+	snapshotCause      string
 
 	ResizeSnapshotID string `json:"resizeSnapshotID,omitempty"`
 }
@@ -196,6 +198,9 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	tools           *hosttools.Session
+	toolsReady      chan struct{}
+	toolSlave       *os.File
 	activityContext hostActivityContext
 	protectedInput  sshProtectedInputGate
 	managed         *managedTerminalReference
@@ -235,10 +240,12 @@ func (t *terminal) status(v *viewer) event {
 }
 
 type server struct {
-	mu            sync.Mutex
-	host          *hostServices
-	helperRoot    string
-	resourcesRoot string
+	hostToolInstallation hostToolInstallation
+	debugTools           bool
+	mu                   sync.Mutex
+	host                 *hostServices
+	helperRoot           string
+	resourcesRoot        string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable
@@ -278,7 +285,56 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		return nil, fmt.Errorf("invalid terminalID")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	existing, err := s.existingTerminalLocked(r)
+	s.mu.Unlock()
+	if existing != nil || err != nil {
+		if existing != nil && existing.toolsReady != nil {
+			<-existing.toolsReady
+		}
+		return existing, err
+	}
+	cmd, err := s.prepareTerminalLaunch(&r)
+	if err != nil {
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
+		return nil, err
+	}
+	// Installation and tool discovery can block independently of the PTY registry.
+	tools := s.prepareHostTools(r, cmd)
+	s.mu.Lock()
+	existing, err = s.existingTerminalLocked(r)
+	if existing != nil || err != nil {
+		s.mu.Unlock()
+		if tools != nil {
+			tools.Close()
+		}
+		if existing != nil && existing.toolsReady != nil {
+			<-existing.toolsReady
+		}
+		return existing, err
+	}
+	delete(s.lost, id)
+	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil, tools)
+	s.mu.Unlock()
+	if err != nil {
+		if tools != nil {
+			tools.Close()
+		}
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
+		return nil, err
+	}
+	if tools != nil {
+		// Keep the slave open until publication so its device cannot be reused.
+		if err := tools.PublishTTY(t.toolSlave.Name(), t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("owner tool TTY discovery unavailable: %v", err)
+		}
+		t.toolSlave.Close()
+		close(t.toolsReady)
+	}
+	return t, nil
+}
+
+func (s *server) existingTerminalLocked(r request) (*terminal, error) {
+	id := r.TerminalID
 	if t := s.terminals[id]; t != nil {
 		if err := validateManagedAttachment(r, t.managed); err != nil {
 			return nil, err
@@ -299,27 +355,15 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if code := s.ledger[id]; code != nil {
 		return nil, exitedError{*code}
 	}
-	if s.lost[id] {
-		if !r.Recreate {
-			return nil, errLost
-		}
-		delete(s.lost, id)
+	if s.lost[id] && !r.Recreate {
+		return nil, errLost
 	}
-	cmd, err := s.launch(r)
-	if err != nil {
-		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
-		return nil, err
-	}
-	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil)
-	if err != nil {
-		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
-	}
-	return t, err
+	return nil, nil
 }
 
 // The caller holds s.mu across registration and PTY creation. A managed resource
 // is never briefly visible as an ordinary, recreatable local terminal.
-func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference) (*terminal, error) {
+func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference, tools *hosttools.Session) (*terminal, error) {
 	id := r.TerminalID
 	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
 	if managed != nil {
@@ -345,7 +389,13 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 			return nil, err
 		}
 	}
-	t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	if tools != nil {
+		t.tools = tools
+		t.toolsReady = make(chan struct{})
+		t.master, t.toolSlave, err = startOwnerToolPTY(t.cmd, winsize(r, cols, rows))
+	} else {
+		t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +430,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 			t.emu.close()
 		}
 		t.cmd.Process.Kill()
+		if t.toolSlave != nil {
+			t.toolSlave.Close()
+		}
 		t.master.Close()
 		t.cmd.Wait()
 		return nil, err
@@ -415,6 +468,9 @@ func (s *server) read(t *terminal) {
 		t.mu.Unlock()
 	})
 	t.cmd.Wait()
+	if t.tools != nil {
+		t.tools.Close()
+	}
 	t.mu.Lock()
 	t.master.Close()
 	code := t.cmd.ProcessState.ExitCode()
@@ -688,7 +744,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, Replaced: s.executable.replaced()})
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, ServerOwnedStorage: true, Replaced: s.executable.replaced()})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -878,9 +934,9 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
-func runServerEnsure(socket, dir string, restart bool) {
-	id, outdated, err := ensureServer(socket, dir, restart)
-	if errors.Is(err, errIncompatible) {
+func runServerEnsure(socket, dir string, restart, macStorage bool) {
+	id, outdated, err := ensureServer(socket, dir, restart, macStorage)
+	if errors.Is(err, errIncompatible) || errors.Is(err, errStorageUpgradeRequired) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)
 	}
@@ -897,7 +953,8 @@ func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
-	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server after GUI setup")
+	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server at login")
+	macStorage := flag.Bool("mac-storage", false, "store the Mac namespace database beside the server state directory")
 	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
@@ -930,7 +987,7 @@ func main() {
 		return
 	}
 	if *ensure || *restart {
-		runServerEnsure(*socket, *dir, *restart)
+		runServerEnsure(*socket, *dir, *restart, *macStorage)
 		return
 	}
 	if *socket == "" || *dir == "" {
@@ -966,11 +1023,12 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
-	s.host, err = newHostServices(*dir, s.id)
+	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)
 	}
 	s.host.owner = s
+	s.host.uploads.sweepPasteAtStartup()
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}
@@ -995,6 +1053,7 @@ func main() {
 		if protectedListener != nil {
 			protectedListener.Close()
 		}
+		s.host.uploads.abandon()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// A server stop loses shells; it is not a pane's ordinary process exit.

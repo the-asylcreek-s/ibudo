@@ -43,8 +43,10 @@ func TestNvimOpenUsesRealRPCAndTypedSplit(t *testing.T) {
 	}
 	t.Cleanup(func() { stdin.Close(); command.Process.Kill(); command.Wait() })
 	waitSocket(t, socket)
-	file := filepath.Join(dir, "quote' snow ☃.txt")
-	os.WriteFile(file, []byte("test"), 0600)
+	file := filepath.Join(dir, "quote' snow ☃ a%b#c|d$HOME[xy]*?.txt")
+	if err := os.WriteFile(file, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	s, r := fixture(t)
 	r.RPCPath = socket
 	r.ProcessID = command.Process.Pid
@@ -60,12 +62,12 @@ func TestNvimOpenUsesRealRPCAndTypedSplit(t *testing.T) {
 		if err := s.Action(action); err != nil {
 			t.Fatal(mode, err)
 		}
+		output, err := exec.Command("nvim", "--server", socket, "--remote-expr", "expand('%:p')").Output()
+		if err != nil || strings.TrimSpace(string(output)) != file {
+			t.Fatalf("%s: path %q, want %q (%v)", mode, output, file, err)
+		}
 	}
-	output, err := exec.Command("nvim", "--server", socket, "--remote-expr", "expand('%:p')").Output()
-	if err != nil || strings.TrimSpace(string(output)) != file {
-		t.Fatalf("path %q %v", output, err)
-	}
-	output, err = exec.Command("nvim", "--server", socket, "--remote-expr", "winnr('$')").Output()
+	output, err := exec.Command("nvim", "--server", socket, "--remote-expr", "winnr('$')").Output()
 	if err != nil || strings.TrimSpace(string(output)) != "3" {
 		t.Fatalf("split count %s %v", output, err)
 	}

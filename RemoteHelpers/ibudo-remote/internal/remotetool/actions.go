@@ -18,8 +18,8 @@ import (
 func (s *Service) Action(r Request) error {
 	s.mu.Lock()
 	s.expire()
-	e := s.entries[r.RegistrationID]
-	if !s.configured || r.Address.SessionAddress != s.address || e == nil || e.registration.Address != r.Address || e.registration.CapabilityID != r.CapabilityID || e.registration.RegistrationGeneration != r.RegistrationGeneration {
+	e := s.actionEntry(r)
+	if e == nil {
 		s.mu.Unlock()
 		return errors.New("stale_tool_identity")
 	}
@@ -52,7 +52,7 @@ func (s *Service) Action(r Request) error {
 			return errors.New("stale_tool_identity")
 		}
 	}
-	err := executeAction(&copy, r)
+	err := executeAction(&copy, r, "")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.entries[r.RegistrationID] != e || !s.now().Before(e.expires) {
@@ -60,7 +60,16 @@ func (s *Service) Action(r Request) error {
 	}
 	return err
 }
-func executeAction(e *entry, r Request) error {
+func (s *Service) actionEntry(r Request) *entry {
+	e := s.entries[r.RegistrationID]
+	if !s.configured || r.Address.SessionAddress != s.address || e == nil || e.registration.Address != r.Address ||
+		e.registration.CapabilityID != r.CapabilityID || e.registration.RegistrationGeneration != r.RegistrationGeneration {
+		return nil
+	}
+	return e
+}
+
+func executeAction(e *entry, r Request, root string) error {
 	if r.ClientID != "" || r.Sequence != 0 || r.CWD != nil || r.CurrentFile != nil || len(r.Buffers) > 0 || r.Tmux != nil || r.SocketPath != "" || r.RPCPath != "" {
 		return errors.New("invalid_tool_message")
 	}
@@ -91,7 +100,11 @@ func executeAction(e *entry, r Request) error {
 			}
 		}
 		if !trusted {
-			return errors.New("untrusted_remote_path")
+			canonical, ok := rootedFile(root, r.AbsoluteRemotePath)
+			if !ok {
+				return errors.New("untrusted_remote_path")
+			}
+			r.AbsoluteRemotePath = canonical
 		}
 		if r.OpenMode == "" {
 			r.OpenMode = "current_window"
@@ -234,7 +247,7 @@ func openNvim(socket, path, mode string) error {
 	b.Write([]byte{0x94, 0, 1})
 	packString(&b, "nvim_exec_lua")
 	b.WriteByte(0x92)
-	packString(&b, `local p,m=...; local c=({current_window='edit',vertical_split='vsplit',horizontal_split='split'})[m]; vim.api.nvim_cmd({cmd=c,args={p}},{}); return true`)
+	packString(&b, `local p,m=...; local c=({current_window='edit',vertical_split='vsplit',horizontal_split='split'})[m]; vim.api.nvim_cmd({cmd=c,args={p},magic={file=false,bar=false}},{}); return true`)
 	b.WriteByte(0x92)
 	packString(&b, path)
 	packString(&b, mode)

@@ -52,7 +52,7 @@ func TestCommandEnvironmentAndReconnect(t *testing.T) {
 func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
 	s := testServer(t)
 	s.id = "server-1"
-	cmd, err := s.launch(request{Environment: map[string]string{serverIDEnvironmentKey: "app-launch", "PATH": "/bin"}})
+	cmd, err := s.prepareTerminalLaunch(&request{Environment: map[string]string{serverIDEnvironmentKey: "app-launch", "PATH": "/bin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
 		t.Fatalf("env: %v", cmd.Env)
 	}
 	// Panes without local control have no ID to replace.
-	cmd, err = s.launch(request{Environment: map[string]string{"PATH": "/bin"}})
+	cmd, err = s.prepareTerminalLaunch(&request{Environment: map[string]string{"PATH": "/bin"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,14 +72,14 @@ func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
 func TestLaunchDefaultsAndFailures(t *testing.T) {
 	s := testServer(t)
 	env := map[string]string{"SHELL": "/bin/bash", "HOME": s.dir, "PATH": "/bin"}
-	cmd, err := s.launch(request{Environment: env})
+	cmd, err := s.prepareTerminalLaunch(&request{Environment: env})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cmd.Path != "/bin/bash" || len(cmd.Args) != 1 || cmd.Args[0] != "-bash" || cmd.Dir != s.dir {
 		t.Fatalf("default launch: %+v", cmd)
 	}
-	empty, err := s.launch(request{Environment: map[string]string{}})
+	empty, err := s.prepareTerminalLaunch(&request{Environment: map[string]string{}})
 	if err != nil || empty.Env == nil || len(empty.Env) != 0 {
 		t.Fatalf("empty requested environment must not inherit server environment: %v", err)
 	}
@@ -141,6 +141,50 @@ func TestScrollbackLimitAppliesOnCreation(t *testing.T) {
 	}
 }
 
+func TestHostDefaultsUsesServerScrollbackLimits(t *testing.T) {
+	zero := uint64(0)
+	unlimited := ^uint64(0)
+	for _, tc := range []struct {
+		name, policy string
+		clientLimit  *uint64
+		clientLines  *uint64
+		keepsHistory bool
+	}{
+		{name: "no policy", clientLimit: &zero, keepsHistory: true},
+		{name: "owner byte limit", policy: `{"version":1,"scrollbackLimit":0}`, clientLimit: &unlimited},
+		{name: "owner line limit", policy: `{"version":1,"scrollbackLimitLines":100}`},
+		{name: "legacy client line limit", clientLines: &zero, keepsHistory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			policyPath := filepath.Join(s.dir, "terminal-policy.json")
+			s.host = &hostServices{terminalPolicyPath: policyPath}
+			if tc.policy != "" {
+				if err := os.WriteFile(policyPath, []byte(tc.policy), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("HOME", s.dir)
+			t.Setenv("SHELL", "/bin/sh")
+			c := connectTest(t, s)
+			c.send(t, request{
+				Op: "attach", Backend: "ghostty", TerminalID: "forwarded", Cols: 80, Rows: 24,
+				HostDefaults: true, ScrollbackLimit: tc.clientLimit, ScrollbackLimitLines: tc.clientLines,
+			})
+			c.kind(t, "snapshot")
+			// Ghostty trims whole pages. Generate enough lines to fill several.
+			c.send(t, request{Op: "input", Data: []byte("/usr/bin/seq -f L%05g 1 1000; printf 'SCROLLBACK_%s\\n' COMPLETE\r")})
+			c.output(t, "SCROLLBACK_COMPLETE")
+			c.send(t, request{Op: "snapshot"})
+			data := string(c.kind(t, "snapshot").Data)
+			if !strings.Contains(data, "L01000") || strings.Contains(data, "L00001") != tc.keepsHistory {
+				t.Fatalf("unexpected history: first line present=%t, last line present=%t, want first line present=%t",
+					strings.Contains(data, "L00001"), strings.Contains(data, "L01000"), tc.keepsHistory)
+			}
+		})
+	}
+}
+
 func TestScrollbackLineLimitTrimsHistory(t *testing.T) {
 	s := testServer(t)
 	// Ghostty trims whole pages, so the history must span several of them.
@@ -178,7 +222,7 @@ func TestHostDefaultsLaunchSetsUTF8Locale(t *testing.T) {
 		}
 	}
 	s := &server{}
-	cmd, err := s.launch(request{HostDefaults: true})
+	cmd, err := s.prepareTerminalLaunch(&request{HostDefaults: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +245,7 @@ func TestHostDefaultsLaunchPreservesLocale(t *testing.T) {
 	for _, key := range keys {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "C")
-			cmd, err := s.launch(request{HostDefaults: true})
+			cmd, err := s.prepareTerminalLaunch(&request{HostDefaults: true})
 			if err != nil {
 				t.Fatal(err)
 			}

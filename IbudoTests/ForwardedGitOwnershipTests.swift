@@ -7,11 +7,12 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
+import os
 
 @testable import IbudoAppShell
 
 @MainActor
-final class ForwardedGitOwnershipTests: XCTestCase {
+final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
   func testForwardedGitUsesOwnerAtSameRoot() async throws {
     let fixture = try await makeLocalGitFixture(ownerReportsDirectory: true)
     let localRuntime = fixture.runtime
@@ -145,6 +146,150 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     XCTAssertTrue(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains { $0.kind == .changes }
         == true)
+  }
+
+  func testForwardedGitHubInvalidatesOldTargetsAndGatesMissingCapabilities() async throws {
+    let methods = ServerGitHubService.listMethods
+    let fixture = try await makeLocalGitFixture(githubMethods: methods)
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let oldContext = graph.actionContext()
+    let oldTarget = try XCTUnwrap(
+      graph.git?.store.currentActionGitHubProjection(context: oldContext)?
+        .pullRequestTargetIDs.values.first)
+    let open = ActionRequest(id: "github.open_pull_request", payload: ["target_id": .string(oldTarget)])
+    let close = ActionRequest(id: "github.close_pull_request", payload: open.payload)
+    let actions = ActionDispatcher(registry: graph.actionRegistry)
+    XCTAssertEqual(actions.availability(open, context: oldContext), .available)
+    XCTAssertNotEqual(actions.availability(close, context: oldContext), .available)
+    fixture.servers.activateLocal()
+    XCTAssertNotEqual(actions.availability(open, context: oldContext), .available)
+
+    let reattached = try fixture.activateRemote()
+    try await waitForPullRequestTarget(in: reattached)
+    XCTAssertNotEqual(actions.availability(open, context: reattached.actionContext()), .available)
+    let other = try await makeLocalGitFixture(ownerID: "book", githubMethods: methods)
+    let second = try other.activateRemote()
+    assertSuccess(second.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: second)
+    let secondContext = second.actionContext()
+    XCTAssertEqual(secondContext.repo?.root, oldContext.repo?.root)
+    let secondProjection = try XCTUnwrap(second.git?.store.currentActionGitHubProjection(context: secondContext))
+    XCTAssertEqual(secondProjection.repository?.binding.repositoryID.nameWithOwner, "book/fixture")
+    XCTAssertNotEqual(
+      ActionDispatcher(registry: second.actionRegistry).availability(open, context: secondContext), .available)
+
+    let incomplete = try await makeLocalGitFixture(
+      ownerID: "older", githubMethods: methods.subtracting(["github.pr.detail"]))
+    let oldOwner = try incomplete.activateRemote()
+    XCTAssertFalse(oldOwner.actionRegistry.contains(id: open.id))
+    XCTAssertNil(oldOwner.git?.github)
+  }
+
+  func testForwardedGitHubDiscardsConfirmationOnDetach() async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let context = graph.actionContext()
+    let target = try XCTUnwrap(
+      graph.git?.store.currentActionGitHubProjection(context: context)?
+        .pullRequestTargetIDs.values.first)
+    let close = ActionRequest(id: "github.close_pull_request", payload: ["target_id": .string(target)])
+    let workflow = try XCTUnwrap(graph.git?.github?.coordinator(for: close.id))
+    guard case .requiresConfirmation(let prompt) = await workflow.closePullRequest(
+      targetID: target, confirmation: .none)
+    else { return XCTFail("Expected a close confirmation") }
+
+    fixture.servers.activateLocal()
+    XCTAssertTrue(workflow.pendingConfirmations.isEmpty)
+    let focus = fixture.terminal.focusedPaneContentIDs
+    let result = try await graph.dispatchAsync(close, context: context, confirmation: .confirmed(prompt.id))
+    guard case .unavailable = result else { return XCTFail("Expected the stale confirmation to be rejected") }
+    XCTAssertEqual(fixture.terminal.focusedPaneContentIDs, focus)
+    let operations = await fixture.remote.githubCloseOperations
+    XCTAssertTrue(operations.isEmpty)
+  }
+
+  func testForwardedRecoveryStopsWaitingWhenTheViewerDetaches() async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods))
+    await fixture.remote.seedRecovery()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let target = try XCTUnwrap(graph.git?.store.currentActionGitHubProjection(context: graph.actionContext())?
+      .repositoryTargetID)
+    var result: ActionDispatchResult?
+    let refresh = Task {
+      result = try await graph.dispatchAsync(
+        ActionRequest(id: "github.refresh_pull_requests", payload: ["target_id": .string(target)]))
+    }
+    try await waitUntil { await fixture.remote.recoveryRunning }
+    fixture.servers.activateLocal()
+    do {
+      try await waitUntil { result != nil }
+    } catch {
+      await fixture.remote.finishRecovery()
+      _ = try? await refresh.value
+      throw error
+    }
+    try await refresh.value
+    let stillRunning = await fixture.remote.recoveryRunning
+    XCTAssertTrue(stillRunning)
+  }
+
+  func testForwardedRecoveryHintRequiresBothMethodsAndRefreshStillWorks() async throws {
+    let listing = "github.mutation.listUnfinished"
+    let recover = "github.mutation.recover"
+    let capabilitySets: [Set<String>] = [[listing], [recover], [listing, recover]]
+    for capabilities in capabilitySets {
+      let fixture = try await makeLocalGitFixture(
+        githubMethods: ServerGitHubService.listMethods.union(capabilities))
+      await fixture.remote.seedRecovery()
+      let graph = try fixture.activateRemote()
+      assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+      try await waitForPullRequestTarget(in: graph)
+      let tab = graph.workspaceStore.selectedTabStore.selectedTabID
+      let model = try XCTUnwrap(graph.git?.store.model(for: tab))
+      let panel = GitPanelPullRequestModel(
+        projection: nativeGitHubPullRequestsProjection(model), isAttached: true)
+      let supportsRecovery = capabilities.contains(listing) && capabilities.contains(recover)
+      XCTAssertEqual(panel.offersRecovery, supportsRecovery)
+      XCTAssertEqual(panel.operationMessage?.contains("Sync to recover") == true, supportsRecovery)
+      let request = try XCTUnwrap(panel.syncRequest)
+      if !supportsRecovery {
+        let before = await fixture.remote.githubRequests.filter { $0 == "github.pr.list" }.count
+        assertSuccess(try await graph.dispatchAsync(request))
+        let calls = await fixture.remote.githubRequests
+        XCTAssertGreaterThan(calls.filter { $0 == "github.pr.list" }.count, before)
+        XCTAssertFalse(calls.contains(recover))
+      }
+      fixture.servers.activateLocal()
+    }
+  }
+
+  func testForwardedGitHubCacheSeparatesIdenticalRepositoryKeysInOneClientDatabase() async throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let first = try await makeLocalGitFixture(ownerID: "book", clientDatabase: database)
+    let second = try await makeLocalGitFixture(ownerID: "mini", clientDatabase: database)
+    let firstCache = try XCTUnwrap(first.activateRemote().githubPersistence)
+    let secondCache = try XCTUnwrap(second.activateRemote().githubPersistence)
+    let checkout = GitRepositoryID(serverCanonicalRoot: "/repo")
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "shared/repo")
+    let url = try XCTUnwrap(URL(string: "https://github.com/shared/repo"))
+    let firstMetadata = try GitHubRepositoryMetadata(repositoryID: repository, url: url, defaultBranch: "first")
+    let secondMetadata = try GitHubRepositoryMetadata(repositoryID: repository, url: url, defaultBranch: "second")
+    try await firstCache.saveRepository(checkout, firstMetadata)
+    let crossRead = try await secondCache.loadRepository(checkout, repository)
+    XCTAssertNil(crossRead)
+    try await secondCache.saveRepository(checkout, secondMetadata)
+    let fromFirst = try await firstCache.loadRepository(checkout, repository)
+    let fromSecond = try await secondCache.loadRepository(checkout, repository)
+    XCTAssertEqual(fromFirst?.value, firstMetadata)
+    XCTAssertEqual(fromSecond?.value, secondMetadata)
   }
 
   func testGitAndChangesOpenPreviewsUsingOwnerBytes() async throws {
@@ -337,9 +482,140 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerStashes, 0)
     XCTAssertEqual(try viewerActivity.recent(limit: 50), initialEvents)
   }
+}
 
+@MainActor
+final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
+  func testForwardedCreateUsesTypedOwnerReadsBeforeBegin() async throws {
+    try await verifyForwardedCreate(remoteURL: "git@github.com:mini/fixture.git")
+  }
+
+  func testForwardedCreateValidatesAnSSHAliasWithTheOwner() async throws {
+    try await verifyForwardedCreate(remoteURL: "git@github-work:mini/fixture.git")
+  }
+
+  private func verifyForwardedCreate(remoteURL: String) async throws {
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods
+        .union(ServerGitHubService.journalMethods).union(["github.pr.createMetadata"]))
+    await fixture.remote.configureCreateRemote(remoteURL)
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitForPullRequestTarget(in: graph)
+    let context = graph.actionContext()
+    let store = try XCTUnwrap(graph.git?.store)
+    let projection = try XCTUnwrap(store.currentActionGitHubProjection(context: context))
+    let target = try XCTUnwrap(projection.repositoryTargetID)
+    let binding = try XCTUnwrap(projection.repository?.binding)
+    let workflow = try XCTUnwrap(graph.git?.github?.coordinator(for: "github.create_pull_request"))
+    let production = try XCTUnwrap(workflow.executorReference.executor as? GitHubProductionWorkflowCoordinator)
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: nil, createCapability: nil)
+    let objectID = try GitObjectID(String(repeating: "a", count: 40))
+    let head = GitHubCreateBranchChoice(
+      fullRefName: "refs/heads/topic", refName: "topic", displayName: "topic", kind: .local,
+      objectID: objectID, remoteName: nil, repositoryID: nil, upstreamFullRefName: nil)
+    let input = try GitHubCreatePolicyInput(
+      localRepositoryID: binding.localRepositoryID, contextGeneration: binding.contextGeneration,
+      localFullRef: head.fullRefName, localHeadObjectID: objectID, baseRepositoryID: binding.repositoryID,
+      baseRefName: "main", headRepositoryID: binding.repositoryID, headFullRef: head.fullRefName,
+      existingPullRequest: false, upstream: .init(
+        remoteName: "origin", repositoryID: binding.repositoryID, remoteTrackingFullRef: "refs/remotes/origin/topic",
+        objectID: objectID, ahead: 0, behind: 0), selectedRemote: nil)
+    let live = try GitHubCreateHeadObservation(
+      repositoryID: binding.repositoryID, fullRef: head.fullRefName, objectID: objectID,
+      ownerKind: .user, ownerLogin: "mini")
+    let policy = GitHubCreateService(
+      executor: production.executor, gitRunner: production.gitRunner, operationQueue: production.operationQueue,
+      operationCoordinator: production.operationCoordinator, observeLocal: { input }, observeHead: { _, _ in live },
+      refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+    guard case .authorized(let authorization) = policy.authorize(input, liveHead: live) else {
+      return XCTFail("Expected the fixture form to authorize")
+    }
+    let capture = GitHubCreateLocalCapture(
+      repositoryID: binding.localRepositoryID, contextGeneration: binding.contextGeneration,
+      baseRepositoryID: binding.repositoryID, baseRefName: "main", headRepositoryID: binding.repositoryID,
+      headFullRef: head.fullRefName, existingPullRequest: false, selectedRemoteName: "origin",
+      sourceFullRef: head.fullRefName)
+    let form = GitHubCreatePullRequestFormValue(
+      title: "Typed create", body: "", baseRefName: "main", draft: false, remoteName: "origin", headBranch: head)
+    production.modalCoordinator.createFormValues["create"] = form
+    production.createSessions["create"] = .init(
+      targetID: target, authority: authority,
+      choices: .init(heads: [head], bases: [], selectedHeadFullRef: head.fullRefName, selectedBaseFullRef: nil),
+      remoteRepositories: ["origin": binding.repositoryID],
+      validation: .init(form: form, capture: capture, authorization: authorization))
+    let result = await production.submitCreate(.init(
+      targetID: target, authority: authority, formID: "create", confirmationID: nil,
+      authorization: nil, operationID: "fixture-create", publishOperationState: {}))
+    XCTAssertEqual(result.outcome, .applied)
+    let operations = await fixture.remote.githubCreateOperations
+    XCTAssertEqual(operations, ["fixture-create"])
+    let methods = await fixture.remote.githubRequests
+    XCTAssertTrue(methods.contains("github.pr.head"))
+    XCTAssertFalse(methods.contains("github.http"))
+  }
+
+  func testForwardedGitHubPaletteAndTypedCloseUseThePinnedOwner() async throws {
+    let lines = OSAllocatedUnfairLock(initialState: [String]())
+    let fixture = try await makeLocalGitFixture(
+      githubMethods: ServerGitHubService.listMethods.union(ServerGitHubService.journalMethods),
+      runtimeTrace: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }))
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let store = try XCTUnwrap(graph.git?.store)
+    let callsBefore = await fixture.local.githubRequests
+    try await waitForPullRequestTarget(in: graph)
+    var opened: [URL] = []
+    graph.openGitHubURL = { opened.append($0); return true }
+    let viewer = fixture.runtime
+    let palette = viewer.commandPaletteController
+    defer { if palette.isOpen { palette.close() } }
+    assertSuccess(viewer.actionDispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: viewer.activeActionContext(focusedWindowID: "main-window")))
+    palette.updateQuery("Owner pull request")
+    XCTAssertEqual(palette.selectedRow?.actionID, "github.open_pull_request")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(lines.withLock { values in
+      values.contains {
+        $0.contains("\"search.phase\":\"github\"")
+          && $0.contains("\"search.result\":\"published\"")
+      }
+    })
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(row.actionID, "github.open_pull_request")
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/mini/fixture/pull/7"])
+    try await waitForPullRequestTarget(in: graph)
+    let projection = try XCTUnwrap(store.currentActionGitHubProjection(context: graph.actionContext()))
+    let repository = try XCTUnwrap(projection.repository)
+    XCTAssertNil(repository.lists[repository.selectedList]?.value?.first?.author?.avatarURL)
+
+    let id = try XCTUnwrap(projection.pullRequestTargetIDs.values.first)
+    let request = ActionRequest(id: "github.close_pull_request", payload: ["target_id": .string(id)])
+    let workflow = try XCTUnwrap(graph.git?.github?.coordinator(for: request.id))
+    let context = graph.actionContext()
+    let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
+    XCTAssertEqual(dispatcher.availability(request, context: context), .available)
+    let promptResult = await workflow.closePullRequest(targetID: id, confirmation: .none)
+    guard case .requiresConfirmation(let prompt) = promptResult else {
+      return XCTFail("Expected close confirmation, got \(promptResult)")
+    }
+    let result = try await graph.dispatchAsync(request, context: context, confirmation: .confirmed(prompt.id))
+    assertSuccess(result)
+    let localCalls = await fixture.local.githubRequests
+    let ownerCloses = await fixture.remote.githubCloseOperations
+    XCTAssertEqual(localCalls, callsBefore)
+    XCTAssertEqual(ownerCloses.count, 1)
+  }
+}
+
+@MainActor
+class ForwardedGitWorkspaceTestCase: XCTestCase {
   @MainActor
-  private struct LocalGitFixture {
+  fileprivate struct LocalGitFixture {
     let runtime: IbudoRuntime
     let local: GitOwnerFixture
     let remote: GitOwnerFixture
@@ -376,11 +652,13 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     }
   }
 
-  private func makeLocalGitFixture(
-    ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil, ownerReportsDirectory: Bool = false
+  fileprivate func makeLocalGitFixture(
+    ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil, ownerReportsDirectory: Bool = false,
+    ownerID: String = "mini", githubMethods: Set<String> = [], runtimeTrace: RuntimeTraceRecorder? = nil,
+    clientDatabase: AppDatabase? = nil
   ) async throws -> LocalGitFixture {
     let rows = try SessionRestoreFixture.validTwoTabRows()
-    let owner = ServerIdentity(serverID: "mini", epoch: "owner-process")
+    let owner = ServerIdentity(serverID: ownerID, epoch: "owner-process")
     let viewer = ServerIdentity(serverID: "viewer", epoch: "viewer-process")
     let session = SessionPersistenceTransport(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("git")]
@@ -389,13 +667,14 @@ final class ForwardedGitOwnershipTests: XCTestCase {
       identity: owner)
     let remote = GitOwnerFixture(
       identity: owner, file: "owner.txt", session: session, advertisesGit: ownerAdvertisesGit,
-      previewText: ownerPreviewText)
+      previewText: ownerPreviewText, githubMethods: githubMethods)
     let local = GitOwnerFixture(identity: viewer, file: "viewer.txt")
     let client = ServerServiceClient(transport: local)
+    let database = try clientDatabase ?? StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/local.sock", client: client),
       filesServices: .localFixture, configuration: nil,
-      database: StorageTestFixture.migratedDatabase(),
+      database: database, runtimeTraceRecorder: runtimeTrace,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
         from: rows, restoreOnStartup: .lastSession),
@@ -417,7 +696,7 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
     servers.configureWorkspaceLoading(
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
-      adapter: { _ in terminal })
+      clientDatabase: database, adapter: { _ in terminal })
     let fixture = LocalGitFixture(
       runtime: runtime, local: local, remote: remote, owner: owner, viewer: viewer, terminal: terminal)
     try fixture.applyListing()
@@ -430,14 +709,27 @@ final class ForwardedGitOwnershipTests: XCTestCase {
     return fixture
   }
 
-  private func waitUntil(_ predicate: () async -> Bool) async throws {
+  fileprivate func waitForPullRequestTarget(in graph: ForwardedWorkspaceGraph) async throws {
+    let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
+    try await waitUntil {
+      let context = graph.actionContext()
+      guard context.repo?.hasUnstagedChanges == true,
+        let id = graph.git?.store.currentActionGitHubProjection(context: context)?.pullRequestTargetIDs.values.first
+      else { return false }
+      return dispatcher.availability(
+        ActionRequest(id: "github.open_pull_request", payload: ["target_id": .string(id)]),
+        context: context) == .available
+    }
+  }
+
+  fileprivate func waitUntil(_ predicate: () async -> Bool) async throws {
     for _ in 0..<200 {
       if await predicate() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
     throw ServerServiceError.timeout
   }
-  private func assertSuccess(_ result: ActionDispatchResult) {
+  fileprivate func assertSuccess(_ result: ActionDispatchResult) {
     guard case .succeeded = result else { return XCTFail("Action failed: \(result)") }
   }
 }

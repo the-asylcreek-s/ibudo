@@ -7,7 +7,7 @@ import IbudoStorage
 @MainActor
 struct WorkspaceTabReorderReporter {
   let traceRecorder: RuntimeTraceRecorder
-  let activityStore: ActivityEventStore
+  let activityStore: any ActivityEventSink
 
   func record(
     tabID: WorkspaceTabID, beforeTabID: WorkspaceTabID?, workspaceID: WorkspaceID?,

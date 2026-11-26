@@ -51,7 +51,7 @@ func TestSSHHelperRecovery(t *testing.T) {
 
 			if mode == "primary" {
 				s.mu.Lock()
-				_, err := s.startTerminalLocked(request{TerminalID: snapshot.Resource.TerminalID}, 80, 24, exec.Command("/bin/sh", "-c", `while IFS= read -r line; do printf "REPLY:%s\n" "$line"; done`), &ref)
+				_, err := s.startTerminalLocked(request{TerminalID: snapshot.Resource.TerminalID}, 80, 24, exec.Command("/bin/sh", "-c", `while IFS= read -r line; do printf "REPLY:%s\n" "$line"; done`), &ref, nil)
 				s.mu.Unlock()
 				if err != nil {
 					t.Fatal(err)

@@ -66,9 +66,11 @@ public struct ServerSessionService: Sendable {
   }
 
   public func read() async throws -> ServerServiceResult<ReadResult> {
-    let result = try await exchange.execute(
-      "read", payload: Read(includeLineage: supportsLiveLayout ? true : nil),
-      mutation: false, returning: ReadResult.self)
+    let result = try await withExchange { exchange in
+      try await exchange.execute(
+        "read", payload: Read(includeLineage: supportsLiveLayout ? true : nil),
+        mutation: false, returning: ReadResult.self)
+    }
     guard !supportsLiveLayout || result.value.lineage != nil else {
       throw ServerServiceError.invalidResponse
     }
@@ -104,13 +106,26 @@ public struct ServerSessionService: Sendable {
   private func mutate<Request: Encodable & Sendable, Result: Decodable & Sendable>(
     _ method: String, request: Request, returning: Result.Type
   ) async throws -> Result {
-    do {
-      return try await exchange.execute(
-        method, payload: request, mutation: true, returning: returning
-      ).value
-    } catch let operation as ServerExchange.Unconfirmed {
-      // Query the same receipt. A second submit could commit a different operation.
-      return try await exchange.recover(operation.id, returning: returning).value
+    try await withExchange { exchange in
+      do {
+        return try await exchange.execute(
+          method, payload: request, mutation: true, returning: returning
+        ).value
+      } catch let operation as ServerExchange.Unconfirmed {
+        do {
+          return try await exchange.recover(operation.id, returning: returning).value
+        } catch is RejectedOwnerEpoch {
+          throw operation
+        }
+      }
+    }
+  }
+
+  private func withExchange<Value: Sendable>(
+    _ body: (ServerExchange) async throws -> Value
+  ) async throws -> Value {
+    try await client.withLocalOwnerEpoch(identity) { current in
+      try await body(ServerExchange(namespace: "session", client: client, identity: current))
     }
   }
 

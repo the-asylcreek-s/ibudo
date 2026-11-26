@@ -1,23 +1,15 @@
-import Foundation
-import IbudoAppShell
 import IbudoCore
 import IbudoServices
-import IbudoStorage
 import IbudoTerminalRuntime
 
-/// Native bootstrap remains the only database creator/migrator. The persistent
-/// helper receives a verified binding before startup opens the workspace.
 @MainActor
 final class ManagedSSHServerBootstrap {
   let localServer: LocalServerService
-  private let storage: DatabaseBootstrapResult
-  private let recorder: AppLifecycleRecording
-  private(set) var localOwnerIdentity: ServerIdentity?
+  private var ownerClient: ServerServiceClient?
+  var localOwnerIdentity: ServerIdentity? { ownerClient?.pinnedLocalOwnerIdentity }
 
-  init(localServer: LocalServerService, storage: DatabaseBootstrapResult, recorder: AppLifecycleRecording) {
+  init(localServer: LocalServerService) {
     self.localServer = localServer
-    self.storage = storage
-    self.recorder = recorder
   }
 
   struct SessionMethodsMissing: Error {}
@@ -28,33 +20,23 @@ final class ManagedSSHServerBootstrap {
 
   private func sessionHandshake() async throws -> ServerHandshake {
     let handshake = try await localServer.client.handshake()
-    guard ServerSessionService.methods.isSubset(of: handshake.info.methods) else {
+    let methods = ServerSessionService.methods.union(ServerActivityWriter.methods)
+      .union([ServerStorageStatus.method]).union(ServerSSHCredentialService.methods)
+    guard handshake.info.serverOwnedStorage == true, handshake.info.directOwnerGUI == true,
+      methods.isSubset(of: handshake.info.methods)
+    else {
       throw SessionMethodsMissing()
     }
     return handshake
   }
 
-  func bindStorage() async throws -> ServerSessionService {
-    localOwnerIdentity = nil
-    do {
-      let client = localServer.client
-      let handshake = try await sessionHandshake()
-      let identity = handshake.cursor.identity
-      let readiness = DatabaseServerReadiness(
-        databasePath: storage.databaseURL.path, installationID: identity.serverID,
-        schemaVersion: storage.schemaVersion, databaseGeneration: storage.databaseGeneration)
-      let published = try await Task.detached { try readiness.publish() }.value
-      let _: ServerServiceResult<BindingReply> = try await client.execute(
-        method: "storage.bind", payload: published, identity: identity)
-      localOwnerIdentity = identity
-      return ServerSessionService(
-        client: client, identity: identity,
-        supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
-    } catch {
-      recorder.record(.warning("server.storage_binding.failed"))
-      throw error
-    }
+  func sessionService() async throws -> ServerSessionService {
+    let handshake = try await sessionHandshake()
+    let client = try localServer.client.pinLocalOwner(handshake)
+    let identity = handshake.cursor.identity
+    ownerClient = client
+    return ServerSessionService(
+      client: client, identity: identity,
+      supportsLiveLayout: handshake.info.sessionLayoutCleanup == true)
   }
-
-  private struct BindingReply: Decodable, Sendable {}
 }

@@ -1,5 +1,7 @@
 import Foundation
+import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -28,6 +30,39 @@ struct TerminalConfigRuntimeBridge {
     environment: [String: String],
     configuration: ConfigurationBootstrapResult?
   ) -> EffectiveTerminalConfiguration {
+    return resolve(
+      profileID: paneContent.terminalContext?.terminalProfileID,
+      environment: environment, configuration: configuration)
+  }
+
+  func ownerPolicy(
+    configuration: ConfigurationBootstrapResult?,
+    whenLastPaneExits: TerminalLastPaneExitPolicy? = nil
+  ) throws -> TerminalOwnerLaunchPolicy {
+    let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
+    guard
+      let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+        for: effective,
+        whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default)
+    else { throw ServerServiceError.invalidResponse }
+    return policy
+  }
+
+  func publishOwnerPolicy(
+    configuration: ConfigurationBootstrapResult?,
+    whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
+    to service: ServerSessionService
+  ) async throws {
+    let policy = try ownerPolicy(configuration: configuration, whenLastPaneExits: whenLastPaneExits)
+    let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(
+      method: "terminal.policy.set", payload: policy, identity: service.identity)
+  }
+
+  private struct PolicyReceipt: Decodable, Sendable {}
+
+  private func resolve(
+    profileID: String?, environment: [String: String], configuration: ConfigurationBootstrapResult?
+  ) -> EffectiveTerminalConfiguration {
     guard let configuration else {
       return renderer.render(
         TerminalConfigSandwichRequest(
@@ -51,7 +86,7 @@ struct TerminalConfigRuntimeBridge {
       overrides.append(.shellIntegration(config.terminal.global.shellIntegration))
     }
     if config.terminal.perPane.enabled,
-      let profileID = paneContent.terminalContext?.terminalProfileID,
+      let profileID,
       !profileID.isEmpty,
       profileID != "global",
       profileID != "default"

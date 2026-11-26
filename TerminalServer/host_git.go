@@ -60,6 +60,7 @@ type hostGitLease struct {
 	owner, token, operationID string
 	touched                   time.Time
 	revoked                   bool
+	ownerWorkflow             bool
 	active                    int
 }
 
@@ -92,7 +93,7 @@ func (g *hostGit) cleanLocked() {
 		}
 	}
 	for root, lease := range g.leases {
-		if now.Sub(lease.touched) > g.leaseIdle && !(g.retainActiveLeases && lease.active > 0) {
+		if !lease.ownerWorkflow && now.Sub(lease.touched) > g.leaseIdle && !(g.retainActiveLeases && lease.active > 0) {
 			g.revokeLocked(root, lease)
 		}
 	}
@@ -125,10 +126,14 @@ func (g *hostGit) bytesLocked() int {
 	}
 	return total
 }
-func (g *hostGit) execute(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+func (g *hostGit) execute(ctx context.Context, method string, payload json.RawMessage, forwardedHost bool) (any, string) {
 	var request hostGitRequest
 	if json.Unmarshal(payload, &request) != nil {
 		return nil, "invalid_request"
+	}
+	if forwardedHost && method == "git.command.start" &&
+		(strings.HasPrefix(request.Request.Method, "github.") || request.Request.GitHubContext != "") {
+		return nil, "local_owner_required"
 	}
 	if method == "git.watch" {
 		return g.watch(ctx, request)
@@ -212,6 +217,9 @@ func (g *hostGit) leaseLocked(method string, r hostGitRequest) (any, string) {
 		return nil, "invalid_repository"
 	}
 	lease := g.leases[r.Root]
+	if lease != nil && lease.ownerWorkflow {
+		return nil, "busy"
+	}
 	if method == "git.lease.acquire" {
 		if r.OperationID == "" || len(r.OperationID) > 128 {
 			return nil, "invalid_request"

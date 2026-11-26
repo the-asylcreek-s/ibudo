@@ -17,12 +17,7 @@ import (
 func snippetFixture(t *testing.T) *hostServices {
 	t.Helper()
 	storage, _ := storageFixture(t)
-	if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
-		_, err := db.Exec("CREATE TABLE snippets(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)")
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+
 	return &hostServices{storage: storage, snippets: newHostExchanges(), changed: make(chan struct{})}
 }
 func snippetRun(t *testing.T, h *hostServices, method string, request snippetRequest) (snippetReply, uint64, string) {

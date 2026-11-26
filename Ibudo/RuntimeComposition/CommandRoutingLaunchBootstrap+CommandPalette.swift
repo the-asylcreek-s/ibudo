@@ -223,7 +223,7 @@ extension CommandRoutingLaunchBootstrap {
 
   struct CommandPaletteTraceDependencies {
     let commandRoutingRuntime: CommandRoutingRuntime
-    let activityEventStore: ActivityEventStore
+    let activityEventStore: any ActivityEventSink
     let runtimeTraceRecorder: RuntimeTraceRecorder
     let postDispatchObserver: ActionPostDispatchObserver?
   }
@@ -314,7 +314,8 @@ extension CommandRoutingLaunchBootstrap {
         },
         needsDispatchContextPreflight: { request, context in
           if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
-            return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+            return requiresAsyncDispatch(
+              request, target: trace.commandRoutingRuntime.captureWorkspaceActionTarget())
           }
           return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
             || (inputs.runtimeReference.runtime?
@@ -487,16 +488,23 @@ extension CommandRoutingLaunchBootstrap {
       return result
     }
 
+    private func requiresAsyncDispatch(
+      _ request: ActionRequest, target: RemoteServersRuntime.ActionTarget?
+    ) -> Bool {
+      if case .forwarded(let graph) = target, graph.actionRegistry.contains(id: request.id) {
+        return ActionDispatcher(registry: graph.actionRegistry).requiresAsyncDispatch(request)
+      }
+      return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
+    }
+
     private func dispatchAfterPreflight(
       _ request: ActionRequest,
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) async throws -> ActionDispatchResult? {
-      guard trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request) else {
-        return nil
-      }
-
       let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      guard requiresAsyncDispatch(request, target: target) else { return nil }
+
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =

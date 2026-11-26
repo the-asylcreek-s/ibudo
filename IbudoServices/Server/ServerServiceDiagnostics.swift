@@ -20,7 +20,7 @@ public struct ServerServiceFailure: Sendable {
     case ServerServiceError.unsupported: code = "unsupported"
     case ServerServiceError.versionMismatch(let mismatch): code = mismatch.rawValue
     case ServerServiceError.invalidResponse: code = "invalid_response"
-    case ServerServiceError.staleIdentity: code = "stale_identity"
+    case ServerServiceError.staleIdentity, is RejectedOwnerEpoch: code = "stale_identity"
     case ServerServiceError.requestMismatch: code = "request_mismatch"
     case ServerServiceError.tooLarge: code = "too_large"
     case ServerServiceError.timeout: code = "timeout"
@@ -38,7 +38,9 @@ public struct ServerServiceFailure: Sendable {
   private static let remoteCodes: Set<String> = [
     "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor",
     "unsupported_method", "cancelled", "timeout", "too_large", "busy",
-    "storage_bootstrap_required", "local_owner_required", "missing_connection", "lease_lost",
+    "storage_bootstrap_required", "storage_schema_too_old", "storage_schema_too_new",
+    "storage_invalid_ledger", "storage_filename_conflict", "storage_unavailable",
+    "local_owner_required", "missing_connection", "lease_lost",
     "invalid_repository", "operation_exists", "source_changed",
     "profile_missing", "host_key", "key_login_required", "ssh_failed", "ssh_config_forward_failed",
     "server_not_running",
@@ -49,7 +51,7 @@ public struct ServerServiceFailure: Sendable {
 
   private static let methods: Set<String> = {
     var result: Set<String> = [
-      "server.info", "storage.bind", "changes.wait", "ports.scan", "git.watch",
+      "server.info", "storage.status", "changes.wait", "ports.scan", "git.watch",
     ]
     for (prefix, suffixes) in [
       ("servers", ["list", "add", "retry", "remove"]),

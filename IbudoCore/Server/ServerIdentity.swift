@@ -38,8 +38,10 @@ public struct ServerInfo: Decodable, Sendable {
   public let os: String
   public let deviceKind: String?
   public let methods: [String]
+  public let serverOwnedStorage: Bool?
   public let directOwnerGUI: Bool?
   public let hostDefaults: Bool?
+  public let whenLastPaneExits: TerminalLastPaneExitPolicy?
   public let sessionLayoutCleanup: Bool?
 }
 

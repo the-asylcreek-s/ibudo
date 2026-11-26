@@ -6,6 +6,8 @@ import Observation
 public final class UploadPickerModel {
   public let id = UUID()
   public var sessions: [UploadPickerSession] = []
+  public var fixedDestination: UploadPickerEndpoint?
+  public var launchDestinationFolder: String?
   public let source: UploadPickerBrowser
   public let target: UploadPickerBrowser
   public var selected: [String: UploadPickerEntry] = [:]
@@ -79,7 +81,9 @@ public final class UploadPickerModel {
       && target.children[target.folder] != nil && target.errors[target.folder] == nil
   }
   public var retryable: [UploadPickerResult] {
-    results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
+    // A retry reuses the batch's pinned destination, which a stale result shows is gone.
+    guard !results.contains(where: { $0.error == .staleDestination }) else { return [] }
+    return results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
   }
   public func label(_ endpoint: UploadPickerEndpoint) -> String {
     endpoint == .local ? "This Mac" : sessions.first { $0.id == endpoint.paneID }?.label ?? "SSH"
@@ -90,7 +94,8 @@ public final class UploadPickerModel {
       profileID: sessions.first { $0.id == browser.endpoint.paneID }?.profileID, path: path)
   }
   public func chooseSource(_ endpoint: UploadPickerEndpoint) {
-    guard !running, !resetting, results.isEmpty else { return }
+    guard fixedDestination == nil || endpoint == .local,
+      !running, !resetting, results.isEmpty else { return }
     selected = [:]
     anchor = nil
     source.choose(endpoint)
@@ -100,9 +105,12 @@ public final class UploadPickerModel {
       resetting = false
     }
   }
-  public func chooseDestination(_ endpoint: UploadPickerEndpoint, initialFolder: String? = nil) {
-    guard !running, !resetting, results.isEmpty else { return }
-    target.choose(endpoint, initialFolder: initialFolder)
+  public func chooseDestination(
+    _ endpoint: UploadPickerEndpoint, initialFolder: String? = nil, requiresSelection: Bool = false
+  ) {
+    guard fixedDestination == nil || endpoint == fixedDestination,
+      !running, !resetting, results.isEmpty else { return }
+    target.choose(endpoint, initialFolder: initialFolder, requiresSelection: requiresSelection)
   }
   public func select(
     _ entry: UploadPickerEntry, visible: [UploadPickerEntry], command: Bool, shift: Bool
@@ -258,7 +266,9 @@ public final class UploadPickerModel {
           .outcome, batch: batch, session: session, file: file, attempt: attempt,
           bytes: result?.bytes ?? attemptTransferred, result: result, error: failure,
           started: attemptStarted)
-        if failure == .staleSession || failure == .unconfirmed { batchTask?.cancel() }
+        if failure == .staleSession || failure == .unconfirmed || failure == .staleDestination {
+          batchTask?.cancel()
+        }
       }
       running = false
       cancelling = false

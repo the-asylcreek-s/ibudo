@@ -32,10 +32,16 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  let githubPersistence: GitHubPersistenceAdapter?
+  var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  var githubDidChange: @MainActor () -> Void = {}
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
+  lazy var tools = ForwardedToolsRuntime(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
+  var forwardedUploadPicker: UploadPickerCoordinator?
+  var claimUploadPickerFocus: @MainActor () -> (@MainActor () -> Void)? = { nil }
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
   let terminalBootstrap: TerminalRuntimeBootstrap
   let sessionWriter: ServerSessionPersistence
@@ -44,7 +50,6 @@ final class ForwardedWorkspaceGraph {
   private let focus = PaneKeyboardFocusState()
   private let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
-  private let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   private let restoredWindow: RestoredSessionWindow?
   private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
   private let onReconnect: @MainActor () -> Void
@@ -102,6 +107,7 @@ final class ForwardedWorkspaceGraph {
   private lazy var terminalMetadata = TerminalMetadataCoordinator(
     workspaceTabStore: workspaceStore.selectedTabStore,
     terminalRuntimeRegistry: terminalRuntimeRegistry,
+    policy: TerminalMetadataPolicy(homeDirectory: handshake.info.home),
     paneOwnerProvider: { [workspaceStore] in
       workspaceStore.workspace(containingPaneContentID: $0)
     },
@@ -123,7 +129,8 @@ final class ForwardedWorkspaceGraph {
   private lazy var terminalExitRouter = TerminalExitRouter(
     store: workspaceStore.selectedTabStore, registry: terminalRuntimeRegistry,
     bootstrap: terminalBootstrap, bonsplitSurfaceRegistry: surfaceRegistry,
-    lastPaneExitPolicy: lastPaneExitPolicy, runtimeTraceRecorder: trace,
+    lastPaneExitPolicy: handshake.info.whenLastPaneExits ?? .default, runtimeTraceRecorder: trace,
+    fallbackCWD: handshake.info.home,
     paneOwnerProvider: { [workspaceStore] in workspaceStore.workspace(containingPaneContentID: $0)
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
@@ -169,17 +176,22 @@ final class ForwardedWorkspaceGraph {
     onWriteFailure: @escaping (Error) -> Void, onOffline: @escaping @MainActor () -> Void,
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
-    paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil
+    paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
+    clientDatabase: AppDatabase? = nil
   ) throws {
     serverID = service.serverID
     self.handshake = handshake
     serviceClient = service.client
+    githubPersistence = clientDatabase.map {
+      GitHubRuntimePersistenceComposition.make(
+        configuration, $0, installationID: handshake.cursor.identity.serverID,
+        usesLegacyJournal: false)
+    }
     let home = handshake.info.home
     self.trace = trace
     self.onReconnect = onReconnect
     self.browserWebViewFactory = browserWebViewFactory
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default
-    lastPaneExitPolicy = configuration?.config.terminal.whenLastPaneExits ?? .default
     lifecycle = WorkspaceTabTraceRecorder(runtimeTraceRecorder: trace)
     terminalRuntimeRegistry = TerminalRuntimeRegistry(adapter: adapter)
     terminateDetachedTerminal = { paneID in
@@ -208,6 +220,13 @@ final class ForwardedWorkspaceGraph {
     actionRegistry = try ActionRegistry(descriptors: [])
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self)
     bindManagedSSH()
+    terminalRuntimeRegistry.bindForwardedPaste(
+      client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
+      isCurrent: { [weak self] pane in
+        guard let self, isDisplayed, servicesAvailable else { return false }
+        return workspaceStore.workspace(containingPaneContentID: pane)?.tabStore
+          .terminalPaneLocation(for: pane) != nil
+      })
 
     terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
       guard let self, servicesAvailable else { return }
@@ -221,12 +240,15 @@ final class ForwardedWorkspaceGraph {
     }
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
       guard let self, !retired else { return }
-      if sessionPersistenceCoordinator.acceptsStructuralActions {
-        withRoutedPaneClose {
-          terminalExitRouter.handleExit(paneContentID: paneID, report: report)
+      terminalExitRouter.withForwardedExitPolicy(
+        for: paneID, report: report, service: service, handshake: handshake
+      ) { [weak self] policy in
+        guard let self, !retired else { return }
+        if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
+          withRoutedPaneClose { terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy) }
+        } else {
+          terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
         }
-      } else {
-        terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
       }
     }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
@@ -273,6 +295,7 @@ final class ForwardedWorkspaceGraph {
       }
       git?.scheduleReconcile()
       files.reconcile()
+      tools.reconcile()
     }, reload: reload)
   }
 
@@ -289,36 +312,6 @@ final class ForwardedWorkspaceGraph {
     _ = claimFocus(pane, in: tab.id, realizeFocus: realizeFocus)
   }
 
-  private func ownerReportedDirectory(_ report: String) -> String? {
-    let host: String?
-    let path: String
-    let verbatimPrefix = "kitty-shell-cwd://"
-    if report.hasPrefix(verbatimPrefix) {
-      // This scheme carries the path verbatim; URL parsing would cut it at "#" or "?".
-      let rest = report.dropFirst(verbatimPrefix.count)
-      guard let slash = rest.firstIndex(of: "/") else { return nil }
-      host = String(rest[..<slash])
-      path = String(rest[slash...])
-    } else {
-      guard let uri = URLComponents(string: report), uri.scheme == "file" else { return nil }
-      host = uri.host
-      path = uri.path
-    }
-    guard let host = host?.lowercased(),
-      host == "localhost" || host == handshake.info.hostname.lowercased(),
-      path.hasPrefix("/"), !path.utf8.contains(0)
-    else { return nil }
-    return path
-  }
-
-  func ownerDirectory(for pane: PaneContentRecord) -> (path: String?, source: TerminalContextCWDSource)? {
-    guard pane.kind == .terminal, let stored = pane.terminalContext else { return nil }
-    let reported = stored.reportedCWD
-    let cwd = [reported, stored.requestedCWD, handshake.info.home].compactMap { $0 }
-      .first { $0.hasPrefix("/") && !$0.utf8.contains(0) }
-    return (cwd, cwd == reported ? .shellReported : .requested)
-  }
-
   func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     var context = runtimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
     if let tab = context.workspaceTab?.id, let pane = focus.paneID(in: tab),
@@ -326,22 +319,7 @@ final class ForwardedWorkspaceGraph {
     {
       context.keyboardOwnerPane = context.selectedPane
     }
-    let terminalID = context.selectedPane?.kind == .terminal
-      ? context.selectedPane?.id : context.lastTerminalLikePane?.id
-    if let terminalID, let workspace = context.workspace,
-      let tab = workspaceStore.selectedTabStore.selectedTab,
-      let pane = tab.paneContents.first(where: { $0.id == terminalID }),
-      let directory = ownerDirectory(for: pane)
-    {
-      let resolved = ResolvedTerminalContextSnapshot(
-        workspaceID: workspace.id, workspaceTabID: tab.id, paneContentID: pane.id,
-        paneKind: .terminal, resolvedAt: .distantPast, localCWD: directory.path,
-        cwdSource: directory.source)
-      context.lastTerminalLikePane = TerminalLikeActionContext(
-        id: pane.id, sourcePaneTitle: pane.effectiveTitle,
-        sourcePaneIndex: pane.displayIndex, localCWD: directory.path,
-        resolvedTerminalContext: resolved)
-    }
+    context = tools.resolve(context)
     return git?.coordinator.actionContextWithRepoContext(context) ?? context
   }
 
@@ -411,7 +389,9 @@ final class ForwardedWorkspaceGraph {
         return operation()
       }
     }
-    if request.id.rawValue.hasPrefix("git."), gitAtDispatch !== git {
+    if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
+      gitAtDispatch !== git
+    {
       return .unavailable(Self.gitUnavailable)
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
@@ -437,6 +417,7 @@ final class ForwardedWorkspaceGraph {
     sessionPersistenceCoordinator.recordDispatch(request: request, result: result)
     projection.refresh()
     files.reconcile()
+    tools.reconcile()
     git?.scheduleReconcile()
     git?.diff.scheduleReconcile()
     if isDisplayed { projection.refreshViewMenuAvailability() }
@@ -461,6 +442,7 @@ final class ForwardedWorkspaceGraph {
     didSet {
       refreshManagedSSHViewers()
       panels.setActive(isDisplayed && servicesAvailable)
+      tools.reconcile()
       if isDisplayed {
         guard !oldValue else { return }
         focusSelectedPane(realizeFocus: false)
@@ -612,6 +594,7 @@ final class ForwardedWorkspaceGraph {
       surface?.installRestoredTab(updatedTab)
     }
     focus.claim(paneID: paneID, tabID: tabID)
+    tools.reconcile()
     surface?.setKeyboardFocusedPaneContentID(paneID)
     if realizeFocus, isDisplayed, pane.kind.isTerminalLike,
       sessionPersistenceCoordinator.acceptsStructuralActions
@@ -796,6 +779,7 @@ final class ForwardedWorkspaceGraph {
           _ = terminalRuntimeRegistry.commitUserClose(paneID)
           terminalRuntimeRegistry.destroy(paneID)
         }
+        tools.reconcile()
         return closed
       case .requiresConfirmation, .failed: return .paneNotFound(paneID)
       }
@@ -815,6 +799,8 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
+    cancelUploadPicker()
+    tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
     panels.setActive(false)
@@ -827,6 +813,8 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    cancelUploadPicker()
+    tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
     browser.pendingWebViewFocusRequests.cancelAll()

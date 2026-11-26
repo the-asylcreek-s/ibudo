@@ -1,8 +1,9 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoServices
+@testable import IbudoServices
 import IbudoStorage
 import XCTest
 
@@ -26,6 +27,171 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(reads, 0)
     let disposition = await assembly.operationCoordinator.syncDisposition(for: repository)
     XCTAssertEqual(disposition, .reconcile(record))
+  }
+
+  func testMetadataPartialSuccessUsesOneMessage() throws {
+    for (message, expected) in [
+      ("The pull request was created, but some metadata could not be applied.",
+       "The pull request was created, but some metadata could not be applied."),
+      ("", "The pull request was created, but GitHub did not apply all metadata."),
+    ] {
+      let result = GitHubProductionWorkflowCoordinator.createDispatchResult(
+        outcome: .applied, failure: .ownerMetadataIncomplete(message), formDisposition: .clear)
+      XCTAssertEqual(result.dispatchResult, .unavailable(
+        ActionUnavailable(reason: expected, diagnosticCode: "github_create_metadata_incomplete")))
+    }
+  }
+
+  func testUnconfirmedOwnerReceiptKeepsTheFormOnItsRetryPath() {
+    let unresolved = GitHubProductionWorkflowCoordinator.createDispatchResult(
+      outcome: .unresolved, failure: nil, formDisposition: .retain)
+    let result = GitHubProductionWorkflowCoordinator.ownerReceiptPending(unresolved)
+    XCTAssertEqual(result.outcome, .unresolved)
+    XCTAssertEqual(result.diagnosticCode, GitHubModalCoordinator.ownerReceiptPendingCode)
+  }
+
+  func testOwnerMergeBindsFreshPassingChecksAndAdmitsWithoutClickReads() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/widgets")
+    let checkout = GitRepositoryID(root: "/repo")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
+    let pending = try GitHubCheckSummary(counts: GitHubCheckCounts(pending: 1))
+    let passing = try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let runner = GitHubProductionMergeRunner(
+      recorder: GitHubProductionCleanupRecorder(localResults: []), state: .open,
+      passingChecks: true)
+    let transport = GitHubQuitOwnerStub(mergeCleanup: 0)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let owner = ServerGitHubService(
+      client: try client.pinLocalOwner(handshake), handshake: handshake,
+      binding: .init(identity: handshake.cursor.identity, repository: .init(root: checkout.root, token: "repo")),
+      rebind: { _ in throw ServerServiceError.staleIdentity })
+    let queue = GitOperationQueue()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: runner, gitRunner: GitProcessCommandRunner(),
+      operationQueue: queue, operationCoordinator: coordinator,
+      runCleanup: { _ in fatalError("Unexpected cleanup") },
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
+        traceRecorder: nil),
+      ownerMutation: .init(
+        client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let id = try GitHubPullRequestID(repositoryID: repository, number: 7)
+    let summary = try await production.service.pullRequest(id)
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: "target", contextGeneration: 7)
+    let mergeAuthority = try GitHubPullRequestMergeAuthority(
+      repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
+      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
+      mergeAuthority: mergeAuthority, checks: pending)
+    let sheetChecks = await production.mergeSheetChecks(authority)
+    XCTAssertEqual(sheetChecks, passing)
+    let detail = try GitHubPullRequestDetail(summary: summary, checks: XCTUnwrap(sheetChecks))
+    let service = GitHubPullRequestMutationService(
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: production.service.pullRequestDetail, readAuthority: { _ in mergeAuthority },
+      ownerMutation: production.ownerMutation)
+    production.mergeSessions["form"] = .init(
+      service: service, presentation: presentation, authority: mergeAuthority,
+      cleanup: .init(
+        localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
+        pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
+      sheetDetail: detail)
+    production.modalCoordinator.mergeFormValues["form"] = .init(
+      method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
+    let beforeClick = await runner.requestCount
+    let prepared = await production.prepareMerge(.init(
+      targetID: "target", formID: "form", authority: authority))
+    let authorization = try XCTUnwrap(prepared)
+    XCTAssertEqual(authorization.binding.checks, passing)
+    let afterClick = await runner.requestCount
+    XCTAssertEqual(afterClick, beforeClick)
+
+    let result = await production.merge(.init(
+      targetID: "target", authority: authority, formID: "form", confirmationID: nil,
+      authorization: .merge(authorization), operationID: "merge", publishOperationState: {}))
+    XCTAssertEqual(result.dispatchResult, .succeeded)
+    let ownerRequests = await transport.requests
+    XCTAssertEqual(ownerRequests, ["server.info", "github.mutation.begin"])
+  }
+
+  func testMergeSheetResolvesRemoteIdentitiesWithoutReadingTrackingRefs() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkout = GitRepositoryID(root: "/repo")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
+    let summary = try summary(7, repository)
+    let runner = GitHubPresentationRefreshGitRunner(
+      fullRef: "refs/heads/topic", objectID: summary.headObjectID)
+    let queue = GitOperationQueue()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: GitHubProductionMergeRunner(
+        recorder: GitHubProductionCleanupRecorder(localResults: []), state: .open),
+      gitRunner: runner, operationQueue: queue,
+      operationCoordinator: GitHubOperationCoordinator(
+        loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in }),
+      runCleanup: { _ in fatalError("Unexpected cleanup") },
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
+        traceRecorder: nil))
+    _ = await production.mergeCleanupContext(
+      summary: summary, invocation: .init(targetID: "target", authority: .init(
+        binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil)))
+    let gitRequests = await runner.requestCount()
+    XCTAssertEqual(gitRequests, 2)
+  }
+
+  func testQuitCancelsPollingOfAnAdmittedOwnerMutation() async throws {
+    let transport = GitHubQuitOwnerStub()
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let owner = ServerGitHubService(
+      client: try client.pinLocalOwner(handshake), handshake: handshake,
+      binding: .init(identity: handshake.cursor.identity, repository: .init(root: "/repo", token: "repo")),
+      rebind: { _ in throw ServerServiceError.staleIdentity })
+    let operationCoordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in XCTFail("Swift journal write") },
+      deleteUnresolved: { _ in })
+    let ownerWorkflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: operationCoordinator, reconcile: { _ in })
+    let queue = GitOperationQueue()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: GitHubLocalHTTPExecutor(), gitRunner: GitProcessCommandRunner(),
+      operationQueue: queue, operationCoordinator: operationCoordinator,
+      runCleanup: { _ in fatalError("Unexpected cleanup") },
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
+        traceRecorder: nil),
+      ownerMutation: ownerWorkflow, runtimeProvider: { nil })
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    production.scheduleModalSubmission {
+      production.registerModalMutationOperation("quit-owner")
+      defer { production.unregisterModalMutationOperation("quit-owner") }
+      let status = try? await ownerWorkflow.submit(
+        .close(number: 7, .init(
+          baseRef: "refs/heads/main", headRepository: "owner/repo",
+          head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40)))),
+        repository: repository, checkout: GitRepositoryID(root: "/repo"), operationID: "quit-owner")
+      XCTAssertEqual(status?.running, true)
+    }
+    let submission = try XCTUnwrap(production.modalSubmissionTasks.values.first)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while await !ownerWorkflow.isAdmitted("quit-owner"), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let terminated = await production.terminatePresentations()
+    XCTAssertTrue(terminated)
+    await submission.value
+    let requests = await transport.requests
+    XCTAssertEqual(requests, ["server.info", "github.mutation.begin"])
   }
 
   func testTerminationBlockedMissingOutcomeRecordsUnresolvedActivity() throws {
@@ -565,16 +731,30 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   enum PullRequestState { case merged, open }
   private let recorder: GitHubProductionCleanupRecorder
   private let state: PullRequestState
+  private let passingChecks: Bool
   private(set) var remoteDeleteEndpoint: String?
+  private(set) var requestCount = 0
 
-  init(recorder: GitHubProductionCleanupRecorder, state: PullRequestState) {
+  init(
+    recorder: GitHubProductionCleanupRecorder, state: PullRequestState, passingChecks: Bool = false
+  ) {
     self.recorder = recorder
     self.state = state
+    self.passingChecks = passingChecks
   }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    requestCount += 1
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
-    if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("commits(last:1)") {
+      guard passingChecks else { return success(GitHubHTTPTestPayload.emptyChecks) }
+      return success(GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(
+        of: #""statusCheckRollup":null"#,
+        with: """
+          "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+          {"__typename":"StatusContext","context":"build","state":"SUCCESS"}]}}
+          """))
+    }
     if query.contains("pullRequest(number:") {
       return success(GitHubHTTPTestPayload.wrap(pullRequestJSON, kind: .pullRequestDetail))
     }
@@ -710,4 +890,52 @@ private actor GitHubProductionCacheRecorder {
     saves.append("current:\(value?.id.number ?? 0)")
   }
   func saveList(_: [GitHubPullRequestSummary]) { saves.append("list") }
+}
+
+
+actor GitHubQuitOwnerStub: ServerServiceTransport {
+  private(set) var requests: [String] = []
+  private let mergeCleanup: UInt8?
+
+  init(mergeCleanup: UInt8? = nil) { self.mergeCleanup = mergeCleanup }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let service = try XCTUnwrap(frame["service"] as? [String: Any])
+    let method = try XCTUnwrap(service["method"] as? String)
+    requests.append(method)
+    let result: [String: Any]
+    switch method {
+    case "server.info":
+      result = [
+        "hostname": "fixture", "home": "/home", "os": "darwin",
+        "directOwnerGUI": true, "serverOwnedStorage": true,
+        "methods": [
+          "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
+          "github.mutation.recover", "github.mutation.listUnfinished",
+        ],
+      ]
+    case "github.mutation.begin" where mergeCleanup != nil:
+      result = [
+        "operationID": "merge", "kind": "merge", "phase": "terminal", "revision": 2,
+        "running": false, "published": false, "cleanupCompleted": mergeCleanup ?? 0,
+        "result": ["outcome": "applied", "pullRequestNumber": 12],
+      ]
+    case "github.mutation.listUnfinished":
+      result = ["operations": []]
+    case "github.mutation.begin":
+      result = [
+        "operationID": "quit-owner", "kind": "close", "phase": "dispatch", "revision": 2,
+        "running": true, "published": false, "cleanupCompleted": 0,
+      ]
+    default:
+      throw ServerServiceError.disconnected
+    }
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service", "service": [
+        "version": 1, "id": try XCTUnwrap(service["id"]), "revision": 2,
+        "identity": ["serverID": "fixture", "epoch": "epoch"], "result": result,
+      ],
+    ])
+  }
 }

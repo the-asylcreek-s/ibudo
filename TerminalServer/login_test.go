@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"net"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoginServerPaths(t *testing.T) {
@@ -20,5 +24,45 @@ func TestLoginServerPaths(t *testing.T) {
 		if _, _, err := loginServerPaths(home, namespace); err == nil {
 			t.Errorf("accepted invalid login namespace %q", namespace)
 		}
+	}
+}
+
+func TestLoginLeavesOlderLiveHelperRunning(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	replied := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			defer conn.Close()
+			var hello request
+			err = json.NewDecoder(conn).Decode(&hello)
+			if err == nil {
+				err = json.NewEncoder(conn).Encode(event{
+					Type: "hello", ProtocolVersion: protocolVersion, ServerID: "old", ServerPID: os.Getpid(),
+				})
+			}
+		}
+		replied <- err
+	}()
+	_, _, err = ensureServerWith(socket, dir, "", false,
+		func(string, time.Time) error { t.Error("login checked a replacement"); return nil },
+		func(string, string, time.Time) (string, bool, error) {
+			t.Error("login launched a replacement")
+			return "", false, nil
+		}, true)
+	if err != errStorageUpgradeRequired {
+		t.Fatalf("login result = %v", err)
+	}
+	if err := <-replied; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.sqlite")); !os.IsNotExist(err) {
+		t.Fatalf("login touched storage: %v", err)
 	}
 }

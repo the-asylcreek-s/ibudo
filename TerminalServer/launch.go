@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +16,48 @@ type launchCommand struct {
 	Arguments []string `json:"arguments,omitempty"`
 }
 
+func (c launchCommand) argv() ([]string, error) {
+	switch c.Kind {
+	case "shell":
+		if strings.TrimSpace(c.Value) == "" || len(c.Arguments) != 0 || strings.ContainsRune(c.Value, 0) {
+			return nil, fmt.Errorf("invalid shell command")
+		}
+		return []string{"/bin/bash", "--noprofile", "--norc", "-c", "exec -l " + c.Value}, nil
+	case "direct":
+		if len(c.Arguments) == 0 || c.Arguments[0] == "" || c.Value != "" {
+			return nil, fmt.Errorf("invalid direct command")
+		}
+		for _, arg := range c.Arguments {
+			if strings.ContainsRune(arg, 0) {
+				return nil, fmt.Errorf("invalid command argument")
+			}
+		}
+		return append([]string(nil), c.Arguments...), nil
+	default:
+		return nil, fmt.Errorf("unknown command kind %q", c.Kind)
+	}
+}
+
 const serverIDEnvironmentKey = "IBUDO_APP_BOOT_ID"
 
-func (s *server) launch(r request) (*exec.Cmd, error) {
+func (s *server) prepareTerminalLaunch(r *request) (*exec.Cmd, error) {
+	var policy terminalPolicy
+	// Older forwarded viewers sent their own scrollback settings with hostDefaults.
+	if r.HostDefaults || (r.ScrollbackLimit == nil && r.ScrollbackLimitLines == nil) {
+		if s.host != nil {
+			resolved, err := loadTerminalPolicy(s.host.terminalPolicyPath)
+			if err != nil && r.HostDefaults {
+				return nil, err
+			}
+			policy = resolved
+		}
+		r.ScrollbackLimit = policy.ScrollbackLimit
+		r.ScrollbackLimitLines = policy.ScrollbackLimitLines
+	}
+	return s.launch(*r, policy)
+}
+
+func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 	base := s.command("/bin/zsh", "-f")
 	launchEnv := base.Env
 	if r.HostDefaults {
@@ -27,7 +67,7 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	for _, entry := range launchEnv {
 		key, value, _ := strings.Cut(entry, "=")
 		// A server started from an Ibudo shell inherits that pane's control identity.
-		if r.HostDefaults && strings.HasPrefix(key, "IBUDO_") {
+		if r.HostDefaults && (strings.HasPrefix(key, "IBUDO_") || key == "TMUX" || key == "TMUX_PANE") {
 			continue
 		}
 		env[key] = value
@@ -46,6 +86,15 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		env["TERM"] = "xterm-256color"
 		env["COLORTERM"] = "truecolor"
 		env["TERM_PROGRAM"] = "ghostty"
+		if policy.Locale != "" {
+			for key := range env {
+				if strings.HasPrefix(key, "LC_") {
+					delete(env, key)
+				}
+			}
+			env["LANG"] = policy.Locale
+		}
+		maps.Copy(env, policy.Environment)
 		if env["LANG"] == "" && env["LC_ALL"] == "" && env["LC_CTYPE"] == "" {
 			env["LANG"] = hostUTF8Locale()
 		}
@@ -53,10 +102,18 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		if isAbsoluteDirectory(r.CWD) {
 			base.Dir = r.CWD
 		}
+		if policy.Shell != "" {
+			env["SHELL"] = policy.Shell
+		}
+		shell = env["SHELL"]
 		if shell == "" {
 			shell = "/bin/zsh"
 		}
-		if r.Command == nil && filepath.Base(shell) == "zsh" {
+		if policy.Command != nil {
+			r.Command = policy.Command
+		}
+		if (r.Command == nil || policy.ShellIntegration != nil) &&
+			(policy.ShellIntegration == nil || *policy.ShellIntegration) && filepath.Base(shell) == "zsh" {
 			s.addZshShellIntegration(env)
 		}
 	} else if r.CWD != "" {
@@ -78,31 +135,24 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	args := []string{"/bin/zsh", "-f"}
 	login := false
 	if r.Command != nil {
-		switch r.Command.Kind {
-		case "shell":
-			if strings.TrimSpace(r.Command.Value) == "" || len(r.Command.Arguments) != 0 {
-				return nil, fmt.Errorf("invalid shell command")
-			}
-			args = []string{"/bin/bash", "--noprofile", "--norc", "-c", "exec -l " + r.Command.Value}
-		case "direct":
-			if len(r.Command.Arguments) == 0 || r.Command.Arguments[0] == "" || r.Command.Value != "" {
-				return nil, fmt.Errorf("invalid direct command")
-			}
-			args = append([]string(nil), r.Command.Arguments...)
-		default:
-			return nil, fmt.Errorf("unknown command kind %q", r.Command.Kind)
+		var err error
+		args, err = r.Command.argv()
+		if err != nil {
+			return nil, err
 		}
 	} else if r.Environment != nil || r.HostDefaults {
 		if shell == "" {
 			shell = "/bin/sh"
 		}
 		args = []string{shell}
+		if r.HostDefaults {
+			args = append(args, policy.Arguments...)
+		}
 		login = true
 	}
-	for _, arg := range args {
-		if strings.ContainsRune(arg, 0) {
-			return nil, fmt.Errorf("invalid command argument")
-		}
+
+	if strings.ContainsRune(args[0], 0) {
+		return nil, fmt.Errorf("invalid command argument")
 	}
 	path, err := executablePath(args[0], env["PATH"], base.Dir)
 	if err != nil {
@@ -120,13 +170,9 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 }
 
 func (s *server) addZshShellIntegration(env map[string]string) {
-	resources := s.resourcesRoot
+	resources := s.ownerResources()
 	if resources == "" {
-		gui := containingOwnerGUI()
-		if gui == "" {
-			return
-		}
-		resources = filepath.Join(gui, "Contents", "Resources")
+		return
 	}
 	zdotdir := filepath.Join(resources, "shell-integration", "zsh")
 	if info, err := os.Stat(filepath.Join(zdotdir, ".zshenv")); err != nil || info.IsDir() {

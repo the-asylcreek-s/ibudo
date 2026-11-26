@@ -24,22 +24,27 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   }
 
   let backendProvider: GitHubBackendProvider
+  let ownerMutation: GitHubOwnerMutationWorkflow?
   let executor: any GitHubHTTPExecuting
   let gitRunner: any GitCommandRunning
   let operationQueue: GitOperationQueue
   let operationCoordinator: GitHubOperationCoordinator
   let runCleanup: GitHubPullRequestMutationService.RunCleanup
   let focusedRepoStore: GitFocusedRepoRuntimeStore
-  let runtimeProvider: RuntimeProvider
+  let workflowProvider: @MainActor () -> GitHubWorkflowCoordinator?
+  let dispatchModal: @MainActor (
+    ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
+  ) async throws -> ActionDispatchResult
+  let ownsContext: @MainActor (ActionContextSnapshot) -> Bool
+  private(set) var discarded = false
   let service: GitHubService
   lazy var modalCoordinator = GitHubModalCoordinator(
     dispatch: { [weak self] request, context, confirmation in
-      guard let runtime = self?.runtimeProvider() else {
+      guard let self, contextIsCurrent(context) else {
         return .unavailable(GitHubActionHandlers.unavailableRuntime())
       }
       do {
-        return try await runtime.actionDispatcher.dispatchAsync(
-          request, context: context, confirmation: confirmation)
+        return try await dispatchModal(request, context, confirmation)
       } catch {
         return .unavailable(
           ActionUnavailable(
@@ -72,6 +77,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let choices: GitHubCreateBranchChoices
     let remoteRepositories: [String: GitHubRepositoryID]
     var validation: CreateValidation?
+    var ownerRetry = false
   }
 
   struct CreateValidation {
@@ -90,6 +96,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let presentation: GitHubPullRequestPresentationIdentity
     let authority: GitHubPullRequestMergeAuthority
     let cleanup: MergeCleanupContext
+    let sheetDetail: GitHubPullRequestDetail?
+    var ownerRetry: (authority: GitHubWorkflowCoordinator.WorkflowAuthority, binding: GitHubMergeConfirmationBinding)?
   }
 
   struct MergeCleanupContext {
@@ -128,10 +136,17 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     runCleanup: @escaping GitHubPullRequestMutationService.RunCleanup,
     focusedRepoStore: GitFocusedRepoRuntimeStore,
     lifecycleTestSeam: LifecycleTestSeam = LifecycleTestSeam(),
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil,
     backendProvider: @escaping GitHubBackendProvider = { _ in nil },
-    runtimeProvider: @escaping RuntimeProvider
+    workflowProvider: (@MainActor () -> GitHubWorkflowCoordinator?)? = nil,
+    dispatchModal: (@MainActor (
+      ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
+    ) async throws -> ActionDispatchResult)? = nil,
+    ownsContext: @escaping @MainActor (ActionContextSnapshot) -> Bool = { _ in true },
+    runtimeProvider: @escaping RuntimeProvider = { nil }
   ) {
     self.backendProvider = backendProvider
+    self.ownerMutation = ownerMutation
     self.executor = executor
     self.gitRunner = gitRunner
     self.operationQueue = operationQueue
@@ -139,8 +154,30 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     self.runCleanup = runCleanup
     self.focusedRepoStore = focusedRepoStore
     self.lifecycleTestSeam = lifecycleTestSeam
-    self.runtimeProvider = runtimeProvider
+    self.workflowProvider = workflowProvider ?? { runtimeProvider()?.gitHubWorkflowCoordinator }
+    self.dispatchModal = dispatchModal ?? { request, context, confirmation in
+      guard let runtime = runtimeProvider() else {
+        return .unavailable(GitHubActionHandlers.unavailableRuntime())
+      }
+      return try await runtime.actionDispatcher.dispatchAsync(
+        request, context: context, confirmation: confirmation)
+    }
+    self.ownsContext = ownsContext
     service = GitHubService(executor: executor, gitRunner: gitRunner)
+  }
+
+  func ownerRetryAuthority(
+    formID: String, targetID: String
+  ) -> GitHubWorkflowCoordinator.WorkflowAuthority? {
+    if let session = createSessions[formID], session.ownerRetry, session.targetID == targetID {
+      return session.authority
+    }
+    if let retry = mergeSessions[formID]?.ownerRetry,
+      retry.binding.presentation.acceptedTargetID == targetID
+    {
+      return retry.authority
+    }
+    return nil
   }
 
   func invalidateCreateSubmission(_ formID: String) {
@@ -158,7 +195,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   }
 
   func contextIsCurrent(_ context: ActionContextSnapshot) -> Bool {
-    guard let tabID = context.workspaceTab?.id,
+    guard !discarded, ownsContext(context), let tabID = context.workspaceTab?.id,
       let live = focusedRepoStore.model(for: tabID)?.state.resolvedContext,
       let repo = context.repo
     else { return false }
@@ -169,11 +206,15 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   func refreshLocal(
     _ authority: GitHubWorkflowCoordinator.WorkflowAuthority,
     domains: Set<GitOperationRefreshDomain>, operationID: String,
-    executionBundle: GitRepositoryServiceBundle? = nil
+    executionBundle: GitRepositoryServiceBundle? = nil,
+    requireCurrentGeneration: Bool = false
   ) async {
-    guard let workspaceTabID = authority.workspaceTabID,
+    guard !discarded, let workspaceTabID = authority.workspaceTabID,
       let model = focusedRepoStore.model(for: workspaceTabID),
-      model.state.resolvedContext?.repositoryID == authority.binding.localRepositoryID
+      let context = model.state.resolvedContext,
+      context.repositoryID == authority.binding.localRepositoryID,
+      !requireCurrentGeneration
+        || (!Task.isCancelled && context.contextGeneration == authority.binding.contextGeneration)
     else { return }
     let operation = GitOperationID(operationID)
     let executions = focusedRepoStore.executionRuntime
@@ -191,7 +232,11 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       triggers: routed.triggers, requestCount: routed.requestCount)
     let repositoryID = authority.binding.localRepositoryID
     await focusedRepoStore.beginCoordinatedMutation?(repositoryID, operation)
-    _ = await model.requestCoordinatedRefresh(effect: effect)
+    if !requireCurrentGeneration
+      || (!Task.isCancelled && model.state.resolvedContext?.contextGeneration == context.contextGeneration)
+    {
+      _ = await model.requestCoordinatedRefresh(effect: effect)
+    }
     await focusedRepoStore.endCoordinatedMutation?(repositoryID, operation)
   }
 
@@ -239,6 +284,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   func unregisterModalMutationOperation(_ operationID: String) {
     if !retainedModalMutationOperationIDs.contains(operationID) {
       modalMutationOperationIDs.remove(operationID)
+      if let ownerMutation { Task { await ownerMutation.forgetAdmission(operationID) } }
     }
   }
 
@@ -250,7 +296,9 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
           checkoutModalSubmissionIDs)
         let mappedOperationIDs = Set(modalSubmissionOperationIDs.values)
         for operationID in modalMutationOperationIDs {
-          if let record = try await operationCoordinator.terminateStartedMutation(
+          if await ownerMutation?.isAdmitted(operationID) == true {
+            durableOperationIDs.insert(operationID)
+          } else if let record = try await operationCoordinator.terminateStartedMutation(
             operationID: operationID)
           {
             durableOperationIDs.insert(record.operationID)
@@ -272,6 +320,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
         if !waitingForSubmission, !waitingForOperation {
           retainedModalMutationOperationIDs.subtract(durableOperationIDs)
           modalMutationOperationIDs.subtract(durableOperationIDs)
+          await ownerMutation?.cancelWaits()
           completePresentationTermination()
           return true
         }
@@ -295,6 +344,13 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     return false
   }
 
+  func discardForwardedPresentation() {
+    discarded = true
+    cancelActiveMutations()
+    completePresentationTermination()
+    if let ownerMutation { Task { await ownerMutation.cancelWaits() } }
+  }
+
   private func completePresentationTermination() {
     cancelPresentationTasks()
     createSessions.removeAll()
@@ -310,6 +366,19 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
 
   func cancelActiveCheckoutExecutions() {
     activeCheckoutTasks.values.forEach { $0.cancel() }
+  }
+
+  static func ownerReceiptPending(
+    _ result: GitHubWorkflowCoordinator.WorkflowMutationResult
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    guard result.outcome == .unresolved,
+      case .unavailable(let failure) = result.dispatchResult
+    else { return result }
+    let code = GitHubModalCoordinator.ownerReceiptPendingCode
+    return .init(
+      dispatchResult: .unavailable(ActionUnavailable(
+        reason: failure.reason, diagnosticCode: code)),
+      outcome: .unresolved, diagnosticCode: code)
   }
 
   static func unavailable() -> GitActionResult {

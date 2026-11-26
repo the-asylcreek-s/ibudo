@@ -571,18 +571,11 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     let branch = GitBranchEntry(
       fullRefName: "refs/heads/main", displayName: "main", kind: .local,
       objectID: oid)
-    let observations = [
-      "origin": GitHubCreateRemoteObservation(
-        remoteName: "origin", repositoryID: base,
-        remoteTrackingFullRef: "refs/remotes/origin/main", objectID: nil),
-      "fork": GitHubCreateRemoteObservation(
-        remoteName: "fork", repositoryID: fork,
-        remoteTrackingFullRef: "refs/remotes/fork/main", objectID: nil),
-    ]
+    let repositories = ["origin": base, "fork": fork]
 
     XCTAssertEqual(
       GitHubProductionWorkflowCoordinator.mergeSwitchRemote(
-        branch: branch, summary: summary, observations: observations),
+        branch: branch, summary: summary, repositories: repositories),
       try GitHubMergeSwitchRemote(
         remoteName: "origin", fullRef: "refs/heads/main", repositoryID: base))
   }
@@ -853,9 +846,16 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     coordinator.mergeStateForTesting?.switchTarget = "release"
     coordinator.mergeFormDidChange()
     coordinator.mergeStateForTesting?.deleteLocalHead = true
+    var cleanupReported = false
+    coordinator.afterMergeDismissal(formID: "merge-form") {
+      XCTAssertEqual(coordinator.lifecycleEventsForTesting.suffix(2), ["end", "orderOut"])
+      cleanupReported = true
+    }
+    XCTAssertFalse(cleanupReported)
     coordinator.submitForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .succeeded)
+    XCTAssertTrue(cleanupReported)
     XCTAssertEqual(
       requests,
       [
