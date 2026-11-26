@@ -72,6 +72,8 @@ actor GitHubOwnerStub: ServerServiceTransport {
   let dropBegin: Bool
   let loseFirstReceipt: Bool
   let runningBegin: Bool
+  let unknownOperationAfterReceiptFailures: Int?
+  private var receiptLookups = 0
   private var restartBeforeBegin: Bool
   private var epoch = "epoch"
   private(set) var rejectedOperations: [String] = []
@@ -79,12 +81,14 @@ actor GitHubOwnerStub: ServerServiceTransport {
 
   init(
     journal: Bool = true, dropBegin: Bool = true, restartBeforeBegin: Bool = false,
-    loseFirstReceipt: Bool = false, runningBegin: Bool = false
+    loseFirstReceipt: Bool = false, runningBegin: Bool = false,
+    unknownOperationAfterReceiptFailures: Int? = nil
   ) {
     self.journal = journal
     self.dropBegin = dropBegin
     self.loseFirstReceipt = loseFirstReceipt
     self.runningBegin = runningBegin
+    self.unknownOperationAfterReceiptFailures = unknownOperationAfterReceiptFailures
     self.restartBeforeBegin = restartBeforeBegin
   }
 
@@ -174,6 +178,17 @@ actor GitHubOwnerStub: ServerServiceTransport {
           "result": runningBegin ? NSNull() : receipt as Any,
         ]
       case "github.mutation.complete":
+        receiptLookups += 1
+        if let failures = unknownOperationAfterReceiptFailures {
+          guard receiptLookups > failures else { throw ServerServiceError.disconnected }
+          return try JSONSerialization.data(withJSONObject: [
+            "type": "service",
+            "service": [
+              "version": 1, "id": try #require(service["id"]), "identity": identity, "revision": 2,
+              "error": ["code": "unknown_operation", "message": "Unknown operation"],
+            ],
+          ])
+        }
         if loseFirstReceipt || runningBegin { throw ServerServiceError.disconnected }
         result = [
           "operationID": operation, "kind": "close", "phase": "finished", "revision": 2,

@@ -17,9 +17,11 @@ struct GitHubOwnerMutationWorkflowTests {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
     let checkout = GitRepositoryID(root: "/repo")
     let first = ownerCloseIntent(number: 7)
-    await #expect(throws: ServerGitHubService.Failure.unconfirmed(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: "original"
-    )) {
+    await #expect(
+      throws: ServerGitHubService.Failure.unconfirmed(
+        owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: "original"
+      )
+    ) {
       _ = try await workflow.submit(
         first, repository: repository, checkout: checkout, operationID: "original")
     }
@@ -42,6 +44,76 @@ struct GitHubOwnerMutationWorkflowTests {
         "github.mutation.complete:original", "github.mutation.begin:original",
       ])
     #expect(await replacementTransport.operations.isEmpty)
+  }
+
+  @Test(arguments: [0, 1])
+  func ownerCanClearAnUnadmittedAttemptAfterReceiptTransportFailures(_ failures: Int) async throws {
+    let transport = GitHubOwnerStub(
+      loseFirstReceipt: true, unknownOperationAfterReceiptFailures: failures + 1)
+    let owner = try await makeGitHubOwnerService(transport)
+    let workflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: emptyCoordinator(), reconcile: { _ in })
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let checkout = GitRepositoryID(root: "/repo")
+    await #expect(throws: ServerGitHubService.Failure.self) {
+      _ = try await workflow.submit(
+        ownerCloseIntent(number: 7), repository: repository, checkout: checkout, operationID: "lost"
+      )
+    }
+    let different = ownerCloseIntent(number: 7, headRepository: "fork/repo")
+    for _ in 0..<failures {
+      await #expect(throws: GitHubOwnerMutationWorkflow.Failure.pendingReceipt) {
+        _ = try await workflow.submit(
+          different, repository: repository, checkout: checkout, operationID: "new")
+      }
+      #expect(await workflow.hasPending(repository, checkout: checkout))
+    }
+    let receipt = try await workflow.submit(
+      different, repository: repository, checkout: checkout, operationID: "new")
+    #expect(receipt.operationID == "new")
+    #expect(await workflow.hasPending(repository, checkout: checkout) == false)
+    let lookups = Array(repeating: "github.mutation.complete:lost", count: failures + 2)
+    #expect(
+      await transport.operations == ["github.mutation.begin:lost"] + lookups + [
+        "github.mutation.begin:new"
+      ])
+  }
+
+  @Test
+  func legacyRowBlocksReplayOfTheExactPendingIntent() async throws {
+    let transport = GitHubOwnerStub(loseFirstReceipt: true)
+    let owner = try await makeGitHubOwnerService(transport)
+    let store = emptyCoordinator()
+    let recovery = LegacyRecoveryFixture()
+    let workflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: store,
+      reconcile: { record in
+        guard await store.beginReconciliation(record) else { return }
+        try? await store.completeReconciliation(record, outcome: recovery.next())
+      })
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let checkout = GitRepositoryID(root: "/repo")
+    let intent = ownerCloseIntent(number: 7)
+    await #expect(throws: ServerGitHubService.Failure.self) {
+      _ = try await workflow.submit(
+        intent, repository: repository, checkout: checkout, operationID: "lost")
+    }
+    let record = try GitHubDurableUnresolvedMutation(
+      operationID: "legacy", kind: .close,
+      target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 7)),
+      intendedConsequence: .close, workingRepositoryID: checkout)
+    #expect(await store.begin(record) == .admitted)
+    try await store.markUnresolved(record)
+    await #expect(throws: GitHubOwnerMutationWorkflow.Failure.legacyExcluded) {
+      _ = try await workflow.submit(
+        intent, repository: repository, checkout: checkout, operationID: "retry")
+    }
+    #expect(
+      await transport.operations == ["github.mutation.begin:lost", "github.mutation.complete:lost"])
+    let receipt = try await workflow.submit(
+      intent, repository: repository, checkout: checkout, operationID: "retry")
+    #expect(receipt.operationID == "lost")
+    #expect(await store.syncDisposition(for: repository) == .ordinary)
   }
 
   @Test
@@ -232,11 +304,13 @@ private actor LegacyRecoveryFixture {
   }
 }
 
-private func ownerCloseIntent(number: Int) -> ServerGitHubMutation {
+private func ownerCloseIntent(
+  number: Int, headRepository: String = "owner/repo"
+) -> ServerGitHubMutation {
   .close(
     number: number,
     .init(
-      baseRef: "refs/heads/main", headRepository: "owner/repo",
+      baseRef: "refs/heads/main", headRepository: headRepository,
       head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40))))
 }
 

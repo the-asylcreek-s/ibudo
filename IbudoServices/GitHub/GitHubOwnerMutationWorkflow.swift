@@ -54,14 +54,20 @@ public actor GitHubOwnerMutationWorkflow {
     let attempt: Attempt
     if let previous = pending[repository], previous.checkout == checkout, previous.intent == intent
     {
+      try await drainLegacy(repository)
       // Replay the acknowledged user intent to the same installation. The owner
       // returns the original receipt or validates the original guards before dispatch.
       attempt = previous
     } else {
       if let previous = pending[repository] {
-        guard let status = try? await previous.owner.complete(previous.operationID),
-          status.result != nil
-        else { throw Failure.pendingReceipt }
+        do {
+          let status = try await previous.owner.complete(previous.operationID)
+          guard status.result != nil else { throw Failure.pendingReceipt }
+        } catch ServerServiceError.remote(let code, _) where code == "unknown_operation" {
+          // The pinned owner replied that it has no receipt for this operation.
+        } catch {
+          throw Failure.pendingReceipt
+        }
         pending[repository] = nil
       }
       let owner = try await client(checkout)
