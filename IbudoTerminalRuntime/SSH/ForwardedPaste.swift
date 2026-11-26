@@ -16,26 +16,38 @@ struct ForwardedPaste {
     let origin = SSHImagePasteOrigin(
       paneContentID: pane, processGeneration: attachment, workspaceTabID: nil, windowID: nil)
     let metadata: SSHImagePasteClipboardMetadata
-    let readers: [SSHFileCopyReader]
+    let makeReaders: @MainActor () async throws -> [SSHFileCopyReader]
+    let byteCount: Int
+    let fileCount: Int
     let kind: String
-    switch SSHImagePasteClipboard.captureForwarded(board) {
+    switch SSHImagePasteClipboard.captureForwarded(
+      board, canReadImage: coordinator.canCaptureImage(in: pane))
+    {
     case .none, .unsupported: return false
+    case .invalidImage(let invalid, let error):
+      coordinator.reject(origin: origin, clipboardMetadata: invalid, code: error.rawValue)
+      onFailure()
+      return true
     case .invalidFiles(let invalid, let code):
       coordinator.reject(origin: origin, clipboardMetadata: invalid, code: code)
       onFailure()
       return true
-    case .png(let bytes, let captured):
-      guard bytes.count <= 64 << 20 else { onFailure(); return true }
-      metadata = captured
+    case .image(let image):
+      metadata = image.metadata
       kind = "png"
-      readers = [
-        SSHFileCopyReader(
-          basename: "image.png", size: Int64(bytes.count), validate: {},
-          readChunk: { offset, count in
-            let start = Int(offset)
-            return bytes.subdata(in: start..<start + count)
-          })
-      ]
+      byteCount = image.bytes.count
+      fileCount = 1
+      makeReaders = {
+        let bytes = try await image.pngData(isCurrent: isCurrent)
+        return [
+          SSHFileCopyReader(
+            basename: "image.png", size: Int64(bytes.count), validate: {},
+            readChunk: { offset, count in
+              let start = Int(offset)
+              return bytes.subdata(in: start..<start + count)
+            })
+        ]
+      }
     case .files(let files, let captured):
       let limit: Int64 = 256 << 20
       guard files.allSatisfy({ $0.size <= limit }),
@@ -43,14 +55,16 @@ struct ForwardedPaste {
       else { onFailure(); return true }
       metadata = captured
       kind = "files"
-      readers = files.map(SSHFileCopyReader.local)
+      byteCount = files.reduce(0) { $0 + Int($1.size) }
+      fileCount = files.count
+      makeReaders = { files.map(SSHFileCopyReader.local) }
     }
 
     var stageID: String?
     let operation = SSHImagePasteCoordinator.Operation(
-      origin: origin, byteCount: readers.reduce(0) { $0 + Int($1.size) },
-      fileCount: readers.count, clipboardMetadata: metadata,
+      origin: origin, byteCount: byteCount, fileCount: fileCount, clipboardMetadata: metadata,
       upload: { _ in
+        let readers = try await makeReaders()
         let staged = try await upload.stagePaste(readers, kind: kind, isCurrent: isCurrent)
         stageID = staged.id
         return staged.paths
