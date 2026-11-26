@@ -99,7 +99,7 @@ func TestHostDefaultsAppliesPublishedTerminalPolicy(t *testing.T) {
 	}
 	launch := func() (string, []string, []string) {
 		t.Helper()
-		cmd, err := s.launch(request{HostDefaults: true})
+		cmd, err := s.prepareTerminalLaunch(&request{HostDefaults: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -293,7 +293,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		return existing, err
 	}
-	cmd, err := s.launch(r)
+	cmd, err := s.prepareTerminalLaunch(&r)
 	if err != nil {
 		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
 		return nil, err

@@ -15,14 +15,16 @@ const defaultLastPaneExit = "new_terminal"
 var errInvalidTerminalPolicy = errors.New("invalid terminal policy")
 
 type terminalPolicy struct {
-	Version           int               `json:"version"`
-	Shell             string            `json:"shell,omitempty"`
-	Arguments         []string          `json:"arguments,omitempty"`
-	Command           *launchCommand    `json:"command,omitempty"`
-	Environment       map[string]string `json:"environment,omitempty"`
-	Locale            string            `json:"locale,omitempty"`
-	ShellIntegration  *bool             `json:"shellIntegration,omitempty"`
-	WhenLastPaneExits string            `json:"whenLastPaneExits,omitempty"`
+	Version              int               `json:"version"`
+	Shell                string            `json:"shell,omitempty"`
+	Arguments            []string          `json:"arguments,omitempty"`
+	Command              *launchCommand    `json:"command,omitempty"`
+	Environment          map[string]string `json:"environment,omitempty"`
+	Locale               string            `json:"locale,omitempty"`
+	ShellIntegration     *bool             `json:"shellIntegration,omitempty"`
+	WhenLastPaneExits    string            `json:"whenLastPaneExits,omitempty"`
+	ScrollbackLimit      *uint64           `json:"scrollbackLimit,omitempty"`
+	ScrollbackLimitLines *uint64           `json:"scrollbackLimitLines,omitempty"`
 }
 
 func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {

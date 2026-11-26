@@ -13,12 +13,13 @@ detaches the viewer; it does not terminate the shell.
   viewers, the next attach takes ownership and applies its requested grid.
   Further attachments use the current grid. A successful attach sends a
   `snapshot` followed by a `status`, both carrying the grid and the attaching
-  viewer's `sizeOwner`. Startup cwd/environment apply only on creation, as
-  does optional `scrollbackLimit`: Ghostty's
-  `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
-  10,000,000, and optional `scrollbackLimitLines`: Ghostty's
-  `scrollback-limit-lines`, with no line limit when omitted. Whichever limit is
-  reached first trims history. Appearance defaults refresh before each attachment
+  viewer's `sizeOwner`. Startup cwd/environment and scrollback limits apply
+  only on creation. Attach requests without `hostDefaults` can supply
+  `scrollbackLimit` (bytes) and `scrollbackLimitLines` (lines) for the headless
+  emulator. The terminal policy supplies the limits when both fields are
+  omitted, and for all `hostDefaults` launches even if an older viewer sends
+  these fields. The defaults are 10,000,000 bytes and unlimited lines.
+  Whichever limit is reached first trims history. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
   as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
@@ -263,6 +264,8 @@ renaming it into place. Only `version: 1` is required.
   "environment": {"EDITOR": "vim"},
   "locale": "en_US.UTF-8",
   "shellIntegration": true,
+  "scrollbackLimit": 10000000,
+  "scrollbackLimitLines": 2000,
   "whenLastPaneExits": "close_workspace_tab"
 }
 ```
@@ -273,6 +276,8 @@ An explicit locale clears inherited `LC_*` settings and sets `LANG`.
 Configured environment variables are then applied. Setting `shellIntegration`
 to `false` disables server zsh injection. When omitted, the server injects
 for its default zsh login launch if the integration assets are available.
+The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
+and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
 
 Changes apply to new processes. Removing the file restores the original
