@@ -34,15 +34,17 @@ extension GitHubWorkflowCoordinator {
   }
 
   func invalidateOwnerMutationProjections(
-    _ authority: WorkflowAuthority, operationID: String
+    binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?, operationID: String? = nil
   ) async {
-    let binding = authority.binding
-    if let pullRequestID = authority.pullRequest?.id {
+    if let pullRequestID {
       mergeAuthorities[binding.localRepositoryID]?[pullRequestID] = nil
+    } else {
+      mergeAuthorities[binding.localRepositoryID] = nil
     }
-    await repositoryStore.invalidateMutationProjections(
-      binding: binding, pullRequestID: authority.pullRequest?.id)
-    ownerUnfinished[binding.localRepositoryID]?.removeAll { $0.operationID == operationID }
+    await repositoryStore.invalidateMutationProjections(binding: binding, pullRequestID: pullRequestID)
+    if let operationID {
+      ownerUnfinished[binding.localRepositoryID]?.removeAll { $0.operationID == operationID }
+    }
     await reprojectRepository(binding.repositoryID)
   }
 
@@ -196,7 +198,9 @@ extension GitHubProductionWorkflowCoordinator {
 
     let terminal = outcome != nil && outcome != .unresolved
     if terminal {
-      await workflow.invalidateOwnerMutationProjections(authority, operationID: invocation.operationID)
+      await workflow.invalidateOwnerMutationProjections(
+        binding: authority.binding, pullRequestID: authority.pullRequest?.id,
+        operationID: invocation.operationID)
       scheduleOwnerRefresh(checkout: repositoryID) {
         guard !workflow.isTerminating else { return }
         await workflow.refreshOwnerMutationProjections(

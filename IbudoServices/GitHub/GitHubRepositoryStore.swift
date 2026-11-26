@@ -640,7 +640,7 @@ public actor GitHubRepositoryStore {
     for (checkout, var state) in states where state.model.binding.repositoryID == repositoryID {
       let lists = state.model.lists.mapValues { list in
         GitHubProjection(
-          value: list.value?.filter { $0.id != pullRequestID },
+          value: pullRequestID.flatMap { id in list.value?.filter { $0.id != id } },
           generation: list.generation + 1, source: list.source)
       }
       var checks = state.model.checks
