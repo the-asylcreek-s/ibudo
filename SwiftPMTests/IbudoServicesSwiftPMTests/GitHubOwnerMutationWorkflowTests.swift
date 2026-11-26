@@ -372,6 +372,8 @@ struct GitHubOwnerMutationWorkflowTests {
       #expect(result.cleanupSteps.isEmpty)
       #expect(await refreshes.ids.isEmpty)
       #expect(await transport.operations == ["github.mutation.begin:merge", "github.mutation.complete:merge"])
+      // The follow must outlast a dropped owner connection after the sheet is gone.
+      await transport.disconnectNextComplete()
       await transport.finishOperation()
       var reports = reports.makeAsyncIterator()
       completed = try #require(await reports.next())
