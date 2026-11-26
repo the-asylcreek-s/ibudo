@@ -604,8 +604,8 @@ and is absent from every payload.
 ### Saved remote servers
 
 `server.info.methods` advertises `servers.list`, `servers.add`, `servers.retry`,
-`servers.remove`, `servers.setColor`, and `servers.rename`. All six require the
-expected local host identity. Any peer can list. The five mutations require the direct signed
+`servers.remove`, `servers.setColor`, `servers.rename`, and `servers.setEnabled`. All seven require the
+expected local host identity. Any peer can list. The six mutations require the direct signed
 owner GUI.
 Send these requests to the viewing Mac's local server.
 
@@ -613,22 +613,25 @@ Send these requests to the viewing Mac's local server.
 | --- | --- | --- |
 | `servers.list` | `{}` | `{"colorPalette":["#3B82F6",...],"local":{"hostname":"book","protocolVersion":3,"build":"...","deviceKind":"mini"},"servers":[row]}`. Build and device kind are optional. Only the direct signed owner GUI receives `colorPalette` and row colours; other peers get neither. An empty registry returns `"servers":[]`. |
 | `servers.add` | `{"profileID":"<UUID>","displayName":"Studio Mac"}` | A saved row. The optional display name defaults to the probed hostname when omitted or blank. A new Add waits up to 25 seconds for SSH discovery, forwarding, and the wire probe, then pins and saves the result. A repeated Add for a saved profile returns its current row. In-flight Adds for the same profile share the first request's attempt. Disconnect cancels that attempt unless the save commits first. |
-| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt or for an absent row succeeds without starting another attempt. |
+| `servers.retry` | `{"id":"<row UUID>"}` | `{}`. Replaces a connected forward or wakes an offline row. Retry during an active connection attempt, on an off row, or for an absent row succeeds without starting another attempt. |
 | `servers.remove` | `{"id":"<row UUID>"}` | `{}`. Saves the removal, withdraws the endpoint, and stops the owned local forward. An absent row succeeds. |
 | `servers.setColor` | `{"id":"<row UUID>","color":"#RRGGBB"}` | `{}`. Saves the row's colour (stored upper case) and advances the cursor. An absent row fails with `registry_unavailable`. |
 | `servers.rename` | `{"id":"<row UUID>","displayName":"Studio Mac"}` | `{}`. Saves the name and advances the cursor when the name changes. An absent row fails with `registry_unavailable`. |
+| `servers.setEnabled` | `{"id":"<row UUID>","enabled":true}` | `{}`. Saves the enabled state and advances the cursor when it changes. Turning a row off stops the owned local forward, withdraws its endpoint, clears any offline reason, and stops reconnecting. Turning it on resumes connecting with the same row and installation pin. An absent row fails with `registry_unavailable`. |
 
 Add and Rename trim surrounding whitespace from display names. Invalid UTF-8
 or a trimmed name over 255 bytes fails with `invalid_request`. Rename also
 rejects an empty name.
 
 Rows contain `id`, `profileID`, `displayName`, `installationID`, and `status`.
-Optional fields are `color` (`#RRGGBB`, owner GUI only), `profileLabel` and
+Optional fields are `color` (`#RRGGBB`, owner GUI only), `disabled` (`true`
+when turned off; omitted when enabled), `profileLabel` and
 `target` from the most recently loaded SSH profile, and `hostname`,
 `protocolVersion`, `build`, and `deviceKind` from the last verified probe in
 this process. A row gets the least-used default colour on its first successful
-connection and keeps it across reconnects. Status is `connecting`, `connected`, or
-`offline`. Offline rows have `reason: {"code":"..."}`. A connecting row can
+connection and keeps it across reconnects. Status is `connecting`, `connected`,
+`offline`, or `off`. Offline rows have `reason: {"code":"..."}`. Off rows have
+`disabled: true`, no `reason`, and no `endpoint`. A connecting row can
 retain its last offline reason. Only connected rows have
 `endpoint: {"socketPath":"<absolute local path>","epoch":"<remote process ID>"}`.
 The installation ID and epoch are 32 lowercase hex characters. A socket path
@@ -684,14 +687,16 @@ forward forces `ClearAllForwardings=no` to keep its `-L`, so forwards from the
 SSH config also open on it. A socket path containing `:`, `\` or `${` is refused.
 
 The daemon writes version 1 `remote-servers.json` in its state directory.
-It persists only row ID, profile ID, display name, installation ID, and
-colour. A
+It persists only row ID, profile ID, display name, installation ID,
+colour, and disabled state (`disabled: true` when off). A
 malformed or unreadable file leaves this registry unavailable. The daemon
-reloads saved rows at startup and retries with increasing delays up to 30
+reloads saved rows at startup, leaves disabled rows off without starting
+connection attempts, and retries enabled rows with increasing delays up to 30
 seconds. While connected, it uses fresh Unix connections for `hello` and
 `server.info` every 15 seconds with a single 5-second deadline. Retry, Remove,
-and graceful shutdown reap the owned SSH children and remove their private
-socket directories. A daemon killed with SIGKILL can leave an orphan.
+turning a server off, and graceful shutdown reap the owned SSH children and
+remove their private socket directories. A daemon killed with SIGKILL can leave
+an orphan.
 
 ### Host file uploads
 

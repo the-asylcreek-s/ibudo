@@ -3,6 +3,8 @@ import IbudoCore
 
 public struct ShellActionHandlers: Sendable {
   public let addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
+  public let setServerEnabledAvailability: ActionAvailabilityEvaluator?
+  public let setServerEnabled: AsyncActionHandler?
   public let openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)?
   public let openCommandPaletteAvailability: ActionAvailabilityEvaluator
   public let openCommandPalette: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
@@ -15,10 +17,14 @@ public struct ShellActionHandlers: Sendable {
     copyActionContextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     copyActionContext: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult,
     openSettings: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
-    addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil
+    addServer: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
+    setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
+    setServerEnabled: AsyncActionHandler? = nil
   ) {
     self.openSettings = openSettings
     self.addServer = addServer
+    self.setServerEnabledAvailability = setServerEnabledAvailability
+    self.setServerEnabled = setServerEnabled
     self.openCommandPaletteAvailability = openCommandPaletteAvailability
     self.openCommandPalette = openCommandPalette
     self.copyActionContextAvailability = copyActionContextAvailability

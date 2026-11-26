@@ -41,7 +41,7 @@ final class RemoteServersRuntime {
 
   nonisolated static let appWideActionIDs: Set<ActionID> = [
     "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
-    "servers.add",
+    "servers.add", "servers.turn_on", "servers.turn_off",
   ]
 
   var workspaceServices: WorkspaceServices {
@@ -193,6 +193,52 @@ final class RemoteServersRuntime {
     case unavailable(ActionUnavailable)
   }
 
+  enum ResolvedRemoteServer {
+    case row(RemoteServerRow)
+    case unavailable(ActionUnavailable)
+  }
+
+  func remoteServer(named target: String) -> ResolvedRemoteServer {
+    let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      return .unavailable(
+        ActionUnavailable(reason: "Missing remote server.", diagnosticCode: "missing_server"))
+    }
+    if trimmed.caseInsensitiveCompare("local") == .orderedSame {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This Mac cannot be turned on or off.",
+          diagnosticCode: "local_server_not_toggleable"))
+    }
+    guard let rows = snapshot?.servers else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Remote servers are unavailable.",
+          diagnosticCode: "remote_servers_unavailable"))
+    }
+    let byRowID = rows.filter { $0.id.uuidString.caseInsensitiveCompare(trimmed) == .orderedSame }
+    let byInstallID =
+      byRowID.isEmpty
+      ? rows.filter { $0.installationID.caseInsensitiveCompare(trimmed) == .orderedSame }
+      : byRowID
+    let matches =
+      byInstallID.isEmpty
+      ? rows.filter { $0.displayName.caseInsensitiveCompare(trimmed) == .orderedSame }
+      : byInstallID
+    guard let row = matches.first else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Unknown machine: \(trimmed).", diagnosticCode: "unknown_server"))
+    }
+    guard matches.count == 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "More than one machine matches \(trimmed). Use its installation ID.",
+          diagnosticCode: "ambiguous_server"))
+    }
+    return .row(row)
+  }
+
   func workspaceMachine(named target: String) -> WorkspaceMachine {
     if target.caseInsensitiveCompare("local") == .orderedSame { return .local }
     let rows = snapshot?.servers ?? []
@@ -211,9 +257,11 @@ final class RemoteServersRuntime {
           diagnosticCode: "ambiguous_server"))
     }
     guard let graph = connectedGraph(for: row.installationID) else {
+      let reason =
+        row.isEnabled ? "\(row.displayName) is not connected." : "\(row.displayName) is turned off."
       return .unavailable(
         ActionUnavailable(
-          reason: "\(row.displayName) is not connected.",
+          reason: reason,
           diagnosticCode: ForwardedWorkspaceGraph.offlineAction.diagnosticCode))
     }
     return .remote(graph)
@@ -524,7 +572,8 @@ final class RemoteServersRuntime {
         cancelPendingDisplayRestore()
       }
     }
-    if let activeServerID, !listing.servers.contains(where: { $0.installationID == activeServerID })
+    if let activeServerID,
+      !listing.servers.contains(where: { $0.installationID == activeServerID && $0.isEnabled })
     {
       activateLocal()
     }
@@ -544,6 +593,8 @@ final class RemoteServersRuntime {
           socketPath: advertised.socketPath, epoch: advertised.epoch,
           installationID: row.installationID)
         if entries[row.id]?.endpoint != endpoint { load(row, at: endpoint) }
+      } else if !row.isEnabled {
+        retireEntry(row.id, status: .off)
       } else {
         var entry = entries[row.id] ?? Entry()
         entry.loading?.cancel()
@@ -561,6 +612,7 @@ final class RemoteServersRuntime {
     guard !isQuitting,
       let row = snapshot?.servers.first(where: { $0.installationID == serverID })
     else { throw ServerServiceError.disconnected }
+    guard row.isEnabled else { return }
     guard entries[row.id]?.loading == nil, retries.insert(row.id).inserted else { return }
     defer { retries.remove(row.id) }
     if case .unavailable = entries[row.id]?.status,
@@ -673,6 +725,7 @@ final class RemoteServersRuntime {
     }
     switch row.status {
     case .connecting: return .connecting
+    case .off: return .off
     case .offline:
       guard let code = row.reason?.code, code != "connection_lost" else { return .offline }
       return .unavailable(reason: RemoteServerExplanation(code: code).message)
@@ -738,6 +791,11 @@ final class RemoteServersRuntime {
     try await service.setColor(color.hex, id: id, identity: identity)
   }
 
+  func setEnabled(_ enabled: Bool, id: UUID) async throws {
+    guard let identity else { throw ServerServiceError.disconnected }
+    try await service.setEnabled(enabled, id: id, identity: identity)
+  }
+
   func retry(_ id: UUID) async throws {
     guard let identity else { throw ServerServiceError.disconnected }
     try await service.retry(id: id, identity: identity)
@@ -754,6 +812,24 @@ final class RemoteServersRuntime {
       }
     }
     removeEntry(id)
+  }
+
+  private func retireEntry(_ id: UUID, status: WorkspaceSwitcherSection.Status) {
+    if let existing = entries[id], existing.status == status,
+      existing.graph == nil, existing.loading == nil, existing.endpoint == nil
+    {
+      return
+    }
+    var entry = entries[id] ?? Entry()
+    entry.loading?.cancel()
+    entry.loading = nil
+    entry.generation = UUID()
+    entry.endpoint = nil
+    entry.graph?.suspend()
+    entry.graph?.retire()
+    entry.graph = nil
+    entry.status = status
+    entries[id] = entry
   }
 
   private func removeEntry(_ id: UUID) {

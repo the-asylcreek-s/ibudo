@@ -167,7 +167,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			info.Tools = discoverHostTools()
 		}
 		if h.remoteServers != nil {
-			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename")
+			info.Methods = append(info.Methods, "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled")
 		}
 		policy, _ := loadTerminalPolicy(h.terminalPolicyPath)
 		info.WhenLastPaneExits = policy.WhenLastPaneExits
@@ -186,7 +186,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			return fail("terminal_policy_unavailable", "Could not save the terminal policy.")
 		}
 		result = struct{}{}
-	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename":
+	case "servers.list", "servers.add", "servers.retry", "servers.remove", "servers.setColor", "servers.rename", "servers.setEnabled":
 		var failure remoteServerFailure
 		result, failure = h.executeRemoteServers(ctx, req.Method, req.Payload)
 		if failure.code != "" {

@@ -223,6 +223,30 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
     }
   }
 
+  func testOffServerShowsOffStatusWithNoWorkspaceRowsOrHeaderAction() {
+    let model = model(remotes: [
+      section("book", status: .off, workspaces: ["base"]),
+      section("mini", status: .connected, workspaces: ["base"]),
+      section("studio", status: .offline),
+    ])
+
+    XCTAssertEqual(
+      model.menuEntries,
+      [
+        .sectionAction(.create(serverID: "local")),
+        .workspace(reference("local", "base")),
+        .workspace(reference("local", "scratch")),
+        .sectionAction(.create(serverID: "mini")),
+        .workspace(reference("mini", "base")),
+        .sectionAction(.retry(serverID: "studio")),
+        .footerAction(.create(serverID: "local")),
+        .footerAction(.addServer),
+      ])
+    XCTAssertEqual(model.remotes[0].accessibilityTitle, "book, Off")
+    XCTAssertNil(model.remotes[0].headerAction)
+    XCTAssertTrue(model.rows(in: model.remotes[0]).isEmpty)
+  }
+
   private func model(
     remotes: [WorkspaceSwitcherSection], selected: WorkspaceSwitcherItem? = nil
   ) -> WorkspaceSwitcherModel {

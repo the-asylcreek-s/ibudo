@@ -110,7 +110,9 @@ public enum BuiltInActions {
       availability: shellActions.openCommandPaletteAvailability,
       handler: { _, context, _ in shellActions.openCommandPalette(context) },
       settingsHandler: shellActions.openSettings,
-      addServerHandler: shellActions.addServer
+      addServerHandler: shellActions.addServer,
+      setServerEnabledAvailability: shellActions.setServerEnabledAvailability,
+      setServerEnabledHandler: shellActions.setServerEnabled
     )
       + workspaceActionDescriptors(actions: workspaceActions)
       + workspaceTabDescriptors(actions: workspaceTabActions)

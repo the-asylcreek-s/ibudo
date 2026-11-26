@@ -195,7 +195,7 @@ struct RemoteServerDetailsSheet: View {
           }
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(retrying || row == nil || row?.status == .connecting)
+        .disabled(retrying || row == nil || row?.status == .connecting || row?.status == .off)
       }
     }
     .padding(20)

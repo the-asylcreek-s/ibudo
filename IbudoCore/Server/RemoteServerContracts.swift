@@ -4,6 +4,7 @@ public enum RemoteServerStatus: String, Decodable, Sendable {
   case connecting
   case connected
   case offline
+  case off
 }
 
 public enum RemoteServerPhase: String, CaseIterable, Sendable {
@@ -28,6 +29,7 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let color: String?
   public let deviceKind: String?
   public let installationID: String
+  public let disabled: Bool?
   public let status: RemoteServerStatus
   public let reason: RemoteServerReason?
   public let profileLabel: String?
@@ -36,6 +38,8 @@ public struct RemoteServerRow: Decodable, Identifiable, Sendable {
   public let protocolVersion: Int?
   public let build: String?
   public let endpoint: RemoteServerEndpoint?
+
+  public var isEnabled: Bool { disabled != true && status != .off }
 }
 
 public struct RemoteServersSnapshot: Decodable, Sendable {

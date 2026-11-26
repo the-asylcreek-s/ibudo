@@ -54,10 +54,14 @@ struct ServersSettingsView: View {
         RemoteServerSettingsRow(
           row: row,
           palette: palette,
-          hasDetails: row.status == .offline || runtime.explanation(for: row) != nil,
+          hasDetails: row.isEnabled
+            && (row.status == .offline || runtime.explanation(for: row) != nil),
           isPending: pending.contains(row.id),
           rename: { renaming = row },
           saveColor: { color in change(row) { try await runtime.setColor(color, for: row.id) } },
+          setEnabled: { enabled in
+            change(row) { try await runtime.setEnabled(enabled, id: row.id) }
+          },
           retry: { change(row) { try await runtime.retry(serverID: row.installationID) } },
           showDetails: { details = row },
           remove: { removal = row }
@@ -166,6 +170,7 @@ private struct RemoteServerSettingsRow: View {
   let isPending: Bool
   let rename: () -> Void
   let saveColor: (RemoteServerColor) -> Void
+  let setEnabled: (Bool) -> Void
   let retry: () -> Void
   let showDetails: () -> Void
   let remove: () -> Void
@@ -173,13 +178,14 @@ private struct RemoteServerSettingsRow: View {
   @State private var draft = Color.clear
 
   private var color: RemoteServerColor? { row.color.flatMap(RemoteServerColor.init(hex:)) }
-  private var isUnavailable: Bool { row.status == .connected && hasDetails }
+  private var isUnavailable: Bool { row.isEnabled && row.status == .connected && hasDetails }
 
   private var statusColor: Color {
     switch row.status {
     case .connecting: .orange
     case .connected: isUnavailable ? .red : .green
     case .offline: .red
+    case .off: .secondary
     }
   }
 
@@ -203,11 +209,19 @@ private struct RemoteServerSettingsRow: View {
           .disabled(isPending)
       }
       serverSummary(name: row.displayName, metadata: metadata, statusColor: statusColor)
-      if row.status == .offline || isUnavailable {
+      if row.isEnabled && (row.status == .offline || isUnavailable) {
         Button("Retry", action: retry)
           .buttonStyle(.bordered)
           .disabled(isPending)
       }
+      Toggle(
+        "Enable \(row.displayName)",
+        isOn: Binding(get: { row.isEnabled }, set: setEnabled)
+      )
+      .toggleStyle(.switch)
+      .labelsHidden()
+      .controlSize(.small)
+      .disabled(isPending)
       Menu {
         Button("Rename…", action: rename)
           .disabled(isPending)
@@ -315,6 +329,7 @@ extension RemoteServerStatus {
     case .connecting: "Connecting"
     case .connected: "Connected"
     case .offline: "Offline"
+    case .off: "Off"
     }
   }
 }

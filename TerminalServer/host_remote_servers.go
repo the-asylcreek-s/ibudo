@@ -112,6 +112,15 @@ func (h *hostServices) executeRemoteServers(ctx context.Context, method string, 
 			return nil, remoteServerFailure{code: "invalid_request"}
 		}
 		return struct{}{}, remoteServerFailure{code: h.remoteServers.setColor(request.ID, strings.ToUpper(request.Color))}
+	case "servers.setEnabled":
+		var request struct {
+			ID      string `json:"id"`
+			Enabled *bool  `json:"enabled"`
+		}
+		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) || request.Enabled == nil {
+			return nil, remoteServerFailure{code: "invalid_request"}
+		}
+		return struct{}{}, remoteServerFailure{code: h.remoteServers.setEnabled(request.ID, *request.Enabled)}
 	default:
 		var request struct {
 			ID string `json:"id"`
