@@ -44,10 +44,17 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
     return "ssh:" + (try! encoder.encode(repositoryID)).base64EncodedString()
   }
 
+  fileprivate static func encodedComponents(_ components: [String]) -> String {
+    components.map { Data($0.utf8).base64EncodedString() }.joined(separator: ":")
+  }
+
+  fileprivate static func storagePrefix(_ namespace: String, installationID: String) -> String {
+    "github:query:v2:\(namespace):\(encodedComponents([installationID])):"
+  }
+
   func storageKey(installationID: String) -> String {
     func join(_ namespace: String, _ components: [String]) -> String {
-      let encoded = ([installationID] + components).map { Data($0.utf8).base64EncodedString() }
-      return (["github", "query", "v2", namespace] + encoded).joined(separator: ":")
+      Self.storagePrefix(namespace, installationID: installationID) + Self.encodedComponents(components)
     }
 
     switch self {
@@ -150,6 +157,25 @@ public struct GitHubCacheStore: Sendable {
     } catch {
       try delete(key: storageKey)
       return nil
+    }
+  }
+
+  public func expirePullRequests(repositoryID: GitHubRepositoryID) throws {
+    guard let installationID else { return }
+    let repositoryPrefix = GitHubCacheQueryKey.encodedComponents(
+      [repositoryID.host, repositoryID.nameWithOwner]) + ":"
+    try database.queue.write { db in
+      for namespace in ["list", "current"] {
+        let prefix = GitHubCacheQueryKey.storagePrefix(namespace, installationID: installationID)
+        // Skip the checkout component so the receipt invalidates every checkout of this repository.
+        try db.execute(
+          sql: """
+            DELETE FROM github_cache
+            WHERE cache_key GLOB ?
+              AND substr(cache_key, ? + instr(substr(cache_key, ?), ':')) GLOB ?
+            """,
+          arguments: [prefix + "*", prefix.count + 1, prefix.count + 1, repositoryPrefix + "*"])
+      }
     }
   }
 

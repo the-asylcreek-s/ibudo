@@ -50,6 +50,7 @@ public actor GitHubRepositoryStore {
   private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
+  private var cacheExpirations: [GitHubRepositoryID: UUID] = [:]
   private let readers: GitHubRepositoryReaders?
   private let persistence: GitHubPersistenceAdapter?
 
@@ -634,21 +635,38 @@ public actor GitHubRepositoryStore {
 
   public func invalidateMutationProjections(
     binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?
-  ) {
-    guard var state = acceptedState(binding) else { return }
-    let lists = state.model.lists.mapValues { list in
-      GitHubProjection(
-        value: list.value?.filter { $0.id != pullRequestID },
-        generation: list.generation + 1, source: list.source)
+  ) async {
+    let repositoryID = binding.repositoryID
+    for (checkout, var state) in states where state.model.binding.repositoryID == repositoryID {
+      let lists = state.model.lists.mapValues { list in
+        GitHubProjection(
+          value: list.value?.filter { $0.id != pullRequestID },
+          generation: list.generation + 1, source: list.source)
+      }
+      var checks = state.model.checks
+      if let pullRequestID, let check = checks[pullRequestID] {
+        checks[pullRequestID] = GitHubProjection(generation: check.generation + 1)
+      }
+      state.model = model(
+        state.model, current: GitHubProjection(generation: state.model.current.generation + 1),
+        lists: lists, checks: checks)
+      states[checkout] = state
     }
-    var checks = state.model.checks
-    if let pullRequestID, let check = checks[pullRequestID] {
-      checks[pullRequestID] = GitHubProjection(generation: check.generation + 1)
+
+    guard let persistence else { return }
+    let expiration = UUID()
+    cacheExpirations[repositoryID] = expiration
+    let previous = persistenceTail
+    let task = Task {
+      await previous?.value
+      // Keep bypassing disk for this repository if eviction fails.
+      guard (try? await persistence.expirePullRequests(repositoryID)) != nil else { return }
+      if cacheExpirations[repositoryID] == expiration {
+        cacheExpirations[repositoryID] = nil
+      }
     }
-    state.model = model(
-      state.model, current: GitHubProjection(generation: state.model.current.generation + 1),
-      lists: lists, checks: checks)
-    states[binding.localRepositoryID] = state
+    persistenceTail = task
+    await task.value
   }
 
   public func invalidateCurrent(localRepositoryID: GitRepositoryID) {
@@ -732,7 +750,7 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity,
     token: GitHubRepositoryReadToken
   ) async -> CacheDecision {
-    guard let persistence else { return .refresh }
+    guard let persistence, cacheExpirations[binding.repositoryID] == nil else { return .refresh }
     let cached: GitHubCachedProjection<GitHubPullRequestSummary?>?
     do {
       cached = try await persistence.loadCurrent(binding.localRepositoryID, query)
@@ -750,7 +768,7 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
     token: GitHubRepositoryReadToken
   ) async -> CacheDecision {
-    guard let persistence else { return .refresh }
+    guard let persistence, cacheExpirations[binding.repositoryID] == nil else { return .refresh }
     let cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?
     do {
       cached = try await persistence.loadList(binding.localRepositoryID, query)

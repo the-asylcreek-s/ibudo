@@ -8,6 +8,69 @@ import XCTest
 @testable import IbudoCore
 
 extension GitRepositoryExecutionRuntimeTests {
+  func testCloseReceiptExpiresCachedOpenAllAndCurrentBranchAcrossCheckouts() async throws {
+    let persistence = GitHubRuntimePersistenceComposition.make(
+      nil, try StorageTestFixture.migratedDatabase(), installationID: "fixture")
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkout = GitRepositoryID(root: "/repo")
+    let otherCheckout = GitRepositoryID(root: "/another-checkout")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 1)
+    let open = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repository)
+    let closed = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: repository, state: .closed)
+    let current = try GitHubCurrentBranchQueryIdentity(
+      repositoryID: repository, localFullRef: "refs/heads/feature", localHeadObjectID: open.headObjectID,
+      head: GitHubHeadRefIdentity(
+        repositoryID: repository, fullRef: "refs/heads/feature", objectID: open.headObjectID),
+      generation: 1)
+    let openQuery = try GitHubPullRequestListQuery(
+      repositoryID: repository, filter: .open, generation: 1)
+    let allQuery = try GitHubPullRequestListQuery(
+      repositoryID: repository, filter: .all, generation: 1)
+    for root in [checkout, otherCheckout] {
+      try await persistence.saveList(root, openQuery, [open])
+      try await persistence.saveList(root, allQuery, [open])
+      try await persistence.saveCurrent(root, current, open)
+    }
+    let unrelated = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/unrelated")
+    let unrelatedList = try GitHubPullRequestListQuery(
+      repositoryID: unrelated, filter: .all, generation: 1)
+    try await persistence.saveList(checkout, unrelatedList, [])
+    let probe = GitHubListQueryProbe(result: [closed])
+    let store = GitHubRepositoryStore(readers: .init(
+      metadata: { _ in throw GitHubServiceError.repositoryUnresolved },
+      current: { _ in nil }, list: { await probe.read($0) }), persistence: persistence)
+    await store.bind(binding)
+    let beforeClose = await store.projectListCache(binding: binding, query: openQuery)
+    XCTAssertEqual(beforeClose, .fresh)
+
+    await store.invalidateMutationProjections(binding: binding, pullRequestID: open.id)
+    _ = await store.selectList(allQuery.selection, for: checkout)
+    let cacheDecision = await store.projectListCache(binding: binding, query: allQuery)
+    let beforeRefresh = await store.model(for: checkout)
+    XCTAssertNil(beforeRefresh?.lists[allQuery.selection]?.value)
+    if case .refresh(let token) = cacheDecision {
+      let accepted = await store.refreshList(binding: binding, query: allQuery, token: token)
+      XCTAssertTrue(accepted)
+    } else {
+      XCTFail("All must refresh after a close receipt, got \(cacheDecision)")
+    }
+    let afterRefresh = await store.model(for: checkout)
+    XCTAssertEqual(afterRefresh?.lists[allQuery.selection]?.value, [closed])
+    let reads = await probe.readCount()
+    XCTAssertEqual(reads, 1)
+
+    let cachedOpen = try await persistence.loadList(checkout, openQuery)
+    let cachedCurrent = try await persistence.loadCurrent(checkout, current)
+    let cachedOtherCheckout = try await persistence.loadList(otherCheckout, allQuery)
+    let unrelatedCache = try await persistence.loadList(checkout, unrelatedList)
+    XCTAssertNil(cachedOpen)
+    XCTAssertNil(cachedCurrent)
+    XCTAssertNil(cachedOtherCheckout)
+    XCTAssertEqual(unrelatedCache?.freshness, .fresh)
+  }
+
   func testOwnerMergeReturnsWhileCheckAndLocalRefreshAreBlocked() async throws {
     try await assertOwnerMergeCompletesWithPendingRefreshes(localCleanup: true)
   }
