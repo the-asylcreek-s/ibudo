@@ -251,13 +251,13 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 		(method == "github.mutation.listUnfinished" && scope.OperationID != "") {
 		return nil, "invalid_request"
 	}
-	if method != "github.mutation.begin" && !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
-		return nil, "invalid_repository"
-	}
 	switch method {
 	case "github.mutation.begin":
 		return h.beginGitHubMutation(ctx, service, scope, input)
 	case "github.mutation.progress", "github.mutation.complete":
+		if !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
+			return nil, "invalid_repository"
+		}
 		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
 		if err != nil {
 			return nil, githubMutationError(err)
