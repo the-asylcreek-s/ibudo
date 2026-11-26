@@ -57,14 +57,19 @@ public struct CopyPickerEndpointOption: Identifiable, Sendable {
   public let label: String
   public let profileID: UUID?
   public let disabledReason: String?
+  public let sourceDisabledReason: String?
+  public let destinationDisabledReason: String?
 
   public init(
-    id: CopyPickerEndpoint, label: String, profileID: UUID? = nil, disabledReason: String? = nil
+    id: CopyPickerEndpoint, label: String, profileID: UUID? = nil, disabledReason: String? = nil,
+    sourceDisabledReason: String? = nil, destinationDisabledReason: String? = nil
   ) {
     self.id = id
     self.label = label
     self.profileID = profileID
     self.disabledReason = disabledReason
+    self.sourceDisabledReason = sourceDisabledReason
+    self.destinationDisabledReason = destinationDisabledReason
   }
 }
 
@@ -120,20 +125,20 @@ public struct CopyPickerEndpoints: Sendable {
     if let reason = disabledReason(for: source, asSource: true)
       ?? disabledReason(for: destination, asSource: false)
     { return reason }
-    if destination.kind == .forwarded && source != .local {
-      return "Copying to a server filesystem currently requires a file on This Mac."
+    switch (source, destination) {
+    case (.ssh(.local, _), .server), (.server, .ssh(.local, _)):
+      return "Copying between a managed SSH session and a server filesystem is unavailable."
+    default:
+      return nil
     }
-    return nil
   }
 
   public func disabledReason(for endpoint: CopyPickerEndpoint, asSource: Bool) -> String? {
-    if asSource, case .server = endpoint {
-      return "Copying from a server filesystem is unavailable."
-    }
     guard let option = options[endpoint] else { return "This endpoint is unavailable." }
     if case .ssh(.server, _) = endpoint {
       return "Copying through a server-owned SSH session is unavailable."
     }
     return option.disabledReason
+      ?? (asSource ? option.sourceDisabledReason : option.destinationDisabledReason)
   }
 }

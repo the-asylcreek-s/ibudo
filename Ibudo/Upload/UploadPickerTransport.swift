@@ -11,15 +11,31 @@ final class UploadPickerTransport {
     @escaping @Sendable (Int64) async -> Void, @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult
 
+  private enum Source {
+    case localOrSSH(SSHFileCopySource)
+    case server(SSHFileCopyReader)
+
+    var size: Int64 {
+      switch self {
+      case .localOrSSH(let source): source.size
+      case .server(let reader): reader.size
+      }
+    }
+  }
+
+  private enum Destination {
+    case localOrSSH(SSHFileCopyDestination)
+    case server(UploadPickerServer.Writer, directory: String)
+  }
+
   private let registry: TerminalRuntimeRegistry
   private let servers: [CopyPickerEndpoint: UploadPickerServer]
-  private var serverDestination: (terminal: UploadPickerServer.Terminal, directory: String)?
   private var serverDirectoryIdentity: HostFileUpload.DestinationIdentity?
   private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
   private var sessions: [UploadPickerSide: SSHCapturedUploadSession] = [:]
-  private var sources: [String: SSHFileCopySource] = [:]
-  private var destination: SSHFileCopyDestination?
+  private var sources: [String: Source] = [:]
+  private var destination: Destination?
   init(
     registry: TerminalRuntimeRegistry, copyFile: CopyFile? = nil,
     servers: [UploadPickerServer] = []
@@ -45,7 +61,6 @@ final class UploadPickerTransport {
   func reset() async {
     sources = [:]
     destination = nil
-    serverDestination = nil
     serverDirectoryIdentity = nil
     await files.reset()
   }
@@ -57,7 +72,7 @@ final class UploadPickerTransport {
     case .local:
       return FileManager.default.homeDirectoryForCurrentUser.path
     case .server:
-      guard side == .destination, let server = servers[endpoint], server.isCurrent()
+      guard let server = servers[endpoint], server.isCurrent()
       else { throw SSHFileUploadError.staleSession }
       return server.home
     case .ssh(.server, _):
@@ -82,7 +97,7 @@ final class UploadPickerTransport {
     -> [UploadPickerEntry]
   {
     if case .server = endpoint {
-      guard side == .destination, let server = servers[endpoint]
+      guard let server = servers[endpoint]
       else { throw SSHFileUploadError.staleSession }
       return try await server.list(path)
     }
@@ -105,28 +120,27 @@ final class UploadPickerTransport {
   ) async -> [String: SSHFileUploadError] {
     sources = [:]
     destination = nil
-    serverDestination = nil
     serverDirectoryIdentity = nil
     let sourceSession = sessions[.source]
     let targetSession = sessions[.destination]
     do {
       switch endpoint {
       case .server:
-        guard source == .local, let server = servers[endpoint], server.isCurrent(),
-          let terminal = server.terminal, terminal.isCurrent()
+        guard let server = servers[endpoint], server.isCurrent()
         else { throw SSHFileUploadError.staleSession }
-        guard server.option.disabledReason == nil else { throw SSHFileUploadError.destinationUnavailable }
-        serverDestination = (terminal, path)
+        guard let writer = server.writer else { throw SSHFileUploadError.destinationUnavailable }
+        guard writer.isCurrent() else { throw SSHFileUploadError.staleSession }
+        destination = .server(writer, directory: path)
       case .ssh(.server, _):
         throw SSHFileUploadError.destinationUnavailable
       case .local:
-        destination = .local(try SSHLocalCopyFolder.capture(URL(fileURLWithPath: path)))
+        destination = .localOrSSH(.local(try SSHLocalCopyFolder.capture(URL(fileURLWithPath: path))))
       case .ssh(.local, _):
         guard let targetSession, targetSession.option.paneContentID == endpoint.paneID else {
           throw SSHFileUploadError.staleSession
         }
         try registry.validateUploadSession(targetSession)
-        destination = .remote(path: path, session: targetSession)
+        destination = .localOrSSH(.remote(path: path, session: targetSession))
       }
     } catch { return Dictionary(uniqueKeysWithValues: entries.map { ($0.path, normalize(error)) }) }
     var failures: [String: SSHFileUploadError] = [:]
@@ -134,16 +148,19 @@ final class UploadPickerTransport {
     for entry in entries {
       do {
         try Task.checkCancellation()
-        let captured: SSHFileCopySource
+        let captured: Source
         switch source {
-        case .server, .ssh(.server, _): throw SSHFileUploadError.sourceUnavailable
-        case .local: captured = .local(try await files.source(entry.path))
+        case .server:
+          guard let server = servers[source] else { throw SSHFileUploadError.staleSession }
+          captured = .server(try await server.capture(entry.path))
+        case .ssh(.server, _): throw SSHFileUploadError.sourceUnavailable
+        case .local: captured = .localOrSSH(.local(try await files.source(entry.path)))
         case .ssh(.local, _):
           guard let sourceSession, sourceSession.option.paneContentID == source.paneID else {
             throw SSHFileUploadError.staleSession
           }
-          captured = .remote(
-            try await registry.captureRemoteCopyFile(entry.path, session: sourceSession))
+          captured = .localOrSSH(.remote(
+            try await registry.captureRemoteCopyFile(entry.path, session: sourceSession)))
         }
         guard captured.size == entry.size else { throw SSHFileUploadError.sourceChanged }
         sources[entry.path] = captured
@@ -157,21 +174,38 @@ final class UploadPickerTransport {
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     guard let source = sources[entry.path] else { throw SSHFileUploadError.sourceUnavailable }
+    guard let destination else { throw SSHFileUploadError.destinationUnavailable }
     let gate = UploadPickerProgressGate(deliver: progress)
-    if let serverDestination {
-      guard case .local(let file) = source else { throw SSHFileUploadError.sourceUnavailable }
-      let terminal = serverDestination.terminal
-      return try await terminal.upload.upload(
-        file, to: serverDestination.directory, policy: policy,
-        destinationIdentity: serverDirectoryIdentity,
-        onBegin: { identity in
-          if self.serverDirectoryIdentity == nil { self.serverDirectoryIdentity = identity }
-        }, isCurrent: terminal.isCurrent,
-        progress: { await gate.update($0) }, finalizing: finalizing)
+    let report: @Sendable (Int64) async -> Void = { await gate.update($0) }
+    switch (source, destination) {
+    case (.localOrSSH(let source), .localOrSSH(let destination)):
+      return try await copyFile(source, destination, attempt, policy, report, finalizing)
+    case (.server(let reader), .localOrSSH(.local(let folder))):
+      return try await SSHFileDownloadTransfer.copy(
+        reader, to: folder, collisionPolicy: policy, progress: report, finalizing: finalizing)
+    case (.localOrSSH(.local(let file)), .server(let writer, let path)):
+      return try await upload(.local(file), to: path, writer: writer, policy: policy,
+        progress: report, finalizing: finalizing)
+    case (.server(let reader), .server(let writer, let path)):
+      return try await upload(reader, to: path, writer: writer, policy: policy,
+        progress: report, finalizing: finalizing)
+    default:
+      throw SSHFileUploadError.destinationUnavailable
     }
-    guard let destination else { throw SSHFileUploadError.sourceUnavailable }
-    return try await copyFile(source, destination, attempt, policy, { await gate.update($0) }, finalizing)
   }
+
+  private func upload(
+    _ reader: SSHFileCopyReader, to directory: String, writer: UploadPickerServer.Writer,
+    policy: SSHFileUploadCollisionPolicy, progress: @escaping @Sendable (Int64) async -> Void,
+    finalizing: @escaping @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult {
+    try await writer.upload.upload(
+      reader, to: directory, policy: policy, destinationIdentity: serverDirectoryIdentity,
+      onBegin: { identity in
+        if self.serverDirectoryIdentity == nil { self.serverDirectoryIdentity = identity }
+      }, isCurrent: writer.isCurrent, progress: progress, finalizing: finalizing)
+  }
+
   private func normalize(_ error: Error) -> SSHFileUploadError {
     error as? SSHFileUploadError ?? (Task.isCancelled ? .cancelled : .sourceUnavailable)
   }

@@ -9,12 +9,18 @@ import IbudoTerminalRuntime
 struct UploadPickerServer {
   nonisolated static let browseMethods: Set<String> = ["files.list", "files.page"]
 
+  struct Writer {
+    let upload: HostFileUpload
+    let isCurrent: @MainActor @Sendable () -> Bool
+  }
+
   struct Terminal {
     let id: PaneContentID
     let upload: HostFileUpload
     let isCurrent: @MainActor @Sendable () -> Bool
   }
 
+  let client: ServerServiceClient
   let identity: ServerIdentity
   let label: String
   let home: String
@@ -25,16 +31,32 @@ struct UploadPickerServer {
 
   var endpoint: CopyPickerEndpoint { .server(identity.serverID) }
 
+  private static let updateRequired = "Update Ibudo on this server to copy files."
+
+  private var supportsBrowsing: Bool { Self.browseMethods.isSubset(of: methods) }
+  private var supportsReading: Bool { supportsBrowsing && methods.contains("files.read") }
+
   var option: CopyPickerEndpointOption {
-    let reason: String?
-    if !Self.browseMethods.union(HostFileUpload.methods).isSubset(of: methods) {
-      reason = "Update Ibudo on this server to copy files."
-    } else if terminal == nil {
-      reason = "Open a running terminal on this server to copy files."
-    } else {
-      reason = nil
+    CopyPickerEndpointOption(
+      id: endpoint, label: label, disabledReason: supportsBrowsing ? nil : Self.updateRequired,
+      sourceDisabledReason: supportsReading ? nil : Self.updateRequired,
+      destinationDisabledReason: writer == nil ? Self.updateRequired : nil)
+  }
+
+  var writer: Writer? {
+    guard supportsBrowsing else { return nil }
+    if let upload = try? HostFileUpload(client: client, identity: identity, advertisedMethods: methods) {
+      return Writer(upload: upload, isCurrent: isCurrent)
     }
-    return CopyPickerEndpointOption(id: endpoint, label: label, disabledReason: reason)
+    guard HostFileUpload.methods.isSubset(of: methods), let terminal
+    else { return nil }
+    return Writer(upload: terminal.upload, isCurrent: terminal.isCurrent)
+  }
+
+  func capture(_ path: String) async throws -> SSHFileCopyReader {
+    guard supportsReading else { throw SSHFileUploadError.sourceUnavailable }
+    return try await HostFileCopySource.capture(
+      client: client, identity: identity, path: path, isCurrent: isCurrent)
   }
 
   func destination(for pane: PaneContentID?) async throws -> HostFileUpload.Destination? {
@@ -49,7 +71,7 @@ struct UploadPickerServer {
 
   func list(_ path: String) async throws -> [UploadPickerEntry] {
     guard isCurrent() else { throw SSHFileUploadError.staleSession }
-    guard Self.browseMethods.isSubset(of: methods) else {
+    guard supportsBrowsing else {
       throw SSHFileUploadError.destinationUnavailable
     }
     let listing: FileTreeDirectoryListing
@@ -120,7 +142,8 @@ extension ForwardedWorkspaceGraph {
       break
     }
     return UploadPickerServer(
-      identity: identity, label: label ?? handshake.info.hostname, home: handshake.info.home,
+      client: serviceClient, identity: identity, label: label ?? handshake.info.hostname,
+      home: handshake.info.home,
       files: ServerFilesService(client: serviceClient), methods: Set(handshake.info.methods),
       terminal: terminal, isCurrent: isCurrent)
   }

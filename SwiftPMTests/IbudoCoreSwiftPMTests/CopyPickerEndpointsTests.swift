@@ -29,15 +29,16 @@ struct CopyPickerEndpointsTests {
   }
 
   @Test func availabilityExplainsUnsupportedPairs() {
-    let inventory = CopyPickerEndpoints([mac, x, localSSH, serverSSH])
+    let inventory = CopyPickerEndpoints([mac, x, y, localSSH, serverSSH])
     #expect(inventory.disabledReason(source: .local, destination: .local)
       == "Choose a source or destination outside This Mac.")
-    #expect(inventory.disabledReason(source: x.id, destination: localSSH.id)
-      == "Copying from a server filesystem is unavailable.")
+    #expect(inventory.disabledReason(source: x.id, destination: .local) == nil)
+    #expect(inventory.disabledReason(source: x.id, destination: y.id) == nil)
+    #expect(inventory.disabledReason(source: x.id, destination: x.id) == nil)
+    #expect(inventory.disabledReason(source: x.id, destination: localSSH.id) != nil)
     #expect(inventory.disabledReason(source: .local, destination: serverSSH.id)
       == "Copying through a server-owned SSH session is unavailable.")
-    #expect(inventory.disabledReason(source: localSSH.id, destination: x.id)
-      == "Copying to a server filesystem currently requires a file on This Mac.")
+    #expect(inventory.disabledReason(source: localSSH.id, destination: x.id) != nil)
     #expect(inventory.disabledReason(source: .local, destination: x.id) == nil)
     #expect(inventory.disabledReason(source: localSSH.id, destination: .local) == nil)
     let unsupportedServer = CopyPickerEndpointOption(
@@ -45,4 +46,16 @@ struct CopyPickerEndpointsTests {
     #expect(CopyPickerEndpoints([mac, unsupportedServer])
       .disabledReason(source: .local, destination: y.id) == "Update this server")
   }
+
+  @Test func serverCapabilitiesAreCheckedIndependentlyForEachSide() {
+    let readOnly = CopyPickerEndpointOption(
+      id: x.id, label: x.label, destinationDisabledReason: "No writer")
+    let writeOnly = CopyPickerEndpointOption(
+      id: y.id, label: y.label, sourceDisabledReason: "No reader")
+    let inventory = CopyPickerEndpoints([mac, readOnly, writeOnly])
+    #expect(inventory.disabledReason(source: x.id, destination: y.id) == nil)
+    #expect(inventory.disabledReason(source: .local, destination: x.id) == "No writer")
+    #expect(inventory.disabledReason(source: y.id, destination: .local) == "No reader")
+  }
+
 }
