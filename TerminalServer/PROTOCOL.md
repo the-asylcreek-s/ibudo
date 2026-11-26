@@ -465,7 +465,7 @@ A ref object contains `fullRef` (under `refs/heads/`) and `objectID` (Git SHA).
 Expected GitHub identities are checked against owner facts. The server selects
 the actual targets and credentials.
 
-- `create` sends `create` with `baseRef`, optional `baseObjectID`, local
+- `create` sends `create` with `baseRef`, local
   `localRef`, a `head` ref object, the expected `headRepository` (`owner/name`),
   `title`, optional `body` and `draft`, and
   optional `metadata`. With an upstream, the owner uses its remote and ref.
