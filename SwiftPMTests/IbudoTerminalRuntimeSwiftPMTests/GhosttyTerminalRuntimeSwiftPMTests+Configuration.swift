@@ -619,6 +619,20 @@ extension GhosttyTerminalRuntimeSPMTests {
     #endif
   }
 
+  #if GHOSTTY_HOST_CONFIGURATION
+  @Test func testOwnerPolicyPublishesConfiguredScrollbackLimits() throws {
+    let configuration = EffectiveTerminalConfiguration(
+      contents: "scrollback-limit = 123456\nscrollback-limit-lines = 2000\n",
+      fingerprint: "scrollback-policy",
+      layerNames: ["ibudo_toml"])
+    let policy = try #require(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration, whenLastPaneExits: .default))
+    let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any]
+    #expect(payload?["scrollbackLimit"] as? UInt == 123_456)
+    #expect(payload?["scrollbackLimitLines"] as? UInt == 2_000)
+  }
+  #endif
+
   @Test func testGhosttySPMAdapterDoesNotStoreRejectedInitialEffectiveConfiguration() {
     let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-invalid-config")

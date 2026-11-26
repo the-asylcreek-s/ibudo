@@ -226,6 +226,8 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
   public let locale: String?
   public let shellIntegration: Bool
   public let whenLastPaneExits: TerminalLastPaneExitPolicy
+  public let scrollbackLimit: UInt
+  public let scrollbackLimitLines: UInt?
 }
 
 extension GhosttyTerminalRuntimeAdapter {
@@ -243,6 +245,8 @@ extension GhosttyTerminalRuntimeAdapter {
       environment: resolved.environment,
       locale: getenv("LANG").map { String(cString: $0) },
       shellIntegration: !isShellIntegrationDisabled(in: configuration, finalizedValue: finalizedValue),
-      whenLastPaneExits: whenLastPaneExits)
+      whenLastPaneExits: whenLastPaneExits,
+      scrollbackLimit: resolved.scrollbackLimit,
+      scrollbackLimitLines: resolved.scrollbackLimitLines)
   }
 }

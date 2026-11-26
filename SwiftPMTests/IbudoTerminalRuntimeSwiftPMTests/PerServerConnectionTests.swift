@@ -333,7 +333,9 @@ struct PerServerConnectionTests {
   @Test(requiresPatchedGhosttyKit, arguments: [true, false])
   func ownerRepairsOnlyTheLatestAcknowledgedGrid(local: Bool) async throws {
     let peer = try ForwardedPeer()
-    let controller = TerminalController()
+    let controller = TerminalController(
+      configSource: .generated("scrollback-limit = 123456\nscrollback-limit-lines = 2000"),
+      theme: TerminalTheme())
     let connection: ServerConnection = local
       ? .local(LocalServerService(socketPath: peer.socket.path, start: { ("fixture", false) }))
       : .forwarded(peer.endpoint)
@@ -367,7 +369,10 @@ struct PerServerConnectionTests {
     let fd = try await peer.accept()
     defer { close(fd) }
     if !local { try await peer.answerHello(fd) }
-    try #require(try await readFrame(fd)?.op == "attach")
+    let attach = try #require(try await readFrame(fd))
+    #expect(attach.op == "attach")
+    #expect(attach.scrollbackLimit == (local ? 123_456 : nil))
+    #expect(attach.scrollbackLimitLines == (local ? 2_000 : nil))
     session.receive(Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"data":""}"#.utf8))
 
     resize(60)
@@ -679,6 +684,8 @@ private struct Frame: Decodable, Sendable {
   let cwd: String?
   let environment: [String: String]?
   let command: [String: String]?
+  let scrollbackLimit: UInt?
+  let scrollbackLimitLines: UInt?
   let cols: Int?
   let rows: Int?
   let claim: Bool?
