@@ -171,7 +171,7 @@ extension GitHubProductionWorkflowCoordinator {
       metadata: GitHubCreatePullRequestMetadata(
         reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
         labelNames: form.labelNames),
-      operationID: invocation.operationID, baseObjectID: form.baseBranch?.objectID)
+      operationID: invocation.operationID)
     if ownerMutation != nil, repositoryID.endpoint == .local,
       let workflow = workflowProvider()
     {

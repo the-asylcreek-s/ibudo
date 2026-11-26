@@ -30,7 +30,6 @@ public enum ServerGitHubMutation: Equatable, Sendable {
 
   public struct Create: Encodable, Equatable, Sendable {
     public let baseRef: String
-    public let baseObjectID: String?
     public let headRepository: String
     public let headRemote: String?
     public let head: Ref
@@ -43,13 +42,12 @@ public enum ServerGitHubMutation: Equatable, Sendable {
     public let publish: Publish
 
     public init(
-      baseRef: String, baseObjectID: String?, headRepository: String, headRemote: String?,
+      baseRef: String, headRepository: String, headRemote: String?,
       head: Ref, localRef: String, sourceRef: String? = nil, title: String, body: String,
       draft: Bool,
       metadata: GitHubCreatePullRequestMetadata, publish: Publish
     ) {
       self.baseRef = baseRef
-      self.baseObjectID = baseObjectID
       self.headRepository = headRepository
       self.headRemote = headRemote
       self.head = head

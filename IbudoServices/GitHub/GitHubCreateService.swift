@@ -115,19 +115,19 @@ public final class GitHubCreateService: @unchecked Sendable {
   public func submit(
     _ authorization: GitHubCreateAuthorization, title: String, body: Data, draft: Bool,
     metadata: GitHubCreatePullRequestMetadata = .empty,
-    operationID: String, baseObjectID: GitObjectID? = nil
+    operationID: String
   ) async -> GitHubCreateExecutionResult {
     if !GitHubEnvironmentScope.contains(authorization.input.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(authorization.input.localRepositoryID) {
         await self.submit(
           authorization, title: title, body: body, draft: draft, metadata: metadata,
-          operationID: operationID, baseObjectID: baseObjectID)
+          operationID: operationID)
       }
     }
     if let ownerMutation, authorization.input.localRepositoryID.endpoint == .local {
       return await submitToOwner(
         ownerMutation, authorization: authorization, title: title, body: body,
-        draft: draft, metadata: metadata, operationID: operationID, baseObjectID: baseObjectID)
+        draft: draft, metadata: metadata, operationID: operationID)
     }
     guard
       let durableHead = try? GitHubHeadRefIdentity(
@@ -238,7 +238,7 @@ public final class GitHubCreateService: @unchecked Sendable {
   private func submitToOwner(
     _ owner: GitHubOwnerMutationWorkflow, authorization: GitHubCreateAuthorization,
     title: String, body: Data, draft: Bool, metadata: GitHubCreatePullRequestMetadata,
-    operationID: String, baseObjectID: GitObjectID?
+    operationID: String
   ) async -> GitHubCreateExecutionResult {
     let input = authorization.input
     guard let localRef = input.localFullRef, let body = String(data: body, encoding: .utf8)
@@ -251,7 +251,7 @@ public final class GitHubCreateService: @unchecked Sendable {
     do {
       let status = try await owner.submit(
         .create(.init(
-          baseRef: "refs/heads/\(input.baseRefName)", baseObjectID: baseObjectID?.rawValue,
+          baseRef: "refs/heads/\(input.baseRefName)",
           headRepository: input.headRepositoryID.nameWithOwner,
           headRemote: input.upstream?.remoteName ?? input.selectedRemote?.remoteName,
           head: .init(fullRef: input.headFullRef, objectID: input.localHeadObjectID.rawValue),

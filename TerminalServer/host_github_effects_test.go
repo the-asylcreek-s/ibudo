@@ -78,7 +78,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 			h, repo := f.host("epoch", false)
 			scope := githubMutationScope{repo.Root, repo.Token, "create"}
 			input := githubMutationInput{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-				Create: &githubCreateInput{Publish: githubCreatePublish{"publish", new("")}, BaseRef: "refs/heads/main", BaseObjectID: f.baseOID,
+				Create: &githubCreateInput{Publish: githubCreatePublish{"publish", new("")}, BaseRef: "refs/heads/main",
 					HeadRemote: "origin", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic",
 					Title: "Fixture PR", Body: formBody, Draft: true,
 					Metadata: githubCreateMetadata{Assignees: []string{"@me"}, Labels: []string{"ready"}, Reviewers: []string{"person", "fixture/team"}}}}
@@ -445,11 +445,22 @@ func TestGitHubCreateRecoveryDoesNotReplayEffects(t *testing.T) {
 
 func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 	for _, scenario := range []struct {
-		source  string
-		deleted bool
-	}{{"refs/heads/topic", false}, {"refs/remotes/origin/topic", false}, {"refs/heads/topic", true}} {
-		t.Run(fmt.Sprintf("%s/deleted=%t", scenario.source, scenario.deleted), func(t *testing.T) {
+		name, source string
+		deleted      bool
+		staleBase    bool
+	}{
+		{name: "local", source: "refs/heads/topic"},
+		{name: "tracking", source: "refs/remotes/origin/topic"},
+		{name: "deleted head", source: "refs/heads/topic", deleted: true},
+		{name: "stale base", source: "refs/heads/topic", staleBase: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
+			liveBase := f.baseOID
+			if scenario.staleBase {
+				f.git("update-ref", "refs/remotes/origin/main", f.baseOID)
+				liveBase = f.git("commit-tree", "main^{tree}", "-p", f.baseOID, "-m", "Advance main")
+			}
 			f.git("push", "--", f.remoteDir, "topic:topic")
 			if scenario.deleted {
 				f.git("push", "--", f.remoteDir, ":topic")
@@ -463,7 +474,7 @@ func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 				switch {
 				case strings.Contains(body, "qualifiedName"):
 					if strings.Contains(body, "refs/heads/main") {
-						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
+						return fixtureHTTP(200, f.fixtureBranch(liveBase))
 					}
 					if scenario.deleted {
 						return fixtureHTTP(200, f.fixtureBranch(""))
@@ -481,20 +492,32 @@ func TestGitHubCreateUsesSelectedBranchWithoutCheckingItOut(t *testing.T) {
 			}
 			h, repo := f.host("epoch", false)
 			scope := githubMutationScope{repo.Root, repo.Token, "create-selected"}
-			payload, err := json.Marshal(map[string]any{
+			create := map[string]any{"baseRef": "refs/heads/main", "headRemote": "origin",
+				"headRepository": "fixture/project", "head": githubMutationRef{"refs/heads/topic", f.oid},
+				"localRef": "refs/heads/topic", "sourceRef": scenario.source, "title": "Selected branch",
+				"publish": map[string]string{"plan": "none", "expectedRemoteHead": f.oid}}
+			request := map[string]any{
 				"root": scope.Root, "repository": scope.Repository, "operationID": scope.OperationID,
 				"kind": "create", "expectedHost": "github.com", "expectedRepository": "fixture/project",
-				"create": map[string]any{"baseRef": "refs/heads/main", "headRemote": "origin",
-					"headRepository": "fixture/project", "head": githubMutationRef{"refs/heads/topic", f.oid},
-					"localRef": "refs/heads/topic", "sourceRef": scenario.source, "title": "Selected branch",
-					"publish": map[string]string{"plan": "none", "expectedRemoteHead": f.oid}},
-			})
-			if err != nil {
-				t.Fatal(err)
+				"create": create,
 			}
-			fixtureStatus(t, h.execute(context.Background(), hostRequest{
-				Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation.begin", Payload: payload,
-			}))
+			begin := func() hostResponse {
+				payload, err := json.Marshal(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return h.execute(context.Background(), hostRequest{
+					Version: 1, ID: "request", Identity: &h.identity, Method: "github.mutation.begin", Payload: payload,
+				})
+			}
+			if scenario.staleBase {
+				create["baseObjectID"] = f.git("rev-parse", "refs/remotes/origin/main")
+				if reply := begin(); reply.Error == nil || reply.Error.Code != "invalid_request" {
+					t.Fatalf("obsolete baseObjectID was accepted: %+v", reply)
+				}
+				delete(create, "baseObjectID")
+			}
+			fixtureStatus(t, begin())
 			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
 			if scenario.deleted {
 				if done.Result.Failure != "stale_context" || done.Published || creates.Load() != 0 ||

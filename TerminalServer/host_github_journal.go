@@ -63,7 +63,6 @@ type githubMutationIntent struct {
 	Version                   int                   `json:"version"`
 	PullRequestNumber         int                   `json:"pullRequestNumber,omitempty"`
 	BaseRef                   string                `json:"baseRef,omitempty"`
-	BaseObjectID              string                `json:"baseObjectID,omitempty"`
 	HeadRepository            string                `json:"headRepository,omitempty"`
 	Head                      githubMutationRef     `json:"head,omitzero"`
 	MergeMode                 string                `json:"mergeMode,omitempty"`
@@ -167,8 +166,7 @@ func (i *githubMutationIntent) normalize(host, kind string) bool {
 
 func (i githubMutationIntent) valid(kind string) bool {
 	if i.Version != 1 || i.PullRequestNumber < 0 || i.PullRequestNumber > math.MaxInt32 ||
-		(i.BaseRef != "" && !githubJournalBranch(i.BaseRef)) ||
-		(i.BaseObjectID != "" && (i.BaseRef == "" || !githubJournalObjectID(i.BaseObjectID))) {
+		(i.BaseRef != "" && !githubJournalBranch(i.BaseRef)) {
 		return false
 	}
 	hasHead := i.HeadRepository != "" && i.Head.valid()

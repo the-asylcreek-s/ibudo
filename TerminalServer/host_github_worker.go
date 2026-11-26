@@ -23,7 +23,7 @@ func prepareGitHubMutation(ctx context.Context, checkout *gitrepository.GitHubMu
 			return intent, "stale_context"
 		}
 		intent.Head, intent.HeadRepository = c.Head, head.NameWithOwner
-		intent.BaseRef, intent.BaseObjectID = c.BaseRef, c.BaseObjectID
+		intent.BaseRef = c.BaseRef
 		intent.MetadataRequested = len(c.Metadata.Assignees)+len(c.Metadata.Labels)+len(c.Metadata.Reviewers) != 0
 		if !checkout.CreateInputFits(shortGitHubRef(c.BaseRef), shortGitHubRef(c.Head.FullRef), head.NameWithOwner, c.Title, c.Body, c.Draft) {
 			return intent, "invalid_request"
@@ -273,7 +273,7 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 		w.refuse(ctx, code)
 		return
 	}
-	if !githubJournalObjectID(base.OID) || i.BaseObjectID != "" && !strings.EqualFold(base.OID, i.BaseObjectID) {
+	if !githubJournalObjectID(base.OID) {
 		w.refuse(ctx, "stale_context")
 		return
 	}

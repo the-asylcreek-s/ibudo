@@ -57,7 +57,6 @@ type githubCloseInput struct {
 
 type githubCreateInput struct {
 	BaseRef        string               `json:"baseRef"`
-	BaseObjectID   string               `json:"baseObjectID,omitempty"`
 	HeadRepository string               `json:"headRepository"`
 	HeadRemote     string               `json:"headRemote,omitempty"`
 	Head           githubMutationRef    `json:"head"`
@@ -125,7 +124,6 @@ func (p githubMutationInput) valid() bool {
 		c := p.Create
 		if p.Number != 0 || p.Close != nil || p.Merge != nil || c == nil || !githubJournalBranch(c.BaseRef) ||
 			!githubJournalBranch(c.LocalRef) || !c.Head.valid() || !c.validSource() || !c.Publish.valid() ||
-			c.BaseObjectID != "" && !githubJournalObjectID(c.BaseObjectID) ||
 			c.HeadRemote != "" && !githubMutationRemoteName(c.HeadRemote) ||
 			strings.TrimSpace(c.Title) == "" || len(c.Title) > 1024 || len(c.Body) > gitrepository.GitHubMutationInputLimit ||
 			strings.ContainsRune(c.Title, 0) || strings.ContainsRune(c.Body, 0) {

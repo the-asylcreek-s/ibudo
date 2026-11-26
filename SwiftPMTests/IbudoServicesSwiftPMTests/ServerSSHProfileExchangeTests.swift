@@ -258,7 +258,7 @@ struct ServerGitHubServiceExchangeTests {
       rebind: { _ in throw ServerServiceError.staleIdentity })
     let body = String(repeating: "line / λ\n", count: 10_000)
     let status = try await owner.begin(.create(.init(
-      baseRef: "refs/heads/main", baseObjectID: nil, headRepository: "owner/repo",
+      baseRef: "refs/heads/main", headRepository: "owner/repo",
       headRemote: "origin", head: .init(fullRef: "refs/heads/topic", objectID: String(repeating: "a", count: 40)),
       localRef: "refs/heads/topic", title: "Large form", body: body, draft: false,
       metadata: .empty, publish: .init(plan: .publish, expectedRemoteHead: nil))), repository: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo"),
@@ -270,7 +270,9 @@ struct ServerGitHubServiceExchangeTests {
     #expect(await transport.stagedMethod == "github.mutation.begin")
     let payload = try #require(JSONSerialization.jsonObject(with: await transport.input) as? [String: Any])
     #expect(payload["operationID"] as? String == "large-create")
-    #expect((payload["create"] as? [String: Any])?["body"] as? String == body)
+    let create = try #require(payload["create"] as? [String: Any])
+    #expect(create["baseRef"] as? String == "refs/heads/main")
+    #expect(create["body"] as? String == body)
   }
 }
 
