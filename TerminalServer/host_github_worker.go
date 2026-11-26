@@ -134,7 +134,15 @@ func (h *hostServices) applyGitHubMutation(ctx context.Context, checkout *gitrep
 
 func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *githubCloseInput) {
 	i := w.record.Intent
-	pr, code := w.checkout.PullRequest(ctx, i.PullRequestNumber)
+	var pr gitrepository.GitHubMutationPR
+	var snapshot gitrepository.GitHubMutationMergeSnapshot
+	var code string
+	if w.record.Kind == "merge" {
+		snapshot, code = w.checkout.MergeSnapshot(ctx, i.PullRequestNumber)
+		pr = snapshot.MutationPR
+	} else {
+		pr, code = w.checkout.PullRequest(ctx, i.PullRequestNumber)
+	}
 	if code != "" {
 		w.refuse(ctx, code)
 		return
@@ -153,7 +161,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 			w.refuse(ctx, "stale_context")
 			return
 		}
-		authority, code := w.checkout.MergeAuthority(ctx, pr.Number, pr.BaseRefName, i.MergeMethod)
+		authority, code := w.checkout.MergeSnapshotAuthority(ctx, snapshot, i.MergeMethod)
 		if code != "" {
 			w.refuse(ctx, code)
 			return
@@ -170,7 +178,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 		} else {
 			allowed = authority.MergeQueue == nil && authority.AutoMergeRequest == nil && authority.MergeQueueEntry == nil &&
 				pr.Mergeable == "MERGEABLE" && pr.MergeStateStatus == "CLEAN" &&
-				w.checkout.OrdinaryMergeAllowed(ctx, pr.Number, pr.HeadRefOid, i.MergeMethod)
+				snapshot.OrdinaryMergeAllowed(i.MergeMethod)
 		}
 		if !allowed {
 			w.refuse(ctx, "merge_not_authorized")

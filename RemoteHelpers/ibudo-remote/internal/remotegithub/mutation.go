@@ -87,27 +87,60 @@ type MutationPR struct {
 
 func (c *MutationCheckout) PullRequest(ctx context.Context, number int) (MutationPR, string) {
 	var data struct {
-		Repository struct {
-			PullRequest struct {
-				MutationPR
-				HeadRepository json.RawMessage `json:"headRepository"`
-			}
-		}
+		Repository struct{ PullRequest json.RawMessage }
 	}
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
 		"pullRequest(number:$number) { id "+pullRequestFields+" }", map[string]any{"number": number}, &data)
-	wire := data.Repository.PullRequest
-	pr := wire.MutationPR
-	if code == "" {
-		switch {
-		case pr.Number != number || pr.ID == "" || pr.State == "":
-			code = "notFound"
-		case json.Unmarshal(wire.HeadRepository, &pr.HeadRepository) != nil ||
-			string(wire.HeadRepository) != "null" && pr.HeadRepository.NameWithOwner == "":
-			code = "malformedOutput"
-		}
+	if code != "" {
+		return MutationPR{}, code
 	}
-	return pr, code
+	return decodeMutationPR(data.Repository.PullRequest, number)
+}
+
+func decodeMutationPR(data json.RawMessage, number int) (MutationPR, string) {
+	var wire struct {
+		MutationPR
+		HeadRepository json.RawMessage `json:"headRepository"`
+	}
+	if json.Unmarshal(data, &wire) != nil {
+		return MutationPR{}, "malformedOutput"
+	}
+	pr := wire.MutationPR
+	switch {
+	case pr.Number != number || pr.ID == "" || pr.State == "":
+		return pr, "notFound"
+	case json.Unmarshal(wire.HeadRepository, &pr.HeadRepository) != nil ||
+		string(wire.HeadRepository) != "null" && pr.HeadRepository.NameWithOwner == "":
+		return pr, "malformedOutput"
+	}
+	return pr, ""
+}
+
+type MutationMergeSnapshot struct {
+	MutationPR
+	wire mutationMergeRepository
+}
+
+type mutationMergeRepository struct {
+	MergeCommitAllowed, SquashMergeAllowed, RebaseMergeAllowed json.RawMessage
+	PullRequest                                                json.RawMessage
+}
+
+const mutationQueueFields = `
+	viewerCanEnableAutoMerge mergeQueue { configuration { mergeMethod } }
+	mergeQueueEntry { id state } autoMergeRequest { mergeMethod }`
+
+func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int) (MutationMergeSnapshot, string) {
+	var data struct{ Repository mutationMergeRepository }
+	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
+		`mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
+			id `+pullRequestFields+mutationQueueFields+` commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+		}`, map[string]any{"number": number}, &data)
+	if code != "" {
+		return MutationMergeSnapshot{}, code
+	}
+	pr, code := decodeMutationPR(data.Repository.PullRequest, number)
+	return MutationMergeSnapshot{pr, data.Repository}, code
 }
 
 type MutationMergeAuthority struct {
@@ -123,16 +156,23 @@ func (c *MutationCheckout) MergeAuthority(ctx context.Context, number int, base,
 		Repository struct{ PullRequest json.RawMessage }
 	}
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
-		`pullRequest(number:$number) { baseRefName viewerCanEnableAutoMerge
-		mergeQueue { configuration { mergeMethod } } mergeQueueEntry { id state } autoMergeRequest { mergeMethod } }`,
+		"pullRequest(number:$number) { baseRefName "+mutationQueueFields+" }",
 		map[string]any{"number": number}, &data)
-	var pr MutationMergeAuthority
 	if code != "" {
-		return pr, code
+		return MutationMergeAuthority{}, code
 	}
+	return c.mergeAuthority(ctx, data.Repository.PullRequest, base, method)
+}
+
+func (c *MutationCheckout) MergeSnapshotAuthority(ctx context.Context, snapshot MutationMergeSnapshot, method string) (MutationMergeAuthority, string) {
+	return c.mergeAuthority(ctx, snapshot.wire.PullRequest, snapshot.BaseRefName, method)
+}
+
+func (c *MutationCheckout) mergeAuthority(ctx context.Context, data json.RawMessage, base, method string) (MutationMergeAuthority, string) {
+	var pr MutationMergeAuthority
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(data.Repository.PullRequest, &pr) != nil ||
-		json.Unmarshal(data.Repository.PullRequest, &fields) != nil ||
+	if json.Unmarshal(data, &pr) != nil ||
+		json.Unmarshal(data, &fields) != nil ||
 		pr.BaseRefName != base || fields["mergeQueue"] == nil || fields["mergeQueueEntry"] == nil ||
 		fields["autoMergeRequest"] == nil || fields["viewerCanEnableAutoMerge"] == nil {
 		return pr, "mergeQueueAuthorityUnavailable"
@@ -169,35 +209,39 @@ func (c *MutationCheckout) MergeAuthority(ctx context.Context, number int, base,
 	return pr, ""
 }
 
-func (c *MutationCheckout) OrdinaryMergeAllowed(ctx context.Context, number int, oid, method string) bool {
-	var data struct {
-		Repository struct {
-			MergeCommitAllowed, SquashMergeAllowed, RebaseMergeAllowed bool
-			PullRequest                                                struct {
-				Commits struct {
-					Nodes []struct {
-						Commit struct {
-							OID               string
-							StatusCheckRollup *struct{ State string }
-						}
-					}
+func (s MutationMergeSnapshot) OrdinaryMergeAllowed(method string) bool {
+	var pr struct {
+		Commits struct {
+			Nodes []struct {
+				Commit struct {
+					OID               string
+					StatusCheckRollup *struct{ State string }
 				}
 			}
 		}
 	}
-	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
-		repositoryFields+` pullRequest(number:$number) { commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } } }`,
-		map[string]any{"number": number}, &data)
-	r := data.Repository
-	nodes := r.PullRequest.Commits.Nodes
-	if code != "" || len(nodes) != 1 || !strings.EqualFold(nodes[0].Commit.OID, oid) {
+	if json.Unmarshal(s.wire.PullRequest, &pr) != nil {
+		return false
+	}
+	nodes := pr.Commits.Nodes
+	if len(nodes) != 1 || !strings.EqualFold(nodes[0].Commit.OID, s.HeadRefOid) {
 		return false
 	}
 	rollup := nodes[0].Commit.StatusCheckRollup
 	if rollup != nil && rollup.State != "SUCCESS" {
 		return false
 	}
-	return map[string]bool{"merge": r.MergeCommitAllowed, "squash": r.SquashMergeAllowed, "rebase": r.RebaseMergeAllowed}[method]
+	var merge, squash, rebase bool
+	if !decodeMergeAllowed(s.wire.MergeCommitAllowed, &merge) ||
+		!decodeMergeAllowed(s.wire.SquashMergeAllowed, &squash) ||
+		!decodeMergeAllowed(s.wire.RebaseMergeAllowed, &rebase) {
+		return false
+	}
+	return map[string]bool{"merge": merge, "squash": squash, "rebase": rebase}[method]
+}
+
+func decodeMergeAllowed(data json.RawMessage, allowed *bool) bool {
+	return len(data) == 0 || json.Unmarshal(data, allowed) == nil
 }
 
 type MutationBranch struct {

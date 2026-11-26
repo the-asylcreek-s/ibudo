@@ -171,9 +171,13 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					if queued.Load() {
 						request = `{"mergeMethod":"SQUASH"}`
 					}
-					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequest":{"baseRefName":"main","viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s}}}}`, queue, request))
-				case r.URL.Path == "/graphql" && strings.Contains(body, "statusCheckRollup"):
-					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","squashMergeAllowed":true,"pullRequest":{"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}}}}}`, f.oid))
+					if !strings.Contains(body, "statusCheckRollup") { // Deferred reconciliation.
+						return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequest":{"baseRefName":"main","viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s}}}}`, queue, request))
+					}
+					pr := strings.TrimSuffix(f.fixturePR("OPEN"), "}}}}")
+					pr += fmt.Sprintf(`,"viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s,
+						"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}},"squashMergeAllowed":true}}}`, queue, request, f.oid)
+					return fixtureHTTP(200, pr)
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
 					if mode == "moved_remote_head" && strings.Contains(body, "refs/heads/topic") {
 						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
@@ -307,6 +311,122 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d", recovered, recovered.Result, merges.Load(), deletes.Load())
 				}
+			}
+		})
+	}
+}
+
+func TestGitHubMergeWorkerAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		name, field, replacement, rules, failure string
+	}{
+		{name: "authorized"},
+		{name: "closed", field: "state", replacement: `"CLOSED"`, failure: "stale_context"},
+		{name: "draft", field: "isDraft", replacement: "true", failure: "stale_context"},
+		{name: "head_oid", field: "headRefOid", replacement: `"changed"`, failure: "stale_context"},
+		{name: "head_ref", field: "headRefName", replacement: `"changed"`, failure: "stale_context"},
+		{name: "head_repo", field: "headRepository", replacement: `{"nameWithOwner":"other/project"}`, failure: "stale_context"},
+		{name: "base_ref", field: "baseRefName", replacement: `"elsewhere"`, failure: "stale_context"},
+		{name: "wrong_last_oid", field: "commits", replacement: `{"nodes":[{"commit":{"oid":"changed"}}]}`, failure: "merge_not_authorized"},
+		{name: "pending_checks", field: "commits", replacement: `{"nodes":[{"commit":{"oid":"FIXTURE_OID","statusCheckRollup":{"state":"PENDING"}}}]}`, failure: "merge_not_authorized"},
+		{name: "method_disabled", field: "squashMergeAllowed", replacement: "false", failure: "merge_not_authorized"},
+		{name: "conflicts", field: "mergeable", replacement: `"CONFLICTING"`, failure: "merge_not_authorized"},
+		{name: "blocked", field: "mergeStateStatus", replacement: `"BLOCKED"`, failure: "merge_not_authorized"},
+		{name: "missing_queue_field", field: "mergeQueueEntry", failure: "mergeQueueAuthorityUnavailable"},
+		{name: "auto_merge_enabled", field: "autoMergeRequest", replacement: `{"mergeMethod":"SQUASH"}`, failure: "merge_not_authorized"},
+		{name: "queue_entry", field: "mergeQueueEntry", replacement: `{"id":"entry","state":"QUEUED"}`, failure: "merge_not_authorized"},
+		{name: "queue", field: "mergeQueue", replacement: `{"configuration":{"mergeMethod":"SQUASH"}}`, failure: "merge_not_authorized"},
+		{name: "rules_disallow_method", rules: `[{"type":"pull_request","parameters":{"allowed_merge_methods":["merge"]}}]`, failure: "merge_not_authorized"},
+		{name: "rules_require_queue", rules: `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`, failure: "mergeQueueAuthorityUnavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			var reads, rules, writes atomic.Int32
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				body := fixtureJSON(r)
+				switch {
+				case r.URL.Path == "/repos/fixture/project/rules/branches/main":
+					rules.Add(1)
+					if test.rules != "" {
+						return fixtureHTTP(200, test.rules)
+					}
+					return fixtureHTTP(200, "[]")
+				case r.URL.Path == "/graphql" && strings.Contains(body, "mutation("):
+					writes.Add(1)
+					if !strings.Contains(body, `"expectedHeadOid":"`+f.oid+`"`) {
+						t.Errorf("write omitted expected head: %s", body)
+					}
+					return fixtureHTTP(200, `{"data":{"mergePullRequest":{"pullRequest":{"id":"pr-node"}}}}`)
+				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
+					if writes.Load() != 0 {
+						return fixtureHTTP(200, f.fixturePR("MERGED"))
+					}
+					if reads.Add(1) == 1 {
+						return fixtureHTTP(200, f.fixturePR("OPEN")) // Admission.
+					}
+					var snapshot struct {
+						Data struct {
+							Repository map[string]json.RawMessage
+						}
+					}
+					if err := json.Unmarshal([]byte(f.fixturePR("OPEN")), &snapshot); err != nil {
+						t.Error(err)
+						return fixtureHTTP(500, "{}")
+					}
+					repository := snapshot.Data.Repository
+					var pr map[string]json.RawMessage
+					if err := json.Unmarshal(repository["pullRequest"], &pr); err != nil {
+						t.Error(err)
+						return fixtureHTTP(500, "{}")
+					}
+					pr["isDraft"] = json.RawMessage("false")
+					if strings.Contains(body, "viewerCanEnableAutoMerge") {
+						pr["viewerCanEnableAutoMerge"] = json.RawMessage("true")
+						for _, key := range []string{"mergeQueue", "mergeQueueEntry", "autoMergeRequest"} {
+							pr[key] = json.RawMessage("null")
+						}
+					}
+					if strings.Contains(body, "statusCheckRollup") {
+						repository["squashMergeAllowed"] = json.RawMessage("true")
+						pr["commits"] = json.RawMessage(fmt.Sprintf(`{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}`, f.oid))
+					}
+					if _, present := repository[test.field]; present {
+						repository[test.field] = json.RawMessage(test.replacement)
+					}
+					if _, present := pr[test.field]; present {
+						if test.replacement == "" {
+							delete(pr, test.field)
+						} else {
+							pr[test.field] = json.RawMessage(strings.ReplaceAll(test.replacement, "FIXTURE_OID", f.oid))
+						}
+					}
+					repository["pullRequest"], _ = json.Marshal(pr)
+					response, _ := json.Marshal(snapshot)
+					return fixtureHTTP(200, string(response))
+				default:
+					t.Errorf("unexpected GitHub request: %s %s", r.URL.Path, body)
+					return fixtureHTTP(500, "{}")
+				}
+			}
+			h, repo := f.host("epoch", false)
+			scope := githubMutationScope{repo.Root, repo.Token, "authorize"}
+			input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+				Merge: &githubMergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}}
+			fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
+			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			if test.failure == "" {
+				if done.Result.Outcome != "applied" || writes.Load() != 1 {
+					t.Fatalf("authorized merge: %+v, writes=%d", done.Result, writes.Load())
+				}
+			} else if done.Result.Outcome != "not_applied" || done.Result.Failure != test.failure || writes.Load() != 0 {
+				t.Fatalf("guard result: %+v, writes=%d", done.Result, writes.Load())
+			}
+			wantRules := int32(1)
+			if test.failure == "stale_context" || test.name == "missing_queue_field" {
+				wantRules = 0
+			}
+			if reads.Load() != 2 || rules.Load() != wantRules {
+				t.Fatalf("pre-write reads including admission: GraphQL=%d, REST=%d; want 2, %d", reads.Load(), rules.Load(), wantRules)
 			}
 		})
 	}
