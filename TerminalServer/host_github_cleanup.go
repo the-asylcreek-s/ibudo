@@ -257,8 +257,15 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 			return &headChanged
 		}
 	}
-	repositoryID, defaultRef, code := w.checkout.RemoteBranchDeletionTarget(ctx, i.HeadRepository)
-	if code != "" || defaultRef == i.Head.FullRef {
+	repositoryID, defaultRef := i.Cleanup.RemoteHeadRepositoryID, i.Cleanup.RemoteHeadDefaultRef
+	if i.HeadRepository != w.record.Repository || repositoryID == "" || defaultRef == "" {
+		var code string
+		repositoryID, defaultRef, code = w.checkout.RemoteBranchDeletionTarget(ctx, i.HeadRepository)
+		if code != "" {
+			return guardFailed
+		}
+	}
+	if defaultRef == i.Head.FullRef {
 		return guardFailed
 	}
 	if !w.checkpoint(ctx, githubMutationCleanupPending, "delete_remote_head") {

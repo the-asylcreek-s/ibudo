@@ -87,6 +87,8 @@ type githubMutationCleanup struct {
 	SwitchOriginalHead     githubMutationRef `json:"switchOriginalHead,omitzero"`
 	SwitchRemoteObjectID   string            `json:"switchRemoteObjectID,omitempty"`
 	LocalHead              githubMutationRef `json:"localHead,omitzero"`
+	RemoteHeadRepositoryID string            `json:"remoteHeadRepositoryID,omitempty"`
+	RemoteHeadDefaultRef   string            `json:"remoteHeadDefaultRef,omitempty"`
 	DeleteRemoteHead       bool              `json:"deleteRemoteHead,omitempty"` // Uses the intent's verified head.
 }
 
@@ -188,6 +190,10 @@ func (i githubMutationIntent) valid(kind string) bool {
 }
 
 func (c githubMutationCleanup) valid() bool {
+	if (c.RemoteHeadRepositoryID != "" || c.RemoteHeadDefaultRef != "") &&
+		(!c.DeleteRemoteHead || c.RemoteHeadRepositoryID == "" || !githubJournalBranch(c.RemoteHeadDefaultRef)) {
+		return false
+	}
 	if c.SwitchTarget != (githubMutationRef{}) && !c.SwitchTarget.valid() ||
 		c.LocalHead != (githubMutationRef{}) && (!c.LocalHead.valid() || c.LocalHead.FullRef == c.SwitchTarget.FullRef) {
 		return false
