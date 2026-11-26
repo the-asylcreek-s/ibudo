@@ -562,6 +562,26 @@ extension GhosttyTerminalRuntimeSPMTests {
         importedGhosttyConfigPath: imported.path,
         shouldReadImportedGhosttyConfig: true
       ))
+    try expectLocalAndPublishedShellIntegrationDisabled(for: configuration)
+  }
+
+  @Test func testRejectedGhosttyImportPreservesExplicitShellIntegrationOptOut() throws {
+    let imported = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-invalid-shell-integration-\(UUID().uuidString).conf")
+    defer { try? FileManager.default.removeItem(at: imported) }
+    try "not-a-real-ghostty-option = true\n".write(to: imported, atomically: true, encoding: .utf8)
+    let configuration = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: imported.path,
+        shouldReadImportedGhosttyConfig: true,
+        explicitIbudoOverrides: [.shellIntegration(false)]
+      ))
+    try expectLocalAndPublishedShellIntegrationDisabled(for: configuration)
+  }
+
+  private func expectLocalAndPublishedShellIntegrationDisabled(
+    for configuration: EffectiveTerminalConfiguration
+  ) throws {
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
       makeServerStatusView: { _, _, _ in NSView() },

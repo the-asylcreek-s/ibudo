@@ -24,9 +24,10 @@ extension TerminalController {
     }
 
     /// Resolves the launch setting before the host constructs its shell environment.
-    public static func isShellIntegrationDisabled(for source: ConfigSource) -> Bool {
+    /// Returns nil when the requested configuration cannot be loaded.
+    public static func isShellIntegrationDisabled(for source: ConfigSource) -> Bool? {
         initializeRuntimeIfNeeded()
-        guard case let .success(prepared) = prepareConfig(source: source) else { return false }
+        guard case let .success(prepared) = prepareConfig(source: source) else { return nil }
         defer {
             ghostty_config_free(prepared.rawValue)
             removeManagedConfigURLs(prepared.managedConfigURLs)

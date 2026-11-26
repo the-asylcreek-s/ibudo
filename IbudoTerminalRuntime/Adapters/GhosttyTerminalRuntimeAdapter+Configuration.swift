@@ -69,7 +69,9 @@ extension GhosttyTerminalRuntimeAdapter {
     for request: LocalTerminalLaunchRequest
   ) -> TerminalShellIntegrationStatus {
     if let configuration = request.effectiveConfiguration,
-      TerminalController.isShellIntegrationDisabled(for: Self.configSource(for: configuration))
+      Self.isShellIntegrationDisabled(
+        in: configuration,
+        finalizedValue: TerminalController.isShellIntegrationDisabled(for: Self.configSource(for: configuration)))
     {
       return .disabled
     }
@@ -81,6 +83,13 @@ extension GhosttyTerminalRuntimeAdapter {
       fileExists: shellIntegrationFileExists
     )
     return launchEnvironment == request.environment ? .unavailable : .injected
+  }
+
+  private static func isShellIntegrationDisabled(
+    in configuration: EffectiveTerminalConfiguration,
+    finalizedValue: Bool?
+  ) -> Bool {
+    finalizedValue ?? (TerminalShellIntegrationConfigScanner.explicitStatus(in: configuration) == .disabled)
   }
 
   internal func configurationWithAdapterEnvironment(
@@ -226,13 +235,14 @@ extension GhosttyTerminalRuntimeAdapter {
   ) -> TerminalOwnerLaunchPolicy? {
     let controller = TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
     guard let resolved = controller.resolvedHostConfiguration else { return nil }
+    let finalizedValue = controller.lastConfigurationIssue == nil ? controller.isShellIntegrationDisabled : nil
     let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
     return TerminalOwnerLaunchPolicy(
       shell: shell.isEmpty ? "/bin/sh" : shell,
       command: resolved.command,
       environment: resolved.environment,
       locale: getenv("LANG").map { String(cString: $0) },
-      shellIntegration: !controller.isShellIntegrationDisabled,
+      shellIntegration: !isShellIntegrationDisabled(in: configuration, finalizedValue: finalizedValue),
       whenLastPaneExits: whenLastPaneExits)
   }
 }
