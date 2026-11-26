@@ -40,7 +40,24 @@ func (c launchCommand) argv() ([]string, error) {
 
 const serverIDEnvironmentKey = "IBUDO_APP_BOOT_ID"
 
-func (s *server) launch(r request) (*exec.Cmd, error) {
+func (s *server) prepareTerminalLaunch(r *request) (*exec.Cmd, error) {
+	var policy terminalPolicy
+	// Older forwarded viewers sent their own scrollback settings with hostDefaults.
+	if r.HostDefaults || (r.ScrollbackLimit == nil && r.ScrollbackLimitLines == nil) {
+		if s.host != nil {
+			resolved, err := loadTerminalPolicy(s.host.terminalPolicyPath)
+			if err != nil && r.HostDefaults {
+				return nil, err
+			}
+			policy = resolved
+		}
+		r.ScrollbackLimit = policy.ScrollbackLimit
+		r.ScrollbackLimitLines = policy.ScrollbackLimitLines
+	}
+	return s.launch(*r, policy)
+}
+
+func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 	base := s.command("/bin/zsh", "-f")
 	launchEnv := base.Env
 	if r.HostDefaults {
@@ -60,7 +77,6 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		base.Dir = env["HOME"]
 	}
 	shell := env["SHELL"]
-	var policy terminalPolicy
 	if r.HostDefaults {
 		home, err := os.UserHomeDir()
 		if err != nil || !isAbsoluteDirectory(home) {
@@ -70,12 +86,6 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		env["TERM"] = "xterm-256color"
 		env["COLORTERM"] = "truecolor"
 		env["TERM_PROGRAM"] = "ghostty"
-		if s.host != nil {
-			policy, err = loadTerminalPolicy(s.host.terminalPolicyPath)
-			if err != nil {
-				return nil, err
-			}
-		}
 		if policy.Locale != "" {
 			for key := range env {
 				if strings.HasPrefix(key, "LC_") {
@@ -134,7 +144,10 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 		if shell == "" {
 			shell = "/bin/sh"
 		}
-		args = append([]string{shell}, policy.Arguments...)
+		args = []string{shell}
+		if r.HostDefaults {
+			args = append(args, policy.Arguments...)
+		}
 		login = true
 	}
 

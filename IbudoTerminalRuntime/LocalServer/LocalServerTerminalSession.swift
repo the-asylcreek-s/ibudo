@@ -381,10 +381,12 @@ final class LocalServerTerminalSession {
         "op": "attach", "backend": "ghostty", "terminalID": terminalID,
         "cols": requestedGrid.columns, "rows": requestedGrid.rows,
         "cellWidth": cellSize.width, "cellHeight": cellSize.height,
-        "scrollbackLimit": hostConfiguration.scrollbackLimit,
       ]
-      if let lines = hostConfiguration.scrollbackLimitLines {
-        request["scrollbackLimitLines"] = lines
+      if serverConnection.isLocal {
+        request["scrollbackLimit"] = hostConfiguration.scrollbackLimit
+        if let lines = hostConfiguration.scrollbackLimitLines {
+          request["scrollbackLimitLines"] = lines
+        }
       }
       if let managedResource {
         request["managed"] = [
