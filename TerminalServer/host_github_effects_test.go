@@ -115,7 +115,7 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
-	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
 			resume := mode == "already_deleted_remote_head" || strings.HasPrefix(mode, "resume_")
@@ -237,6 +237,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
 					if strings.Contains(body, "refs/heads/topic") {
 						remoteHeadReads.Add(1)
+						if mode == "resume_remote_head_read_failed" {
+							return fixtureHTTP(200, `{"errors":[{"message":"Remote ref lookup failed"}]}`)
+						}
 						return fixtureHTTP(200, f.fixtureBranch(remoteHead()))
 					}
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
@@ -276,19 +279,31 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if mode == "resume_matching_remote_head" {
 					wantDeletes = 1
 				}
+				wantHead := newerOID
+				if mode == "resume_remote_head_read_failed" {
+					wantHead = f.oid
+				}
 				if done.Result.Outcome != "applied" || merges.Load() != 0 ||
-					remoteHeadReads.Load() != 1 || deletes.Load() != wantDeletes || remoteHead() != newerOID {
+					remoteHeadReads.Load() != 1 || deletes.Load() != wantDeletes || remoteHead() != wantHead {
 					t.Fatalf("resumed deletion: %+v, tip reads=%d, writes=%d, remote head=%q", done.Result, remoteHeadReads.Load(), deletes.Load(), remoteHead())
 				}
-				if mode == "resume_moved_remote_head" {
+				switch mode {
+				case "resume_moved_remote_head", "resume_remote_head_read_failed":
 					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: "skipped",
 						Code: "github_cleanup_remote_head_changed", Message: "The remote branch changed before deletion."}
+					if mode == "resume_remote_head_read_failed" {
+						want.Status = "failed"
+						want.Code = "github_cleanup_remote_delete_failed"
+						want.Message = "Remote branch deletion was not confirmed. Refresh before retrying."
+					}
 					issues := done.Result.CleanupIssues
 					if !done.Result.CleanupIncomplete || done.CleanupCompleted != 0 || len(issues) != 1 || issues[0] != want {
-						t.Fatalf("moved tip receipt: %+v, completed=%d", done.Result, done.CleanupCompleted)
+						t.Fatalf("remote cleanup receipt: %+v, completed=%d", done.Result, done.CleanupCompleted)
 					}
-				} else if done.Result.CleanupIncomplete || done.CleanupCompleted != githubMutationDeletedRemote {
-					t.Fatalf("resumed deletion incomplete: %+v, completed=%d", done.Result, done.CleanupCompleted)
+				default:
+					if done.Result.CleanupIncomplete || done.CleanupCompleted != githubMutationDeletedRemote {
+						t.Fatalf("resumed deletion incomplete: %+v, completed=%d", done.Result, done.CleanupCompleted)
+					}
 				}
 				return
 			}

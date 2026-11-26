@@ -248,7 +248,7 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 	if w.recovering {
 		head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
 		if code != "" {
-			return guardFailed
+			return failedGitHubCleanup("github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying.")
 		}
 		if head.OID == "" {
 			return nil
