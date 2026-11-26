@@ -9,17 +9,30 @@ public struct HostFileUpload: Sendable {
     "files.upload.begin", "files.upload.append", "files.upload.commit",
     "files.upload.status", "files.upload.release",
   ]
+  public static let hostMethods = methods.subtracting(["files.upload.begin"])
+    .union(["files.upload.beginHost"])
   public static let pasteMethods = methods.union(["files.paste.begin", "files.paste.finish"])
   private static let chunkSize = 32 * 1024
 
   let client: ServerServiceClient
   let identity: ServerIdentity
-  let terminalID: String
+  let terminalID: String?
 
   public init(client: ServerServiceClient, identity: ServerIdentity, terminalID: String) {
     self.client = client
     self.identity = identity
     self.terminalID = terminalID
+  }
+
+  public init(
+    client: ServerServiceClient, identity: ServerIdentity, advertisedMethods: some Sequence<String>
+  ) throws {
+    guard Self.hostMethods.isSubset(of: advertisedMethods) else {
+      throw ServerServiceError.unsupported
+    }
+    self.client = client
+    self.identity = identity
+    terminalID = nil
   }
 
   public struct Destination: Decodable, Sendable {
@@ -34,6 +47,7 @@ public struct HostFileUpload: Sendable {
   }
 
   public func destination() async throws -> Destination {
+    guard let terminalID else { throw ServerServiceError.unsupported }
     let result: Destination = try await call("destination", TerminalID(terminalID: terminalID))
     guard Self.validPath(result.home),
       result.source == "unusable" ? result.directory.isEmpty :
@@ -51,7 +65,21 @@ public struct HostFileUpload: Sendable {
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     try await upload(
-      .local(file), directory: directory, policy: policy,
+      .local(file), to: directory, policy: policy,
+      destinationIdentity: destinationIdentity, onBegin: onBegin,
+      isCurrent: isCurrent, progress: progress, finalizing: finalizing)
+  }
+
+  public func upload(
+    _ reader: SSHFileCopyReader, to directory: String, policy: SSHFileUploadCollisionPolicy,
+    destinationIdentity: DestinationIdentity? = nil,
+    onBegin: @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
+    isCurrent: @MainActor @Sendable () -> Bool,
+    progress: @Sendable (Int64) async -> Void = { _ in },
+    finalizing: @Sendable () async -> Void = {}
+  ) async throws -> SSHFileUploadResult {
+    try await upload(
+      reader, directory: directory, policy: policy,
       destinationIdentity: destinationIdentity, onBegin: onBegin,
       isCurrent: isCurrent, progress: progress, finalizing: finalizing)
   }
@@ -70,22 +98,29 @@ public struct HostFileUpload: Sendable {
     guard reader.size <= 1 << 30 else { throw SSHFileUploadError.remote("file_too_large") }
     try await requireCurrent(isCurrent)
     try await reader.validate()
+    try await requireCurrent(isCurrent)
+    let operation = terminalID == nil ? "beginHost" : "begin"
     let request = Begin(
       terminalID: terminalID, directory: stageID == nil ? directory : nil, stageID: stageID,
       destinationIdentity: destinationIdentity, name: reader.basename,
       size: reader.size, collision: policy)
     do {
       // Retain the operation ID if cancellation arrives while begin is replying.
-      let begin: Receipt = try await Task.detached { try await call("begin", request) }.value
+      let begin: Receipt = try await Task.detached { try await call(operation, request) }.value
       guard UUID(uuidString: begin.id) != nil else { throw SSHFileUploadError.protocolFailure }
       do {
         try check(begin, id: begin.id, size: reader.size, state: "staging", received: 0)
-        if let identity = begin.destinationIdentity { await onBegin(identity) }
+        if let identity = begin.destinationIdentity {
+          await onBegin(identity)
+        } else if terminalID == nil {
+          throw SSHFileUploadError.protocolFailure
+        }
         var offset: Int64 = 0
         var digest = SHA256()
         while offset < reader.size {
           try await requireCurrent(isCurrent)
           let chunk = try await reader.read(offset: offset, maxBytes: Self.chunkSize)
+          try await requireCurrent(isCurrent)
           digest.update(data: chunk)
           try await append(
             Chunk(id: begin.id, offset: offset, data: chunk), size: reader.size,
@@ -233,7 +268,7 @@ public struct HostFileUpload: Sendable {
 
   private struct TerminalID: Encodable, Sendable { let terminalID: String }
   private struct Begin: Encodable, Sendable {
-    let terminalID: String
+    let terminalID: String?
     let directory: String?
     let stageID: String?
     let destinationIdentity: DestinationIdentity?
@@ -265,6 +300,7 @@ extension HostFileUpload {
   func stagePaste(
     _ readers: [SSHFileCopyReader], kind: String, isCurrent: @MainActor @Sendable () -> Bool
   ) async throws -> StagedPaste {
+    guard let terminalID else { throw ServerServiceError.unsupported }
     try await requireCurrent(isCurrent)
     let request = PasteBegin(terminalID: terminalID, kind: kind, count: readers.count)
     let stage = try await Task.detached {

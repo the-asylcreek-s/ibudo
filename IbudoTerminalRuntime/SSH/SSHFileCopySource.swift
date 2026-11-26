@@ -34,9 +34,9 @@ public enum SSHFileCopyDestination: Sendable {
 }
 
 /// Readers retain metadata and request at most one bounded chunk at a time.
-struct SSHFileCopyReader: Sendable {
-  let basename: String
-  let size: Int64
+public struct SSHFileCopyReader: Sendable {
+  public let basename: String
+  public let size: Int64
   let validate: @Sendable () async throws -> Void
   let readChunk: @Sendable (Int64, Int) async throws -> Data
 
@@ -50,7 +50,7 @@ struct SSHFileCopyReader: Sendable {
     return bytes
   }
 
-  static func local(_ file: SSHLocalUploadFile) -> Self {
+  public static func local(_ file: SSHLocalUploadFile) -> Self {
     Self(
       basename: file.basename, size: file.size,
       validate: { try file.validateIdentity() },
