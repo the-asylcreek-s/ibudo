@@ -59,7 +59,7 @@ struct ForwardedPaste {
         guard let stageID else { return false }
         return await upload.abortPaste(stageID)
       },
-      isCurrent: isCurrent, deliver: deliver, stagedBatch: true, onFailure: onFailure)
+      isCurrent: isCurrent, deliver: deliver, stagedBatch: true, quotePaths: true, onFailure: onFailure)
     coordinator.enqueue(operation)
     return true
   }
