@@ -260,6 +260,13 @@ func TestHostUploadBeginRejectsReplacedBatchDirectory(t *testing.T) {
 	}
 	args["name"] = "b.txt"
 	args["destinationIdentity"] = first.DestinationIdentity
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	uploadTestCall(t, s, "begin", args, "stale_destination")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	uploadTestCall(t, s, "begin", args, "stale_destination")
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {

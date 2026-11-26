@@ -33,8 +33,8 @@ final class UploadPickerModelTests: XCTestCase {
       files: [entry("/a"), entry("/b"), entry("/c")], destination: "/remote", policy: .replace))
     await finish(model)
     XCTAssertEqual(attempts, ["a", "b"])
-    XCTAssertEqual(model.results.first?.result?.outcome, .uploaded)
-    XCTAssertEqual(model.results.last?.error, .staleDestination)
+    XCTAssertEqual(model.results.map(\.result?.outcome), [.uploaded, nil, nil])
+    XCTAssertEqual(model.results.map(\.error), [nil, .staleDestination, .cancelled])
     XCTAssertTrue(model.retryable.isEmpty)
   }
 

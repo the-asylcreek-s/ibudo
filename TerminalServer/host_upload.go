@@ -218,18 +218,26 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		}
 		directory, req.Directory = root.Name(), root.Name()
 	} else {
+		// Within a batch, a folder that vanished mid-batch is the same staleness as a replaced one.
+		missing := "invalid_destination"
+		if req.DestinationIdentity != nil {
+			missing = "stale_destination"
+		}
 		directory = resolveUploadDirectory(req.Directory)
-		if directory == "" || insideHostPasteRoot(directory) {
+		if directory == "" {
+			return nil, missing
+		}
+		if insideHostPasteRoot(directory) {
 			return nil, "invalid_destination"
 		}
 		root, err = os.OpenRoot(req.Directory)
 		if err != nil {
-			return nil, "invalid_destination"
+			return nil, missing
 		}
 		info, err := root.Stat(".")
 		if err != nil {
 			root.Close()
-			return nil, "invalid_destination"
+			return nil, missing
 		}
 		stat := info.Sys().(*syscall.Stat_t)
 		destinationIdentity = &uploadDirectoryIdentity{Device: uint64(stat.Dev), Inode: stat.Ino}

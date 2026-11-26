@@ -700,7 +700,7 @@ use their own protocol.
 - An ordinary `begin` receipt also includes `destinationIdentity {device,inode}`,
   two unsigned 64-bit integers identifying the pinned directory. A batch sends
   the first receipt's identity with each later `begin` in `destinationIdentity`.
-  If the opened directory has a different identity, `begin` returns
+  If the directory is missing or has a different identity, `begin` returns
   `stale_destination` before creating a partial. Omitting the identity allows
   each upload to open the current directory independently.
 - `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
