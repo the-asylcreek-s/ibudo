@@ -70,8 +70,8 @@ The runtime smoke test used `IbudoDebug`, not release `Ibudo`.
 
 - Backed up the existing debug database under
   `~/Library/Application Support/IbudoDebug/codex-backup-20260622-200750`.
-- Seeded `~/Library/Application Support/IbudoDebug/ibudo.sqlite` with the SQLite
-  inspection fixture.
+- Seeded the debug database with the SQLite inspection fixture. Its current path
+  is `~/Library/Application Support/IbudoDebug/server.sqlite`.
 - Built `IbudoDebug` with `just build-debug-app`.
 - Launched
   `/Users/asyl/Library/Developer/Xcode/DerivedData/ibudo-dev/Build/Products/Debug/IbudoDebug.app`.
