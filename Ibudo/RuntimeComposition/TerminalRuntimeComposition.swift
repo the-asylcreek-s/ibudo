@@ -88,21 +88,13 @@ extension TerminalRuntimeBootstrap {
     if let service = inputs.ssh.connectionService,
       case .local = workspaceStoreReference.connection
     {
-      launchAssembly.registryAssembly.registry.bindManagedSSHFilesRequest {
-        resource, sessionID, payload in
-        try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
-      }
+      launchAssembly.registryAssembly.registry.bindManagedSSHFileTransfers(to: service)
       launchAssembly.registryAssembly.registry.bindManagedSSHGitTransport {
         resource, sessionID, receipt in
         ServerSSHGitTransport(
           service: service,
           connection: ServerSSHGitConnection(resource: resource, sessionID: sessionID),
           receipt: receipt)
-      }
-      launchAssembly.registryAssembly.registry.bindManagedSSHTransferRequest {
-        resource, sessionID, method, payload in
-        try await service.transferRequest(
-          resource: resource, sessionID: sessionID, method: method, payload: payload)
       }
       launchAssembly.registryAssembly.registry.bindManagedSSHTools(managedSSHTools(service))
       launchAssembly.bootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(

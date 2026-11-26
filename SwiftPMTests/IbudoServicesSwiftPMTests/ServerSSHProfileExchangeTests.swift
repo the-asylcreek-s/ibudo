@@ -162,6 +162,7 @@ struct ServerSSHProfileExchangeTests {
 
   @Test(arguments: [
     "ssh.profiles.read", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken",
+    "ssh.files.request",
   ])
   func failedReadResultReleasesReceipt(_ method: String) async throws {
     let transport = ProfileExchangeStub(result: "read", failPage: true)
@@ -176,7 +177,7 @@ struct ServerSSHProfileExchangeTests {
 
   @Test(arguments: [
     "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
-    "ssh.profiles.invalidDeletionToken", "ssh.import.preview",
+    "ssh.profiles.invalidDeletionToken", "ssh.import.preview", "ssh.files.request",
   ])
   func repeatedCancelledReadsReleaseSlotsBeforeExpiry(_ method: String) async throws {
     let transport = ProfileExchangeStub(result: "read", runningOnSubmit: true)
@@ -208,7 +209,7 @@ struct ServerSSHProfileExchangeTests {
   }
 
   @Test(arguments: [
-    "ssh.profiles.create", "ssh.connect", "ssh.import.commit", "ssh.files.request",
+    "ssh.profiles.create", "ssh.connect", "ssh.import.commit",
   ])
   func acceptedCancellationRetainsNonReadReceiptWithoutReplay(_ method: String) async throws {
     let transport = ProfileExchangeStub(result: "accepted", runningOnSubmit: true)
