@@ -19,6 +19,25 @@ final class UploadPickerModelTests: XCTestCase {
     XCTAssertEqual(model.results.first?.error, .cancelled)
   }
 
+  func testReplacedDestinationStopsTheBatch() async throws {
+    var attempts: [String] = []
+    let model = model(transfer: { file, destination, _, _, _, _ in
+      attempts.append(file.name)
+      if file.name == "b" { throw SSHFileUploadError.staleDestination }
+      return SSHFileUploadResult(
+        outcome: .uploaded, basename: file.name, path: destination + "/" + file.name,
+        bytes: file.size)
+    })
+    model.target.endpoint = .forwarded(pane)
+    _ = try XCTUnwrap(model.startTransfer(
+      files: [entry("/a"), entry("/b"), entry("/c")], destination: "/remote", policy: .replace))
+    await finish(model)
+    XCTAssertEqual(attempts, ["a", "b"])
+    XCTAssertEqual(model.results.first?.result?.outcome, .uploaded)
+    XCTAssertEqual(model.results.last?.error, .staleDestination)
+    XCTAssertTrue(model.retryable.isEmpty)
+  }
+
   func testRemoteFolderErrorsExplainRecoveryAndPreventCopyUntilValid() async {
     for (failure, expected) in [
       (

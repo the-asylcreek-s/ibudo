@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -17,6 +18,7 @@ type uploadTestReceipt struct {
 	ID, State, Path         string
 	Home, Directory, Source string
 	Received                int64
+	DestinationIdentity     struct{ Device, Inode uint64 }
 }
 
 func uploadTestServer(t *testing.T) (*server, *wireClient) {
@@ -226,4 +228,44 @@ func TestHostUploadRejectsReplacedDirectory(t *testing.T) {
 			t.Fatalf("%s: leftover entries %v (%v)", folder, entries, err)
 		}
 	}
+}
+
+func TestHostUploadBeginRejectsReplacedBatchDirectory(t *testing.T) {
+	s, _ := uploadTestServer(t)
+	dir := filepath.Join(t.TempDir(), "destination")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Stat(dir, &stat); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{
+		"terminalID": "upload", "directory": dir, "name": "a.txt", "size": 0, "collision": "replace",
+	}
+	first := uploadTestCall(t, s, "begin", args, "")
+	if first.DestinationIdentity.Device != uint64(stat.Dev) || first.DestinationIdentity.Inode != stat.Ino {
+		t.Fatalf("first begin returned the wrong folder identity: %+v", first.DestinationIdentity)
+	}
+	uploadTestCall(t, s, "commit", map[string]any{
+		"id": first.ID, "digest": fmt.Sprintf("%x", sha256.Sum256(nil)),
+	}, "")
+	uploadTestCall(t, s, "release", map[string]any{"id": first.ID}, "")
+	// Keep the old directory around so the filesystem cannot reuse its inode.
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	args["name"] = "b.txt"
+	args["destinationIdentity"] = first.DestinationIdentity
+	uploadTestCall(t, s, "begin", args, "stale_destination")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("replacement directory has entries %v (%v)", entries, err)
+	}
+	delete(args, "destinationIdentity")
+	legacy := uploadTestCall(t, s, "begin", args, "")
+	uploadTestCall(t, s, "release", map[string]any{"id": legacy.ID}, "")
 }
