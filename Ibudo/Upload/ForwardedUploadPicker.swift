@@ -79,7 +79,8 @@ struct UploadPickerServer {
     do {
       listing = try await files.list(
         root: "/", path: path,
-        filters: FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true), owner: identity)
+        filters: FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true), owner: identity,
+        isCurrent: isCurrent)
     } catch ServerServiceError.staleIdentity {
       throw SSHFileUploadError.staleSession
     } catch {

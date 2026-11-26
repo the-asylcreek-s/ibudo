@@ -123,6 +123,7 @@ extension UploadPickerCoordinatorTests {
     await destination.releaseListing()
     try await waitUntil { model.target.errors["/paused"] != nil }
     XCTAssertNil(model.target.children["/paused"])
+    XCTAssertEqual(model.target.errors["/paused"], SSHFileUploadError.staleSession.uploadPickerMessage)
     model.target.navigate("/another-folder")
     try await waitUntil { model.target.errors["/another-folder"] != nil }
     XCTAssertNil(model.target.children["/another-folder"])
@@ -664,7 +665,8 @@ private actor ForwardedPickerService: ServerServiceTransport {
       terminals.append(try XCTUnwrap(arguments["terminalID"] as? String))
       response["result"] = ["home": "/owner", "directory": "/owner/launch", "source": "launch"]
     case "files.list":
-      if arguments["path"] as? String == "/paused" {
+      let paginated = arguments["path"] as? String == "/paused"
+      if paginated {
         await withCheckedContinuation { pausedListing = $0 }
       }
       var entries: [[String: Any]] = [["name": identity.serverID + "-child", "kind": "directory", "size": 0]]
@@ -673,8 +675,12 @@ private actor ForwardedPickerService: ServerServiceTransport {
       }
       response["result"] = [
         "entries": entries,
-        "limited": false, "token": "", "pages": 0,
+        "limited": false, "token": paginated ? "fixture-page-token" : "",
+        "pages": paginated ? 2 : 0,
       ]
+    case "files.page":
+      XCTAssertEqual(arguments["token"] as? String, "fixture-page-token")
+      response["result"] = [["name": "page-child", "kind": "directory", "size": 0]]
     case "files.read":
       let bytes = try XCTUnwrap(bytes)
       let path = try XCTUnwrap(arguments["path"] as? String)
