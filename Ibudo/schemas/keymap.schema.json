@@ -3640,6 +3640,64 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "servers.turn_off"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "server" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "server"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "servers.turn_on"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "server" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "server"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "settings.open"
                           }
                         ],
@@ -5919,6 +5977,14 @@
                         {
                           "const" : "servers.add",
                           "description" : "Add Server…"
+                        },
+                        {
+                          "const" : "servers.turn_off",
+                          "description" : "Turn Off Server"
+                        },
+                        {
+                          "const" : "servers.turn_on",
+                          "description" : "Turn On Server"
                         },
                         {
                           "const" : "settings.open",

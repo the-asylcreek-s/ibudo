@@ -19,7 +19,10 @@ const testRemoteEpoch = "22222222222222222222222222222222"
 
 func TestRemoteServersFileRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "remote-servers.json")
-	want := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "mini", testRemoteInstallation, "#2288AA"}
+	want := savedRemoteServer{
+		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
+		DisplayName: "mini", InstallationID: testRemoteInstallation, Color: "#2288AA",
+	}
 	if err := saveRemoteServers(path, []savedRemoteServer{want}); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +33,14 @@ func TestRemoteServersFileRoundTrip(t *testing.T) {
 	rows, err := loadRemoteServers(path, "local")
 	if err != nil || len(rows) != 1 || rows[0] != want {
 		t.Fatalf("load: %+v, %v", rows, err)
+	}
+	want.Disabled = true
+	if err := saveRemoteServers(path, []savedRemoteServer{want}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = loadRemoteServers(path, "local")
+	if err != nil || len(rows) != 1 || rows[0] != want || !rows[0].Disabled {
+		t.Fatalf("load disabled: %+v, %v", rows, err)
 	}
 	if _, err := loadRemoteServers(path, testRemoteInstallation); err == nil {
 		t.Fatal("accepted a saved pin matching the local installation")
@@ -331,7 +342,10 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			}
 			registry.close()
 
-			pin := savedRemoteServer{"1E21EFD0-BB80-49F4-998A-C24B4CCE2179", testRemoteProfileID, "Mini", testRemoteInstallation, ""}
+			pin := savedRemoteServer{
+				ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
+				DisplayName: "Mini", InstallationID: testRemoteInstallation,
+			}
 			if err := saveRemoteServers(registryPath, []savedRemoteServer{pin}); err != nil {
 				t.Fatal(err)
 			}
@@ -382,5 +396,313 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 				t.Fatalf("Retry did not reconnect to the matching pin: %+v", reconnected)
 			}
 		})
+	}
+}
+
+func TestRemoteServersToggleEnabled(t *testing.T) {
+	dir := t.TempDir()
+	h, err := newHostServices(dir, "local-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type attempt struct {
+		exited chan struct{}
+		closed chan struct{}
+	}
+	attempts := make(chan attempt, 5)
+	var connectCalls atomic.Int32
+	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, remoteServerFailure) {
+		connectCalls.Add(1)
+		a := attempt{make(chan struct{}), make(chan struct{})}
+		attempts <- a
+		return &remoteServerLink{
+			info:       remoteServerProbe{remoteServerVersion{"book", protocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
+			socketPath: "/tmp/fake/book",
+			exited:     a.exited,
+			close:      func() { close(a.closed) },
+		}, remoteServerFailure{}
+	}
+	profileReader := func(_ context.Context, id string) (sshProfile, string) {
+		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
+	}
+	startRegistry := func() *remoteServers {
+		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate, profileReader, connect)
+		h.remoteServers = registry
+		return registry
+	}
+	registry := startRegistry()
+	defer func() { registry.close() }()
+
+	peer := context.Background()
+	owner := context.WithValue(peer, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	call := func(ctx context.Context, method, payload string) hostResponse {
+		return h.execute(ctx, hostRequest{Version: 1, ID: "toggle", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	}
+	list := func() (hostResponse, []remoteServerRow) {
+		t.Helper()
+		resp := call(owner, "servers.list", "{}")
+		var result struct {
+			Servers []remoteServerRow
+		}
+		if resp.Error != nil || json.Unmarshal(resp.Result, &result) != nil {
+			t.Fatalf("list: %+v", resp)
+		}
+		return resp, result.Servers
+	}
+	wantOK := func(resp hostResponse) {
+		t.Helper()
+		if resp.Error != nil {
+			t.Fatal(resp.Error)
+		}
+	}
+	nextAttempt := func() attempt {
+		t.Helper()
+		select {
+		case a := <-attempts:
+			return a
+		case <-time.After(5 * time.Second):
+			t.Fatal("connection did not start")
+			return attempt{}
+		}
+	}
+	waitStatus := func(status string) remoteServerRow {
+		t.Helper()
+		timeout, cancel := context.WithTimeout(peer, 5*time.Second)
+		defer cancel()
+		for {
+			before, rows := list()
+			if len(rows) == 1 && rows[0].Status == status {
+				return rows[0]
+			}
+			payload, _ := json.Marshal(map[string]uint64{"after": before.Revision})
+			after := call(timeout, "changes.wait", string(payload))
+			wantOK(after)
+		}
+	}
+
+	info := call(owner, "server.info", "{}")
+	var capabilities hostInfo
+	if json.Unmarshal(info.Result, &capabilities) != nil || !slices.Contains(capabilities.Methods, "servers.setEnabled") {
+		t.Fatalf("servers.setEnabled is not advertised: %s", info.Result)
+	}
+	if denied := call(peer, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, testRemoteProfileID)); denied.Error == nil || denied.Error.Code != "local_owner_required" {
+		t.Fatalf("unauthorized setEnabled: %+v", denied)
+	}
+
+	added := call(owner, "servers.add", fmt.Sprintf(`{"profileID":%q}`, testRemoteProfileID))
+	wantOK(added)
+	var row remoteServerRow
+	if json.Unmarshal(added.Result, &row) != nil || row.Status != "connected" || row.Disabled {
+		t.Fatalf("add: %s", added.Result)
+	}
+	first := nextAttempt()
+	wantOK(call(owner, "servers.setColor", fmt.Sprintf(`{"id":%q,"color":"#0D9488"}`, row.ID)))
+	wantOK(call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":"Book"}`, row.ID)))
+
+	for _, bad := range []string{
+		fmt.Sprintf(`{"id":%q}`, row.ID),
+		`{"id":"not-a-uuid","enabled":false}`,
+	} {
+		invalid := call(owner, "servers.setEnabled", bad)
+		if invalid.Error == nil || invalid.Error.Code != "invalid_request" {
+			t.Fatalf("accepted invalid setEnabled %s: %+v", bad, invalid)
+		}
+	}
+	if missing := call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, testRemoteProfileID)); missing.Error == nil || missing.Error.Code != "registry_unavailable" {
+		t.Fatalf("unexpected setEnabled for unknown server: %+v", missing)
+	}
+
+	beforeOff, _ := list()
+	disabled := call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
+	wantOK(disabled)
+	if disabled.Revision <= beforeOff.Revision {
+		t.Fatalf("setEnabled(false) did not advance revision: %+v", disabled)
+	}
+	select {
+	case <-first.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turning server off did not close the active forward")
+	}
+
+	_, rows := list()
+	if len(rows) != 1 || rows[0].Status != "off" || !rows[0].Disabled || rows[0].Endpoint != nil || rows[0].Reason != nil ||
+		rows[0].ID != row.ID || rows[0].InstallationID != row.InstallationID || rows[0].DisplayName != "Book" || rows[0].Color != "#0D9488" {
+		t.Fatalf("off row mismatch: %+v", rows)
+	}
+
+	repeatOff := call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
+	wantOK(repeatOff)
+	if repeatOff.Revision != disabled.Revision {
+		t.Fatalf("repeating setEnabled(false) invalidated the list: %+v", repeatOff)
+	}
+
+	wantOK(call(owner, "servers.retry", fmt.Sprintf(`{"id":%q}`, row.ID)))
+	wantOK(call(owner, "servers.rename", fmt.Sprintf(`{"id":%q,"displayName":"Work Book"}`, row.ID)))
+	callsAfterOff := connectCalls.Load()
+
+	// Reload from disk: must stay off and make zero connection attempts.
+	registry.close()
+	registry = startRegistry()
+	time.Sleep(50 * time.Millisecond)
+	if connectCalls.Load() != callsAfterOff {
+		t.Fatalf("disabled server attempted connection after reload: %d -> %d", callsAfterOff, connectCalls.Load())
+	}
+	_, reloaded := list()
+	if len(reloaded) != 1 || reloaded[0].Status != "off" || !reloaded[0].Disabled || reloaded[0].Endpoint != nil || reloaded[0].Reason != nil ||
+		reloaded[0].ID != row.ID || reloaded[0].InstallationID != row.InstallationID || reloaded[0].DisplayName != "Work Book" || reloaded[0].Color != "#0D9488" {
+		t.Fatalf("reloaded off row mismatch: %+v", reloaded)
+	}
+
+	// Turning back on reconnects with the same row ID and installation ID.
+	enabled := call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":true}`, row.ID))
+	wantOK(enabled)
+	second := nextAttempt()
+	reconnected := waitStatus("connected")
+	if reconnected.Disabled || reconnected.Endpoint == nil || reconnected.Reason != nil ||
+		reconnected.ID != row.ID || reconnected.InstallationID != row.InstallationID ||
+		reconnected.DisplayName != "Work Book" || reconnected.Color != "#0D9488" {
+		t.Fatalf("reconnected row mismatch: %+v", reconnected)
+	}
+	afterOn, _ := list()
+	repeatOn := call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":true}`, row.ID))
+	wantOK(repeatOn)
+	if repeatOn.Revision != afterOn.Revision {
+		t.Fatalf("repeating setEnabled(true) invalidated the list: %+v", repeatOn)
+	}
+
+	// Turn off again, reload, and remove while off (never started supervisor).
+	wantOK(call(owner, "servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID)))
+	<-second.closed
+	registry.close()
+	registry = startRegistry()
+	wantOK(call(owner, "servers.remove", fmt.Sprintf(`{"id":%q}`, row.ID)))
+	_, empty := list()
+	if len(empty) != 0 {
+		t.Fatalf("expected empty list after removing off server: %+v", empty)
+	}
+}
+
+func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
+	dir := t.TempDir()
+	h, err := newHostServices(dir, "local-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseFirstClose := make(chan struct{})
+	firstClosing := make(chan struct{})
+	secondStarted := make(chan struct{})
+	var connectCalls atomic.Int32
+	connect := func(_ context.Context, _ sshProfile) (*remoteServerLink, remoteServerFailure) {
+		n := connectCalls.Add(1)
+		if n == 2 {
+			close(secondStarted)
+		}
+		return &remoteServerLink{
+			info:       remoteServerProbe{remoteServerVersion{"book", protocolVersion, "build", "laptop"}, testRemoteInstallation, testRemoteEpoch},
+			socketPath: "/tmp/fake/book",
+			exited:     make(chan struct{}),
+			close: func() {
+				if n == 1 {
+					close(firstClosing)
+					<-releaseFirstClose
+				}
+			},
+		}, remoteServerFailure{}
+	}
+	profileReader := func(_ context.Context, id string) (sshProfile, string) {
+		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
+	}
+	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate, profileReader, connect)
+	h.remoteServers = registry
+	defer func() {
+		select {
+		case <-releaseFirstClose:
+		default:
+			close(releaseFirstClose)
+		}
+		registry.close()
+	}()
+
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	call := func(method, payload string) hostResponse {
+		return h.execute(owner, hostRequest{Version: 1, ID: "rapid", Identity: &h.identity, Method: method, Payload: json.RawMessage(payload)})
+	}
+	added := call("servers.add", fmt.Sprintf(`{"profileID":%q}`, testRemoteProfileID))
+	if added.Error != nil {
+		t.Fatal(added.Error)
+	}
+	var row remoteServerRow
+	if err := json.Unmarshal(added.Result, &row); err != nil {
+		t.Fatal(err)
+	}
+
+	firstOffDone := make(chan hostResponse, 1)
+	go func() {
+		firstOffDone <- call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
+	}()
+	select {
+	case <-firstClosing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first forward did not start closing")
+	}
+
+	// A duplicate Turn Off while teardown is still running must also wait for the forward to close.
+	duplicateOffDone := make(chan hostResponse, 1)
+	go func() {
+		duplicateOffDone <- call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
+	}()
+	select {
+	case resp := <-duplicateOffDone:
+		t.Fatalf("duplicate setEnabled(false) returned before forward finished closing: %+v", resp)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Off -> On -> Off -> On while the original forward is still closing.
+	if resp := call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":true}`, row.ID)); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	secondOffDone := make(chan hostResponse, 1)
+	go func() {
+		secondOffDone <- call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, row.ID))
+	}()
+	// Wait until the intermediate Off has persisted Disabled=true before issuing the final On.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rows, code := registry.list()
+		if code == "" && len(rows) == 1 && rows[0].Disabled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("intermediate setEnabled(false) did not take effect")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if resp := call("servers.setEnabled", fmt.Sprintf(`{"id":%q,"enabled":true}`, row.ID)); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+
+	select {
+	case <-secondStarted:
+		t.Fatal("new SSH forward started before original forward finished closing")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := connectCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 connect call while first forward is still closing, got %d", got)
+	}
+
+	close(releaseFirstClose)
+	if resp := <-firstOffDone; resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	if resp := <-duplicateOffDone; resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	if resp := <-secondOffDone; resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	select {
+	case <-secondStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("final On did not connect after original forward finished closing")
 	}
 }

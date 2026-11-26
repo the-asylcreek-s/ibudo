@@ -60,6 +60,8 @@ public enum LocalControlActionAllowlist {
     "transfer.cancel",
     "settings.set",
     "settings.reset",
+    "servers.turn_on",
+    "servers.turn_off",
     "diagnostics.copy_action_context",
     "tool.nvim.open_file",
     "tool.nvim.open_file_in_ibudo",

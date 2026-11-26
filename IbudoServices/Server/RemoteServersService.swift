@@ -42,6 +42,12 @@ public actor RemoteServersService {
       returning: Empty.self)
   }
 
+  public func setEnabled(_ enabled: Bool, id: UUID, identity: ServerIdentity) async throws {
+    _ = try await client.execute(
+      method: "servers.setEnabled", payload: SetEnabled(id: id, enabled: enabled),
+      identity: identity, returning: Empty.self)
+  }
+
   public func retry(id: UUID, identity: ServerIdentity) async throws {
     _ = try await client.execute(
       method: "servers.retry", payload: Row(id: id), identity: identity, returning: Empty.self)
@@ -65,5 +71,9 @@ public actor RemoteServersService {
   private struct SetColor: Encodable {
     let id: UUID
     let color: String
+  }
+  private struct SetEnabled: Encodable {
+    let id: UUID
+    let enabled: Bool
   }
 }

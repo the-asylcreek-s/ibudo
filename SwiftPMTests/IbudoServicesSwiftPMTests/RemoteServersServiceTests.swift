@@ -41,14 +41,40 @@ final class RemoteServersServiceTests: XCTestCase {
     try await service.rename("Desk Mac", id: Stub.rowID, identity: Stub.identity)
   }
 
+  func testSetEnabledSendsServerIDAndFlagAndDecodesOffRow() async throws {
+    let service = RemoteServersService(client: .init(transport: Stub(expectedEnabled: false)))
+    try await service.setEnabled(false, id: Stub.rowID, identity: Stub.identity)
+
+    let enableService = RemoteServersService(
+      client: .init(transport: Stub(expectedEnabled: true, listOffRow: true)))
+    try await enableService.setEnabled(true, id: Stub.rowID, identity: Stub.identity)
+
+    let snapshot = try await enableService.list()
+    let row = try XCTUnwrap(snapshot.value.servers.first)
+    XCTAssertEqual(row.status, .off)
+    XCTAssertEqual(row.disabled, true)
+    XCTAssertFalse(row.isEnabled)
+    XCTAssertNil(row.reason)
+    XCTAssertNil(row.endpoint)
+  }
+
   private struct Stub: ServerServiceTransport {
     static let profileID = UUID()
     static let rowID = UUID()
     static let identity = ServerIdentity(serverID: "installation", epoch: "process")
     var expectedAddName: String?
+    var expectedEnabled: Bool?
+    var listOffRow = false
 
     private func row(named displayName: String) -> [String: Any] {
-      [
+      if listOffRow {
+        return [
+          "id": Self.rowID.uuidString, "profileID": Self.profileID.uuidString,
+          "displayName": displayName, "installationID": "remote-installation",
+          "disabled": true, "status": "off",
+        ]
+      }
+      return [
         "id": Self.rowID.uuidString, "profileID": Self.profileID.uuidString,
         "displayName": displayName, "installationID": "remote-installation",
         "status": "connected",
@@ -92,6 +118,11 @@ final class RemoteServersServiceTests: XCTestCase {
       case "servers.rename":
         XCTAssertEqual(
           payload as? [String: String], ["id": Self.rowID.uuidString, "displayName": "Desk Mac"])
+        XCTAssertNotNil(service["identity"])
+        response["result"] = [String: String]()
+      case "servers.setEnabled":
+        XCTAssertEqual(payload["id"] as? String, Self.rowID.uuidString)
+        XCTAssertEqual(payload["enabled"] as? Bool, expectedEnabled)
         XCTAssertNotNil(service["identity"])
         response["result"] = [String: String]()
       default:

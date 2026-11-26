@@ -6,8 +6,21 @@ extension BuiltInActions {
     availability: @escaping ActionAvailabilityEvaluator,
     handler: ActionHandler?,
     settingsHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
-    addServerHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil
+    addServerHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
+    setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
+    setServerEnabledHandler: AsyncActionHandler? = nil
   ) -> [ActionDescriptor] {
+    let serverTogglePayloadSchema = ActionPayloadSchema(fields: [
+      "server": ActionPayloadField(.string)
+    ])
+    let serverToggleAvailability: ActionAvailabilityEvaluator =
+      setServerEnabledAvailability ?? { _, _ in
+        if setServerEnabledHandler != nil { return .available }
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Remote servers are unavailable.",
+            diagnosticCode: "missing_remote_servers_runtime"))
+      }
     return [
       descriptor(
         id: "command_palette.open",
@@ -52,6 +65,26 @@ extension BuiltInActions {
         handler: addServerHandler.map { addServer in
           { @Sendable _, context, _ in addServer(context) }
         }
+      ),
+      descriptor(
+        id: "servers.turn_on",
+        title: "Turn On Server",
+        category: .settings,
+        context: .workspace,
+        payloadSchema: serverTogglePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: serverToggleAvailability,
+        asyncHandler: setServerEnabledHandler
+      ),
+      descriptor(
+        id: "servers.turn_off",
+        title: "Turn Off Server",
+        category: .settings,
+        context: .workspace,
+        payloadSchema: serverTogglePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: serverToggleAvailability,
+        asyncHandler: setServerEnabledHandler
       ),
     ]
   }

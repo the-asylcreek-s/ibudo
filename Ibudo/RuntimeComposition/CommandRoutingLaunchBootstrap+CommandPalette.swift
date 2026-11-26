@@ -25,6 +25,8 @@ struct RuntimeLaunchShellActionInputs {
   var workspaceServicesIdentity: @MainActor @Sendable () -> AnyHashable? = { nil }
   var openSettings: @MainActor @Sendable () -> Void = {}
   var addServer: (@MainActor @Sendable () -> Void)?
+  var setServerEnabledAvailability: ActionAvailabilityEvaluator?
+  var setServerEnabled: AsyncActionHandler?
   let copyToPasteboard: @Sendable (String) -> Void
   let needsCwdSensitiveContextPreflight: @MainActor @Sendable (ActionContextSnapshot) -> Bool
   let cwdSensitiveContext:
@@ -110,7 +112,9 @@ extension CommandRoutingLaunchBootstrap {
           runOnMainActor(addServer)
           return .succeeded(ActionDispatchReceipt(actionID: "servers.add"))
         }
-      }
+      },
+      setServerEnabledAvailability: inputs.setServerEnabledAvailability,
+      setServerEnabled: inputs.setServerEnabled
     )
   }
 
@@ -287,7 +291,9 @@ extension CommandRoutingLaunchBootstrap {
           }
           let context = rootSearchContext(snapshot)
           return RootSearchEngine().search(
-            query, rows: workspaceSwitcherRows() + actionSource.rows(context: context),
+            query,
+            rows: workspaceSwitcherRows() + remoteServerRows()
+              + actionSource.rows(context: context),
             usage: inputs.usageScoreCache.scores, context: context, limit: 50
           ).sections
         },
@@ -523,6 +529,8 @@ extension CommandRoutingLaunchBootstrap {
           attributes: ComposerActionReporting.attributes(
             request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
+      let isAppWide = RemoteServersRuntime.appWideActionIDs.contains(
+        inputs.registry.canonicalID(for: request.id))
       let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
       return try await RemoteServersRuntime.$actionTarget.withValue(target) {
         do {
@@ -534,7 +542,8 @@ extension CommandRoutingLaunchBootstrap {
             confirmation: confirmation,
             tracing: traceContext
           )
-          guard inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner else {
+          guard isAppWide || inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner
+          else {
             throw CancellationError()
           }
           if !isSecretInsertion {
