@@ -115,12 +115,12 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
-	for _, mode := range []string{"immediate", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
 			f.git("push", "--", f.remoteDir, "topic:main")
 			var merged, queued atomic.Bool
-			var merges, deletes atomic.Int32
+			var merges, deletes, readbacks atomic.Int32
 			started, release := make(chan struct{}), make(chan struct{})
 			t.Cleanup(func() {
 				select {
@@ -162,6 +162,19 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					<-release
 					merged.Store(!deferred)
 					queued.Store(deferred)
+					switch mode {
+					case "immediate", "mismatched_merge_confirmation":
+						for _, field := range []string{"state", "merged", "headRefName", "headRefOid", "headRepository", "baseRefName"} {
+							if !strings.Contains(body, field) {
+								t.Errorf("merge mutation omitted %s: %s", field, body)
+							}
+						}
+						oid := f.oid
+						if mode == "mismatched_merge_confirmation" {
+							oid = f.baseOID
+						}
+						return fixtureHTTP(200, fmt.Sprintf(`{"data":{"%s":{"pullRequest":{"id":"pr-node","state":"MERGED","merged":true,"headRefName":"topic","headRefOid":%q,"headRepository":{"nameWithOwner":"fixture/project"},"baseRefName":"main"}}}}`, operation, oid))
+					}
 					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"%s":{"pullRequest":{"id":"pr-node"}}}}`, operation))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "viewerCanEnableAutoMerge"):
 					queue, request := "null", "null"
@@ -185,6 +198,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
 					if merged.Load() {
+						readbacks.Add(1)
 						return fixtureHTTP(200, f.fixturePR("MERGED"))
 					}
 					return fixtureHTTP(200, f.fixturePR("OPEN"))
@@ -249,7 +263,14 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation":
+				wantReadbacks := int32(1)
+				if mode == "immediate" {
+					wantReadbacks = 0
+				}
+				if readbacks.Load() != wantReadbacks {
+					t.Errorf("post-write reads=%d, want %d", readbacks.Load(), wantReadbacks)
+				}
 				if done.Result == nil || done.Result.Outcome != "applied" ||
 					done.CleanupCompleted != githubMutationAllCleanup || deletes.Load() != 1 ||
 					f.git("symbolic-ref", "HEAD") != "refs/heads/main" || f.git("rev-parse", "HEAD") != f.oid ||

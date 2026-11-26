@@ -81,7 +81,7 @@ type MutationPR struct {
 	ID, State, BaseRefName, HeadRefName, HeadRefOid string
 	Mergeable, MergeStateStatus                     string
 	Number                                          int
-	IsDraft                                         bool
+	IsDraft, Merged                                 bool
 	HeadRepository                                  struct{ NameWithOwner string }
 }
 
@@ -418,21 +418,27 @@ func (c *MutationCheckout) Close(ctx context.Context, number int) (bool, string)
 	return ok && pr.Number == number && pr.State == "closed", refusal
 }
 
-func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, deferred bool) (bool, string) {
+func (c *MutationCheckout) Merge(ctx context.Context, id, oid, method string, deferred bool) (MutationPR, string) {
 	operation, inputType := "mergePullRequest", "MergePullRequestInput"
+	fields := "id state merged headRefOid headRefName headRepository { nameWithOwner } baseRefName"
 	if deferred {
 		operation, inputType = "enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput"
+		fields = "id"
 	}
 	body := map[string]any{
-		"query": "mutation($input:" + inputType + "!){" + operation + "(input:$input){pullRequest{id}}}",
+		"query": "mutation($input:" + inputType + "!){" + operation + "(input:$input){pullRequest{" + fields + "}}}",
 		"variables": map[string]any{"input": map[string]string{
 			"pullRequestId": id, "expectedHeadOid": oid, "mergeMethod": strings.ToUpper(method),
 		}},
 	}
 	var response struct {
-		Data   map[string]struct{ PullRequest struct{ ID string } }
+		Data   map[string]struct{ PullRequest MutationPR }
 		Errors []json.RawMessage
 	}
 	ok, refusal := c.mutate(ctx, "POST", "graphql", body, &response)
-	return ok && len(response.Errors) == 0 && response.Data[operation].PullRequest.ID == id, refusal
+	pr := response.Data[operation].PullRequest
+	if !ok || len(response.Errors) != 0 || pr.ID != id {
+		return MutationPR{}, refusal
+	}
+	return pr, ""
 }
