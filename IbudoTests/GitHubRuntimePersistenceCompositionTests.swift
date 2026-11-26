@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -47,6 +48,56 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let result = GitHubProductionWorkflowCoordinator.ownerReceiptPending(unresolved)
     XCTAssertEqual(result.outcome, .unresolved)
     XCTAssertEqual(result.diagnosticCode, GitHubModalCoordinator.ownerReceiptPendingCode)
+  }
+
+  func testOwnerMergeConfirmationUsesSheetFactsWithoutGitHubReads() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+    let checkout = GitRepositoryID(root: "/repo")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
+    let summary = try summary(7, repository)
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: "target", contextGeneration: 7)
+    let authority = try GitHubPullRequestMergeAuthority(
+      repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
+      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
+    let checks = try GitHubCheckSummary(counts: GitHubCheckCounts())
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let runner = GitHubProductionMergeRunner(
+      recorder: GitHubProductionCleanupRecorder(localResults: []), state: .open)
+    let queue = GitOperationQueue()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: runner, gitRunner: GitProcessCommandRunner(),
+      operationQueue: queue, operationCoordinator: coordinator,
+      runCleanup: { _ in fatalError("Unexpected cleanup") },
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
+        traceRecorder: nil),
+      ownerMutation: .init(
+        client: { _ in throw ServerServiceError.staleIdentity },
+        coordinator: coordinator, reconcile: { _ in }))
+    let service = GitHubPullRequestMutationService(
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { _ in try GitHubPullRequestDetail(summary: summary, checks: checks) },
+      readAuthority: { _ in authority })
+    production.mergeSessions["form"] = .init(
+      service: service, presentation: presentation, authority: authority,
+      cleanup: .init(
+        localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
+        pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
+      sheetDetail: GitHubPullRequestDetail(summary: summary, checks: checks))
+    production.modalCoordinator.mergeFormValues["form"] = .init(
+      method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
+    let authorization = await production.prepareMerge(.init(
+      targetID: "target", formID: "form", authority: .init(
+        binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
+        mergeAuthority: authority, checks: checks)))
+    XCTAssertEqual(authorization?.binding.checks, checks)
+    XCTAssertEqual(authorization?.binding.authorization.authority, authority)
+    let requests = await runner.requestCount
+    XCTAssertEqual(requests, 0)
   }
 
   func testQuitCancelsPollingOfAnAdmittedOwnerMutation() async throws {
@@ -633,6 +684,7 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   private let recorder: GitHubProductionCleanupRecorder
   private let state: PullRequestState
   private(set) var remoteDeleteEndpoint: String?
+  private(set) var requestCount = 0
 
   init(recorder: GitHubProductionCleanupRecorder, state: PullRequestState) {
     self.recorder = recorder
@@ -640,6 +692,7 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    requestCount += 1
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
     if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
     if query.contains("pullRequest(number:") {

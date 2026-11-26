@@ -333,11 +333,26 @@ struct GitHubOwnerMutationWorkflowTests {
         return GitHubMergeCleanupReport(progress: cleanup, steps: [])
       }, ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in })
     )
+    let oldSummary = try GitHubPullRequestSummary(
+      id: detail.summary.id, title: detail.summary.title, state: .open, isDraft: false,
+      baseRefName: detail.summary.baseRefName, headRefName: detail.summary.headRefName,
+      headObjectID: detail.summary.headObjectID, headRepositoryID: detail.summary.headRepositoryID,
+      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability,
+      mergeState: detail.summary.mergeState, url: detail.summary.url,
+      updatedAt: detail.summary.updatedAt.addingTimeInterval(-1))
+    let staleToken = await service.confirmMerge(binding)
+    let stale = await service.merge(
+      binding, confirmationID: staleToken, workingRepositoryID: checkout,
+      operationID: "stale", confirmedSummary: oldSummary)
+    #expect(stale.failure == .stalePresentation)
+    #expect(await transport.operations.isEmpty)
+    #expect(await reads.ids == [detail.summary.id])
     let token = await service.confirmMerge(binding)
     let result = await service.merge(
-      binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge")
+      binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge",
+      confirmedSummary: detail.summary)
     #expect(result.outcome == .applied)
-    #expect(await reads.ids == [detail.summary.id])
+    #expect(await reads.ids == [detail.summary.id, detail.summary.id])
     #expect(result.cleanup?.remaining == [.deleteRemoteHead])
     #expect(
       result.cleanupSteps == [

@@ -169,13 +169,14 @@ public actor GitHubPullRequestMutationService {
 
   public func merge(
     _ binding: GitHubMergeConfirmationBinding, confirmationID: GitHubConfirmationID,
-    workingRepositoryID: GitRepositoryID, operationID: String
+    workingRepositoryID: GitRepositoryID, operationID: String,
+    confirmedSummary: GitHubPullRequestSummary? = nil
   ) async -> GitHubPullRequestMutationResult {
     if !GitHubEnvironmentScope.contains(workingRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(workingRepositoryID) {
         await self.merge(
           binding, confirmationID: confirmationID, workingRepositoryID: workingRepositoryID,
-          operationID: operationID)
+          operationID: operationID, confirmedSummary: confirmedSummary)
       }
     }
     let confirmation = await confirmations.consume(confirmationID, matching: .merge(binding))
@@ -210,7 +211,7 @@ public actor GitHubPullRequestMutationService {
       return await submitToOwner(
         ownerMutation, intent: intent, id: id, checkout: workingRepositoryID,
         operationID: operationID, cleanup: cleanup,
-        validate: { await self.finalMergeFactsMatch(binding) })
+        validate: { await self.finalMergeFactsMatch(binding, confirmedSummary: confirmedSummary) })
     }
     guard (try? await readPresentation(id)) == binding.presentation,
       await finalMergeFactsMatch(binding)
@@ -372,9 +373,12 @@ public actor GitHubPullRequestMutationService {
     return Self.matches(summary, presentation)
   }
 
-  private func finalMergeFactsMatch(_ binding: GitHubMergeConfirmationBinding) async -> Bool {
+  private func finalMergeFactsMatch(
+    _ binding: GitHubMergeConfirmationBinding, confirmedSummary: GitHubPullRequestSummary? = nil
+  ) async -> Bool {
     let id = binding.presentation.pullRequestID
     guard let detail = try? await readDetail(id),
+      confirmedSummary.map({ $0 == detail.summary }) ?? true,
       Self.matches(detail.summary, binding.presentation), detail.checks == binding.checks,
       let authority = try? await readAuthority(id), authority == binding.authorization.authority
     else { return false }

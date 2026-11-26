@@ -211,12 +211,35 @@ extension GitHubProductionWorkflowCoordinator {
       let mergeAuthority = authority.mergeAuthority,
       let presentation = presentationIdentity(prepared)
     else { return }
+    let sheetDetail: GitHubPullRequestDetail?
+    if ownerMutation != nil, authority.binding.localRepositoryID.endpoint == .local {
+      let checks: GitHubCheckSummary?
+      if let projectedChecks = authority.checks {
+        checks = projectedChecks
+      } else {
+        let repositoryID = authority.binding.localRepositoryID
+        checks = try? await GitHubEnvironmentScope.withRepository(
+          repositoryID, backend: await backendProvider(repositoryID)
+        ) {
+          try await service.checks(summary.id)
+        }
+      }
+      guard let checks else {
+        modalCoordinator.failMergeLoading(
+          formID: formID, message: "GitHub checks could not be loaded. Close this dialog and Sync before trying again.")
+        return
+      }
+      sheetDetail = GitHubPullRequestDetail(summary: summary, checks: checks)
+    } else {
+      sheetDetail = nil
+    }
     let cleanup = await mergeCleanupContext(summary: summary, invocation: prepared)
+    guard !Task.isCancelled, contextIsCurrent(context) else { return }
     let mutation = pullRequestMutationService(
       presentation: presentation, authority: authority)
     mergeSessions[formID] = MergeSession(
       service: mutation, presentation: presentation,
-      authority: mergeAuthority, cleanup: cleanup)
+      authority: mergeAuthority, cleanup: cleanup, sheetDetail: sheetDetail)
     guard
       modalCoordinator.updateMerge(
         formID: formID,
@@ -251,6 +274,15 @@ extension GitHubProductionWorkflowCoordinator {
     {
       let confirmationID = await session.service.confirmMerge(retry.binding)
       return .init(binding: retry.binding, confirmationID: confirmationID)
+    }
+    if ownerMutation != nil, invocation.authority.binding.localRepositoryID.endpoint == .local {
+      guard let sheetDetail = session.sheetDetail, sheetDetail.summary == summary,
+        let binding = mergeBinding(
+          formID: invocation.formID, authority: invocation.authority,
+          checks: sheetDetail.checks, mergeAuthority: session.authority)
+      else { return nil }
+      let confirmationID = await session.service.confirmMerge(binding)
+      return .init(binding: binding, confirmationID: confirmationID)
     }
     do {
       async let detail = service.pullRequestDetail(summary.id)
@@ -297,7 +329,7 @@ extension GitHubProductionWorkflowCoordinator {
     let result = await session.service.merge(
       authorization.binding, confirmationID: authorization.confirmationID,
       workingRepositoryID: invocation.authority.binding.localRepositoryID,
-      operationID: invocation.operationID)
+      operationID: invocation.operationID, confirmedSummary: session.sheetDetail?.summary)
     if let ownerMutation, repositoryID.endpoint == .local {
       let pending = await ownerMutation.hasPending(
         invocation.authority.binding.repositoryID, checkout: repositoryID)
