@@ -234,6 +234,7 @@ struct SSHProfileExchange: Sendable {
     [
       "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
       "ssh.profiles.invalidDeletionToken", "ssh.import.preview", "ssh.credentials.profile",
+      "ssh.files.request",
     ].contains(method)
   }
 
