@@ -243,21 +243,40 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 	if i.HeadRepository == w.record.Repository && i.Head.FullRef == i.BaseRef {
 		return guardFailed
 	}
-	head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
-	if code != "" {
-		return guardFailed
+	headChanged := *guardFailed
+	headChanged.Status = "skipped"
+	if w.recovering {
+		head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
+		if code != "" {
+			return failedGitHubCleanup("github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying.")
+		}
+		if head.OID == "" {
+			return nil
+		}
+		if !strings.EqualFold(head.OID, i.Head.ObjectID) {
+			return &headChanged
+		}
 	}
-	if head.OID == "" {
-		return nil
-	}
-	if !strings.EqualFold(head.OID, i.Head.ObjectID) || head.DefaultRef == "" || head.DefaultRef == i.Head.FullRef {
+	repositoryID, defaultRef, code := w.checkout.RemoteBranchDeletionTarget(ctx, i.HeadRepository)
+	if code != "" || defaultRef == i.Head.FullRef {
 		return guardFailed
 	}
 	if !w.checkpoint(ctx, githubMutationCleanupPending, "delete_remote_head") {
 		return errGitHubCleanupCheckpoint
 	}
-	if !w.checkout.DeleteRemoteBranch(ctx, i.HeadRepository, i.Head.FullRef) {
-		return failedGitHubCleanup("github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying.")
+	if w.checkout.DeleteRemoteBranch(ctx, repositoryID, i.Head.FullRef, i.Head.ObjectID) {
+		return nil
 	}
-	return nil
+	// GitHub does not document a distinct response code for an OID mismatch.
+	// Read the ref after an unconfirmed update to distinguish a changed or absent tip.
+	head, code := w.checkout.Branch(ctx, i.HeadRepository, i.Head.FullRef)
+	if code == "" {
+		if head.OID == "" {
+			return nil
+		}
+		if !strings.EqualFold(head.OID, i.Head.ObjectID) {
+			return &headChanged
+		}
+	}
+	return failedGitHubCleanup("github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying.")
 }

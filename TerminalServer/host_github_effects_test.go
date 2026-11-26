@@ -115,12 +115,26 @@ func TestGitHubCreatePublishesAndPreservesPartialResults(t *testing.T) {
 }
 
 func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
-	for _, mode := range []string{"immediate", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
+	for _, mode := range []string{"immediate", "missing_merge_confirmation", "mismatched_merge_confirmation", "deferred", "already_queued", "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head", "already_deleted_remote_head", "resume_matching_remote_head", "resume_moved_remote_head", "resume_remote_head_read_failed", "cleanup_checkpoint_failed", "cleanup_advance_failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newGitHubWorkflowFixture(t)
+			resume := mode == "already_deleted_remote_head" || strings.HasPrefix(mode, "resume_")
 			f.git("push", "--", f.remoteDir, "topic:main")
+			if mode != "already_deleted_remote_head" {
+				f.git("push", "--", f.remoteDir, "topic:topic")
+			}
+			remoteHead := func() string {
+				return f.git("--git-dir", f.remoteDir, "for-each-ref", "--format=%(objectname)", "refs/heads/topic")
+			}
+			var newerOID string
+			if mode == "moved_remote_head" || mode == "resume_moved_remote_head" {
+				newerOID = f.git("commit-tree", f.oid+"^{tree}", "-p", f.oid, "-m", "pushed during cleanup")
+			}
+			if mode == "resume_moved_remote_head" {
+				f.git("push", "--", f.remoteDir, newerOID+":refs/heads/topic")
+			}
 			var merged, queued atomic.Bool
-			var merges, deletes atomic.Int32
+			var merges, deletes, readbacks, deletionTargets, remoteHeadReads atomic.Int32
 			started, release := make(chan struct{}), make(chan struct{})
 			t.Cleanup(func() {
 				select {
@@ -139,12 +153,41 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						return fixtureHTTP(200, `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`)
 					}
 					return fixtureHTTP(200, "[]")
-				case r.Method == "DELETE" && r.URL.Path == "/repos/fixture/project/git/refs/heads/topic":
+				case r.URL.Path == "/graphql" && strings.Contains(body, "updateRefs("):
 					deletes.Add(1)
+					if resume && remoteHeadReads.Load() == 0 {
+						t.Error("recovery dispatched deletion before reading the remote head")
+					}
+					var request struct {
+						Variables struct {
+							Input struct {
+								RepositoryID string
+								RefUpdates   []struct{ Name, BeforeOid, AfterOid string }
+							}
+						}
+					}
+					if err := json.Unmarshal([]byte(body), &request); err != nil {
+						t.Error(err)
+						return fixtureHTTP(500, "{}")
+					}
+					input := request.Variables.Input
+					if input.RepositoryID != "head-repo-node" || len(input.RefUpdates) != 1 {
+						t.Errorf("delete target: %+v", input)
+						return fixtureHTTP(500, "{}")
+					}
+					update := input.RefUpdates[0]
+					if update.Name != "refs/heads/topic" || update.BeforeOid != f.oid || update.AfterOid != strings.Repeat("0", 40) {
+						t.Errorf("conditional deletion: %+v", update)
+						return fixtureHTTP(500, "{}")
+					}
 					if mode == "unconfirmed_remote_delete" {
 						return nil, io.ErrUnexpectedEOF
 					}
-					return fixtureHTTP(204, "")
+					// Model the API's atomic compare-and-delete on the fixture remote.
+					if _, err := exec.Command("git", "--git-dir", f.remoteDir, "update-ref", "-d", update.Name, update.BeforeOid).CombinedOutput(); err != nil {
+						return fixtureHTTP(200, `{"data":{"updateRefs":null},"errors":[{"message":"Ref update rejected"}]}`)
+					}
+					return fixtureHTTP(200, `{"data":{"updateRefs":{"__typename":"UpdateRefsPayload"}}}`)
 				case r.URL.Path == "/graphql" && strings.Contains(body, "mutation("):
 					merges.Add(1)
 					if mode == "already_queued" {
@@ -162,6 +205,19 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					<-release
 					merged.Store(!deferred)
 					queued.Store(deferred)
+					switch mode {
+					case "immediate", "mismatched_merge_confirmation":
+						for _, field := range []string{"state", "merged", "headRefName", "headRefOid", "headRepository", "baseRefName"} {
+							if !strings.Contains(body, field) {
+								t.Errorf("merge mutation omitted %s: %s", field, body)
+							}
+						}
+						oid := f.oid
+						if mode == "mismatched_merge_confirmation" {
+							oid = f.baseOID
+						}
+						return fixtureHTTP(200, fmt.Sprintf(`{"data":{"%s":{"pullRequest":{"id":"pr-node","state":"MERGED","merged":true,"headRefName":"topic","headRefOid":%q,"headRepository":{"nameWithOwner":"fixture/project"},"baseRefName":"main"}}}}`, operation, oid))
+					}
 					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"%s":{"pullRequest":{"id":"pr-node"}}}}`, operation))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "viewerCanEnableAutoMerge"):
 					queue, request := "null", "null"
@@ -171,16 +227,35 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					if queued.Load() {
 						request = `{"mergeMethod":"SQUASH"}`
 					}
-					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequest":{"baseRefName":"main","viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s}}}}`, queue, request))
-				case r.URL.Path == "/graphql" && strings.Contains(body, "statusCheckRollup"):
-					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","squashMergeAllowed":true,"pullRequest":{"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}}}}}`, f.oid))
+					if !strings.Contains(body, "statusCheckRollup") { // Deferred reconciliation.
+						return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequest":{"baseRefName":"main","viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s}}}}`, queue, request))
+					}
+					pr := strings.TrimSuffix(f.fixturePR("OPEN"), "}}}}")
+					pr += fmt.Sprintf(`,"viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s,
+						"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}},"squashMergeAllowed":true}}}`, queue, request, f.oid)
+					return fixtureHTTP(200, pr)
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
-					if mode == "moved_remote_head" && strings.Contains(body, "refs/heads/topic") {
-						return fixtureHTTP(200, f.fixtureBranch(f.baseOID))
+					if strings.Contains(body, "refs/heads/topic") {
+						remoteHeadReads.Add(1)
+						if mode == "resume_remote_head_read_failed" {
+							return fixtureHTTP(200, `{"errors":[{"message":"Remote ref lookup failed"}]}`)
+						}
+						return fixtureHTTP(200, f.fixtureBranch(remoteHead()))
 					}
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
+				case r.URL.Path == "/graphql" && strings.Contains(body, "defaultBranchRef"):
+					deletionTargets.Add(1)
+					if mode == "moved_remote_head" {
+						f.git("push", "--", f.remoteDir, newerOID+":refs/heads/topic")
+					}
+					defaultBranch := "main"
+					if mode == "default_remote_head" {
+						defaultBranch = "topic"
+					}
+					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","id":"head-repo-node","owner":{"login":"fixture"},"defaultBranchRef":{"name":%q}}}}`, defaultBranch))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
-					if merged.Load() {
+					if resume || merged.Load() {
+						readbacks.Add(1)
 						return fixtureHTTP(200, f.fixturePR("MERGED"))
 					}
 					return fixtureHTTP(200, f.fixturePR("OPEN"))
@@ -191,6 +266,47 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 			}
 			h, repo := f.host("epoch", false)
 			scope := githubMutationScope{repo.Root, repo.Token, "merge"}
+			if resume {
+				ctx := context.Background()
+				f.seed(h, scope.OperationID, "merge", githubMutationIntent{
+					Version: 1, PullRequestNumber: 7, BaseRef: "refs/heads/main", MergeMode: "immediate", MergeMethod: "squash",
+					Head: githubMutationRef{"refs/heads/topic", f.oid}, HeadRepository: "fixture/project",
+					Cleanup: githubMutationCleanup{DeleteRemoteHead: true}, DispatchStep: "delete_remote_head",
+				}, githubMutationCleanupPending)
+				fixtureStatus(t, fixtureMutationRPC(t, h, ctx, "recover", scope, githubMutationInput{}))
+				done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+				wantDeletes := int32(0)
+				if mode == "resume_matching_remote_head" {
+					wantDeletes = 1
+				}
+				wantHead := newerOID
+				if mode == "resume_remote_head_read_failed" {
+					wantHead = f.oid
+				}
+				if done.Result.Outcome != "applied" || merges.Load() != 0 ||
+					remoteHeadReads.Load() != 1 || deletes.Load() != wantDeletes || remoteHead() != wantHead {
+					t.Fatalf("resumed deletion: %+v, tip reads=%d, writes=%d, remote head=%q", done.Result, remoteHeadReads.Load(), deletes.Load(), remoteHead())
+				}
+				switch mode {
+				case "resume_moved_remote_head", "resume_remote_head_read_failed":
+					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: "skipped",
+						Code: "github_cleanup_remote_head_changed", Message: "The remote branch changed before deletion."}
+					if mode == "resume_remote_head_read_failed" {
+						want.Status = "failed"
+						want.Code = "github_cleanup_remote_delete_failed"
+						want.Message = "Remote branch deletion was not confirmed. Refresh before retrying."
+					}
+					issues := done.Result.CleanupIssues
+					if !done.Result.CleanupIncomplete || done.CleanupCompleted != 0 || len(issues) != 1 || issues[0] != want {
+						t.Fatalf("remote cleanup receipt: %+v, completed=%d", done.Result, done.CleanupCompleted)
+					}
+				default:
+					if done.Result.CleanupIncomplete || done.CleanupCompleted != githubMutationDeletedRemote {
+						t.Fatalf("resumed deletion incomplete: %+v, completed=%d", done.Result, done.CleanupCompleted)
+					}
+				}
+				return
+			}
 			m := &githubMergeInput{BaseRef: "refs/heads/main", Mode: "deferred", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}
 			if !deferred {
 				m.Mode = "immediate"
@@ -245,18 +361,28 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				t.Fatalf("merge dispatches: %d", merges.Load())
 			}
 			switch mode {
-			case "immediate":
+			case "immediate", "missing_merge_confirmation", "mismatched_merge_confirmation":
+				wantReadbacks := int32(1)
+				if mode == "immediate" {
+					wantReadbacks = 0
+				}
+				if readbacks.Load() != wantReadbacks {
+					t.Errorf("post-write reads=%d, want %d", readbacks.Load(), wantReadbacks)
+				}
 				if done.Result == nil || done.Result.Outcome != "applied" ||
 					done.CleanupCompleted != githubMutationAllCleanup || deletes.Load() != 1 ||
 					f.git("symbolic-ref", "HEAD") != "refs/heads/main" || f.git("rev-parse", "HEAD") != f.oid ||
-					f.git("for-each-ref", "refs/heads/topic") != "" {
-					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d", done, done.Result, deletes.Load())
+					f.git("for-each-ref", "refs/heads/topic") != "" || remoteHead() != "" {
+					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d, remote head=%q", done, done.Result, deletes.Load(), remoteHead())
+				}
+				if deletionTargets.Load() != 1 || remoteHeadReads.Load() != 0 {
+					t.Fatalf("remote reads: metadata=%d tip=%d, want 1, 0", deletionTargets.Load(), remoteHeadReads.Load())
 				}
 			case "deferred":
 				if done.Result == nil || done.Result.Outcome != "queued" || deletes.Load() != 0 || done.CleanupCompleted != 0 {
 					t.Fatalf("queue receipt: %+v %+v", done, done.Result)
 				}
-			case "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete":
+			case "dirty_worktree", "moved_remote_head", "unconfirmed_remote_delete", "default_remote_head":
 				if done.Result == nil || done.Result.Outcome != "applied" || !done.Result.CleanupIncomplete {
 					t.Fatalf("cleanup failure did not finish the merge: %+v %+v", done, done.Result)
 				}
@@ -270,17 +396,21 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						t.Fatalf("missing switch or local deletion diagnostics: %+v", issues)
 					}
 				} else {
-					var wantDeletes int32
-					code, message := "github_cleanup_remote_head_changed", "The remote branch changed before deletion."
-					if mode == "unconfirmed_remote_delete" {
-						wantDeletes = 1
+					wantDeletes, wantOID := int32(1), f.oid
+					status, code, message := "failed", "github_cleanup_remote_head_changed", "The remote branch changed before deletion."
+					switch mode {
+					case "moved_remote_head":
+						status, wantOID = "skipped", newerOID
+					case "default_remote_head":
+						wantDeletes = 0
+					case "unconfirmed_remote_delete":
 						code, message = "github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying."
 					}
-					if done.CleanupCompleted != githubMutationSwitchedBranch|githubMutationDeletedLocal || deletes.Load() != wantDeletes {
-						t.Fatalf("remote cleanup effect or prior progress: %+v, deletes=%d", done, deletes.Load())
+					if done.CleanupCompleted != githubMutationSwitchedBranch|githubMutationDeletedLocal || deletes.Load() != wantDeletes || remoteHead() != wantOID {
+						t.Fatalf("remote cleanup effect or prior progress: %+v, deletes=%d, remote head=%q", done, deletes.Load(), remoteHead())
 					}
 					issues := done.Result.CleanupIssues
-					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: "failed", Code: code, Message: message}
+					want := githubMutationCleanupIssue{Step: "delete_remote_head", Status: status, Code: code, Message: message}
 					if len(issues) != 1 || issues[0] != want {
 						t.Fatalf("remote cleanup diagnostics: %+v", issues)
 					}
@@ -307,6 +437,123 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d", recovered, recovered.Result, merges.Load(), deletes.Load())
 				}
+			}
+		})
+	}
+}
+
+func TestGitHubMergeWorkerAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		name, field, replacement, rules, failure string
+	}{
+		{name: "authorized"},
+		{name: "closed", field: "state", replacement: `"CLOSED"`, failure: "stale_context"},
+		{name: "draft", field: "isDraft", replacement: "true", failure: "stale_context"},
+		{name: "head_oid", field: "headRefOid", replacement: `"changed"`, failure: "stale_context"},
+		{name: "head_ref", field: "headRefName", replacement: `"changed"`, failure: "stale_context"},
+		{name: "head_repo", field: "headRepository", replacement: `{"nameWithOwner":"other/project"}`, failure: "stale_context"},
+		{name: "base_ref", field: "baseRefName", replacement: `"elsewhere"`, failure: "stale_context"},
+		{name: "wrong_last_oid", field: "commits", replacement: `{"nodes":[{"commit":{"oid":"changed"}}]}`, failure: "merge_not_authorized"},
+		{name: "checks_turn_pending_during_rules", failure: "merge_not_authorized"},
+		{name: "pending_checks", field: "commits", replacement: `{"nodes":[{"commit":{"oid":"FIXTURE_OID","statusCheckRollup":{"state":"PENDING"}}}]}`, failure: "merge_not_authorized"},
+		{name: "method_disabled", field: "squashMergeAllowed", replacement: "false", failure: "merge_not_authorized"},
+		{name: "conflicts", field: "mergeable", replacement: `"CONFLICTING"`, failure: "merge_not_authorized"},
+		{name: "blocked", field: "mergeStateStatus", replacement: `"BLOCKED"`, failure: "merge_not_authorized"},
+		{name: "missing_queue_field", field: "mergeQueueEntry", failure: "mergeQueueAuthorityUnavailable"},
+		{name: "auto_merge_enabled", field: "autoMergeRequest", replacement: `{"mergeMethod":"SQUASH"}`, failure: "merge_not_authorized"},
+		{name: "queue_entry", field: "mergeQueueEntry", replacement: `{"id":"entry","state":"QUEUED"}`, failure: "merge_not_authorized"},
+		{name: "queue", field: "mergeQueue", replacement: `{"configuration":{"mergeMethod":"SQUASH"}}`, failure: "merge_not_authorized"},
+		{name: "rules_disallow_method", rules: `[{"type":"pull_request","parameters":{"allowed_merge_methods":["merge"]}}]`, failure: "merge_not_authorized"},
+		{name: "rules_require_queue", rules: `[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]`, failure: "mergeQueueAuthorityUnavailable"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newGitHubWorkflowFixture(t)
+			var reads, rules, writes atomic.Int32
+			f.transport = func(r *http.Request) (*http.Response, error) {
+				body := fixtureJSON(r)
+				switch {
+				case r.URL.Path == "/repos/fixture/project/rules/branches/main":
+					rules.Add(1)
+					if test.rules != "" {
+						return fixtureHTTP(200, test.rules)
+					}
+					return fixtureHTTP(200, "[]")
+				case r.URL.Path == "/graphql" && strings.Contains(body, "mutation("):
+					writes.Add(1)
+					if !strings.Contains(body, `"expectedHeadOid":"`+f.oid+`"`) {
+						t.Errorf("write omitted expected head: %s", body)
+					}
+					return fixtureHTTP(200, `{"data":{"mergePullRequest":{"pullRequest":{"id":"pr-node"}}}}`)
+				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
+					if writes.Load() != 0 {
+						return fixtureHTTP(200, f.fixturePR("MERGED"))
+					}
+					if reads.Add(1) == 1 {
+						return fixtureHTTP(200, f.fixturePR("OPEN")) // Admission.
+					}
+					var snapshot struct {
+						Data struct {
+							Repository map[string]json.RawMessage
+						}
+					}
+					if err := json.Unmarshal([]byte(f.fixturePR("OPEN")), &snapshot); err != nil {
+						t.Error(err)
+						return fixtureHTTP(500, "{}")
+					}
+					repository := snapshot.Data.Repository
+					var pr map[string]json.RawMessage
+					if err := json.Unmarshal(repository["pullRequest"], &pr); err != nil {
+						t.Error(err)
+						return fixtureHTTP(500, "{}")
+					}
+					pr["isDraft"] = json.RawMessage("false")
+					if strings.Contains(body, "viewerCanEnableAutoMerge") {
+						pr["viewerCanEnableAutoMerge"] = json.RawMessage("true")
+						for _, key := range []string{"mergeQueue", "mergeQueueEntry", "autoMergeRequest"} {
+							pr[key] = json.RawMessage("null")
+						}
+					}
+					if strings.Contains(body, "statusCheckRollup") {
+						repository["squashMergeAllowed"] = json.RawMessage("true")
+						state := "SUCCESS"
+						if test.name == "checks_turn_pending_during_rules" && rules.Load() != 0 {
+							state = "PENDING"
+						}
+						pr["commits"] = json.RawMessage(fmt.Sprintf(`{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":{"state":%q}}}]}`, f.oid, state))
+					}
+					if _, present := repository[test.field]; present {
+						repository[test.field] = json.RawMessage(test.replacement)
+					}
+					if _, present := pr[test.field]; present {
+						if test.replacement == "" {
+							delete(pr, test.field)
+						} else {
+							pr[test.field] = json.RawMessage(strings.ReplaceAll(test.replacement, "FIXTURE_OID", f.oid))
+						}
+					}
+					repository["pullRequest"], _ = json.Marshal(pr)
+					response, _ := json.Marshal(snapshot)
+					return fixtureHTTP(200, string(response))
+				default:
+					t.Errorf("unexpected GitHub request: %s %s", r.URL.Path, body)
+					return fixtureHTTP(500, "{}")
+				}
+			}
+			h, repo := f.host("epoch", false)
+			scope := githubMutationScope{repo.Root, repo.Token, "authorize"}
+			input := githubMutationInput{Kind: "merge", Number: 7, ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
+				Merge: &githubMergeInput{BaseRef: "refs/heads/main", Mode: "immediate", Method: "squash", HeadRepository: "fixture/project", Head: githubMutationRef{"refs/heads/topic", f.oid}}}
+			fixtureStatus(t, fixtureMutationRPC(t, h, context.Background(), "begin", scope, input))
+			done := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
+			if test.failure == "" {
+				if done.Result.Outcome != "applied" || writes.Load() != 1 {
+					t.Fatalf("authorized merge: %+v, writes=%d", done.Result, writes.Load())
+				}
+			} else if done.Result.Outcome != "not_applied" || done.Result.Failure != test.failure || writes.Load() != 0 {
+				t.Fatalf("guard result: %+v, writes=%d", done.Result, writes.Load())
+			}
+			if reads.Load() != 2 || rules.Load() != 1 {
+				t.Fatalf("pre-write reads including admission: GraphQL=%d, REST=%d; want 2, 1", reads.Load(), rules.Load())
 			}
 		})
 	}

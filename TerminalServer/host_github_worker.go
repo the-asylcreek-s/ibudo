@@ -80,6 +80,7 @@ type githubMutationWorker struct {
 	host              *hostServices
 	checkout          *gitrepository.GitHubMutationCheckout
 	record            githubMutationRecord
+	recovering        bool
 	alternateCheckout bool
 }
 
@@ -134,7 +135,15 @@ func (h *hostServices) applyGitHubMutation(ctx context.Context, checkout *gitrep
 
 func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *githubCloseInput) {
 	i := w.record.Intent
-	pr, code := w.checkout.PullRequest(ctx, i.PullRequestNumber)
+	var pr gitrepository.GitHubMutationPR
+	var snapshot gitrepository.GitHubMutationMergeSnapshot
+	var code string
+	if w.record.Kind == "merge" {
+		snapshot, code = w.checkout.MergeSnapshot(ctx, i.PullRequestNumber, shortGitHubRef(i.BaseRef))
+		pr = snapshot.MutationPR
+	} else {
+		pr, code = w.checkout.PullRequest(ctx, i.PullRequestNumber)
+	}
 	if code != "" {
 		w.refuse(ctx, code)
 		return
@@ -153,7 +162,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 			w.refuse(ctx, "stale_context")
 			return
 		}
-		authority, code := w.checkout.MergeAuthority(ctx, pr.Number, pr.BaseRefName, i.MergeMethod)
+		authority, code := snapshot.MergeAuthority(i.MergeMethod)
 		if code != "" {
 			w.refuse(ctx, code)
 			return
@@ -170,7 +179,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 		} else {
 			allowed = authority.MergeQueue == nil && authority.AutoMergeRequest == nil && authority.MergeQueueEntry == nil &&
 				pr.Mergeable == "MERGEABLE" && pr.MergeStateStatus == "CLEAN" &&
-				w.checkout.OrdinaryMergeAllowed(ctx, pr.Number, pr.HeadRefOid, i.MergeMethod)
+				snapshot.OrdinaryMergeAllowed(i.MergeMethod)
 		}
 		if !allowed {
 			w.refuse(ctx, "merge_not_authorized")
@@ -180,28 +189,36 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 	if !w.checkpoint(ctx, githubMutationDispatch, w.record.Kind) {
 		return
 	}
-	var ok bool
-	var refusal string
 	if w.record.Kind == "close" {
-		ok, refusal = w.checkout.Close(ctx, pr.Number)
-	} else {
-		ok, refusal = w.checkout.Merge(ctx, pr.ID, pr.HeadRefOid, i.MergeMethod, i.MergeMode == "deferred")
+		ok, refusal := w.checkout.Close(ctx, pr.Number)
+		switch {
+		case refusal != "":
+			w.refuse(ctx, refusal)
+		case !ok:
+			w.reconcile(ctx)
+		default:
+			w.completeGitHubClose(ctx, pr.Number)
+		}
+		return
 	}
+	confirmation, refusal := w.checkout.Merge(ctx, pr.ID, pr.HeadRefOid, i.MergeMethod, i.MergeMode == "deferred")
 	if refusal != "" {
 		w.refuse(ctx, refusal)
 		return
 	}
-	if !ok || i.MergeMode == "deferred" {
+	if confirmation.ID == "" || i.MergeMode == "deferred" {
 		w.reconcile(ctx)
 		return
 	}
-	if w.record.Kind == "close" {
-		w.completeGitHubClose(ctx, pr.Number)
+	if !w.checkpoint(ctx, githubMutationConfirmed, "") {
 		return
 	}
-	if w.checkpoint(ctx, githubMutationConfirmed, "") {
-		w.reconcile(ctx)
+	if confirmation.State == "MERGED" && confirmation.Merged && matchesGitHubHead(confirmation, *i) &&
+		"refs/heads/"+confirmation.BaseRefName == i.BaseRef {
+		w.finishMerge(ctx, pr.Number)
+		return
 	}
+	w.reconcile(ctx)
 }
 
 func (w *githubMutationWorker) completeGitHubClose(ctx context.Context, number int) {
