@@ -697,6 +697,12 @@ use their own protocol.
   of at most 255 bytes without control characters. `collision` is `keepBoth`,
   `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
   may be in flight.
+- An ordinary `begin` receipt also includes `destinationIdentity {device,inode}`,
+  two unsigned 64-bit integers identifying the pinned directory. A batch sends
+  the first receipt's identity with each later `begin` in `destinationIdentity`.
+  If the directory is missing or has a different identity, `begin` returns
+  `stale_destination` before creating a partial. Omitting the identity allows
+  each upload to open the current directory independently.
 - `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
   exact received offset, up to the declared size. After an interrupted response,
   use `status {id}` to recover that offset before deciding whether to resend.
@@ -729,10 +735,11 @@ the same installation and epoch as its ordinary terminal.
   `{id,state:"staging",directory}`. Kind is `png` with count 1 or `files` with
   count 1–32. The server creates a private mode-0700 batch directory under
   `os.TempDir()/ibudo-paste`, itself mode 0700.
-- A staged `files.upload.begin` sends `stageID` instead of `directory` and uses
-  `keepBoth` on the original terminal. The batch accepts up to 32 files and 256
-  MiB total. A PNG batch accepts one `image.png` up to 64 MiB. The 32 KiB
-  chunks and eight in-flight uploads are shared with picked-file transfers.
+- A staged `files.upload.begin` sends `stageID`, omits `directory` and
+  `destinationIdentity`, and uses `keepBoth` on the original terminal. The batch
+  accepts up to 32 files and 256 MiB total. A PNG batch accepts one `image.png`
+  up to 64 MiB. The 32 KiB chunks and eight in-flight uploads are shared with
+  picked-file transfers.
 - `files.paste.finish {id,disposition:"keep"}` seals a complete batch and
   returns `{id,state:"sealed"}`. Only then may the viewer paste the committed
   paths. Repeating keep returns the same state and preserves its seal time.

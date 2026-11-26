@@ -28,6 +28,11 @@ public struct HostFileUpload: Sendable {
     public let source: String
   }
 
+  public struct DestinationIdentity: Codable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+  }
+
   public func destination() async throws -> Destination {
     let result: Destination = try await call("destination", TerminalID(terminalID: terminalID))
     guard Self.validPath(result.home),
@@ -39,18 +44,23 @@ public struct HostFileUpload: Sendable {
 
   public func upload(
     _ file: SSHLocalUploadFile, to directory: String, policy: SSHFileUploadCollisionPolicy,
+    destinationIdentity: DestinationIdentity? = nil,
+    onBegin: @escaping @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     try await upload(
       .local(file), directory: directory, policy: policy,
+      destinationIdentity: destinationIdentity, onBegin: onBegin,
       isCurrent: isCurrent, progress: progress, finalizing: finalizing)
   }
 
   private func upload(
     _ reader: SSHFileCopyReader, directory: String, stageID: String? = nil,
     policy: SSHFileUploadCollisionPolicy,
+    destinationIdentity: DestinationIdentity? = nil,
+    onBegin: @MainActor @Sendable (DestinationIdentity) -> Void = { _ in },
     isCurrent: @MainActor @Sendable () -> Bool,
     progress: @Sendable (Int64) async -> Void,
     finalizing: @Sendable () async -> Void
@@ -62,7 +72,7 @@ public struct HostFileUpload: Sendable {
     try await reader.validate()
     let request = Begin(
       terminalID: terminalID, directory: stageID == nil ? directory : nil, stageID: stageID,
-      name: reader.basename,
+      destinationIdentity: destinationIdentity, name: reader.basename,
       size: reader.size, collision: policy)
     do {
       // Retain the operation ID if cancellation arrives while begin is replying.
@@ -70,6 +80,7 @@ public struct HostFileUpload: Sendable {
       guard UUID(uuidString: begin.id) != nil else { throw SSHFileUploadError.protocolFailure }
       do {
         try check(begin, id: begin.id, size: reader.size, state: "staging", received: 0)
+        if let identity = begin.destinationIdentity { await onBegin(identity) }
         var offset: Int64 = 0
         var digest = SHA256()
         while offset < reader.size {
@@ -212,7 +223,8 @@ public struct HostFileUpload: Sendable {
   private static func remoteError(_ code: String) -> SSHFileUploadError {
     switch code {
     case "terminal_unavailable": .staleSession
-    case "invalid_destination", "stale_destination", "destination_is_directory": .invalidDestination
+    case "invalid_destination", "destination_is_directory": .invalidDestination
+    case "stale_destination": .staleDestination
     case "write_failed", "publish_failed": .writeFailed
     case "digest_mismatch": .checksumMismatch
     default: .remote(code)
@@ -224,6 +236,7 @@ public struct HostFileUpload: Sendable {
     let terminalID: String
     let directory: String?
     let stageID: String?
+    let destinationIdentity: DestinationIdentity?
     let name: String
     let size: Int64
     let collision: SSHFileUploadCollisionPolicy
@@ -239,6 +252,7 @@ public struct HostFileUpload: Sendable {
     let id, state: String
     let size, received: Int64
     let path, error: String?
+    let destinationIdentity: DestinationIdentity?
   }
 }
 

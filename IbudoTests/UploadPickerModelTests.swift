@@ -19,6 +19,38 @@ final class UploadPickerModelTests: XCTestCase {
     XCTAssertEqual(model.results.first?.error, .cancelled)
   }
 
+  func testReplacedDestinationStopsTheBatch() async throws {
+    var attempts: [String] = []
+    let model = model(transfer: { file, destination, _, _, _, _ in
+      attempts.append(file.name)
+      if file.name == "b" { throw SSHFileUploadError.staleDestination }
+      return SSHFileUploadResult(
+        outcome: .uploaded, basename: file.name, path: destination + "/" + file.name,
+        bytes: file.size)
+    })
+    model.target.endpoint = .forwarded(pane)
+    _ = try XCTUnwrap(model.startTransfer(
+      files: [entry("/a"), entry("/b"), entry("/c")], destination: "/remote", policy: .replace))
+    await finish(model)
+    XCTAssertEqual(attempts, ["a", "b"])
+    XCTAssertEqual(model.results.map(\.result?.outcome), [.uploaded, nil, nil])
+    XCTAssertEqual(model.results.map(\.error), [nil, .staleDestination, .cancelled])
+    XCTAssertTrue(model.retryable.isEmpty)
+  }
+
+  func testReplacedDestinationDisablesRetryOfEarlierFailures() async throws {
+    let model = model(transfer: { file, _, _, _, _, _ in
+      if file.name == "a" { throw SSHFileUploadError.remote("timed out") }
+      throw SSHFileUploadError.staleDestination
+    })
+    model.target.endpoint = .forwarded(pane)
+    _ = try XCTUnwrap(model.startTransfer(
+      files: [entry("/a"), entry("/b")], destination: "/remote", policy: .replace))
+    await finish(model)
+    XCTAssertTrue(model.results.first?.canRetry == true)
+    XCTAssertTrue(model.retryable.isEmpty)
+  }
+
   func testRemoteFolderErrorsExplainRecoveryAndPreventCopyUntilValid() async {
     for (failure, expected) in [
       (

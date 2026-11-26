@@ -81,7 +81,9 @@ public final class UploadPickerModel {
       && target.children[target.folder] != nil && target.errors[target.folder] == nil
   }
   public var retryable: [UploadPickerResult] {
-    results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
+    // A retry reuses the batch's pinned destination, which a stale result shows is gone.
+    guard !results.contains(where: { $0.error == .staleDestination }) else { return [] }
+    return results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
   }
   public func label(_ endpoint: UploadPickerEndpoint) -> String {
     endpoint == .local ? "This Mac" : sessions.first { $0.id == endpoint.paneID }?.label ?? "SSH"
@@ -264,7 +266,9 @@ public final class UploadPickerModel {
           .outcome, batch: batch, session: session, file: file, attempt: attempt,
           bytes: result?.bytes ?? attemptTransferred, result: result, error: failure,
           started: attemptStarted)
-        if failure == .staleSession || failure == .unconfirmed { batchTask?.cancel() }
+        if failure == .staleSession || failure == .unconfirmed || failure == .staleDestination {
+          batchTask?.cancel()
+        }
       }
       running = false
       cancelling = false

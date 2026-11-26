@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -165,6 +166,12 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 type uploadBegin struct {
 	TerminalID, Directory, StageID, Name, Collision string
 	Size                                            *int64
+	DestinationIdentity                             *uploadDirectoryIdentity
+}
+
+type uploadDirectoryIdentity struct {
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
 }
 
 func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, string) {
@@ -177,7 +184,7 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	default:
 		return nil, "invalid_request"
 	}
-	if req.StageID != "" && (req.Directory != "" || req.Collision != "keepBoth") {
+	if req.StageID != "" && (req.Directory != "" || req.Collision != "keepBoth" || req.DestinationIdentity != nil) {
 		return nil, "invalid_request"
 	}
 	x := &h.uploads
@@ -202,6 +209,7 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	var batch *hostPasteBatch
 	var root *os.Root
 	var directory string
+	var destinationIdentity *uploadDirectoryIdentity
 	if req.StageID != "" {
 		var code string
 		batch, root, code = x.openStagedUpload(req, term, directOwner)
@@ -210,13 +218,32 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		}
 		directory, req.Directory = root.Name(), root.Name()
 	} else {
+		// Within a batch, a folder that vanished mid-batch is the same staleness as a replaced one.
+		missing := "invalid_destination"
+		if req.DestinationIdentity != nil {
+			missing = "stale_destination"
+		}
 		directory = resolveUploadDirectory(req.Directory)
-		if directory == "" || insideHostPasteRoot(directory) {
+		if directory == "" {
+			return nil, missing
+		}
+		if insideHostPasteRoot(directory) {
 			return nil, "invalid_destination"
 		}
 		root, err = os.OpenRoot(req.Directory)
 		if err != nil {
-			return nil, "invalid_destination"
+			return nil, missing
+		}
+		info, err := root.Stat(".")
+		if err != nil {
+			root.Close()
+			return nil, missing
+		}
+		stat := info.Sys().(*syscall.Stat_t)
+		destinationIdentity = &uploadDirectoryIdentity{Device: uint64(stat.Dev), Inode: stat.Ino}
+		if expected := req.DestinationIdentity; expected != nil && *expected != *destinationIdentity {
+			root.Close()
+			return nil, "stale_destination"
 		}
 	}
 	partial := ".ibudo-upload-" + id + ".partial"
@@ -249,7 +276,10 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 		}
 		x.remove(u)
 	})
-	return u.receipt, ""
+	return struct {
+		uploadReceipt
+		DestinationIdentity *uploadDirectoryIdentity `json:"destinationIdentity,omitempty"`
+	}{u.receipt, destinationIdentity}, ""
 }
 
 func validUploadName(name string) bool {

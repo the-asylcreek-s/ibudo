@@ -47,6 +47,8 @@ extension SSHFileUploadError {
       "Could not write the destination file. Check disk space and write permission."
     case .checksumMismatch: "The copied file did not match the source."
     case .invalidDestination: "Choose an absolute destination folder."
+    case .staleDestination:
+      "The destination folder was replaced. Check its contents before copying again."
     case .helperUnavailable: "Remote helper is unavailable. Retry when the connection is ready."
     case .staleSession: "Connection ended or was replaced. Reopen the picker to choose a session."
     case .protocolFailure: "The remote helper returned an invalid response."
