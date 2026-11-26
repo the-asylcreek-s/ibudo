@@ -78,6 +78,13 @@ public actor GitHubOwnerMutationWorkflow {
       attempt = Attempt(owner: owner, operationID: operationID, checkout: checkout, intent: intent)
     }
 
+    // The owner takes its own lease and rechecks the mutation guards before dispatch.
+    if let scope = ServerGitOperationScope.current, scope.binding.repositoryID == checkout,
+      scope.binding.identity.serverID == attempt.owner.ownerIdentity.serverID
+    {
+      await scope.releaseLease()
+    }
+    try Task.checkCancellation()
     let status: ServerGitHubMutationStatus
     do {
       status = try await attempt.owner.begin(

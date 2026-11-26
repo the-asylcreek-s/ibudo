@@ -175,6 +175,11 @@ actor GitHubOwnerStub: ServerServiceTransport {
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
   private var finishedOperation = false
+  private var beforeBegin: (@Sendable (String) async -> Void)?
+
+  func inspectBegin(_ inspect: @escaping @Sendable (String) async -> Void) {
+    beforeBegin = inspect
+  }
 
   func finishOperation() { finishedOperation = true }
   func restart() { epoch = "new-epoch" }
@@ -240,6 +245,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
       operations.append("\(method):\(operation)")
       switch method {
       case "github.mutation.begin":
+        await beforeBegin?(operation)
         if dropBegin && (!loseFirstReceipt || operations.count == 1) {
           throw ServerServiceError.disconnected
         }

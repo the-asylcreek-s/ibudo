@@ -4,6 +4,54 @@ import Testing
 @testable import IbudoServices
 
 struct GitHubOwnerMutationWorkflowTests {
+  @Test(arguments: [false, true])
+  func beginReleasesTheCallerLeaseAndAllowsLaterGitCommands(replay: Bool) async throws {
+    let transport = GitHubOwnerStub(dropBegin: replay, loseFirstReceipt: replay)
+    let owner = try await makeGitHubOwnerService(transport)
+    let workflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: emptyCoordinator(), reconcile: { _ in })
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let checkout = GitRepositoryID(root: "/repo")
+    let intent = ownerCloseIntent(number: 7)
+    if replay {
+      await #expect(throws: ServerGitHubService.Failure.self) {
+        _ = try await workflow.submit(
+          intent, repository: repository, checkout: checkout, operationID: "original")
+      }
+    }
+
+    let gitTransport = GitServerStub(root: checkout.root, serverID: "owner")
+    let git = ServerGitService(client: ServerServiceClient(transport: gitTransport))
+    let binding = try await git.binding(for: checkout)
+    let backend = GitHubRemoteBackend(server: git, binding: binding, forwardedGitHub: owner)
+    let runner = GitHubRoutingGitRunner()
+    let readStatus: @Sendable () async -> Bool = {
+      let result = await runner.run(.init(
+        repoRoot: checkout.root, repositoryID: checkout, arguments: ["status"], timeout: 10,
+        requestID: GitRequestID("status")))
+      return result.succeeded
+    }
+    await transport.inspectBegin { operationID in
+      #expect(operationID == (replay ? "original" : "submit"))
+      let counts = await gitTransport.counts()
+      #expect(counts.acquires == 1)
+      #expect(counts.releases == 1)
+    }
+    try await GitHubEnvironmentScope.withRepository(checkout, backend: backend) {
+      if replay { try #require(await readStatus()) }
+      let receipt = try await workflow.submit(
+        intent, repository: repository, checkout: checkout, operationID: "submit",
+        validate: {
+          #expect(!replay)
+          return await readStatus()
+        })
+      #expect(receipt.result?.outcome == .applied)
+      try #require(await readStatus())
+      #expect(await gitTransport.counts().acquires == 2)
+    }
+    #expect(await gitTransport.counts().releases == 2)
+  }
+
   @Test
   func ambiguousSubmissionKeepsItsOwnerAndIDAcrossDifferentAttempts() async throws {
     let transport = GitHubOwnerStub(loseFirstReceipt: true)

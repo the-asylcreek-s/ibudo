@@ -208,6 +208,35 @@ func (f *githubWorkflowFixture) seed(h *hostServices, id, kind string, intent gi
 	}
 }
 
+func TestGitHubMutationBeginRefusesHeldViewerGitLease(t *testing.T) {
+	f := newGitHubWorkflowFixture(t)
+	f.transport = func(r *http.Request) (*http.Response, error) {
+		t.Errorf("busy admission reached GitHub: %s %s", r.Method, r.URL.Path)
+		return fixtureHTTP(500, "{}")
+	}
+	h, repo := f.host("original", false)
+	lease := gitLease(t, h.git, repo, "viewer")
+	scope := githubMutationScope{repo.Root, repo.Token, "close"}
+	ctx := context.Background()
+	reply := fixtureMutationRPC(t, h, ctx, "begin", scope, f.closeInput())
+	if reply.Error == nil || reply.Error.Code != "busy" {
+		t.Fatalf("expected busy while Git lease is held, got %+v", reply)
+	}
+	receipt := fixtureMutationRPC(t, h, ctx, "complete", scope, githubMutationInput{})
+	if receipt.Error == nil || receipt.Error.Code != "unknown_operation" {
+		t.Fatalf("busy admission unexpectedly left a receipt: %+v", receipt)
+	}
+	if f.environments.Load() != 0 {
+		t.Fatal("busy admission opened an owner GitHub environment")
+	}
+	_, code := gitCall(h.git, "git.lease.release", hostGitRequest{
+		Owner: "viewer", Repository: repo.Token, Root: repo.Root, Lease: lease,
+	})
+	if code != "" {
+		t.Fatalf("release viewer lease: %s", code)
+	}
+}
+
 func TestGitHubCloseOwnsRunnerAndLostReply(t *testing.T) {
 	for _, direct := range []bool{false, true} {
 		t.Run(fmt.Sprintf("direct=%t", direct), func(t *testing.T) {
