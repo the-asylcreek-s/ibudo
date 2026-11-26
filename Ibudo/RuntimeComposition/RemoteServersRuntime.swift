@@ -161,7 +161,7 @@ final class RemoteServersRuntime {
   private var graphConfiguration:
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
-      trace: RuntimeTraceRecorder, viewerDatabase: AppDatabase?,
+      trace: RuntimeTraceRecorder, clientDatabase: AppDatabase?,
       adapter: @MainActor (ServerConnection) -> TerminalRuntimeAdapter
     )?
 
@@ -419,11 +419,11 @@ final class RemoteServersRuntime {
 
   func configureWorkspaceLoading(
     viewStateRoot: URL, configuration: ConfigurationBootstrapResult?, trace: RuntimeTraceRecorder,
-    viewerDatabase: AppDatabase? = nil,
+    clientDatabase: AppDatabase? = nil,
     adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter =
       LocalTerminalServer.makeTerminalRuntimeAdapter
   ) {
-    graphConfiguration = (viewStateRoot, configuration, trace, viewerDatabase, adapter)
+    graphConfiguration = (viewStateRoot, configuration, trace, clientDatabase, adapter)
     guard let displayedServerFile else { return }
     do {
       pendingDisplayedServerID = try JSONDecoder().decode(
@@ -606,7 +606,7 @@ final class RemoteServersRuntime {
           },
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
-          }, serverConnection: .forwarded(forwarded), viewerDatabase: config.viewerDatabase)
+          }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase)
         entries[row.id]?.graph?.retire()
         graph.claimUploadPickerFocus = { [weak self] in self?.claimUploadPickerFocus() }
         graph.ownsDisplayedGit = { [weak self, weak graph] in

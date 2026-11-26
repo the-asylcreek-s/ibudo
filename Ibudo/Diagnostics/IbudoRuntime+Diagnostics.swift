@@ -38,18 +38,19 @@ extension IbudoRuntime {
 
   func installActivityDiagnostics(
     storage: DatabaseBootstrapResult? = nil, writer: RuntimeTraceFileWriter?, restorePlan: SessionRestorePlan,
-    ownerService: ServerSessionService? = nil, viewerDatabase: AppDatabase? = nil
+    ownerService: ServerSessionService? = nil, clientDatabase: AppDatabase? = nil
   ) {
-    if let ownerService, let viewerDatabase {
+    if let ownerService, let clientDatabase {
       let client = ownerService.client
-      let viewer = DatabaseSummaryStore(viewerDatabase: viewerDatabase)
+      let clientSummary = DatabaseSummaryStore(clientDatabase: clientDatabase)
       readStorageDiagnostics = {
         let status = try await ServerStorageStatus.read(
           client: client, owner: ownerService.identity, includeRowCounts: true)
-        let viewerCounts = try await viewer.rowCounts()
+        let clientCounts = try await clientSummary.rowCounts()
         return DatabaseDiagnosticsReport(
           schemaVersion: status.schemaVersion, appliedMigrationVersions: status.appliedMigrationVersions,
-          pendingMigrationVersions: [], rowCounts: (status.rowCounts ?? [:]).merging(viewerCounts) { _, viewer in viewer },
+          pendingMigrationVersions: [],
+          rowCounts: (status.rowCounts ?? [:]).merging(clientCounts) { _, clientCount in clientCount },
           recoveryState: status.recovered == true ? .recovered : .opened)
       }
     } else if let storage {

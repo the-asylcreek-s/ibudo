@@ -400,7 +400,7 @@ missing row, category mismatch, or server-produced row returns
 
 Storage status reads the host database ledger and reports a fixed set of
 diagnostic tables. Optional counts include only tables present in the host
-database and exclude viewer cache tables. The app reads viewer counts
+database and exclude client cache tables. The app reads client counts
 locally. Startup storage failures return `storage_schema_too_old`,
 `storage_schema_too_new`, `storage_invalid_ledger`, `storage_filename_conflict`,
 `storage_busy`, or `storage_unavailable`. A filename conflict means an adoption

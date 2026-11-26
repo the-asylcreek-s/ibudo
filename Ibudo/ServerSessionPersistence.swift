@@ -31,7 +31,7 @@ final class ServerSessionPersistence {
   }
 
   enum Owner {
-    case local(viewerDatabase: AppDatabase?)
+    case local(clientDatabase: AppDatabase?)
     case forwarded(onWriteFailure: (Error) -> Void)
   }
 
@@ -503,8 +503,8 @@ final class ServerSessionPersistence {
   }
 
   private func updateFileSearchMembership(_ rows: SessionRowSnapshot?) {
-    if case .local(let viewerDatabase) = owner {
-      viewerDatabase?.updateFileSearchMembership(from: rows)
+    if case .local(let clientDatabase) = owner {
+      clientDatabase?.updateFileSearchMembership(from: rows)
     }
   }
 }

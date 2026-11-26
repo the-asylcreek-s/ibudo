@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 /// The GUI app's own database, beside the server-owned `server.sqlite`.
-public enum ViewerDatabase {
+public enum ClientDatabase {
   public static let fileName = "client.sqlite"
 
   public static func url(beside hostDatabaseURL: URL) -> URL {
@@ -13,16 +13,16 @@ public enum ViewerDatabase {
     beside hostDatabaseURL: URL, hostGeneration: String? = nil, importLegacy: Bool = true,
     onRecovery: (URL) -> Void = { _ in }
   ) throws -> AppDatabase {
-    let viewerURL = url(beside: hostDatabaseURL)
+    let clientURL = url(beside: hostDatabaseURL)
     try FileManager.default.createDirectory(
-      at: viewerURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let (database, backupURL) = try openWithRecovery(at: viewerURL)
+      at: clientURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let (database, backupURL) = try openWithRecovery(at: clientURL)
     if let backupURL { onRecovery(backupURL) }
     do {
       if importLegacy { try importLegacyRows(from: hostDatabaseURL, into: database) }
       if let hostGeneration,
         FileSearchSnapshotCleanup.isComplete(
-          databaseURL: viewerURL, databaseGeneration: hostGeneration)
+          databaseURL: clientURL, databaseGeneration: hostGeneration)
       {
         DatabaseBootstrapper.compactFileSearchStorage(database)
       }
@@ -33,22 +33,22 @@ public enum ViewerDatabase {
     }
   }
 
-  private static func openWithRecovery(at viewerURL: URL) throws -> (AppDatabase, URL?) {
-    let lease = try DatabaseAccessLease(databaseURL: viewerURL)
+  private static func openWithRecovery(at clientURL: URL) throws -> (AppDatabase, URL?) {
+    let lease = try DatabaseAccessLease(databaseURL: clientURL)
     defer { withExtendedLifetime(lease) {} }
 
     do {
-      return (try openAndMigrate(at: viewerURL), nil)
+      return (try openAndMigrate(at: clientURL), nil)
     } catch let error where DatabaseRecovery().canRecover(error) {
       let timestamp = Int(Date().timeIntervalSince1970)
-      let backupPath = viewerURL.path + ".recovered-\(timestamp)-\(UUID().uuidString)"
+      let backupPath = clientURL.path + ".recovered-\(timestamp)-\(UUID().uuidString)"
       let fileManager = FileManager.default
       // Move SQLite sidecars first so a fresh database never opens with an old journal.
-      for suffix in ["-wal", "-shm", "-journal"] where fileManager.fileExists(atPath: viewerURL.path + suffix) {
-        try fileManager.moveItem(atPath: viewerURL.path + suffix, toPath: backupPath + suffix)
+      for suffix in ["-wal", "-shm", "-journal"] where fileManager.fileExists(atPath: clientURL.path + suffix) {
+        try fileManager.moveItem(atPath: clientURL.path + suffix, toPath: backupPath + suffix)
       }
-      try fileManager.moveItem(atPath: viewerURL.path, toPath: backupPath)
-      return (try openAndMigrate(at: viewerURL), URL(fileURLWithPath: backupPath))
+      try fileManager.moveItem(atPath: clientURL.path, toPath: backupPath)
+      return (try openAndMigrate(at: clientURL), URL(fileURLWithPath: backupPath))
     }
   }
 
@@ -72,8 +72,8 @@ public enum ViewerDatabase {
         + ["CREATE TABLE viewer_legacy_import (id INTEGER PRIMARY KEY CHECK (id = 1))"])
   ]
 
-  private static func importLegacyRows(from hostURL: URL, into viewer: AppDatabase) throws {
-    try viewer.queue.inTransaction(.immediate) { destination in
+  private static func importLegacyRows(from hostURL: URL, into clientDatabase: AppDatabase) throws {
+    try clientDatabase.queue.inTransaction(.immediate) { destination in
       if try Bool.fetchOne(destination, sql: "SELECT EXISTS (SELECT 1 FROM viewer_legacy_import)")
         == true
       {

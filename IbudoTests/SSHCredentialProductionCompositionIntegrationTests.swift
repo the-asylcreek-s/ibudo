@@ -32,12 +32,12 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
       socketPath: importRoot.appendingPathComponent("server/socket").path, client: ownerClient)
     let launch = IbudoAppLaunch(localServer: local)
     try await launch.loadWorkspace(appDelegate: AppDelegate())
-    let viewerURL = importRoot.appendingPathComponent(ViewerDatabase.fileName)
-    let viewer = try AppDatabase.open(at: viewerURL)
-    defer { try? viewer.close() }
-    XCTAssertEqual(try CommandUsageStore(database: viewer)
+    let clientURL = importRoot.appendingPathComponent(ClientDatabase.fileName)
+    let clientDatabase = try AppDatabase.open(at: clientURL)
+    defer { try? clientDatabase.close() }
+    XCTAssertEqual(try CommandUsageStore(database: clientDatabase)
       .usageEntry(actionID: ActionID("interop.viewer"))?.useCount, 1)
-    XCTAssertFalse(try viewer.tableExists("ssh_credentials"))
+    XCTAssertFalse(try clientDatabase.tableExists("ssh_credentials"))
     XCTAssertEqual(try Data(contentsOf: source), sourceBytes)
     XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions]
       as? Int, 0o400)

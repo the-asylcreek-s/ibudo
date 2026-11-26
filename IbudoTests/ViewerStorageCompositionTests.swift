@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class ViewerStorageCompositionTests: XCTestCase {
-  func testRuntimeUsesViewerDatabaseForImportedUsageAndGitHubMutation() async throws {
+  func testRuntimeUsesClientDatabaseForImportedUsageAndGitHubMutation() async throws {
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let resolver = DatabasePathResolver.testing(
       databaseURL: directory.appendingPathComponent("server.sqlite"))
@@ -20,12 +20,12 @@ final class ViewerStorageCompositionTests: XCTestCase {
     try usage.recordUse(actionID: action)
     let hostCache = GitHubCacheStore(database: host.database, installationID: nil, ttl: 60)
     try hostCache.saveUnresolved(mutation)
-    let viewer = try ViewerDatabase.open(beside: host.databaseURL)
+    let clientDatabase = try ClientDatabase.open(beside: host.databaseURL)
     try hostCache.deleteUnresolved(repositoryID: repository)
 
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil, database: host.database,
-      viewerDatabase: viewer, defaultTerminalCWD: directory.path,
+      clientDatabase: clientDatabase, defaultTerminalCWD: directory.path,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
     try await runtime.gitHubRestoration.value
@@ -35,7 +35,7 @@ final class ViewerStorageCompositionTests: XCTestCase {
     try runtime.commandUsageStore.recordUse(actionID: action)
     XCTAssertEqual(try usage.usageEntry(actionID: action)?.useCount, 1)
     XCTAssertEqual(
-      try CommandUsageStore(database: viewer).usageEntry(actionID: action)?.useCount, 2)
+      try CommandUsageStore(database: clientDatabase).usageEntry(actionID: action)?.useCount, 2)
 
     let searchDirectory = directory.appendingPathComponent("files")
     try FileManager.default.createDirectory(at: searchDirectory, withIntermediateDirectories: true)
@@ -58,7 +58,7 @@ final class ViewerStorageCompositionTests: XCTestCase {
     }
     let root = try XCTUnwrap(fileSearch.currentRootSnapshot(for: tabID)?.root)
     XCTAssertEqual(
-      try FileSearchIndexStore(database: viewer).recordsForRoot(root: root, limit: 2)
+      try FileSearchIndexStore(database: clientDatabase).recordsForRoot(root: root, limit: 2)
         .records.map(\.absolutePath),
       [file.path])
     XCTAssertTrue(
