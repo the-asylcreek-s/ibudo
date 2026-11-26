@@ -165,6 +165,76 @@ struct SSHManagedTransferTests {
     #expect(await owner.methods == ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"])
   }
 
+  @Test(arguments: ["failed", "cancelled", "unconfirmed"], [false, true])
+  func commitReleasesOnlyDefinitiveFailures(state: String, polled: Bool) async throws {
+    let owner = ManagedUploadStub(size: 0, commitState: state, pollCommit: polled)
+    let expected: SSHFileUploadError =
+      state == "failed" ? .remote("collision") : state == "cancelled" ? .cancelled : .unconfirmed
+    await #expect(throws: expected) {
+      try await make(owner).upload(
+        emptyReader, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: {}, progress: { _ in }, finalizing: {})
+    }
+    var methods = ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"]
+    if polled { methods.append("ssh.upload.status") }
+    if state != "unconfirmed" { methods.append("ssh.upload.release") }
+    #expect(await owner.methods == methods)
+  }
+
+  @Test func destinationInvalidatedDuringSourceProbeNeverBegins() async throws {
+    let owner = ManagedUploadStub(size: 0)
+    let invalidation = TransferInvalidation()
+    let probe = TransferSuspension()
+    let source = SSHFileCopyReader(
+      basename: "source.bin", size: 0, validate: { await probe.pause() },
+      readChunk: { _, _ in Data() })
+    let task = Task {
+      try await make(owner).upload(
+        source, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: { try await invalidation.validate() }, progress: { _ in }, finalizing: {})
+    }
+    await probe.waitUntilPaused()
+    await invalidation.invalidate()
+    await probe.resume()
+    await #expect(throws: SSHFileUploadError.staleSession) { try await task.value }
+    #expect(await owner.methods.isEmpty)
+  }
+
+  @Test(arguments: [false, true], ["failed", "completed", "unconfirmed"])
+  func cancellingAcceptedBeginReconcilesItsReceipt(copy: Bool, cancelState: String) async throws {
+    let receipt = TransferSuspension()
+    let owner = ManagedUploadStub(size: 0, beginReply: receipt, cancelState: cancelState)
+    let transfer = make(owner)
+    let task = Task {
+      if copy {
+        let session = ServerSSHTransferSession(
+          resource: ServerSSHConnectionResource(
+            owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+            generation: "generation", terminalID: "terminal", profileID: "profile",
+            profileRevision: 1),
+          sessionID: "helper")
+        return try await transfer.copy(
+          ServerSSHCopyRequest(
+            source: session, destination: session, path: "/source.bin", revision: "revision",
+            size: 0, directory: "/dest", collisionPolicy: .keepBoth),
+          basename: "source.bin",
+          begin: { _ in try await owner.request("ssh.copy.begin", transfer.reference) },
+          validate: {}, progress: { _ in }, finalizing: {})
+      }
+      return try await transfer.upload(
+        emptyReader, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: {}, progress: { _ in }, finalizing: {})
+    }
+    await receipt.waitUntilPaused()
+    task.cancel()
+    await receipt.resume()
+    let expected: SSHFileUploadError = cancelState == "failed" ? .cancelled : .unconfirmed
+    await #expect(throws: expected) { try await task.value }
+    var methods = [copy ? "ssh.copy.begin" : "ssh.upload.begin", "ssh.upload.cancel"]
+    if cancelState != "unconfirmed" { methods.append("ssh.upload.release") }
+    #expect(await owner.methods == methods)
+  }
+
   @Test func sourceChangeBeforeCommitCancelsOnlyTransferAndReleasesReceipt() async throws {
     let owner = ManagedUploadStub(size: 1)
     let source = SSHFileCopyReader(
@@ -203,11 +273,38 @@ private actor TransferInvalidation {
   }
 }
 
+private actor TransferSuspension {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var observer: CheckedContinuation<Void, Never>?
+
+  func pause() async {
+    await withCheckedContinuation {
+      continuation = $0
+      observer?.resume()
+      observer = nil
+    }
+  }
+
+  func waitUntilPaused() async {
+    if continuation == nil { await withCheckedContinuation { observer = $0 } }
+  }
+
+  func resume() {
+    continuation?.resume()
+    continuation = nil
+  }
+}
+
 private actor ManagedUploadStub {
   let id = "11111111-2222-3333-4444-555555555555"
   let pasteID = "55555555-4444-3333-2222-111111111111"
   let size: Int64
   let loseCommit: Bool
+  let beginReply: TransferSuspension?
+  let cancelState: String
+  let commitState: String
+  let pollCommit: Bool
+  private var committed = false
   var methods: [String] = []
   var chunks: [Int] = []
   var received: Int64 = 0
@@ -216,11 +313,18 @@ private actor ManagedUploadStub {
   private var pasteReleased = false
   private var basename = "source.bin"
   private var destination = "/dest"
-  init(size: Int64, loseCommit: Bool = false) {
+  init(
+    size: Int64, loseCommit: Bool = false, beginReply: TransferSuspension? = nil,
+    cancelState: String = "failed", commitState: String = "completed", pollCommit: Bool = false
+  ) {
     self.size = size
     self.loseCommit = loseCommit
+    self.beginReply = beginReply
+    self.cancelState = cancelState
+    self.commitState = commitState
+    self.pollCommit = pollCommit
   }
-  func request(_ method: String, _ request: ServerSSHUploadRequest) throws -> Data {
+  func request(_ method: String, _ request: ServerSSHUploadRequest) async throws -> Data {
     methods.append(method)
     #expect(
       request.connectionID == "connection" && request.generation == "generation"
@@ -243,7 +347,15 @@ private actor ManagedUploadStub {
       }
       return try JSONSerialization.data(withJSONObject: ["id": pasteID])
     }
-    if method != "ssh.upload.begin" { #expect(request.id == id) }
+    if method.hasSuffix(".begin") {
+      #expect(request.id == nil)
+      if let beginReply {
+        await beginReply.pause()
+        if Task.isCancelled { throw SSHFileUploadError.unconfirmed }
+      }
+    } else {
+      #expect(request.id == id)
+    }
     var state = "receiving"
     var result: [String: Any] = [:]
     switch method {
@@ -252,6 +364,7 @@ private actor ManagedUploadStub {
       basename = try #require(request.basename)
       destination = try #require(request.destination)
       state = "starting"
+    case "ssh.copy.begin": state = "starting"
     case "ssh.upload.append":
       let data = try #require(request.data)
       #expect(request.offset == received)
@@ -260,18 +373,23 @@ private actor ManagedUploadStub {
     case "ssh.upload.commit":
       hash = request.sha256
       if loseCommit { throw ServerServiceError.disconnected }
-      state = "completed"
-      result = [
-        "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
-        "path": destination + "/" + basename, "bytes": size,
-      ]
-    case "ssh.upload.cancel": state = "failed"
+      committed = true
+      state = pollCommit ? "finalizing" : commitState
+      if state == "completed" {
+        result = [
+          "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
+          "path": destination + "/" + basename, "bytes": size,
+        ]
+      }
+    case "ssh.upload.status" where committed: state = commitState
+    case "ssh.upload.cancel": state = cancelState
     default: break
     }
     var value: [String: Any] = [
       "id": id, "state": state, "received": received, "expectedSize": size,
     ]
     if !result.isEmpty { value["result"] = result }
+    if state == "failed" && committed { value["error"] = "collision" }
     return try JSONSerialization.data(withJSONObject: value)
   }
 }

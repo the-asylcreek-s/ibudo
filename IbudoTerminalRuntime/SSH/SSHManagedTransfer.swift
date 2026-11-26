@@ -37,16 +37,20 @@ struct SSHManagedTransfer: Sendable {
     else { throw SSHFileUploadError.invalidDestination }
     try await validate()
     try await source.validate()
+    try await validate()
     try Task.checkCancellation()
     var begin = reference
     begin.destination = destination
     begin.basename = source.basename
     begin.expectedSize = source.size
     begin.collisionPolicy = collisionPolicy
-    let accepted = try await status("ssh.upload.begin", begin)
-    var command = reference
-    command.id = accepted.id
+    // Keep the owner receipt when cancellation arrives after begin was submitted.
+    let accepted = try await Task.detached { [begin] in
+      try await status("ssh.upload.begin", begin)
+    }.value
+    var command = try await acceptedCommand(accepted, expectedSize: source.size)
     var committing = false
+    let terminal: ServerSSHUploadStatus
     do {
       var current = accepted
       let deadline = ContinuousClock.now.advanced(by: .seconds(35))
@@ -91,53 +95,39 @@ struct SSHManagedTransfer: Sendable {
       committing = true
       current = try await status("ssh.upload.commit", command)
       command.sha256 = nil
-      current = try await wait(
-        current, command: command, validate: validate, progress: progress,
-        finalizing: {})
-      let result = try result(
-        current, basename: source.basename, size: source.size,
-        destination: destination, policy: collisionPolicy)
-      await release(command)
-      try await validate()
-      try Task.checkCancellation()
-      return result
+      terminal = try await wait(
+        current, command: command, validate: validate, progress: progress, finalizing: {})
     } catch {
-      if !committing { await cancel(command) }
       if committing {
         if case SSHFileUploadError.remote = error { throw error }
         if case SSHFileUploadError.cancelled = error { throw error }
         throw SSHFileUploadError.unconfirmed
       }
-      if Task.isCancelled && !committing { throw SSHFileUploadError.cancelled }
+      await cancel(command)
+      if Task.isCancelled { throw SSHFileUploadError.cancelled }
       throw error
     }
+    return try await finish(
+      terminal, command: command, basename: source.basename, size: source.size,
+      destination: destination, policy: collisionPolicy, validate: validate)
   }
 
   func copy(
     _ copy: ServerSSHCopyRequest, basename: String,
-    begin: @Sendable (Data) async throws -> Data,
+    begin: @escaping @Sendable (Data) async throws -> Data,
     validate: @Sendable () async throws -> Void,
     progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     try await validate()
     try Task.checkCancellation()
-    let accepted = try JSONDecoder().decode(
-      ServerSSHUploadStatus.self, from: await begin(JSONEncoder().encode(copy)))
-    try validateAcceptance(accepted, expectedSize: copy.size)
-    var command = reference
-    command.id = accepted.id
+    let payload = try JSONEncoder().encode(copy)
+    let reply = try await Task.detached { try await begin(payload) }.value
+    let accepted = try JSONDecoder().decode(ServerSSHUploadStatus.self, from: reply)
+    let command = try await acceptedCommand(accepted, expectedSize: copy.size)
+    let terminal: ServerSSHUploadStatus
     do {
-      let status = try await wait(
+      terminal = try await wait(
         accepted, command: command, validate: validate, progress: progress, finalizing: finalizing)
-      let result = try result(
-        status, basename: basename, size: copy.size,
-        destination: copy.directory, policy: copy.collisionPolicy)
-      await release(command)
-      do {
-        try await validate()
-        try Task.checkCancellation()
-      } catch { throw SSHFileUploadError.unconfirmed }
-      return result
     } catch {
       // Cancel the transfer while leaving the owner connection and helper session intact.
       let cancelled = await cancel(command)
@@ -146,6 +136,43 @@ struct SSHManagedTransfer: Sendable {
       }
       throw error
     }
+    return try await finish(
+      terminal, command: command, basename: basename, size: copy.size,
+      destination: copy.directory, policy: copy.collisionPolicy, validate: validate)
+  }
+
+  private func finish(
+    _ receipt: ServerSSHUploadStatus, command: ServerSSHUploadRequest,
+    basename: String, size: Int64, destination: String, policy: SSHFileUploadCollisionPolicy,
+    validate: @Sendable () async throws -> Void
+  ) async throws -> SSHFileUploadResult {
+    if receipt.state == "failed" || receipt.state == "cancelled" {
+      await release(command)
+      try checkFailure(receipt)
+    }
+    do {
+      let result = try result(
+        receipt, basename: basename, size: size, destination: destination, policy: policy)
+      await release(command)
+      try await validate()
+      try Task.checkCancellation()
+      return result
+    } catch { throw SSHFileUploadError.unconfirmed }
+  }
+
+  private func acceptedCommand(_ accepted: ServerSSHUploadStatus, expectedSize: Int64)
+    async throws -> ServerSSHUploadRequest
+  {
+    try validateAcceptance(accepted, expectedSize: expectedSize)
+    var command = reference
+    command.id = accepted.id
+    if Task.isCancelled {
+      switch await cancel(command)?.state {
+      case "failed", "cancelled": throw SSHFileUploadError.cancelled
+      default: throw SSHFileUploadError.unconfirmed
+      }
+    }
+    return command
   }
 
   func wait(
@@ -168,7 +195,6 @@ struct SSHManagedTransfer: Sendable {
       try await Task.sleep(for: .milliseconds(100))
       value = try await status("ssh.upload.status", command)
     }
-    try checkFailure(value)
     if value.state == "completed" {
       do {
         try Task.checkCancellation()
@@ -181,7 +207,7 @@ struct SSHManagedTransfer: Sendable {
     return value
   }
 
-  func result(
+  private func result(
     _ status: ServerSSHUploadStatus, basename: String, size: Int64,
     destination: String, policy: SSHFileUploadCollisionPolicy
   ) throws -> SSHFileUploadResult {
@@ -201,7 +227,9 @@ struct SSHManagedTransfer: Sendable {
     switch status.state {
     case "unconfirmed": throw SSHFileUploadError.unconfirmed
     case "cancelled": throw SSHFileUploadError.cancelled
-    case "failed": throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
+    case "failed":
+      if status.error == "source_changed" { throw SSHFileUploadError.sourceChanged }
+      throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
     case "starting", "receiving", "finalizing", "completed": break
     default: throw SSHFileUploadError.protocolFailure
     }
