@@ -25,6 +25,7 @@ final class GitHubWorkflowCoordinator {
   let ownerMutation: GitHubOwnerMutationWorkflow?
   var projectionDidChange: @MainActor () -> Void = {}
   let forwardedMethods: Set<String>?
+  private var ownerMutationsInFlight: Set<GitHubRepositoryID> = []
   var ownerUnfinished: [GitRepositoryID: [ServerGitHubMutationStatus]] = [:]
   var ownerOperationWatches: [GitRepositoryID: Task<Void, Never>] = [:]
   private let activityRecorder: GitHubWorkflowActivityRecorder
@@ -174,8 +175,9 @@ final class GitHubWorkflowCoordinator {
     }
     if isOwnerFormRetry(request, targetID: targetID) { return .available }
     if Self.mutationActionIDs.contains(request.id),
-      focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
-        .operationOwnership?.excludesMutations == true
+      target.binding.map({ ownerMutationsInFlight.contains($0.repositoryID) }) == true
+        || focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
+          .operationOwnership?.excludesMutations == true
     {
       return .unavailable(
         ActionUnavailable(
@@ -912,6 +914,15 @@ final class GitHubWorkflowCoordinator {
         diagnosticCode: result.diagnosticCode)
       return result
     }
+    let ownerRepository = ownerMutation != nil && authority.binding.localRepositoryID.endpoint == .local
+      && actionID != "github.checkout_pull_request" ? authority.binding.repositoryID : nil
+    if let ownerRepository, !ownerMutationsInFlight.insert(ownerRepository).inserted {
+      let result = GitHubProductionWorkflowCoordinator.mutationExcluded()
+      finishActivity(operationID: operationID, actionID: actionID, outcome: result.outcome,
+        diagnosticCode: result.diagnosticCode)
+      return result
+    }
+    defer { if let ownerRepository { ownerMutationsInFlight.remove(ownerRepository) } }
     if actionID == "github.checkout_pull_request" {
       guard checkoutProgress[authority.binding.localRepositoryID] == nil else {
         finishActivity(

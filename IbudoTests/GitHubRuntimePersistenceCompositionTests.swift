@@ -860,8 +860,11 @@ private actor GitHubProductionCacheRecorder {
 }
 
 
-private actor GitHubQuitOwnerStub: ServerServiceTransport {
+actor GitHubQuitOwnerStub: ServerServiceTransport {
   private(set) var requests: [String] = []
+  private let mergeCleanup: UInt8?
+
+  init(mergeCleanup: UInt8? = nil) { self.mergeCleanup = mergeCleanup }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -879,6 +882,14 @@ private actor GitHubQuitOwnerStub: ServerServiceTransport {
           "github.mutation.recover", "github.mutation.listUnfinished",
         ],
       ]
+    case "github.mutation.begin" where mergeCleanup != nil:
+      result = [
+        "operationID": "merge", "kind": "merge", "phase": "terminal", "revision": 2,
+        "running": false, "published": false, "cleanupCompleted": mergeCleanup ?? 0,
+        "result": ["outcome": "applied", "pullRequestNumber": 12],
+      ]
+    case "github.mutation.listUnfinished":
+      result = ["operations": []]
     case "github.mutation.begin":
       result = [
         "operationID": "quit-owner", "kind": "close", "phase": "dispatch", "revision": 2,

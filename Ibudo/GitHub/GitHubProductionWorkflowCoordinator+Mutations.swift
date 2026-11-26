@@ -138,7 +138,7 @@ extension GitHubProductionWorkflowCoordinator {
       session.binding, confirmationID: authorization.confirmationID,
       workingRepositoryID: invocation.authority.binding.localRepositoryID,
       operationID: invocation.operationID)
-    await refreshOwnerMutation(invocation, result: result)
+    await finishOwnerMutation(invocation, outcome: result.outcome)
     return mapMutationResult(result, action: "close")
   }
 
@@ -339,41 +339,18 @@ extension GitHubProductionWorkflowCoordinator {
         mergeSessions[formID]?.ownerRetry = nil
       }
     }
-    if ownerMutation != nil, repositoryID.endpoint == .local, result.outcome == .applied,
-      !authorization.binding.cleanup.requested.isEmpty
-    {
-      await refreshLocal(
-        invocation.authority, domains: [.branch, .status, .history],
-        operationID: invocation.operationID)
+    let ranLocalCleanup = result.cleanupSteps.contains {
+      $0.step != .deleteRemoteHead && $0.status != .skipped
     }
-    await refreshOwnerMutation(invocation, result: result)
+    await finishOwnerMutation(
+      invocation, outcome: result.outcome, refreshCheckout: ranLocalCleanup,
+      switchTarget: result.cleanup?.completed.contains(.switchBranch) == true
+        ? authorization.binding.cleanupBindings?.switchTarget : nil)
     let mapped = mapMutationResult(result, action: "merge")
     if case .succeeded = mapped.dispatchResult {
       mergeSessions.removeValue(forKey: formID)
     }
     return mergeSessions[formID]?.ownerRetry != nil ? Self.ownerReceiptPending(mapped) : mapped
-  }
-
-  private func refreshOwnerMutation(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
-    result: GitHubPullRequestMutationResult
-  ) async {
-    let repositoryID = invocation.authority.binding.localRepositoryID
-    guard ownerMutation != nil, repositoryID.endpoint == .local,
-      let workflow = workflowProvider()
-    else { return }
-    await workflow.refreshOwnerOperations(checkout: repositoryID)
-    guard let outcome = result.outcome, outcome != .unresolved else { return }
-    if result.cleanup?.completed.contains(.switchBranch) == true,
-      let tabID = invocation.authority.workspaceTabID,
-      let targetID = workflow.localTargets[tabID],
-      workflow.targets[targetID]?.localRepositoryID == repositoryID,
-      await workflow.waitUntilTargetReady(targetID)
-    {
-      _ = await workflow.refresh(targetID: targetID, recoverUnfinished: false)
-    } else {
-      await workflow.refreshMutationProjections(invocation.authority)
-    }
   }
 
   private func mergeBinding(
