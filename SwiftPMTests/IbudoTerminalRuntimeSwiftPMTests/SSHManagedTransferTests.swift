@@ -165,6 +165,25 @@ struct SSHManagedTransferTests {
     #expect(await owner.methods == ["ssh.upload.begin", "ssh.upload.status", "ssh.upload.commit"])
   }
 
+  @Test func destinationInvalidatedDuringSourceProbeNeverBegins() async throws {
+    let owner = ManagedUploadStub(size: 0)
+    let invalidation = TransferInvalidation()
+    let probe = TransferSuspension()
+    let source = SSHFileCopyReader(
+      basename: "source.bin", size: 0, validate: { await probe.pause() },
+      readChunk: { _, _ in Data() })
+    let task = Task {
+      try await make(owner).upload(
+        source, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: { try await invalidation.validate() }, progress: { _ in }, finalizing: {})
+    }
+    await probe.waitUntilPaused()
+    await invalidation.invalidate()
+    await probe.resume()
+    await #expect(throws: SSHFileUploadError.staleSession) { try await task.value }
+    #expect(await owner.methods.isEmpty)
+  }
+
   @Test func sourceChangeBeforeCommitCancelsOnlyTransferAndReleasesReceipt() async throws {
     let owner = ManagedUploadStub(size: 1)
     let source = SSHFileCopyReader(
@@ -200,6 +219,28 @@ private actor TransferInvalidation {
   func invalidate() { invalid = true }
   func validate() throws {
     if invalid { throw SSHFileUploadError.staleSession }
+  }
+}
+
+private actor TransferSuspension {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var observer: CheckedContinuation<Void, Never>?
+
+  func pause() async {
+    await withCheckedContinuation {
+      continuation = $0
+      observer?.resume()
+      observer = nil
+    }
+  }
+
+  func waitUntilPaused() async {
+    if continuation == nil { await withCheckedContinuation { observer = $0 } }
+  }
+
+  func resume() {
+    continuation?.resume()
+    continuation = nil
   }
 }
 

@@ -37,6 +37,7 @@ struct SSHManagedTransfer: Sendable {
     else { throw SSHFileUploadError.invalidDestination }
     try await validate()
     try await source.validate()
+    try await validate()
     try Task.checkCancellation()
     var begin = reference
     begin.destination = destination
