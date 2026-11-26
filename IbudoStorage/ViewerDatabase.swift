@@ -1,9 +1,12 @@
 import Foundation
 import GRDB
 
+/// The GUI app's own database, beside the server-owned `ibudo.sqlite`.
 public enum ViewerDatabase {
+  public static let fileName = "client.sqlite"
+
   public static func url(beside hostDatabaseURL: URL) -> URL {
-    hostDatabaseURL.deletingLastPathComponent().appendingPathComponent("viewer.sqlite")
+    hostDatabaseURL.deletingLastPathComponent().appendingPathComponent(fileName)
   }
 
   public static func open(

@@ -25,7 +25,7 @@ struct ViewerDatabaseSwiftPMTests {
 
     let siblings = try FileManager.default.contentsOfDirectory(
       at: viewerURL.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-    let moved = try #require(siblings.first { $0.lastPathComponent.hasPrefix("viewer.sqlite.recovered-") })
+    let moved = try #require(siblings.first { $0.lastPathComponent.hasPrefix(ViewerDatabase.fileName + ".recovered-") })
     #expect(try Data(contentsOf: moved) == garbage)
     #expect(backup?.resolvingSymlinksInPath() == moved.resolvingSymlinksInPath())
   }

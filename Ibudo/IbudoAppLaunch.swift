@@ -505,7 +505,7 @@ final class IbudoAppLaunch {
     if !isRunningUnderXCTest, let databaseGeneration = status?.databaseGeneration {
       let cleanup = FileSearchSnapshotCleanup(
         database: viewerDatabase, startedBefore: launchStartedAt)
-      let databaseURL = storageRoot.appendingPathComponent("viewer.sqlite")
+      let databaseURL = ViewerDatabase.url(beside: storageRoot.appendingPathComponent("ibudo.sqlite"))
       fileSearchCleanupTask = Task.detached(priority: .background) {
         await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
       }

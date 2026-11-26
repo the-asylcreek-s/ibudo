@@ -32,7 +32,7 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
       socketPath: importRoot.appendingPathComponent("server/socket").path, client: ownerClient)
     let launch = IbudoAppLaunch(localServer: local)
     try await launch.loadWorkspace(appDelegate: AppDelegate())
-    let viewerURL = importRoot.appendingPathComponent("viewer.sqlite")
+    let viewerURL = importRoot.appendingPathComponent(ViewerDatabase.fileName)
     let viewer = try AppDatabase.open(at: viewerURL)
     defer { try? viewer.close() }
     XCTAssertEqual(try CommandUsageStore(database: viewer)

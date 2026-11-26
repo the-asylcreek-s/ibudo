@@ -34,7 +34,7 @@ enum StorageLaunchBootstrap {
     try ViewerDatabase.open(
       beside: hostDatabaseURL, hostGeneration: hostGeneration, importLegacy: importLegacy
     ) { backupURL in
-      recorder.record(.storageBootstrapRecovered("database=viewer backup=\(backupURL.lastPathComponent)"))
+      recorder.record(.storageBootstrapRecovered("database=client backup=\(backupURL.lastPathComponent)"))
     }
   }
 
