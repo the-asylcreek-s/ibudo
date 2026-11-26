@@ -125,19 +125,11 @@ public struct CopyPickerEndpoints: Sendable {
     if let reason = disabledReason(for: source, asSource: true)
       ?? disabledReason(for: destination, asSource: false)
     { return reason }
-    switch (source, destination) {
-    case (.ssh(.local, _), .server), (.server, .ssh(.local, _)):
-      return "Copying between a managed SSH session and a server filesystem is unavailable."
-    default:
-      return nil
-    }
+    return nil
   }
 
   public func disabledReason(for endpoint: CopyPickerEndpoint, asSource: Bool) -> String? {
     guard let option = options[endpoint] else { return "This endpoint is unavailable." }
-    if case .ssh(.server, _) = endpoint {
-      return "Copying through a server-owned SSH session is unavailable."
-    }
     return option.disabledReason
       ?? (asSource ? option.sourceDisabledReason : option.destinationDisabledReason)
   }

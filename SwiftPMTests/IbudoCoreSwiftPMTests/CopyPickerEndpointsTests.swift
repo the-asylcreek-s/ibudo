@@ -35,10 +35,14 @@ struct CopyPickerEndpointsTests {
     #expect(inventory.disabledReason(source: x.id, destination: .local) == nil)
     #expect(inventory.disabledReason(source: x.id, destination: y.id) == nil)
     #expect(inventory.disabledReason(source: x.id, destination: x.id) == nil)
-    #expect(inventory.disabledReason(source: x.id, destination: localSSH.id) != nil)
-    #expect(inventory.disabledReason(source: .local, destination: serverSSH.id)
-      == "Copying through a server-owned SSH session is unavailable.")
-    #expect(inventory.disabledReason(source: localSSH.id, destination: x.id) != nil)
+    let all = [mac, x, y, localSSH, serverSSH].map(\.id)
+    for source in all {
+      for target in all where source != .local || target != .local {
+        #expect(inventory.disabledReason(source: source, destination: target) == nil)
+      }
+    }
+    let stale = CopyPickerEndpointOption(id: serverSSH.id, label: serverSSH.label, disabledReason: "Session ended")
+    #expect(CopyPickerEndpoints([mac, stale]).disabledReason(source: .local, destination: stale.id) == "Session ended")
     #expect(inventory.disabledReason(source: .local, destination: x.id) == nil)
     #expect(inventory.disabledReason(source: localSSH.id, destination: .local) == nil)
     let unsupportedServer = CopyPickerEndpointOption(

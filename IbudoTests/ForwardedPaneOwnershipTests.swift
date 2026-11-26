@@ -774,6 +774,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let replacementGraph = try makeGraph(await load(replacement))
     defer { replacementGraph.retire() }
     XCTAssertEqual(replacementGraph.serverID, graph.serverID)
+    let replacedEndpoints = try await replacementGraph.managedSSHCopyInventory.endpoints()
+    XCTAssertFalse(replacedEndpoints.contains { $0.paneID == paneB && $0.state == .ready })
     let replacementBefore = await replacement.methods
     let retiredBefore = await owner.methods
     do {

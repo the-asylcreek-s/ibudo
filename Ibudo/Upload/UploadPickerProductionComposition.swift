@@ -66,7 +66,7 @@ extension IbudoRuntime {
         guard let self else { return }
         await coordinator.present(
           context: context, parent: parent, origin: origin, servers: servers,
-          finishFocus: claimUploadPickerFocus())
+          localSSH: managedSSHCopyInventory, finishFocus: claimUploadPickerFocus())
       }
     }
   }
@@ -81,9 +81,10 @@ extension IbudoRuntime {
         owner: .local, pane: pane, folder: pane?.kind == .sshTerminal ? pane?.remoteCWD : pane?.localCWD)
     }
     guard let target = UploadPickerTarget(request: request),
-      terminalRuntimeRegistry.uploadSessionOptions().contains(where: {
-        $0.id == target.paneID && $0.profileID == target.profileID
-      })
+      managedSSHCopyInventory.matches(target.paneID, profileID: target.profileID)
+        || terminalRuntimeRegistry.uploadSessionOptions().contains(where: {
+          $0.id == target.paneID && $0.profileID == target.profileID
+        })
     else { return nil }
     return UploadPickerOrigin(
       owner: .local, pane: nil, explicitPane: target.paneID, profileID: target.profileID,

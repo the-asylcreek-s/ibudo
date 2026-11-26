@@ -26,7 +26,8 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
 
   func present(
     context: ActionContextSnapshot, parent: NSWindow?, origin: UploadPickerOrigin,
-    servers: [UploadPickerServer] = [], finishFocus: (@MainActor () -> Void)? = nil
+    servers: [UploadPickerServer] = [], localSSH: ManagedSSHCopyInventory? = nil,
+    finishFocus: (@MainActor () -> Void)? = nil
   ) async {
     guard !opening, panel == nil, let parent, parent.attachedSheet == nil else {
       finishFocus?()
@@ -34,8 +35,9 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     }
     opening = true
     defer { opening = false }
+    let ssh = await loadManagedSessions(servers: servers, local: localSSH)
     let model = makeModel(
-      originWindowID: context.focusedWindowID, origin: origin, servers: servers)
+      originWindowID: context.focusedWindowID, origin: origin, servers: servers, managedSSH: ssh)
     guard let selection = model.endpoints.defaults(
       owner: origin.owner, sshPane: origin.sshPane, folder: origin.folder),
       origin.profileID == nil || model.endpoints[origin.endpoint]?.profileID == origin.profileID
@@ -85,14 +87,41 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     }
   }
 
+  private func loadManagedSessions(
+    servers: [UploadPickerServer], local: ManagedSSHCopyInventory?
+  ) async -> [UploadPickerManagedSession] {
+    await withTaskGroup(of: [UploadPickerManagedSession].self) { group in
+      if let local {
+        group.addTask { await UploadPickerManagedSession.load(from: local, owner: .local) }
+      }
+      for server in servers {
+        group.addTask {
+          await UploadPickerManagedSession.load(
+            from: server.managedSSHInventory, owner: server.endpoint.owner, methods: server.methods)
+        }
+      }
+      var sessions: [UploadPickerManagedSession] = []
+      for await ownerSessions in group { sessions += ownerSessions }
+      return sessions
+    }
+  }
+
   private func makeModel(
     originWindowID: String?, origin: UploadPickerOrigin? = nil, servers: [UploadPickerServer] = [],
-    transport: UploadPickerTransport? = nil
+    managedSSH: [UploadPickerManagedSession] = [], transport: UploadPickerTransport? = nil
   ) -> UploadPickerModel {
-    let transport = transport ?? UploadPickerTransport(registry: registry, servers: servers)
-    var options = [CopyPickerEndpointOption(id: .local, label: "This Mac")] + servers.map(\.option)
-    options += registry.uploadSessionOptions().map {
-      CopyPickerEndpointOption(id: .remote($0.id), label: $0.label, profileID: $0.profileID)
+    let transport = transport ?? UploadPickerTransport(
+      registry: registry, servers: servers, managedSSH: managedSSH)
+    let managedOptions = managedSSH.map(\.option)
+    let managedIDs = Set(managedOptions.map(\.id))
+    var options = [CopyPickerEndpointOption(id: .local, label: "This Mac")]
+      + servers.map(\.option) + managedOptions
+    options += registry.uploadSessionOptions().compactMap {
+      let key = CopyPickerEndpoint.remote($0.id)
+      guard !managedIDs.contains(key),
+        origin == nil || registry.managedSSHResource(for: $0.id) == nil
+      else { return nil }
+      return CopyPickerEndpointOption(id: key, label: $0.label, profileID: $0.profileID)
     }
     if let origin, origin.profileID == nil, let pane = origin.pane, pane.kind == .sshTerminal,
       !options.contains(where: { $0.id == origin.endpoint })

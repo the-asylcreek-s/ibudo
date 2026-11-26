@@ -27,6 +27,9 @@ actor OwnerPaneService: ServerServiceTransport {
   private var operations: [String: Operation] = [:]
   private var connection: ServerSSHConnectionResource?
   private let readyHelper: Bool
+  private let copyBytes: Data?
+  private let changeDuringCopy: Bool
+  private(set) var fileRequests: [String] = []
   private var uploadSize: Int64 = 0
   private var uploadDestination = ""
   private var uploadBasename = ""
@@ -43,9 +46,12 @@ actor OwnerPaneService: ServerServiceTransport {
   init(
     rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
     listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch",
-    readyHelper: Bool = false
+    readyHelper: Bool = false, serverID: String = "remote-owner",
+    copyBytes: Data? = nil, changeDuringCopy: Bool = false
   ) {
-    identity = ServerIdentity(serverID: "remote-owner", epoch: epoch)
+    identity = ServerIdentity(serverID: serverID, epoch: epoch)
+    self.copyBytes = copyBytes
+    self.changeDuringCopy = changeDuringCopy
     self.listsProfiles = listsProfiles
     self.readyHelper = readyHelper
     if readyHelper { connection = Self.persistedResource(owner: identity) }
@@ -68,6 +74,8 @@ actor OwnerPaneService: ServerServiceTransport {
   func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
 
   func advertiseClose() { omittedMethods.remove("ssh.close") }
+
+  func simulateClosedConnection() { closed += 1 }
 
   func resumeCloseReply() {
     closeReply?.resume()
@@ -101,7 +109,10 @@ actor OwnerPaneService: ServerServiceTransport {
       var info = Self.info(liveLayout: liveLayout)
       var advertised = Set(info["methods"] as? [String] ?? [])
       if readyHelper {
-        advertised.formUnion(["ssh.upload.append", "ssh.upload.commit", "ssh.upload.release"])
+        advertised.formUnion([
+          "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit",
+          "ssh.upload.cancel", "ssh.upload.release",
+        ])
       }
       if listsProfiles {
         advertised.formUnion(["ssh.profiles.list", "ssh.profiles.update"])
@@ -124,7 +135,7 @@ actor OwnerPaneService: ServerServiceTransport {
         XCTAssertEqual(payload["generation"] as? String, connection?.generation)
         XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
         result = ["comments": [] as [String]]
-      case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.release":
+      case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
         result = try upload(method, payload)
       case "ssh.exchange.begin":
         let id = UUID().uuidString
@@ -159,8 +170,11 @@ actor OwnerPaneService: ServerServiceTransport {
           if pauseCloseReply, operation.method == "ssh.close" {
             await withCheckedContinuation { closeReply = $0 }
           }
+          let offset = try XCTUnwrap(payload["offset"] as? Int)
+          let end = min(offset + 32_768, output.count)
+          let page = output.subdata(in: offset..<end)
           result = [
-            "id": id, "offset": 0, "size": output.count, "data": output.base64EncodedString(),
+            "id": id, "offset": offset, "size": output.count, "data": page.base64EncodedString(),
           ]
         case "ssh.exchange.release":
           operations[id] = nil
@@ -190,6 +204,12 @@ actor OwnerPaneService: ServerServiceTransport {
           with: JSONEncoder().encode(
             SSHProfileReadResult.valid(profile)))
       ])
+    case "ssh.files.request":
+      return try files(input)
+    case "ssh.upload.home":
+      XCTAssertEqual(input["connectionID"] as? String, connection?.connectionID)
+      XCTAssertEqual(input["sessionID"] as? String, Self.helperID)
+      return try JSONSerialization.data(withJSONObject: ["home": "/ssh-home"])
     case "ssh.upload.begin":
       return try JSONSerialization.data(withJSONObject: upload(operation.method, input))
     case "ssh.connect":
@@ -258,6 +278,7 @@ actor OwnerPaneService: ServerServiceTransport {
           "basename": uploadBasename, "path": uploadDestination + "/" + uploadBasename,
           "bytes": uploadBody.count,
         ]
+      case "ssh.upload.cancel": state = "cancelled"
       case "ssh.upload.release": state = "completed"
       default: throw ServerServiceError.unsupported
       }
@@ -267,6 +288,46 @@ actor OwnerPaneService: ServerServiceTransport {
     ]
     if let result { reply["result"] = result }
     return reply
+  }
+
+  private func files(_ payload: [String: Any]) throws -> Data {
+    XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
+    XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+    XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
+    let data = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(payload["payload"] as? String)))
+    let request = try jsonObject(data)
+    let method = try XCTUnwrap(request["method"] as? String)
+    let path = try XCTUnwrap(request["path"] as? String)
+    fileRequests.append(method + ":" + path)
+    let bytes = copyBytes ?? Data()
+    let revision = String(repeating: "a", count: 64)
+    let response: [String: Any]
+    var kind = RemoteCapabilityMessageKind.response
+    if method == SSHRemoteFilesMethod.list.rawValue {
+      let entries: [[String: Any]] = copyBytes == nil ? []
+        : [["name": "from-book.txt", "kind": "file", "size": bytes.count]]
+      response = ["entries": entries]
+    } else {
+      XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
+      XCTAssertEqual(path, "/ssh-home/from-book.txt")
+      let offset = try XCTUnwrap(request["offset"] as? Int)
+      let limit = try XCTUnwrap(request["max_bytes"] as? Int)
+      if let expected = request["expected_revision"] as? String { XCTAssertEqual(expected, revision) }
+      let end = min(bytes.count, offset + limit)
+      if changeDuringCopy && offset > 0 {
+        kind = .error
+        response = ["code": "file_changed"]
+      } else {
+        response = [
+          "kind": "file", "size": bytes.count, "offset": offset, "encoding": "base64",
+          "data": bytes.subdata(in: offset..<end).base64EncodedString(),
+          "revision": revision, "hasMore": end < bytes.count,
+        ]
+      }
+    }
+    return try JSONEncoder().encode(RemoteCapabilityFrame(
+      protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "fixture"),
+      sequence: 1, messageKind: kind, payload: JSONSerialization.data(withJSONObject: response)))
   }
 
   private func receipt(_ id: String, _ op: Operation) -> [String: Any] {

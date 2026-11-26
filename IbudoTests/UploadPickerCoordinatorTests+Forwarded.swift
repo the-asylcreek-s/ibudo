@@ -240,6 +240,161 @@ extension UploadPickerCoordinatorTests {
     }
   }
 
+  func testMacUploadsToSSHOwnedByServerAndUsesOnlyThatOwnersSSHWriter() async throws {
+    let (x, host, ssh) = try await makeSSHOwner("x")
+    let (stale, _, disconnected) = try await makeSSHOwner("stale")
+    await disconnected.simulateClosedConnection()
+    defer { x.retire(); stale.retire() }
+    let (coordinator, parent, model) = try await presentHosts([x, stale])
+    defer { parent.orderOut(nil) }
+    let folder = try makeCopyFolder()
+    let file = folder.appendingPathComponent("from-book.txt")
+    try hostBytes.write(to: file)
+    addTeardownBlock { try FileManager.default.removeItem(at: file) }
+    let endpoint = CopyPickerEndpoint.ssh(.server("x"), "ssh-copy-pane")
+    XCTAssertNotNil(model.endpoints[endpoint])
+    let staleEndpoint = CopyPickerEndpoint.ssh(.server("stale"), "ssh-copy-pane")
+    XCTAssertEqual(
+      model.endpoints.disabledReason(for: staleEndpoint, asSource: false),
+      "This SSH session ended or was replaced.")
+    model.source.navigate(folder.path)
+    model.chooseDestination(endpoint)
+    try await copyFile(in: model, from: folder.path, to: "/ssh-home")
+    let completed = await ssh.completedUploads
+    let hostCalls = await host.calls
+    XCTAssertEqual(completed, [hostBytes])
+    XCTAssertTrue(hostCalls.isEmpty)
+    XCTAssertEqual(model.results.first?.result?.path, "/ssh-home/from-book.txt")
+    await coordinator.shutdown()
+  }
+
+  func testServerSSHDownloadsToMacAndRelaysToItsOwningFilesystem() async throws {
+    for toHost in [false, true] {
+      let (x, host, ssh) = try await makeSSHOwner("x", bytes: hostBytes)
+      defer { x.retire() }
+      let (coordinator, parent, model) = try await presentHosts([x])
+      defer { parent.orderOut(nil) }
+      let folder = try makeCopyFolder()
+      let target = toHost ? "/owner" : folder.path
+      if toHost { model.chooseDestination(.server("x")) } else { model.target.navigate(target) }
+      model.chooseSource(.ssh(.server("x"), "ssh-copy-pane"))
+      try await copyFile(in: model, from: "/ssh-home", to: target)
+      XCTAssertNil(model.results.first?.error)
+      XCTAssertEqual(model.results.first?.result?.outcome, .uploaded)
+      if toHost {
+        let completed = await host.completed
+        XCTAssertEqual(completed, hostBytes)
+      } else {
+        let file = folder.appendingPathComponent("from-book.txt")
+        addTeardownBlock {
+          if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+          }
+        }
+        XCTAssertEqual(try Data(contentsOf: file), hostBytes)
+      }
+      let writes = await ssh.uploads
+      let reads = await ssh.fileRequests
+      XCTAssertTrue(writes.isEmpty)
+      XCTAssertTrue(reads.contains("fs.read:/ssh-home/from-book.txt"))
+      await coordinator.shutdown()
+    }
+  }
+
+  func testServerSSHRelaysToMacOwnedSSHAndReleasesWhenSourceChanges() async throws {
+    for changed in [false, true] {
+      let (x, _, ssh) = try await makeSSHOwner("x", bytes: hostBytes, changeDuringCopy: changed)
+      let (mac, host, destination) = try await makeSSHOwner("mac")
+      defer { x.retire(); mac.retire() }
+      let (coordinator, parent, model) = try await presentHosts([x], localSSH: mac.managedSSHCopyInventory)
+      defer { parent.orderOut(nil) }
+      // Give both SSH owners the same pane ID and use the same path on both.
+      model.chooseDestination(.remote("ssh-copy-pane"))
+      model.chooseSource(.ssh(.server("x"), "ssh-copy-pane"))
+      try await copyFile(in: model, from: "/ssh-home", to: "/ssh-home")
+      let writes = await destination.uploads
+      let received = await destination.completedUploads
+      let sourceWrites = await ssh.uploads
+      let hostCalls = await host.calls
+      XCTAssertTrue(sourceWrites.isEmpty)
+      XCTAssertTrue(hostCalls.isEmpty)
+      if changed {
+        XCTAssertEqual(model.results.first?.error, .sourceChanged)
+        XCTAssertEqual(writes, ["ssh.upload.begin", "ssh.upload.append", "ssh.upload.cancel", "ssh.upload.release"])
+      } else {
+        XCTAssertNil(model.results.first?.error)
+        XCTAssertEqual(received, [hostBytes])
+        XCTAssertEqual(writes, [
+          "ssh.upload.begin", "ssh.upload.append", "ssh.upload.append",
+          "ssh.upload.commit", "ssh.upload.release",
+        ])
+      }
+      await coordinator.shutdown()
+    }
+  }
+
+  func testInvokingCopyOnForwardedSSHDefaultsToThatSessionAndFolder() async throws {
+    let (x, _, _) = try await makeSSHOwner("x")
+    defer { x.retire() }
+    let coordinator = makeCoordinator()
+    let parent = makeParent()
+    defer { parent.orderOut(nil) }
+    x.isDisplayed = true
+    x.prepareUploadPicker = { request, context in
+      guard let origin = x.uploadPickerOrigin(request, context: context) else { return nil }
+      return {
+        Task {
+          await coordinator.present(
+            context: context, parent: parent, origin: origin,
+            servers: [x.copyPickerServer(origin: origin, isCurrent: { x.servicesAvailable })])
+        }
+      }
+    }
+    var context = x.actionContext()
+    let pane = try XCTUnwrap(context.selectedPane)
+    XCTAssertEqual(pane.kind, .sshTerminal)
+    let invokingPane = PaneActionContext(
+      id: pane.id, index: pane.index, kind: .sshTerminal, title: pane.title,
+      remoteCWD: "/trusted-cwd")
+    context.selectedPane = invokingPane
+    context.deliveryTargetPane = invokingPane
+    guard case .succeeded = x.dispatch(ActionRequest(id: "ssh.upload_files"), context: context)
+    else { return XCTFail("Copy action unavailable from SSH pane") }
+    try await waitUntil { coordinator.model?.target.children["/trusted-cwd"] != nil }
+    let model = try XCTUnwrap(coordinator.model)
+    XCTAssertEqual(model.target.endpoint, .ssh(.server("x"), pane.id))
+    XCTAssertEqual(model.target.folder, "/trusted-cwd")
+    XCTAssertEqual(model.source.endpoint, .local)
+    await coordinator.shutdown()
+    x.prepareUploadPicker = { _, _ in nil }
+  }
+
+  private func makeSSHOwner(_ id: String, bytes: Data? = nil, changeDuringCopy: Bool = false)
+    async throws -> (ForwardedWorkspaceGraph, ForwardedPickerService, OwnerPaneService)
+  {
+    let identity = ServerIdentity(serverID: id, epoch: "one")
+    let pane: PaneContentID = "ssh-copy-pane"
+    let tab: WorkspaceTabID = "ssh-copy-tab"
+    let profile = try SSHProfile(
+      id: OwnerPaneService.profileID, profileRevision: 1, displayName: "SSH on " + id,
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+    let context = SSHTerminalPaneContext(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile),
+      serverResource: OwnerPaneService.persistedResource(owner: identity))
+    let rows = try SessionRestoreFixture.rows(
+      workspaceRows: [SessionRestoreFixture.workspaceRow(id: .init("base"), isDefault: true)],
+      tabs: [SessionRestoreFixture.tabPayload(id: tab, focusedPaneID: pane)],
+      tabWorkspaceIDs: [.init("base")],
+      panes: [SessionRestoreFixture.panePayload(
+        id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context)],
+      layouts: [SessionRestoreFixture.layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["ssh"])])
+    let ssh = OwnerPaneService(
+      rows: rows, epoch: identity.epoch, readyHelper: true, serverID: id,
+      copyBytes: bytes, changeDuringCopy: changeDuringCopy)
+    let host = ForwardedPickerService(id: id, rows: rows, host: true, ssh: ssh)
+    return (try await makeFixtureGraph(host), host, ssh)
+  }
+
   private var hostBytes: Data { Data((0..<40_000).map { UInt8(truncatingIfNeeded: $0) }) }
 
   private func makeCopyFolder() throws -> URL {
@@ -249,7 +404,9 @@ extension UploadPickerCoordinatorTests {
     return folder
   }
 
-  private func presentHosts(_ graphs: [ForwardedWorkspaceGraph]) async throws
+  private func presentHosts(
+    _ graphs: [ForwardedWorkspaceGraph], localSSH: ManagedSSHCopyInventory? = nil
+  ) async throws
     -> (UploadPickerCoordinator, NSWindow, UploadPickerModel)
   {
     let coordinator = makeCoordinator()
@@ -260,7 +417,8 @@ extension UploadPickerCoordinatorTests {
     }
     XCTAssertTrue(servers.allSatisfy { $0.terminal == nil })
     await coordinator.present(
-      context: ActionContextSnapshot(), parent: parent, origin: origin, servers: servers)
+      context: ActionContextSnapshot(), parent: parent, origin: origin, servers: servers,
+      localSSH: localSSH)
     let model = try XCTUnwrap(coordinator.model)
     try await waitUntil { model.target.children["/"] != nil }
     return (coordinator, parent, model)
@@ -289,17 +447,20 @@ extension UploadPickerCoordinatorTests {
     let fixture = ForwardedPickerService(
       id: id, rows: rows, host: supportsHostUpload, bytes: bytes,
       holdSecondChunk: holdSecondChunk)
+    return (try await makeFixtureGraph(fixture), fixture)
+  }
+
+  private func makeFixtureGraph(_ fixture: ForwardedPickerService) async throws -> ForwardedWorkspaceGraph {
     let client = ServerServiceClient(transport: fixture)
     let handshake = try await client.handshake()
     let loaded = try await ServerSessionService.loadForwarded(
       client: client, handshake: handshake, expectedEpoch: fixture.identity.epoch)
-    let graph = try ForwardedWorkspaceGraph(
+    return try ForwardedWorkspaceGraph(
       handshake: handshake, service: loaded.service, layout: loaded.layout.value,
       viewStateRoot: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString),
       configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: HeadlessTerminalRuntimeAdapter(),
       onWriteFailure: { XCTFail("\($0)") }, onOffline: {}, onReconnect: {})
-    return (graph, fixture)
   }
 
   private func startCopy(in model: UploadPickerModel) async throws -> Data {
@@ -373,6 +534,7 @@ private actor ForwardedPickerService: ServerServiceTransport {
   private let layout: SessionPersistenceTransport
   private let operation = UUID().uuidString
   private let host: Bool
+  private let ssh: OwnerPaneService?
   private let bytes: Data?
   private let holdSecondChunk: Bool
   private let revision = String(repeating: "a", count: 64)
@@ -390,9 +552,10 @@ private actor ForwardedPickerService: ServerServiceTransport {
 
   init(
     id: String, rows: SessionRowSnapshot, host: Bool = false, bytes: Data? = nil,
-    holdSecondChunk: Bool = false
+    holdSecondChunk: Bool = false, ssh: OwnerPaneService? = nil
   ) {
     self.host = host
+    self.ssh = ssh
     self.bytes = bytes
     self.holdSecondChunk = holdSecondChunk
     let identity = ServerIdentity(serverID: id, epoch: "one")
@@ -436,9 +599,19 @@ private actor ForwardedPickerService: ServerServiceTransport {
       info["hostname"] = identity.serverID
       var methods = ServerSessionService.methods.union(UploadPickerServer.browseMethods)
         .union(HostFileUpload.methods).union(["files.upload.destination"])
+      if ssh != nil {
+        methods.formUnion(OwnerPaneService.info()["methods"] as? [String] ?? [])
+        methods.formUnion([
+          "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit",
+          "ssh.upload.cancel", "ssh.upload.release",
+        ])
+      }
       if host { methods.formUnion(HostFileUpload.hostMethods.union(["files.read"])) }
       info["methods"] = Array(methods)
       return try serviceResponse(call, owner: identity, result: info)
+    }
+    if method.hasPrefix("ssh."), let ssh {
+      return try await ssh.exchange(request, timeout: timeout)
     }
     if method.hasPrefix("session.") {
       return try await layout.exchange(request, timeout: timeout)

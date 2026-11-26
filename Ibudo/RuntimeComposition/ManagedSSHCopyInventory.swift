@@ -13,15 +13,18 @@ struct ManagedSSHCopyInventory {
     let owner: ServerIdentity
     let paneID: PaneContentID
     let state: State
+    let resource: ServerSSHConnectionResource
+
+    var profileID: UUID? { UUID(uuidString: resource.profileID) }
   }
 
   let service: ServerSSHService
   let workspaceStore: WorkspaceStore
   var owner: ServerIdentity? = nil
-  let isCurrent: @MainActor @Sendable () -> Bool
+  var isCurrent: @MainActor @Sendable () -> Bool
 
   func endpoints() async throws -> [Endpoint] {
-    let owner = try await currentOwner()
+    try validateOwner()
     let panes = workspaceStore.workspaces.lazy.flatMap { $0.tabStore.tabs }.flatMap(\.paneContents)
     let candidates = panes.compactMap {
       pane -> (PaneContentID, String, ServerSSHConnectionResource)? in
@@ -30,9 +33,16 @@ struct ManagedSSHCopyInventory {
       else { return nil }
       return (pane.id, context.resolvedDisplayLabel, resource)
     }
+    guard !candidates.isEmpty else { return [] }
+    let owner = try await currentOwner()
     var endpoints: [Endpoint] = []
-    for (paneID, label, resource) in candidates {
+    for (paneID, label, resource) in candidates where resource.owner.serverID == owner.serverID {
       try validateOwner()
+      if resource.owner != owner {
+        endpoints.append(Endpoint(
+          label: label, owner: owner, paneID: paneID, state: .stale, resource: resource))
+        continue
+      }
       let snapshot = try? await service.connection(resource)
       try validateOwner()
       guard Self.references(resource, for: paneID, in: workspaceStore) else { continue }
@@ -42,15 +52,26 @@ struct ManagedSSHCopyInventory {
       } else {
         state = .stale
       }
-      endpoints.append(Endpoint(label: label, owner: owner, paneID: paneID, state: state))
+      endpoints.append(Endpoint(
+        label: label, owner: owner, paneID: paneID, state: state, resource: resource))
     }
     return endpoints.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
   }
 
-  func capture(_ paneID: PaneContentID) async throws -> SSHManagedCopyEndpoint {
+  func matches(_ paneID: PaneContentID, profileID: UUID) -> Bool {
+    guard let resource = Self.managedContext(for: paneID, in: workspaceStore)?.serverResource,
+      owner == nil || resource.owner == owner
+    else { return false }
+    return UUID(uuidString: resource.profileID) == profileID
+  }
+
+  func capture(
+    _ paneID: PaneContentID, expected: ServerSSHConnectionResource? = nil
+  ) async throws -> SSHManagedCopyEndpoint {
     let owner = try await currentOwner()
     guard let context = Self.managedContext(for: paneID, in: workspaceStore),
-      let resource = context.serverResource, resource.owner == owner
+      let resource = context.serverResource, resource.owner == owner,
+      expected == nil || resource == expected
     else { throw SSHFileUploadError.staleSession }
     let snapshot: ServerSSHConnectionSnapshot
     do { snapshot = try await service.connection(resource) } catch {

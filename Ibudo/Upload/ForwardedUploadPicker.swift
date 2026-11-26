@@ -27,6 +27,7 @@ struct UploadPickerServer {
   let files: ServerFilesService
   let methods: Set<String>
   let terminal: Terminal?
+  let managedSSHInventory: ManagedSSHCopyInventory
   let isCurrent: @MainActor @Sendable () -> Bool
 
   var endpoint: CopyPickerEndpoint { .server(identity.serverID) }
@@ -106,15 +107,24 @@ extension ForwardedWorkspaceGraph {
       return UploadPickerOrigin(
         owner: owner, pane: focused, folder: focused?.kind == .sshTerminal ? focused?.remoteCWD : nil)
     }
-    guard case .string(let rawID) = request.payload["pane_id"], !rawID.isEmpty,
-      request.payload["profile_id"] == nil
+    guard case .string(let rawID) = request.payload["pane_id"], !rawID.isEmpty
     else { return nil }
     let paneID = PaneContentID(rawID)
     guard let location = workspaceStore.workspace(containingPaneContentID: paneID),
       location.workspaceID == context.workspace?.id, location.workspaceTabID == context.workspaceTab?.id,
       let pane = location.tabStore.tabs.first(where: { $0.id == location.workspaceTabID })?
-        .paneContents.first(where: { $0.id == paneID }), pane.kind == .terminal
+        .paneContents.first(where: { $0.id == paneID })
     else { return nil }
+    if pane.kind == .sshTerminal {
+      guard let target = UploadPickerTarget(request: request),
+        managedSSHCopyInventory.matches(paneID, profileID: target.profileID)
+      else { return nil }
+      return UploadPickerOrigin(
+        owner: owner, pane: focused?.id == paneID ? focused : nil,
+        explicitPane: paneID, profileID: target.profileID,
+        folder: target.destination ?? (focused?.id == paneID ? focused?.remoteCWD : nil))
+    }
+    guard pane.kind == .terminal, request.payload["profile_id"] == nil else { return nil }
     return UploadPickerOrigin(
       owner: owner, pane: PaneActionContext(id: paneID, index: 0, kind: .terminal, title: ""),
       explicitPane: paneID, folder: UploadPickerTarget.folder(in: request))
@@ -141,10 +151,12 @@ extension ForwardedWorkspaceGraph {
         })
       break
     }
+    var inventory = managedSSHCopyInventory
+    inventory.isCurrent = isCurrent
     return UploadPickerServer(
       client: serviceClient, identity: identity, label: label ?? handshake.info.hostname,
       home: handshake.info.home,
       files: ServerFilesService(client: serviceClient), methods: Set(handshake.info.methods),
-      terminal: terminal, isCurrent: isCurrent)
+      terminal: terminal, managedSSHInventory: inventory, isCurrent: isCurrent)
   }
 }
