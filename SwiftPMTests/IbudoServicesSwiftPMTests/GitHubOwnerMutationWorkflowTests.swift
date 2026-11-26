@@ -53,6 +53,39 @@ struct GitHubOwnerMutationWorkflowTests {
   }
 
   @Test
+  func recoverReleasesTheCallerLeaseAndAllowsLaterGitCommands() async throws {
+    let transport = GitHubOwnerStub()
+    let owner = try await makeGitHubOwnerService(transport)
+    let workflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: emptyCoordinator(), reconcile: { _ in })
+    let checkout = GitRepositoryID(root: "/repo")
+    let gitTransport = GitServerStub(root: checkout.root, serverID: "owner")
+    let git = ServerGitService(client: ServerServiceClient(transport: gitTransport))
+    let binding = try await git.binding(for: checkout)
+    let backend = GitHubRemoteBackend(server: git, binding: binding, forwardedGitHub: owner)
+    let runner = GitHubRoutingGitRunner()
+    let status = GitCommandRequest(
+      repoRoot: checkout.root, repositoryID: checkout, arguments: ["status"], timeout: 10,
+      requestID: GitRequestID("status"))
+
+    await transport.inspectRecover { operationID in
+      #expect(operationID == "recover")
+      let counts = await gitTransport.counts()
+      #expect(counts.acquires == 1)
+      #expect(counts.releases == 1)
+    }
+    try await GitHubEnvironmentScope.withRepository(checkout, backend: backend) {
+      try #require(await runner.run(status).succeeded)
+      let receipt = try await workflow.recover("recover", checkout: checkout)
+      #expect(receipt.result?.outcome == .applied)
+      try #require(await runner.run(status).succeeded)
+      #expect(await gitTransport.counts().acquires == 2)
+    }
+    #expect(await gitTransport.counts().releases == 2)
+    #expect(await transport.operations == ["github.mutation.recover:recover"])
+  }
+
+  @Test
   func ambiguousSubmissionKeepsItsOwnerAndIDAcrossDifferentAttempts() async throws {
     let transport = GitHubOwnerStub(loseFirstReceipt: true)
     let owner = try await makeGitHubOwnerService(transport)

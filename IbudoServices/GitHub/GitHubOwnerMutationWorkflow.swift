@@ -78,12 +78,7 @@ public actor GitHubOwnerMutationWorkflow {
       attempt = Attempt(owner: owner, operationID: operationID, checkout: checkout, intent: intent)
     }
 
-    // The owner takes its own lease and rechecks the mutation guards before dispatch.
-    if let scope = ServerGitOperationScope.current, scope.binding.repositoryID == checkout,
-      scope.binding.identity.serverID == attempt.owner.ownerIdentity.serverID
-    {
-      await scope.releaseLease()
-    }
+    await releaseCallerLease(checkout: checkout, owner: attempt.owner)
     try Task.checkCancellation()
     let status: ServerGitHubMutationStatus
     do {
@@ -135,6 +130,7 @@ public actor GitHubOwnerMutationWorkflow {
     _ operationID: String, checkout: GitRepositoryID
   ) async throws -> ServerGitHubMutationStatus {
     let owner = try await client(checkout)
+    await releaseCallerLease(checkout: checkout, owner: owner)
     let status = try await owner.recover(operationID)
     // Recovery can use another checkout in the repository. Complete is scoped
     // to the original checkout, so follow recovery through the repository list.
@@ -146,6 +142,15 @@ public actor GitHubOwnerMutationWorkflow {
       // A receipt from another checkout is available through recover.
       return try await owner.recover(operationID)
     }
+  }
+
+  /// The owner's worker takes its own lease on the checkout and rechecks the
+  /// mutation guards, so a lease this task holds would only make it refuse.
+  private func releaseCallerLease(checkout: GitRepositoryID, owner: ServerGitHubService) async {
+    guard let scope = ServerGitOperationScope.current, scope.binding.repositoryID == checkout,
+      scope.binding.identity.serverID == owner.ownerIdentity.serverID
+    else { return }
+    await scope.releaseLease()
   }
 
   private func wait(

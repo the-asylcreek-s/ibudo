@@ -176,9 +176,14 @@ actor GitHubOwnerStub: ServerServiceTransport {
   private var lastAdmittedOperationID: String?
   private var finishedOperation = false
   private var beforeBegin: (@Sendable (String) async -> Void)?
+  private var beforeRecover: (@Sendable (String) async -> Void)?
 
   func inspectBegin(_ inspect: @escaping @Sendable (String) async -> Void) {
     beforeBegin = inspect
+  }
+
+  func inspectRecover(_ inspect: @escaping @Sendable (String) async -> Void) {
+    beforeRecover = inspect
   }
 
   func finishOperation() { finishedOperation = true }
@@ -301,6 +306,13 @@ actor GitHubOwnerStub: ServerServiceTransport {
           unfinished = []
         }
         result = ["operations": unfinished]
+      case "github.mutation.recover":
+        await beforeRecover?(operation)
+        result = [
+          "operationID": operation, "kind": "close", "phase": "finished", "revision": 2,
+          "running": false, "published": false, "cleanupCompleted": 0,
+          "result": ["outcome": "applied", "pullRequestNumber": 7],
+        ]
       case "github.mutation.complete":
         receiptLookups += 1
         if let failures = unknownOperationAfterReceiptFailures {
