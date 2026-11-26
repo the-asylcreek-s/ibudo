@@ -50,22 +50,25 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(result.diagnosticCode, GitHubModalCoordinator.ownerReceiptPendingCode)
   }
 
-  func testOwnerMergeConfirmationUsesSheetFactsWithoutGitHubReads() async throws {
-    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+  func testOwnerMergeBindsFreshPassingChecksAndAdmitsWithoutClickReads() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/widgets")
     let checkout = GitRepositoryID(root: "/repo")
     let binding = try GitHubRepositoryBinding(
       localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
-    let summary = try summary(7, repository)
-    let presentation = try GitHubPullRequestPresentationIdentity(
-      summary: summary, acceptedTargetID: "target", contextGeneration: 7)
-    let authority = try GitHubPullRequestMergeAuthority(
-      repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
-      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
-    let checks = try GitHubCheckSummary(counts: GitHubCheckCounts())
+    let pending = try GitHubCheckSummary(counts: GitHubCheckCounts(pending: 1))
+    let passing = try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     let runner = GitHubProductionMergeRunner(
-      recorder: GitHubProductionCleanupRecorder(localResults: []), state: .open)
+      recorder: GitHubProductionCleanupRecorder(localResults: []), state: .open,
+      passingChecks: true)
+    let transport = GitHubQuitOwnerStub(mergeCleanup: 0)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let owner = ServerGitHubService(
+      client: try client.pinLocalOwner(handshake), handshake: handshake,
+      binding: .init(identity: handshake.cursor.identity, repository: .init(root: checkout.root, token: "repo")),
+      rebind: { _ in throw ServerServiceError.staleIdentity })
     let queue = GitOperationQueue()
     let production = GitHubProductionWorkflowCoordinator(
       executor: runner, gitRunner: GitProcessCommandRunner(),
@@ -76,28 +79,46 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
         repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
         traceRecorder: nil),
       ownerMutation: .init(
-        client: { _ in throw ServerServiceError.staleIdentity },
-        coordinator: coordinator, reconcile: { _ in }))
+        client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let id = try GitHubPullRequestID(repositoryID: repository, number: 7)
+    let summary = try await production.service.pullRequest(id)
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: "target", contextGeneration: 7)
+    let mergeAuthority = try GitHubPullRequestMergeAuthority(
+      repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
+      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
+      mergeAuthority: mergeAuthority, checks: pending)
+    let sheetChecks = await production.mergeSheetChecks(authority)
+    XCTAssertEqual(sheetChecks, passing)
+    let detail = try GitHubPullRequestDetail(summary: summary, checks: XCTUnwrap(sheetChecks))
     let service = GitHubPullRequestMutationService(
       executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
-      readDetail: { _ in try GitHubPullRequestDetail(summary: summary, checks: checks) },
-      readAuthority: { _ in authority })
+      readDetail: production.service.pullRequestDetail, readAuthority: { _ in mergeAuthority },
+      ownerMutation: production.ownerMutation)
     production.mergeSessions["form"] = .init(
-      service: service, presentation: presentation, authority: authority,
+      service: service, presentation: presentation, authority: mergeAuthority,
       cleanup: .init(
         localRepositoryID: checkout, bindingLocalHead: nil, pullRequestLocalHead: nil,
         pullRequestLocalHeadIsCurrent: false, switchTargets: [:], remoteHead: nil),
-      sheetDetail: GitHubPullRequestDetail(summary: summary, checks: checks))
+      sheetDetail: detail)
     production.modalCoordinator.mergeFormValues["form"] = .init(
       method: .squash, deleteLocalHead: false, deleteRemoteHead: false, switchTarget: nil)
-    let authorization = await production.prepareMerge(.init(
-      targetID: "target", formID: "form", authority: .init(
-        binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
-        mergeAuthority: authority, checks: checks)))
-    XCTAssertEqual(authorization?.binding.checks, checks)
-    XCTAssertEqual(authorization?.binding.authorization.authority, authority)
-    let requests = await runner.requestCount
-    XCTAssertEqual(requests, 0)
+    let beforeClick = await runner.requestCount
+    let prepared = await production.prepareMerge(.init(
+      targetID: "target", formID: "form", authority: authority))
+    let authorization = try XCTUnwrap(prepared)
+    XCTAssertEqual(authorization.binding.checks, passing)
+    let afterClick = await runner.requestCount
+    XCTAssertEqual(afterClick, beforeClick)
+
+    let result = await production.merge(.init(
+      targetID: "target", authority: authority, formID: "form", confirmationID: nil,
+      authorization: .merge(authorization), operationID: "merge", publishOperationState: {}))
+    XCTAssertEqual(result.dispatchResult, .succeeded)
+    let ownerRequests = await transport.requests
+    XCTAssertEqual(ownerRequests, ["server.info", "github.mutation.begin"])
   }
 
   func testMergeSheetResolvesRemoteIdentitiesWithoutReadingTrackingRefs() async throws {
@@ -710,18 +731,30 @@ private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   enum PullRequestState { case merged, open }
   private let recorder: GitHubProductionCleanupRecorder
   private let state: PullRequestState
+  private let passingChecks: Bool
   private(set) var remoteDeleteEndpoint: String?
   private(set) var requestCount = 0
 
-  init(recorder: GitHubProductionCleanupRecorder, state: PullRequestState) {
+  init(
+    recorder: GitHubProductionCleanupRecorder, state: PullRequestState, passingChecks: Bool = false
+  ) {
     self.recorder = recorder
     self.state = state
+    self.passingChecks = passingChecks
   }
 
   func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     requestCount += 1
     let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
-    if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("commits(last:1)") {
+      guard passingChecks else { return success(GitHubHTTPTestPayload.emptyChecks) }
+      return success(GitHubHTTPTestPayload.emptyChecks.replacingOccurrences(
+        of: #""statusCheckRollup":null"#,
+        with: """
+          "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+          {"__typename":"StatusContext","context":"build","state":"SUCCESS"}]}}
+          """))
+    }
     if query.contains("pullRequest(number:") {
       return success(GitHubHTTPTestPayload.wrap(pullRequestJSON, kind: .pullRequestDetail))
     }
