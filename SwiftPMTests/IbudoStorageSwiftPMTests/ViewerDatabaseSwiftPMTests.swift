@@ -10,6 +10,44 @@ struct ViewerDatabaseSwiftPMTests {
   private let query = GitHubCacheQueryKey.binding(localRepositoryRoot: "/repo")
 
   @Test
+  func corruptDatabaseIsPreservedAndReplacedBeforeLaunchComposition() throws {
+    let (resolver, _) = try makeHost()
+    let viewerURL = try ViewerDatabase.url(beside: resolver.databaseURL())
+    let garbage = Data("not a SQLite database".utf8)
+    try garbage.write(to: viewerURL)
+
+    var backup: URL?
+    let viewer = try ViewerDatabase.open(beside: resolver.databaseURL()) { backup = $0 }
+    #expect(try DatabaseSummaryStore(viewerDatabase: viewer).launchSummary().tableCount == 4)
+    let usage = CommandUsageStore(database: viewer)
+    try usage.recordUse(actionID: action)
+    #expect(try usage.usageEntry(actionID: action)?.useCount == 1)
+
+    let siblings = try FileManager.default.contentsOfDirectory(
+      at: viewerURL.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+    let moved = try #require(siblings.first { $0.lastPathComponent.hasPrefix("viewer.sqlite.recovered-") })
+    #expect(try Data(contentsOf: moved) == garbage)
+    #expect(backup?.resolvingSymlinksInPath() == moved.resolvingSymlinksInPath())
+  }
+
+  @Test
+  func newerSchemaIsRefusedAndPreserved() throws {
+    let (resolver, _) = try makeHost()
+    let viewerURL = try ViewerDatabase.url(beside: resolver.databaseURL())
+    let viewer = try openEmptyViewer(resolver)
+    let newerVersion = try #require(ViewerDatabase.migrations.last?.version) + 1
+    try viewer.queue.write { db in
+      try db.execute(
+        sql: "UPDATE schema_migrations SET version = ?", arguments: [newerVersion])
+    }
+    try viewer.close()
+    let original = try Data(contentsOf: viewerURL)
+
+    #expect(throws: NewerDatabaseSchemaError.self) { try openViewer(resolver) }
+    #expect(try Data(contentsOf: viewerURL) == original)
+  }
+
+  @Test
   func importsLegacyUsageAndGitHubStateOnlyOnce() throws {
     let (resolver, host) = try makeHost()
     let usage = CommandUsageStore(database: host)
