@@ -167,8 +167,9 @@ extension TerminalRuntimeRegistry {
       collisionPolicy: collisionPolicy)
     return try await transfer.copy(
       request, basename: file.basename,
-      begin: { payload in
-        try await managedSSHTransferRequest(target, session.sessionID, "ssh.copy.begin", payload)
+      begin: { payload, beforeSubmit in
+        try await managedSSHTransferRequest(
+          target, session.sessionID, "ssh.copy.begin", payload, beforeSubmit)
       },
       validate: { [weak self] in
         guard let self else { throw SSHFileUploadError.staleSession }

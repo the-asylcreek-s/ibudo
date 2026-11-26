@@ -95,10 +95,10 @@ struct ManagedSSHCopyInventory {
         guard await ownerIsCurrent() else { throw SSHFileUploadError.staleSession }
         return try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
       },
-      transferRequest: { [service] method, payload in
+      transferRequest: { [service] method, payload, beforeSubmit in
         guard await ownerIsCurrent() else { throw SSHFileUploadError.staleSession }
         return try await service.transferRequest(
-          resource: resource, sessionID: sessionID, method: method, payload: payload)
+          resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
       })
   }
 
@@ -175,9 +175,9 @@ extension TerminalRuntimeRegistry {
     bindManagedSSHFilesRequest { resource, sessionID, payload in
       try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
     }
-    bindManagedSSHTransferRequest { resource, sessionID, method, payload in
+    bindManagedSSHTransferRequest { resource, sessionID, method, payload, beforeSubmit in
       try await service.transferRequest(
-        resource: resource, sessionID: sessionID, method: method, payload: payload)
+        resource: resource, sessionID: sessionID, method: method, payload: payload, beforeSubmit: beforeSubmit)
     }
   }
 }

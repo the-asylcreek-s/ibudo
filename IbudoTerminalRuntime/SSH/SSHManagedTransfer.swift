@@ -4,14 +4,18 @@ import IbudoCore
 
 /// Moves bounded bytes and observes owner receipts; publication stays in the owner.
 struct SSHManagedTransfer: Sendable {
-  let request: @Sendable (String, ServerSSHUploadRequest) async throws -> Data
+  let request: @Sendable (
+    String, ServerSSHUploadRequest, (@Sendable () async throws -> Void)?
+  ) async throws -> Data
   let reference: ServerSSHUploadRequest
 
-  func status(_ method: String, _ request: ServerSSHUploadRequest) async throws
-    -> ServerSSHUploadStatus
+  func status(
+    _ method: String, _ request: ServerSSHUploadRequest,
+    beforeSubmit: (@Sendable () async throws -> Void)? = nil
+  ) async throws -> ServerSSHUploadStatus
   {
     let value = try JSONDecoder().decode(
-      ServerSSHUploadStatus.self, from: await self.request(method, request))
+      ServerSSHUploadStatus.self, from: await self.request(method, request, beforeSubmit))
     guard UUID(uuidString: value.id) != nil, value.expectedSize >= 0,
       value.received >= 0, value.received <= value.expectedSize,
       request.id == nil || value.id == request.id
@@ -44,10 +48,10 @@ struct SSHManagedTransfer: Sendable {
     begin.basename = source.basename
     begin.expectedSize = source.size
     begin.collisionPolicy = collisionPolicy
-    // Keep the owner receipt when cancellation arrives after begin was submitted.
-    let accepted = try await Task.detached { [begin] in
-      try await status("ssh.upload.begin", begin)
-    }.value
+    let accepted: ServerSSHUploadStatus
+    do {
+      accepted = try await status("ssh.upload.begin", begin, beforeSubmit: validate)
+    } catch is CancellationError { throw SSHFileUploadError.cancelled }
     var command = try await acceptedCommand(accepted, expectedSize: source.size)
     var committing = false
     let terminal: ServerSSHUploadStatus
@@ -114,14 +118,17 @@ struct SSHManagedTransfer: Sendable {
 
   func copy(
     _ copy: ServerSSHCopyRequest, basename: String,
-    begin: @escaping @Sendable (Data) async throws -> Data,
-    validate: @Sendable () async throws -> Void,
+    begin: @Sendable (Data, (@Sendable () async throws -> Void)?) async throws -> Data,
+    validate: @escaping @Sendable () async throws -> Void,
     progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     try await validate()
     try Task.checkCancellation()
     let payload = try JSONEncoder().encode(copy)
-    let reply = try await Task.detached { try await begin(payload) }.value
+    let reply: Data
+    do {
+      reply = try await begin(payload, validate)
+    } catch is CancellationError { throw SSHFileUploadError.cancelled }
     let accepted = try JSONDecoder().decode(ServerSSHUploadStatus.self, from: reply)
     let command = try await acceptedCommand(accepted, expectedSize: copy.size)
     let terminal: ServerSSHUploadStatus
@@ -247,7 +254,7 @@ struct SSHManagedTransfer: Sendable {
   }
 
   func release(_ command: ServerSSHUploadRequest) async {
-    await Task.detached { _ = try? await self.request("ssh.upload.release", command) }.value
+    await Task.detached { _ = try? await self.request("ssh.upload.release", command, nil) }.value
   }
 }
 
@@ -263,7 +270,7 @@ extension TerminalRuntimeRegistry {
     var request = ServerSSHUploadRequest(resource: resource, sessionID: session.sessionID)
     update(&request)
     let result = try await managedSSHTransferRequest(
-      resource, session.sessionID, method, JSONEncoder().encode(request))
+      resource, session.sessionID, method, JSONEncoder().encode(request), nil)
     try validateUploadSession(session)
     return result
   }
@@ -273,9 +280,9 @@ extension TerminalRuntimeRegistry {
       throw SSHFileUploadError.helperUnavailable
     }
     return SSHManagedTransfer(
-      request: { method, request in
+      request: { method, request, beforeSubmit in
         try await managedSSHTransferRequest(
-          resource, session.sessionID, method, JSONEncoder().encode(request))
+          resource, session.sessionID, method, JSONEncoder().encode(request), beforeSubmit)
       }, reference: ServerSSHUploadRequest(resource: resource, sessionID: session.sessionID))
   }
 

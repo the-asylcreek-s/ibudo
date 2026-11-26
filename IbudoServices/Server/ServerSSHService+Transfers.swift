@@ -4,12 +4,13 @@ import IbudoCore
 extension ServerSSHService {
   /// Upload receipts belong to the owner. This adapter never creates an SSH process.
   public func transferRequest(
-    resource: ServerSSHConnectionResource, sessionID: String, method: String, payload: Data
+    resource: ServerSSHConnectionResource, sessionID: String, method: String, payload: Data,
+    beforeSubmit: (@Sendable () async throws -> Void)? = nil
   ) async throws -> Data {
     do {
       return try await performTransferRequest(
         resource: resource, sessionID: sessionID,
-        method: method, payload: payload)
+        method: method, payload: payload, beforeSubmit: beforeSubmit)
     } catch is ServerSSHExchangeError {
       throw SSHFileUploadError.unconfirmed
     } catch ServerServiceError.staleIdentity {
@@ -28,9 +29,10 @@ extension ServerSSHService {
 
   private func performTransferRequest(
     resource: ServerSSHConnectionResource, sessionID: String,
-    method: String, payload: Data
+    method: String, payload: Data, beforeSubmit: (@Sendable () async throws -> Void)?
   ) async throws -> Data {
     try await requireOwner(resource)
+    let exchange = SSHProfileExchange(client: client, identity: resource.owner)
     if method == "ssh.copy.begin" {
       let request = try JSONDecoder().decode(ServerSSHCopyRequest.self, from: payload)
       guard
@@ -38,8 +40,9 @@ extension ServerSSHService {
       else {
         throw ServerServiceError.staleIdentity
       }
-      let value = try await SSHProfileExchange(client: client, identity: resource.owner).execute(
-        method: method, payload: request, returning: ServerSSHUploadStatus.self
+      let value = try await exchange.executeTransferBegin(
+        method: method, payload: request, returning: ServerSSHUploadStatus.self,
+        beforeSubmit: beforeSubmit
       ).value
       return try JSONEncoder().encode(value)
     }
@@ -49,18 +52,19 @@ extension ServerSSHService {
     else { throw ServerServiceError.staleIdentity }
     switch method {
     case "ssh.upload.begin":
-      let value = try await SSHProfileExchange(client: client, identity: resource.owner).execute(
-        method: method, payload: request, returning: ServerSSHUploadStatus.self
+      let value = try await exchange.executeTransferBegin(
+        method: method, payload: request, returning: ServerSSHUploadStatus.self,
+        beforeSubmit: beforeSubmit
       ).value
       return try JSONEncoder().encode(value)
     case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release":
-      let value = try await SSHProfileExchange(client: client, identity: resource.owner).execute(
+      let value = try await exchange.execute(
         method: method, payload: request, returning: ServerSSHPasteDirectory.self
       ).value
       return try JSONEncoder().encode(value)
     case "ssh.upload.home":
       struct Home: Codable, Sendable { let home: String }
-      let value = try await SSHProfileExchange(client: client, identity: resource.owner).execute(
+      let value = try await exchange.execute(
         method: method, payload: request, returning: Home.self
       ).value
       return try JSONEncoder().encode(value)

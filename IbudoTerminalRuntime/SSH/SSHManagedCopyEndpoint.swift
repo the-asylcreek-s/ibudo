@@ -11,13 +11,17 @@ public struct SSHManagedCopyEndpoint: Sendable {
 
   private let isCurrent: @MainActor @Sendable () -> Bool
   private let filesRequest: @Sendable (Data) async throws -> RemoteCapabilityFrame
-  private let transferRequest: @Sendable (String, Data) async throws -> Data
+  private let transferRequest: @Sendable (
+    String, Data, (@Sendable () async throws -> Void)?
+  ) async throws -> Data
 
   public init(
     paneID: PaneContentID, label: String, resource: ServerSSHConnectionResource, sessionID: String,
     isCurrent: @escaping @MainActor @Sendable () -> Bool,
     filesRequest: @escaping @Sendable (Data) async throws -> RemoteCapabilityFrame,
-    transferRequest: @escaping @Sendable (String, Data) async throws -> Data
+    transferRequest: @escaping @Sendable (
+      String, Data, (@Sendable () async throws -> Void)?
+    ) async throws -> Data
   ) {
     self.paneID = paneID
     self.label = label
@@ -36,7 +40,7 @@ public struct SSHManagedCopyEndpoint: Sendable {
     struct Home: Decodable { let home: String }
     try await validate()
     let request = ServerSSHUploadRequest(resource: resource, sessionID: sessionID)
-    let data = try await transferRequest("ssh.upload.home", JSONEncoder().encode(request))
+    let data = try await transferRequest("ssh.upload.home", JSONEncoder().encode(request), nil)
     try await validate()
     let home = try JSONDecoder().decode(Home.self, from: data).home
     guard SSHFileUploadTransfer.validDirectory(home) else {
@@ -94,7 +98,7 @@ public struct SSHManagedCopyEndpoint: Sendable {
           collisionPolicy: policy)
         return try await transfer.copy(
           request, basename: file.basename,
-          begin: { try await transferRequest("ssh.copy.begin", $0) },
+          begin: { try await transferRequest("ssh.copy.begin", $0, $1) },
           validate: {
             try await file.endpoint.validate()
             try await validate()
@@ -114,8 +118,8 @@ public struct SSHManagedCopyEndpoint: Sendable {
 
   private var transfer: SSHManagedTransfer {
     SSHManagedTransfer(
-      request: { method, request in
-        try await transferRequest(method, JSONEncoder().encode(request))
+      request: { method, request, beforeSubmit in
+        try await transferRequest(method, JSONEncoder().encode(request), beforeSubmit)
       },
       reference: ServerSSHUploadRequest(resource: resource, sessionID: sessionID))
   }

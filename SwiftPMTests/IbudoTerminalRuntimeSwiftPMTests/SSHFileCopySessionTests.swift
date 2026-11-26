@@ -132,12 +132,15 @@ import Testing
         paneID: "source", label: "Source", resource: sourceResource, sessionID: "helper-source",
         isCurrent: { true },
         filesRequest: { try await owner.read($0) },
-        transferRequest: { _, _ in throw SSHFileUploadError.protocolFailure })
+        transferRequest: { _, _, _ in throw SSHFileUploadError.protocolFailure })
       let target = SSHManagedCopyEndpoint(
         paneID: "target", label: "Target", resource: targetResource, sessionID: "helper-target",
         isCurrent: { true },
         filesRequest: { _ in throw SSHFileUploadError.protocolFailure },
-        transferRequest: { try await owner.transfer($0, $1) })
+        transferRequest: { method, data, beforeSubmit in
+          try await beforeSubmit?()
+          return try await owner.transfer(method, data)
+        })
       let file = try await source.captureCopyFile(path: "/src/file.bin")
       #expect(file.size == size)
       copy = { try await target.copy(file, to: "/dest") }
@@ -150,7 +153,8 @@ import Testing
         #expect(sessionID == source.sessionID)
         return try await owner.read(data)
       }
-      registry.bindManagedSSHTransferRequest { resource, sessionID, method, data in
+      registry.bindManagedSSHTransferRequest { resource, sessionID, method, data, beforeSubmit in
+        try await beforeSubmit?()
         #expect(resource == targetResource)
         #expect(sessionID == target.sessionID)
         return try await owner.transfer(method, data)
