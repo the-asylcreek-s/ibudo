@@ -407,6 +407,7 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 		{name: "head_repo", field: "headRepository", replacement: `{"nameWithOwner":"other/project"}`, failure: "stale_context"},
 		{name: "base_ref", field: "baseRefName", replacement: `"elsewhere"`, failure: "stale_context"},
 		{name: "wrong_last_oid", field: "commits", replacement: `{"nodes":[{"commit":{"oid":"changed"}}]}`, failure: "merge_not_authorized"},
+		{name: "checks_turn_pending_during_rules", failure: "merge_not_authorized"},
 		{name: "pending_checks", field: "commits", replacement: `{"nodes":[{"commit":{"oid":"FIXTURE_OID","statusCheckRollup":{"state":"PENDING"}}}]}`, failure: "merge_not_authorized"},
 		{name: "method_disabled", field: "squashMergeAllowed", replacement: "false", failure: "merge_not_authorized"},
 		{name: "conflicts", field: "mergeable", replacement: `"CONFLICTING"`, failure: "merge_not_authorized"},
@@ -467,7 +468,11 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 					}
 					if strings.Contains(body, "statusCheckRollup") {
 						repository["squashMergeAllowed"] = json.RawMessage("true")
-						pr["commits"] = json.RawMessage(fmt.Sprintf(`{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}`, f.oid))
+						state := "SUCCESS"
+						if test.name == "checks_turn_pending_during_rules" && rules.Load() != 0 {
+							state = "PENDING"
+						}
+						pr["commits"] = json.RawMessage(fmt.Sprintf(`{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":{"state":%q}}}]}`, f.oid, state))
 					}
 					if _, present := repository[test.field]; present {
 						repository[test.field] = json.RawMessage(test.replacement)
@@ -500,12 +505,8 @@ func TestGitHubMergeWorkerAuthorization(t *testing.T) {
 			} else if done.Result.Outcome != "not_applied" || done.Result.Failure != test.failure || writes.Load() != 0 {
 				t.Fatalf("guard result: %+v, writes=%d", done.Result, writes.Load())
 			}
-			wantRules := int32(1)
-			if test.failure == "stale_context" || test.name == "missing_queue_field" {
-				wantRules = 0
-			}
-			if reads.Load() != 2 || rules.Load() != wantRules {
-				t.Fatalf("pre-write reads including admission: GraphQL=%d, REST=%d; want 2, %d", reads.Load(), rules.Load(), wantRules)
+			if reads.Load() != 2 || rules.Load() != 1 {
+				t.Fatalf("pre-write reads including admission: GraphQL=%d, REST=%d; want 2, 1", reads.Load(), rules.Load())
 			}
 		})
 	}

@@ -118,7 +118,8 @@ func decodeMutationPR(data json.RawMessage, number int) (MutationPR, string) {
 
 type MutationMergeSnapshot struct {
 	MutationPR
-	wire mutationMergeRepository
+	wire  mutationMergeRepository
+	rules json.RawMessage
 }
 
 type mutationMergeRepository struct {
@@ -130,7 +131,9 @@ const mutationQueueFields = `
 	viewerCanEnableAutoMerge mergeQueue { configuration { mergeMethod } }
 	mergeQueueEntry { id state } autoMergeRequest { mergeMethod }`
 
-func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int) (MutationMergeSnapshot, string) {
+func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base string) (MutationMergeSnapshot, string) {
+	// Read the rules before the PR so the check rollup is fresh at dispatch.
+	rules, _ := c.service.mergeRules(ctx, c.work, c.Base, base)
 	var data struct{ Repository mutationMergeRepository }
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
 		`mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
@@ -140,7 +143,7 @@ func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int) (Mutat
 		return MutationMergeSnapshot{}, code
 	}
 	pr, code := decodeMutationPR(data.Repository.PullRequest, number)
-	return MutationMergeSnapshot{pr, data.Repository}, code
+	return MutationMergeSnapshot{pr, data.Repository, rules}, code
 }
 
 type MutationMergeAuthority struct {
@@ -161,14 +164,23 @@ func (c *MutationCheckout) MergeAuthority(ctx context.Context, number int, base,
 	if code != "" {
 		return MutationMergeAuthority{}, code
 	}
-	return c.mergeAuthority(ctx, data.Repository.PullRequest, base, method)
+	pr, code := decodeMergeAuthority(data.Repository.PullRequest, base)
+	if code != "" {
+		return pr, code
+	}
+	rules, _ := c.service.mergeRules(ctx, c.work, c.Base, base)
+	return pr, pr.checkRules(rules, method)
 }
 
-func (c *MutationCheckout) MergeSnapshotAuthority(ctx context.Context, snapshot MutationMergeSnapshot, method string) (MutationMergeAuthority, string) {
-	return c.mergeAuthority(ctx, snapshot.wire.PullRequest, snapshot.BaseRefName, method)
+func (s MutationMergeSnapshot) MergeAuthority(method string) (MutationMergeAuthority, string) {
+	pr, code := decodeMergeAuthority(s.wire.PullRequest, s.BaseRefName)
+	if code != "" {
+		return pr, code
+	}
+	return pr, pr.checkRules(s.rules, method)
 }
 
-func (c *MutationCheckout) mergeAuthority(ctx context.Context, data json.RawMessage, base, method string) (MutationMergeAuthority, string) {
+func decodeMergeAuthority(data json.RawMessage, base string) (MutationMergeAuthority, string) {
 	var pr MutationMergeAuthority
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &pr) != nil ||
@@ -177,7 +189,10 @@ func (c *MutationCheckout) mergeAuthority(ctx context.Context, data json.RawMess
 		fields["autoMergeRequest"] == nil || fields["viewerCanEnableAutoMerge"] == nil {
 		return pr, "mergeQueueAuthorityUnavailable"
 	}
-	rules, code := c.service.mergeRules(ctx, c.work, c.Base, base)
+	return pr, ""
+}
+
+func (pr MutationMergeAuthority) checkRules(rules json.RawMessage, method string) string {
 	var list []struct {
 		Type       string
 		Parameters struct {
@@ -185,28 +200,28 @@ func (c *MutationCheckout) mergeAuthority(ctx context.Context, data json.RawMess
 			MergeMethod         string   `json:"merge_method"`
 		}
 	}
-	if code != "" || json.Unmarshal(rules, &list) != nil {
-		return pr, "mergeQueueAuthorityUnavailable"
+	if json.Unmarshal(rules, &list) != nil {
+		return "mergeQueueAuthorityUnavailable"
 	}
 	for _, rule := range list {
 		switch rule.Type {
 		case "merge_queue":
 			if pr.MergeQueue == nil || !strings.EqualFold(pr.MergeQueue.Configuration.MergeMethod, rule.Parameters.MergeMethod) {
-				return pr, "mergeQueueAuthorityUnavailable"
+				return "mergeQueueAuthorityUnavailable"
 			}
 		case "pull_request":
 			if pr.MergeQueue == nil && !slices.ContainsFunc(rule.Parameters.AllowedMergeMethods, func(candidate string) bool {
 				return strings.EqualFold(candidate, method)
 			}) {
-				return pr, "merge_not_authorized"
+				return "merge_not_authorized"
 			}
 		case "required_linear_history":
 			if pr.MergeQueue == nil && method == "merge" {
-				return pr, "merge_not_authorized"
+				return "merge_not_authorized"
 			}
 		}
 	}
-	return pr, ""
+	return ""
 }
 
 func (s MutationMergeSnapshot) OrdinaryMergeAllowed(method string) bool {

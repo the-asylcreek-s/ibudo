@@ -138,7 +138,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 	var snapshot gitrepository.GitHubMutationMergeSnapshot
 	var code string
 	if w.record.Kind == "merge" {
-		snapshot, code = w.checkout.MergeSnapshot(ctx, i.PullRequestNumber)
+		snapshot, code = w.checkout.MergeSnapshot(ctx, i.PullRequestNumber, shortGitHubRef(i.BaseRef))
 		pr = snapshot.MutationPR
 	} else {
 		pr, code = w.checkout.PullRequest(ctx, i.PullRequestNumber)
@@ -161,7 +161,7 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 			w.refuse(ctx, "stale_context")
 			return
 		}
-		authority, code := w.checkout.MergeSnapshotAuthority(ctx, snapshot, i.MergeMethod)
+		authority, code := snapshot.MergeAuthority(i.MergeMethod)
 		if code != "" {
 			w.refuse(ctx, code)
 			return
