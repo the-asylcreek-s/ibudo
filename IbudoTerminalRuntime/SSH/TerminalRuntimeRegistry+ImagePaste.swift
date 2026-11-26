@@ -5,12 +5,13 @@ import UniformTypeIdentifiers
 enum SSHImagePasteClipboard: Equatable {
   case none
   case unsupported(SSHImagePasteClipboardMetadata)
+  case invalidImage(SSHImagePasteClipboardMetadata, SSHImagePasteError)
   case png(Data, SSHImagePasteClipboardMetadata)
   case files([SSHLocalUploadFile], SSHImagePasteClipboardMetadata)
   case invalidFiles(SSHImagePasteClipboardMetadata, String)
 
   @MainActor
-  static func capture(_ pasteboard: NSPasteboard) -> Self {
+  static func capture(_ pasteboard: NSPasteboard, canReadImage: Bool = true) -> Self {
     let types = pasteboard.types ?? []
     let offeredTypes = types.map(\.rawValue)
     if types.contains(.fileURL) {
@@ -25,6 +26,11 @@ enum SSHImagePasteClipboard: Equatable {
       else { return .invalidFiles(metadata, "file_paste_sourceUnavailable") }
       return captureFiles(urls, metadata: metadata)
     }
+    let imageTypes = types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
+    guard !imageTypes.isEmpty else { return .none }
+    guard canReadImage else {
+      return .invalidImage(.init(offeredTypes: offeredTypes, conversion: .unsupported), .queueFull)
+    }
     if types.contains(.png), let bytes = pasteboard.data(forType: .png) {
       return .png(
         bytes,
@@ -32,8 +38,6 @@ enum SSHImagePasteClipboard: Equatable {
           offeredTypes: offeredTypes, sourceType: NSPasteboard.PasteboardType.png.rawValue,
           conversion: .originalPNG))
     }
-    let imageTypes = types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
-    guard !imageTypes.isEmpty else { return .none }
     for type in imageTypes {
       guard let data = pasteboard.data(forType: type), let bitmap = NSBitmapImageRep(data: data),
         let png = bitmap.representation(using: .png, properties: [:])
@@ -47,7 +51,7 @@ enum SSHImagePasteClipboard: Equatable {
     return .unsupported(.init(offeredTypes: offeredTypes, conversion: .unsupported))
   }
   @MainActor
-  static func captureForwarded(_ pasteboard: NSPasteboard) -> Self {
+  static func captureForwarded(_ pasteboard: NSPasteboard, canReadImage: Bool = true) -> Self {
     let offers = (pasteboard.pasteboardItems ?? []).compactMap { item
       -> (NSPasteboard.PasteboardType, URL?)? in
       if item.types.contains(.fileURL) {
@@ -76,7 +80,7 @@ enum SSHImagePasteClipboard: Equatable {
     if pasteboard.types?.contains(.fileURL) != true,
       pasteboard.string(forType: .string)?.isEmpty == false
     { return .none }
-    return capture(pasteboard)
+    return capture(pasteboard, canReadImage: canReadImage)
   }
 
   private static func captureFiles(
@@ -123,11 +127,16 @@ extension TerminalRuntimeRegistry {
       windowID: hostViews[pane]?.window.map { String($0.windowNumber) })
     let bytes: Data
     let metadata: SSHImagePasteClipboardMetadata
-    switch SSHImagePasteClipboard.capture(pasteboard) {
+    switch SSHImagePasteClipboard.capture(
+      pasteboard, canReadImage: imagePasteCoordinator.canCaptureImage(in: pane))
+    {
     case .none:
       return false
     case .unsupported(let capturedMetadata):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata)
+      return true
+    case .invalidImage(let capturedMetadata, let error):
+      imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata, code: error.rawValue)
       return true
     case .invalidFiles(let capturedMetadata, let code):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata, code: code)

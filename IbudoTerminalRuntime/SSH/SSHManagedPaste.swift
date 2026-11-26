@@ -12,10 +12,14 @@ extension TerminalRuntimeRegistry {
       paneContentID: pane, processGeneration: session.processGeneration,
       workspaceTabID: entries[pane]?.workspaceTabID,
       windowID: hostViews[pane]?.window.map { String($0.windowNumber) })
-    switch SSHImagePasteClipboard.capture(pasteboard) {
+    switch SSHImagePasteClipboard.capture(
+      pasteboard, canReadImage: imagePasteCoordinator.canCaptureImage(in: pane))
+    {
     case .none: return false
     case .unsupported(let metadata):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata)
+    case .invalidImage(let metadata, let error):
+      imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: error.rawValue)
     case .invalidFiles(let metadata, let code):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: code)
     case .png(let bytes, let metadata):

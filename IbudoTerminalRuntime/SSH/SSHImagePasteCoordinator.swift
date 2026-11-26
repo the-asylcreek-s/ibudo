@@ -106,6 +106,10 @@ final class SSHImagePasteCoordinator {
   private var queues: [PaneContentID: [Operation]] = [:]
   private var active: [PaneContentID: (Operation, Task<Void, Never>)] = [:]
 
+  func canCaptureImage(in pane: PaneContentID) -> Bool {
+    (queues[pane]?.count ?? 0) < 4
+  }
+
   func enqueue(
     origin: SSHImagePasteOrigin, bytes: Data,
     clipboardMetadata: SSHImagePasteClipboardMetadata? = nil, upload: @escaping Upload,

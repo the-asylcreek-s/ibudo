@@ -6,6 +6,34 @@ import IbudoServices
 import XCTest
 
 extension SSHImagePasteClipboardTests {
+  func testStalledForwardedUploadBoundsQueueBeforeReadingImageData() async throws {
+    let fixture = ForwardedPasteService()
+    let (view, board, state) = makeForwardedPasteView(fixture)
+    defer { board.releaseGlobally() }
+    var events: [SSHImagePasteEvent] = []
+    state.coordinator.observer = { events.append($0) }
+    board.setData(Data([137, 80, 78, 71]), forType: .png)
+    view.paste(nil)
+    try await waitForPaste { await fixture.waitingForSeal }
+
+    let provider = ForwardedImageDataProvider()
+    for _ in 0..<8 {
+      board.clearContents()
+      let item = NSPasteboardItem()
+      item.setDataProvider(provider, forTypes: [.png])
+      XCTAssertTrue(board.writeObjects([item]))
+      view.paste(nil)
+    }
+    state.coordinator.cancel("origin")
+    await fixture.acknowledgeSeal()
+    try await waitForPaste { await fixture.aborted }
+
+    XCTAssertEqual(provider.reads, 4)
+    XCTAssertEqual(events.filter { $0.phase == .queued }.count, 5)
+    XCTAssertEqual(events.filter { $0.diagnosticCode == "image_paste_queue_full" }.count, 4)
+    XCTAssertEqual(state.failures, 4)
+  }
+
   func testForwardedMenuPasteWaitsForPNGSealAndDeliversRemotePath() async throws {
     let fixture = ForwardedPasteService()
     let (view, board, state) = makeForwardedPasteView(fixture)
@@ -142,6 +170,15 @@ extension SSHImagePasteClipboardTests {
       }
       try await Task.sleep(for: .milliseconds(5))
     }
+  }
+}
+
+private final class ForwardedImageDataProvider: NSObject, NSPasteboardItemDataProvider {
+  private(set) var reads = 0
+
+  func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+    reads += 1
+    item.setData(Data([137, 80, 78, 71]), forType: type)
   }
 }
 

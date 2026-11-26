@@ -3,6 +3,7 @@ import IbudoCore
 
 enum SSHImagePasteError: String, Error {
   case unsupportedImage = "image_paste_unsupported_image"
+  case queueFull = "image_paste_queue_full"
   case uploadFailed = "image_paste_upload_failed"
   case invalidAcknowledgement = "image_paste_invalid_acknowledgement"
   case deliveryFailed = "image_paste_delivery_failed"
