@@ -390,7 +390,7 @@ public final class TerminalController {
         }
     }
 
-    private static func initializeRuntimeIfNeeded() {
+    static func initializeRuntimeIfNeeded() {
         guard !runtimeInitialized else { return }
         runtimeInitialized = true
         GhosttyRuntimeResources.configureEnvironment()

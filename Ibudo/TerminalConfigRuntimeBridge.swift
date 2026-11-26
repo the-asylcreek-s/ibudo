@@ -43,7 +43,6 @@ struct TerminalConfigRuntimeBridge {
     guard
       let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
         for: effective,
-        shellIntegration: TerminalShellIntegrationConfigScanner.explicitStatus(in: effective) != .disabled,
         whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default)
     else { throw ServerServiceError.invalidResponse }
     return policy

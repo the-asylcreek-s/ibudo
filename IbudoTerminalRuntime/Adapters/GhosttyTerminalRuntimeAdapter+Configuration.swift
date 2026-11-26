@@ -68,9 +68,11 @@ extension GhosttyTerminalRuntimeAdapter {
   internal func shellIntegrationStatus(
     for request: LocalTerminalLaunchRequest
   ) -> TerminalShellIntegrationStatus {
-    if let configuredStatus = request.effectiveConfiguration.flatMap({
-      TerminalShellIntegrationConfigScanner.explicitStatus(in: $0)
-    }), configuredStatus == .disabled {
+    if let configuration = request.effectiveConfiguration,
+      Self.isShellIntegrationDisabled(
+        in: configuration,
+        finalizedValue: TerminalController.isShellIntegrationDisabled(for: Self.configSource(for: configuration)))
+    {
       return .disabled
     }
 
@@ -81,6 +83,13 @@ extension GhosttyTerminalRuntimeAdapter {
       fileExists: shellIntegrationFileExists
     )
     return launchEnvironment == request.environment ? .unavailable : .injected
+  }
+
+  private static func isShellIntegrationDisabled(
+    in configuration: EffectiveTerminalConfiguration,
+    finalizedValue: Bool?
+  ) -> Bool {
+    finalizedValue ?? (TerminalShellIntegrationConfigScanner.explicitStatus(in: configuration) == .disabled)
   }
 
   internal func configurationWithAdapterEnvironment(
@@ -222,17 +231,18 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
 extension GhosttyTerminalRuntimeAdapter {
   public static func ownerLaunchPolicy(
     for configuration: EffectiveTerminalConfiguration,
-    shellIntegration: Bool,
     whenLastPaneExits: TerminalLastPaneExitPolicy
   ) -> TerminalOwnerLaunchPolicy? {
-    guard let resolved = resolveHostConfiguration(for: configuration) else { return nil }
+    let controller = TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
+    guard let resolved = controller.resolvedHostConfiguration else { return nil }
+    let finalizedValue = controller.lastConfigurationIssue == nil ? controller.isShellIntegrationDisabled : nil
     let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
     return TerminalOwnerLaunchPolicy(
       shell: shell.isEmpty ? "/bin/sh" : shell,
       command: resolved.command,
       environment: resolved.environment,
       locale: getenv("LANG").map { String(cString: $0) },
-      shellIntegration: shellIntegration,
+      shellIntegration: !isShellIntegrationDisabled(in: configuration, finalizedValue: finalizedValue),
       whenLastPaneExits: whenLastPaneExits)
   }
 }

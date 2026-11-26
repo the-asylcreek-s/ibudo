@@ -545,7 +545,43 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(renderedConfig?.contains("env = ZDOTDIR=") != true)
   }
 
-  @Test func testGhosttySPMAdapterDoesNotFollowImportedConfigForShellIntegrationStatus() {
+  @Test func testImportedGhosttyConfigDisablesLocalAndPublishedShellIntegration() throws {
+    let root = FileManager.default.temporaryDirectory
+    let name = "ibudo-shell-integration-\(UUID().uuidString)"
+    let imported = root.appendingPathComponent("\(name).conf")
+    let shellConfig = root.appendingPathComponent("\(name)-shell.conf")
+    defer {
+      try? FileManager.default.removeItem(at: imported)
+      try? FileManager.default.removeItem(at: shellConfig)
+    }
+    try "config-file = ?\(name)-missing.conf\nconfig-file = \(shellConfig.lastPathComponent)\n"
+      .write(to: imported, atomically: true, encoding: .utf8)
+    try "shell-integration = none\n".write(to: shellConfig, atomically: true, encoding: .utf8)
+    let configuration = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: imported.path,
+        shouldReadImportedGhosttyConfig: true
+      ))
+    try expectLocalAndPublishedShellIntegrationDisabled(for: configuration)
+  }
+
+  @Test func testRejectedGhosttyImportPreservesExplicitShellIntegrationOptOut() throws {
+    let imported = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-invalid-shell-integration-\(UUID().uuidString).conf")
+    defer { try? FileManager.default.removeItem(at: imported) }
+    try "not-a-real-ghostty-option = true\n".write(to: imported, atomically: true, encoding: .utf8)
+    let configuration = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: imported.path,
+        shouldReadImportedGhosttyConfig: true,
+        explicitIbudoOverrides: [.shellIntegration(false)]
+      ))
+    try expectLocalAndPublishedShellIntegrationDisabled(for: configuration)
+  }
+
+  private func expectLocalAndPublishedShellIntegrationDisabled(
+    for configuration: EffectiveTerminalConfiguration
+  ) throws {
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
       makeServerStatusView: { _, _, _ in NSView() },
@@ -566,17 +602,21 @@ extension GhosttyTerminalRuntimeSPMTests {
         paneIndex: 1,
         requestedCWD: "/tmp",
         environment: ["SHELL": "/bin/zsh"],
-        effectiveConfiguration: EffectiveTerminalConfiguration(
-          contents: #"config-file = "/Users/example/.config/ghostty/config""#,
-          fingerprint: "import-only",
-          layerNames: ["imported_ghostty"],
-          preRecursiveContents: #"config-file = "/Users/example/.config/ghostty/config""#,
-          postRecursiveContents: ""
-        )
+        effectiveConfiguration: configuration
       )
     )
 
-    #expect(signals == [.shellIntegrationStatus(.injected)])
+    #expect(signals == [.shellIntegrationStatus(.disabled)])
+    #expect(adapter.debugSnapshot(for: "pane-shell-import")?.environmentKeys == ["SHELL"])
+
+    #if GHOSTTY_HOST_CONFIGURATION
+    let policy = try #require(GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
+      for: configuration,
+      whenLastPaneExits: .default
+    ))
+    let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any]
+    #expect(payload?["shellIntegration"] as? Bool == false)
+    #endif
   }
 
   @Test func testGhosttySPMAdapterDoesNotStoreRejectedInitialEffectiveConfiguration() {
