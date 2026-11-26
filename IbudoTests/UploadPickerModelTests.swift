@@ -38,6 +38,19 @@ final class UploadPickerModelTests: XCTestCase {
     XCTAssertTrue(model.retryable.isEmpty)
   }
 
+  func testReplacedDestinationDisablesRetryOfEarlierFailures() async throws {
+    let model = model(transfer: { file, _, _, _, _, _ in
+      if file.name == "a" { throw SSHFileUploadError.remote("timed out") }
+      throw SSHFileUploadError.staleDestination
+    })
+    model.target.endpoint = .forwarded(pane)
+    _ = try XCTUnwrap(model.startTransfer(
+      files: [entry("/a"), entry("/b")], destination: "/remote", policy: .replace))
+    await finish(model)
+    XCTAssertTrue(model.results.first?.canRetry == true)
+    XCTAssertTrue(model.retryable.isEmpty)
+  }
+
   func testRemoteFolderErrorsExplainRecoveryAndPreventCopyUntilValid() async {
     for (failure, expected) in [
       (
