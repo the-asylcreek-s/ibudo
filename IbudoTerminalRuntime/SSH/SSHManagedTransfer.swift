@@ -44,9 +44,11 @@ struct SSHManagedTransfer: Sendable {
     begin.basename = source.basename
     begin.expectedSize = source.size
     begin.collisionPolicy = collisionPolicy
-    let accepted = try await status("ssh.upload.begin", begin)
-    var command = reference
-    command.id = accepted.id
+    // Keep the owner receipt when cancellation arrives after begin was submitted.
+    let accepted = try await Task.detached { [begin] in
+      try await status("ssh.upload.begin", begin)
+    }.value
+    var command = try await acceptedCommand(accepted, expectedSize: source.size)
     var committing = false
     do {
       var current = accepted
@@ -116,17 +118,16 @@ struct SSHManagedTransfer: Sendable {
 
   func copy(
     _ copy: ServerSSHCopyRequest, basename: String,
-    begin: @Sendable (Data) async throws -> Data,
+    begin: @escaping @Sendable (Data) async throws -> Data,
     validate: @Sendable () async throws -> Void,
     progress: @Sendable (Int64) async -> Void, finalizing: @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
     try await validate()
     try Task.checkCancellation()
-    let accepted = try JSONDecoder().decode(
-      ServerSSHUploadStatus.self, from: await begin(JSONEncoder().encode(copy)))
-    try validateAcceptance(accepted, expectedSize: copy.size)
-    var command = reference
-    command.id = accepted.id
+    let payload = try JSONEncoder().encode(copy)
+    let reply = try await Task.detached { try await begin(payload) }.value
+    let accepted = try JSONDecoder().decode(ServerSSHUploadStatus.self, from: reply)
+    let command = try await acceptedCommand(accepted, expectedSize: copy.size)
     do {
       let status = try await wait(
         accepted, command: command, validate: validate, progress: progress, finalizing: finalizing)
@@ -147,6 +148,21 @@ struct SSHManagedTransfer: Sendable {
       }
       throw error
     }
+  }
+
+  private func acceptedCommand(_ accepted: ServerSSHUploadStatus, expectedSize: Int64)
+    async throws -> ServerSSHUploadRequest
+  {
+    try validateAcceptance(accepted, expectedSize: expectedSize)
+    var command = reference
+    command.id = accepted.id
+    if Task.isCancelled {
+      switch await cancel(command)?.state {
+      case "failed", "cancelled": throw SSHFileUploadError.cancelled
+      default: throw SSHFileUploadError.unconfirmed
+      }
+    }
+    return command
   }
 
   func wait(

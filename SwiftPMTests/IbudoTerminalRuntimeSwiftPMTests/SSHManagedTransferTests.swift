@@ -184,6 +184,41 @@ struct SSHManagedTransferTests {
     #expect(await owner.methods.isEmpty)
   }
 
+  @Test(arguments: [false, true], ["failed", "completed", "unconfirmed"])
+  func cancellingAcceptedBeginReconcilesItsReceipt(copy: Bool, cancelState: String) async throws {
+    let receipt = TransferSuspension()
+    let owner = ManagedUploadStub(size: 0, beginReply: receipt, cancelState: cancelState)
+    let transfer = make(owner)
+    let task = Task {
+      if copy {
+        let session = ServerSSHTransferSession(
+          resource: ServerSSHConnectionResource(
+            owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+            generation: "generation", terminalID: "terminal", profileID: "profile",
+            profileRevision: 1),
+          sessionID: "helper")
+        return try await transfer.copy(
+          ServerSSHCopyRequest(
+            source: session, destination: session, path: "/source.bin", revision: "revision",
+            size: 0, directory: "/dest", collisionPolicy: .keepBoth),
+          basename: "source.bin",
+          begin: { _ in try await owner.request("ssh.copy.begin", transfer.reference) },
+          validate: {}, progress: { _ in }, finalizing: {})
+      }
+      return try await transfer.upload(
+        emptyReader, destination: "/dest", collisionPolicy: .keepBoth,
+        validate: {}, progress: { _ in }, finalizing: {})
+    }
+    await receipt.waitUntilPaused()
+    task.cancel()
+    await receipt.resume()
+    let expected: SSHFileUploadError = cancelState == "failed" ? .cancelled : .unconfirmed
+    await #expect(throws: expected) { try await task.value }
+    var methods = [copy ? "ssh.copy.begin" : "ssh.upload.begin", "ssh.upload.cancel"]
+    if cancelState != "unconfirmed" { methods.append("ssh.upload.release") }
+    #expect(await owner.methods == methods)
+  }
+
   @Test func sourceChangeBeforeCommitCancelsOnlyTransferAndReleasesReceipt() async throws {
     let owner = ManagedUploadStub(size: 1)
     let source = SSHFileCopyReader(
@@ -249,6 +284,8 @@ private actor ManagedUploadStub {
   let pasteID = "55555555-4444-3333-2222-111111111111"
   let size: Int64
   let loseCommit: Bool
+  let beginReply: TransferSuspension?
+  let cancelState: String
   var methods: [String] = []
   var chunks: [Int] = []
   var received: Int64 = 0
@@ -257,11 +294,16 @@ private actor ManagedUploadStub {
   private var pasteReleased = false
   private var basename = "source.bin"
   private var destination = "/dest"
-  init(size: Int64, loseCommit: Bool = false) {
+  init(
+    size: Int64, loseCommit: Bool = false, beginReply: TransferSuspension? = nil,
+    cancelState: String = "failed"
+  ) {
     self.size = size
     self.loseCommit = loseCommit
+    self.beginReply = beginReply
+    self.cancelState = cancelState
   }
-  func request(_ method: String, _ request: ServerSSHUploadRequest) throws -> Data {
+  func request(_ method: String, _ request: ServerSSHUploadRequest) async throws -> Data {
     methods.append(method)
     #expect(
       request.connectionID == "connection" && request.generation == "generation"
@@ -284,7 +326,15 @@ private actor ManagedUploadStub {
       }
       return try JSONSerialization.data(withJSONObject: ["id": pasteID])
     }
-    if method != "ssh.upload.begin" { #expect(request.id == id) }
+    if method.hasSuffix(".begin") {
+      #expect(request.id == nil)
+      if let beginReply {
+        await beginReply.pause()
+        if Task.isCancelled { throw SSHFileUploadError.unconfirmed }
+      }
+    } else {
+      #expect(request.id == id)
+    }
     var state = "receiving"
     var result: [String: Any] = [:]
     switch method {
@@ -293,6 +343,7 @@ private actor ManagedUploadStub {
       basename = try #require(request.basename)
       destination = try #require(request.destination)
       state = "starting"
+    case "ssh.copy.begin": state = "starting"
     case "ssh.upload.append":
       let data = try #require(request.data)
       #expect(request.offset == received)
@@ -306,7 +357,7 @@ private actor ManagedUploadStub {
         "type": "result", "operationID": id, "outcome": "uploaded", "basename": basename,
         "path": destination + "/" + basename, "bytes": size,
       ]
-    case "ssh.upload.cancel": state = "failed"
+    case "ssh.upload.cancel": state = cancelState
     default: break
     }
     var value: [String: Any] = [
