@@ -21,7 +21,8 @@ extension GitHubProductionWorkflowCoordinator {
         backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
           try await GitHubCreateRemoteResolver(runner: self.gitRunner).repositories(
             localRepositoryID: invocation.authority.binding.localRepositoryID,
-            host: metadata.repositoryID.host)
+            host: metadata.repositoryID.host,
+            headFullRef: invocation.authority.localFullRef ?? "refs/heads/\(metadata.defaultBranch)")
         }
       guard let branchValue = self.createBranchValue(invocation.authority), let repositories else { return }
       let choices = GitHubCreateBranchSelectionPolicy.choices(
@@ -159,7 +160,7 @@ extension GitHubProductionWorkflowCoordinator {
           switch authorization.publishPlan {
           case .none(let head), .push(_, let head), .publish(_, let head): head
           }
-        await self.runtimeProvider()?.gitHubWorkflowCoordinator
+        await self.workflowProvider()?
           .refreshMutationProjections(
             invocation.authority, appliedCreateHead: head)
       }, ownerMutation: ownerMutation)
@@ -172,7 +173,7 @@ extension GitHubProductionWorkflowCoordinator {
         labelNames: form.labelNames),
       operationID: invocation.operationID, baseObjectID: form.baseBranch?.objectID)
     if ownerMutation != nil, repositoryID.endpoint == .local,
-      let workflow = runtimeProvider()?.gitHubWorkflowCoordinator
+      let workflow = workflowProvider()
     {
       await workflow.refreshOwnerOperations(checkout: repositoryID)
       if result.outcome == .notApplied {
@@ -309,8 +310,14 @@ extension GitHubProductionWorkflowCoordinator {
         root: authority.binding.localRepositoryID.root,
         repositories: session.remoteRepositories)
       let input = try await observer.observe(capture)
-      let liveHead = try await service.createHeadObservation(
-        repository: input.headRepositoryID, fullRef: input.headFullRef)
+      let liveHead: GitHubCreateHeadObservation
+      if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub != nil {
+        liveHead = try await service.forwardedHead(
+          fullRef: input.headFullRef, remote: capture.selectedRemoteName, expected: input.headRepositoryID)
+      } else {
+        liveHead = try await service.createHeadObservation(
+          repository: input.headRepositoryID, fullRef: input.headFullRef)
+      }
       let create = GitHubCreateService(
         executor: executor, gitRunner: gitRunner,
         operationQueue: operationQueue, operationCoordinator: operationCoordinator,

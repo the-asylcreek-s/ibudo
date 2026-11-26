@@ -17,6 +17,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.tools.reconcile()
+    graph.githubDidChange = { [weak controller = inputs.controllerReference.controller] in
+      controller?.refreshResultsIfOpen()
+    }
     let context = rootSearchContext(
       graph.actionContext(focusedWindowID: "main-window"), forwarded: true)
     return RootSearchEngine().search(
@@ -29,30 +32,38 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     publish: @escaping CommandPaletteSearchPublication
   ) async {
     guard let runtime = inputs.runtimeReference.runtime, !query.normalized.isEmpty,
-      let sessionID = inputs.controllerReference.controller?.searchSessionID,
-      graph.files.supports(ForwardedFilesRuntime.searchMethods),
-      graph.files.supports(ForwardedFilesRuntime.previewMethods)
+      let sessionID = inputs.controllerReference.controller?.searchSessionID
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    guard let tabID = captured.workspaceTab?.id,
-      let index = await graph.files.tree.index(for: tabID, paletteSessionID: sessionID),
-      runtime.paletteWorkspaceIdentity == origin, !Task.isCancelled
+    let index: LocalFileSearchIndexResult? = if graph.files.supports(ForwardedFilesRuntime.searchMethods),
+      graph.files.supports(ForwardedFilesRuntime.previewMethods),
+      let tabID = captured.workspaceTab?.id
+    {
+      await graph.files.tree.index(for: tabID, paletteSessionID: sessionID)
+    } else {
+      nil
+    }
+    guard index != nil || graph.git?.github != nil,
+      runtime.paletteWorkspaceIdentity == origin,
+      graph.actionContext(focusedWindowID: "main-window") == captured,
+      !Task.isCancelled
     else { return }
 
     let context = rootSearchContext(captured, forwarded: true)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
-      usage: inputs.usageScoreCache.scores, fileRoot: index.rootIdentity,
-      fileRecords: index.records, allowsViewerPaths: false)
+      usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
+      fileRecords: index?.records ?? [], allowsViewerPaths: false)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
-      !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin
+      !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin,
+      graph.actionContext(focusedWindowID: "main-window") == captured
     else { return }
     _ = publish(
       addingFileSearchNote(
-        to: result.sections, query: query, status: index.status,
-        rootPath: index.rootIdentity?.rootPath),
-      "files")
+        to: result.sections, query: query, status: index?.status,
+        rootPath: index?.rootIdentity?.rootPath),
+      index == nil ? "github" : "files")
   }
 
   private func forwardedRows(
@@ -73,7 +84,37 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
         .rows(context: context)
     }
-    return rows + graph.tools.rows(context: context)
+    return rows + graph.tools.rows(context: context) + forwardedGitHubRows(graph, context: context)
+  }
+
+  private func forwardedGitHubRows(
+    _ graph: ForwardedWorkspaceGraph, context: RootSearchContext
+  ) -> [RootSearchRow] {
+    let captured = context.capturedActionContext
+    guard context.activeContexts.contains(.gitPanel),
+      let projection = graph.git?.store.currentActionGitHubProjection(context: captured)
+    else { return [] }
+    let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
+    let actions = GitHubActionRootSearchSource(
+      repositoryTargetID: projection.repositoryTargetID, currentPullRequestTargetID: nil,
+      availability: dispatcher.availability)
+    let list = projection.repository.flatMap { $0.lists[$0.selectedList]?.value } ?? []
+    let pullRequests: [RootSearchRow] = list.compactMap { summary in
+      let action: ActionID = "github.open_pull_request"
+      guard let target = projection.pullRequestTargetIDs[summary.id] else { return nil }
+      let payload: [String: ActionPayload] = ["target_id": .string(target)]
+      guard dispatcher.availability(ActionRequest(id: action, payload: payload), context: captured)
+        == .available
+      else { return nil }
+      return RootSearchRow(
+        id: "github:\(graph.serverID):\(target)", kind: .action,
+        title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
+        category: "GitHub", typeLabel: "Pull Request", actionID: action, context: .gitPanel,
+        shortcutLabel: nil,
+        primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
+        secondaryActions: [])
+    }
+    return actions.rows(context: context) + pullRequests
   }
 
   func sourceIdentity() -> CommandPaletteSourceIdentity {

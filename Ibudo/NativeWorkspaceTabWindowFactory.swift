@@ -111,13 +111,15 @@ func nativeWorkspaceTabGitPanelTransientState(
   tabID: WorkspaceTabID,
   store: GitFocusedRepoRuntimeStore,
   coordinator: GitRuntimeCoordinator,
-  installationID: String? = nil
+  installationID: String? = nil, forwardedPullRequestActions: Set<ActionID>? = nil
 ) -> GitPanelTransientState {
   guard let model = store.model(for: tabID) else {
     return GitPanelTransientState()
   }
   let repositoryModel = model.repositoryModel
-  let pullRequestsProjection = installationID == nil ? nativeGitHubPullRequestsProjection(model) : nil
+  let pullRequestsProjection =
+    installationID == nil || forwardedPullRequestActions != nil
+    ? nativeGitHubPullRequestsProjection(model, forwardedActions: forwardedPullRequestActions) : nil
   let workingTree = model.state.resolvedContext?.snapshot?.workingTree
   let stashCreateTargetAvailability = Dictionary(
     uniqueKeysWithValues: GitStashCreateTarget.allCases.map { target in
@@ -208,7 +210,7 @@ func nativeWorkspaceTabGitPanelTransientState(
 
 @MainActor
 func nativeGitHubPullRequestsProjection(
-  _ model: GitFocusedRepoRuntimeModel
+  _ model: GitFocusedRepoRuntimeModel, forwardedActions: Set<ActionID>? = nil
 ) -> GitPanelPullRequestsProjection {
   let projection = model.gitHubProjection
   if case .ssh = model.executionBundle?.repositoryID.endpoint
@@ -268,7 +270,8 @@ func nativeGitHubPullRequestsProjection(
     checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
     createEligible: createEligible,
     requiresRemoteSelection: projection.requiresRemoteSelection,
-    operationOwnership: projection.operationOwnership, checkoutProgress: projection.checkoutProgress
+    operationOwnership: projection.operationOwnership, checkoutProgress: projection.checkoutProgress,
+    forwardedActions: forwardedActions
   )
 }
 

@@ -488,7 +488,7 @@ final class IbudoAppLaunch {
     }
     remoteServers.configureWorkspaceLoading(
       viewStateRoot: storageRoot,
-      configuration: configuration, trace: runtimeTraceRecorder)
+      configuration: configuration, trace: runtimeTraceRecorder, viewerDatabase: viewerDatabase)
     localServerStartup?.didBecomeReady = {
       sshProfileSearchRuntime.refresh()
       remoteServers.startObserving()

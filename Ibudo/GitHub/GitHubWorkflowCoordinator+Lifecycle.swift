@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 
 extension GitHubWorkflowCoordinator {
@@ -15,14 +16,21 @@ extension GitHubWorkflowCoordinator {
       existing.contextGeneration == context.contextGeneration,
       existing.localFullRef == localIdentity?.fullRef,
       existing.localHeadObjectID == localIdentity?.objectID,
-      existing.workingTreeDirty == localIdentity?.workingTreeDirty,
+      existing.workingTreeDirty == (localIdentity?.workingTreeDirty ?? false),
       existing.publishedUpstream == localIdentity?.upstream
     {
       return existingID
     }
     if let oldID = localTargets[context.workspaceTabID], let oldTarget = targets[oldID] {
+      if forwardedMethods != nil {
+        pendingConfirmations = pendingConfirmations.filter {
+          targets[$0.value.targetID]?.workspaceTabID != context.workspaceTabID
+        }
+        targets = targets.filter { $0.value.workspaceTabID != context.workspaceTabID || $0.key == oldID }
+        readyTargetIDs.formIntersection(targets.keys)
+      }
       targets.removeValue(forKey: oldID)
-      targetRestorations.removeValue(forKey: oldID)
+      targetRestorations.removeValue(forKey: oldID)?.cancel()
       targetReadinessTokens.removeValue(forKey: oldID)
       readyTargetIDs.remove(oldID)
       if oldTarget.localRepositoryID == context.repositoryID {
@@ -71,6 +79,41 @@ extension GitHubWorkflowCoordinator {
     readyTargetIDs.formIntersection(targets.keys)
     targetRestorations = targetRestorations.filter { targets[$0.key] != nil }
     targetReadinessTokens = targetReadinessTokens.filter { targets[$0.key] != nil }
+  }
+
+  func requestConfirmation(
+    targetID: String, authority: WorkflowAuthority, consequence: ConfirmationConsequence,
+    authorization: WorkflowMutationAuthorization,
+    context: ActionContextSnapshot?
+  ) -> ActionDispatchResult {
+    let confirmationID = UUID().uuidString
+    let prompt = Self.confirmationPrompt(
+      id: confirmationID, authority: authority, consequence: consequence,
+      authorization: authorization)
+    pendingConfirmations[confirmationID] = PendingConfirmation(
+      targetID: targetID, consequence: consequence, authority: authority,
+      authorization: authorization, context: context)
+    if consequence != .merge {
+      executorReference.executor.presentConfirmation(
+        WorkflowConfirmationInvocation(
+          targetID: targetID, authority: authority, consequence: consequence,
+          prompt: prompt, context: context))
+    }
+    return .requiresConfirmation(prompt)
+  }
+
+  func discardForwardedPresentation() {
+    isTerminating = true
+    pendingConfirmations.removeAll()
+    targets.removeAll()
+    localTargets.removeAll()
+    readyTargetIDs.removeAll()
+    targetReadinessTokens.removeAll()
+    targetRestorations.values.forEach { $0.cancel() }
+    targetRestorations.removeAll()
+    ownerOperationWatches.values.forEach { $0.cancel() }
+    ownerOperationWatches.removeAll()
+    activeReads.values.forEach { $0.cancel() }
   }
 
   func applicationWillTerminate() -> Task<Bool, Never> {

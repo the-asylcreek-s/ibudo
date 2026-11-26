@@ -35,7 +35,7 @@ extension GitHubProductionWorkflowCoordinator {
       },
       refreshCurrentPullRequest: { [weak self] in
         guard let workspaceTabID = invocation.authority.workspaceTabID else { return }
-        await self?.runtimeProvider()?.gitHubWorkflowCoordinator
+        await self?.workflowProvider()?
           .refreshCurrentAfterLocalMutation(workspaceTabID: workspaceTabID)
       })
     guard let authorization = try? await checkout.prepare(live) else { return nil }
@@ -328,7 +328,7 @@ extension GitHubProductionWorkflowCoordinator {
   ) async {
     let repositoryID = invocation.authority.binding.localRepositoryID
     guard ownerMutation != nil, repositoryID.endpoint == .local,
-      let workflow = runtimeProvider()?.gitHubWorkflowCoordinator
+      let workflow = workflowProvider()
     else { return }
     await workflow.refreshOwnerOperations(checkout: repositoryID)
     guard let outcome = result.outcome, outcome != .unresolved else { return }
@@ -482,7 +482,7 @@ extension GitHubProductionWorkflowCoordinator {
       refresh: { [weak self] _ in
         guard let self, ownerMutation == nil || authority.binding.localRepositoryID.endpoint != .local
         else { return }
-        await runtimeProvider()?.gitHubWorkflowCoordinator.refreshMutationProjections(authority)
+        await workflowProvider()?.refreshMutationProjections(authority)
       }, runCleanup: runCleanup, ownerMutation: ownerMutation)
   }
 

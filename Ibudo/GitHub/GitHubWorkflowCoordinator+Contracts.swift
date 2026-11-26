@@ -66,6 +66,11 @@ final class GitHubWorkflowExecutorReference {
     return boundExecutor
   }
 
+  func bindProduction(_ executor: GitHubProductionWorkflowCoordinator) {
+    precondition(boundExecutor == nil)
+    boundExecutor = executor
+  }
+
   func bind(_ executor: any GitHubWorkflowExecuting) throws {
     guard boundExecutor == nil else {
       throw GitHubWorkflowExecutorBindingError.alreadyBound

@@ -57,6 +57,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let requiresRemoteSelection: Bool
   public let operationOwnership: GitHubOperationOwnership?
   public let checkoutProgress: GitHubCheckoutProgress?
+  public let forwardedActions: Set<ActionID>?
 
   public init(
     access: GitPanelPullRequestAccess,
@@ -75,7 +76,8 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     createEligible: Bool? = nil,
     requiresRemoteSelection: Bool = false,
     operationOwnership: GitHubOperationOwnership? = nil,
-    checkoutProgress: GitHubCheckoutProgress? = nil
+    checkoutProgress: GitHubCheckoutProgress? = nil,
+    forwardedActions: Set<ActionID>? = nil
   ) {
     self.access = access
     self.repositoryTargetID = repositoryTargetID
@@ -94,6 +96,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.requiresRemoteSelection = requiresRemoteSelection
     self.operationOwnership = operationOwnership
     self.checkoutProgress = checkoutProgress
+    self.forwardedActions = forwardedActions
   }
 }
 
@@ -156,6 +159,7 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let isCurrent: Bool
   let checksAreStale: Bool
   let checksFailed: Bool
+  var forwardedActions: Set<ActionID>? = nil
 
   var id: GitHubPullRequestID { summary.id }
   var numberTitle: String { "#\(summary.id.number)" }
@@ -222,13 +226,15 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
     if !summary.isDraft, summary.headRepositoryID != nil {
       ids.append("github.open_merge_pull_request_modal")
     }
-    return ids
+    return ids.filter { forwardedActions?.contains($0) != false }
   }
 
   var contextMenuItems: [GitPanelPullRequestContextMenuItem] {
     guard targetID != nil else { return [] }
     return contextActionIDs.compactMap(GitPanelPullRequestContextMenuItem.init(actionID:))
-      + GitPanelPullRequestContextMenuItem.urlItems
+      + GitPanelPullRequestContextMenuItem.urlItems.filter {
+        forwardedActions == nil || $0.id != .openInBrowserPane
+      }
   }
 
   func accessibilityIdentifier(for actionID: ActionID) -> String {
@@ -295,7 +301,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         summary: $0, targetID: projection.currentTargetID,
         checks: projection.checks[$0.id], isCurrent: true,
         checksAreStale: projection.staleCheckIDs.contains($0.id),
-        checksFailed: projection.failedCheckIDs.contains($0.id))
+        checksFailed: projection.failedCheckIDs.contains($0.id),
+        forwardedActions: projection.forwardedActions)
     }
     let currentID = projection.current.value.flatMap { $0 }?.id
     rows = Array((projection.list.value ?? []).prefix(30)).map {
@@ -303,7 +310,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         summary: $0, targetID: projection.rowTargetIDs[$0.id],
         checks: projection.checks[$0.id], isCurrent: $0.id == currentID,
         checksAreStale: projection.staleCheckIDs.contains($0.id),
-        checksFailed: projection.failedCheckIDs.contains($0.id))
+        checksFailed: projection.failedCheckIDs.contains($0.id),
+        forwardedActions: projection.forwardedActions)
     }
     statusMessage =
       hasNoRemotes && projection.access == .notLoaded
@@ -331,6 +339,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     operationOwnership = projection.operationOwnership
     showsCreate =
       isAttached && projection.access == .ready
+      && projection.forwardedActions?.contains("github.open_create_pull_request_modal") != false
       && projection.repositoryTargetID != nil
       && (projection.createEligible || projection.requiresRemoteSelection)
       && projection.operationOwnership?.excludesMutations != true

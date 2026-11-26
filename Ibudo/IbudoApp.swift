@@ -637,7 +637,8 @@ struct IbudoApp: App {
               }
               return nativeWorkspaceTabGitPanelTransientState(
                 tabID: graph.workspaceStore.selectedTabStore.selectedTabID, store: git.store,
-                coordinator: git.coordinator, installationID: graph.serverID)
+                coordinator: git.coordinator, installationID: graph.serverID,
+                forwardedPullRequestActions: git.github?.sidebarActions)
             }
             return nativeWorkspaceTabGitPanelTransientState(
               tabID: runtime.workspaceTabStore.selectedTabID,
@@ -690,7 +691,6 @@ struct IbudoApp: App {
                 context: context
               )
             case .selectPullRequestFilter(let filter):
-              guard runtime.workspaceServices.isLocal else { return }
               guard
                 let targetID = store
                   .currentActionGitHubProjection(context: context)?.repositoryTargetID

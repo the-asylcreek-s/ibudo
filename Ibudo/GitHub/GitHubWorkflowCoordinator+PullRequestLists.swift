@@ -35,16 +35,17 @@ extension GitHubWorkflowCoordinator {
           return .unavailable(Self.syncUnavailable())
         }
       }
-      if target.binding != nil {
+      if forwardedMethods == nil, target.binding != nil {
         guard
           try await trackedRead({
             await self.repositoryStore.refreshMetadata(binding: binding)
           })
         else { throw GitHubServiceError.repositoryUnresolved }
       }
-      guard
-        let refreshedTarget = await refreshCurrentAuthority(
-          targetID: targetID, target: preparedTarget, binding: binding)
+      let current = await refreshCurrentAuthority(
+        targetID: targetID, target: preparedTarget, binding: binding)
+      guard let refreshedTarget = current ?? (forwardedMethods == nil ? nil : targets[targetID]),
+        isCurrentRepositoryTarget(targetID, target: refreshedTarget)
       else { throw GitHubServiceError.malformedOutput }
       guard
         let selection = await repositoryStore.model(
@@ -228,7 +229,7 @@ extension GitHubWorkflowCoordinator {
         try await self.preparePullRequestListTarget(targetID: targetID, target: target)
       }
     }
-    if let binding = target.binding,
+    if forwardedMethods == nil, let binding = target.binding,
       await repositoryStore.model(for: target.localRepositoryID)?.binding == binding
     {
       return (target, binding)

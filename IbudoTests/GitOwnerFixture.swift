@@ -15,6 +15,10 @@ actor GitOwnerFixture: ServerServiceTransport {
   private let session: SessionPersistenceTransport?
   private let advertisesGit: Bool
   private let previewText: String?
+  private let githubMethods: Set<String>
+  private(set) var githubRequests: [String] = []
+  private(set) var githubCloseOperations: [String] = []
+  private var closedPullRequest = false
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
@@ -34,13 +38,14 @@ actor GitOwnerFixture: ServerServiceTransport {
 
   init(
     identity: ServerIdentity, file: String, session: SessionPersistenceTransport? = nil,
-    advertisesGit: Bool = true, previewText: String? = nil
+    advertisesGit: Bool = true, previewText: String? = nil, githubMethods: Set<String> = []
   ) {
     self.identity = identity
     self.file = file
     self.session = session
     self.advertisesGit = advertisesGit
     self.previewText = previewText
+    self.githubMethods = githubMethods
   }
 
   func changeFile(to file: String) {
@@ -118,7 +123,7 @@ actor GitOwnerFixture: ServerServiceTransport {
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ] : []) + (previewText == nil ? [] : ["files.stat", "files.read"]),
+        ] : []) + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
         "hostDefaults": true,
       ]
     case "files.stat", "files.read":
@@ -137,6 +142,14 @@ actor GitOwnerFixture: ServerServiceTransport {
           "revision": "preview", "hasMore": false,
         ]
       }
+    case _ where method.hasPrefix("github."):
+      XCTAssertEqual(
+        frame["identity"] as? [String: String],
+        ["serverID": identity.serverID, "epoch": identity.epoch])
+      XCTAssertEqual(payload["root"] as? String, root)
+      XCTAssertEqual(payload["repository"] as? String, identity.serverID + "-repo")
+      githubRequests.append(method)
+      result = try githubResponse(method, payload: payload)
     case "git.command.start":
       result = try await start(payload)
     case "git.command.page":
@@ -185,9 +198,66 @@ actor GitOwnerFixture: ServerServiceTransport {
     ])
   }
 
+  private func githubResponse(_ method: String, payload: [String: Any]) throws -> [String: Any] {
+    guard githubMethods.contains(method) else { throw ServerServiceError.unsupported }
+    let slug = "\(identity.serverID)/fixture"
+    let url = "https://github.com/\(slug)"
+    let summary: [String: Any] = [
+      "number": 7, "title": "Owner pull request", "state": closedPullRequest ? "CLOSED" : "OPEN",
+      "isDraft": false, "baseRefName": "main", "headRefName": "topic", "headRefOid": oid,
+      "headRepository": ["nameWithOwner": slug, "url": url], "isCrossRepository": false,
+      "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+      "url": url + "/pull/7", "updatedAt": "2026-11-25T08:00:00Z",
+      "author": ["login": "owner", "avatarUrl": "https://avatars.githubusercontent.com/u/1"],
+    ]
+    let data: Any
+    switch method {
+    case "github.pr.repository":
+      data = ["viewer": ["login": "owner"], "repository": [
+        "url": url, "defaultBranchRef": ["name": "main"],
+        "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+      ]]
+    case "github.pr.list":
+      let rows = closedPullRequest && payload["filter"] as? String == "open" ? [] : [summary]
+      data = ["repository": ["pullRequests": ["nodes": rows]]]
+    case "github.pr.detail":
+      data = ["repository": ["pullRequest": summary]]
+    case "github.pr.checks":
+      data = ["repository": ["pullRequest": ["commits": ["nodes": [
+        ["commit": ["oid": oid, "statusCheckRollup": NSNull()]],
+      ]]]]]
+    case "github.pr.current":
+      data = NSNull()
+    case "github.mutation.listUnfinished":
+      return ["operations": []]
+    case "github.mutation.begin":
+      let operationID = try XCTUnwrap(payload["operationID"] as? String)
+      XCTAssertEqual(payload["kind"] as? String, "close")
+      XCTAssertEqual(payload["number"] as? Int, 7)
+      XCTAssertEqual(payload["expectedRepository"] as? String, slug)
+      githubCloseOperations.append(operationID)
+      closedPullRequest = true
+      return [
+        "operationID": operationID, "kind": "close", "phase": "finished", "revision": 2,
+        "running": false, "published": false, "cleanupCompleted": 0,
+        "result": ["outcome": "applied", "pullRequestNumber": 7],
+      ]
+    default:
+      throw ServerServiceError.unsupported
+    }
+    return ["repository": ["host": "github.com", "nameWithOwner": slug], "data": data]
+  }
+
   private func start(_ payload: [String: Any]) async throws -> [String: Any] {
     let request = try XCTUnwrap(payload["request"] as? [String: Any])
     let id = try XCTUnwrap(payload["id"] as? String)
+    if let method = request["method"] as? String, method.hasPrefix("github.") {
+      githubRequests.append(method)
+      XCTAssertTrue(githubMethods.isEmpty)
+    }
+    if !githubMethods.isEmpty {
+      XCTAssertNil(request["githubContext"])
+    }
     let args = request["arguments"] as? [String] ?? []
     let verb = args.first(where: { $0 != "--literal-pathspecs" })
     var result: [String: Any] = [
