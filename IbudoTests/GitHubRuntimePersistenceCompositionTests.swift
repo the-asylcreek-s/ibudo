@@ -100,6 +100,33 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(requests, 0)
   }
 
+  func testMergeSheetResolvesRemoteIdentitiesWithoutReadingTrackingRefs() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkout = GitRepositoryID(root: "/repo")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 7)
+    let summary = try summary(7, repository)
+    let runner = GitHubPresentationRefreshGitRunner(
+      fullRef: "refs/heads/topic", objectID: summary.headObjectID)
+    let queue = GitOperationQueue()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: GitHubProductionMergeRunner(
+        recorder: GitHubProductionCleanupRecorder(localResults: []), state: .open),
+      gitRunner: runner, operationQueue: queue,
+      operationCoordinator: GitHubOperationCoordinator(
+        loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in }),
+      runCleanup: { _ in fatalError("Unexpected cleanup") },
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: queue),
+        traceRecorder: nil))
+    _ = await production.mergeCleanupContext(
+      summary: summary, invocation: .init(targetID: "target", authority: .init(
+        binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil)))
+    let gitRequests = await runner.requestCount()
+    XCTAssertEqual(gitRequests, 2)
+  }
+
   func testQuitCancelsPollingOfAnAdmittedOwnerMutation() async throws {
     let transport = GitHubQuitOwnerStub()
     let client = ServerServiceClient(transport: transport)

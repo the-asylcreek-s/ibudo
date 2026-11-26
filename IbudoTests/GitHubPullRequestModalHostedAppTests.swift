@@ -571,18 +571,11 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     let branch = GitBranchEntry(
       fullRefName: "refs/heads/main", displayName: "main", kind: .local,
       objectID: oid)
-    let observations = [
-      "origin": GitHubCreateRemoteObservation(
-        remoteName: "origin", repositoryID: base,
-        remoteTrackingFullRef: "refs/remotes/origin/main", objectID: nil),
-      "fork": GitHubCreateRemoteObservation(
-        remoteName: "fork", repositoryID: fork,
-        remoteTrackingFullRef: "refs/remotes/fork/main", objectID: nil),
-    ]
+    let repositories = ["origin": base, "fork": fork]
 
     XCTAssertEqual(
       GitHubProductionWorkflowCoordinator.mergeSwitchRemote(
-        branch: branch, summary: summary, observations: observations),
+        branch: branch, summary: summary, repositories: repositories),
       try GitHubMergeSwitchRemote(
         remoteName: "origin", fullRef: "refs/heads/main", repositoryID: base))
   }

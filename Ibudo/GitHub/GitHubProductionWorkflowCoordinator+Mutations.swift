@@ -583,7 +583,7 @@ extension GitHubProductionWorkflowCoordinator {
     }
   }
 
-  private func mergeCleanupContext(
+  func mergeCleanupContext(
     summary: GitHubPullRequestSummary,
     invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> MergeCleanupContext {
@@ -619,16 +619,15 @@ extension GitHubProductionWorkflowCoordinator {
     let pullRequestLocalHead = branch.flatMap {
       try? GitHubLocalRefIdentity(fullRef: $0.fullRefName, objectID: $0.objectID)
     }
-    let remoteObservations =
-      (try? await GitHubCreateRemoteResolver(runner: gitRunner).resolve(
-        localRepositoryID: localRepositoryID,
-        headFullRef: "refs/heads/\(summary.baseRefName)",
-        host: summary.id.repositoryID.host)) ?? [:]
+    let remoteRepositories =
+      (try? await GitHubCreateRemoteResolver(runner: gitRunner).repositories(
+        localRepositoryID: localRepositoryID, host: summary.id.repositoryID.host,
+        headFullRef: "refs/heads/\(summary.baseRefName)")) ?? [:]
     let switchTargetPairs: [(String, GitHubLocalRefIdentity)] = branches.compactMap { branch in
       guard branch.kind == .local, branch.fullRefName != pullRequestFullRef,
         branch.checkedOutWorktreePath == nil,
         Self.mergeSwitchRemote(
-          branch: branch, summary: summary, observations: remoteObservations) != nil,
+          branch: branch, summary: summary, repositories: remoteRepositories) != nil,
         let identity = try? GitHubLocalRefIdentity(
           fullRef: branch.fullRefName, objectID: branch.objectID)
       else { return nil }
@@ -638,7 +637,7 @@ extension GitHubProductionWorkflowCoordinator {
     let switchRemotePairs: [(String, GitHubMergeSwitchRemote)] = branches.compactMap { branch in
       guard switchTargets[branch.displayName] != nil,
         let remote = Self.mergeSwitchRemote(
-          branch: branch, summary: summary, observations: remoteObservations)
+          branch: branch, summary: summary, repositories: remoteRepositories)
       else { return nil }
       return (branch.displayName, remote)
     }
@@ -655,23 +654,21 @@ extension GitHubProductionWorkflowCoordinator {
   static func mergeSwitchRemote(
     branch: GitBranchEntry,
     summary: GitHubPullRequestSummary,
-    observations: [String: GitHubCreateRemoteObservation]
+    repositories: [String: GitHubRepositoryID]
   ) -> GitHubMergeSwitchRemote? {
     let configuredIdentity = branch.upstreamFullRefName.flatMap {
       GitBranchParser.remoteIdentity(
-        for: $0, configuredRemoteNames: Array(observations.keys))
+        for: $0, configuredRemoteNames: Array(repositories.keys))
     }
     if branch.fullRefName == "refs/heads/\(summary.baseRefName)" {
-      let matching = observations.values.filter {
-        $0.repositoryID == summary.id.repositoryID
-      }
+      let matching = repositories.filter { $0.value == summary.id.repositoryID }
       let remoteName: String?
       if let configuredIdentity,
-        observations[configuredIdentity.remoteName]?.repositoryID == summary.id.repositoryID
+        repositories[configuredIdentity.remoteName] == summary.id.repositoryID
       {
         remoteName = configuredIdentity.remoteName
       } else if matching.count == 1 {
-        remoteName = matching[0].remoteName
+        remoteName = matching.first?.key
       } else {
         remoteName = nil
       }
@@ -681,12 +678,12 @@ extension GitHubProductionWorkflowCoordinator {
         fullRef: "refs/heads/\(summary.baseRefName)", repositoryID: summary.id.repositoryID)
     }
     guard let configuredIdentity,
-      observations[configuredIdentity.remoteName] != nil
+      repositories[configuredIdentity.remoteName] != nil
     else { return nil }
     return try? GitHubMergeSwitchRemote(
       remoteName: configuredIdentity.remoteName,
       fullRef: "refs/heads/\(configuredIdentity.localName)",
-      repositoryID: observations[configuredIdentity.remoteName]?.repositoryID)
+      repositoryID: repositories[configuredIdentity.remoteName])
   }
 
   static func mergeCleanupProgress(
