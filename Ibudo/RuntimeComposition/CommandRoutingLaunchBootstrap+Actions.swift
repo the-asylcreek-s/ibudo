@@ -118,20 +118,20 @@ extension CommandRoutingLaunchBootstrap {
           return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
       },
-      uploadFilesAvailability: { _, _ in
+      uploadFilesAvailability: { request, context in
         guard Thread.isMainThread else { return .unavailable(uploadFilesUnavailable) }
         return MainActor.assumeIsolated {
-          terminal.registryAssembly.registry.uploadSessionOptions().isEmpty
+          foundation.runtimeReference.runtime?.prepareUploadPicker(request, context: context) == nil
             ? .unavailable(uploadFilesUnavailable) : .available
         }
       },
       uploadFiles: { request, context, _ in
         guard Thread.isMainThread else { return .unavailable(uploadFilesUnavailable) }
         return MainActor.assumeIsolated {
-          guard
-            foundation.runtimeReference.runtime?.openUploadPicker(
-              context: context, request: request) == true
+          guard let present = foundation.runtimeReference.runtime?.prepareUploadPicker(
+            request, context: context)
           else { return .unavailable(uploadFilesUnavailable) }
+          present()
           return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
       },
@@ -160,9 +160,9 @@ extension CommandRoutingLaunchBootstrap {
     )
   }
 
-  private nonisolated static let uploadFilesUnavailable = ActionUnavailable(
-    reason: "Connect to a managed SSH session to copy files.",
-    diagnosticCode: "ssh_upload_requires_managed_session"
+  nonisolated static let uploadFilesUnavailable = ActionUnavailable(
+    reason: "The requested copy endpoint is unavailable.",
+    diagnosticCode: "copy_picker_endpoint_unavailable"
   )
 
   private nonisolated static let remoteHelperRetryUnavailable = ActionUnavailable(

@@ -17,7 +17,9 @@ final class UploadPickerViewTests: XCTestCase {
     }
     let listing = UploadPickerDelayedListing(entries: entries)
     let model = UploadPickerModel(
-      originWindowID: nil, home: { _, _ in "/remote" },
+      originWindowID: nil, endpoints: CopyPickerEndpoints([
+        .init(id: .local, label: "This Mac"), .init(id: .remote("test"), label: "Test"),
+      ]), home: { _, _ in "/remote" },
       list: { _, endpoint, _ in endpoint == .local ? await listing.list() : [] },
       transfer: { file, destination, _, _, _, _ in
         SSHFileUploadResult(
@@ -26,7 +28,6 @@ final class UploadPickerViewTests: XCTestCase {
     model.source.root = "/local"
     model.source.filters = FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true)
     model.source.children["/local"] = entries
-    model.sessions = [UploadPickerSession(id: PaneContentID("test"), label: "Test")]
     model.target.endpoint = .remote(PaneContentID("test"))
     model.target.folder = "/remote"
     model.target.root = "/remote"

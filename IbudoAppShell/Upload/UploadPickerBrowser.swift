@@ -4,27 +4,7 @@ import Observation
 
 public enum UploadPickerSide: Hashable, Sendable { case source, destination }
 
-public enum UploadPickerEndpoint: Hashable, Sendable {
-  case local
-  case remote(PaneContentID)
-
-  case forwarded(PaneContentID)
-
-  public enum Kind: String, Sendable { case local, managedSSH, forwarded }
-  public var kind: Kind {
-    switch self {
-    case .local: .local
-    case .remote: .managedSSH
-    case .forwarded: .forwarded
-    }
-  }
-  public var paneID: PaneContentID? {
-    switch self {
-    case .local: nil
-    case .remote(let pane), .forwarded(let pane): pane
-    }
-  }
-}
+public typealias UploadPickerEndpoint = CopyPickerEndpoint
 
 public struct UploadPickerProvenance: Sendable {
   public let endpoint: UploadPickerEndpoint
@@ -82,6 +62,7 @@ public final class UploadPickerBrowser {
     error = "Loading home…"
     let request = generation
     Task {
+      guard generation == request else { return }
       do {
         let path = try await home(endpoint)
         guard generation == request, self.endpoint == endpoint else { return }

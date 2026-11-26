@@ -32,7 +32,9 @@ final class RemoteServersRuntime {
     }
   }
 
-  var claimUploadPickerFocus: @MainActor () -> (@MainActor () -> Void)? = { nil }
+  var prepareUploadPicker: @MainActor (
+    ForwardedWorkspaceGraph, ActionRequest, ActionContextSnapshot
+  ) -> (@MainActor () -> Void)? = { _, _, _ in nil }
 
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
@@ -257,6 +259,16 @@ final class RemoteServersRuntime {
     return graph
   }
 
+  func copyPickerServers(origin: UploadPickerOrigin) -> [UploadPickerServer] {
+    (snapshot?.servers ?? []).compactMap { row in
+      guard let graph = connectedGraph(for: row.installationID) else { return nil }
+      return graph.copyPickerServer(origin: origin, label: row.displayName) { [weak self, weak graph] in
+        guard let graph else { return false }
+        return self?.isCurrent(graph) == true
+      }
+    }
+  }
+
   func isCurrent(_ graph: ForwardedWorkspaceGraph) -> Bool {
     connectedGraph(for: graph.serverID) === graph
   }
@@ -473,7 +485,6 @@ final class RemoteServersRuntime {
     await withTaskGroup(of: Void.self) { group in
       for graph in graphs {
         group.addTask {
-          await graph.forwardedUploadPicker?.shutdown()
           await graph.sessionPersistenceCoordinator.finishSavingForAppTermination()
         }
       }
@@ -608,7 +619,10 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase)
         entries[row.id]?.graph?.retire()
-        graph.claimUploadPickerFocus = { [weak self] in self?.claimUploadPickerFocus() }
+        graph.prepareUploadPicker = { [weak self, weak graph] request, context in
+          guard let graph else { return nil }
+          return self?.prepareUploadPicker(graph, request, context)
+        }
         graph.ownsDisplayedGit = { [weak self, weak graph] in
           guard let self, let graph else { return false }
           return activeGraph === graph && isCurrent(graph)

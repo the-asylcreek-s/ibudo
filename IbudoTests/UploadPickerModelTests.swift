@@ -28,7 +28,7 @@ final class UploadPickerModelTests: XCTestCase {
         outcome: .uploaded, basename: file.name, path: destination + "/" + file.name,
         bytes: file.size)
     })
-    model.target.endpoint = .forwarded(pane)
+    model.target.endpoint = .server("test-server")
     _ = try XCTUnwrap(model.startTransfer(
       files: [entry("/a"), entry("/b"), entry("/c")], destination: "/remote", policy: .replace))
     await finish(model)
@@ -43,7 +43,7 @@ final class UploadPickerModelTests: XCTestCase {
       if file.name == "a" { throw SSHFileUploadError.remote("timed out") }
       throw SSHFileUploadError.staleDestination
     })
-    model.target.endpoint = .forwarded(pane)
+    model.target.endpoint = .server("test-server")
     _ = try XCTUnwrap(model.startTransfer(
       files: [entry("/a"), entry("/b")], destination: "/remote", policy: .replace))
     await finish(model)
@@ -107,7 +107,10 @@ final class UploadPickerModelTests: XCTestCase {
       }
   ) -> UploadPickerModel {
     UploadPickerModel(
-      originWindowID: "window",
+      originWindowID: "window", endpoints: CopyPickerEndpoints([
+        .init(id: .local, label: "This Mac"), .init(id: .remote(pane), label: "SSH"),
+        .init(id: .server("test-server"), label: "Test server"),
+      ]),
       home: { _, endpoint in
         if let pane = endpoint.paneID { return try await home(pane) }
         return "/local"

@@ -18,7 +18,7 @@ final class CopyPickerEndpointTests: XCTestCase {
       var observations: [UploadPickerObservation] = []
       var fail = true
       let model = UploadPickerModel(
-        originWindowID: nil, home: { _, _ in "/home" }, list: { _, _, _ in [] },
+        originWindowID: nil, endpoints: endpoints, home: { _, _ in "/home" }, list: { _, _, _ in [] },
         prepare: { source, target, path, entries in
           captures.append((source, target, path, entries.map(\.path)))
           return [:]
@@ -29,10 +29,6 @@ final class CopyPickerEndpointTests: XCTestCase {
             outcome: .uploaded, basename: file.name,
             path: path + "/" + file.name, bytes: file.size)
         })
-      model.sessions = [
-        UploadPickerSession(id: PaneContentID("first"), label: "First"),
-        UploadPickerSession(id: PaneContentID("second"), label: "Second"),
-      ]
       model.source.endpoint = source
       model.source.root = "/source"
       model.target.endpoint = target
@@ -49,7 +45,6 @@ final class CopyPickerEndpointTests: XCTestCase {
       model.source.endpoint = .local
       model.target.endpoint = .local
       model.target.folder = "/other"
-      model.sessions = []
       model.retryFailed()
       await finish(model)
       XCTAssertEqual(captures.count, 1)
@@ -75,7 +70,7 @@ final class CopyPickerEndpointTests: XCTestCase {
     model.target.folder = "/local"
     model.target.children["/local"] = []
     model.selected = [file.path: file]
-    XCTAssertTrue(model.localOnly)
+    XCTAssertNotNil(model.pairDisabledReason)
     XCTAssertFalse(model.canUpload)
     model.chooseDestination(first)
     await settle()
@@ -92,7 +87,7 @@ final class CopyPickerEndpointTests: XCTestCase {
     var oldListing: CheckedContinuation<[UploadPickerEntry], Never>?
     var resets = 0
     let model = UploadPickerModel(
-      originWindowID: nil,
+      originWindowID: nil, endpoints: endpoints,
       home: { _, endpoint in
         if endpoint == self.first { return await withCheckedContinuation { oldHome = $0 } }
         return "/new"
@@ -128,7 +123,7 @@ final class CopyPickerEndpointTests: XCTestCase {
     var resets = 0
     var captures = 0
     let model = UploadPickerModel(
-      originWindowID: nil, home: { _, _ in "/source" },
+      originWindowID: nil, endpoints: endpoints, home: { _, _ in "/source" },
       list: { _, endpoint, path in
         listed.append((endpoint, path))
         return [self.file]
@@ -171,7 +166,7 @@ final class CopyPickerEndpointTests: XCTestCase {
     var sourceListing: CheckedContinuation<[UploadPickerEntry], Never>?
     var homes: [UploadPickerSide] = []
     let model = UploadPickerModel(
-      originWindowID: nil,
+      originWindowID: nil, endpoints: endpoints,
       home: { side, _ in
         homes.append(side)
         if side == .source { return await withCheckedContinuation { sourceHome = $0 } }
@@ -204,9 +199,16 @@ final class CopyPickerEndpointTests: XCTestCase {
     XCTAssertEqual(homes, [.source, .destination, .destination])
   }
 
+  private var endpoints: CopyPickerEndpoints {
+    CopyPickerEndpoints([
+      .init(id: .local, label: "This Mac"), .init(id: first, label: "First"),
+      .init(id: second, label: "Second"),
+    ])
+  }
+
   private func makeModel() -> UploadPickerModel {
     UploadPickerModel(
-      originWindowID: nil, home: { _, _ in "/home" }, list: { _, _, _ in [] },
+      originWindowID: nil, endpoints: endpoints, home: { _, _ in "/home" }, list: { _, _, _ in [] },
       transfer: { _, _, _, _, _, _ in throw SSHFileUploadError.protocolFailure })
   }
   private func settle() async { for _ in 0..<100 { await Task.yield() } }

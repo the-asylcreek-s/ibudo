@@ -5,8 +5,7 @@ import Observation
 @MainActor @Observable
 public final class UploadPickerModel {
   public let id = UUID()
-  public var sessions: [UploadPickerSession] = []
-  public var fixedDestination: UploadPickerEndpoint?
+  public let endpoints: CopyPickerEndpoints
   public var launchDestinationFolder: String?
   public let source: UploadPickerBrowser
   public let target: UploadPickerBrowser
@@ -48,6 +47,7 @@ public final class UploadPickerModel {
 
   public init(
     originWindowID: String?,
+    endpoints: CopyPickerEndpoints,
     home: @escaping @MainActor (UploadPickerSide, UploadPickerEndpoint) async throws -> String,
     list:
       @escaping @MainActor (UploadPickerSide, UploadPickerEndpoint, String) async throws ->
@@ -63,6 +63,7 @@ public final class UploadPickerModel {
       ) async throws -> SSHFileUploadResult
   ) {
     self.originWindowID = originWindowID
+    self.endpoints = endpoints
     source = UploadPickerBrowser(
       home: { try await home(.source, $0) }, list: { try await list(.source, $0, $1) })
     target = UploadPickerBrowser(
@@ -73,10 +74,12 @@ public final class UploadPickerModel {
   }
 
   public var selectedBytes: Int64 { selected.values.reduce(0) { $0 + $1.size } }
-  public var localOnly: Bool { source.endpoint == .local && target.endpoint == .local }
   public var direction: String { label(source.endpoint) + " → " + label(target.endpoint) }
+  public var pairDisabledReason: String? {
+    endpoints.disabledReason(source: source.endpoint, destination: target.endpoint)
+  }
   public var canUpload: Bool {
-    !running && !resetting && results.isEmpty && !selected.isEmpty && !localOnly
+    !running && !resetting && results.isEmpty && !selected.isEmpty && pairDisabledReason == nil
       && source.error == nil && target.error == nil && !target.folder.isEmpty
       && target.children[target.folder] != nil && target.errors[target.folder] == nil
   }
@@ -86,16 +89,15 @@ public final class UploadPickerModel {
     return results.filter { $0.canRetry && captureFailures[$0.source.path] == nil }
   }
   public func label(_ endpoint: UploadPickerEndpoint) -> String {
-    endpoint == .local ? "This Mac" : sessions.first { $0.id == endpoint.paneID }?.label ?? "SSH"
+    endpoints[endpoint]?.label ?? "Unavailable endpoint"
   }
   private func provenance(_ browser: UploadPickerBrowser, path: String) -> UploadPickerProvenance {
     UploadPickerProvenance(
       endpoint: browser.endpoint, label: label(browser.endpoint),
-      profileID: sessions.first { $0.id == browser.endpoint.paneID }?.profileID, path: path)
+      profileID: endpoints[browser.endpoint]?.profileID, path: path)
   }
   public func chooseSource(_ endpoint: UploadPickerEndpoint) {
-    guard fixedDestination == nil || endpoint == .local,
-      !running, !resetting, results.isEmpty else { return }
+    guard !running, !resetting, results.isEmpty else { return }
     selected = [:]
     anchor = nil
     source.choose(endpoint)
@@ -108,8 +110,8 @@ public final class UploadPickerModel {
   public func chooseDestination(
     _ endpoint: UploadPickerEndpoint, initialFolder: String? = nil, requiresSelection: Bool = false
   ) {
-    guard fixedDestination == nil || endpoint == fixedDestination,
-      !running, !resetting, results.isEmpty else { return }
+    guard !running, !resetting, results.isEmpty else { return }
+    if target.endpoint != endpoint { launchDestinationFolder = nil }
     target.choose(endpoint, initialFolder: initialFolder, requiresSelection: requiresSelection)
   }
   public func select(
@@ -147,7 +149,7 @@ public final class UploadPickerModel {
   public func startTransfer(
     files: [UploadPickerEntry], destination: String, policy: SSHFileUploadCollisionPolicy
   ) -> UUID? {
-    guard !running, !resetting, results.isEmpty, !localOnly,
+    guard !running, !resetting, results.isEmpty, pairDisabledReason == nil,
       !files.isEmpty, Set(files.map(\.path)).count == files.count, !destination.isEmpty
     else { return nil }
     frozenDestination = destination
@@ -201,9 +203,7 @@ public final class UploadPickerModel {
   }
 
   private func start(_ files: [UploadPickerEntry], capture: Bool = false) {
-    guard let frozenSource, let frozenTarget,
-      let session = frozenTarget.endpoint.paneID ?? frozenSource.endpoint.paneID
-    else { return }
+    guard let frozenSource, let frozenTarget else { return }
     running = true
     cancelling = false
     completedCount = 0
@@ -213,7 +213,7 @@ public final class UploadPickerModel {
     let uploadedDestination = frozenDestination
     let batch = batchID
     let started = Date()
-    emit(.batchStarted, batch: batch, session: session, started: started)
+    emit(.batchStarted, batch: batch, started: started)
     batchTask = Task {
       if capture {
         captureFailures = await prepare(
@@ -230,7 +230,7 @@ public final class UploadPickerModel {
         attemptTransferred = 0
         finalizing = false
         emit(
-          .attemptStarted, batch: batch, session: session, file: file, attempt: attempt,
+          .attemptStarted, batch: batch, file: file, attempt: attempt,
           started: attemptStarted)
         var result: SSHFileUploadResult?
         var failure: SSHFileUploadError?
@@ -242,12 +242,12 @@ public final class UploadPickerModel {
             file, frozenDestination, attempt, frozenPolicy,
             { [weak self] bytes in
               await self?.progress(
-                bytes, base: base, batch: batch, session: session, file: file,
+                bytes, base: base, batch: batch, file: file,
                 attempt: attempt, started: attemptStarted)
             },
             { [weak self] in
               await self?.markFinalizing(
-                batch: batch, session: session, file: file,
+                batch: batch, file: file,
                 attempt: attempt, started: attemptStarted)
             })
         } catch {
@@ -263,7 +263,7 @@ public final class UploadPickerModel {
         completedBytes += result?.bytes ?? attemptTransferred
         transferred = completedBytes
         emit(
-          .outcome, batch: batch, session: session, file: file, attempt: attempt,
+          .outcome, batch: batch, file: file, attempt: attempt,
           bytes: result?.bytes ?? attemptTransferred, result: result, error: failure,
           started: attemptStarted)
         if failure == .staleSession || failure == .unconfirmed || failure == .staleDestination {
@@ -273,43 +273,44 @@ public final class UploadPickerModel {
       running = false
       cancelling = false
       finalizing = false
-      emit(.batchEnded, batch: batch, session: session, started: started)
+      emit(.batchEnded, batch: batch, started: started)
       if uploaded, target.endpoint == frozenTarget.endpoint {
         target.load(uploadedDestination)
       }
     }
   }
   private func progress(
-    _ bytes: Int64, base: Int64, batch: UUID, session: PaneContentID,
+    _ bytes: Int64, base: Int64, batch: UUID,
     file: UploadPickerEntry, attempt: UUID, started: Date
   ) {
     attemptTransferred = bytes
     transferred = base + bytes
     emit(
-      .progress, batch: batch, session: session, file: file, attempt: attempt, bytes: bytes,
+      .progress, batch: batch, file: file, attempt: attempt, bytes: bytes,
       started: started)
   }
   private func markFinalizing(
-    batch: UUID, session: PaneContentID, file: UploadPickerEntry, attempt: UUID, started: Date
+    batch: UUID, file: UploadPickerEntry, attempt: UUID, started: Date
   ) {
     transferred += file.size - attemptTransferred
     attemptTransferred = file.size
     finalizing = true
     emit(
-      .finalizing, batch: batch, session: session, file: file, attempt: attempt, bytes: file.size,
+      .finalizing, batch: batch, file: file, attempt: attempt, bytes: file.size,
       started: started)
   }
   private func emit(
-    _ phase: UploadPickerObservation.Phase, batch: UUID, session: PaneContentID,
+    _ phase: UploadPickerObservation.Phase, batch: UUID,
     file: UploadPickerEntry? = nil, attempt: UUID? = nil, bytes: Int64? = nil,
     result: SSHFileUploadResult? = nil, error: SSHFileUploadError? = nil, started: Date
   ) {
     observation?(
       UploadPickerObservation(
         phase: phase, pickerID: id, batchID: batch,
-        fileID: file.flatMap { fileIDs[$0.path] }, attemptID: attempt, session: session,
-        sessionLabel: (frozenTarget?.endpoint.paneID == session
-          ? frozenTarget?.label : frozenSource?.label) ?? "SSH",
+        fileID: file.flatMap { fileIDs[$0.path] }, attemptID: attempt,
+        session: frozenTarget?.endpoint.paneID ?? frozenSource?.endpoint.paneID,
+        sessionLabel: (frozenTarget?.endpoint == .local ? frozenSource?.label : frozenTarget?.label)
+          ?? "Destination",
         originWindowID: originWindowID, basename: file?.name,
         expectedBytes: file?.size ?? batchBytes,
         bytesTransferred: bytes ?? result?.bytes ?? 0, batchTotalBytes: batchBytes,

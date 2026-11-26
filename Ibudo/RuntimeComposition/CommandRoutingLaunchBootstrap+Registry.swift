@@ -546,7 +546,6 @@ extension CommandRoutingLaunchBootstrap {
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
     if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
-    if actionID == "ssh.upload_files" { return ForwardedUploadPickerTarget.methods }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
     return []
   }
@@ -667,14 +666,16 @@ extension CommandRoutingLaunchBootstrap {
       },
       uploadFilesAvailability: { [weak graph] request, context in
         MainActor.assumeIsolated {
-          graph?.uploadPickerTarget(request, context: context) == nil
-            ? .unavailable(ForwardedUploadPickerTarget.unavailable) : .available
+          graph?.prepareUploadPicker(request, context) == nil
+            ? .unavailable(uploadFilesUnavailable) : .available
         }
       },
       uploadFiles: { [weak graph] request, context, _ in
         MainActor.assumeIsolated {
-          graph?.showUploadPicker(request, context: context)
-            ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
+          guard let present = graph?.prepareUploadPicker(request, context)
+          else { return .unavailable(uploadFilesUnavailable) }
+          present()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
       },
       profileActions: graph.panels.profileActions(),

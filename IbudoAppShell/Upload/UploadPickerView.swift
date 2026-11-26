@@ -20,9 +20,6 @@ public struct UploadPickerView: View {
         destinationPane.frame(maxWidth: .infinity)
       }.frame(maxHeight: .infinity)
       Divider()
-      if model.localOnly {
-        Text("Choose an SSH session on either side to copy files.").foregroundStyle(.secondary)
-      }
       if model.running {
         HStack {
           ProgressView().controlSize(.small)
@@ -69,11 +66,14 @@ public struct UploadPickerView: View {
     .background(IbudoTheme.background).preferredColorScheme(.dark)
     .task {
       model.source.load(model.source.root)
-      if model.target.endpoint == .local { model.target.load(model.target.root) }
+      if model.target.endpoint == .local, !model.target.root.isEmpty {
+        model.target.load(model.target.root)
+      }
     }
   }
 
   private var destinationSummary: String {
+    if let reason = model.pairDisabledReason { return reason }
     let folder = model.target.folder
     if folder.isEmpty { return "Choose a destination" }
     if folder == model.launchDestinationFolder { return "To: \(folder) (launch directory)" }
@@ -129,28 +129,31 @@ public struct UploadPickerView: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(.secondary).fixedSize()
-        if model.fixedDestination != nil {
-          Text(model.label(browser.endpoint))
-        } else {
-          Picker(
-            isSource ? "Source" : "Destination",
-            selection: Binding(
-              get: { browser.endpoint },
-              set: { endpoint in
-                if isSource {
-                  model.chooseSource(endpoint)
-                } else {
-                  model.chooseDestination(endpoint)
-                }
+        Picker(
+          isSource ? "Source" : "Destination",
+          selection: Binding(
+            get: { browser.endpoint },
+            set: { endpoint in
+              if isSource {
+                model.chooseSource(endpoint)
+              } else {
+                model.chooseDestination(endpoint)
               }
-            )
-          ) {
-            Text("This Mac").tag(UploadPickerEndpoint.local)
-            ForEach(model.sessions) { session in
-              Text(session.label).tag(UploadPickerEndpoint.remote(session.id))
             }
-          }.labelsHidden()
-        }
+          )
+        ) {
+          ForEach(model.endpoints.groups) { group in
+            Section(group.label) {
+              ForEach(group.options) { option in
+                let reason = model.endpoints.disabledReason(
+                  for: option.id, asSource: isSource)
+                Text(reason.map { "\(option.label) (\($0))" } ?? option.label)
+                  .tag(option.id)
+                  .disabled(reason != nil)
+              }
+            }
+          }
+        }.labelsHidden()
       }.frame(height: 28)
       HStack {
         Button {

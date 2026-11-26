@@ -72,8 +72,7 @@ final class UploadActivityOwner {
       do {
         try store.submit(ActivityEventDraft(id: id.uuidString, category: .ssh,
           eventType: "ssh.file_upload", severity: .info, status: .started, summary: "Copying file",
-          context: ActivityEventContext(paneID: event.session, paneKind: .sshTerminal,
-            scopeType: .pane, scopeID: event.session.rawValue),
+          context: activityContext(event),
           traceID: span.context.traceID, spanID: span.context.spanID))
       } catch { persistenceFailed(id) }
     }
@@ -90,7 +89,7 @@ final class UploadActivityOwner {
     var metadata = metadata(event)
     metadata["upload_outcome"] = outcome.map(ActivityMetadataValue.string)
     if let result = event.result, result.outcome == .uploaded {
-      metadata.merge(UploadedFileRetainedPath.metadata(path: result.path, destinationIsLocal: event.destinationEndpoint.endpoint == .local)) { _, new in new }
+      metadata.merge(UploadedFileRetainedPath.metadata(path: result.path, destinationIsLocal: event.destinationEndpoint.endpoint == .local)) { existing, _ in existing }
     }
     let summary = unconfirmed ? "Copy confirmation unavailable" : cancelled ? "File copy cancelled"
       : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
@@ -117,6 +116,19 @@ final class UploadActivityOwner {
     if !cancelled && (failed || unconfirmed || !resultIsVisible(event.pickerID, event.batchID)) {
       Task { [notifications] in await notifications.notifyUpload(eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename) }
     }
+  }
+
+  private func activityContext(_ event: UploadPickerObservation) -> ActivityEventContext {
+    let source = event.sourceEndpoint.endpoint
+    let destination = event.destinationEndpoint.endpoint
+    if let serverID = destination.owner.serverID ?? source.owner.serverID {
+      return ActivityEventContext(scopeType: .host, scopeID: serverID)
+    }
+    if let pane = event.session {
+      return ActivityEventContext(
+        paneID: pane, paneKind: .sshTerminal, scopeType: .pane, scopeID: pane.rawValue)
+    }
+    return ActivityEventContext(scopeType: .app)
   }
 
   func retryPendingResponses() {
@@ -168,6 +180,7 @@ final class UploadActivityOwner {
       values[prefix + "kind"] = .string(endpoint.endpoint.kind.rawValue)
       values[prefix + "label"] = .string(redacted(endpoint.label))
       values[prefix + "path"] = .string(redacted(endpoint.path))
+      values[prefix + "server_id"] = endpoint.endpoint.owner.serverID.map(ActivityMetadataValue.string)
       values[prefix + "pane_id"] = endpoint.endpoint.paneID.map { .string($0.rawValue) }
       values[prefix + "profile_id"] = endpoint.profileID.map { .string($0.uuidString) }
     }
@@ -179,10 +192,11 @@ final class UploadActivityOwner {
   private func attributes(_ event: UploadPickerObservation) -> [String: RuntimeTraceAttributeValue] {
     var values: [String: RuntimeTraceAttributeValue] = [
       "picker_id": .string(event.pickerID.uuidString), "batch_id": .string(event.batchID.uuidString),
-      "pane_id": .string(event.session.rawValue), "phase": .string(phase(event)),
+      "phase": .string(phase(event)),
       "bytes": .number(Double(event.bytesTransferred)), "expected_bytes": .number(Double(event.expectedBytes)),
       "batch_bytes": .number(Double(event.batchTransferredBytes)),
       "batch_total_bytes": .number(Double(event.batchTotalBytes)), "duration_ms": .number(event.duration * 1_000)]
+    values["pane_id"] = event.session.map { .string($0.rawValue) }
     values["error_code"] = event.error?.uploadProtocolErrorCode.map(RuntimeTraceAttributeValue.string)
     values["attempt_id"] = event.attemptID.map { .string($0.uuidString) }
     values["file_id"] = event.fileID.map { .string($0.uuidString) }
@@ -191,6 +205,7 @@ final class UploadActivityOwner {
       values[side + "_kind"] = .string(endpoint.endpoint.kind.rawValue)
       values[side + "_label"] = .string(redacted(endpoint.label))
       values[side + "_path"] = .string(redacted(endpoint.path))
+      values[side + "_server_id"] = endpoint.endpoint.owner.serverID.map(RuntimeTraceAttributeValue.string)
       values[side + "_pane_id"] = endpoint.endpoint.paneID.map { .string($0.rawValue) }
       values[side + "_profile_id"] = endpoint.profileID.map { .string($0.uuidString) }
     }

@@ -1,48 +1,72 @@
-import AppKit
+import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
 import IbudoTerminalRuntime
 
-/// The picker keeps this owner and pane even when the viewer selects another workspace.
 @MainActor
-struct ForwardedUploadPickerTarget {
-  nonisolated static let methods = HostFileUpload.methods.union([
-    "files.upload.destination", "files.list", "files.page",
-  ])
-  static let unavailable = ActionUnavailable(
-    reason: "Select a connected terminal on the remote server.",
-    diagnosticCode: "forwarded_upload_requires_terminal")
+struct UploadPickerServer {
+  nonisolated static let browseMethods: Set<String> = ["files.list", "files.page"]
 
-  let paneID: PaneContentID
-  let workspaceID: WorkspaceID
-  let tabID: WorkspaceTabID
-  let label: String
-  let upload: HostFileUpload
-  let files: ServerFilesService
+  struct Terminal {
+    let id: PaneContentID
+    let upload: HostFileUpload
+    let isCurrent: @MainActor @Sendable () -> Bool
+  }
+
   let identity: ServerIdentity
+  let label: String
+  let home: String
+  let files: ServerFilesService
+  let methods: Set<String>
+  let terminal: Terminal?
   let isCurrent: @MainActor @Sendable () -> Bool
 
-  var endpoint: UploadPickerEndpoint { .forwarded(paneID) }
+  var endpoint: CopyPickerEndpoint { .server(identity.serverID) }
+
+  var option: CopyPickerEndpointOption {
+    let reason: String?
+    if !Self.browseMethods.union(HostFileUpload.methods).isSubset(of: methods) {
+      reason = "Update Ibudo on this server to copy files."
+    } else if terminal == nil {
+      reason = "Open a running terminal on this server to copy files."
+    } else {
+      reason = nil
+    }
+    return CopyPickerEndpointOption(id: endpoint, label: label, disabledReason: reason)
+  }
+
+  func destination(for pane: PaneContentID?) async throws -> HostFileUpload.Destination? {
+    guard isCurrent() else { throw SSHFileUploadError.staleSession }
+    guard let terminal, terminal.id == pane, terminal.isCurrent(),
+      methods.contains("files.upload.destination")
+    else { return nil }
+    let destination = try await terminal.upload.destination()
+    guard terminal.isCurrent() else { throw SSHFileUploadError.staleSession }
+    return destination
+  }
 
   func list(_ path: String) async throws -> [UploadPickerEntry] {
     guard isCurrent() else { throw SSHFileUploadError.staleSession }
-    let reply = await files.list(
-      LocalFileTreeListRequest(
-        workspaceID: workspaceID, workspaceTabID: tabID, panelMode: .files,
-        rootPath: "/", directoryPath: path, sourcePaneContentID: paneID,
-        contextGeneration: .initial, requestID: FileTreeRequestID(UUID().uuidString),
-        filters: FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true)),
-      owner: identity)
-    guard isCurrent() else { throw SSHFileUploadError.staleSession }
-    guard case .loaded(let listing, _) = reply.state else {
+    guard Self.browseMethods.isSubset(of: methods) else {
       throw SSHFileUploadError.destinationUnavailable
     }
+    let listing: FileTreeDirectoryListing
+    do {
+      listing = try await files.list(
+        root: "/", path: path,
+        filters: FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true), owner: identity)
+    } catch ServerServiceError.staleIdentity {
+      throw SSHFileUploadError.staleSession
+    } catch {
+      guard isCurrent() else { throw SSHFileUploadError.staleSession }
+      throw SSHFileUploadError.destinationUnavailable
+    }
+    guard isCurrent() else { throw SSHFileUploadError.staleSession }
     return listing.entries.compactMap { entry in
-      guard entry.kind == .file || entry.kind == .directory || entry.kind == .package else {
-        return nil
-      }
+      guard entry.kind == .file || entry.kind == .directory || entry.kind == .package
+      else { return nil }
       return UploadPickerEntry(
         path: entry.absolutePath, name: entry.name, isDirectory: entry.kind != .file,
         size: Int64(entry.byteSize ?? 0))
@@ -51,74 +75,53 @@ struct ForwardedUploadPickerTarget {
 }
 
 extension ForwardedWorkspaceGraph {
-  func cancelUploadPicker() {
-    guard let coordinator = forwardedUploadPicker else { return }
-    forwardedUploadPicker = nil
-    coordinator.model?.cancel()
-    Task { await coordinator.shutdown() }
-  }
-
-  func uploadPickerTarget(
+  func uploadPickerOrigin(
     _ request: ActionRequest, context: ActionContextSnapshot
-  ) -> ForwardedUploadPickerTarget? {
-    guard isDisplayed, servicesAvailable,
-      ForwardedUploadPickerTarget.methods.isSubset(of: handshake.info.methods),
-      let workspace = context.workspace, let tab = context.workspaceTab,
-      let paneID = uploadPickerPane(request, context: context),
-      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
-      owner.workspaceID == workspace.id, owner.workspaceTabID == tab.id,
-      owner.tabStore.tabs.first(where: { $0.id == tab.id })?.paneContents.first(where: {
-        $0.id == paneID
-      })?.kind == .terminal,
-      let attachment = terminalRuntimeRegistry.forwardedUploadAttachment(paneID, requireInput: true)
-    else { return nil }
-
-    let identity = handshake.cursor.identity
-    return ForwardedUploadPickerTarget(
-      paneID: paneID, workspaceID: owner.workspaceID, tabID: tab.id,
-      label: handshake.info.hostname,
-      upload: HostFileUpload(client: serviceClient, identity: identity, terminalID: paneID.rawValue),
-      files: ServerFilesService(client: serviceClient), identity: identity,
-      isCurrent: { [weak self] in
-        guard let self, servicesAvailable,
-          let owner = workspaceStore.workspace(containingPaneContentID: paneID),
-          owner.workspaceID == workspace.id, owner.workspaceTabID == tab.id,
-          owner.tabStore.tabs.first(where: { $0.id == tab.id })?.paneContents.first(where: {
-            $0.id == paneID
-          })?.kind == .terminal
-        else { return false }
-        return terminalRuntimeRegistry.forwardedUploadAttachment(paneID) == attachment
-      })
-  }
-
-  private func uploadPickerPane(
-    _ request: ActionRequest, context: ActionContextSnapshot
-  ) -> PaneContentID? {
+  ) -> UploadPickerOrigin? {
+    let focused = context.commandDeliveryTargetPane ?? context.selectedPane
+    let owner = CopyPickerOwner.server(serverID)
     if request.payload.isEmpty {
-      let pane = context.commandDeliveryTargetPane ?? context.selectedPane
-      return pane?.kind == .terminal ? pane?.id : nil
+      return UploadPickerOrigin(
+        owner: owner, pane: focused, folder: focused?.kind == .sshTerminal ? focused?.remoteCWD : nil)
     }
-    guard request.payload.count == 1,
-      case .string(let pane) = request.payload["pane_id"], !pane.isEmpty
+    guard case .string(let rawID) = request.payload["pane_id"], !rawID.isEmpty,
+      request.payload["profile_id"] == nil
     else { return nil }
-    return PaneContentID(pane)
+    let paneID = PaneContentID(rawID)
+    guard let location = workspaceStore.workspace(containingPaneContentID: paneID),
+      location.workspaceID == context.workspace?.id, location.workspaceTabID == context.workspaceTab?.id,
+      let pane = location.tabStore.tabs.first(where: { $0.id == location.workspaceTabID })?
+        .paneContents.first(where: { $0.id == paneID }), pane.kind == .terminal
+    else { return nil }
+    return UploadPickerOrigin(
+      owner: owner, pane: PaneActionContext(id: paneID, index: 0, kind: .terminal, title: ""),
+      explicitPane: paneID, folder: UploadPickerTarget.folder(in: request))
   }
 
-  func showUploadPicker(
-    _ request: ActionRequest, context: ActionContextSnapshot
-  ) -> ActionDispatchResult {
-    guard let target = uploadPickerTarget(request, context: context)
-    else { return .unavailable(ForwardedUploadPickerTarget.unavailable) }
-    let parent = NSApp.keyWindow ?? terminalRuntimeRegistry.mainWindow ?? NSApp.mainWindow
-    let coordinator = forwardedUploadPicker ?? UploadPickerCoordinator(registry: terminalRuntimeRegistry)
-    forwardedUploadPicker = coordinator
-    Task { @MainActor [weak self] in
-      await Task.yield()
-      guard let self else { return }
-      let finishFocus = claimUploadPickerFocus()
-      await coordinator.presentForwarded(
-        target, context: context, parent: parent, finishFocus: finishFocus)
+  func copyPickerServer(
+    origin: UploadPickerOrigin, label: String? = nil,
+    isCurrent: @escaping @MainActor @Sendable () -> Bool
+  ) -> UploadPickerServer {
+    let identity = handshake.cursor.identity
+    let preferred = origin.owner == .server(serverID) && origin.pane?.kind == .terminal
+      ? origin.pane?.id : nil
+    let panes = workspaceStore.workspaces.flatMap { workspace in
+      workspace.tabStore.tabs.flatMap { $0.paneContents.filter { $0.kind == .terminal }.map(\.id) }
     }
-    return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    let candidates = (preferred.map { [$0] } ?? []) + panes
+    var terminal: UploadPickerServer.Terminal?
+    for pane in candidates {
+      guard let attachment = terminalRuntimeRegistry.forwardedUploadAttachment(pane) else { continue }
+      terminal = UploadPickerServer.Terminal(
+        id: pane, upload: HostFileUpload(client: serviceClient, identity: identity, terminalID: pane.rawValue),
+        isCurrent: { [weak self] in
+          isCurrent() && self?.terminalRuntimeRegistry.forwardedUploadAttachment(pane) == attachment
+        })
+      break
+    }
+    return UploadPickerServer(
+      identity: identity, label: label ?? handshake.info.hostname, home: handshake.info.home,
+      files: ServerFilesService(client: serviceClient), methods: Set(handshake.info.methods),
+      terminal: terminal, isCurrent: isCurrent)
   }
 }

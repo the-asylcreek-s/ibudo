@@ -356,27 +356,30 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(local.snippets.map(\.title), ["Owner snippet"])
   }
 
-  func testOlderRemoteServerRefusesUploadWithoutOpeningViewerPicker() async throws {
+  func testOlderRemoteServerOpensSharedPickerWithCopyToThatServerDisabled() async throws {
     _ = NSApplication.shared
     let (viewer, graph) = try await makeRuntime()
     let context = graph.actionContext()
     let request = ActionRequest(id: "ssh.upload_files")
-    let updateRequired = ActionUnavailable(
-      reason: "Update Ibudo on the remote server.", diagnosticCode: "remote_workspace_update_required")
-    var messages: [String] = []
-    func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
-      CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
-        request, context: context, runtime: viewer.commandRoutingRuntime, source: "menu",
-        showRemoteRefusal: { messages.append($0) })
-    }
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    parent.makeKeyAndOrderFront(nil)
+    graph.terminalRuntimeRegistry.bindMainWindow(parent)
+    defer { parent.orderOut(nil) }
+    XCTAssertEqual(viewer.actionDispatcher.availability(request, context: context), .available)
+    guard case .succeeded = viewer.actionDispatcher.dispatch(request, context: context)
+    else { return XCTFail("The invoking server's method set blocked the shared picker") }
+    let coordinator = try XCTUnwrap(viewer.uploadPickerCoordinator)
+    try await waitForFiles { coordinator.model != nil }
+    let model = try XCTUnwrap(coordinator.model)
+    XCTAssertEqual(model.target.endpoint, .server(graph.serverID))
     XCTAssertEqual(
-      viewer.actionDispatcher.availability(request, context: context),
-      .unavailable(updateRequired))
-    XCTAssertTrue(messages.isEmpty)
-    XCTAssertEqual(dispatch(request), .unavailable(updateRequired))
-    XCTAssertEqual(messages, ["Update Ibudo on the remote server."])
-    XCTAssertFalse(viewer.openUploadPicker(context: context))
-    XCTAssertNil(viewer.uploadPickerCoordinator)
+      model.endpoints[.server(graph.serverID)]?.disabledReason,
+      "Update Ibudo on this server to copy files.")
+    XCTAssertFalse(model.canUpload)
+    await coordinator.shutdown()
 
     graph.suspend()
     let createTab = ActionRequest(id: "workspace_tab.create")
@@ -385,12 +388,12 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(
       viewer.actionDispatcher.availability(createTab, context: context),
       .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    XCTAssertEqual(messages.count, 1)
-    XCTAssertEqual(dispatch(createTab), .unavailable(ForwardedWorkspaceGraph.offlineAction))
-    XCTAssertEqual(messages, [
-      "Update Ibudo on the remote server.",
-      "Remote server offline. Reconnect to change its layout.",
-    ])
+    var messages: [String] = []
+    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      createTab, context: context, runtime: viewer.commandRoutingRuntime, source: "menu",
+      showRemoteRefusal: { messages.append($0) })
+    XCTAssertEqual(result, .unavailable(ForwardedWorkspaceGraph.offlineAction))
+    XCTAssertEqual(messages, ["Remote server offline. Reconnect to change its layout."])
     XCTAssertEqual(viewer.selectedWorkspaceTabStore.tabs.count, localTabCount)
     XCTAssertEqual(graph.workspaceStore.selectedTabStore.tabs.count, remoteTabCount)
   }

@@ -12,10 +12,9 @@ final class UploadPickerTransport {
   ) async throws -> SSHFileUploadResult
 
   private let registry: TerminalRuntimeRegistry
-  private let forwarded: ForwardedUploadPickerTarget?
-  private let forwardedHome: String?
-  private var forwardedDirectory: String?
-  private var forwardedDirectoryIdentity: HostFileUpload.DestinationIdentity?
+  private let servers: [CopyPickerEndpoint: UploadPickerServer]
+  private var serverDestination: (terminal: UploadPickerServer.Terminal, directory: String)?
+  private var serverDirectoryIdentity: HostFileUpload.DestinationIdentity?
   private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
   private var sessions: [UploadPickerSide: SSHCapturedUploadSession] = [:]
@@ -23,12 +22,11 @@ final class UploadPickerTransport {
   private var destination: SSHFileCopyDestination?
   init(
     registry: TerminalRuntimeRegistry, copyFile: CopyFile? = nil,
-    forwarded: ForwardedUploadPickerTarget? = nil, forwardedHome: String? = nil
+    servers: [UploadPickerServer] = []
   ) {
     self.registry = registry
     self.copyFile = copyFile ?? registry.copyFile
-    self.forwarded = forwarded
-    self.forwardedHome = forwardedHome
+    self.servers = Dictionary(servers.map { ($0.endpoint, $0) }, uniquingKeysWith: { first, _ in first })
   }
 
   func captureLocalSources(_ paths: [String]) async throws -> [UploadPickerEntry] {
@@ -47,23 +45,27 @@ final class UploadPickerTransport {
   func reset() async {
     sources = [:]
     destination = nil
-    forwardedDirectory = nil
-    forwardedDirectoryIdentity = nil
+    serverDestination = nil
+    serverDirectoryIdentity = nil
     await files.reset()
   }
   func home(
-    _ side: UploadPickerSide, endpoint: UploadPickerEndpoint,
+    _ side: UploadPickerSide, endpoint: UploadPickerEndpoint, profileID: UUID? = nil,
     capturedSession: SSHCapturedUploadSession? = nil
   ) async throws -> String {
-    if case .forwarded = endpoint {
-      guard let forwarded, endpoint == forwarded.endpoint, side == .destination,
-        forwarded.isCurrent(), let forwardedHome
-      else { throw SSHFileUploadError.staleSession }
-      return forwardedHome
-    }
-    guard case .remote(let pane) = endpoint else {
+    switch endpoint {
+    case .local:
       return FileManager.default.homeDirectoryForCurrentUser.path
+    case .server:
+      guard side == .destination, let server = servers[endpoint], server.isCurrent()
+      else { throw SSHFileUploadError.staleSession }
+      return server.home
+    case .ssh(.server, _):
+      throw SSHFileUploadError.destinationUnavailable
+    case .ssh(.local, _):
+      break
     }
+    guard let pane = endpoint.paneID else { throw SSHFileUploadError.staleSession }
     let session: SSHCapturedUploadSession
     do { session = try capturedSession ?? registry.captureUploadSession(pane) } catch SSHFileUploadError
       .helperUnavailable
@@ -71,18 +73,21 @@ final class UploadPickerTransport {
       _ = registry.retrySSHRemoteCapability(for: pane)
       throw SSHFileUploadError.helperUnavailable
     }
+    guard profileID == nil || session.option.profileID == profileID
+    else { throw SSHFileUploadError.staleSession }
     sessions[side] = session
     return try await registry.uploadRemoteHome(session)
   }
   func list(_ side: UploadPickerSide, endpoint: UploadPickerEndpoint, path: String) async throws
     -> [UploadPickerEntry]
   {
-    if case .forwarded = endpoint {
-      guard let forwarded, endpoint == forwarded.endpoint, side == .destination
+    if case .server = endpoint {
+      guard side == .destination, let server = servers[endpoint]
       else { throw SSHFileUploadError.staleSession }
-      return try await forwarded.list(path)
+      return try await server.list(path)
     }
-    guard case .remote(let pane) = endpoint else { return try await files.list(path) }
+    if endpoint == .local { return try await files.list(path) }
+    guard case .ssh(.local, let pane) = endpoint else { throw SSHFileUploadError.staleSession }
     guard let session = sessions[side], session.option.paneContentID == pane else {
       throw SSHFileUploadError.staleSession
     }
@@ -100,21 +105,23 @@ final class UploadPickerTransport {
   ) async -> [String: SSHFileUploadError] {
     sources = [:]
     destination = nil
-    forwardedDirectory = nil
-    forwardedDirectoryIdentity = nil
+    serverDestination = nil
+    serverDirectoryIdentity = nil
     let sourceSession = sessions[.source]
     let targetSession = sessions[.destination]
     do {
-      if let forwarded, endpoint != forwarded.endpoint || source != .local {
-        throw SSHFileUploadError.staleSession
-      }
       switch endpoint {
-      case .forwarded:
-        guard let forwarded, forwarded.isCurrent() else { throw SSHFileUploadError.staleSession }
-        forwardedDirectory = path
+      case .server:
+        guard source == .local, let server = servers[endpoint], server.isCurrent(),
+          let terminal = server.terminal, terminal.isCurrent()
+        else { throw SSHFileUploadError.staleSession }
+        guard server.option.disabledReason == nil else { throw SSHFileUploadError.destinationUnavailable }
+        serverDestination = (terminal, path)
+      case .ssh(.server, _):
+        throw SSHFileUploadError.destinationUnavailable
       case .local:
         destination = .local(try SSHLocalCopyFolder.capture(URL(fileURLWithPath: path)))
-      case .remote:
+      case .ssh(.local, _):
         guard let targetSession, targetSession.option.paneContentID == endpoint.paneID else {
           throw SSHFileUploadError.staleSession
         }
@@ -129,9 +136,9 @@ final class UploadPickerTransport {
         try Task.checkCancellation()
         let captured: SSHFileCopySource
         switch source {
-        case .forwarded: throw SSHFileUploadError.staleSession
+        case .server, .ssh(.server, _): throw SSHFileUploadError.sourceUnavailable
         case .local: captured = .local(try await files.source(entry.path))
-        case .remote:
+        case .ssh(.local, _):
           guard let sourceSession, sourceSession.option.paneContentID == source.paneID else {
             throw SSHFileUploadError.staleSession
           }
@@ -151,15 +158,15 @@ final class UploadPickerTransport {
   ) async throws -> SSHFileUploadResult {
     guard let source = sources[entry.path] else { throw SSHFileUploadError.sourceUnavailable }
     let gate = UploadPickerProgressGate(deliver: progress)
-    if let forwarded {
-      guard let directory = forwardedDirectory, case .local(let file) = source else {
-        throw SSHFileUploadError.staleSession
-      }
-      return try await forwarded.upload.upload(
-        file, to: directory, policy: policy, destinationIdentity: forwardedDirectoryIdentity,
+    if let serverDestination {
+      guard case .local(let file) = source else { throw SSHFileUploadError.sourceUnavailable }
+      let terminal = serverDestination.terminal
+      return try await terminal.upload.upload(
+        file, to: serverDestination.directory, policy: policy,
+        destinationIdentity: serverDirectoryIdentity,
         onBegin: { identity in
-          if self.forwardedDirectoryIdentity == nil { self.forwardedDirectoryIdentity = identity }
-        }, isCurrent: forwarded.isCurrent,
+          if self.serverDirectoryIdentity == nil { self.serverDirectoryIdentity = identity }
+        }, isCurrent: terminal.isCurrent,
         progress: { await gate.update($0) }, finalizing: finalizing)
     }
     guard let destination else { throw SSHFileUploadError.sourceUnavailable }

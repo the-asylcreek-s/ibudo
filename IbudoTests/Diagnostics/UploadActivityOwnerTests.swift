@@ -28,7 +28,8 @@ final class UploadActivityOwnerTests: XCTestCase {
                      source: UploadPickerProvenance? = nil,
                      destination: UploadPickerProvenance? = nil) -> UploadPickerObservation {
     .init(phase: phase, pickerID: picker, batchID: batch, fileID: file, attemptID: attempt,
-      session: PaneContentID(rawValue: "pane"), sessionLabel: "Server", originWindowID: "12",
+      session: destination?.endpoint.owner.serverID == nil ? PaneContentID(rawValue: "pane") : nil,
+      sessionLabel: "Server", originWindowID: "12",
       basename: "notes.txt", expectedBytes: 42, bytesTransferred: 42, batchTotalBytes: 42,
       batchTransferredBytes: 42, batchFileCount: 1, batchCompletedCount: phase == .outcome ? 1 : 0,
       destination: "/remote", result: result, error: error, duration: duration, sourceEndpoint: source, destinationEndpoint: destination)
@@ -78,7 +79,8 @@ final class UploadActivityOwnerTests: XCTestCase {
       label: "Source token=private-label", profileID: sourceProfile, path: "/source/token=private-path")
     let target = UploadPickerProvenance(endpoint: .remote(.init(rawValue: "target-pane")),
       label: "Target", profileID: destinationProfile, path: "/target")
-    for (from, to) in [(local, target), (source, local), (source, target)] {
+    let server = UploadPickerProvenance(endpoint: .server("server-x"), label: "Server X", path: "/target")
+    for (from, to) in [(local, target), (source, local), (source, target), (local, server)] {
       let lines = TraceLines()
       let (owner, store) = try make(Fake(), trace: RuntimeTraceRecorder(lineSink: lines.append))
       let id = UUID()
@@ -90,6 +92,12 @@ final class UploadActivityOwnerTests: XCTestCase {
       owner.receive(event(.batchEnded, id, source: from, destination: to))
       let record = try XCTUnwrap(store.event(id: id.uuidString))
       let metadata = record.draft.metadata
+      if let serverID = to.endpoint.owner.serverID {
+        XCTAssertEqual(record.draft.context.scopeType, .host)
+        XCTAssertEqual(record.draft.context.scopeID, serverID)
+        XCTAssertNil(record.draft.context.paneID)
+        XCTAssertEqual(metadata["upload_destination_server_id"], .string(serverID))
+      }
       for (side, endpoint) in [("source", from), ("destination", to)] {
         let prefix = "upload_\(side)_"
         XCTAssertEqual(metadata[prefix + "kind"], .string(endpoint.endpoint.kind.rawValue))
