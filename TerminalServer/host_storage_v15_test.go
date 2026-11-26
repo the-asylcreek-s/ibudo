@@ -39,9 +39,9 @@ func TestHostStorageV15DropsLegacyClientTables(t *testing.T) {
 			t.Errorf("latest migration = %d %q, want 15 015_drop_legacy_client_tables", version, identifier)
 		}
 		for query, want := range map[string]int{
-			"SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('command_usage', 'github_cache')": 0,
-			"SELECT COUNT(*) FROM snippets WHERE id = 'snippet' AND body = 'host-data'":                             1,
-			"SELECT COUNT(*) FROM github_mutations WHERE operation_id = 'operation' AND repository = 'owner/repo'":  1,
+			"SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('command_usage', 'github_cache', 'file_tree_index', 'search_records', 'notification_records', 'recent_locations', 'git_repo_cache')": 0,
+			"SELECT COUNT(*) FROM snippets WHERE id = 'snippet' AND body = 'host-data'":                            1,
+			"SELECT COUNT(*) FROM github_mutations WHERE operation_id = 'operation' AND repository = 'owner/repo'": 1,
 		} {
 			var got int
 			if err := db.QueryRow(query).Scan(&got); err != nil || got != want {

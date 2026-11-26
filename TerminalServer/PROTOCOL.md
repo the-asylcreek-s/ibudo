@@ -295,9 +295,11 @@ Mac GUI and login launchers use `server.sqlite` beside the namespace's server
 directory. On upgrade, the server moves the legacy `ibudo.sqlite` and its
 companion files to the new names. It refuses storage if both databases exist.
 A v12 database is backed up beside the original before the server commits v13.
-Server schema v15 drops `command_usage` and `github_cache` from `server.sqlite`.
-The GUI opens its own `client.sqlite` after the server reports storage is ready
-and stores command usage and GitHub cache data there.
+Server schema v15 drops the app-era tables from `server.sqlite`: `command_usage`,
+`github_cache`, `file_tree_index`, `search_records`, `notification_records`,
+`recent_locations` and `git_repo_cache`. The GUI opens its own `client.sqlite`
+after the server reports storage is ready and stores command usage, GitHub cache
+and file search data there.
 
 `server.info` advertises `serverOwnedStorage: true` and the session methods.
 The local GUI requires this capability and `directOwnerGUI: true`.

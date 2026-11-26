@@ -65,6 +65,11 @@ func applyHostV14(tx *sql.Tx, timestamp string) error {
 const hostSchemaV15 = `
 DROP TABLE command_usage;
 DROP TABLE github_cache;
+DROP TABLE file_tree_index;
+DROP TABLE search_records;
+DROP TABLE notification_records;
+DROP TABLE recent_locations;
+DROP TABLE git_repo_cache;
 `
 
 func applyHostV15(tx *sql.Tx, timestamp string) error {
