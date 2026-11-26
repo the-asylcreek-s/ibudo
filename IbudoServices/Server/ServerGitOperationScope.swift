@@ -8,6 +8,7 @@ public actor ServerGitOperationScope {
   private let operationID: String
   private var token: String?
   private var acquisition: Task<String, Error>?
+  private var releasing: Task<Void, Never>?
   private var renewal: Task<Void, Never>?
   private var lost = false
 
@@ -24,6 +25,7 @@ public actor ServerGitOperationScope {
   }
 
   func lease() async throws -> String {
+    while let releasing { await releasing.value }
     try check(identity: binding.identity, repository: binding.repository.token)
     if let token { return token }
     if let acquisition { return try await acquisition.value }
@@ -37,6 +39,7 @@ public actor ServerGitOperationScope {
   }
 
   private func acquire() async throws -> String {
+    defer { acquisition = nil }
     let deadline = ContinuousClock.now.advanced(by: .seconds(60))
     while true {
       try Task.checkCancellation()
@@ -77,11 +80,26 @@ public actor ServerGitOperationScope {
 
   func end() async {
     lost = true
-    renewal?.cancel()
     acquisition?.cancel()
-    let released = token
-    token = nil
-    if let released { await release(released) }
+    await releaseLease()
+  }
+
+  func releaseLease() async {
+    _ = try? await acquisition?.value
+    if let releasing {
+      await releasing.value
+      return
+    }
+    renewal?.cancel()
+    renewal = nil
+    guard let token else { return }
+    self.token = nil
+    let task = Task {
+      await release(token)
+      releasing = nil
+    }
+    releasing = task
+    await task.value
   }
 
   private struct Lease: Decodable, Sendable { let lease: String }
@@ -98,7 +116,7 @@ public actor ServerGitOperationScope {
       root: binding.repository.root, lease: token)
   }
   func renew() async {
-    guard !lost else { return }
+    guard !Task.isCancelled, !lost, let token else { return }
     do {
       let _: ServerServiceResult<Lease> = try await service.execute(
         method: "git.lease.renew", payload: payload(), identity: binding.identity)
@@ -107,7 +125,9 @@ public actor ServerGitOperationScope {
     {
       // The server may never have seen this renewal. It keeps the lease for
       // 45 seconds, so the next attempts can still save a running command.
-    } catch { lost = true }
+    } catch {
+      if self.token == token { lost = true }
+    }
   }
   private func release(_ token: String) async {
     var payload = payload()

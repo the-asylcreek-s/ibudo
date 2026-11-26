@@ -175,6 +175,16 @@ actor GitHubOwnerStub: ServerServiceTransport {
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
   private var finishedOperation = false
+  private var beforeBegin: (@Sendable (String) async -> Void)?
+  private var beforeRecover: (@Sendable (String) async -> Void)?
+
+  func inspectBegin(_ inspect: @escaping @Sendable (String) async -> Void) {
+    beforeBegin = inspect
+  }
+
+  func inspectRecover(_ inspect: @escaping @Sendable (String) async -> Void) {
+    beforeRecover = inspect
+  }
 
   func finishOperation() { finishedOperation = true }
   func restart() { epoch = "new-epoch" }
@@ -240,6 +250,7 @@ actor GitHubOwnerStub: ServerServiceTransport {
       operations.append("\(method):\(operation)")
       switch method {
       case "github.mutation.begin":
+        await beforeBegin?(operation)
         if dropBegin && (!loseFirstReceipt || operations.count == 1) {
           throw ServerServiceError.disconnected
         }
@@ -295,6 +306,13 @@ actor GitHubOwnerStub: ServerServiceTransport {
           unfinished = []
         }
         result = ["operations": unfinished]
+      case "github.mutation.recover":
+        await beforeRecover?(operation)
+        result = [
+          "operationID": operation, "kind": "close", "phase": "finished", "revision": 2,
+          "running": false, "published": false, "cleanupCompleted": 0,
+          "result": ["outcome": "applied", "pullRequestNumber": 7],
+        ]
       case "github.mutation.complete":
         receiptLookups += 1
         if let failures = unknownOperationAfterReceiptFailures {

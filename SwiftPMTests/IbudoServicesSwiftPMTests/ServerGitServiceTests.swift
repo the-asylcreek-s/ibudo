@@ -331,7 +331,7 @@ final class ServerGitServiceTests: XCTestCase {
   }
 }
 
-private actor GitServerStub: ServerServiceTransport {
+actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
     case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, startRejected
@@ -350,7 +350,11 @@ private actor GitServerStub: ServerServiceTransport {
     var stderrLimits: [UInt64] = []
   }
   private let root: String
-  init(root: String = "/server-only/repository") { self.root = root }
+  private let serverID: String
+  init(root: String = "/server-only/repository", serverID: String = "installation") {
+    self.root = root
+    self.serverID = serverID
+  }
   private var mode = Mode.normal
   private var count = Counts()
   private var receipts: [String: Data] = [:]
@@ -451,7 +455,7 @@ private actor GitServerStub: ServerServiceTransport {
     }
     var reply: [String: Any] = [
       "version": 1, "id": envelope["id"]!, "revision": 0,
-      "identity": ["serverID": "installation", "epoch": mode == .epochChanged ? "new" : "epoch"],
+      "identity": ["serverID": serverID, "epoch": mode == .epochChanged ? "new" : "epoch"],
     ]
     if let error { reply["error"] = error } else { reply["result"] = result }
     return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
