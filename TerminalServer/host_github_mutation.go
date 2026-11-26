@@ -311,6 +311,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	}
 	fingerprint := request.fingerprint()
 	receipt := func() (any, string, bool) {
+		_, running := h.githubRunners.Load(scope.OperationID) // Before the row read; see complete.
 		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -320,7 +321,9 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		case !bytes.Equal(record.fingerprint, fingerprint[:]):
 			return nil, "operation_exists", true
 		default:
-			return h.githubStatus(record), "", true
+			status := h.githubStatus(record)
+			status.Running = running && record.Result == nil
+			return status, "", true
 		}
 	}
 	result, code, found := receipt()
@@ -373,11 +376,13 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	}
 	started = true
 	h.invalidate()
+	// Build the admission status while this call still holds the runner slot.
+	status := h.githubStatus(record)
 	go h.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {
 		defer release()
 		h.applyGitHubMutation(workerCtx, checkout, record, input)
 	})
-	return h.githubStatus(record), ""
+	return status, ""
 }
 
 // Held until the owner worker exits, including when the viewer disconnects.
