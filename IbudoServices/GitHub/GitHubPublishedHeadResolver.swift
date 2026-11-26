@@ -68,6 +68,12 @@ public struct GitHubPublishedHeadResolver: Sendable {
         try await self.resolve(localRepositoryID: localRepositoryID, upstream: upstream)
       }
     }
+    if gitHubService.forwardedOwner != nil {
+      let head = try await gitHubService.forwardedHead(
+        fullRef: upstream.headFullRef, remote: upstream.remoteName)
+      return try GitHubHeadRefIdentity(
+        repositoryID: head.repositoryID, fullRef: head.fullRef, objectID: head.objectID)
+    }
     let result = await gitRunner.run(
       GitCommandRequest(
         repoRoot: localRepositoryID.root, repositoryID: localRepositoryID,

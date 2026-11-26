@@ -28,8 +28,15 @@ struct GitHubCheckReader: Sendable {
             } }
           } } } } }
           """, definitions: ",$number:Int!,$cursor:String", variables: variables)
-      let body = try await GitHubService(executor: executor, timeout: remaining).graphQL(
-        host: id.repositoryID.host, input: input)
+      let body: Data
+      if service.forwardedOwner != nil {
+        body = try await service.readForwarded(
+          .checks(number: id.number, cursor: cursor), repository: id.repositoryID)
+          .data.graphQLBody()
+      } else {
+        body = try await GitHubService(executor: executor, timeout: remaining).graphQL(
+          host: id.repositoryID.host, input: input)
+      }
       let repository = try service.graphQLRepository(body)
       guard let pr = repository["pullRequest"] as? [String: Any],
         let commits = pr["commits"] as? [String: Any],

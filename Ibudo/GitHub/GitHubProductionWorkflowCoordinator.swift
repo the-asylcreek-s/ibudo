@@ -31,16 +31,20 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   let operationCoordinator: GitHubOperationCoordinator
   let runCleanup: GitHubPullRequestMutationService.RunCleanup
   let focusedRepoStore: GitFocusedRepoRuntimeStore
-  let runtimeProvider: RuntimeProvider
+  let workflowProvider: @MainActor () -> GitHubWorkflowCoordinator?
+  let dispatchModal: @MainActor (
+    ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
+  ) async throws -> ActionDispatchResult
+  let ownsContext: @MainActor (ActionContextSnapshot) -> Bool
+  private var discarded = false
   let service: GitHubService
   lazy var modalCoordinator = GitHubModalCoordinator(
     dispatch: { [weak self] request, context, confirmation in
-      guard let runtime = self?.runtimeProvider() else {
+      guard let self, contextIsCurrent(context) else {
         return .unavailable(GitHubActionHandlers.unavailableRuntime())
       }
       do {
-        return try await runtime.actionDispatcher.dispatchAsync(
-          request, context: context, confirmation: confirmation)
+        return try await dispatchModal(request, context, confirmation)
       } catch {
         return .unavailable(
           ActionUnavailable(
@@ -133,7 +137,12 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     lifecycleTestSeam: LifecycleTestSeam = LifecycleTestSeam(),
     ownerMutation: GitHubOwnerMutationWorkflow? = nil,
     backendProvider: @escaping GitHubBackendProvider = { _ in nil },
-    runtimeProvider: @escaping RuntimeProvider
+    workflowProvider: (@MainActor () -> GitHubWorkflowCoordinator?)? = nil,
+    dispatchModal: (@MainActor (
+      ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
+    ) async throws -> ActionDispatchResult)? = nil,
+    ownsContext: @escaping @MainActor (ActionContextSnapshot) -> Bool = { _ in true },
+    runtimeProvider: @escaping RuntimeProvider = { nil }
   ) {
     self.backendProvider = backendProvider
     self.ownerMutation = ownerMutation
@@ -144,7 +153,15 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     self.runCleanup = runCleanup
     self.focusedRepoStore = focusedRepoStore
     self.lifecycleTestSeam = lifecycleTestSeam
-    self.runtimeProvider = runtimeProvider
+    self.workflowProvider = workflowProvider ?? { runtimeProvider()?.gitHubWorkflowCoordinator }
+    self.dispatchModal = dispatchModal ?? { request, context, confirmation in
+      guard let runtime = runtimeProvider() else {
+        return .unavailable(GitHubActionHandlers.unavailableRuntime())
+      }
+      return try await runtime.actionDispatcher.dispatchAsync(
+        request, context: context, confirmation: confirmation)
+    }
+    self.ownsContext = ownsContext
     service = GitHubService(executor: executor, gitRunner: gitRunner)
   }
 
@@ -177,7 +194,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   }
 
   func contextIsCurrent(_ context: ActionContextSnapshot) -> Bool {
-    guard let tabID = context.workspaceTab?.id,
+    guard !discarded, ownsContext(context), let tabID = context.workspaceTab?.id,
       let live = focusedRepoStore.model(for: tabID)?.state.resolvedContext,
       let repo = context.repo
     else { return false }
@@ -190,7 +207,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     domains: Set<GitOperationRefreshDomain>, operationID: String,
     executionBundle: GitRepositoryServiceBundle? = nil
   ) async {
-    guard let workspaceTabID = authority.workspaceTabID,
+    guard !discarded, let workspaceTabID = authority.workspaceTabID,
       let model = focusedRepoStore.model(for: workspaceTabID),
       model.state.resolvedContext?.repositoryID == authority.binding.localRepositoryID
     else { return }
@@ -316,6 +333,13 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     retainedModalMutationOperationIDs.formUnion(modalMutationOperationIDs)
     showTerminationFailure()
     return false
+  }
+
+  func discardForwardedPresentation() {
+    discarded = true
+    cancelActiveMutations()
+    completePresentationTermination()
+    if let ownerMutation { Task { await ownerMutation.cancelWaits() } }
   }
 
   private func completePresentationTermination() {

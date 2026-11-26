@@ -5,13 +5,13 @@ import IbudoDiagnostics
 import IbudoStorage
 
 struct GitHubWorkflowActivityRecorder {
-  let store: any ActivityEventSink
+  let store: (any ActivityEventSink)?
   let traceRecorder: RuntimeTraceRecorder
 
   func begin(actionID: ActionID, context: ActivityEventContext = ActivityEventContext(),
     displayName: String? = nil) -> String {
     let operationID = UUID().uuidString
-    try? store.submit(
+    try? store?.submit(
       ActivityEventDraft(
         id: operationID, category: .github, eventType: "\(actionID.rawValue).started",
         severity: .info, status: .started, summary: "\(Self.actionName(actionID)) started.",
@@ -29,7 +29,7 @@ struct GitHubWorkflowActivityRecorder {
     diagnosticCode: String? = nil
   ) {
     let presentation = Self.presentation(for: outcome)
-    try? store.submitReclassification(
+    try? store?.submitReclassification(
       ActivityEventReclassification(
         eventID: operationID, expectedCategory: .github, eventType: "\(actionID.rawValue).\(outcome.rawValue)",
         severity: presentation.severity, status: presentation.status,

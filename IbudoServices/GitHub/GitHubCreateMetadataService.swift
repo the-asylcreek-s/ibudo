@@ -18,14 +18,22 @@ public struct GitHubCreateMetadataService: Sendable {
   ) async throws -> [GitHubCreateMetadataOption] {
     let parts = repository.nameWithOwner.split(separator: "/", maxSplits: 1).map(String.init)
     guard parts.count == 2 else { throw GitHubServiceError.repositoryUnresolved }
-    let input = try requestInput(
-      graphQL: graphQL(for: field), owner: parts[0], name: parts[1], query: query)
-    let body = try await executor.execute(
-      GitHubHTTPRequest(
-        host: repository.host, path: "graphql", method: .post,
-        body: input, timeout: timeout)
-    ).requireBody(host: repository.host)
-    _ = try GitHubService(executor: executor).graphQLData(body)
+    let service = GitHubService(executor: executor)
+    let body: Data
+    if service.forwardedOwner != nil {
+      body = try await service.readForwarded(
+        .createMetadata(field: field, query: query), repository: repository)
+        .data.graphQLBody()
+    } else {
+      let input = try requestInput(
+        graphQL: graphQL(for: field), owner: parts[0], name: parts[1], query: query)
+      body = try await executor.execute(
+        GitHubHTTPRequest(
+          host: repository.host, path: "graphql", method: .post,
+          body: input, timeout: timeout)
+      ).requireBody(host: repository.host)
+    }
+    _ = try service.graphQLData(body)
 
     do {
       switch field {

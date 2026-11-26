@@ -14,7 +14,7 @@ struct GitHubRuntimePersistenceAssembly {
 enum GitHubRuntimePersistenceComposition {
   static func make(
     _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
-    installationID: String?
+    installationID: String?, usesLegacyJournal: Bool = true
   ) -> GitHubPersistenceAdapter {
     let ttl =
       TimeInterval(
@@ -63,9 +63,9 @@ enum GitHubRuntimePersistenceComposition {
             localRepositoryID: localRepositoryID, repositoryID: query.repositoryID,
             selection: query.selection))
       },
-      loadUnresolved: { try cache.loadUnresolved() },
-      saveUnresolved: { try cache.saveUnresolved($0) },
-      deleteUnresolved: { try cache.deleteUnresolved(repositoryID: $0) },
+      loadUnresolved: { usesLegacyJournal ? try cache.loadUnresolved() : [] },
+      saveUnresolved: { if usesLegacyJournal { try cache.saveUnresolved($0) } },
+      deleteUnresolved: { if usesLegacyJournal { try cache.deleteUnresolved(repositoryID: $0) } },
       loadBinding: { localRepositoryID in
         try cache.loadQuery(
           GitHubRepositoryID.self,
@@ -87,7 +87,7 @@ enum GitHubRuntimePersistenceComposition {
   }
 
   static func makeAssembly(
-    _ persistence: GitHubPersistenceAdapter, readers: GitHubRepositoryReaders? = nil,
+    _ persistence: GitHubPersistenceAdapter?, readers: GitHubRepositoryReaders? = nil,
     executor: any GitHubHTTPExecuting = GitHubRoutingHTTPExecutor(),
     gitRunner: any GitCommandRunning = GitHubRoutingGitRunner(),
     backendProvider: @escaping GitHubBackendProvider = { _ in nil },
@@ -100,9 +100,9 @@ enum GitHubRuntimePersistenceComposition {
     let repositoryStore = GitHubRepositoryStore(
       readers: readers ?? productionReaders(service: service), persistence: persistence)
     let operationCoordinator = GitHubOperationCoordinator(
-      loadUnresolved: persistence.loadUnresolved,
-      saveUnresolved: persistence.saveUnresolved,
-      deleteUnresolved: persistence.deleteUnresolved)
+      loadUnresolved: { try await persistence?.loadUnresolved() ?? [] },
+      saveUnresolved: { try await persistence?.saveUnresolved($0) },
+      deleteUnresolved: { try await persistence?.deleteUnresolved($0) })
     let resolvedLiveRemoteHead: GitHubMergeCleanupService.LiveRemoteHead
     if let liveRemoteHead {
       resolvedLiveRemoteHead = liveRemoteHead

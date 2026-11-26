@@ -24,7 +24,9 @@ struct GitHubNativePullRequestCheckout: Sendable {
         runner = GitHubRemoteCheckoutGitRunner(base: self.runner, repositories: Array(repositories))
       }
       let remotes = try await GitHubCreateRemoteResolver(runner: runner, timeout: timeout)
-        .repositories(localRepositoryID: repository, host: id.repositoryID.host)
+        .repositories(
+          localRepositoryID: repository, host: id.repositoryID.host,
+          headFullRef: "refs/heads/\(presentation.headRefName)")
       let matching = remotes.filter { $0.value == id.repositoryID }.map(\.key).sorted()
       let source =
         matching.contains("origin")

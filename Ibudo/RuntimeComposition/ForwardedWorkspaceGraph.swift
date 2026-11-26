@@ -32,6 +32,9 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  let githubPersistence: GitHubPersistenceAdapter?
+  var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  var githubDidChange: @MainActor () -> Void = {}
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
   lazy var tools = ForwardedToolsRuntime(graph: self)
@@ -173,11 +176,17 @@ final class ForwardedWorkspaceGraph {
     onWriteFailure: @escaping (Error) -> Void, onOffline: @escaping @MainActor () -> Void,
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
-    paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil
+    paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
+    viewerDatabase: AppDatabase? = nil
   ) throws {
     serverID = service.serverID
     self.handshake = handshake
     serviceClient = service.client
+    githubPersistence = viewerDatabase.map {
+      GitHubRuntimePersistenceComposition.make(
+        configuration, $0, installationID: handshake.cursor.identity.serverID,
+        usesLegacyJournal: false)
+    }
     let home = handshake.info.home
     self.trace = trace
     self.onReconnect = onReconnect
@@ -380,7 +389,9 @@ final class ForwardedWorkspaceGraph {
         return operation()
       }
     }
-    if request.id.rawValue.hasPrefix("git."), gitAtDispatch !== git {
+    if (request.id.rawValue.hasPrefix("git.") || request.id.rawValue.hasPrefix("github.")),
+      gitAtDispatch !== git
+    {
       return .unavailable(Self.gitUnavailable)
     }
     if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
