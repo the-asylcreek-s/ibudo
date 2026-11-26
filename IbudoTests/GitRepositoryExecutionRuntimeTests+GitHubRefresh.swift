@@ -1,13 +1,301 @@
 import Foundation
 import IbudoCommands
 import IbudoDiagnostics
-import IbudoServices
+@testable import IbudoServices
 import IbudoStorage
 import XCTest
 
 @testable import IbudoCore
 
 extension GitRepositoryExecutionRuntimeTests {
+  func testCloseReceiptExpiresCachedOpenAllAndCurrentBranchAcrossCheckouts() async throws {
+    let persistence = GitHubRuntimePersistenceComposition.make(
+      nil, try StorageTestFixture.migratedDatabase(), installationID: "fixture")
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkout = GitRepositoryID(root: "/repo")
+    let otherCheckout = GitRepositoryID(root: "/another-checkout")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 1)
+    let open = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repository)
+    let closed = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: repository, state: .closed)
+    let current = try GitHubCurrentBranchQueryIdentity(
+      repositoryID: repository, localFullRef: "refs/heads/feature", localHeadObjectID: open.headObjectID,
+      head: GitHubHeadRefIdentity(
+        repositoryID: repository, fullRef: "refs/heads/feature", objectID: open.headObjectID),
+      generation: 1)
+    let openQuery = try GitHubPullRequestListQuery(
+      repositoryID: repository, filter: .open, generation: 1)
+    let allQuery = try GitHubPullRequestListQuery(
+      repositoryID: repository, filter: .all, generation: 1)
+    for root in [checkout, otherCheckout] {
+      try await persistence.saveList(root, openQuery, [open])
+      try await persistence.saveList(root, allQuery, [open])
+      try await persistence.saveCurrent(root, current, open)
+    }
+    let unrelated = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/unrelated")
+    let unrelatedList = try GitHubPullRequestListQuery(
+      repositoryID: unrelated, filter: .all, generation: 1)
+    try await persistence.saveList(checkout, unrelatedList, [])
+    let probe = GitHubListQueryProbe(result: [closed])
+    let store = GitHubRepositoryStore(readers: .init(
+      metadata: { _ in throw GitHubServiceError.repositoryUnresolved },
+      current: { _ in nil }, list: { await probe.read($0) }), persistence: persistence)
+    await store.bind(binding)
+    let beforeClose = await store.projectListCache(binding: binding, query: openQuery)
+    XCTAssertEqual(beforeClose, .fresh)
+
+    await store.invalidateMutationProjections(binding: binding, pullRequestID: open.id)
+    _ = await store.selectList(allQuery.selection, for: checkout)
+    let cacheDecision = await store.projectListCache(binding: binding, query: allQuery)
+    let beforeRefresh = await store.model(for: checkout)
+    XCTAssertNil(beforeRefresh?.lists[allQuery.selection]?.value)
+    if case .refresh(let token) = cacheDecision {
+      let accepted = await store.refreshList(binding: binding, query: allQuery, token: token)
+      XCTAssertTrue(accepted)
+    } else {
+      XCTFail("All must refresh after a close receipt, got \(cacheDecision)")
+    }
+    let afterRefresh = await store.model(for: checkout)
+    XCTAssertEqual(afterRefresh?.lists[allQuery.selection]?.value, [closed])
+    let reads = await probe.readCount()
+    XCTAssertEqual(reads, 1)
+
+    let cachedOpen = try await persistence.loadList(checkout, openQuery)
+    let cachedCurrent = try await persistence.loadCurrent(checkout, current)
+    let cachedOtherCheckout = try await persistence.loadList(otherCheckout, allQuery)
+    let unrelatedCache = try await persistence.loadList(checkout, unrelatedList)
+    XCTAssertNil(cachedOpen)
+    XCTAssertNil(cachedCurrent)
+    XCTAssertNil(cachedOtherCheckout)
+    XCTAssertEqual(unrelatedCache?.freshness, .fresh)
+  }
+
+  func testRecoveredCloseExpiresCachedAllFilter() async throws {
+    try await assertOwnerCloseCompletionExpiresAll(watcher: false)
+  }
+
+  func testWatchedCloseExpiresCachedAllFilter() async throws {
+    try await assertOwnerCloseCompletionExpiresAll(watcher: true)
+  }
+
+  private func assertOwnerCloseCompletionExpiresAll(watcher: Bool) async throws {
+    let persistence = GitHubRuntimePersistenceComposition.make(
+      nil, try StorageTestFixture.migratedDatabase(), installationID: "fixture")
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkout = GitRepositoryID(root: "/repo")
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: 1)
+    let open = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repository)
+    let closed = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: repository, state: .closed)
+    let openQuery = try GitHubPullRequestListQuery(
+      repositoryID: repository, filter: .open, generation: 1)
+    let allQuery = try GitHubPullRequestListQuery(
+      repositoryID: repository, filter: .all, generation: 1)
+    try await persistence.saveList(checkout, openQuery, [open])
+    try await persistence.saveList(checkout, allQuery, [open])
+    let probe = GitHubListQueryProbe(result: [closed])
+    let store = GitHubRepositoryStore(readers: .init(
+      metadata: { _ in
+        try GitHubRepositoryMetadata(
+          repositoryID: repository,
+          url: URL(string: "https://github.com/owner/repository")!, defaultBranch: "main")
+      },
+      current: { _ in nil },
+      list: { query in query.selection.filter == .all ? await probe.read(query) : [] }),
+      persistence: persistence)
+    await store.bind(binding)
+    let cachedAll = await store.projectListCache(binding: binding, query: allQuery)
+    let cachedOpen = await store.projectListCache(binding: binding, query: openQuery)
+    XCTAssertEqual(cachedAll, .fresh)
+    XCTAssertEqual(cachedOpen, .fresh)
+
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let transport = OwnerCloseCompletionStub(watcher: watcher)
+    let client = ServerServiceClient(transport: transport)
+    let handshake = try await client.handshake()
+    let owner = ServerGitHubService(
+      client: try client.pinLocalOwner(handshake), handshake: handshake,
+      binding: .init(identity: handshake.cursor.identity, repository: .init(root: checkout.root, token: "repo")),
+      rebind: { _ in throw ServerServiceError.staleIdentity })
+    let workflow = GitHubWorkflowCoordinator(
+      repositoryStore: store,
+      focusedRepoStore: GitFocusedRepoRuntimeStore(
+        repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+        repositoryMutationService: GitRepositoryMutationService(operationQueue: GitOperationQueue()),
+        traceRecorder: nil),
+      operationCoordinator: operations, restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: nil, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      ownerMutation: .init(client: { _ in owner }, coordinator: operations, reconcile: { _ in }),
+      executorReference: GitHubWorkflowExecutorReference(),
+      browserHandoff: { fatalError("Unexpected browser handoff") })
+    let targetID = "target"
+    workflow.targets[targetID] = .init(
+      id: targetID, localRepositoryID: checkout, contextGeneration: 1, workspaceTabID: "tab",
+      binding: binding, currentQuery: nil, pullRequest: nil, localFullRef: nil,
+      localHeadObjectID: nil, workingTreeDirty: false, publishedUpstream: nil, slice: .repository)
+    workflow.localTargets["tab"] = targetID
+    workflow.readyTargetIDs.insert(targetID)
+    if watcher {
+      await workflow.refreshOwnerOperations(checkout: checkout)
+      let watch = try XCTUnwrap(workflow.ownerOperationWatches[checkout])
+      await watch.value
+      XCTAssertEqual(workflow.ownerUnfinished[checkout]?.count, 0)
+    } else {
+      let recovered = await workflow.recoverOwnerOperations(checkout: checkout)
+      XCTAssertTrue(recovered)
+    }
+    let recoveryCalls = await transport.recoveryCalls
+    XCTAssertEqual(recoveryCalls, watcher ? 0 : 1)
+
+    let selection = await workflow.selectPullRequestList(
+      targetID: targetID, filter: .all, showsCurrentBranch: false)
+    XCTAssertEqual(selection, .succeeded)
+    let deadline = ContinuousClock.now + .seconds(2)
+    let immediate = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+    let restoredOpen = immediate?.contains { $0.state == .open } == true
+    XCTAssertFalse(restoredOpen)
+    while !restoredOpen, ContinuousClock.now < deadline {
+      let rows = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+      if rows == [closed] { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reads = await probe.readCount()
+    let rows = await store.model(for: checkout)?.lists[allQuery.selection]?.value
+    XCTAssertEqual(reads, 1)
+    XCTAssertEqual(rows, [closed])
+  }
+
+  func testOwnerMergeReturnsWhileCheckAndLocalRefreshAreBlocked() async throws {
+    try await assertOwnerMergeCompletesWithPendingRefreshes(localCleanup: true)
+  }
+
+  func testOwnerMergeSkipsLocalRefreshWhenOnlyRemoteCleanupRan() async throws {
+    try await assertOwnerMergeCompletesWithPendingRefreshes(localCleanup: false)
+  }
+
+  private func assertOwnerMergeCompletesWithPendingRefreshes(localCleanup: Bool) async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let checkout = GitRepositoryID(root: "/repo")
+    let summary = try RuntimeLaunchBootstrapGitHubTests.pullRequest(repositoryID: repository)
+    let remaining = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: repository, number: 13)
+    let checks = try GitHubCheckSummary(counts: GitHubCheckCounts())
+    let checkGate = GitHubRefreshGate()
+    let localGate = GitHubRefreshGate()
+    let repositoryStore = GitHubRepositoryStore(readers: .init(
+      metadata: { _ in throw GitHubServiceError.repositoryUnresolved },
+      current: { _ in nil }, list: { _ in [remaining] },
+      checks: { _ in await checkGate.pause(); return checks }))
+    let operationCoordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let queue = GitOperationQueue()
+    let focused = GitFocusedRepoRuntimeStore(
+      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: GitRepositoryStore()),
+      repositoryMutationService: GitRepositoryMutationService(operationQueue: queue), traceRecorder: nil)
+    let model = GitFocusedRepoRuntimeModel(
+      workspaceID: "workspace", workspaceTabID: "tab",
+      resolver: { path, _ in .resolved(root: path, originalPath: path, pathKind: .repositoryRoot) },
+      cacheLookup: { _ in nil }, refresher: { _ in fatalError("Unexpected refresh") },
+      coordinatedRefresh: { _, _, _, _ in
+        await localGate.pause()
+        return .init(accepted: true, diagnosticCode: nil)
+      },
+      stageFile: focused.stageFile, unstageFile: focused.unstageFile, stageFiles: focused.stageFiles,
+      unstageFiles: focused.unstageFiles, stageAll: focused.stageAll, unstageAll: focused.unstageAll,
+      commit: focused.commit, traceRecorder: nil, recordActivity: nil)
+    _ = await model.retargetAndResolve(.init(
+      workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "pane",
+      sourcePaneTitle: "Shell", sourcePaneIndex: 0, localCWD: checkout.root, cwdSource: .requested))
+    defer { model.close() }
+    focused.models["tab"] = model
+    let context = try XCTUnwrap(model.state.resolvedContext)
+    let binding = try GitHubRepositoryBinding(
+      localRepositoryID: checkout, repositoryID: repository, contextGeneration: context.contextGeneration)
+    await repositoryStore.bind(binding)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: repository, selection: .initial, generation: binding.contextGeneration)
+    let readToken = await repositoryStore.beginListRead(binding: binding, query: query)
+    _ = await repositoryStore.acceptList([summary], for: try XCTUnwrap(readToken), source: .runtime)
+
+    let client = ServerServiceClient(
+      transport: GitHubQuitOwnerStub(mergeCleanup: localCleanup ? 2 : 4))
+    let handshake = try await client.handshake()
+    let owner = ServerGitHubService(
+      client: try client.pinLocalOwner(handshake), handshake: handshake,
+      binding: .init(identity: handshake.cursor.identity, repository: .init(root: checkout.root, token: "repo")),
+      rebind: { _ in throw ServerServiceError.staleIdentity })
+    let ownerWorkflow = GitHubOwnerMutationWorkflow(
+      client: { _ in owner }, coordinator: operationCoordinator, reconcile: { _ in })
+    let workflow = GitHubWorkflowCoordinator(
+      repositoryStore: repositoryStore, focusedRepoStore: focused,
+      operationCoordinator: operationCoordinator, restoration: Task {},
+      activityEventStore: nil, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      ownerMutation: ownerWorkflow, executorReference: GitHubWorkflowExecutorReference(),
+      browserHandoff: { fatalError("Unexpected browser handoff") })
+    let executor = GitHubProductionReconciliationRunner()
+    let production = GitHubProductionWorkflowCoordinator(
+      executor: executor, gitRunner: GitProcessCommandRunner(), operationQueue: queue,
+      operationCoordinator: operationCoordinator, runCleanup: { _ in fatalError("Owner cleanup") },
+      focusedRepoStore: focused, ownerMutation: ownerWorkflow, workflowProvider: { workflow })
+    let mergeAuthority = try GitHubPullRequestMergeAuthority(
+      repositoryID: repository, pullRequestNumber: summary.id.number, baseRefName: summary.baseRefName,
+      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: binding, currentQuery: nil, pullRequest: summary, createCapability: nil,
+      workspaceTabID: "tab", mergeAuthority: mergeAuthority, checks: checks)
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: "target", contextGeneration: binding.contextGeneration)
+    let detail = GitHubPullRequestDetail(summary: summary, checks: checks)
+    let service = GitHubPullRequestMutationService(
+      executor: executor, coordinator: operationCoordinator, readPresentation: { _ in presentation },
+      readDetail: { _ in detail }, readAuthority: { _ in mergeAuthority }, ownerMutation: ownerWorkflow)
+    production.mergeSessions["form"] = .init(
+      service: service, presentation: presentation, authority: mergeAuthority,
+      cleanup: .init(
+        localRepositoryID: checkout, bindingLocalHead: nil,
+        pullRequestLocalHead: try GitHubLocalRefIdentity(
+          fullRef: "refs/heads/feature", objectID: summary.headObjectID),
+        pullRequestLocalHeadIsCurrent: false, switchTargets: [:],
+        remoteHead: try GitHubHeadRefIdentity(
+          repositoryID: repository, fullRef: "refs/heads/feature", objectID: summary.headObjectID)),
+      sheetDetail: detail)
+    production.modalCoordinator.mergeFormValues["form"] = .init(
+      method: .squash, deleteLocalHead: localCleanup, deleteRemoteHead: !localCleanup,
+      switchTarget: nil)
+    let prepared = await production.prepareMerge(.init(
+      targetID: "target", formID: "form", authority: authority))
+    let authorization = try XCTUnwrap(prepared)
+
+    var result: GitActionResult?
+    let dispatch = Task {
+      result = await production.merge(.init(
+        targetID: "target", authority: authority, formID: "form", confirmationID: nil,
+        authorization: .merge(authorization), operationID: "merge",
+        publishOperationState: {})).dispatchResult
+    }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while ContinuousClock.now < deadline {
+      let localReady = await localGate.calls > 0 || !localCleanup
+      if result != nil, await checkGate.calls > 0, localReady { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertEqual(result, .succeeded)
+    let projections = await repositoryStore.model(for: checkout)
+    XCTAssertEqual(projections?.lists[.initial]?.value, [remaining])
+    let checksStarted = await checkGate.calls
+    let localStarted = await localGate.calls
+    XCTAssertEqual(checksStarted, 1)
+    XCTAssertEqual(localStarted, localCleanup ? 1 : 0)
+
+    await checkGate.release()
+    await localGate.release()
+    await dispatch.value
+    for task in Array(production.presentationTasks.values) { await task.value }
+  }
+
   func testGitHubMutationRefreshRetainsCapturedRemoteExecutionUntilCompletion() async throws {
     let remote = try remoteContext(host: "checkout.invalid", pane: "one")
     let store = GitRepositoryStore()
@@ -150,5 +438,70 @@ private actor GitHubRefreshWatcherPressure {
       }
     }
     return nil
+  }
+}
+
+private actor GitHubRefreshGate {
+  private(set) var calls = 0
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var released = false
+
+  func pause() async {
+    calls += 1
+    guard !released else { return }
+    await withCheckedContinuation { continuation = $0 }
+  }
+
+  func release() {
+    released = true
+    continuation?.resume()
+    continuation = nil
+  }
+}
+
+private actor OwnerCloseCompletionStub: ServerServiceTransport {
+  let watcher: Bool
+  private var listCalls = 0
+  private(set) var recoveryCalls = 0
+
+  init(watcher: Bool) { self.watcher = watcher }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let service = try XCTUnwrap(frame["service"] as? [String: Any])
+    let method = try XCTUnwrap(service["method"] as? String)
+    var operation: [String: Any] = [
+      "operationID": "close", "kind": "close", "phase": "dispatch", "revision": 1,
+      "running": watcher, "published": false, "cleanupCompleted": 0,
+    ]
+    let result: [String: Any]
+    switch method {
+    case "server.info":
+      result = [
+        "hostname": "fixture", "home": "/home", "os": "darwin",
+        "directOwnerGUI": true, "serverOwnedStorage": true,
+        "methods": [
+          "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
+          "github.mutation.recover", "github.mutation.listUnfinished",
+        ],
+      ]
+    case "github.mutation.listUnfinished":
+      listCalls += 1
+      result = ["operations": listCalls == 1 ? [operation] : []]
+    case "github.mutation.recover":
+      recoveryCalls += 1
+      operation["phase"] = "terminal"
+      operation["running"] = false
+      operation["result"] = ["outcome": "applied", "pullRequestNumber": 12]
+      result = operation
+    default:
+      throw ServerServiceError.disconnected
+    }
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service", "service": [
+        "version": 1, "id": try XCTUnwrap(service["id"]), "revision": 2,
+        "identity": ["serverID": "fixture", "epoch": "epoch"], "result": result,
+      ],
+    ])
   }
 }

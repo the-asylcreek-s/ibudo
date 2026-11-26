@@ -1,93 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum GitHubProjectionSource: Equatable, Sendable {
-  case runtime
-  case cache(GitHubDataFreshness)
-
-  fileprivate var freshness: GitHubDataFreshness {
-    switch self {
-    case .runtime: .fresh
-    case .cache(let freshness): freshness
-    }
-  }
-}
-
-public struct GitHubRepositoryBinding: Equatable, Sendable {
-  public let localRepositoryID: GitRepositoryID
-  public let repositoryID: GitHubRepositoryID
-  public let contextGeneration: Int
-
-  public init(
-    localRepositoryID: GitRepositoryID, repositoryID: GitHubRepositoryID,
-    contextGeneration: Int
-  ) throws {
-    guard contextGeneration >= 0 else {
-      throw GitHubContractValidationError.outOfRange("contextGeneration")
-    }
-    self.localRepositoryID = localRepositoryID
-    self.repositoryID = repositoryID
-    self.contextGeneration = contextGeneration
-  }
-}
-
-public struct GitHubProjection<Value: Sendable>: Sendable {
-  public let value: Value?
-  public let generation: Int
-  public let freshness: GitHubDataFreshness
-  public let refreshState: GitHubRefreshState
-  public let lastError: GitHubFailureClass?
-  public let source: GitHubProjectionSource?
-
-  public init(
-    value: Value? = nil, generation: Int = 0, freshness: GitHubDataFreshness = .stale,
-    refreshState: GitHubRefreshState = .idle, lastError: GitHubFailureClass? = nil,
-    source: GitHubProjectionSource? = nil
-  ) {
-    self.value = value
-    self.generation = generation
-    self.freshness = freshness
-    self.refreshState = refreshState
-    self.lastError = lastError
-    self.source = source
-  }
-
-  fileprivate func beginning(refreshing: Bool = true) -> Self {
-    Self(
-      value: value, generation: generation + 1, freshness: freshness,
-      refreshState: refreshing ? .pending : refreshState, lastError: lastError, source: source)
-  }
-
-  fileprivate func pending() -> Self {
-    Self(
-      value: value, generation: generation, freshness: freshness,
-      refreshState: .pending, lastError: lastError, source: source)
-  }
-
-  fileprivate func accepting(_ value: Value, source: GitHubProjectionSource) -> Self {
-    Self(
-      value: value, generation: generation, freshness: source.freshness,
-      refreshState: .accepted, lastError: nil, source: source)
-  }
-
-  fileprivate func failing(_ error: GitHubFailureClass) -> Self {
-    Self(
-      value: value, generation: generation, freshness: .stale,
-      refreshState: .failedRetainingData, lastError: error, source: source)
-  }
-}
-
-public struct GitHubRepositoryModel: Sendable {
-  public let binding: GitHubRepositoryBinding
-  public let selectedList: GitHubPullRequestListSelection
-  public let metadata: GitHubProjection<GitHubRepositoryMetadata>
-  public let current: GitHubProjection<GitHubPullRequestSummary?>
-  public let lists: [GitHubPullRequestListSelection: GitHubProjection<[GitHubPullRequestSummary]>]
-  public let checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
-
-  public var selectedFilter: GitHubPullRequestFilter { selectedList.filter }
-}
-
 public struct GitHubRepositoryReadToken: Equatable, Sendable {
   fileprivate enum Query: Equatable, Sendable {
     case metadata
@@ -137,6 +50,7 @@ public actor GitHubRepositoryStore {
   private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
+  private var cacheExpirations: [GitHubRepositoryID: UUID] = [:]
   private let readers: GitHubRepositoryReaders?
   private let persistence: GitHubPersistenceAdapter?
 
@@ -627,15 +541,14 @@ public actor GitHubRepositoryStore {
   }
 
   public func refreshOpenChecks(
-    binding: GitHubRepositoryBinding, selection: GitHubPullRequestListSelection
+    binding: GitHubRepositoryBinding, selection: GitHubPullRequestListSelection,
+    includingCurrent: Bool = false
   ) async -> Bool {
     guard let state = acceptedState(binding), state.model.selectedList == selection else {
       return false
     }
-    let ids =
-      state.model.lists[selection]?.value?
-      .filter { $0.state == .open }
-      .map(\.id) ?? []
+    let ids = includingCurrent ? openPullRequestIDs(binding: binding)
+      : (state.model.lists[selection]?.value ?? []).filter { $0.state == .open }.map(\.id)
     return await acquireChecks(binding: binding, ids: ids)
   }
 
@@ -720,6 +633,42 @@ public actor GitHubRepositoryStore {
     states[token.binding.localRepositoryID] = state
   }
 
+  public func invalidateMutationProjections(
+    binding: GitHubRepositoryBinding, pullRequestID: GitHubPullRequestID?
+  ) async {
+    let repositoryID = binding.repositoryID
+    for (checkout, var state) in states where state.model.binding.repositoryID == repositoryID {
+      let lists = state.model.lists.mapValues { list in
+        GitHubProjection(
+          value: pullRequestID.flatMap { id in list.value?.filter { $0.id != id } },
+          generation: list.generation + 1, source: list.source)
+      }
+      var checks = state.model.checks
+      if let pullRequestID, let check = checks[pullRequestID] {
+        checks[pullRequestID] = GitHubProjection(generation: check.generation + 1)
+      }
+      state.model = model(
+        state.model, current: GitHubProjection(generation: state.model.current.generation + 1),
+        lists: lists, checks: checks)
+      states[checkout] = state
+    }
+
+    guard let persistence else { return }
+    let expiration = UUID()
+    cacheExpirations[repositoryID] = expiration
+    let previous = persistenceTail
+    let task = Task {
+      await previous?.value
+      // Keep bypassing disk for this repository if eviction fails.
+      guard (try? await persistence.expirePullRequests(repositoryID)) != nil else { return }
+      if cacheExpirations[repositoryID] == expiration {
+        cacheExpirations[repositoryID] = nil
+      }
+    }
+    persistenceTail = task
+    await task.value
+  }
+
   public func invalidateCurrent(localRepositoryID: GitRepositoryID) {
     guard var state = states[localRepositoryID] else { return }
     state.model = model(
@@ -801,7 +750,7 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity,
     token: GitHubRepositoryReadToken
   ) async -> CacheDecision {
-    guard let persistence else { return .refresh }
+    guard let persistence, cacheExpirations[binding.repositoryID] == nil else { return .refresh }
     let cached: GitHubCachedProjection<GitHubPullRequestSummary?>?
     do {
       cached = try await persistence.loadCurrent(binding.localRepositoryID, query)
@@ -819,7 +768,7 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
     token: GitHubRepositoryReadToken
   ) async -> CacheDecision {
-    guard let persistence else { return .refresh }
+    guard let persistence, cacheExpirations[binding.repositoryID] == nil else { return .refresh }
     let cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?
     do {
       cached = try await persistence.loadList(binding.localRepositoryID, query)

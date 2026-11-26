@@ -46,6 +46,8 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
 public actor GitHubPullRequestMutationService {
   public typealias ReadPresentation =
     @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestPresentationIdentity
+  public typealias ReadSummary =
+    @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestSummary
   public typealias ReadDetail =
     @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestDetail
   public typealias ReadAuthority =
@@ -58,6 +60,7 @@ public actor GitHubPullRequestMutationService {
   private let coordinator: GitHubOperationCoordinator
   private let confirmations: GitHubMutationConfirmationAuthority
   private let readPresentation: ReadPresentation
+  private let readSummary: ReadSummary
   private let readDetail: ReadDetail
   private let readAuthority: ReadAuthority
   private let refresh: Refresh
@@ -72,12 +75,14 @@ public actor GitHubPullRequestMutationService {
     readAuthority: @escaping ReadAuthority,
     refresh: @escaping Refresh = { _ in },
     runCleanup: RunCleanup? = nil, timeout: TimeInterval = 30,
-    ownerMutation: GitHubOwnerMutationWorkflow? = nil
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil,
+    readSummary: ReadSummary? = nil
   ) {
     self.githubService = GitHubService(executor: executor, timeout: timeout)
     self.coordinator = coordinator
     self.confirmations = confirmations
     self.readPresentation = readPresentation
+    self.readSummary = readSummary ?? { try await readDetail($0).summary }
     self.readDetail = readDetail
     self.readAuthority = readAuthority
     self.refresh = refresh
@@ -164,13 +169,14 @@ public actor GitHubPullRequestMutationService {
 
   public func merge(
     _ binding: GitHubMergeConfirmationBinding, confirmationID: GitHubConfirmationID,
-    workingRepositoryID: GitRepositoryID, operationID: String
+    workingRepositoryID: GitRepositoryID, operationID: String,
+    confirmedSummary: GitHubPullRequestSummary? = nil
   ) async -> GitHubPullRequestMutationResult {
     if !GitHubEnvironmentScope.contains(workingRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(workingRepositoryID) {
         await self.merge(
           binding, confirmationID: confirmationID, workingRepositoryID: workingRepositoryID,
-          operationID: operationID)
+          operationID: operationID, confirmedSummary: confirmedSummary)
       }
     }
     let confirmation = await confirmations.consume(confirmationID, matching: .merge(binding))
@@ -205,9 +211,11 @@ public actor GitHubPullRequestMutationService {
       return await submitToOwner(
         ownerMutation, intent: intent, id: id, checkout: workingRepositoryID,
         operationID: operationID, cleanup: cleanup,
-        validate: { await self.finalMergeFactsMatch(binding) })
+        validate: { await self.finalMergeFactsMatch(binding, confirmedSummary: confirmedSummary) })
     }
-    guard await finalMergeFactsMatch(binding) else {
+    guard (try? await readPresentation(id)) == binding.presentation,
+      await finalMergeFactsMatch(binding)
+    else {
       return .init(failure: .stalePresentation)
     }
     guard
@@ -359,17 +367,18 @@ public actor GitHubPullRequestMutationService {
   }
 
   private func closeFactsMatch(_ presentation: GitHubPullRequestPresentationIdentity) async -> Bool {
-    let id = presentation.pullRequestID
-    guard let fresh = try? await readPresentation(id), fresh == presentation,
-      let detail = try? await readDetail(id), detail.summary.state == .open
+    guard let summary = try? await readSummary(presentation.pullRequestID),
+      summary.state == .open
     else { return false }
-    return Self.matches(detail.summary, presentation)
+    return Self.matches(summary, presentation)
   }
 
-  private func finalMergeFactsMatch(_ binding: GitHubMergeConfirmationBinding) async -> Bool {
+  private func finalMergeFactsMatch(
+    _ binding: GitHubMergeConfirmationBinding, confirmedSummary: GitHubPullRequestSummary? = nil
+  ) async -> Bool {
     let id = binding.presentation.pullRequestID
-    guard let presentation = try? await readPresentation(id), presentation == binding.presentation,
-      let detail = try? await readDetail(id),
+    guard let detail = try? await readDetail(id),
+      confirmedSummary.map({ $0 == detail.summary }) ?? true,
       Self.matches(detail.summary, binding.presentation), detail.checks == binding.checks,
       let authority = try? await readAuthority(id), authority == binding.authorization.authority
     else { return false }

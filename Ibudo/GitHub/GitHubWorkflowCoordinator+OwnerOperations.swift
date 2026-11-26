@@ -25,7 +25,8 @@ extension GitHubWorkflowCoordinator {
       let operations = try? await ownerMutation.listUnfinished(checkout: target.localRepositoryID),
       !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target)
     else { return }
-    ownerUnfinished[target.localRepositoryID] = operations
+    _ = await acceptOwnerOperations(
+      operations, checkout: target.localRepositoryID, binding: target.binding)
     if !operations.isEmpty, targets[targetID]?.binding == nil {
       _ = try? await preparePullRequestListTarget(targetID: targetID, target: target)
     }
@@ -33,14 +34,16 @@ extension GitHubWorkflowCoordinator {
   }
 
   func refreshOwnerOperations(checkout: GitRepositoryID) async {
-    guard !isTerminating, let ownerMutation, checkout.endpoint == .local,
-      let operations = try? await ownerMutation.listUnfinished(checkout: checkout),
-      !Task.isCancelled
+    guard !isTerminating, let ownerMutation, checkout.endpoint == .local else { return }
+    let binding = await repositoryStore.model(for: checkout)?.binding
+    guard let operations = try? await ownerMutation.listUnfinished(checkout: checkout),
+      !Task.isCancelled, !isTerminating
     else { return }
-    ownerUnfinished[checkout] = operations
+    let terminal = await acceptOwnerOperations(operations, checkout: checkout, binding: binding)
     watchOwnerOperations(checkout: checkout)
     for id in localTargets.values where targets[id]?.localRepositoryID == checkout {
       await reproject(targetID: id)
+      if terminal { _ = await refresh(targetID: id, recoverUnfinished: false) }
     }
   }
 
@@ -50,14 +53,22 @@ extension GitHubWorkflowCoordinator {
 
   func recoverOwnerOperations(checkout: GitRepositoryID) async -> Bool {
     guard let ownerMutation, checkout.endpoint == .local, supportsOwnerRecovery else { return true }
+    let binding = await repositoryStore.model(for: checkout)?.binding
     do {
       let operations = try await ownerMutation.listUnfinished(checkout: checkout)
       guard !isTerminating, !Task.isCancelled else { return false }
-      ownerUnfinished[checkout] = operations
+      _ = await acceptOwnerOperations(operations, checkout: checkout, binding: binding)
       watchOwnerOperations(checkout: checkout)
       for operation in operations {
         guard !isTerminating, !Task.isCancelled else { return false }
-        _ = try await ownerMutation.recover(operation.operationID, checkout: checkout)
+        let receipt = try await ownerMutation.recover(operation.operationID, checkout: checkout)
+        if let binding, let result = receipt.result {
+          let pullRequestID = result.pullRequestNumber.flatMap {
+            try? GitHubPullRequestID(repositoryID: binding.repositoryID, number: $0)
+          }
+          await invalidateOwnerMutationProjections(
+            binding: binding, pullRequestID: pullRequestID, operationID: receipt.operationID)
+        }
       }
       await refreshOwnerOperations(checkout: checkout)
       return ownerUnfinished[checkout]?.isEmpty == true
@@ -91,6 +102,20 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
+  private func acceptOwnerOperations(
+    _ operations: [ServerGitHubMutationStatus], checkout: GitRepositoryID,
+    binding: GitHubRepositoryBinding?
+  ) async -> Bool {
+    let terminal = ownerUnfinished[checkout]?.contains { previous in
+      !operations.contains { $0.operationID == previous.operationID }
+    } ?? false
+    if terminal, let binding {
+      await invalidateOwnerMutationProjections(binding: binding, pullRequestID: nil)
+    }
+    ownerUnfinished[checkout] = operations
+    return terminal
+  }
+
   private func observeOwnerOperations(
     checkout: GitRepositoryID, owner: GitHubOwnerMutationWorkflow
   ) async {
@@ -99,13 +124,10 @@ extension GitHubWorkflowCoordinator {
     {
       do {
         try await Task.sleep(for: .seconds(1))
+        let binding = await repositoryStore.model(for: checkout)?.binding
         let operations = try await owner.listUnfinished(checkout: checkout)
-        guard !Task.isCancelled else { return }
-        let terminal =
-          ownerUnfinished[checkout]?.contains { previous in
-            !operations.contains { $0.operationID == previous.operationID }
-          } ?? false
-        ownerUnfinished[checkout] = operations
+        guard !Task.isCancelled, !isTerminating else { return }
+        let terminal = await acceptOwnerOperations(operations, checkout: checkout, binding: binding)
         let visible = localTargets.values.filter { targets[$0]?.localRepositoryID == checkout }
         for id in visible {
           await reproject(targetID: id)

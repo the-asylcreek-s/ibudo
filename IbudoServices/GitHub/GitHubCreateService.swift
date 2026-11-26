@@ -148,7 +148,9 @@ public final class GitHubCreateService: @unchecked Sendable {
 
     var pushed = false
     do {
-      guard try await revalidate(authorization) else {
+      let duplicate = GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub == nil
+        ? try await consequenceExists(authorization) : false
+      guard !duplicate, try await revalidate(authorization) else {
         try await operationCoordinator.completeActive(record, outcome: .notApplied)
         return GitHubCreateExecutionResult(failure: .staleContext)
       }
@@ -289,10 +291,6 @@ public final class GitHubCreateService: @unchecked Sendable {
   }
 
   private func revalidate(_ authorization: GitHubCreateAuthorization) async throws -> Bool {
-    // The forwarded owner checks for duplicates before dispatching the create.
-    if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub == nil,
-      try await consequenceExists(authorization)
-    { return false }
     let local = try await observeLocal()
     let live = try await observeHead(
       authorization.input.headRepositoryID, authorization.input.headFullRef)

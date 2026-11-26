@@ -17,7 +17,10 @@ struct GitHubCreateServiceSwiftPMTests {
     let service = GitHubCreateService(
       executor: runner, gitRunner: gitRunner, operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
-      observeHead: { _, _ in live }, readConsequence: { _ in false },
+      observeHead: { _, _ in live }, readConsequence: { _ in
+        Issue.record("The owner checks for a duplicate pull request")
+        return false
+      },
       refreshLocalTruth: { _ in }, refreshApplied: { _ in },
       ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
     let authorization = try #require(

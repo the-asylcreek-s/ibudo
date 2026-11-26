@@ -234,23 +234,33 @@ struct GitHubOwnerMutationWorkflowTests {
       updatedAt: live.updatedAt)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: "deleted", contextGeneration: 4)
-    let detail = try GitHubPullRequestDetail(
-      summary: summary, checks: GitHubCheckSummary(counts: GitHubCheckCounts()))
+    let reads = OwnerSummaryReads()
     let transport = GitHubOwnerStub(dropBegin: false)
     let owner = try await makeGitHubOwnerService(transport)
     let coordinator = emptyCoordinator()
     let runner = RecordingGitHubRunner([])
     let service = GitHubPullRequestMutationService(
-      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
-      readDetail: { _ in detail },
+      executor: runner, coordinator: coordinator, readPresentation: { _ in
+        Issue.record("Owner admission should read the PR summary once")
+        return presentation
+      },
+      readDetail: { _ in
+        Issue.record("Closing should not read check pages")
+        throw GitHubServiceError.malformedOutput
+      },
       readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable },
-      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }),
+      readSummary: { id in
+        await reads.record(id)
+        return summary
+      })
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let confirmation = await service.confirmClose(binding)
     let result = await service.close(
       binding, confirmationID: confirmation, localRepositoryRoot: "/repo",
       operationID: "deleted-head")
     #expect(result.outcome == .applied)
+    #expect(await reads.ids == [summary.id])
     #expect(await transport.operations == ["github.mutation.begin:deleted-head"])
     #expect(await runner.requests.isEmpty)
   }
@@ -296,6 +306,7 @@ struct GitHubOwnerMutationWorkflowTests {
     let coordinator = emptyCoordinator()
     let runner = RecordingGitHubRunner([])
     let detail = try fixture.detail()
+    let reads = OwnerSummaryReads()
     let authority = try fixture.ordinaryAuthority()
     let checkout = GitRepositoryID(root: "/repo")
     let cleanup = try GitHubMergeCleanupProgress(requested: [.deleteRemoteHead], completed: [])
@@ -309,17 +320,39 @@ struct GitHubOwnerMutationWorkflowTests {
           repositoryID: fixture.headRepository,
           fullRef: "refs/heads/feature", objectID: fixture.headOID)))
     let service = GitHubPullRequestMutationService(
-      executor: runner, coordinator: coordinator, readPresentation: { _ in binding.presentation },
-      readDetail: { _ in detail }, readAuthority: { _ in authority },
+      executor: runner, coordinator: coordinator, readPresentation: { _ in
+        Issue.record("Owner admission should read the PR summary once")
+        return binding.presentation
+      },
+      readDetail: { id in
+        await reads.record(id)
+        return detail
+      }, readAuthority: { _ in authority },
       runCleanup: { _ in
         Issue.record("The owner runs cleanup")
         return GitHubMergeCleanupReport(progress: cleanup, steps: [])
       }, ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in })
     )
+    let oldSummary = try GitHubPullRequestSummary(
+      id: detail.summary.id, title: detail.summary.title, state: .open, isDraft: false,
+      baseRefName: detail.summary.baseRefName, headRefName: detail.summary.headRefName,
+      headObjectID: detail.summary.headObjectID, headRepositoryID: detail.summary.headRepositoryID,
+      crossRepository: detail.summary.crossRepository, mergeability: detail.summary.mergeability,
+      mergeState: detail.summary.mergeState, url: detail.summary.url,
+      updatedAt: detail.summary.updatedAt.addingTimeInterval(-1))
+    let staleToken = await service.confirmMerge(binding)
+    let stale = await service.merge(
+      binding, confirmationID: staleToken, workingRepositoryID: checkout,
+      operationID: "stale", confirmedSummary: oldSummary)
+    #expect(stale.failure == .stalePresentation)
+    #expect(await transport.operations.isEmpty)
+    #expect(await reads.ids == [detail.summary.id])
     let token = await service.confirmMerge(binding)
     let result = await service.merge(
-      binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge")
+      binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge",
+      confirmedSummary: detail.summary)
     #expect(result.outcome == .applied)
+    #expect(await reads.ids == [detail.summary.id, detail.summary.id])
     #expect(result.cleanup?.remaining == [.deleteRemoteHead])
     #expect(
       result.cleanupSteps == [
@@ -401,4 +434,10 @@ private actor OwnerConnectionSequence {
   init(_ owners: [ServerGitHubService]) { self.owners = owners }
 
   func next() -> ServerGitHubService { owners.removeFirst() }
+}
+
+private actor OwnerSummaryReads {
+  private(set) var ids: [GitHubPullRequestID] = []
+
+  func record(_ id: GitHubPullRequestID) { ids.append(id) }
 }

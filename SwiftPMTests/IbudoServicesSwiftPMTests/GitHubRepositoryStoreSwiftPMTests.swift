@@ -186,6 +186,30 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
+  func ownerReceiptDropsReadsStartedBeforeInvalidation() async throws {
+    let store = GitHubRepositoryStore()
+    let binding = try binding(generation: 1)
+    await store.bind(binding)
+    let oldSummary = try summary(1, repository: binding.repositoryID)
+    let unaffected = try summary(2, repository: binding.repositoryID)
+    let currentQuery = try currentQuery(repository: binding.repositoryID, generation: 1)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    let initial = try #require(await store.beginListRead(binding: binding, query: listQuery))
+    #expect(await store.acceptList([oldSummary, unaffected], for: initial, source: .runtime))
+    let oldList = try #require(await store.beginListRead(binding: binding, query: listQuery))
+    let oldCurrent = try #require(
+      await store.beginCurrentRead(binding: binding, query: currentQuery))
+
+    await store.invalidateMutationProjections(binding: binding, pullRequestID: oldSummary.id)
+    #expect(await store.acceptList([oldSummary], for: oldList, source: .runtime) == false)
+    #expect(await store.acceptCurrent(oldSummary, for: oldCurrent, source: .runtime) == false)
+    let model = await store.model(for: binding.localRepositoryID)
+    #expect(model?.lists[listQuery.selection]?.value == [unaffected])
+    #expect(model?.current.value == nil)
+  }
+
+  @Test
   func selectedFilterChangeRetainsList() async throws {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)

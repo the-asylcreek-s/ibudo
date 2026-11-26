@@ -136,6 +136,10 @@ extension GitHubProductionWorkflowCoordinator {
     let observer = createObserver(
       capture: validation.capture,
       repositories: session.remoteRepositories)
+    let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
+    let head = switch validation.authorization.publishPlan {
+    case .none(let head), .push(_, let head), .publish(_, let head): head
+    }
     let create = GitHubCreateService(
       executor: executor, gitRunner: gitRunner,
       operationQueue: operationQueue, operationCoordinator: operationCoordinator,
@@ -145,21 +149,18 @@ extension GitHubProductionWorkflowCoordinator {
       },
       readConsequence: { [service] in try await service.createConsequence($0) },
       refreshLocalTruth: { [weak self] _ in
+        guard !usesOwner else { return }
         await self?.refreshLocal(
           invocation.authority, domains: [.branch, .status, .history],
           operationID: "github-create-\(invocation.targetID)")
       },
       refreshApplied: { [weak self] authorization in
-        guard let self else { return }
+        guard let self, !usesOwner else { return }
         if authorization.publishPlan.requiresPush {
           await self.refreshLocal(
             invocation.authority, domains: [.branch, .status, .history],
             operationID: "github-create-applied-\(invocation.targetID)")
         }
-        let head =
-          switch authorization.publishPlan {
-          case .none(let head), .push(_, let head), .publish(_, let head): head
-          }
         await self.workflowProvider()?
           .refreshMutationProjections(
             invocation.authority, appliedCreateHead: head)
@@ -172,13 +173,11 @@ extension GitHubProductionWorkflowCoordinator {
         reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
         labelNames: form.labelNames),
       operationID: invocation.operationID)
-    if ownerMutation != nil, repositoryID.endpoint == .local,
-      let workflow = workflowProvider()
-    {
-      await workflow.refreshOwnerOperations(checkout: repositoryID)
-      if result.outcome == .notApplied {
-        await workflow.refreshMutationProjections(invocation.authority)
-      }
+    if usesOwner {
+      let appliedHead = result.outcome == .applied ? head : nil
+      await finishOwnerMutation(
+        invocation, outcome: result.outcome, refreshCheckout: result.pushSucceeded,
+        appliedCreateHead: appliedHead)
     }
     if result.formDisposition == .clear {
       createSessions.removeValue(forKey: formID)

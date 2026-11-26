@@ -63,6 +63,7 @@ enum GitHubRuntimePersistenceComposition {
             localRepositoryID: localRepositoryID, repositoryID: query.repositoryID,
             selection: query.selection))
       },
+      expirePullRequests: { try cache.expirePullRequests(repositoryID: $0) },
       loadUnresolved: { usesLegacyJournal ? try cache.loadUnresolved() : [] },
       saveUnresolved: { if usesLegacyJournal { try cache.saveUnresolved($0) } },
       deleteUnresolved: { if usesLegacyJournal { try cache.deleteUnresolved(repositoryID: $0) } },

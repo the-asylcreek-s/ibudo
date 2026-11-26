@@ -96,6 +96,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let presentation: GitHubPullRequestPresentationIdentity
     let authority: GitHubPullRequestMergeAuthority
     let cleanup: MergeCleanupContext
+    let sheetDetail: GitHubPullRequestDetail?
     var ownerRetry: (authority: GitHubWorkflowCoordinator.WorkflowAuthority, binding: GitHubMergeConfirmationBinding)?
   }
 
@@ -205,11 +206,15 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   func refreshLocal(
     _ authority: GitHubWorkflowCoordinator.WorkflowAuthority,
     domains: Set<GitOperationRefreshDomain>, operationID: String,
-    executionBundle: GitRepositoryServiceBundle? = nil
+    executionBundle: GitRepositoryServiceBundle? = nil,
+    requireCurrentGeneration: Bool = false
   ) async {
     guard !discarded, let workspaceTabID = authority.workspaceTabID,
       let model = focusedRepoStore.model(for: workspaceTabID),
-      model.state.resolvedContext?.repositoryID == authority.binding.localRepositoryID
+      let context = model.state.resolvedContext,
+      context.repositoryID == authority.binding.localRepositoryID,
+      !requireCurrentGeneration
+        || (!Task.isCancelled && context.contextGeneration == authority.binding.contextGeneration)
     else { return }
     let operation = GitOperationID(operationID)
     let executions = focusedRepoStore.executionRuntime
@@ -227,7 +232,11 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       triggers: routed.triggers, requestCount: routed.requestCount)
     let repositoryID = authority.binding.localRepositoryID
     await focusedRepoStore.beginCoordinatedMutation?(repositoryID, operation)
-    _ = await model.requestCoordinatedRefresh(effect: effect)
+    if !requireCurrentGeneration
+      || (!Task.isCancelled && model.state.resolvedContext?.contextGeneration == context.contextGeneration)
+    {
+      _ = await model.requestCoordinatedRefresh(effect: effect)
+    }
     await focusedRepoStore.endCoordinatedMutation?(repositoryID, operation)
   }
 
