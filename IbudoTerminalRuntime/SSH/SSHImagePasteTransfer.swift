@@ -1,12 +1,57 @@
+import AppKit
 import Foundation
 import IbudoCore
+import ImageIO
 
 enum SSHImagePasteError: String, Error {
   case unsupportedImage = "image_paste_unsupported_image"
   case queueFull = "image_paste_queue_full"
+  case imageTooLarge = "image_paste_image_too_large"
   case uploadFailed = "image_paste_upload_failed"
   case invalidAcknowledgement = "image_paste_invalid_acknowledgement"
   case deliveryFailed = "image_paste_delivery_failed"
+}
+
+struct SSHImagePasteImage: Equatable, Sendable {
+  static let maximumBytes = 64 << 20
+  // Bound the decode separately from the encoded PNG. This fits an 8K frame at four bytes per pixel.
+  private static let maximumPixels = 32 << 20
+
+  let bytes: Data
+  let metadata: SSHImagePasteClipboardMetadata
+
+  static func checkDimensions(_ bytes: Data) throws {
+    guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+      let width = properties[kCGImagePropertyPixelWidth as String] as? Int, width > 0,
+      let height = properties[kCGImagePropertyPixelHeight as String] as? Int, height > 0
+    else { throw SSHImagePasteError.unsupportedImage }
+    guard width <= maximumPixels / height else { throw SSHImagePasteError.imageTooLarge }
+  }
+
+  @MainActor
+  func pngData(isCurrent: () -> Bool) async throws -> Data {
+    guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+    guard metadata.conversion == .convertedToPNG else { return bytes }
+
+    let conversion = Task.detached(priority: .userInitiated) {
+      try Task.checkCancellation()
+      guard let bitmap = NSBitmapImageRep(data: bytes) else { throw SSHImagePasteError.unsupportedImage }
+      try Task.checkCancellation()
+      guard let png = bitmap.representation(using: .png, properties: [:]) else {
+        throw SSHImagePasteError.unsupportedImage
+      }
+      guard png.count <= Self.maximumBytes else { throw SSHImagePasteError.imageTooLarge }
+      return png
+    }
+    let png = try await withTaskCancellationHandler {
+      try await conversion.value
+    } onCancel: {
+      conversion.cancel()
+    }
+    guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+    return png
+  }
 }
 
 struct SSHImagePasteTransfer {

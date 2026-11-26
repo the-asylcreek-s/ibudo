@@ -22,18 +22,23 @@ extension TerminalRuntimeRegistry {
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: error.rawValue)
     case .invalidFiles(let metadata, let code):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: metadata, code: code)
-    case .png(let bytes, let metadata):
+    case .image(let image):
       enqueueManagedPaste(
-        origin: origin, metadata: metadata, session: session, byteCount: bytes.count, fileCount: 1
-      ) { registry, directory, path in
-        [try await registry.uploadManagedImage(bytes, directory: directory, path: path, session: session)]
+        origin: origin, metadata: image.metadata, session: session, byteCount: image.bytes.count, fileCount: 1
+      ) { registry, stage in
+        let bytes = try await image.pngData {
+          (try? registry.validateUploadSession(session)) != nil
+        }
+        let (directory, path) = try await stage()
+        return [try await registry.uploadManagedImage(bytes, directory: directory, path: path, session: session)]
       }
     case .files(let files, let metadata):
       enqueueManagedPaste(
         origin: origin, metadata: metadata, session: session,
         byteCount: files.reduce(0) { $0 + Int($1.size) }, fileCount: files.count
-      ) { registry, directory, path in
-        try await SSHFilePasteTransfer.uploadBatch(
+      ) { registry, stage in
+        let (directory, path) = try await stage()
+        return try await SSHFilePasteTransfer.uploadBatch(
           files, directory: path,
           upload: { try await registry.uploadFile($0, destination: path, session: session) },
           validate: { try registry.validateUploadSession(session) },
@@ -66,7 +71,9 @@ extension TerminalRuntimeRegistry {
   private func enqueueManagedPaste(
     origin: SSHImagePasteOrigin, metadata: SSHImagePasteClipboardMetadata,
     session: SSHCapturedUploadSession, byteCount: Int, fileCount: Int,
-    upload: @escaping @MainActor (TerminalRuntimeRegistry, ServerSSHPasteDirectory, String) async throws -> [String]
+    upload: @escaping @MainActor (
+      TerminalRuntimeRegistry, @MainActor () async throws -> (ServerSSHPasteDirectory, String)
+    ) async throws -> [String]
   ) {
     var directory: ServerSSHPasteDirectory?
     imagePasteCoordinator.enqueue(
@@ -75,10 +82,12 @@ extension TerminalRuntimeRegistry {
         clipboardMetadata: metadata,
         upload: { [weak self] _ in
           guard let self else { throw SSHFileUploadError.staleSession }
-          let created = try await self.createManagedPasteDirectory(session)
-          directory = created
-          guard let path = created.directory else { throw SSHFileUploadError.protocolFailure }
-          return try await upload(self, created, path)
+          return try await upload(self) {
+            let created = try await self.createManagedPasteDirectory(session)
+            directory = created
+            guard let path = created.directory else { throw SSHFileUploadError.protocolFailure }
+            return (created, path)
+          }
         },
         cleanup: { [weak self] _ in
           guard let self, let directory else { return false }

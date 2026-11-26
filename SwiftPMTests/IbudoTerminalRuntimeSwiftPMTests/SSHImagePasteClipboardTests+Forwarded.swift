@@ -6,6 +6,23 @@ import IbudoServices
 import XCTest
 
 extension SSHImagePasteClipboardTests {
+  func testOversizedForwardedTIFFIsRejectedBeforeDecoding() async {
+    let fixture = ForwardedPasteService()
+    let (view, board, state) = makeForwardedPasteView(fixture)
+    defer { board.releaseGlobally() }
+    // An undecodable TIFF must still get the size diagnostic before any decode attempt.
+    XCTAssertTrue(board.setData(Data(count: (64 << 20) + 1), forType: .tiff))
+    var events: [SSHImagePasteEvent] = []
+    state.coordinator.observer = { events.append($0) }
+
+    view.paste(nil)
+
+    XCTAssertEqual(events.map(\.phase), [.captured, .failed])
+    XCTAssertEqual(events.last?.diagnosticCode, "image_paste_image_too_large")
+    let calls = await fixture.calls
+    XCTAssertTrue(calls.isEmpty)
+  }
+
   func testStalledForwardedUploadBoundsQueueBeforeReadingImageData() async throws {
     let fixture = ForwardedPasteService()
     let (view, board, state) = makeForwardedPasteView(fixture)
