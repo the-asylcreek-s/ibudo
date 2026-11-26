@@ -54,7 +54,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     }
     let location = selection.folder == nil && origin.pane?.kind == .terminal
       ? try? await server?.destination(for: origin.pane?.id) : nil
-    guard parent.attachedSheet == nil, server?.isCurrent() != false,
+    guard parent.isVisible, parent.attachedSheet == nil, server?.isCurrent() != false,
       origin.explicitPane == nil || origin.profileID != nil || server?.terminal?.isCurrent() == true
     else {
       finishFocus?()

@@ -420,6 +420,38 @@ extension UploadPickerCoordinatorTests {
     x.prepareUploadPicker = { _, _ in nil }
   }
 
+  func testParentClosedDuringInventoryDoesNotRetainSheet() async throws {
+    let (x, fixture, _) = try await makeSSHOwner("x")
+    defer { x.retire() }
+    let parent = makeParent()
+    let coordinator = makeCoordinator()
+    let origin = UploadPickerOrigin(owner: .local, pane: nil)
+    let server = x.copyPickerServer(origin: origin, isCurrent: { x.servicesAvailable })
+    await fixture.holdInventory()
+    var focusFinishes = 0
+    let opening = Task {
+      await coordinator.present(
+        context: ActionContextSnapshot(), parent: parent, origin: origin, servers: [server],
+        finishFocus: { focusFinishes += 1 })
+    }
+    try await fixture.waitForPausedListing()
+    parent.close()
+    XCTAssertFalse(parent.isVisible)
+    await fixture.releaseListing()
+    await opening.value
+    XCTAssertNil(parent.attachedSheet)
+    XCTAssertNil(coordinator.panel)
+    XCTAssertNil(coordinator.model)
+    XCTAssertEqual(focusFinishes, 1)
+
+    let newParent = makeParent()
+    defer { newParent.orderOut(nil) }
+    await coordinator.present(context: ActionContextSnapshot(), parent: newParent, origin: origin)
+    XCTAssertNotNil(newParent.attachedSheet)
+    XCTAssertNotNil(coordinator.model)
+    await coordinator.shutdown()
+  }
+
   private func makeSSHOwner(_ id: String, bytes: Data? = nil, changeDuringCopy: Bool = false)
     async throws -> (ForwardedWorkspaceGraph, ForwardedPickerService, OwnerPaneService)
   {
@@ -596,6 +628,7 @@ private actor ForwardedPickerService: ServerServiceTransport {
   private var lostAppend = false
   private var published = false
   private var pausedListing: CheckedContinuation<Void, Never>?
+  private var inventoryHeld = false
   private(set) var calls: [String] = []
   private(set) var destinations: [String] = []
   private(set) var completed = Data()
@@ -614,6 +647,8 @@ private actor ForwardedPickerService: ServerServiceTransport {
     layout = SessionPersistenceTransport(
       replies: [.layout("initial", ServerSessionSnapshot(rows: rows))], identity: identity)
   }
+
+  func holdInventory() { inventoryHeld = true }
 
   func waitForPausedListing() async throws {
     for _ in 0..<300 {
@@ -662,6 +697,10 @@ private actor ForwardedPickerService: ServerServiceTransport {
       return try serviceResponse(call, owner: identity, result: info)
     }
     if method.hasPrefix("ssh."), let ssh {
+      if inventoryHeld && method == "ssh.connections.read" {
+        inventoryHeld = false
+        await withCheckedContinuation { pausedListing = $0 }
+      }
       return try await ssh.exchange(request, timeout: timeout)
     }
     if method.hasPrefix("session.") {
