@@ -483,7 +483,8 @@ extension GitHubProductionWorkflowCoordinator {
         guard let self, ownerMutation == nil || authority.binding.localRepositoryID.endpoint != .local
         else { return }
         await workflowProvider()?.refreshMutationProjections(authority)
-      }, runCleanup: runCleanup, ownerMutation: ownerMutation)
+      }, runCleanup: runCleanup, ownerMutation: ownerMutation,
+      readSummary: { [service] in try await service.pullRequest($0) })
   }
 
   static func mergePresentation(
