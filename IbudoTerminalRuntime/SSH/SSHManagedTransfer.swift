@@ -236,6 +236,7 @@ struct SSHManagedTransfer: Sendable {
     case "cancelled": throw SSHFileUploadError.cancelled
     case "failed":
       if status.error == "source_changed" { throw SSHFileUploadError.sourceChanged }
+      if status.error == "same_file" { throw SSHFileUploadError.sameFile }
       throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
     case "starting", "receiving", "finalizing", "completed": break
     default: throw SSHFileUploadError.protocolFailure

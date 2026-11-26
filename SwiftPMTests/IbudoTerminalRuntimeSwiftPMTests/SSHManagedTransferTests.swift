@@ -136,6 +136,20 @@ struct SSHManagedTransferTests {
     }
   }
 
+  @Test(arguments: [
+    ("source_changed", SSHFileUploadError.sourceChanged),
+    ("same_file", SSHFileUploadError.sameFile),
+  ])
+  func failedReceiptKeepsTypedCopyErrors(code: String, expected: SSHFileUploadError) throws {
+    let status = try JSONDecoder().decode(
+      ServerSSHUploadStatus.self,
+      from: JSONSerialization.data(withJSONObject: [
+        "id": "11111111-2222-3333-4444-555555555555", "state": "failed",
+        "received": 0, "expectedSize": 10, "error": code,
+      ]))
+    #expect(throws: expected) { try make(ManagedUploadStub(size: 10)).checkFailure(status) }
+  }
+
   @Test func uploadsBoundedChunksAndPublishesOnlyAfterCompleteSourceValidation() async throws {
     let bytes = Data(repeating: 7, count: 70_001)
     let owner = ManagedUploadStub(size: Int64(bytes.count))
