@@ -28,8 +28,7 @@ struct ManagedSSHCopyInventory {
     let panes = workspaceStore.workspaces.lazy.flatMap { $0.tabStore.tabs }.flatMap(\.paneContents)
     let candidates = panes.compactMap {
       pane -> (PaneContentID, String, ServerSSHConnectionResource)? in
-      guard let context = Self.managedContext(pane), let resource = context.serverResource,
-        resource.owner == owner
+      guard let context = Self.managedContext(pane), let resource = context.serverResource
       else { return nil }
       return (pane.id, context.resolvedDisplayLabel, resource)
     }
@@ -59,7 +58,8 @@ struct ManagedSSHCopyInventory {
   }
 
   func matches(_ paneID: PaneContentID, profileID: UUID) -> Bool {
-    guard let resource = Self.managedContext(for: paneID, in: workspaceStore)?.serverResource,
+    guard isCurrent(),
+      let resource = Self.managedContext(for: paneID, in: workspaceStore)?.serverResource,
       owner == nil || resource.owner == owner
     else { return false }
     return UUID(uuidString: resource.profileID) == profileID

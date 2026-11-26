@@ -306,8 +306,19 @@ extension UploadPickerCoordinatorTests {
       let (x, _, ssh) = try await makeSSHOwner("x", bytes: hostBytes, changeDuringCopy: changed)
       let (mac, host, destination) = try await makeSSHOwner("mac")
       defer { x.retire(); mac.retire() }
-      let (coordinator, parent, model) = try await presentHosts([x], localSSH: mac.managedSSHCopyInventory)
+      let localInventory = ManagedSSHCopyInventory(
+        service: ServerSSHService(client: mac.serviceClient), workspaceStore: mac.workspaceStore,
+        isCurrent: { mac.servicesAvailable })
+      let localPane: PaneContentID = "ssh-copy-pane"
+      let entries = try await localInventory.endpoints()
+      XCTAssertEqual(entries.first?.paneID, localPane)
+      XCTAssertEqual(entries.first?.state, .ready)
+      XCTAssertTrue(localInventory.matches(localPane, profileID: OwnerPaneService.profileID))
+      let (coordinator, parent, model) = try await presentHosts([x], localSSH: localInventory)
       defer { parent.orderOut(nil) }
+      let localEndpoint = CopyPickerEndpoint.remote(localPane)
+      XCTAssertNil(model.endpoints.disabledReason(for: localEndpoint, asSource: true))
+      XCTAssertNil(model.endpoints.disabledReason(for: localEndpoint, asSource: false))
       // Give both SSH owners the same pane ID and use the same path on both.
       model.chooseDestination(.remote("ssh-copy-pane"))
       model.chooseSource(.ssh(.server("x"), "ssh-copy-pane"))
@@ -331,6 +342,27 @@ extension UploadPickerCoordinatorTests {
       }
       await coordinator.shutdown()
     }
+  }
+
+  func testExplicitMacManagedSSHFolderOpensWithoutARegistrySession() async throws {
+    let (mac, _, _) = try await makeSSHOwner("mac")
+    defer { mac.retire() }
+    let inventory = ManagedSSHCopyInventory(
+      service: ServerSSHService(client: mac.serviceClient), workspaceStore: mac.workspaceStore,
+      isCurrent: { mac.servicesAvailable })
+    let parent = makeParent()
+    defer { parent.orderOut(nil) }
+    let coordinator = makeCoordinator()
+    let origin = UploadPickerOrigin(
+      owner: .local, pane: nil, explicitPane: "ssh-copy-pane",
+      profileID: OwnerPaneService.profileID, folder: "/chosen")
+    await coordinator.present(
+      context: ActionContextSnapshot(), parent: parent, origin: origin, localSSH: inventory)
+    let model = try XCTUnwrap(coordinator.model)
+    try await waitUntil { model.target.children["/chosen"] != nil }
+    XCTAssertEqual(model.target.endpoint, .remote("ssh-copy-pane"))
+    XCTAssertEqual(model.target.folder, "/chosen")
+    await coordinator.shutdown()
   }
 
   func testInvokingCopyOnForwardedSSHDefaultsToThatSessionAndFolder() async throws {
