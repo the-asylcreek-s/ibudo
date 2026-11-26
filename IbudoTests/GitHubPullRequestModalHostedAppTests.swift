@@ -846,9 +846,16 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     coordinator.mergeStateForTesting?.switchTarget = "release"
     coordinator.mergeFormDidChange()
     coordinator.mergeStateForTesting?.deleteLocalHead = true
+    var cleanupReported = false
+    coordinator.afterMergeDismissal(formID: "merge-form") {
+      XCTAssertEqual(coordinator.lifecycleEventsForTesting.suffix(2), ["end", "orderOut"])
+      cleanupReported = true
+    }
+    XCTAssertFalse(cleanupReported)
     coordinator.submitForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .succeeded)
+    XCTAssertTrue(cleanupReported)
     XCTAssertEqual(
       requests,
       [

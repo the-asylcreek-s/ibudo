@@ -23,6 +23,7 @@ public actor GitHubOwnerMutationWorkflow {
   private var pending: [GitHubRepositoryID: Attempt] = [:]
   private var submitting: Set<GitHubRepositoryID> = []
   private var admitted: Set<String> = []
+  private var cleanupWaits: [String: Task<Void, Never>] = [:]
   private var waits: [String: Task<ServerGitHubMutationStatus, Never>] = [:]
 
   public init(
@@ -47,11 +48,15 @@ public actor GitHubOwnerMutationWorkflow {
   func submit(
     _ intent: ServerGitHubMutation, repository: GitHubRepositoryID,
     checkout: GitRepositoryID, operationID: String,
+    onCleanup: (@Sendable (ServerGitHubMutationStatus) async -> Void)? = nil,
     validate: @Sendable () async throws -> Bool = { true }
   ) async throws -> ServerGitHubMutationStatus {
     guard submitting.insert(repository).inserted else { throw Failure.pendingReceipt }
     defer { submitting.remove(repository) }
     let attempt: Attempt
+    if let previous = pending[repository], cleanupWaits[previous.operationID] != nil {
+      throw Failure.pendingReceipt
+    }
     if let previous = pending[repository], previous.checkout == checkout, previous.intent == intent
     {
       try await drainLegacy(repository)
@@ -91,7 +96,9 @@ public actor GitHubOwnerMutationWorkflow {
 
     admitted.insert(operationID)
     let task = Task {
-      await wait(status) { try await attempt.owner.complete(attempt.operationID) }
+      await wait(status, stopAtCleanup: onCleanup != nil) {
+        try await attempt.owner.complete(attempt.operationID)
+      }
     }
     waits[operationID] = task
     let receipt = await withTaskCancellationHandler {
@@ -101,6 +108,16 @@ public actor GitHubOwnerMutationWorkflow {
     }
     waits[operationID] = nil
     pending[repository] = receipt.result == nil ? attempt : nil
+    if let onCleanup, receipt.isMergeCleanupPending, !Task.isCancelled, !task.isCancelled {
+      cleanupWaits[attempt.operationID] = Task {
+        let final = await wait(receipt, recheck: !receipt.running) {
+          try await attempt.owner.complete(attempt.operationID)
+        }
+        cleanupWaits[attempt.operationID] = nil
+        if final.result != nil { pending[repository] = nil }
+        if !Task.isCancelled { await onCleanup(final) }
+      }
+    }
     return receipt
   }
 
@@ -118,6 +135,7 @@ public actor GitHubOwnerMutationWorkflow {
 
   public func cancelWaits() {
     for wait in waits.values { wait.cancel() }
+    for wait in cleanupWaits.values { wait.cancel() }
   }
 
   public func listUnfinished(checkout: GitRepositoryID) async throws
@@ -154,11 +172,15 @@ public actor GitHubOwnerMutationWorkflow {
   }
 
   private func wait(
-    _ initial: ServerGitHubMutationStatus,
+    _ initial: ServerGitHubMutationStatus, stopAtCleanup: Bool = false, recheck: Bool = false,
     read: () async throws -> ServerGitHubMutationStatus
   ) async -> ServerGitHubMutationStatus {
     var status = initial
-    while status.running && status.result == nil {
+    if recheck, !Task.isCancelled {
+      // A worker can finish after the status read fetched the journal row.
+      status = (try? await read()) ?? status
+    }
+    while status.running && status.result == nil && !(stopAtCleanup && status.isMergeCleanupPending) {
       do {
         try await Task.sleep(for: .milliseconds(250))
         status = try await read()
@@ -171,6 +193,10 @@ public actor GitHubOwnerMutationWorkflow {
 }
 
 extension ServerGitHubMutationStatus {
+  var isMergeCleanupPending: Bool {
+    kind == .merge && phase == "cleanup_pending" && result == nil
+  }
+
   var mutationOutcome: GitHubMutationOutcome {
     switch result?.outcome {
     case .applied, .queued: .applied

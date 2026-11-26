@@ -298,15 +298,26 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
   }
 
-  @Test
-  func localMergeMapsOwnerCleanupWithoutRunningSwiftCleanup() async throws {
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  func localMergeMapsOwnerCleanupWithoutRunningSwiftCleanup(pendingCleanup: Bool) async throws {
     let fixture = try GitHubMutationFixture()
-    let transport = GitHubOwnerStub(dropBegin: false)
+    let transport = GitHubOwnerStub(dropBegin: false, pendingMergeCleanup: pendingCleanup)
     let owner = try await makeGitHubOwnerService(transport)
     let coordinator = emptyCoordinator()
     let runner = RecordingGitHubRunner([])
     let detail = try fixture.detail()
     let reads = OwnerSummaryReads()
+    let refreshes = OwnerSummaryReads()
+    let (reports, report) = AsyncStream<GitHubPullRequestMutationResult>.makeStream()
+    let onCleanup: (@Sendable (GitHubPullRequestMutationResult) async -> Void)?
+    if pendingCleanup {
+      onCleanup = { result in
+        report.yield(result)
+        report.finish()
+      }
+    } else {
+      onCleanup = nil
+    }
     let authority = try fixture.ordinaryAuthority()
     let checkout = GitRepositoryID(root: "/repo")
     let cleanup = try GitHubMergeCleanupProgress(requested: [.deleteRemoteHead], completed: [])
@@ -328,6 +339,7 @@ struct GitHubOwnerMutationWorkflowTests {
         await reads.record(id)
         return detail
       }, readAuthority: { _ in authority },
+      refresh: { id in await refreshes.record(id) },
       runCleanup: { _ in
         Issue.record("The owner runs cleanup")
         return GitHubMergeCleanupReport(progress: cleanup, steps: [])
@@ -350,17 +362,31 @@ struct GitHubOwnerMutationWorkflowTests {
     let token = await service.confirmMerge(binding)
     let result = await service.merge(
       binding, confirmationID: token, workingRepositoryID: checkout, operationID: "merge",
-      confirmedSummary: detail.summary)
+      confirmedSummary: detail.summary, onCleanup: onCleanup)
     #expect(result.outcome == .applied)
     #expect(await reads.ids == [detail.summary.id, detail.summary.id])
-    #expect(result.cleanup?.remaining == [.deleteRemoteHead])
+    let completed: GitHubPullRequestMutationResult
+    if pendingCleanup {
+      try #require(result.ownerCleanupPending)
+      #expect(result.appliedKind == .immediate)
+      #expect(result.cleanupSteps.isEmpty)
+      #expect(await refreshes.ids.isEmpty)
+      #expect(await transport.operations == ["github.mutation.begin:merge", "github.mutation.complete:merge"])
+      await transport.finishOperation()
+      var reports = reports.makeAsyncIterator()
+      completed = try #require(await reports.next())
+    } else {
+      #expect(await transport.operations == ["github.mutation.begin:merge"])
+      completed = result
+    }
+    #expect(await refreshes.ids == [detail.summary.id])
+    #expect(completed.cleanup?.remaining == [.deleteRemoteHead])
     #expect(
-      result.cleanupSteps == [
+      completed.cleanupSteps == [
         .init(
           step: .deleteRemoteHead, status: .skipped,
           message: "The head moved.", diagnosticCode: "head_changed")
       ])
-    #expect(await transport.operations == ["github.mutation.begin:merge"])
     #expect(await runner.requests.isEmpty)
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
   }
