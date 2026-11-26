@@ -36,7 +36,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
   ) async throws -> ActionDispatchResult
   let ownsContext: @MainActor (ActionContextSnapshot) -> Bool
-  private var discarded = false
+  private(set) var discarded = false
   let service: GitHubService
   lazy var modalCoordinator = GitHubModalCoordinator(
     dispatch: { [weak self] request, context, confirmation in

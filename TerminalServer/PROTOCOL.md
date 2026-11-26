@@ -502,7 +502,10 @@ Status contains `operationID`, `kind`, `phase`, `revision`, `running`,
 `published`, and `cleanupCompleted` (bit 1 switch, bit 2 local deletion, bit
 4 remote deletion). Phases are `admitted`, `publish_dispatch`,
 `publish_confirmed`, `dispatch`, `confirmed`, `metadata_dispatch`,
-`cleanup_pending`, and `finished`. The terminal `result` has `outcome`
+`cleanup_pending`, and `finished`. For a merge, `cleanup_pending` confirms
+that GitHub applied the merge. Cleanup may still be running or awaiting
+recovery, and its outcome is reported in the terminal receipt.
+The terminal `result` has `outcome`
 (`applied`, `queued`, or `not_applied`) and can include
 `pullRequestNumber`, `failure`, `message`, `metadataIncomplete`, or
 `cleanupIncomplete`. A merge receipt may include `cleanupIssues` with a

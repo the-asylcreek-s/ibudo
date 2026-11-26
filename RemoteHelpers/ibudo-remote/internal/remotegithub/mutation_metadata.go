@@ -67,28 +67,35 @@ func (c *MutationCheckout) ApplyMetadata(ctx context.Context, number int, assign
 	return complete
 }
 
+const remoteBranchDeletionFields = "id owner { login } defaultBranchRef { name }"
+
+type remoteBranchDeletionRepository struct {
+	ID               string
+	Owner            struct{ Login string }
+	DefaultBranchRef *struct{ Name string }
+}
+
+func (r remoteBranchDeletionRepository) deletionTarget(repository string) (id, defaultRef, code string) {
+	owner, _, _ := strings.Cut(repository, "/")
+	if r.ID == "" || !strings.EqualFold(r.Owner.Login, owner) || r.DefaultBranchRef == nil || r.DefaultBranchRef.Name == "" {
+		return "", "", "malformedOutput"
+	}
+	return r.ID, "refs/heads/" + r.DefaultBranchRef.Name, ""
+}
+
 func (c *MutationCheckout) RemoteBranchDeletionTarget(ctx context.Context, repository string) (id, defaultRef, code string) {
 	if !validRepositoryName(repository) {
 		return "", "", "invalid_request"
 	}
 	repo := remotegit.GitHubRepository{Host: c.Base.Host, NameWithOwner: repository}
 	var data struct {
-		Repository struct {
-			ID               string
-			Owner            struct{ Login string }
-			DefaultBranchRef *struct{ Name string }
-		}
+		Repository remoteBranchDeletionRepository
 	}
-	code = c.service.graphQLRead(ctx, c.work, repo, "", "", "id owner { login } defaultBranchRef { name }", nil, &data)
+	code = c.service.graphQLRead(ctx, c.work, repo, "", "", remoteBranchDeletionFields, nil, &data)
 	if code != "" {
 		return "", "", code
 	}
-	r := data.Repository
-	owner, _, _ := strings.Cut(repository, "/")
-	if r.ID == "" || !strings.EqualFold(r.Owner.Login, owner) || r.DefaultBranchRef == nil || r.DefaultBranchRef.Name == "" {
-		return "", "", "malformedOutput"
-	}
-	return r.ID, "refs/heads/" + r.DefaultBranchRef.Name, ""
+	return data.Repository.deletionTarget(repository)
 }
 
 func (c *MutationCheckout) DeleteRemoteBranch(ctx context.Context, repositoryID, fullRef, oid string) bool {

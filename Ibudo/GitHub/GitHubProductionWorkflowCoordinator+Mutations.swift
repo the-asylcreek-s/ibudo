@@ -334,7 +334,11 @@ extension GitHubProductionWorkflowCoordinator {
     let result = await session.service.merge(
       authorization.binding, confirmationID: authorization.confirmationID,
       workingRepositoryID: invocation.authority.binding.localRepositoryID,
-      operationID: invocation.operationID, confirmedSummary: session.sheetDetail?.summary)
+      operationID: invocation.operationID, confirmedSummary: session.sheetDetail?.summary,
+      onCleanup: { [weak self] result in
+        await self?.finishMergeAfterDismissal(
+          formID: formID, invocation: invocation, binding: authorization.binding, result: result)
+      })
     if let ownerMutation, repositoryID.endpoint == .local {
       let pending = await ownerMutation.hasPending(
         invocation.authority.binding.repositoryID, checkout: repositoryID)
@@ -344,18 +348,65 @@ extension GitHubProductionWorkflowCoordinator {
         mergeSessions[formID]?.ownerRetry = nil
       }
     }
-    let ranLocalCleanup = result.cleanupSteps.contains {
-      $0.step != .deleteRemoteHead && $0.status != .skipped
-    }
-    await finishOwnerMutation(
-      invocation, outcome: result.outcome, refreshCheckout: ranLocalCleanup,
-      switchTarget: result.cleanup?.completed.contains(.switchBranch) == true
-        ? authorization.binding.cleanupBindings?.switchTarget : nil)
     let mapped = mapMutationResult(result, action: "merge")
+    if ownerMutation != nil, repositoryID.endpoint == .local,
+      mapped.diagnosticCode == "github_merge_cleanup_incomplete"
+    {
+      finishMergeAfterDismissal(
+        formID: formID, invocation: invocation, binding: authorization.binding, result: result)
+      mergeSessions.removeValue(forKey: formID)
+      return .init(dispatchResult: .succeeded, outcome: .applied)
+    }
+    if !result.ownerCleanupPending {
+      await refreshAfterMerge(invocation, binding: authorization.binding, result: result)
+    }
     if case .succeeded = mapped.dispatchResult {
       mergeSessions.removeValue(forKey: formID)
     }
     return mergeSessions[formID]?.ownerRetry != nil ? Self.ownerReceiptPending(mapped) : mapped
+  }
+
+  private func finishMergeAfterDismissal(
+    formID: String, invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
+    binding: GitHubMergeConfirmationBinding, result: GitHubPullRequestMutationResult
+  ) {
+    guard !Task.isCancelled, !discarded, workflowProvider()?.isTerminating != true else { return }
+    modalCoordinator.afterMergeDismissal(formID: formID) { [weak self] in
+      self?.schedule { [weak self] in
+        guard let self, !Task.isCancelled, !discarded,
+          workflowProvider()?.isTerminating != true
+        else { return }
+        // The sheet only dismissed after the owner confirmed the merge.
+        await refreshAfterMerge(invocation, binding: binding, result: result, mergeConfirmed: true)
+        guard !Task.isCancelled else { return }
+        if result.outcome == .unresolved {
+          modalCoordinator.showMergeCleanupIssues(
+            "The pull request was merged, but Ibudo could not confirm that branch cleanup "
+              + "finished. Refresh the repository to check its branches.")
+          return
+        }
+        guard let cleanup = result.cleanup, !cleanup.remaining.isEmpty else { return }
+        modalCoordinator.showMergeCleanupIssues(
+          Self.mergeCleanupResultReason(cleanup: cleanup, steps: result.cleanupSteps))
+      }
+    }
+  }
+
+  private func refreshAfterMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
+    binding: GitHubMergeConfirmationBinding, result: GitHubPullRequestMutationResult,
+    mergeConfirmed: Bool = false
+  ) async {
+    // Cleanup without a receipt may have changed the checkout and the PR lists anyway.
+    let cleanupUnconfirmed = mergeConfirmed && result.outcome == .unresolved
+    let ranLocalCleanup = result.cleanupSteps.contains {
+      $0.step != .deleteRemoteHead && $0.status != .skipped
+    }
+    await finishOwnerMutation(
+      invocation, outcome: cleanupUnconfirmed ? .applied : result.outcome,
+      refreshCheckout: ranLocalCleanup || cleanupUnconfirmed,
+      switchTarget: result.cleanup?.completed.contains(.switchBranch) == true
+        ? binding.cleanupBindings?.switchTarget : nil)
   }
 
   private func mergeBinding(

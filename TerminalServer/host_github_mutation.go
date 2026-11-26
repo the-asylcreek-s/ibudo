@@ -258,6 +258,9 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 		if !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
 			return nil, "invalid_repository"
 		}
+		// The runner commits its receipt before it exits. Sampling it before the
+		// row read means a stopped runner can't hide a receipt it just wrote.
+		_, running := h.githubRunners.Load(scope.OperationID)
 		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
 		if err != nil {
 			return nil, githubMutationError(err)
@@ -265,7 +268,9 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 		if record.CheckoutRoot != scope.Root {
 			return nil, "unknown_operation"
 		}
-		return h.githubStatus(record), ""
+		status := h.githubStatus(record)
+		status.Running = running && record.Result == nil
+		return status, ""
 	case "github.mutation.listUnfinished", "github.mutation.recover":
 		checkout, code := service.OpenGitHubMutationCheckout(ctx, scope.Repository, scope.Root)
 		if code != "" {
@@ -306,6 +311,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	}
 	fingerprint := request.fingerprint()
 	receipt := func() (any, string, bool) {
+		_, running := h.githubRunners.Load(scope.OperationID) // Before the row read; see complete.
 		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -315,7 +321,9 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		case !bytes.Equal(record.fingerprint, fingerprint[:]):
 			return nil, "operation_exists", true
 		default:
-			return h.githubStatus(record), "", true
+			status := h.githubStatus(record)
+			status.Running = running && record.Result == nil
+			return status, "", true
 		}
 	}
 	result, code, found := receipt()
@@ -368,11 +376,13 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	}
 	started = true
 	h.invalidate()
+	// Build the admission status while this call still holds the runner slot.
+	status := h.githubStatus(record)
 	go h.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {
 		defer release()
 		h.applyGitHubMutation(workerCtx, checkout, record, input)
 	})
-	return h.githubStatus(record), ""
+	return status, ""
 }
 
 // Held until the owner worker exits, including when the viewer disconnects.

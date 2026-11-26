@@ -171,10 +171,12 @@ actor GitHubOwnerStub: ServerServiceTransport {
   let dropBegin: Bool
   let loseFirstReceipt: Bool
   let runningBegin: Bool
+  let pendingMergeCleanup: Bool
   let unknownOperationAfterReceiptFailures: Int?
   private var receiptLookups = 0
   private var lastAdmittedOperationID: String?
   private var finishedOperation = false
+  private var mergeReceipt: [String: Any]?
   private var beforeBegin: (@Sendable (String) async -> Void)?
   private var beforeRecover: (@Sendable (String) async -> Void)?
 
@@ -187,6 +189,10 @@ actor GitHubOwnerStub: ServerServiceTransport {
   }
 
   func finishOperation() { finishedOperation = true }
+  func dropCompleteAfterCleanupPending() { dropsAfterCleanupPending = true }
+  private var dropsAfterCleanupPending = false
+  private var cleanupPendingReplies = 0
+  private(set) var droppedCompletes = 0
   func restart() { epoch = "new-epoch" }
   private var restartBeforeBegin: Bool
   private var epoch = "epoch"
@@ -196,13 +202,15 @@ actor GitHubOwnerStub: ServerServiceTransport {
   init(
     journal: Bool = true, dropBegin: Bool = true, restartBeforeBegin: Bool = false,
     loseFirstReceipt: Bool = false, runningBegin: Bool = false,
-    unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false
+    unknownOperationAfterReceiptFailures: Int? = nil, supportsList: Bool = false,
+    pendingMergeCleanup: Bool = false
   ) {
     self.journal = journal
     self.supportsList = supportsList
     self.dropBegin = dropBegin
     self.loseFirstReceipt = loseFirstReceipt
     self.runningBegin = runningBegin
+    self.pendingMergeCleanup = pendingMergeCleanup
     self.unknownOperationAfterReceiptFailures = unknownOperationAfterReceiptFailures
     self.restartBeforeBegin = restartBeforeBegin
   }
@@ -290,6 +298,14 @@ actor GitHubOwnerStub: ServerServiceTransport {
           #expect(payload["number"] as? Int == 7)
           if operation == "deleted-head" { #expect(input["headRepository"] == nil) }
         }
+        if kind == "merge", pendingMergeCleanup {
+          mergeReceipt = receipt
+          result = [
+            "operationID": operation, "kind": kind, "phase": "dispatch", "revision": 1,
+            "running": true, "published": false, "cleanupCompleted": 0,
+          ]
+          break
+        }
         result = [
           "operationID": operation, "kind": kind, "phase": "finished", "revision": 2,
           "running": runningBegin, "published": kind == "create", "cleanupCompleted": 0,
@@ -314,6 +330,21 @@ actor GitHubOwnerStub: ServerServiceTransport {
           "result": ["outcome": "applied", "pullRequestNumber": 7],
         ]
       case "github.mutation.complete":
+        if let mergeReceipt {
+          if dropsAfterCleanupPending, cleanupPendingReplies > 0, droppedCompletes == 0 {
+            droppedCompletes += 1
+            throw ServerServiceError.disconnected
+          }
+          if !finishedOperation { cleanupPendingReplies += 1 }
+          result = [
+            "operationID": operation, "kind": "merge",
+            "phase": finishedOperation ? "finished" : "cleanup_pending",
+            "revision": finishedOperation ? 3 : 2, "running": !finishedOperation,
+            "published": false, "cleanupCompleted": 0,
+            "result": finishedOperation ? mergeReceipt as Any : NSNull(),
+          ]
+          break
+        }
         receiptLookups += 1
         if let failures = unknownOperationAfterReceiptFailures {
           guard receiptLookups > failures else { throw ServerServiceError.disconnected }

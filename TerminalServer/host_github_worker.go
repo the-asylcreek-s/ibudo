@@ -185,6 +185,13 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 			w.refuse(ctx, "merge_not_authorized")
 			return
 		}
+		if i.Cleanup.DeleteRemoteHead && i.HeadRepository == w.record.Repository {
+			id, defaultRef, code := snapshot.RemoteBranchDeletionTarget(w.record.Repository)
+			if code == "" && githubJournalBranch(defaultRef) {
+				i.Cleanup.RemoteHeadRepositoryID = id
+				i.Cleanup.RemoteHeadDefaultRef = defaultRef
+			}
+		}
 	}
 	if !w.checkpoint(ctx, githubMutationDispatch, w.record.Kind) {
 		return

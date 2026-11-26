@@ -123,6 +123,7 @@ type MutationMergeSnapshot struct {
 }
 
 type mutationMergeRepository struct {
+	remoteBranchDeletionRepository
 	MergeCommitAllowed, SquashMergeAllowed, RebaseMergeAllowed json.RawMessage
 	PullRequest                                                json.RawMessage
 }
@@ -136,7 +137,7 @@ func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base s
 	rules, _ := c.service.mergeRules(ctx, c.work, c.Base, base)
 	var data struct{ Repository mutationMergeRepository }
 	code := c.service.graphQLRead(ctx, c.work, c.Base, ",$number:Int!", "",
-		`mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
+		remoteBranchDeletionFields+` mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number) {
 			id `+pullRequestFields+mutationQueueFields+` commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
 		}`, map[string]any{"number": number}, &data)
 	if code != "" {
@@ -144,6 +145,10 @@ func (c *MutationCheckout) MergeSnapshot(ctx context.Context, number int, base s
 	}
 	pr, code := decodeMutationPR(data.Repository.PullRequest, number)
 	return MutationMergeSnapshot{pr, data.Repository, rules}, code
+}
+
+func (s MutationMergeSnapshot) RemoteBranchDeletionTarget(repository string) (id, defaultRef, code string) {
+	return s.wire.deletionTarget(repository)
 }
 
 type MutationMergeAuthority struct {

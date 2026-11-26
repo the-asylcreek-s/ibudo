@@ -205,6 +205,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					<-release
 					merged.Store(!deferred)
 					queued.Store(deferred)
+					if mode == "moved_remote_head" {
+						f.git("push", "--", f.remoteDir, newerOID+":refs/heads/topic")
+					}
 					switch mode {
 					case "immediate", "mismatched_merge_confirmation":
 						for _, field := range []string{"state", "merged", "headRefName", "headRefOid", "headRepository", "baseRefName"} {
@@ -230,9 +233,17 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					if !strings.Contains(body, "statusCheckRollup") { // Deferred reconciliation.
 						return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","pullRequest":{"baseRefName":"main","viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s}}}}`, queue, request))
 					}
+					defaultBranch := "main"
+					if mode == "default_remote_head" {
+						defaultBranch = "topic"
+					}
+					if !strings.Contains(body, "defaultBranchRef") {
+						t.Error("merge snapshot did not request the default branch")
+					}
 					pr := strings.TrimSuffix(f.fixturePR("OPEN"), "}}}}")
 					pr += fmt.Sprintf(`,"viewerCanEnableAutoMerge":true,"mergeQueue":%s,"mergeQueueEntry":null,"autoMergeRequest":%s,
-						"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}},"squashMergeAllowed":true}}}`, queue, request, f.oid)
+						"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":null}}]}},"squashMergeAllowed":true,
+						"id":"head-repo-node","owner":{"login":"fixture"},"defaultBranchRef":{"name":%q}}}}`, queue, request, f.oid, defaultBranch)
 					return fixtureHTTP(200, pr)
 				case r.URL.Path == "/graphql" && strings.Contains(body, "qualifiedName"):
 					if strings.Contains(body, "refs/heads/topic") {
@@ -245,14 +256,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					return fixtureHTTP(200, f.fixtureBranch(f.oid))
 				case r.URL.Path == "/graphql" && strings.Contains(body, "defaultBranchRef"):
 					deletionTargets.Add(1)
-					if mode == "moved_remote_head" {
-						f.git("push", "--", f.remoteDir, newerOID+":refs/heads/topic")
-					}
-					defaultBranch := "main"
-					if mode == "default_remote_head" {
-						defaultBranch = "topic"
-					}
-					return fixtureHTTP(200, fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":"fixture/project","id":"head-repo-node","owner":{"login":"fixture"},"defaultBranchRef":{"name":%q}}}}`, defaultBranch))
+					return fixtureHTTP(200, `{"data":{"repository":{"nameWithOwner":"fixture/project","id":"head-repo-node","owner":{"login":"fixture"},"defaultBranchRef":{"name":"main"}}}}`)
 				case r.URL.Path == "/graphql" && strings.Contains(body, "pullRequest(number"):
 					if resume || merged.Load() {
 						readbacks.Add(1)
@@ -375,8 +379,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 					f.git("for-each-ref", "refs/heads/topic") != "" || remoteHead() != "" {
 					t.Fatalf("cleanup after disconnect: %+v %+v, deletes=%d, remote head=%q", done, done.Result, deletes.Load(), remoteHead())
 				}
-				if deletionTargets.Load() != 1 || remoteHeadReads.Load() != 0 {
-					t.Fatalf("remote reads: metadata=%d tip=%d, want 1, 0", deletionTargets.Load(), remoteHeadReads.Load())
+				if deletionTargets.Load() != 0 || remoteHeadReads.Load() != 0 {
+					t.Fatalf("remote reads: metadata=%d tip=%d, want 0, 0", deletionTargets.Load(), remoteHeadReads.Load())
 				}
 			case "deferred":
 				if done.Result == nil || done.Result.Outcome != "queued" || deletes.Load() != 0 || done.CleanupCompleted != 0 {
@@ -403,6 +407,9 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 						status, wantOID = "skipped", newerOID
 					case "default_remote_head":
 						wantDeletes = 0
+						if deletionTargets.Load() != 0 {
+							t.Fatal("default branch guard did not use the merge snapshot")
+						}
 					case "unconfirmed_remote_delete":
 						code, message = "github_cleanup_remote_delete_failed", "Remote branch deletion was not confirmed. Refresh before retrying."
 					}
@@ -434,8 +441,8 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				h, repo = f.host("cleanup-restart", true)
 				scope.Repository = repo.Token
 				recovered := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
-				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 {
-					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d", recovered, recovered.Result, merges.Load(), deletes.Load())
+				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 1 {
+					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d metadata reads=%d", recovered, recovered.Result, merges.Load(), deletes.Load(), deletionTargets.Load())
 				}
 			}
 		})
