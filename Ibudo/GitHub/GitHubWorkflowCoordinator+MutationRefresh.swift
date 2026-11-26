@@ -201,32 +201,22 @@ extension GitHubProductionWorkflowCoordinator {
       await workflow.invalidateOwnerMutationProjections(
         binding: authority.binding, pullRequestID: authority.pullRequest?.id,
         operationID: invocation.operationID)
-      scheduleOwnerRefresh(checkout: repositoryID) {
-        guard !workflow.isTerminating else { return }
-        await workflow.refreshOwnerMutationProjections(
-          authority, appliedCreateHead: appliedCreateHead, refreshCurrent: switchTarget == nil)
-      }
     }
 
-    if refreshCheckout, !Task.isCancelled {
+    let shouldRefreshCheckout = refreshCheckout && !Task.isCancelled
+    if terminal || shouldRefreshCheckout {
       scheduleOwnerRefresh(checkout: repositoryID) { [weak self] in
-        guard let self else { return }
-        let originalTargetID = authority.workspaceTabID.flatMap { workflow.localTargets[$0] }
-        await self.refreshLocal(
-          authority, domains: [.branch, .status, .history],
-          operationID: invocation.operationID, requireCurrentGeneration: true)
-        let expectedRef = switchTarget?.fullRef ?? (appliedCreateHead == nil ? nil : authority.localFullRef)
-        guard let expectedRef, !Task.isCancelled, !workflow.isTerminating,
-          let tabID = authority.workspaceTabID,
-          let context = self.focusedRepoStore.model(for: tabID)?.state.resolvedContext,
-          context.repositoryID == repositoryID,
-          context.contextGeneration == authority.binding.contextGeneration,
-          GitHubWorkflowCoordinator.localIdentity(context.snapshot)?.fullRef == expectedRef,
-          let targetID = workflow.localTargets[tabID],
-          switchTarget != nil || targetID != originalTargetID,
-          await workflow.waitUntilTargetReady(targetID)
-        else { return }
-        _ = await workflow.refresh(targetID: targetID, recoverUnfinished: false)
+        let refreshProjections = terminal && !workflow.isTerminating
+        async let projections: Void? = refreshProjections
+          ? workflow.refreshOwnerMutationProjections(
+            authority, appliedCreateHead: appliedCreateHead, refreshCurrent: switchTarget == nil)
+          : nil
+        if shouldRefreshCheckout {
+          await self?.refreshOwnerCheckout(
+            invocation, workflow: workflow, switchTarget: switchTarget,
+            appliedCreateHead: appliedCreateHead)
+        }
+        _ = await projections
       }
     }
 
@@ -235,6 +225,30 @@ extension GitHubProductionWorkflowCoordinator {
     } else {
       await workflow.refreshOwnerOperations(checkout: repositoryID)
     }
+  }
+
+  private func refreshOwnerCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation,
+    workflow: GitHubWorkflowCoordinator, switchTarget: GitHubLocalRefIdentity?,
+    appliedCreateHead: GitHubHeadRefIdentity?
+  ) async {
+    let authority = invocation.authority
+    let originalTargetID = authority.workspaceTabID.flatMap { workflow.localTargets[$0] }
+    await refreshLocal(
+      authority, domains: [.branch, .status, .history],
+      operationID: invocation.operationID, requireCurrentGeneration: true)
+    let expectedRef = switchTarget?.fullRef ?? (appliedCreateHead == nil ? nil : authority.localFullRef)
+    guard let expectedRef, !Task.isCancelled, !workflow.isTerminating,
+      let tabID = authority.workspaceTabID,
+      let context = focusedRepoStore.model(for: tabID)?.state.resolvedContext,
+      context.repositoryID == authority.binding.localRepositoryID,
+      context.contextGeneration == authority.binding.contextGeneration,
+      GitHubWorkflowCoordinator.localIdentity(context.snapshot)?.fullRef == expectedRef,
+      let targetID = workflow.localTargets[tabID],
+      switchTarget != nil || targetID != originalTargetID,
+      await workflow.waitUntilTargetReady(targetID)
+    else { return }
+    _ = await workflow.refresh(targetID: targetID, recoverUnfinished: false)
   }
 
   private func scheduleOwnerRefresh(

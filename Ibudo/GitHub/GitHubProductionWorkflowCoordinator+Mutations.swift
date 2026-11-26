@@ -191,11 +191,19 @@ extension GitHubProductionWorkflowCoordinator {
     return .succeeded
   }
 
-  private func refreshMergePresentation(
+  func refreshMergePresentation(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
     formID: String, context: ActionContextSnapshot
   ) async {
-    let usesOwner = ownerMutation != nil && invocation.authority.binding.localRepositoryID.endpoint == .local
+    let repositoryID = invocation.authority.binding.localRepositoryID
+    if !GitHubEnvironmentScope.contains(repositoryID) {
+      return await GitHubEnvironmentScope.withRepository(
+        repositoryID, backend: await backendProvider(repositoryID)
+      ) {
+        await refreshMergePresentation(invocation, formID: formID, context: context)
+      }
+    }
+    let usesOwner = ownerMutation != nil && repositoryID.endpoint == .local
     async let liveChecks = usesOwner ? mergeSheetChecks(invocation.authority) : nil
     guard let authority = await invocation.prepare() else {
       guard !Task.isCancelled, contextIsCurrent(context) else { return }
