@@ -117,11 +117,12 @@ import Testing
     await destination.store.end()
   }
 
-  @Test(arguments: ["sameOwner", "relay", "changed"], [false, true])
+  @Test(arguments: ["sameOwner", "sameOwnerChanged", "relay", "changed"], [false, true])
   func managedCopyRoutesByOwnerAndPinsTheSource(mode: String, viewerIndependent: Bool) async throws
   {
-    let owner = ManagedCopyScript(changeAtFinalProbe: mode == "changed")
-    let targetOwner = mode == "sameOwner" ? "owner-a" : "owner-b"
+    let owner = ManagedCopyScript(
+      changeAtFinalProbe: mode == "changed", changeOnOwner: mode == "sameOwnerChanged")
+    let targetOwner = mode.hasPrefix("sameOwner") ? "owner-a" : "owner-b"
     let sourceResource = managedResource("source", owner: "owner-a")
     let targetResource = managedResource("target", owner: targetOwner)
     let size: Int64 = Int64(ManagedCopyScript.bytes.count)
@@ -160,7 +161,7 @@ import Testing
         try await registry.copyFile(.remote(file), to: .remote(path: "/dest", session: target))
       }
     }
-    if mode == "changed" {
+    if mode == "changed" || mode == "sameOwnerChanged" {
       await #expect(throws: SSHFileUploadError.sourceChanged) { try await copy() }
     } else {
       #expect(try await copy().bytes == size)
@@ -168,6 +169,9 @@ import Testing
     let events = await owner.events
     if mode == "sameOwner" {
       #expect(events == ["capture", "ssh.copy.begin", "ssh.upload.release"])
+    } else if mode == "sameOwnerChanged" {
+      #expect(events.prefix(3) == ["capture", "ssh.copy.begin", "ssh.upload.status"])
+      #expect(events.last == "ssh.upload.release")
     } else {
       #expect(
         events == [
@@ -350,10 +354,14 @@ private actor ManagedCopyScript {
   private let revision = String(repeating: "a", count: 64)
   private let id = "11111111-2222-3333-4444-555555555555"
   let changeAtFinalProbe: Bool
+  let changeOnOwner: Bool
   private(set) var events: [String] = []
   private(set) var body = Data()
 
-  init(changeAtFinalProbe: Bool) { self.changeAtFinalProbe = changeAtFinalProbe }
+  init(changeAtFinalProbe: Bool, changeOnOwner: Bool) {
+    self.changeAtFinalProbe = changeAtFinalProbe
+    self.changeOnOwner = changeOnOwner
+  }
 
   func read(_ data: Data) throws -> RemoteCapabilityFrame {
     struct Read: Decodable {
@@ -396,14 +404,15 @@ private actor ManagedCopyScript {
       #expect(args.source.sessionID == "helper-source")
       #expect(args.destination.connectionID == "target")
       #expect(args.revision == revision)
-      body = Self.bytes
-      state = "completed"
+      if !changeOnOwner { body = Self.bytes }
+      state = changeOnOwner ? "receiving" : "completed"
     } else {
       let args = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: data)
       #expect(args.connectionID == "target")
       #expect(args.generation == "generation")
       #expect(args.sessionID == "helper-target")
       switch method {
+      case "ssh.upload.status" where changeOnOwner: state = "failed"
       case "ssh.upload.append":
         #expect(args.offset == Int64(body.count))
         body.append(try #require(args.data))
@@ -419,6 +428,7 @@ private actor ManagedCopyScript {
     var receipt: [String: Any] = [
       "id": id, "state": state, "received": body.count, "expectedSize": Self.bytes.count,
     ]
+    if state == "failed" { receipt["error"] = "source_changed" }
     if state == "completed" {
       receipt["result"] = [
         "type": "result", "operationID": id, "bytes": body.count, "basename": "file.bin",

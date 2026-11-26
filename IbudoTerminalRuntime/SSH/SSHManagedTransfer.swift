@@ -218,7 +218,9 @@ struct SSHManagedTransfer: Sendable {
     switch status.state {
     case "unconfirmed": throw SSHFileUploadError.unconfirmed
     case "cancelled": throw SSHFileUploadError.cancelled
-    case "failed": throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
+    case "failed":
+      if status.error == "source_changed" { throw SSHFileUploadError.sourceChanged }
+      throw SSHFileUploadError.remote(status.error ?? "transfer_failed")
     case "starting", "receiving", "finalizing", "completed": break
     default: throw SSHFileUploadError.protocolFailure
     }

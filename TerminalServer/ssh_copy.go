@@ -13,6 +13,8 @@ import (
 	"ibudo-remote/sshclient"
 )
 
+var errSSHCopySourceChanged = &sshclient.UploadError{Code: "source_changed"}
+
 type sshTransferSession struct {
 	ConnectionID string `json:"connectionID"`
 	Generation   string `json:"generation"`
@@ -71,7 +73,7 @@ func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revisio
 		return result, errors.New(failure.Code)
 	}
 	if frame.MessageKind != "response" || decodeSSHRequest(frame.Payload, &result) != nil || result.Kind != "file" || result.Encoding != "base64" || result.Offset != offset || result.Size < 0 || len(result.Data) > count || result.Revision == "" || (revision != "" && result.Revision != revision) {
-		return result, errors.New("source_changed")
+		return result, errSSHCopySourceChanged
 	}
 	return result, nil
 }
@@ -101,7 +103,7 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 	validate := func(ctx context.Context) error {
 		read, err := readSSHCopyFile(ctx, reader, request.Path, request.Revision, 0, 1)
 		if err != nil || read.Size != request.Size {
-			return errors.New("source_changed")
+			return errSSHCopySourceChanged
 		}
 		if request.CollisionPolicy != "replace" {
 			return nil
@@ -176,7 +178,7 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 	for offset < size {
 		read, err := readSSHCopyFile(copyCtx, reader, sourcePath, revision, offset, int(min(int64(64*1024), size-offset)))
 		if err != nil || read.Size != size || len(read.Data) == 0 {
-			fail(errors.New("source_changed"))
+			fail(errSSHCopySourceChanged)
 			return
 		}
 		j.mu.Lock()
