@@ -26,7 +26,9 @@ extension GitHubWorkflowCoordinator {
         targetID: targetID, target: target)
       if recoverUnfinished {
         guard await prepareForSync(repositoryID: binding.repositoryID),
-          await recoverOwnerOperations(checkout: target.localRepositoryID)
+          try await trackedRead({
+            await self.recoverOwnerOperations(checkout: target.localRepositoryID)
+          })
         else {
           await reproject(targetID: targetID)
           finishActivity(

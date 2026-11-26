@@ -16,6 +16,9 @@ public struct ServerGitHubService: Sendable {
     "github.mutation.begin", "github.mutation.progress", "github.mutation.complete",
     "github.mutation.listUnfinished", "github.mutation.recover",
   ]
+  public static let recoveryMethods: Set<String> = [
+    "github.mutation.listUnfinished", "github.mutation.recover",
+  ]
   public static let mutationMethods = journalMethods.subtracting(["github.mutation.recover"])
   private let client: ServerServiceClient
   private let methods: Set<String>

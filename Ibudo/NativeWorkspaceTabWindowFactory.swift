@@ -271,7 +271,7 @@ func nativeGitHubPullRequestsProjection(
     createEligible: createEligible,
     requiresRemoteSelection: projection.requiresRemoteSelection,
     operationOwnership: projection.operationOwnership, checkoutProgress: projection.checkoutProgress,
-    forwardedActions: forwardedActions
+    forwardedActions: forwardedActions, supportsOwnerRecovery: projection.supportsOwnerRecovery
   )
 }
 

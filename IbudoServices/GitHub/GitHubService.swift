@@ -294,9 +294,13 @@ public struct GitHubService: Sendable {
     }
   }
 
-  public func createHeadObservation(repository: GitHubRepositoryID, fullRef: String) async throws
-    -> GitHubCreateHeadObservation
+  public func createHeadObservation(
+    repository: GitHubRepositoryID, fullRef: String, remote: String? = nil
+  ) async throws -> GitHubCreateHeadObservation
   {
+    if forwardedOwner != nil {
+      return try await forwardedHead(fullRef: fullRef, remote: remote, expected: repository)
+    }
     _ = try shortHeadRef(fullRef)
     let body = try await graphQL(
       host: repository.host, input: createHeadInput(repository: repository, fullRef: fullRef))

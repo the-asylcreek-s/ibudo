@@ -58,6 +58,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let operationOwnership: GitHubOperationOwnership?
   public let checkoutProgress: GitHubCheckoutProgress?
   public let forwardedActions: Set<ActionID>?
+  public let supportsOwnerRecovery: Bool
 
   public init(
     access: GitPanelPullRequestAccess,
@@ -77,7 +78,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     requiresRemoteSelection: Bool = false,
     operationOwnership: GitHubOperationOwnership? = nil,
     checkoutProgress: GitHubCheckoutProgress? = nil,
-    forwardedActions: Set<ActionID>? = nil
+    forwardedActions: Set<ActionID>? = nil, supportsOwnerRecovery: Bool = true
   ) {
     self.access = access
     self.repositoryTargetID = repositoryTargetID
@@ -97,6 +98,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.operationOwnership = operationOwnership
     self.checkoutProgress = checkoutProgress
     self.forwardedActions = forwardedActions
+    self.supportsOwnerRecovery = supportsOwnerRecovery
   }
 }
 
@@ -283,6 +285,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let listMessage: String?
   let isRefreshing: Bool
   let operationMessage: String?
+  let offersRecovery: Bool
   let checkoutProgress: GitHubCheckoutProgress?
   let operationOwnership: GitHubOperationOwnership?
   let showsCreate: Bool
@@ -323,6 +326,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     listMessage = projection.access == .ready ? Self.listMessage(projection.list) : nil
     isRefreshing = projection.list.isLoading
     checkoutProgress = projection.checkoutProgress
+    let offersRecovery = projection.supportsOwnerRecovery && projection.operationOwnership?.state == .unresolved
+    self.offersRecovery = offersRecovery
     operationMessage =
       projection.checkoutProgress.map {
         $0 == .running ? "Checking out pull request…" : "Cancelling checkout…"
@@ -331,7 +336,10 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         switch $0.state {
         case .active: "GitHub operation in progress…"
         case .persistingUnresolved, .deletingUnresolved: "Saving GitHub operation recovery…"
-        case .unresolved: "GitHub operation outcome is unresolved. Sync to recover."
+        case .unresolved:
+          offersRecovery
+            ? "GitHub operation outcome is unresolved. Sync to recover."
+            : "GitHub operation outcome is unresolved."
         case .applied: "GitHub operation applied."
         case .notApplied: "GitHub operation was not applied."
         }

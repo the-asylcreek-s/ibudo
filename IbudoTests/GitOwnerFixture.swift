@@ -19,6 +19,14 @@ actor GitOwnerFixture: ServerServiceTransport {
   private(set) var githubRequests: [String] = []
   private(set) var githubCloseOperations: [String] = []
   private var closedPullRequest = false
+  private(set) var githubCreateOperations: [String] = []
+  private var createRemoteURL: String?
+  private var recoveryPending = false
+  private(set) var recoveryRunning = false
+
+  func configureCreateRemote(_ url: String) { createRemoteURL = url }
+  func seedRecovery() { recoveryPending = true }
+  func finishRecovery() { recoveryPending = false }
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
@@ -228,17 +236,42 @@ actor GitOwnerFixture: ServerServiceTransport {
       ]]]]]
     case "github.pr.current":
       data = NSNull()
-    case "github.mutation.listUnfinished":
-      return ["operations": []]
+    case "github.pr.head":
+      XCTAssertEqual(payload["remote"] as? String, "origin")
+      return [
+        "repository": ["host": "github.com", "nameWithOwner": slug],
+        "headRepository": ["host": "github.com", "nameWithOwner": slug],
+        "headRef": try XCTUnwrap(payload["fullRef"]),
+        "data": ["repository": ["owner": ["__typename": "User", "login": identity.serverID],
+                                "ref": ["target": ["oid": oid]]]],
+      ]
+    case "github.mutation.listUnfinished", "github.mutation.recover":
+      if method == "github.mutation.recover" { recoveryRunning = recoveryPending }
+      let status: [String: Any] = [
+        "operationID": "recovery", "kind": "close", "phase": "dispatched", "revision": 2,
+        "running": recoveryPending && recoveryRunning, "published": false, "cleanupCompleted": 0,
+      ]
+      return method == "github.mutation.recover" ? status
+        : ["operations": recoveryPending ? [status] : []]
+
     case "github.mutation.begin":
       let operationID = try XCTUnwrap(payload["operationID"] as? String)
-      XCTAssertEqual(payload["kind"] as? String, "close")
-      XCTAssertEqual(payload["number"] as? Int, 7)
+      let kind = try XCTUnwrap(payload["kind"] as? String)
       XCTAssertEqual(payload["expectedRepository"] as? String, slug)
-      githubCloseOperations.append(operationID)
-      closedPullRequest = true
+      if kind == "create" {
+        let create = try XCTUnwrap(payload["create"] as? [String: Any])
+        XCTAssertEqual(create["headRemote"] as? String, "origin")
+        XCTAssertEqual(create["headRepository"] as? String, slug)
+        XCTAssertEqual(create["sourceRef"] as? String, "refs/heads/topic")
+        githubCreateOperations.append(operationID)
+      } else {
+        XCTAssertEqual(kind, "close")
+        XCTAssertEqual(payload["number"] as? Int, 7)
+        githubCloseOperations.append(operationID)
+        closedPullRequest = true
+      }
       return [
-        "operationID": operationID, "kind": "close", "phase": "finished", "revision": 2,
+        "operationID": operationID, "kind": kind, "phase": "finished", "revision": 2,
         "running": false, "published": false, "cleanupCompleted": 0,
         "result": ["outcome": "applied", "pullRequestNumber": 7],
       ]
@@ -333,6 +366,8 @@ actor GitOwnerFixture: ServerServiceTransport {
         } else {
           output = oid + "\n"
         }
+      case "remote" where args.contains("get-url"):
+        output = createRemoteURL.map { $0 + "\n" } ?? ""
       case "rev-list": output = "0\t0\n"
       default: break
       }

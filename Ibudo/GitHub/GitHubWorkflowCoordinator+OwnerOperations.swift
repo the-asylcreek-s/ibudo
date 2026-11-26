@@ -44,10 +44,12 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
+  var supportsOwnerRecovery: Bool {
+    forwardedMethods.map { ServerGitHubService.recoveryMethods.isSubset(of: $0) } ?? true
+  }
+
   func recoverOwnerOperations(checkout: GitRepositoryID) async -> Bool {
-    guard let ownerMutation, checkout.endpoint == .local,
-      forwardedMethods?.contains("github.mutation.recover") != false
-    else { return true }
+    guard let ownerMutation, checkout.endpoint == .local, supportsOwnerRecovery else { return true }
     do {
       let operations = try await ownerMutation.listUnfinished(checkout: checkout)
       guard !isTerminating, !Task.isCancelled else { return false }

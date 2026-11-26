@@ -134,14 +134,14 @@ extension GitHubProductionWorkflowCoordinator {
     defer { unregisterModalMutationOperation(invocation.operationID) }
     await lifecycleTestSeam.beforeModalMutationStart()
     let observer = createObserver(
-      root: validation.capture.repositoryID.root,
+      capture: validation.capture,
       repositories: session.remoteRepositories)
     let create = GitHubCreateService(
       executor: executor, gitRunner: gitRunner,
       operationQueue: operationQueue, operationCoordinator: operationCoordinator,
       observeLocal: { try await observer.observe(validation.capture) },
-      observeHead: { [service] in
-        try await service.createHeadObservation(repository: $0, fullRef: $1)
+      observeHead: { [service, remote = validation.capture.selectedRemoteName] repository, fullRef in
+        try await service.createHeadObservation(repository: repository, fullRef: fullRef, remote: remote)
       },
       readConsequence: { [service] in try await service.createConsequence($0) },
       refreshLocalTruth: { [weak self] _ in
@@ -216,15 +216,17 @@ extension GitHubProductionWorkflowCoordinator {
   }
 
   private func createObserver(
-    root: String,
+    capture: GitHubCreateLocalCapture,
     repositories: [String: GitHubRepositoryID]
   ) -> GitHubCreateLocalRepositoryObserver {
-    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self] name in
-      guard let expected = repositories[name],
-        let current = try await self?.remoteRepositoryID(name: name, root: root),
-        current == expected
-      else { return nil }
-      return current
+    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self, service] name in
+      guard let expected = repositories[name] else { return nil }
+      if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub != nil {
+        return try await service.forwardedHead(
+          fullRef: capture.headFullRef, remote: name, expected: expected).repositoryID
+      }
+      let current = try await self?.remoteRepositoryID(name: name, root: capture.repositoryID.root)
+      return current == expected ? current : nil
     }
   }
 
@@ -307,17 +309,10 @@ extension GitHubProductionWorkflowCoordinator {
     }
     do {
       let observer = createObserver(
-        root: authority.binding.localRepositoryID.root,
-        repositories: session.remoteRepositories)
+        capture: capture, repositories: session.remoteRepositories)
       let input = try await observer.observe(capture)
-      let liveHead: GitHubCreateHeadObservation
-      if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub != nil {
-        liveHead = try await service.forwardedHead(
-          fullRef: input.headFullRef, remote: capture.selectedRemoteName, expected: input.headRepositoryID)
-      } else {
-        liveHead = try await service.createHeadObservation(
-          repository: input.headRepositoryID, fullRef: input.headFullRef)
-      }
+      let liveHead = try await service.createHeadObservation(
+        repository: input.headRepositoryID, fullRef: input.headFullRef, remote: capture.selectedRemoteName)
       let create = GitHubCreateService(
         executor: executor, gitRunner: gitRunner,
         operationQueue: operationQueue, operationCoordinator: operationCoordinator,

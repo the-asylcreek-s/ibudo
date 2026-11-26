@@ -881,6 +881,7 @@ final class GitHubWorkflowCoordinator {
       operationOwnership: ownership, checkoutProgress: checkoutProgress[target.localRepositoryID],
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
+      supportsOwnerRecovery: supportsOwnerRecovery,
       accessFailure: accessFailures[target.localRepositoryID],
       remoteAvailable: remoteAvailableRepositories.contains(target.localRepositoryID))
     projectionDidChange()

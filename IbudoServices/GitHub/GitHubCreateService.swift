@@ -289,7 +289,10 @@ public final class GitHubCreateService: @unchecked Sendable {
   }
 
   private func revalidate(_ authorization: GitHubCreateAuthorization) async throws -> Bool {
-    guard try await consequenceExists(authorization) == false else { return false }
+    // The forwarded owner checks for duplicates before dispatching the create.
+    if GitHubEnvironmentScope.current?.remoteBackend?.forwardedGitHub == nil,
+      try await consequenceExists(authorization)
+    { return false }
     let local = try await observeLocal()
     let live = try await observeHead(
       authorization.input.headRepositoryID, authorization.input.headFullRef)
