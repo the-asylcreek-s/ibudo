@@ -58,7 +58,7 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-bootstrap-test-\(UUID().uuidString)", isDirectory: true)
     let configRootURL = root.appendingPathComponent("config", isDirectory: true)
-    let dbURL = root.appendingPathComponent("ibudo.sqlite")
+    let dbURL = root.appendingPathComponent("server.sqlite")
     let lines = InMemoryTraceLineSink()
     let traceRecorder = RuntimeTraceRecorder(lineSink: lines.enqueue)
 

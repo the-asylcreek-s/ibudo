@@ -51,10 +51,10 @@ Recent macOS logs showed `Ibudo[59719]` checked in, signaled ready, and terminat
 
 ## Runtime Database Evidence
 
-The production database exists at:
+The production database verified here is now named:
 
 ```text
-~/Library/Application Support/Ibudo/ibudo.sqlite
+~/Library/Application Support/Ibudo/server.sqlite
 ```
 
 SQLite verification:

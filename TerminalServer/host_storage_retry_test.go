@@ -14,7 +14,7 @@ import (
 func TestHostStorageRetryKeepsServerAndTerminal(t *testing.T) {
 	s := testServer(t)
 	s.id = "storage-retry"
-	path := filepath.Join(s.dir, "ibudo.sqlite")
+	path := filepath.Join(s.dir, "server.sqlite")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}

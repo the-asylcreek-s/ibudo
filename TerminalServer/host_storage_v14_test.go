@@ -92,7 +92,7 @@ func TestHostStorageV14LedgerFailureRollsBack(t *testing.T) {
 
 func v14Fixture(t *testing.T, version int) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "ibudo.sqlite")
+	path := filepath.Join(t.TempDir(), "server.sqlite")
 	if version == 0 {
 		return path
 	}

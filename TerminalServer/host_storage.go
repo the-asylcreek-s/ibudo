@@ -17,17 +17,19 @@ import (
 )
 
 const hostStorageSchemaVersion = 14
+const hostDatabaseFileName = "server.sqlite"
 
 type storageFailure string
 
 func (f storageFailure) Error() string { return string(f) }
 
 const (
-	errStorageUnavailable   storageFailure = "storage_unavailable"
-	errStorageBusy          storageFailure = "storage_busy"
-	errStorageSchemaTooOld  storageFailure = "storage_schema_too_old"
-	errStorageSchemaTooNew  storageFailure = "storage_schema_too_new"
-	errStorageInvalidLedger storageFailure = "storage_invalid_ledger"
+	errStorageUnavailable      storageFailure = "storage_unavailable"
+	errStorageBusy             storageFailure = "storage_busy"
+	errStorageSchemaTooOld     storageFailure = "storage_schema_too_old"
+	errStorageSchemaTooNew     storageFailure = "storage_schema_too_new"
+	errStorageInvalidLedger    storageFailure = "storage_invalid_ledger"
+	errStorageFilenameConflict storageFailure = "storage_filename_conflict"
 )
 
 func storageFailureCode(err error) string {
@@ -51,7 +53,7 @@ func hostDatabasePath(stateDir string, macStorage bool) string {
 	if macStorage {
 		stateDir = filepath.Dir(stateDir)
 	}
-	return filepath.Join(stateDir, "ibudo.sqlite")
+	return filepath.Join(stateDir, hostDatabaseFileName)
 }
 
 func newHostStorage(dir string, macStorage bool) *hostStorage {
@@ -137,6 +139,11 @@ func openHostDatabase(path, mode string) (*sql.DB, error) {
 }
 
 func (s *hostStorage) start() error {
+	if filepath.Base(s.databasePath) == hostDatabaseFileName {
+		if err := adoptLegacyHostDatabase(s.databasePath); err != nil {
+			return err
+		}
+	}
 	info, err := os.Stat(s.databasePath)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := s.create(""); !errors.Is(err, os.ErrExist) {
@@ -246,13 +253,7 @@ func (s *hostStorage) recoverBeforeTransaction(original os.FileInfo) error {
 		return err
 	}
 	defer file.Close()
-	const pendingByte = 0x40000000
-	const lockBytes = 512 // pending byte, reserved byte, and 510 shared bytes
-	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: pendingByte, Len: lockBytes}
-	if err := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock); err != nil {
-		if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EAGAIN) {
-			return errStorageBusy
-		}
+	if err := lockHostDatabaseFile(file); err != nil {
 		return err
 	}
 	locked, err := file.Stat()
@@ -268,6 +269,17 @@ func (s *hostStorage) recoverBeforeTransaction(original os.FileInfo) error {
 		return errStorageBusy
 	}
 	return s.recoverCorrupt()
+}
+
+func lockHostDatabaseFile(file *os.File) error {
+	const pendingByte = 0x40000000
+	const lockBytes = 512 // pending byte, reserved byte, and 510 shared bytes
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0, Start: pendingByte, Len: lockBytes}
+	err := syscall.FcntlFlock(file.Fd(), syscall.F_SETLK, &lock)
+	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EAGAIN) {
+		return errStorageBusy
+	}
+	return err
 }
 
 func inspectHostDatabase(tx *sql.Tx) (int, string, error) {

@@ -21,8 +21,8 @@ public struct DatabaseSummaryStore: Sendable {
     knownTables = Self.defaultKnownTables
   }
 
-  public init(viewerDatabase: AppDatabase) {
-    database = viewerDatabase
+  public init(clientDatabase: AppDatabase) {
+    database = clientDatabase
     knownTables = Self.viewerTables
   }
 

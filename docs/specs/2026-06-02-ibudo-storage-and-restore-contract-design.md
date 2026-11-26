@@ -20,7 +20,8 @@ Session restore preserves layout and intent, not live runtime state. Resetting s
 
 | Store | Path or owner | Owns |
 | --- | --- | --- |
-| SQLite | `~/Library/Application Support/Ibudo/ibudo.sqlite` | App-managed state, session restore, snippets, activity events, notifications, command usage, recent locations, Git/GitHub caches, file/search indexes. |
+| Server SQLite | `~/Library/Application Support/Ibudo/server.sqlite` | Host state, session restore, snippets, activity events, notifications, recent locations, and Git caches. |
+| Client SQLite | `~/Library/Application Support/Ibudo/client.sqlite` | Command usage, GitHub cache, and file search indexes. |
 | TOML | `~/.config/ibudo/config.toml` | User-editable app preferences, pane defaults, appearance settings, session restore settings, activity/notification limits, Ghostty config path, and Ibudo-owned terminal defaults. |
 | JSONC | `~/.config/ibudo/keymap.jsonc` | User-editable keymaps, shortcut overrides, disabled defaults, parameterized action bindings. |
 | Keychain | macOS Keychain | Secrets, credentials, tokens, and auth material owned by Ibudo. |

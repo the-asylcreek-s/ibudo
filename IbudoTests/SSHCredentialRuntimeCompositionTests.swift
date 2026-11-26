@@ -552,7 +552,7 @@ final class SSHCredentialRuntimeCompositionTests: XCTestCase {
       .appendingPathComponent("ssh-credential-runtime-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let result = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: directory.appendingPathComponent("ibudo.sqlite"))
+      pathResolver: .testing(databaseURL: directory.appendingPathComponent("server.sqlite"))
     ).bootstrap()
     addTeardownBlock { try? result.database.close() }
     return result

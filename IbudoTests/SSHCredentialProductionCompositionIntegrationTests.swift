@@ -14,7 +14,7 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "icp-\(UUID().uuidString.prefix(8))")
     let bootstrap = try DatabaseBootstrapper(
-      pathResolver: .testing(databaseURL: root.appendingPathComponent("ibudo.sqlite"))
+      pathResolver: .testing(databaseURL: root.appendingPathComponent("server.sqlite"))
     ).bootstrap()
     let usage = CommandUsageStore(database: bootstrap.database)
     try usage.recordUse(actionID: ActionID("interop.viewer"))
@@ -23,7 +23,7 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
     try bootstrap.database.close()
     let importRoot = root.appendingPathComponent("import", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
-    let source = importRoot.appendingPathComponent("ibudo.sqlite")
+    let source = importRoot.appendingPathComponent("server.sqlite")
     try FileManager.default.copyItem(at: bootstrap.databaseURL, to: source)
     try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: source.path)
     let sourceBytes = try Data(contentsOf: source)
@@ -32,17 +32,17 @@ final class SSHCredentialProductionCompositionIntegrationTests: XCTestCase {
       socketPath: importRoot.appendingPathComponent("server/socket").path, client: ownerClient)
     let launch = IbudoAppLaunch(localServer: local)
     try await launch.loadWorkspace(appDelegate: AppDelegate())
-    let viewerURL = importRoot.appendingPathComponent(ViewerDatabase.fileName)
-    let viewer = try AppDatabase.open(at: viewerURL)
-    defer { try? viewer.close() }
-    XCTAssertEqual(try CommandUsageStore(database: viewer)
+    let clientURL = importRoot.appendingPathComponent(ClientDatabase.fileName)
+    let clientDatabase = try AppDatabase.open(at: clientURL)
+    defer { try? clientDatabase.close() }
+    XCTAssertEqual(try CommandUsageStore(database: clientDatabase)
       .usageEntry(actionID: ActionID("interop.viewer"))?.useCount, 1)
-    XCTAssertFalse(try viewer.tableExists("ssh_credentials"))
+    XCTAssertFalse(try clientDatabase.tableExists("ssh_credentials"))
     XCTAssertEqual(try Data(contentsOf: source), sourceBytes)
     XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions]
       as? Int, 0o400)
     XCTAssertFalse(FileManager.default.fileExists(
-      atPath: root.appendingPathComponent("ibudo.sqlite.readiness.json").path))
+      atPath: root.appendingPathComponent("server.sqlite.readiness.json").path))
     XCTAssertFalse(FileManager.default.fileExists(
       atPath: owner.root.appendingPathComponent("storage-binding.json").path))
     let installation = try XCTUnwrap(IbudoApp.sshCredentialProductionComposition)

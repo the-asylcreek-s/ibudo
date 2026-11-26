@@ -224,7 +224,7 @@ struct FileSearchSnapshotCleanupSwiftPMTests {
     let directory = StorageTestFixture.temporaryDirectoryURL()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let url = directory.appendingPathComponent("ibudo.sqlite")
+    let url = directory.appendingPathComponent("server.sqlite")
     let database = try AppDatabase.open(at: url)
     defer { try? database.close() }
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)

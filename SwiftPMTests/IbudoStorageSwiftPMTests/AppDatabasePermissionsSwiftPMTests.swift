@@ -12,7 +12,7 @@ struct AppDatabasePermissionsSwiftPMTests {
     let files = FileManager.default
     try files.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: root) }
-    let url = root.appendingPathComponent("ibudo.sqlite")
+    let url = root.appendingPathComponent("server.sqlite")
     let paths = ["", "-wal", "-shm"].map { url.path + $0 }
 
     // Keep a connection alive so the legacy WAL and shared-memory files survive the reopen.

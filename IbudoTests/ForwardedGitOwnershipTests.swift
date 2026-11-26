@@ -271,10 +271,10 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     }
   }
 
-  func testForwardedGitHubCacheSeparatesIdenticalRepositoryKeysInOneViewerDatabase() async throws {
+  func testForwardedGitHubCacheSeparatesIdenticalRepositoryKeysInOneClientDatabase() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    let first = try await makeLocalGitFixture(ownerID: "book", viewerDatabase: database)
-    let second = try await makeLocalGitFixture(ownerID: "mini", viewerDatabase: database)
+    let first = try await makeLocalGitFixture(ownerID: "book", clientDatabase: database)
+    let second = try await makeLocalGitFixture(ownerID: "mini", clientDatabase: database)
     let firstCache = try XCTUnwrap(first.activateRemote().githubPersistence)
     let secondCache = try XCTUnwrap(second.activateRemote().githubPersistence)
     let checkout = GitRepositoryID(serverCanonicalRoot: "/repo")
@@ -655,7 +655,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
   fileprivate func makeLocalGitFixture(
     ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil, ownerReportsDirectory: Bool = false,
     ownerID: String = "mini", githubMethods: Set<String> = [], runtimeTrace: RuntimeTraceRecorder? = nil,
-    viewerDatabase: AppDatabase? = nil
+    clientDatabase: AppDatabase? = nil
   ) async throws -> LocalGitFixture {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = ServerIdentity(serverID: ownerID, epoch: "owner-process")
@@ -670,7 +670,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
       previewText: ownerPreviewText, githubMethods: githubMethods)
     let local = GitOwnerFixture(identity: viewer, file: "viewer.txt")
     let client = ServerServiceClient(transport: local)
-    let database = try viewerDatabase ?? StorageTestFixture.migratedDatabase()
+    let database = try clientDatabase ?? StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/local.sock", client: client),
       filesServices: .localFixture, configuration: nil,
@@ -696,7 +696,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
     servers.configureWorkspaceLoading(
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
-      viewerDatabase: database, adapter: { _ in terminal })
+      clientDatabase: database, adapter: { _ in terminal })
     let fixture = LocalGitFixture(
       runtime: runtime, local: local, remote: remote, owner: owner, viewer: viewer, terminal: terminal)
     try fixture.applyListing()

@@ -27,11 +27,11 @@ enum StorageLaunchBootstrap {
     }
   }
 
-  static func openViewer(
+  static func openClient(
     beside hostDatabaseURL: URL, hostGeneration: String? = nil, importLegacy: Bool = true,
     recorder: AppLifecycleRecording
   ) throws -> AppDatabase {
-    try ViewerDatabase.open(
+    try ClientDatabase.open(
       beside: hostDatabaseURL, hostGeneration: hostGeneration, importLegacy: importLegacy
     ) { backupURL in
       recorder.record(.storageBootstrapRecovered("database=client backup=\(backupURL.lastPathComponent)"))
@@ -40,16 +40,16 @@ enum StorageLaunchBootstrap {
 
   @MainActor
   static func recordOwnerSummary(
-    status: ServerStorageStatus, viewerDatabase: AppDatabase, recorder: AppLifecycleRecording
+    status: ServerStorageStatus, clientDatabase: AppDatabase, recorder: AppLifecycleRecording
   ) {
     do {
-      let viewer = try DatabaseSummaryStore(viewerDatabase: viewerDatabase).launchSummary()
+      let clientSummary = try DatabaseSummaryStore(clientDatabase: clientDatabase).launchSummary()
       let detail = [
         "schema_version=\(status.schemaVersion)",
         "applied_migrations=\(status.appliedMigrationVersions.count)",
         "tables=\(status.tableCount)",
-        "viewer_schema_version=\(viewer.schemaVersion)",
-        "viewer_tables=\(viewer.tableCount)",
+        "viewer_schema_version=\(clientSummary.schemaVersion)",
+        "viewer_tables=\(clientSummary.tableCount)",
       ].joined(separator: " ")
       if status.recovered == true {
         recorder.record(.storageBootstrapRecovered(detail))

@@ -20,10 +20,10 @@ This design cites:
 
 ## Decision
 
-Use a new `IbudoStorage` target backed by GRDB. Wire a narrow storage bootstrap into app launch so the real app database is created and migrated at:
+The original design used a new `IbudoStorage` target backed by GRDB and wired database bootstrap into app launch. The terminal server now owns that database at:
 
 ```text
-~/Library/Application Support/Ibudo/ibudo.sqlite
+~/Library/Application Support/Ibudo/server.sqlite
 ```
 
 This task should not implement structural session restore, activity logging, snippets, cache rebuilders, diagnostics UI, config loading, or keymap loading. It may create initial tables for those domains because they are already contractually owned by SQLite.
@@ -146,7 +146,7 @@ Tests should prove behavior with runtime evidence where possible:
 
 | Area | Evidence |
 | --- | --- |
-| Path resolution | Production path resolves to `~/Library/Application Support/Ibudo/ibudo.sqlite`; tests can inject temp paths. |
+| Path resolution | Production path resolves to `~/Library/Application Support/Ibudo/server.sqlite`; tests can inject temp paths. |
 | Fresh DB | Temp-path bootstrap creates the DB and all initial tables. |
 | Migration idempotence | Reopening an already migrated DB does not reapply migrations and keeps schema version stable. |
 | Summary | Summary reports schema version and row counts for known tables. |

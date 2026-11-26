@@ -244,9 +244,9 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
 
     let files = try Self.actualArtifacts(at: root)
     let artifactNames = String(describing: files.keys.sorted())
-    XCTAssertTrue(files.keys.contains("ibudo.sqlite"), artifactNames)
-    XCTAssertTrue(files.keys.contains("ibudo.sqlite-wal"), artifactNames)
-    XCTAssertTrue(files.keys.contains("ibudo.sqlite-shm"), artifactNames)
+    XCTAssertTrue(files.keys.contains("server.sqlite"), artifactNames)
+    XCTAssertTrue(files.keys.contains("server.sqlite-wal"), artifactNames)
+    XCTAssertTrue(files.keys.contains("server.sqlite-shm"), artifactNames)
     XCTAssertTrue(files.keys.contains("runtime.trace.ndjson"))
     for (name, data) in files {
       for forbidden in Self.fileForbiddenValues {

@@ -103,8 +103,8 @@ The runtime smoke test used `IbudoDebug`, not release `Ibudo`.
 - Debug trace under `/Users/asyl/Library/Logs/IbudoDebug/runtime.trace.ndjson`
   recorded `workspace.lifecycle.create`, `action.id = workspace.create`, and
   `storage.session.write` with `workspace_row_count = 2`.
-- Debug SQLite at
-  `/Users/asyl/Library/Application Support/IbudoDebug/ibudo.sqlite` contained:
+- The debug SQLite database, now at
+  `/Users/asyl/Library/Application Support/IbudoDebug/server.sqlite`, contained:
   - `session_workspaces`: `base` and `Workspace 2`,
   - `session_windows.selected_workspace_id`: the new workspace ID,
   - `session_workspace_tabs.workspace_id`: one tab scoped to `base` and one scoped to

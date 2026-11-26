@@ -10,7 +10,7 @@ struct DatabasePathResolverSwiftPMTests {
     let resolver = DatabasePathResolver.production()
     let url = try resolver.databaseURL()
 
-    #expect(url.lastPathComponent == "ibudo.sqlite")
+    #expect(url.lastPathComponent == "server.sqlite")
     #expect(url.deletingLastPathComponent().lastPathComponent == "Ibudo")
     #expect(url.path.contains("/Library/Application Support/"))
   }
@@ -20,7 +20,7 @@ struct DatabasePathResolverSwiftPMTests {
     let resolver = DatabasePathResolver.production(storageNamespace: "IbudoDebug")
     let url = try resolver.databaseURL()
 
-    #expect(url.lastPathComponent == "ibudo.sqlite")
+    #expect(url.lastPathComponent == "server.sqlite")
     #expect(url.deletingLastPathComponent().lastPathComponent == "IbudoDebug")
     #expect(url.path.contains("/Library/Application Support/"))
   }

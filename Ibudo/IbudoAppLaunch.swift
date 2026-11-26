@@ -92,10 +92,14 @@ final class IbudoAppLaunch {
     URL(fileURLWithPath: localServer.socketPath).deletingLastPathComponent().deletingLastPathComponent()
   }
 
+  private var hostDatabaseURL: URL {
+    storageRoot.appendingPathComponent(DatabasePathResolver.hostDatabaseFileName)
+  }
+
   func loadFixture(appDelegate: AppDelegate) {
     do {
-      let viewer = try StorageLaunchBootstrap.openViewer(
-        beside: storageRoot.appendingPathComponent("ibudo.sqlite"), importLegacy: false,
+      let clientDatabase = try StorageLaunchBootstrap.openClient(
+        beside: hostDatabaseURL, importLegacy: false,
         recorder: lifecycleRecorder)
       let activity = ServerActivityWriter(
         service: ServerActivityService(client: localServer.client), onFailure: { _ in })
@@ -103,7 +107,7 @@ final class IbudoAppLaunch {
         rows: SessionRowSnapshot(
           windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .now),
         serverSessionPersistence: nil, activityStore: activity, appDelegate: appDelegate,
-        viewerDatabase: viewer)
+        clientDatabase: clientDatabase)
     } catch {
       recordLaunchFailure(error)
     }
@@ -112,8 +116,12 @@ final class IbudoAppLaunch {
   func loadWorkspace(appDelegate: AppDelegate) async throws {
     let service = try await localOwner.sessionService()
     let status = try await ServerStorageStatus.read(client: service.client, owner: service.identity)
-    let viewerDatabase = try StorageLaunchBootstrap.openViewer(
-      beside: storageRoot.appendingPathComponent("ibudo.sqlite"),
+    // An older running owner can report ready while still using the legacy name.
+    guard FileManager.default.fileExists(atPath: hostDatabaseURL.path) else {
+      throw ManagedSSHServerBootstrap.SessionMethodsMissing()
+    }
+    let clientDatabase = try StorageLaunchBootstrap.openClient(
+      beside: hostDatabaseURL,
       hostGeneration: status.databaseGeneration, recorder: lifecycleRecorder)
     let credentialService = ServerSSHCredentialService(client: service.client, owner: service.identity)
     #if DEBUG
@@ -129,7 +137,7 @@ final class IbudoAppLaunch {
         ).finish(status: .failed)
       })
     StorageLaunchBootstrap.recordOwnerSummary(
-      status: status, viewerDatabase: viewerDatabase, recorder: lifecycleRecorder)
+      status: status, clientDatabase: clientDatabase, recorder: lifecycleRecorder)
     do {
       do {
         try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
@@ -146,9 +154,9 @@ final class IbudoAppLaunch {
         rows: viewState.load(committedRows),
         serverSessionPersistence: ServerSessionPersistence(
           service: service, revision: loaded.value.sessionRevision,
-          owner: .local(viewerDatabase: viewerDatabase), viewState: viewState,
+          owner: .local(clientDatabase: clientDatabase), viewState: viewState,
           committedRows: committedRows),
-        activityStore: activityStore, appDelegate: appDelegate, viewerDatabase: viewerDatabase,
+        activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
       if let owner = runtime?.settingsConfiguration {
@@ -180,7 +188,7 @@ final class IbudoAppLaunch {
 
   private func compose(
     rows: SessionRowSnapshot, serverSessionPersistence: ServerSessionPersistence?,
-    activityStore: any ActivityEventSink, appDelegate: AppDelegate, viewerDatabase: AppDatabase,
+    activityStore: any ActivityEventSink, appDelegate: AppDelegate, clientDatabase: AppDatabase,
     ownerService: ServerSessionService? = nil, status: ServerStorageStatus? = nil,
     loadedLayout: ServerServiceResult<ServerSessionService.ReadResult>? = nil,
     credentialService: ServerSSHCredentialService? = nil
@@ -295,8 +303,8 @@ final class IbudoAppLaunch {
       localServerStartup: localServerStartup,
       localBinding: localOwner,
       configuration: runtimeConfiguration,
-      database: viewerDatabase,
-      viewerDatabase: viewerDatabase,
+      database: clientDatabase,
+      clientDatabase: clientDatabase,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityStore,
       openSnippetEditor: { snippet in
@@ -377,7 +385,7 @@ final class IbudoAppLaunch {
     )
     initializedRuntime.installActivityDiagnostics(
       writer: diagnosticsRuntime.writer, restorePlan: restorePlan,
-      ownerService: ownerService, viewerDatabase: viewerDatabase)
+      ownerService: ownerService, clientDatabase: clientDatabase)
     workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
       selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
       tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
@@ -489,7 +497,7 @@ final class IbudoAppLaunch {
     }
     remoteServers.configureWorkspaceLoading(
       viewStateRoot: storageRoot,
-      configuration: configuration, trace: runtimeTraceRecorder, viewerDatabase: viewerDatabase)
+      configuration: configuration, trace: runtimeTraceRecorder, clientDatabase: clientDatabase)
     localServerStartup?.didBecomeReady = {
       sshProfileSearchRuntime.refresh()
       remoteServers.startObserving()
@@ -504,8 +512,8 @@ final class IbudoAppLaunch {
     var fileSearchCleanupTask: Task<Void, Never>?
     if !isRunningUnderXCTest, let databaseGeneration = status?.databaseGeneration {
       let cleanup = FileSearchSnapshotCleanup(
-        database: viewerDatabase, startedBefore: launchStartedAt)
-      let databaseURL = ViewerDatabase.url(beside: storageRoot.appendingPathComponent("ibudo.sqlite"))
+        database: clientDatabase, startedBefore: launchStartedAt)
+      let databaseURL = ClientDatabase.url(beside: hostDatabaseURL)
       fileSearchCleanupTask = Task.detached(priority: .background) {
         await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
       }

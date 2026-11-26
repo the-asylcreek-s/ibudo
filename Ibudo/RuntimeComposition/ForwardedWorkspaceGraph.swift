@@ -177,12 +177,12 @@ final class ForwardedWorkspaceGraph {
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
-    viewerDatabase: AppDatabase? = nil
+    clientDatabase: AppDatabase? = nil
   ) throws {
     serverID = service.serverID
     self.handshake = handshake
     serviceClient = service.client
-    githubPersistence = viewerDatabase.map {
+    githubPersistence = clientDatabase.map {
       GitHubRuntimePersistenceComposition.make(
         configuration, $0, installationID: handshake.cursor.identity.serverID,
         usesLegacyJournal: false)

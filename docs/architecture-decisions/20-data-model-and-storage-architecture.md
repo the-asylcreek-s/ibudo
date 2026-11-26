@@ -18,7 +18,8 @@ Storage split:
 | --- | --- | --- |
 | TOML | `~/.config/ibudo/config.toml` | App preferences and settings. |
 | JSONC | `~/.config/ibudo/keymap.jsonc` | Keymaps. |
-| SQLite | `~/Library/Application Support/Ibudo/ibudo.sqlite` | App-managed state, history, caches, indexes, session restore. |
+| Server SQLite | `~/Library/Application Support/Ibudo/server.sqlite` | Host state, history, snippets, and session restore. |
+| Client SQLite | `~/Library/Application Support/Ibudo/client.sqlite` | Command usage, GitHub cache, and file search indexes. |
 | Keychain | system keychain | Secrets and tokens. |
 | OSLog/files | system/app log locations | Verbose runtime logs and traces. |
 

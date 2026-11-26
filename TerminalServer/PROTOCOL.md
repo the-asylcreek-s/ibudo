@@ -290,11 +290,13 @@ replaced and leaves existing processes running.
 ### Workspace layout
 
 The server opens and migrates host storage under `owner.lock` before
-accepting connections. Standalone servers use `<state-dir>/ibudo.sqlite`.
-Mac GUI and login launchers use the existing `ibudo.sqlite` beside the
-namespace's server directory. A v12 database is backed up beside the
-original before the server commits v13. The viewer may still copy its
-legacy rows from the live database through one read-only import.
+accepting connections. Standalone servers use `<state-dir>/server.sqlite`.
+Mac GUI and login launchers use `server.sqlite` beside the namespace's server
+directory. On upgrade, the server moves the legacy `ibudo.sqlite` and its
+companion files to the new names. It refuses storage if both databases exist.
+A v12 database is backed up beside the original before the server commits v13.
+The GUI opens `client.sqlite` after the server reports storage is ready and can
+copy legacy rows from the live server database through one read-only import.
 
 `server.info` advertises `serverOwnedStorage: true` and the session methods.
 The local GUI requires this capability and `directOwnerGUI: true`.
@@ -406,10 +408,11 @@ missing row, category mismatch, or server-produced row returns
 
 Storage status reads the host database ledger and reports a fixed set of
 diagnostic tables. Optional counts include only tables present in the host
-database and exclude viewer cache tables. The app reads viewer counts
+database and exclude client cache tables. The app reads client counts
 locally. Startup storage failures return `storage_schema_too_old`,
-`storage_schema_too_new`, `storage_invalid_ledger`, `storage_busy`, or
-`storage_unavailable`.
+`storage_schema_too_new`, `storage_invalid_ledger`, `storage_filename_conflict`,
+`storage_busy`, or `storage_unavailable`. A filename conflict means an adoption
+destination already exists. Both files are preserved for inspection.
 Terminal-only operations remain available. A direct-owner status request retries
 failed storage startup in the running helper, including activity interruption
 repair. Terminal sessions keep running during that retry.

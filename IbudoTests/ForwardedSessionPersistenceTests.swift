@@ -16,13 +16,13 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
       replies: [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: 0)])
     let local = SessionPersistenceTransport(
       replies: [], identity: ServerIdentity(serverID: "viewer", epoch: "viewer-epoch"))
-    let viewerDB = try StorageTestFixture.migratedDatabase()
+    let clientDatabase = try StorageTestFixture.migratedDatabase()
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/ibudo-live-viewer.sock"),
-      filesServices: .localFixture, configuration: nil, database: viewerDB,
+      filesServices: .localFixture, configuration: nil, database: clientDatabase,
       serverSessionPersistence: ServerSessionPersistence(
         service: .init(client: .init(transport: local), identity: local.identity),
-        revision: "viewer", owner: .local(viewerDatabase: nil)),
+        revision: "viewer", owner: .local(clientDatabase: nil)),
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() })
     let runtime = RemoteServersRuntime(client: .init(transport: local)) { _, epoch in
       try await self.loadLayout(transport, expectedEpoch: epoch, liveLayout: true)
@@ -62,7 +62,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let remoteSubmissions = await transport.submissions
     XCTAssertEqual(remoteSubmissions.map(\.method), ["read", "read"])
     XCTAssertTrue(localSubmissions.isEmpty)
-    XCTAssertTrue(try SessionStore(database: viewerDB).currentSessionRows().windows.isEmpty)
+    XCTAssertTrue(try SessionStore(database: clientDatabase).currentSessionRows().windows.isEmpty)
   }
 
   func testIdenticalIDsUseIndependentRevisionsAndLeaveViewerRowsAlone() async throws {
@@ -82,19 +82,19 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     let listener = try listenOnViewerSocket(socketPath)
     defer { Darwin.close(listener) }
 
-    let viewerDB = try StorageTestFixture.migratedDatabase()
+    let clientDatabase = try StorageTestFixture.migratedDatabase()
     let viewerIdentity = ServerIdentity(serverID: "viewer", epoch: "viewer-epoch")
     let localServer = LocalServerService(socketPath: socketPath)
     let viewerWriter = ServerSessionPersistence(
       service: ServerSessionService(client: localServer.client, identity: viewerIdentity),
       revision: "viewer",
-      owner: .local(viewerDatabase: viewerDB))
+      owner: .local(clientDatabase: clientDatabase))
     let viewer = try RuntimeLaunchBootstrap.runtime(
       localServer: localServer, filesServices: .localFixture, configuration: nil,
-      database: viewerDB, sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      database: clientDatabase, sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       serverSessionPersistence: viewerWriter,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingSessionRestoreTerminalAdapter() },
-      localSnippetStore: SnippetStore(database: viewerDB))
+      localSnippetStore: SnippetStore(database: clientDatabase))
     // Use the viewer's actual local connection as in app composition, with scripted remote peers.
     viewer.remoteServers = RemoteServersRuntime(client: viewer.localServer.client) { _, epoch in
       try await self.loadLayout(
@@ -142,7 +142,7 @@ final class ForwardedSessionPersistenceTests: XCTestCase {
     XCTAssertFalse(
       viewerMethods.contains { $0.hasPrefix("session.") },
       "The local service received requests: \(viewerMethods)")
-    let viewerRows = try SessionStore(database: viewerDB).currentSessionRows()
+    let viewerRows = try SessionStore(database: clientDatabase).currentSessionRows()
     XCTAssertTrue(viewerRows.windows.isEmpty)
     XCTAssertTrue(viewerRows.workspaces.isEmpty)
     XCTAssertTrue(viewerRows.workspaceTabs.isEmpty)

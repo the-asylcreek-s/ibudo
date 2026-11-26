@@ -136,7 +136,7 @@ func testTreeWatchIgnoresIbudoWrites(t *testing.T, spell func(string) string) {
 
 	for _, path := range []string{
 		h.trace.path,
-		filepath.Join(filepath.Dir(state), "ibudo.sqlite-wal"),
+		filepath.Join(filepath.Dir(state), "server.sqlite-wal"),
 		filepath.Join(logs, "runtime.trace.ndjson"),
 	} {
 		if err := os.WriteFile(path, nil, 0600); err != nil {

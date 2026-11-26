@@ -88,7 +88,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
     let directory = StorageTestFixture.temporaryDirectoryURL()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = directory.appendingPathComponent("ibudo.sqlite")
+    let databaseURL = directory.appendingPathComponent("server.sqlite")
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     try seedVersionFiveRows(database)
@@ -265,7 +265,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
     let directory = StorageTestFixture.temporaryDirectoryURL()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let databaseURL = directory.appendingPathComponent("ibudo.sqlite")
+    let databaseURL = directory.appendingPathComponent("server.sqlite")
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     try seedVersionFiveRows(database)

@@ -216,9 +216,9 @@ User-reported accepted behavior:
 - nvim-in-tmux edge movement falls through to tmux movement.
 - tmux edge movement falls through to adjacent Ibudo pane movement.
 
-Local trace and activity DB corroboration from
-`/Users/asyl/Library/Logs/IbudoDebug/runtime.trace.ndjson` and
-`/Users/asyl/Library/Application Support/IbudoDebug/ibudo.sqlite`:
+The local trace at `/Users/asyl/Library/Logs/IbudoDebug/runtime.trace.ndjson` and
+the activity database, now at
+`/Users/asyl/Library/Application Support/IbudoDebug/server.sqlite`, corroborated:
 
 - `2026-07-05T23:15:46.557Z` and `2026-07-05T23:15:54.778Z` recorded
   `navigation.handled.nvim_split` for `nvim-55204-114189222`.

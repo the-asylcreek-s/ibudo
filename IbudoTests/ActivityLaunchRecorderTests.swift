@@ -175,8 +175,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
   func testRecoveryDraftRecordsMovedDatabaseMetadata() {
     let occurredAt = Date(timeIntervalSince1970: 1_760_000_004)
     let record = DatabaseRecoveryRecord(
-      originalDatabaseURL: URL(fileURLWithPath: "/tmp/ibudo.sqlite"),
-      movedDatabaseURL: URL(fileURLWithPath: "/tmp/recovered/ibudo.sqlite"),
+      originalDatabaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
+      movedDatabaseURL: URL(fileURLWithPath: "/tmp/recovered/server.sqlite"),
       metadataURL: URL(fileURLWithPath: "/tmp/recovered/ibudo.meta.json"),
       reason: "schema mismatch",
       createdAt: Date(timeIntervalSince1970: 1_759_999_900)
@@ -199,10 +199,10 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.traceID, "startup-trace")
     XCTAssertEqual(draft.spanID, "storage-span")
     let expectedMetadata: [String: ActivityMetadataValue] = [
-      "original_path": .string("/tmp/ibudo.sqlite"),
-      "source_name": .string("/tmp/ibudo.sqlite"),
+      "original_path": .string("/tmp/server.sqlite"),
+      "source_name": .string("/tmp/server.sqlite"),
       "destination_name": .string(record.movedDatabaseURL.path),
-      "moved_path": .string("/tmp/recovered/ibudo.sqlite"),
+      "moved_path": .string("/tmp/recovered/server.sqlite"),
       "metadata_path": .string("/tmp/recovered/ibudo.meta.json"),
       "reason": .string("schema mismatch"),
     ]
@@ -506,7 +506,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
 
     let storage = DatabaseBootstrapResult(
       database: database,
-      databaseURL: URL(fileURLWithPath: "/tmp/ibudo.sqlite"),
+      databaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
       schemaVersion: 3,
       appliedMigrations: [],
       pendingMigrations: [],
@@ -534,7 +534,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     let store = ActivityEventStore(database: database)
     let storage = DatabaseBootstrapResult(
       database: database,
-      databaseURL: URL(fileURLWithPath: "/tmp/ibudo.sqlite"),
+      databaseURL: URL(fileURLWithPath: "/tmp/server.sqlite"),
       schemaVersion: 3,
       appliedMigrations: [],
       pendingMigrations: [],
