@@ -94,8 +94,9 @@ final class IbudoAppLaunch {
 
   func loadFixture(appDelegate: AppDelegate) {
     do {
-      let viewer = try ViewerDatabase.open(
-        beside: storageRoot.appendingPathComponent("ibudo.sqlite"), importLegacy: false)
+      let viewer = try StorageLaunchBootstrap.openViewer(
+        beside: storageRoot.appendingPathComponent("ibudo.sqlite"), importLegacy: false,
+        recorder: lifecycleRecorder)
       let activity = ServerActivityWriter(
         service: ServerActivityService(client: localServer.client), onFailure: { _ in })
       try compose(
@@ -111,9 +112,9 @@ final class IbudoAppLaunch {
   func loadWorkspace(appDelegate: AppDelegate) async throws {
     let service = try await localOwner.sessionService()
     let status = try await ServerStorageStatus.read(client: service.client, owner: service.identity)
-    let viewerDatabase = try ViewerDatabase.open(
+    let viewerDatabase = try StorageLaunchBootstrap.openViewer(
       beside: storageRoot.appendingPathComponent("ibudo.sqlite"),
-      hostGeneration: status.databaseGeneration)
+      hostGeneration: status.databaseGeneration, recorder: lifecycleRecorder)
     let credentialService = ServerSSHCredentialService(client: service.client, owner: service.identity)
     #if DEBUG
       try await SSHSecretInsertionUIEvidenceHarness.prepareStorage(service: credentialService)

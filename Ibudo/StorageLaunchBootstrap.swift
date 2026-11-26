@@ -27,6 +27,17 @@ enum StorageLaunchBootstrap {
     }
   }
 
+  static func openViewer(
+    beside hostDatabaseURL: URL, hostGeneration: String? = nil, importLegacy: Bool = true,
+    recorder: AppLifecycleRecording
+  ) throws -> AppDatabase {
+    try ViewerDatabase.open(
+      beside: hostDatabaseURL, hostGeneration: hostGeneration, importLegacy: importLegacy
+    ) { backupURL in
+      recorder.record(.storageBootstrapRecovered("database=viewer backup=\(backupURL.lastPathComponent)"))
+    }
+  }
+
   @MainActor
   static func recordOwnerSummary(
     status: ServerStorageStatus, viewerDatabase: AppDatabase, recorder: AppLifecycleRecording
