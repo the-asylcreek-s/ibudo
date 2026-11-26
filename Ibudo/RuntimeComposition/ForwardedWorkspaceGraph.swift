@@ -32,6 +32,7 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  lazy var managedSSHService = ServerSSHService(client: serviceClient)
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
   var githubDidChange: @MainActor () -> Void = {}
@@ -837,7 +838,8 @@ final class ForwardedWorkspaceGraph {
     guard CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.isSubset(
       of: handshake.info.methods)
     else { return }
-    let service = ServerSSHService(client: serviceClient)
+    let service = managedSSHService
+    terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in

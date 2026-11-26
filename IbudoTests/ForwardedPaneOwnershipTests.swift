@@ -694,11 +694,108 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)
   }
 
+  func testManagedCopyCapturesAnUndisplayedWorkspaceAndRejectsAReplacedGraph() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let resource = OwnerPaneService.persistedResource(owner: identity)
+    let hidden = WorkspaceID("hidden")
+    let tabA = WorkspaceTabID("tab-a")
+    let tabB = WorkspaceTabID("tab-b")
+    let paneA = PaneContentID("pane-a")
+    let paneB = PaneContentID("pane-b")
+    let profile = try SSHProfile(
+      id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+    let context = SSHTerminalPaneContext(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
+    let rows = try SessionRestoreFixture.rows(
+      workspaceRows: [
+        SessionRestoreFixture.workspaceRow(id: .init("base"), isDefault: true),
+        SessionRestoreFixture.workspaceRow(id: hidden, position: 2, selectedTabID: tabB),
+      ],
+      tabs: [
+        SessionRestoreFixture.tabPayload(id: tabA, focusedPaneID: paneA),
+        SessionRestoreFixture.tabPayload(id: tabB, focusedPaneID: paneB),
+      ],
+      tabWorkspaceIDs: [.init("base"), hidden],
+      panes: [
+        SessionRestoreFixture.panePayload(id: paneA, tabID: tabA),
+        SessionRestoreFixture.panePayload(
+          id: paneB, tabID: tabB, kind: .sshTerminal, terminalContext: nil,
+          sshTerminalContext: context),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(tabID: tabA, paneIDs: [paneA], slotIDs: ["shown"]),
+        SessionRestoreFixture.layoutPayload(tabID: tabB, paneIDs: [paneB], slotIDs: ["hidden"]),
+      ])
+    let viewer = ViewerPaneService()
+    let localServer = LocalServerService(
+      socketPath: "/nonexistent-wb-test.sock", client: .init(transport: viewer))
+    let local = try makeLocal(
+      SessionRestoreFixture.validTwoTabRows(), service: viewer, localServer: localServer)
+    XCTAssertNotNil(local.workspaceStore.workspace(containingPaneContentID: paneB))
+    let owner = OwnerPaneService(rows: rows, readyHelper: true)
+    let graph = try makeGraph(await load(owner))
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    XCTAssertNotEqual(graph.workspaceStore.selectedWorkspaceID, hidden)
+    XCTAssertNil(graph.terminalRuntimeRegistry.managedSSHResource(for: paneB))
+    let endpoints = try await graph.managedSSHCopyInventory.endpoints()
+    XCTAssertEqual(endpoints.map(\.paneID), [paneB])
+    XCTAssertEqual(endpoints.first?.owner, identity)
+    XCTAssertEqual(endpoints.first?.label, "Fixture owner")
+    XCTAssertEqual(endpoints.first?.state, .ready)
+    let capture = try await graph.managedSSHCopyInventory.capture(paneB)
+    let data = Data((0..<71_000).map { UInt8(truncatingIfNeeded: $0) })
+    let root = makeViewStateRoot()
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appending(path: "upload.bin")
+    try data.write(to: file)
+    let reader = SSHFileCopyReader.local(try SSHLocalUploadFile.capture(file))
+    let first = try await capture.upload(reader, to: "/remote")
+    XCTAssertEqual(first.path, "/remote/upload.bin")
+    XCTAssertSuccess(
+      graph.dispatch(
+        ActionRequest(
+          id: "workspace.select", payload: ["workspace_id": .string(hidden.rawValue)])))
+    XCTAssertEqual(graph.workspaceStore.selectedWorkspaceID, hidden)
+    let second = try await capture.upload(reader, to: "/remote")
+    XCTAssertEqual(second.bytes, Int64(data.count))
+    let uploaded = await owner.completedUploads
+    XCTAssertEqual(uploaded, [data, data])
+    let calls = [
+      "ssh.upload.begin", "ssh.upload.append", "ssh.upload.append", "ssh.upload.append",
+      "ssh.upload.commit", "ssh.upload.release",
+    ]
+    let uploads = await owner.uploads
+    XCTAssertEqual(uploads, calls + calls)
+
+    graph.retire()
+    let replacement = OwnerPaneService(rows: rows, epoch: "new-epoch", readyHelper: true)
+    let replacementGraph = try makeGraph(await load(replacement))
+    defer { replacementGraph.retire() }
+    XCTAssertEqual(replacementGraph.serverID, graph.serverID)
+    let replacementBefore = await replacement.methods
+    let retiredBefore = await owner.methods
+    do {
+      _ = try await capture.upload(reader, to: "/remote")
+      XCTFail("Retired graph accepted a copy")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .staleSession)
+    }
+    let replacementAfter = await replacement.methods
+    let retiredAfter = await owner.methods
+    let viewerCalls = await viewer.methods
+    XCTAssertEqual(replacementAfter, replacementBefore)
+    XCTAssertEqual(retiredAfter, retiredBefore)
+    XCTAssertEqual(viewerCalls.filter { $0 != "server.info" }, [])
+  }
+
   private func makeLocal(
-    _ rows: SessionRowSnapshot, service: ViewerPaneService = ViewerPaneService()
+    _ rows: SessionRowSnapshot, service: ViewerPaneService = ViewerPaneService(),
+    localServer: LocalServerService? = nil
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture, configuration: nil,
+      localServer: localServer, filesServices: .localFixture, configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: .init(transport: service)),
@@ -789,198 +886,5 @@ private actor ViewerPaneService: ServerServiceTransport {
     let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
     methods.append(try XCTUnwrap(call["method"] as? String))
     throw ServerServiceError.unsupported
-  }
-}
-
-actor OwnerPaneService: ServerServiceTransport {
-  static let profileID = UUID()
-  static let connectionID = UUID().uuidString
-  static let generation = UUID().uuidString
-  let identity: ServerIdentity
-  private(set) var methods: [String] = []
-  let layout: SessionPersistenceTransport
-  private(set) var connected = 0
-  private(set) var closed = 0
-  private(set) var connectionReads = 0
-  private(set) var profileReads = 0
-  private let listsProfiles: Bool
-  private var omittedMethods: Set<String>
-
-  private struct Operation {
-    let method: String
-    var input = Data()
-    var output: Data?
-  }
-  private var operations: [String: Operation] = [:]
-  private var connection: ServerSSHConnectionResource?
-  private let pauseCloseReply: Bool
-  private let liveLayout: Bool
-  private var closeReply: CheckedContinuation<Void, Never>?
-  var hasHeldCloseReply: Bool { closeReply != nil }
-
-  init(
-    rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
-    listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch"
-  ) {
-    identity = ServerIdentity(serverID: "remote-owner", epoch: epoch)
-    self.listsProfiles = listsProfiles
-    self.omittedMethods = omittedMethods
-    self.pauseCloseReply = pauseCloseReply
-    self.liveLayout = liveLayout
-    let replies =
-      [.layout("initial", ServerSessionSnapshot(rows: rows), resetCounter: liveLayout ? 0 : nil)]
-      + (1...20).map { SessionPersistenceTransport.Reply.mutation("layout-\($0)") }
-    layout = SessionPersistenceTransport(replies: replies, identity: identity)
-  }
-
-  func omitCloseAndConnect() { omittedMethods.formUnion(["ssh.close", "ssh.connect"]) }
-
-  func advertiseClose() { omittedMethods.remove("ssh.close") }
-
-  func resumeCloseReply() {
-    closeReply?.resume()
-    closeReply = nil
-  }
-
-  static func info(liveLayout: Bool = false) -> [String: Any] {
-    [
-      "hostname": "owner", "home": "/owner", "os": "darwin", "hostDefaults": true,
-      "sessionLayoutCleanup": liveLayout,
-      "methods": Array(
-        ServerSessionService.methods.union([
-          "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
-          "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
-          "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-          "ssh.tools.read", "ssh.connect", "ssh.close",
-        ])),
-    ]
-  }
-
-  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
-    let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
-    let method = try XCTUnwrap(call["method"] as? String)
-    methods.append(method)
-    if method.hasPrefix("session.") || method == "changes.wait" {
-      return try await layout.exchange(request, timeout: timeout)
-    }
-
-    let result: [String: Any]
-    if method == "server.info" {
-      var info = Self.info(liveLayout: liveLayout)
-      var advertised = Set(info["methods"] as? [String] ?? [])
-      if listsProfiles {
-        advertised.formUnion(["ssh.profiles.list", "ssh.profiles.update"])
-      }
-      info["methods"] = Array(advertised.subtracting(omittedMethods))
-      result = info
-    } else {
-      XCTAssertEqual(
-        call["identity"] as? [String: String],
-        ["serverID": identity.serverID, "epoch": identity.epoch])
-      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
-      switch method {
-      case "ssh.connections.read":
-        connectionReads += 1
-        XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
-        XCTAssertEqual(payload["generation"] as? String, connection?.generation)
-        result = try snapshot()
-      case "ssh.exchange.begin":
-        let id = UUID().uuidString
-        let operation = Operation(method: try XCTUnwrap(payload["method"] as? String))
-        operations[id] = operation
-        result = receipt(id, operation)
-      default:
-        let id = try XCTUnwrap(payload["id"] as? String)
-        var operation = try XCTUnwrap(operations[id])
-        switch method {
-        case "ssh.exchange.append":
-          operation.input.append(
-            try XCTUnwrap(
-              Data(base64Encoded: try XCTUnwrap(payload["data"] as? String))))
-          operations[id] = operation
-          result = receipt(id, operation)
-        case "ssh.exchange.submit":
-          if operation.method == "ssh.connect" {
-            let saved = await layout.submissions.last?.snapshot?.paneTabs
-            XCTAssertTrue(
-              saved?.contains {
-                $0.payload.contains("pendingServerConnection") && $0.payload.contains(id)
-              } == true)
-          }
-          operation.output = try submit(id, operation)
-          operations[id] = operation
-          result = receipt(id, operation)
-        case "ssh.exchange.status":
-          result = receipt(id, operation)
-        case "ssh.exchange.page":
-          let output = try XCTUnwrap(operation.output)
-          if pauseCloseReply, operation.method == "ssh.close" {
-            await withCheckedContinuation { closeReply = $0 }
-          }
-          result = [
-            "id": id, "offset": 0, "size": output.count, "data": output.base64EncodedString(),
-          ]
-        case "ssh.exchange.release":
-          operations[id] = nil
-          result = receipt(id, operation)
-        default:
-          throw ServerServiceError.unsupported
-        }
-      }
-    }
-    return try serviceResponse(call, owner: identity, result: result)
-  }
-
-  private func submit(_ id: String, _ operation: Operation) throws -> Data {
-    let input = try jsonObject(operation.input)
-    switch operation.method {
-    case "ssh.profiles.read", "ssh.profiles.list":
-      let profile = try SSHProfile(
-        id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
-        address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
-      if operation.method == "ssh.profiles.list" {
-        return try JSONEncoder().encode(SSHProfileReadResult.valid(profile)) + Data([10])
-      }
-      profileReads += 1
-      XCTAssertEqual(input["id"] as? String, Self.profileID.uuidString)
-      return try JSONSerialization.data(withJSONObject: [
-        "profile": JSONSerialization.jsonObject(
-          with: JSONEncoder().encode(
-            SSHProfileReadResult.valid(profile)))
-      ])
-    case "ssh.connect":
-      XCTAssertEqual(input["profileID"] as? String, Self.profileID.uuidString)
-      XCTAssertEqual(input["expectedRevision"] as? Int, 1)
-      XCTAssertNil(input["environment"])
-      XCTAssertNil(input["executable"])
-      connected += 1
-      connection = ServerSSHConnectionResource(
-        owner: identity, connectionID: Self.connectionID, generation: Self.generation,
-        terminalID: "ssh-\(Self.connectionID)", profileID: Self.profileID.uuidString,
-        profileRevision: 1,
-        operationID: id)
-    case "ssh.close":
-      XCTAssertEqual(input["connectionID"] as? String, connection?.connectionID)
-      XCTAssertEqual(input["generation"] as? String, connection?.generation)
-      closed += 1
-    default:
-      throw ServerServiceError.unsupported
-    }
-    return try JSONSerialization.data(withJSONObject: snapshot())
-  }
-
-  private func snapshot() throws -> [String: Any] {
-    [
-      "resource": try JSONSerialization.jsonObject(
-        with: JSONEncoder().encode(XCTUnwrap(connection))),
-      "state": closed == 0 ? "connected" : "disconnected", "closed": closed != 0,
-    ]
-  }
-
-  private func receipt(_ id: String, _ op: Operation) -> [String: Any] {
-    [
-      "id": id, "state": op.output == nil ? "staging" : "completed", "received": op.input.count,
-      "size": op.output?.count ?? 0, "revision": 1,
-    ]
   }
 }
