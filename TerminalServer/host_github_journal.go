@@ -150,6 +150,10 @@ func (r *githubMutationRequest) normalize() bool {
 }
 
 func (i *githubMutationIntent) normalize(host, kind string) bool {
+	// The worker fills the remote head target from its own merge snapshot.
+	if i.Cleanup.RemoteHeadRepositoryID != "" || i.Cleanup.RemoteHeadDefaultRef != "" {
+		return false
+	}
 	var ok bool
 	if i.HeadRepository != "" {
 		_, i.HeadRepository, ok = normalizeGitHubJournalRepository(host, i.HeadRepository)
