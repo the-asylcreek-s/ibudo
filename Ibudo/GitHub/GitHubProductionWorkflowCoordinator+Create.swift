@@ -162,7 +162,7 @@ extension GitHubProductionWorkflowCoordinator {
         await self.runtimeProvider()?.gitHubWorkflowCoordinator
           .refreshMutationProjections(
             invocation.authority, appliedCreateHead: head)
-      })
+      }, ownerMutation: ownerMutation)
     await invocation.publishOperationState()
     let result = await create.submit(
       validation.authorization, title: form.title,
@@ -170,13 +170,27 @@ extension GitHubProductionWorkflowCoordinator {
       metadata: GitHubCreatePullRequestMetadata(
         reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
         labelNames: form.labelNames),
-      operationID: invocation.operationID)
+      operationID: invocation.operationID, baseObjectID: form.baseBranch?.objectID)
+    if ownerMutation != nil, repositoryID.endpoint == .local,
+      let workflow = runtimeProvider()?.gitHubWorkflowCoordinator
+    {
+      await workflow.refreshOwnerOperations(checkout: repositoryID)
+      if result.outcome == .notApplied {
+        await workflow.refreshMutationProjections(invocation.authority)
+      }
+    }
     if result.formDisposition == .clear {
       createSessions.removeValue(forKey: formID)
+    } else if let ownerMutation, repositoryID.endpoint == .local,
+      await ownerMutation.hasPending(invocation.authority.binding.repositoryID, checkout: repositoryID)
+    {
+      createSessions[formID]?.ownerRetry = true
     } else {
+      createSessions[formID]?.ownerRetry = false
       invalidateCreateValidation(formID: formID)
     }
-    return mapCreateResult(result)
+    let mapped = mapCreateResult(result)
+    return createSessions[formID]?.ownerRetry == true ? Self.ownerReceiptPending(mapped) : mapped
   }
 
   private func createCapture(
@@ -379,6 +393,8 @@ extension GitHubProductionWorkflowCoordinator {
     terminationBlocked: Bool = false,
     formDisposition: GitHubCreateFormDisposition
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    if failure == .ownerUpgradeRequired { return ownerUpgradeRequired() }
+    if failure == .ownerOperationExcluded { return mutationExcluded() }
     let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
     if failure == nil, !terminationBlocked, classified == .applied,
       formDisposition == .clear
@@ -393,12 +409,21 @@ extension GitHubProductionWorkflowCoordinator {
             reason: reason, diagnosticCode: "github_create_rejected")),
         outcome: classified, diagnosticCode: "github_create_rejected")
     }
+    if case .ownerMetadataIncomplete(let message) = failure, classified == .applied {
+      return .init(
+        dispatchResult: .unavailable(ActionUnavailable(
+          reason: message.flatMap { $0.isEmpty ? nil : $0 }
+            ?? "The pull request was created, but GitHub did not apply all metadata.",
+          diagnosticCode: "github_create_metadata_incomplete")),
+        outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
+    }
     if case .metadataUpdateFailed(let message) = failure, classified == .applied {
       return .init(
         dispatchResult: .unavailable(
           ActionUnavailable(
             reason:
-              "The pull request was created, but GitHub did not apply all metadata. \(message)",
+              ["The pull request was created, but GitHub did not apply all metadata.", message]
+                .filter { !$0.isEmpty }.joined(separator: " "),
             diagnosticCode: "github_create_metadata_incomplete")),
         outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }

@@ -1,0 +1,134 @@
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+
+extension GitHubWorkflowCoordinator {
+  func isOwnerFormRetry(_ request: ActionRequest, targetID: String) -> Bool {
+    guard request.id == "github.create_pull_request" || request.id == "github.merge_pull_request",
+      case .string(let formID) = request.payload["form_id"]
+    else { return false }
+    return executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID) != nil
+  }
+
+  func ownerOwnership(
+    checkout: GitRepositoryID, repository: GitHubRepositoryID
+  ) -> GitHubOperationOwnership? {
+    guard let operation = ownerUnfinished[checkout]?.first else { return nil }
+    return try? GitHubOperationOwnership(
+      repositoryID: repository, operationID: operation.operationID,
+      kind: operation.kind, state: .unresolved)
+  }
+
+  func restoreOwnerOperations(targetID: String) async {
+    guard !isTerminating, let target = targets[targetID], let ownerMutation,
+      target.localRepositoryID.endpoint == .local,
+      let operations = try? await ownerMutation.listUnfinished(checkout: target.localRepositoryID),
+      !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target)
+    else { return }
+    ownerUnfinished[target.localRepositoryID] = operations
+    if !operations.isEmpty, targets[targetID]?.binding == nil {
+      _ = try? await preparePullRequestListTarget(targetID: targetID, target: target)
+    }
+    watchOwnerOperations(checkout: target.localRepositoryID)
+  }
+
+  func refreshOwnerOperations(checkout: GitRepositoryID) async {
+    guard !isTerminating, let ownerMutation, checkout.endpoint == .local,
+      let operations = try? await ownerMutation.listUnfinished(checkout: checkout),
+      !Task.isCancelled
+    else { return }
+    ownerUnfinished[checkout] = operations
+    watchOwnerOperations(checkout: checkout)
+    for id in localTargets.values where targets[id]?.localRepositoryID == checkout {
+      await reproject(targetID: id)
+    }
+  }
+
+  func recoverOwnerOperations(checkout: GitRepositoryID) async -> Bool {
+    guard let ownerMutation, checkout.endpoint == .local else { return true }
+    do {
+      let operations = try await ownerMutation.listUnfinished(checkout: checkout)
+      ownerUnfinished[checkout] = operations
+      watchOwnerOperations(checkout: checkout)
+      for operation in operations {
+        _ = try await ownerMutation.recover(operation.operationID, checkout: checkout)
+      }
+      await refreshOwnerOperations(checkout: checkout)
+      return ownerUnfinished[checkout]?.isEmpty == true
+    } catch ServerGitHubService.Failure.upgradeRequired {
+      ownerUnfinished[checkout] = nil
+      return true
+    } catch {
+      return ownerUnfinished[checkout]?.isEmpty != false
+    }
+  }
+
+  func ownerDidRestart() async {
+    let visible = localTargets.values.filter { targets[$0]?.localRepositoryID.endpoint == .local }
+    for task in ownerOperationWatches.values { task.cancel() }
+    for task in Array(ownerOperationWatches.values) { await task.value }
+    ownerUnfinished.removeAll()
+    for id in visible {
+      await restoreOwnerOperations(targetID: id)
+      guard targets[id]?.binding != nil else { continue }
+      _ = await refresh(targetID: id, recoverUnfinished: false)
+    }
+  }
+
+  private func watchOwnerOperations(checkout: GitRepositoryID) {
+    guard let ownerMutation, ownerOperationWatches[checkout] == nil,
+      ownerUnfinished[checkout]?.contains(where: \.running) == true, !isTerminating
+    else { return }
+    ownerOperationWatches[checkout] = Task { [weak self] in
+      await self?.observeOwnerOperations(checkout: checkout, owner: ownerMutation)
+      self?.ownerOperationWatches[checkout] = nil
+    }
+  }
+
+  private func observeOwnerOperations(
+    checkout: GitRepositoryID, owner: GitHubOwnerMutationWorkflow
+  ) async {
+    while !Task.isCancelled, ownerUnfinished[checkout]?.contains(where: \.running) == true,
+      localTargets.values.contains(where: { targets[$0]?.localRepositoryID == checkout })
+    {
+      do {
+        try await Task.sleep(for: .seconds(1))
+        let operations = try await owner.listUnfinished(checkout: checkout)
+        guard !Task.isCancelled else { return }
+        let terminal =
+          ownerUnfinished[checkout]?.contains { previous in
+            !operations.contains { $0.operationID == previous.operationID }
+          } ?? false
+        ownerUnfinished[checkout] = operations
+        let visible = localTargets.values.filter { targets[$0]?.localRepositoryID == checkout }
+        for id in visible {
+          await reproject(targetID: id)
+          if terminal { _ = await refresh(targetID: id, recoverUnfinished: false) }
+        }
+      } catch {
+        return
+      }
+    }
+  }
+}
+
+extension GitHubProductionWorkflowCoordinator {
+  static func ownerUpgradeRequired() -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let upgrade = RemoteServerExplanation(
+      code: ServerWireVersionMismatch.remoteLower.rawValue, remoteName: "this Mac")
+    return .init(
+      dispatchResult: .unavailable(
+        ActionUnavailable(
+          reason: "\(upgrade.message) \(upgrade.fix)", diagnosticCode: "version_mismatch")),
+      outcome: .notApplied, diagnosticCode: "version_mismatch")
+  }
+
+  static func mutationExcluded() -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let code = "github_mutation_excluded"
+    return .init(
+      dispatchResult: .unavailable(
+        ActionUnavailable(
+          reason: "GitHub mutations are blocked by an unfinished operation.", diagnosticCode: code)),
+      outcome: .notApplied, diagnosticCode: code)
+  }
+}

@@ -3,14 +3,14 @@ import IbudoCore
 import IbudoServices
 
 extension GitHubWorkflowCoordinator {
-  func refresh(targetID: String) async -> GitActionResult {
+  func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID] else {
       return .unavailable(GitHubActionHandlers.missingTarget())
     }
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        await self.refresh(targetID: targetID)
+        await self.refresh(targetID: targetID, recoverUnfinished: recoverUnfinished)
       }
     }
     await awaitRestoration()
@@ -24,12 +24,16 @@ extension GitHubWorkflowCoordinator {
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
         targetID: targetID, target: target)
-      guard await prepareForSync(repositoryID: binding.repositoryID) else {
-        await reproject(targetID: targetID)
-        finishActivity(
-          operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-          outcome: .notApplied, diagnosticCode: "github_sync_excluded")
-        return .unavailable(Self.syncUnavailable())
+      if recoverUnfinished {
+        guard await prepareForSync(repositoryID: binding.repositoryID),
+          await recoverOwnerOperations(checkout: target.localRepositoryID)
+        else {
+          await reproject(targetID: targetID)
+          finishActivity(
+            operationID: activityOperationID, actionID: "github.refresh_pull_requests",
+            outcome: .notApplied, diagnosticCode: "github_sync_excluded")
+          return .unavailable(Self.syncUnavailable())
+        }
       }
       if target.binding != nil {
         guard

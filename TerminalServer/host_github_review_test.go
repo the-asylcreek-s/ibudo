@@ -67,7 +67,7 @@ func TestGitHubCreatePublishRefusal(t *testing.T) {
 				head = "fixture/other"
 			}
 			input := githubMutationInput{Kind: "create", ExpectedHost: "github.com", ExpectedRepository: "fixture/project",
-				Create: &githubCreateInput{BaseRef: "refs/heads/main", HeadRemote: "origin", HeadRepository: head,
+				Create: &githubCreateInput{Publish: githubCreatePublish{"publish", new("")}, BaseRef: "refs/heads/main", HeadRemote: "origin", HeadRepository: head,
 					Head: githubMutationRef{"refs/heads/topic", f.oid}, LocalRef: "refs/heads/topic", Title: "Fixture"}}
 			reply := fixtureMutationRPC(t, h, context.Background(), "begin", scope, input)
 			if wrongHead {

@@ -515,8 +515,13 @@ final class GitHubModalCoordinator: NSObject {
     createStateForTesting?.requestTitleFocus()
   }
 
+  static let ownerReceiptPendingCode = "github_owner_receipt_pending"
+
   private func retryAllowed(for unavailable: ActionUnavailable) -> Bool {
-    mode == .create
+    if unavailable.diagnosticCode == Self.ownerReceiptPendingCode {
+      return mode == .create || mode == .merge
+    }
+    return mode == .create
       && unavailable.diagnosticCode != "github_create_unresolved"
       && unavailable.diagnosticCode != "github_create_metadata_incomplete"
   }

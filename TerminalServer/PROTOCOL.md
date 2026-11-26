@@ -470,11 +470,20 @@ the actual targets and credentials.
   `title`, optional `body` and `draft`, and
   optional `metadata`. With an upstream, the owner uses its remote and ref.
   Without one, send the configured `headRemote` and use the local branch name
-  for the head. Metadata contains optional `assignees`, `labels`, and
+  for the head. To use an explicit form selection, send `sourceRef` and
+  `headRemote`. The source must be `localRef` or the selected remote's
+  tracking ref for `head.fullRef`. The owner checks the source OID,
+  and a remote-tracking selection must already match the live GitHub head.
+  Send `publish: {plan, expectedRemoteHead}` with the confirmed plan
+  (`none`, `push`, or `publish`) and the observed remote SHA. Use an
+  empty string for an explicitly absent remote head. The owner rejects
+  a changed plan or live SHA before dispatching any effects.
+  Metadata contains optional `assignees`, `labels`, and
   `reviewers` string arrays. Assignees accept `@me`. Reviewers accept logins
   and teams in `owner/team` form.
 - `close` sends a positive PR `number`. The required `close` object pins
-  `baseRef`, `headRepository` (`owner/name`), and the `head` ref.
+  `baseRef`, `headRepository` (`owner/name`, or absent for a deleted
+  head repository), and the `head` ref.
 - `merge` sends a positive PR `number` and `merge` with `baseRef`,
   `headRepository`, `head`, `mode` (`immediate` or `deferred`), and
   `method` (`merge`, `squash`, or `rebase`). Immediate merge may request

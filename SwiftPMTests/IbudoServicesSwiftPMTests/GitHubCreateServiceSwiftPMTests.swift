@@ -5,6 +5,36 @@ import Testing
 
 @Suite("GitHubCreateServiceSwiftPMTests")
 struct GitHubCreateServiceSwiftPMTests {
+  @Test func localCreateSendsFormToOwnerAndPreservesMetadataPartialSuccess() async throws {
+    let fixture = try CreateFixture()
+    let transport = GitHubOwnerStub(dropBegin: false)
+    let owner = try await makeGitHubOwnerService(transport)
+    let runner = RecordingGitHubRunner([])
+    let gitRunner = RecordingGitCommandRunner([])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let live = try fixture.live(fixture.localOID)
+    let service = GitHubCreateService(
+      executor: runner, gitRunner: gitRunner, operationQueue: GitOperationQueue(),
+      operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
+      observeHead: { _, _ in live }, readConsequence: { _ in false },
+      refreshLocalTruth: { _ in }, refreshApplied: { _ in },
+      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let authorization = try #require(
+      service.authorize(fixture.policyInput, liveHead: live).authorization)
+    let result = await service.submit(
+      authorization, title: "Title", body: Data("Body".utf8), draft: true,
+      metadata: GitHubCreatePullRequestMetadata(labelNames: ["ready"]),
+      operationID: "create")
+    #expect(result.outcome == .applied)
+    #expect(result.formDisposition == .clear)
+    #expect(result.failure == .ownerMetadataIncomplete(nil))
+    #expect(await transport.operations == ["github.mutation.begin:create"])
+    #expect(await gitRunner.requests.isEmpty)
+    #expect(await runner.requests.isEmpty)
+    #expect(await coordinator.ownership(for: fixture.base) == nil)
+  }
+
   @Test func consequenceReadbackUsesBaseRepositoryAndExactBaseHeadIdentity() async throws {
     let base = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
     let head = try GitHubRepositoryID(host: "github.com", nameWithOwner: "alice/repo")

@@ -107,8 +107,11 @@ struct SSHProfileExchange: Sendable {
     -> Receipt
   {
     try Task.checkCancellation()
-    let data = try JSONEncoder().encode(payload)
-    guard data.count <= Self.requestLimit else { throw ServerServiceError.tooLarge }
+    let encoder = JSONEncoder()
+    if method == "github.mutation.begin" { encoder.outputFormatting = .withoutEscapingSlashes }
+    let data = try encoder.encode(payload)
+    let limit = method == "github.mutation.begin" ? 2 * 1_024 * 1_024 : Self.requestLimit
+    guard data.count <= limit else { throw ServerServiceError.tooLarge }
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     let receipt = try await begin(Begin(method: method, size: data.count, digest: digest))
     guard UUID(uuidString: receipt.id) != nil, receipt.state == "staging", receipt.received == 0

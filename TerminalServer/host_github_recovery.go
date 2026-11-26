@@ -129,20 +129,22 @@ func (w *githubMutationWorker) reconcile(ctx context.Context) {
 	if code != "" || authority.MergeQueue == nil || !strings.EqualFold(authority.MergeQueue.Configuration.MergeMethod, i.MergeMethod) {
 		return
 	}
-	entry, auto := authority.MergeQueueEntry, authority.AutoMergeRequest
-	if auto != nil && !strings.EqualFold(auto.MergeMethod, i.MergeMethod) {
-		return
-	}
-	queued := auto != nil
-	if entry != nil {
-		switch entry.State {
-		case "AWAITING_CHECKS", "AWAITINGCHECKS", "QUEUED", "MERGEABLE", "LOCKED", "UNMERGEABLE":
-			queued = entry.ID != ""
-		default:
-			queued = false
-		}
-	}
-	if queued {
+	if githubMutationAlreadyQueued(authority, i.MergeMethod) {
 		w.finish(ctx, githubMutationResult{Outcome: "queued", PullRequestNumber: pr.Number})
 	}
+}
+
+func githubMutationAlreadyQueued(authority gitrepository.GitHubMutationMergeAuthority, method string) bool {
+	entry, auto := authority.MergeQueueEntry, authority.AutoMergeRequest
+	if auto != nil && !strings.EqualFold(auto.MergeMethod, method) {
+		return false
+	}
+	if entry == nil {
+		return auto != nil
+	}
+	switch entry.State {
+	case "AWAITING_CHECKS", "AWAITINGCHECKS", "QUEUED", "MERGEABLE", "LOCKED", "UNMERGEABLE":
+		return entry.ID != ""
+	}
+	return false
 }

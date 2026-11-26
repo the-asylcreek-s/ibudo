@@ -22,6 +22,9 @@ final class GitHubWorkflowCoordinator {
   let resolveCreateRemotes: ResolveCreateRemotes
   let resolveMergeAuthority: ResolveMergeAuthority
   private let reconcileUnresolved: ReconcileUnresolved?
+  let ownerMutation: GitHubOwnerMutationWorkflow?
+  var ownerUnfinished: [GitRepositoryID: [ServerGitHubMutationStatus]] = [:]
+  var ownerOperationWatches: [GitRepositoryID: Task<Void, Never>] = [:]
   private let activityRecorder: GitHubWorkflowActivityRecorder
   private let browserHandoff: @MainActor () -> GitHubBrowserHandoff
   private let copyToPasteboard: @Sendable (String) -> Bool
@@ -82,6 +85,7 @@ final class GitHubWorkflowCoordinator {
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     },
     reconcileUnresolved: ReconcileUnresolved? = nil,
+    ownerMutation: GitHubOwnerMutationWorkflow? = nil,
     executorReference: GitHubWorkflowExecutorReference,
     browserHandoff: @escaping @MainActor () -> GitHubBrowserHandoff,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false }
@@ -99,6 +103,7 @@ final class GitHubWorkflowCoordinator {
     self.resolveCreateRemotes = resolveCreateRemotes
     self.resolveMergeAuthority = resolveMergeAuthority
     self.reconcileUnresolved = reconcileUnresolved
+    self.ownerMutation = ownerMutation
     self.executorReference = executorReference
     self.browserHandoff = browserHandoff
     self.copyToPasteboard = copyToPasteboard
@@ -164,6 +169,7 @@ final class GitHubWorkflowCoordinator {
     {
       return .available
     }
+    if isOwnerFormRetry(request, targetID: targetID) { return .available }
     if Self.mutationActionIDs.contains(request.id),
       focusedRepoStore.model(for: target.workspaceTabID)?.gitHubProjection
         .operationOwnership?.excludesMutations == true
@@ -432,7 +438,8 @@ final class GitHubWorkflowCoordinator {
       confirmed = nil
     }
     guard let target = targets[targetID],
-      let authority = validatedAuthority(for: "github.merge_pull_request", target: target)
+      let authority = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID)
+        ?? validatedAuthority(for: "github.merge_pull_request", target: target)
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
     let authorization: WorkflowMutationAuthorization
     switch confirmation {
@@ -649,6 +656,9 @@ final class GitHubWorkflowCoordinator {
   private func createMutationAuthority(targetID: String, formID: String) async
     -> WorkflowAuthority?
   {
+    if let retry = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID) {
+      return retry
+    }
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }
@@ -849,6 +859,7 @@ final class GitHubWorkflowCoordinator {
     let ownership: GitHubOperationOwnership?
     if let repositoryID = binding?.repositoryID {
       ownership = await operationCoordinator.ownership(for: repositoryID)
+        ?? ownerOwnership(checkout: target.localRepositoryID, repository: repositoryID)
     } else {
       ownership = nil
     }

@@ -45,6 +45,7 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.invalidateCurrent(localRepositoryID: context.repositoryID)
       }
       await self.restoreTarget(targetID: id)
+      await self.restoreOwnerOperations(targetID: id)
     }
     return id
   }
@@ -87,6 +88,8 @@ extension GitHubWorkflowCoordinator {
       targetRestorations.removeAll()
       targetReadinessTokens.removeAll()
       readyTargetIDs.removeAll()
+      ownerOperationWatches.values.forEach { $0.cancel() }
+      ownerOperationWatches.removeAll()
       let reads = Array(activeReads.values)
       reads.forEach { $0.cancel() }
       executorReference.executor.cancelActiveMutations()

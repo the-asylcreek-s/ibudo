@@ -165,7 +165,7 @@ public enum GitHubCleanupStep: String, Codable, CaseIterable, Sendable {
   case deleteRemoteHead = "delete_remote_head"
 }
 
-public enum GitHubMergeCleanupStepStatus: String, Equatable, Sendable {
+public enum GitHubMergeCleanupStepStatus: String, Decodable, Equatable, Sendable {
   case completed
   case failed
   case skipped

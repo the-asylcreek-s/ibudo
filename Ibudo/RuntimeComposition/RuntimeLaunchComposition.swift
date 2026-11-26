@@ -208,6 +208,7 @@ enum RuntimeLaunchComposition {
       gitRemoteSyncAuthority: git.workspace.remoteSyncAuthority,
       gitHubHTTPExecutor: git.githubHTTPExecutor,
       gitHubBackendProvider: git.githubBackendProvider,
+      gitHubOwnerMutation: git.githubOwnerMutation,
       gitCommandRunner: git.gitCommandRunner,
       gitHubRestoration: git.github.restoration,
       gitHubWorkflowExecutorReference: gitHubWorkflowExecutorReference,

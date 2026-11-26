@@ -160,8 +160,12 @@ func (w *githubMutationWorker) mutatePullRequest(ctx context.Context, close *git
 		}
 		allowed := false
 		if i.MergeMode == "deferred" {
-			allowed = authority.MergeQueue != nil && strings.EqualFold(authority.MergeQueue.Configuration.MergeMethod, i.MergeMethod) &&
-				authority.MergeQueueEntry == nil && authority.AutoMergeRequest == nil &&
+			matchingQueue := authority.MergeQueue != nil && strings.EqualFold(authority.MergeQueue.Configuration.MergeMethod, i.MergeMethod)
+			if matchingQueue && githubMutationAlreadyQueued(authority, i.MergeMethod) {
+				w.finish(ctx, githubMutationResult{Outcome: "queued", PullRequestNumber: pr.Number})
+				return
+			}
+			allowed = matchingQueue && authority.MergeQueueEntry == nil && authority.AutoMergeRequest == nil &&
 				authority.ViewerCanEnableAutoMerge != nil && *authority.ViewerCanEnableAutoMerge
 		} else {
 			allowed = authority.MergeQueue == nil && authority.AutoMergeRequest == nil && authority.MergeQueueEntry == nil &&
@@ -212,6 +216,12 @@ func shortGitHubRef(full string) string {
 // The selected remote is only a choice among the checkout's configured remotes.
 // An existing upstream pins both the remote and the remote-side ref.
 func createRemote(ctx context.Context, checkout *gitrepository.GitHubMutationCheckout, input *githubCreateInput) (string, string) {
+	if input.SourceRef != "" {
+		if checkout.Remote(input.HeadRemote).Host != checkout.Base.Host {
+			return "", "repositoryUnresolved"
+		}
+		return input.HeadRemote, ""
+	}
 	name, ref, code := githubUpstream(ctx, checkout, input.LocalRef)
 	if code != "" {
 		return "", code
@@ -277,6 +287,16 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 		w.refuse(ctx, code)
 		return
 	}
+	plan := "push"
+	if strings.EqualFold(head.OID, i.Head.ObjectID) {
+		plan = "none"
+	} else if head.OID == "" {
+		plan = "publish"
+	}
+	if input.Publish.Plan != plan || !strings.EqualFold(*input.Publish.ExpectedRemoteHead, head.OID) {
+		w.refuse(ctx, "stale_context")
+		return
+	}
 	if head.OwnerKind != "User" && (head.OwnerKind != "Organization" || i.HeadRepository != w.record.Repository) {
 		w.refuse(ctx, "unsupported_head_owner")
 		return
@@ -295,20 +315,26 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 		w.refuse(ctx, "stale_context")
 		return
 	}
-	upstream, _, code := githubUpstream(ctx, c, input.LocalRef)
-	if code != "" {
-		w.refuse(ctx, code)
-		return
-	}
-	trackingRef := "refs/remotes/" + remote + "/" + shortGitHubRef(i.Head.FullRef)
-	tracking, _, ok := githubReadRef(ctx, c, trackingRef)
-	if !ok || upstream != "" && (tracking == "" || !strings.EqualFold(tracking, head.OID)) ||
-		upstream == "" && tracking != "" && !strings.EqualFold(tracking, head.OID) {
+	tracking, _, ok := githubReadRef(ctx, c, input.trackingRef(remote))
+	if !ok || tracking != "" && !strings.EqualFold(tracking, head.OID) {
 		w.refuse(ctx, "stale_context")
 		return
 	}
-	if !strings.EqualFold(head.OID, i.Head.ObjectID) {
-		if upstream == "" && head.OID != "" || !c.PushRemoteMatches(ctx, remote) {
+	tracked := tracking != ""
+	if input.SourceRef == "" {
+		upstream, _, code := githubUpstream(ctx, c, input.LocalRef)
+		if code != "" || upstream != "" && !tracked {
+			w.refuse(ctx, "stale_context")
+			return
+		}
+		tracked = upstream != ""
+	}
+	if input.SourceRef == input.trackingRef(remote) && !strings.EqualFold(head.OID, i.Head.ObjectID) {
+		w.refuse(ctx, "stale_context")
+		return
+	}
+	if plan != "none" {
+		if !tracked && head.OID != "" || !c.PushRemoteMatches(ctx, remote) {
 			w.refuse(ctx, "stale_context")
 			return
 		}
@@ -377,9 +403,13 @@ func (w *githubMutationWorker) create(ctx context.Context, input githubCreateInp
 }
 
 func (w *githubMutationWorker) createLocalMatches(ctx context.Context, input githubCreateInput) bool {
-	ref, ok := w.checkout.ReadGit(ctx, false, "symbolic-ref", "-q", "HEAD")
-	if !ok || ref != input.LocalRef {
-		return false
+	ref := input.SourceRef
+	if ref == "" {
+		current, ok := w.checkout.ReadGit(ctx, false, "symbolic-ref", "-q", "HEAD")
+		if !ok || current != input.LocalRef {
+			return false
+		}
+		ref = current
 	}
 	oid, _, ok := githubReadRef(ctx, w.checkout, ref)
 	return ok && strings.EqualFold(oid, input.Head.ObjectID)
