@@ -386,19 +386,37 @@ extension UploadPickerCoordinatorTests {
     var context = x.actionContext()
     let pane = try XCTUnwrap(context.selectedPane)
     XCTAssertEqual(pane.kind, .sshTerminal)
-    let invokingPane = PaneActionContext(
-      id: pane.id, index: pane.index, kind: .sshTerminal, title: pane.title,
-      remoteCWD: "/trusted-cwd")
-    context.selectedPane = invokingPane
-    context.deliveryTargetPane = invokingPane
-    guard case .succeeded = x.dispatch(ActionRequest(id: "ssh.upload_files"), context: context)
-    else { return XCTFail("Copy action unavailable from SSH pane") }
-    try await waitUntil { coordinator.model?.target.children["/trusted-cwd"] != nil }
-    let model = try XCTUnwrap(coordinator.model)
-    XCTAssertEqual(model.target.endpoint, .ssh(.server("x"), pane.id))
-    XCTAssertEqual(model.target.folder, "/trusted-cwd")
-    XCTAssertEqual(model.source.endpoint, .local)
-    await coordinator.shutdown()
+    for trust: RemoteLocationTrust in [.requested, .reported] {
+      let path = "/startup-path"
+      let invokingPane = PaneActionContext(
+        id: pane.id, index: pane.index, kind: .sshTerminal, title: pane.title,
+        remoteCWD: path,
+        resolvedTerminalContext: ResolvedTerminalContextSnapshot(
+          workspaceID: try XCTUnwrap(context.workspace?.id),
+          workspaceTabID: try XCTUnwrap(context.workspaceTab?.id),
+          paneContentID: pane.id, paneKind: .sshTerminal, resolvedAt: Date(),
+          remoteCWD: RemoteLocation(authority: "fixture.invalid", path: path, trust: trust)))
+      context.selectedPane = invokingPane
+      context.deliveryTargetPane = invokingPane
+      guard case .succeeded = x.dispatch(ActionRequest(id: "ssh.upload_files"), context: context)
+      else { return XCTFail("Copy action unavailable from SSH pane") }
+      try await waitUntil {
+        guard let target = coordinator.model?.target else { return false }
+        return target.children[target.folder] != nil
+      }
+      let model = try XCTUnwrap(coordinator.model)
+      XCTAssertEqual(model.target.endpoint, .ssh(.server("x"), pane.id))
+      XCTAssertEqual(model.target.folder, trust == .reported ? path : "/ssh-home")
+      XCTAssertEqual(model.source.endpoint, .local)
+      await coordinator.shutdown()
+      try await waitUntil { coordinator.panel == nil }
+    }
+    let request = ActionRequest(id: "ssh.upload_files", payload: [
+      "pane_id": .string(pane.id.rawValue),
+      "profile_id": .string(OwnerPaneService.profileID.uuidString),
+      "destination": .string("/chosen"),
+    ])
+    XCTAssertEqual(x.uploadPickerOrigin(request, context: context)?.folder, "/chosen")
     x.prepareUploadPicker = { _, _ in nil }
   }
 

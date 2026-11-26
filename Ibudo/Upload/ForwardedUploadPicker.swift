@@ -106,7 +106,7 @@ extension ForwardedWorkspaceGraph {
     let owner = CopyPickerOwner.server(serverID)
     if request.payload.isEmpty {
       return UploadPickerOrigin(
-        owner: owner, pane: focused, folder: focused?.kind == .sshTerminal ? focused?.remoteCWD : nil)
+        owner: owner, pane: focused, folder: focused?.reportedSSHFolder)
     }
     guard case .string(let rawID) = request.payload["pane_id"], !rawID.isEmpty
     else { return nil }
@@ -123,7 +123,7 @@ extension ForwardedWorkspaceGraph {
       return UploadPickerOrigin(
         owner: owner, pane: focused?.id == paneID ? focused : nil,
         explicitPane: paneID, profileID: target.profileID,
-        folder: target.destination ?? (focused?.id == paneID ? focused?.remoteCWD : nil))
+        folder: target.destination ?? (focused?.id == paneID ? focused?.reportedSSHFolder : nil))
     }
     guard pane.kind == .terminal, request.payload["profile_id"] == nil else { return nil }
     return UploadPickerOrigin(

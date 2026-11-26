@@ -4,6 +4,15 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
+extension PaneActionContext {
+  var reportedSSHFolder: String? {
+    guard kind == .sshTerminal, let location = resolvedTerminalContext?.remoteCWD,
+      location.trust == .reported
+    else { return nil }
+    return location.path
+  }
+}
+
 struct UploadPickerOrigin {
   let owner: CopyPickerOwner
   let pane: PaneActionContext?
@@ -78,7 +87,7 @@ extension IbudoRuntime {
     let pane = context.commandDeliveryTargetPane ?? context.selectedPane
     if request.payload.isEmpty {
       return UploadPickerOrigin(
-        owner: .local, pane: pane, folder: pane?.kind == .sshTerminal ? pane?.remoteCWD : pane?.localCWD)
+        owner: .local, pane: pane, folder: pane?.kind == .sshTerminal ? pane?.reportedSSHFolder : pane?.localCWD)
     }
     guard let target = UploadPickerTarget(request: request),
       managedSSHCopyInventory.matches(target.paneID, profileID: target.profileID)
@@ -88,7 +97,7 @@ extension IbudoRuntime {
     else { return nil }
     return UploadPickerOrigin(
       owner: .local, pane: nil, explicitPane: target.paneID, profileID: target.profileID,
-      folder: target.destination ?? (pane?.id == target.paneID ? pane?.remoteCWD : nil))
+      folder: target.destination ?? (pane?.id == target.paneID ? pane?.reportedSSHFolder : nil))
   }
 
   @MainActor
