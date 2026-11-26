@@ -257,8 +257,10 @@ func (w *githubMutationWorker) deleteRemoteBranch(ctx context.Context) error {
 			return &headChanged
 		}
 	}
+	// The snapshot's default branch is seconds old on the normal path; recovery
+	// can run much later, so it reads the current one.
 	repositoryID, defaultRef := i.Cleanup.RemoteHeadRepositoryID, i.Cleanup.RemoteHeadDefaultRef
-	if i.HeadRepository != w.record.Repository || repositoryID == "" || defaultRef == "" {
+	if w.recovering || i.HeadRepository != w.record.Repository || repositoryID == "" || defaultRef == "" {
 		var code string
 		repositoryID, defaultRef, code = w.checkout.RemoteBranchDeletionTarget(ctx, i.HeadRepository)
 		if code != "" {

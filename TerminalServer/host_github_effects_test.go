@@ -441,7 +441,7 @@ func TestGitHubMergeModesAndCleanupAfterDisconnect(t *testing.T) {
 				h, repo = f.host("cleanup-restart", true)
 				scope.Repository = repo.Token
 				recovered := fixtureAwait(t, h, scope, func(s githubMutationStatus) bool { return s.Result != nil })
-				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 0 {
+				if recovered.Result == nil || recovered.Result.CleanupIncomplete || recovered.CleanupCompleted != githubMutationAllCleanup || merges.Load() != 1 || deletes.Load() != 1 || deletionTargets.Load() != 1 {
 					t.Fatalf("recovered cleanup: %+v %+v, merges=%d deletes=%d metadata reads=%d", recovered, recovered.Result, merges.Load(), deletes.Load(), deletionTargets.Load())
 				}
 			}
