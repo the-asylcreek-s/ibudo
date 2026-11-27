@@ -446,7 +446,24 @@ def resolve_terminal_target(
     if target in live_by_id and not target.startswith("ssh-"):
         return target, live_by_id[target], None
 
-    # Managed SSH terminal or pane UUID -> consult session snapshot.
+    # The daemon's list holds live managed references, including headless ssh.connect
+    # sessions; a saved-session reference can be stale. Older servers lack the method.
+    try:
+        listed = ts_service(sock_path, "ssh.connections.list", {}, timeout=timeout)["result"]
+    except IbudoError:
+        listed = {}
+    live_refs: dict[str, tuple[str, dict[str, str]]] = {}
+    for snapshot in listed.get("connections", []):
+        res = snapshot.get("resource") or {}
+        if res.get("terminalID") in live_by_id:
+            ref = (res["terminalID"], {"connectionID": res["connectionID"], "generation": res["generation"]})
+            live_refs[res["terminalID"]] = ref
+            live_refs[res["connectionID"]] = ref
+    if target in live_refs:
+        tid, managed = live_refs[target]
+        return tid, live_by_id[tid], managed
+
+    # Pane UUID -> consult session snapshot.
     try:
         panes = build_pane_inventory(sock_path, timeout=timeout)
     except IbudoError:
@@ -465,22 +482,19 @@ def resolve_terminal_target(
                 raise IbudoError(
                     f"Pane {raw_id!r} ({rec.get('kind')}) has no live terminal (terminalID={tid!r})."
                 )
-            managed = None
-            if tid.startswith("ssh-"):
-                cid = connection_id or ssh.get("connectionID")
-                gen = generation or ssh.get("generation")
-                if not cid or not gen:
-                    raise IbudoError(
-                        f"Managed SSH terminal {tid!r} requires --connection-id and --generation "
-                        "(not found in saved session snapshot)."
-                    )
-                managed = {"connectionID": cid, "generation": gen}
-            return tid, live_by_id[tid], managed
+            if not tid.startswith("ssh-"):
+                return tid, live_by_id[tid], None
+            if tid in live_refs:
+                return tid, live_by_id[tid], live_refs[tid][1]
+            cid, gen = ssh.get("connectionID"), ssh.get("generation")
+            if cid and gen:
+                return tid, live_by_id[tid], {"connectionID": cid, "generation": gen}
+            break
 
     if target in live_by_id and target.startswith("ssh-"):
         raise IbudoError(
-            f"Terminal {target!r} is a managed SSH session not found in the saved session snapshot. "
-            "Pass --connection-id and --generation explicitly."
+            f"Terminal {target!r} is a managed SSH session found in neither ssh.connections.list "
+            "nor the saved session snapshot. Pass --connection-id and --generation explicitly."
         )
     raise IbudoError(
         f"Terminal or pane {raw_id!r} not found. Run 'ibudo.py panes' or 'ibudo.py terminals' to list live targets."
@@ -819,32 +833,78 @@ def cmd_terminals(args: argparse.Namespace) -> None:
     emit(args, terms, show)
 
 
+def ts_observe_context(
+    sock_path: str,
+    raw_id: str,
+    connection_id: str | None = None,
+    generation: str | None = None,
+    timeout: float = 15.0,
+) -> tuple[str, dict[str, Any]] | None:
+    """Read context without attaching, so the terminal's size and owner stay untouched.
+
+    Returns None when the server predates unattached context, so callers can attach instead.
+    """
+    with DaemonConn(sock_path, timeout=timeout) as conn:
+        live_by_id = {t["terminalID"]: t for t in ts_list(conn)}
+        tid, info, managed = resolve_terminal_target(
+            sock_path,
+            raw_id,
+            live_by_id,
+            connection_id=connection_id,
+            generation=generation,
+            timeout=timeout,
+        )
+        if info.get("exited"):
+            raise IbudoError(f"Terminal {tid!r} has already exited (exitCode={info.get('exitCode')}).")
+        req: dict[str, Any] = {"op": "context", "terminalID": tid}
+        if managed is not None:
+            req["managed"] = managed
+        conn.send(req)
+        ev = conn.recv()
+    etype = ev.get("type")
+    if etype == "context":
+        return tid, ev
+    if etype == "error" and ev.get("message") == "attach first":
+        return None
+    if etype in ("missing", "lost", "exited"):
+        raise IbudoError(f"Terminal {tid!r} is {etype}.", payload=ev)
+    raise IbudoError(f"context failed: {ev.get('message')}", payload=ev)
+
+
 def cmd_read(args: argparse.Namespace) -> None:
     sock = resolve_daemon_socket(args)
-    with DaemonConn(sock, timeout=args.timeout) as conn:
-        tid, snap, status = ts_attach_existing(
-            conn,
-            sock,
-            args.terminal_id,
-            allow_exited=False,
-            connection_id=args.connection_id,
-            generation=args.generation,
-            timeout=args.timeout,
+    observed = None
+    if not args.snapshot:
+        observed = ts_observe_context(
+            sock, args.terminal_id, args.connection_id, args.generation, args.timeout
         )
-        if args.snapshot:
-            raw_bytes = base64.b64decode(snap.get("data", ""))
+    if observed is not None:
+        tid, ev = observed
+    else:
+        with DaemonConn(sock, timeout=args.timeout) as conn:
+            tid, snap, status = ts_attach_existing(
+                conn,
+                sock,
+                args.terminal_id,
+                allow_exited=False,
+                connection_id=args.connection_id,
+                generation=args.generation,
+                timeout=args.timeout,
+            )
+            if args.snapshot:
+                raw_bytes = base64.b64decode(snap.get("data", ""))
+                conn.send({"op": "detach"})
+                out = {
+                    "terminalID": tid,
+                    "cols": status.get("cols"),
+                    "rows": status.get("rows"),
+                    "busy": status.get("busy"),
+                    "text": raw_bytes.decode("utf-8", errors="replace"),
+                }
+                emit(args, out, lambda d: print(d["text"]))
+                return
+            ev = ts_request_context(conn)
             conn.send({"op": "detach"})
-            out = {
-                "terminalID": tid,
-                "cols": status.get("cols"),
-                "rows": status.get("rows"),
-                "busy": status.get("busy"),
-                "text": raw_bytes.decode("utf-8", errors="replace"),
-            }
-            emit(args, out, lambda d: print(d["text"]))
-            return
-        ev = ts_request_context(conn)
-        conn.send({"op": "detach"})
 
     ctx = ev.get("context", {})
     out = {

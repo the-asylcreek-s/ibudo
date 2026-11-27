@@ -16,7 +16,7 @@ Use the bundled `scripts/ibudo.py` CLI (stdlib Python 3, located next to this fi
 
 Pane IDs vs terminal IDs:
 - For local `terminal` panes, `pane:<uuid>` and `terminalID` share the same `<uuid>`.
-- For `sshTerminal` panes, `pane:<uuid>` is the UI pane ID, while `server.sock` uses `ssh-<connectionID>` and requires a `managed` `{connectionID, generation}` reference on attach.
+- For `sshTerminal` panes, `pane:<uuid>` is the UI pane ID, while `server.sock` uses `ssh-<connectionID>` and requires a `managed` `{connectionID, generation}` reference on attach. `layout.get` returns `terminal_id`, `connection_id`, and `generation` on each `sshTerminal` pane.
 - `scripts/ibudo.py panes`, `read`, and `send` handle both automatically: pass `pane:<uuid>`, `<uuid>`, or `ssh-<connectionID>` directly.
 
 Global flags work before or after any subcommand: `--json`, `--namespace IbudoDebug` (or `IBUDO_NAMESPACE`), `--server <name>` (daemon commands), `--socket <path>`, `--timeout <seconds>`.
@@ -107,7 +107,7 @@ Confirmations and async operations:
 
 ## Guardrails
 
-- **Never resize user panes by accident.** Always use `scripts/ibudo.py read` / `send` (which fetch exact `cols` and `rows` from `list` before attaching). If talking to `server.sock` directly, pass the terminal's existing `cols` and `rows` to `attach`.
+- **Never resize user panes by accident.** Always use `scripts/ibudo.py read` / `send`. `read` observes with the unattached `context` request, which never resizes or claims the terminal; `send` fetches exact `cols` and `rows` from `list` before attaching. If talking to `server.sock` directly, prefer unattached `context` for reads and pass the terminal's existing `cols` and `rows` to `attach`.
 - **Check before typing into a user's pane.** Use `read <id>` or `--if-at-prompt` before sending input so you do not type into a running editor or TUI. Do not include raw literal TAB characters (`\t`) in interactive shell commands sent via `send` because readline consumes them as completion. Prefer `run`, `spawn`, or `action terminal.new_pane` for local commands.
 - **Clean up temporary terminals.** `run` terminates its shell automatically unless `--keep` is passed. Terminate any `spawn` terminals you created when finished unless the user wants them kept.
 - **Respect confirmation gates and owner boundaries.** Do not silently bypass `confirmation_required`. Do not attempt `directOwnerGUI`-only host services (`terminal.policy.set`, `storage.status`, `ssh.credentials.*`, `activity.append`/`reclassify`, `servers.*` mutations, `server.sock.protected`); they require `Ibudo.app`'s code signature and return `local_owner_required`.
