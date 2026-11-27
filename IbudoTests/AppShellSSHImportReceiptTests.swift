@@ -29,7 +29,10 @@ final class AppShellSSHImportReceiptTests: XCTestCase {
   }
 
   func testOversizedPreviewReturnsDiagnosticWithoutIssuingToken() async throws {
-    let oversized = try acceptedPreview(count: 128, address: String(repeating: "a", count: 700))
+    // 256 outcomes of 1,024 four-byte characters encode to about 1 MiB, above the socket limit.
+    let oversized = try acceptedPreview(
+      count: SSHImportLimits.maxPreviewOutcomes,
+      address: String(repeating: "\u{1F600}", count: SSHProfileLimits.maxAddressLength))
     let coordinator = try headlessCoordinator(HeadlessImportTestSession(previews: [oversized]))
     let request = ActionRequest(id: "ssh.import_openssh_config.preview")
     let result = try await coordinator.previewAction(request, ActionContextSnapshot(), .none) { $0() }

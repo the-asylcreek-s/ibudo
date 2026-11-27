@@ -42,6 +42,62 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(mismatch.error?.code, .targetNotFound)
   }
 
+  func testLayoutPanesProjectTerminalIdentityAndManagedSSHConnection() throws {
+    let fixture = LocalControlEndpointFixture()
+    let profile = try SSHProfile(
+      displayName: "Prod", address: "prod.example.test", createdAt: fixture.now,
+      updatedAt: fixture.now)
+    let tabStore = fixture.workspaceStore.selectedTabStore
+    let launchIdentity = try SSHPaneLaunchIdentity(profile: profile)
+    guard
+      case .created(let connectedID) = tabStore.createSSHTerminalPane(
+        launchIdentity: launchIdentity),
+      case .created(let pendingID) = tabStore.createSSHTerminalPane(launchIdentity: launchIdentity)
+    else { return XCTFail("Expected SSH pane fixtures") }
+    XCTAssertTrue(tabStore.recordSSHTerminalProgramTitle("user@prod: ~", for: connectedID))
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "server", epoch: "epoch"), connectionID: "conn-1",
+      generation: "gen-1", terminalID: "ssh-conn-1", profileID: profile.id.uuidString,
+      profileRevision: profile.profileRevision)
+    XCTAssertTrue(
+      tabStore.updateSSHServerConnection(resource: resource, pending: nil, for: connectedID))
+
+    let response = try fixture.response(
+      from: fixture.endpoint(),
+      request: Self.request(
+        address: ["workspace_tab": "tab:tab-one-a"], intent: ["kind": "layout.get"]))
+    let tab = response.data?["windows"]?.arrayValue?.first?.objectValue?["workspaces"]?
+      .arrayValue?.first?.objectValue?["tabs"]?.arrayValue?.first?.objectValue
+    var panes: [String: [String: LocalControlJSONValue]] = [:]
+    for slot in tab?["slots"]?.arrayValue ?? [] {
+      for pane in slot.objectValue?["panes"]?.arrayValue ?? [] {
+        guard let object = pane.objectValue, case .string(let handle) = object["handle"]
+        else { continue }
+        panes[handle] = object
+      }
+    }
+
+    XCTAssertEqual(
+      panes["pane:pane-one-a-1"],
+      [
+        "handle": .string("pane:pane-one-a-1"), "index": .number(1), "kind": .string("terminal"),
+        "title": .string("Terminal 1"), "title_override": .null,
+        "fallback_title": .string("Terminal 1"), "terminal_id": .string("pane-one-a-1"),
+      ])
+    let connected = try XCTUnwrap(panes[LocalControlHandle.pane(connectedID.rawValue).rawValue])
+    XCTAssertEqual(connected["kind"], .string("sshTerminal"))
+    XCTAssertEqual(connected["title"], .string("user@prod: ~"))
+    XCTAssertEqual(connected["ssh_label"], .string("Prod"))
+    XCTAssertEqual(connected["terminal_id"], .string("ssh-conn-1"))
+    XCTAssertEqual(connected["connection_id"], .string("conn-1"))
+    XCTAssertEqual(connected["generation"], .string("gen-1"))
+    let pending = try XCTUnwrap(panes[LocalControlHandle.pane(pendingID.rawValue).rawValue])
+    XCTAssertEqual(pending["ssh_label"], .string("Prod"))
+    XCTAssertEqual(pending["terminal_id"], .null)
+    XCTAssertEqual(pending["connection_id"], .null)
+    XCTAssertEqual(pending["generation"], .null)
+  }
+
   func testSSHProfileInventoryProjectsOnlyPublicFields() throws {
     let fixture = LocalControlEndpointFixture()
     let profile = try SSHProfile(
@@ -183,7 +239,7 @@ extension LocalControlEndpointTests {
 }
 
 extension LocalControlEndpointTests {
-  func testOversizedLayoutSocketResponsePreservesRequestID() async throws {
+  func testLayoutSocketResponseLimitAllowsLargeLayoutsAndPreservesRequestID() async throws {
     let directory = try LocalControlEndpointTestDirectory()
     let fixture = LocalControlEndpointFixture()
     let store = LocalControlDiscoveryStore(
@@ -191,9 +247,6 @@ extension LocalControlEndpointTests {
       discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"),
       currentUserID: Int(getuid())
     )
-    for _ in 0..<200 {
-      _ = fixture.workspaceStore.selectedTabStore.createTab()
-    }
     let endpoint = try LocalControlEndpointRuntime.start(
       store: store,
       identity: fixture.identity,
@@ -207,12 +260,22 @@ extension LocalControlEndpointTests {
     )
     defer { endpoint.stop() }
     let record = try XCTUnwrap(store.readDiscoveryRecord())
-    let response = try await LocalControlSocketServer.sendOneRequest(
-      to: record.socketPath,
-      request: JSONSerialization.data(
-        withJSONObject: Self.request(intent: ["kind": "layout.get"], requestID: "large-layout"))
-    )
+    let request = try JSONSerialization.data(
+      withJSONObject: Self.request(intent: ["kind": "layout.get"], requestID: "large-layout"))
 
+    for _ in 0..<200 {
+      _ = fixture.workspaceStore.selectedTabStore.createTab()
+    }
+    let large = try await LocalControlSocketServer.sendOneRequest(
+      to: record.socketPath, request: request)
+    XCTAssertTrue(large.ok)
+    XCTAssertGreaterThan(large.encoded().count, 64 * 1024)
+
+    for _ in 0..<1_000 {
+      _ = fixture.workspaceStore.selectedTabStore.createTab()
+    }
+    let response = try await LocalControlSocketServer.sendOneRequest(
+      to: record.socketPath, request: request)
     XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, .responseTooLarge)
     XCTAssertEqual(response.requestID, "large-layout")

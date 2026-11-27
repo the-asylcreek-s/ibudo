@@ -91,17 +91,34 @@ extension LocalControlEndpoint {
             "handle": slotHandle(slot.id),
             "selected_pane": slot.selectedContentID.map(paneHandle) ?? .null,
             "panes": .array(
-              slot.contentIDs.compactMap { panes[$0] }.map { pane in
-                .object([
-                  "handle": paneHandle(pane.id),
-                  "index": .number(Double(pane.displayIndex)),
-                  "kind": .string(pane.kind.rawValue),
-                  "title": .string(pane.effectiveTitle),
-                ])
-              }),
+              slot.contentIDs.compactMap { panes[$0] }.map(layoutPane)),
           ])
         }),
     ])
+  }
+
+  private func layoutPane(_ pane: PaneContentRecord) -> LocalControlJSONValue {
+    var entry: [String: LocalControlJSONValue] = [
+      "handle": paneHandle(pane.id),
+      "index": .number(Double(pane.displayIndex)),
+      "kind": .string(pane.kind.rawValue),
+      "title": .string(pane.effectiveTitle),
+    ]
+    guard pane.kind.isTerminalLike else { return .object(entry) }
+    entry["title_override"] = pane.titleOverride.map(LocalControlJSONValue.string) ?? .null
+    entry["fallback_title"] = .string(pane.fallbackTitle)
+    guard pane.kind == .sshTerminal else {
+      // Local terminals use the pane ID as their daemon terminal ID.
+      entry["terminal_id"] = .string(pane.id.rawValue)
+      return .object(entry)
+    }
+    let context = pane.sshTerminalContext
+    let resource = context?.serverResource
+    entry["ssh_label"] = context.map { .string($0.resolvedDisplayLabel) } ?? .null
+    entry["terminal_id"] = resource.map { .string($0.terminalID) } ?? .null
+    entry["connection_id"] = resource.map { .string($0.connectionID) } ?? .null
+    entry["generation"] = resource.map { .string($0.generation) } ?? .null
+    return .object(entry)
   }
 
   private func splitTree(_ node: SerializedSplitLayoutNode) -> LocalControlJSONValue {
