@@ -45,6 +45,7 @@ Request (single request per connection; server replies once and closes):
 - `ssh.connections.operation`: `{"operationID":"<uuid>"}`
 - `ssh.close`: `{"connectionID":"<uuid>","generation":"<uuid>"}`
 - `ssh.tools.read`: `{"connectionID":"<uuid>","generation":"<uuid>","sessionID":"<id>"}`
+- `snippets.{list,read,create,update,delete}` directly: `{}` for list (-> `{"snippets":[...]}`), `{"id":"<id>"}` for read/delete, `{"id":"<id>","title":"...","body":"..."}` for create/update (-> `{"snippet":...,"deleted":bool}`). A retried direct create with the same `id` returns `duplicate_id` even if the first attempt succeeded.
 - `session.exchange.*` and `snippets.exchange.*` (staged binary/JSON transfer, handled by `scripts/ibudo.py session`):
   1. `begin`: `{"method":"read","size":2,"digest":"<sha256-hex>"}` (`size` must be >= 2, e.g. `b"{}"` for empty payload)
   2. `append`: `{"id":"<ex-id>","offset":0,"data":"<base64-chunk-max-32KiB>"}`

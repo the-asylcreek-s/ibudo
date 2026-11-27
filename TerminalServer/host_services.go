@@ -261,23 +261,31 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			response.Revision = h.currentRevision()
 		}
 	case "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release":
-		var code string
-		result, code = h.executeSSHExchange(ctx, req.Method, req.Payload)
+		var code, detail string
+		result, code, detail = h.executeSSHExchange(ctx, req.Method, req.Payload)
 		if code != "" {
-			return fail(code, "SSH exchange: "+code)
+			return fail(code, invalidRequestMessage("SSH exchange: ", code, detail))
 		}
 	case "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release":
-		var code string
-		result, code = h.executeSnippetExchange(req.Method, req.Payload)
+		var code, detail string
+		result, code, detail = h.executeSnippetExchange(req.Method, req.Payload)
 		if code != "" {
-			return fail(code, "Snippets service: "+code)
+			return fail(code, invalidRequestMessage("Snippets service: ", code, detail))
 		}
+	case "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete":
+		var code, detail string
+		var revision uint64
+		result, revision, code, detail = h.executeSnippet(ctx, strings.TrimPrefix(req.Method, "snippets."), req.Payload)
+		if code != "" {
+			return fail(code, invalidRequestMessage("Snippets service: ", code, detail))
+		}
+		response.Revision = revision
 	case "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release":
-		var code string
-		result, code = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
+		var code, detail string
+		result, code, detail = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
 			[]string{"read", "replace", "reset", "acknowledgeReset"}, h.writeSessionOperation)
 		if code != "" {
-			return fail(code, "Session exchange: "+code)
+			return fail(code, invalidRequestMessage("Session exchange: ", code, detail))
 		}
 	case "ssh.credentials.profile", "ssh.credentials.references", "ssh.credentials.preflight",
 		"ssh.credentials.create", "ssh.credentials.update", "ssh.credentials.unlink", "ssh.credentials.delete",
@@ -398,9 +406,6 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 func hostExchangeRoute(method string) string {
 	if sshExchangeMethod(method) {
 		return "ssh.exchange.begin with method " + strconv.Quote(method)
-	}
-	if operation, ok := strings.CutPrefix(method, "snippets."); ok && slices.Contains(hostSnippetOperations, operation) {
-		return "snippets.exchange.begin with method " + strconv.Quote(operation)
 	}
 	return ""
 }

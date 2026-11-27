@@ -242,16 +242,31 @@ Errors replace `result` with `error: {"code":"...", "message":"..."}`.
 Unknown methods return `unsupported_method`; mismatched identity returns
 `stale_identity`. No automatic retry or local host fallback is permitted.
 Clients branch on `code`, never on `message`. For `invalid_request` from the
-SSH profile and connection services, the message names the offending field
-(unknown, missing, wrong type, or malformed UUID) but never echoes its value.
+SSH profile, connection, snippet and staged exchange services, the message
+names the offending field (unknown, missing, wrong type, malformed or over its
+limit) but never echoes its value. An exchange `begin` with an inner `method`
+the exchange does not allow names that method. Exchange receipts store only the
+`error` code, never this detail.
 
 Some advertised names only run as operations staged through an exchange:
 `ssh.connect`, `ssh.close`, and the other `ssh.exchange` operations through
-`ssh.exchange.begin` with that `method`, and `snippets.list`, `snippets.read`,
-`snippets.create`, `snippets.update`, and `snippets.delete` through
-`snippets.exchange.begin` with `method` `list`, `read`, `create`, `update`,
-or `delete`. Calling one directly returns `unsupported_method` with a message
-naming its exchange. Clients also use these names as capability markers.
+`ssh.exchange.begin` with that `method`. Calling one directly returns
+`unsupported_method` with a message naming its exchange. Clients also use these
+names as capability markers.
+
+`snippets.list`, `snippets.read`, `snippets.create`, `snippets.update`, and
+`snippets.delete` run directly or through `snippets.exchange.begin` with
+`method` `list`, `read`, `create`, `update`, or `delete`, under the same gating.
+The direct payload is `{"id","title","body"}` with only the fields the
+operation uses. `snippets.list` returns `{"snippets":[snippet]}`; the others
+return `{"snippet":snippet|null,"deleted":bool}`. The response revision is the
+one the operation read or committed at. A direct call carries no operation ID,
+so a retried `snippets.create` after a lost reply can fail with `duplicate_id`
+or, with a new `id`, create a duplicate, as with `ssh.profiles.create`. A direct
+reply must fit the response limit; a mutation whose reply would not fit fails
+with `too_large` and is not committed, and a large `read` or `list` fails with
+`too_large`. Use the exchange for large records, or when a lost reply must be
+resolved through `status`.
 
 `changes.wait` accepts `payload: {"after": revision}`. It returns the current
 revision immediately when newer, or waits up to 25 seconds. A successful timeout

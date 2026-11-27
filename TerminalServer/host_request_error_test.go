@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
@@ -33,12 +36,105 @@ func TestServerInfoAdvertisesOnlyRoutedMethods(t *testing.T) {
 
 func TestExchangeOnlyMethodNamesItsRoute(t *testing.T) {
 	h := freshHost(t)
-	for method, route := range map[string]string{"snippets.list": "snippets.exchange.begin", "ssh.close": "ssh.exchange.begin"} {
+	for method, route := range map[string]string{"ssh.connect": "ssh.exchange.begin", "ssh.close": "ssh.exchange.begin"} {
 		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: json.RawMessage(`{}`)})
 		if reply.Error == nil || reply.Error.Code != "unsupported_method" || !strings.Contains(reply.Error.Message, route) {
 			t.Fatal(method, reply.Error)
 		}
 	}
+	if hostExchangeRoute("snippets.list") != "" {
+		t.Fatal("snippets are routed directly")
+	}
+}
+
+func TestExchangeInvalidRequestsNameTheProblem(t *testing.T) {
+	h := freshHost(t)
+	call := func(method string, payload any) *hostServiceError {
+		data, _ := json.Marshal(payload)
+		return h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: method, Payload: data}).Error
+	}
+	body := []byte(`{"id":"x","title":"t","body":"b"}`)
+	digest := sha256.Sum256(body)
+	goodDigest := hex.EncodeToString(digest[:])
+	const secret = "hunter2-secret"
+	for _, tc := range []struct {
+		method  string
+		payload any
+		want    string
+	}{
+		{"ssh.exchange.begin", map[string]any{"method": "connect", "size": 2, "digest": goodDigest}, `method "connect" is not allowed`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "size": 2, "digest": secret}, `field "digest" must be`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "size": 1 << 30, "digest": goodDigest}, `field "size" exceeds`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "digest": goodDigest}, `field "size" must be at least 2`},
+		{"ssh.exchange.begin", map[string]any{"method": "ssh.connect", "size": 2, "digest": goodDigest, "token": secret}, `field "token" is not allowed`},
+		{"ssh.exchange.status", map[string]any{"id": "x", "method": "ssh.connect"}, `field "method" is only allowed on begin`},
+		{"snippets.exchange.begin", map[string]any{"method": "snippets.list", "size": 2, "digest": goodDigest}, `method "snippets.list" is not allowed`},
+		{"snippets.exchange.begin", map[string]any{"size": 2, "digest": goodDigest}, `field "method" is required`},
+		{"snippets.exchange.begin", map[string]any{"method": "list", "size": "2"}, `field "size" has the wrong type`},
+		{"session.exchange.begin", map[string]any{"method": "write", "size": 2, "digest": goodDigest}, `method "write" is not allowed`},
+	} {
+		failure := call(tc.method, tc.payload)
+		if failure == nil || failure.Code != "invalid_request" || !strings.Contains(failure.Message, tc.want) || strings.Contains(failure.Message, secret) {
+			t.Errorf("%s %v: %+v", tc.method, tc.payload, failure)
+		}
+	}
+
+	for _, service := range []string{"snippets", "ssh"} {
+		inner := "create"
+		if service == "ssh" {
+			inner = "ssh.profiles.list"
+		}
+		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "begin", Identity: &h.identity, Method: service + ".exchange.begin", Payload: mustJSON(t, map[string]any{"method": inner, "size": len(body), "digest": goodDigest})})
+		var receipt struct{ ID string }
+		if reply.Error != nil || json.Unmarshal(reply.Result, &receipt) != nil {
+			t.Fatal(service, reply.Error)
+		}
+		appendChunk := func(offset int, data []byte) *hostServiceError {
+			return call(service+".exchange.append", map[string]any{"id": receipt.ID, "offset": offset, "data": data})
+		}
+		if failure := appendChunk(5, body); failure == nil || !strings.Contains(failure.Message, `field "offset" must`) {
+			t.Error(service, failure)
+		}
+		if failure := appendChunk(0, []byte(`{"id":"y","title":"t","body":"b"}`)); failure != nil {
+			t.Fatal(service, failure)
+		}
+		if failure := call(service+".exchange.submit", map[string]any{"id": receipt.ID}); failure == nil || !strings.Contains(failure.Message, `field "digest" does not match`) {
+			t.Error(service, failure)
+		}
+	}
+}
+
+// The receipt keeps only the wire code; diagnostics stay in the live reply.
+func TestSnippetExchangeReceiptStoresOnlyTheCode(t *testing.T) {
+	h := freshHost(t)
+	body := []byte(`{"id":"x","secret":"hunter2"}`)
+	digest := sha256.Sum256(body)
+	call := func(method string, payload any) hostResponse {
+		reply := h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets.exchange." + method, Payload: mustJSON(t, payload)})
+		if reply.Error != nil {
+			t.Fatal(method, reply.Error)
+		}
+		return reply
+	}
+	var receipt hostExchangeReceipt
+	json.Unmarshal(call("begin", map[string]any{"method": "create", "size": len(body), "digest": hex.EncodeToString(digest[:])}).Result, &receipt)
+	call("append", map[string]any{"id": receipt.ID, "offset": 0, "data": body})
+	call("submit", map[string]any{"id": receipt.ID})
+	for deadline := time.Now().Add(5 * time.Second); receipt.State != "completed" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		json.Unmarshal(call("status", map[string]any{"id": receipt.ID}).Result, &receipt)
+	}
+	if receipt.State != "completed" || receipt.Error != "invalid_request" {
+		t.Fatalf("%+v", receipt)
+	}
+}
+
+func mustJSON(t *testing.T, value any) json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func TestInvalidRequestMessagesNameFieldsWithoutValues(t *testing.T) {
