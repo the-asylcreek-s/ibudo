@@ -766,6 +766,11 @@ func (s *server) handle(conn net.Conn) {
 			}
 			continue
 		}
+		// Observation without attachment: never creates, resizes, or claims the size.
+		if r.Op == "context" && t == nil {
+			v.send(s.observeContext(r))
+			continue
+		}
 		if r.Op == "attach" {
 			if t != nil {
 				v.send(event{Type: "error", Message: "already attached"})
@@ -904,18 +909,7 @@ func (s *server) handle(conn net.Conn) {
 			v.send(t.status(v))
 			t.sendResizeSnapshot(v, r)
 		case "context":
-			if t.emu == nil {
-				v.send(event{Type: "error", Message: "terminal closed"})
-				break
-			}
-			context, err := t.emu.context()
-			if err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
-			} else {
-				response := t.event("context", nil)
-				response.Context = context
-				v.send(response)
-			}
+			v.send(t.contextEvent())
 		case "snapshot":
 			if t.emu != nil {
 				snapshot, err := t.snapshotEvent("snapshot_request", t.sizeOwner == v, "")

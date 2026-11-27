@@ -63,13 +63,25 @@ detaches the viewer; it does not terminate the shell.
   accept it when it matches their current presentation grid. If the snapshot
   exceeds the frame budget, the server skips the repair and leaves the viewers
   connected.
-- `context`: attached Ghostty terminal only. Returns a `context` event with the
+- `context`: attached Ghostty terminal. Returns a `context` event with the
   usual identity/sequence and a `context` object containing `text` (active screen
   only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
   `screen` (`primary` or `alternate`), zero-based `cursorX`/`cursorY`, and
   `atPrompt` (OSC 133 prompt/input marker, false if unavailable). These are
   program-reported values, not verified OS process or filesystem state. It is a
   read-only observation of one output sequence and emits no keystrokes.
+  An unattached connection can send `context` with an existing `terminalID`
+  (`{"op":"context","terminalID":"pane-one"}`) to observe a terminal without
+  attaching. It never creates a terminal, resizes the PTY, claims `sizeOwner`,
+  or sends a snapshot; `cols`/`rows` are ignored and the connection stays
+  unattached. Lookup matches attach: an unknown ID returns `missing` (an
+  unknown `ssh-` ID, or any request with `managed`, returns an error instead), a
+  lost ID `lost` (`missing` with `recreate`), an exited ID `exited` with its
+  `exitCode`, a closed ID an error. A
+  managed SSH terminal requires the same exact `managed` reference as attach,
+  and rejects `recreate`, `command`, `environment`, and `cwd`. Other terminals
+  ignore launch options, since context never launches anything; `recreate`
+  only changes how a lost ID is reported.
 - `configure`: `appearance` with `colors` (foreground/background/cursor-color
   RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
 - `terminate`: attached terminal, or an unattached control connection with an

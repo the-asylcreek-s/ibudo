@@ -34,14 +34,14 @@ func TestContextObservesCanonicalStateThroughSocket(t *testing.T) {
 	}
 }
 
-func TestContextRequiresAttachmentAndEmulator(t *testing.T) {
+func TestUnattachedContextRequiresTerminalIDAndEmulator(t *testing.T) {
 	client := connectTest(t, testServer(t))
 	client.send(t, request{Op: "context"})
 	var response event
 	if err := client.decoder.Decode(&response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Type != "error" || response.Message != "attach first" {
+	if response.Type != "error" || response.Message != "invalid terminalID" {
 		t.Fatalf("%+v", response)
 	}
 	var emu *emulator
