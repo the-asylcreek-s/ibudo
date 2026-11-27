@@ -656,8 +656,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let database = try StorageTestFixture.migratedDatabase()
     let runner = GitHubProductionReconciliationRunner()
     let hook = GitHubDurableTerminationHookProbe()
+    let localBinding = try await Self.verifiedGitHubCacheOwner()
     let first = try makeProductionReconciliationRuntime(
-      database: database, directory: directory, runner: runner,
+      database: database, directory: directory, runner: runner, localBinding: localBinding,
       executorFactory: { _, _ in hook })
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
@@ -697,7 +698,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       .blocked)
 
     let second = try makeProductionReconciliationRuntime(
-      database: database, directory: directory, runner: runner)
+      database: database, directory: directory, runner: runner, localBinding: localBinding)
     await second.reconcileGitFocusedRepoRuntime()
     let restored = await second.gitHubWorkflowCoordinator.waitUntilRestored()
     XCTAssertTrue(restored)
@@ -750,25 +751,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     window.makeKeyAndOrderFront(nil)
     AppShellRouteContextProvider.registerActionContext(for: window) { context }
     return window
-  }
-
-  private func makeProductionReconciliationRuntime(
-    database: AppDatabase, directory: URL, runner: any GitHubHTTPExecuting,
-    executorFactory: GitHubWorkflowExecutorFactory? = nil,
-    lifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
-  ) throws -> IbudoRuntime {
-    if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) {
-      try GitHubHTTPTestPayload.prepareRepository(at: directory)
-    }
-    return try RuntimeLaunchBootstrap.runtime(
-      configuration: nil, database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in }, defaultTerminalCWD: directory.path,
-      gitFocusedRepoResolver: { path, _ in
-        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      }, githubHTTPExecutor: runner,
-      githubWorkflowExecutorFactory: executorFactory,
-      githubWorkflowLifecycleTestSeam: lifecycleTestSeam)
   }
 
   private func failUnresolvedWrites(in database: AppDatabase) throws {

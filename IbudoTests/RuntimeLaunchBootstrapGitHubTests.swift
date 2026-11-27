@@ -110,6 +110,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let probe = GitHubWorkflowHookProbe()
     let runner = GitHubProductionReconciliationRunner()
     let runtime = try makeRuntime(
+      localBinding: try await Self.verifiedGitHubCacheOwner(),
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)

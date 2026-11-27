@@ -412,6 +412,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let gate = GitHubTerminationHookProbe()
     let runtime = try makeRuntime(
+      localBinding: try await Self.verifiedGitHubCacheOwner(),
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
@@ -426,11 +427,23 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = try projectedPullRequestTargetID(
       summary, runtime: runtime, tabID: context.workspaceTabID)
 
+    var earlyResult: ActionDispatchResult?
     let mutation = Task { @MainActor in
-      await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
+      let result = await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
         targetID: targetID, confirmation: .none)
+      earlyResult = result
+      return result
     }
-    await gate.waitUntilMutationStarted()
+    defer {
+      mutation.cancel()
+      gate.cancelActiveMutations()
+    }
+    _ = await waitUntilGitContext {
+      gate.mutationStartCount() > 0 || earlyResult != nil
+    }
+    guard gate.mutationStartCount() == 1 else {
+      return XCTFail("Expected checkout to start, got \(String(describing: earlyResult))")
+    }
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.checkoutProgress[context.repositoryID], .running)
     XCTAssertEqual(
@@ -441,7 +454,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.checkoutProgress[context.repositoryID], .cancelling)
     let termination = runtime.applicationWillTerminate()
-    await gate.waitUntilPresentationsTerminated()
+    guard await waitUntilGitContext(condition: { gate.terminationCount() > 0 }) else {
+      return XCTFail("Expected termination to reach the workflow executor")
+    }
 
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.availability(
