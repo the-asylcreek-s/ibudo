@@ -18,7 +18,7 @@ Use `scripts/ibudo.py` for normal tasks. Refer to this file when debugging failu
   - Attaching to a terminal with 0 active viewers grants `sizeOwner: true` and resizes the PTY to `cols`x`rows` (defaults to 100x30). Always query `list` first and pass existing dimensions when observing an existing terminal.
   - Replies with `snapshot` followed by `status`.
 - `context` (unattached, read-only): `{"op":"context","terminalID":"..."}` (plus `managed` for `ssh-` terminals) returns the same `context` event without attaching. It never creates a terminal, resizes the PTY, claims size ownership, or sends a snapshot; unknown, lost, and exited IDs return `missing`, `lost`, and `exited` (an unknown `ssh-` ID returns an error). Prefer this for observation.
-- `context` (attached): returns `context` object with `text` (active screen only, plain UTF-8), `title`, `pwd` (OSC 7 URI), `screen` (`primary` or `alternate`), `cursorX`, `cursorY`, `atPrompt` (OSC 133).
+- `context` (attached): returns `context` object with `text` (active screen only, plain UTF-8), `title`, `pwd` (OSC 7 URI), `screen` (`primary` or `alternate`), `cursorX`, `cursorY`, `atPrompt` (OSC 133; false until a new shell draws its first prompt, so poll after `spawn`).
 - `input` (attached): `{"op":"input","data":"<base64>"}`.
 - `resize` (attached): `{"op":"resize","cols":120,"rows":40,"claim":true}`.
 - `snapshot` / `status` / `detach` / `terminate` (attached, or unattached `terminate` with `terminalID`; managed SSH terminals reject `terminate` with `managed_disconnect_required`, use `ssh.close` instead).

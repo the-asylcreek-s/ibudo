@@ -67,7 +67,9 @@ detaches the viewer; it does not terminate the shell.
   usual identity/sequence and a `context` object containing `text` (active screen
   only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
   `screen` (`primary` or `alternate`), zero-based `cursorX`/`cursorY`, and
-  `atPrompt` (OSC 133 prompt/input marker, false if unavailable). These are
+  `atPrompt` (OSC 133 prompt/input marker, false if unavailable; a new
+  terminal reports false until its shell draws the first prompt, which can
+  take a second or two with heavy startup files, so poll rather than test once). These are
   program-reported values, not verified OS process or filesystem state. It is a
   read-only observation of one output sequence and emits no keystrokes.
   An unattached connection can send `context` with an existing `terminalID`
