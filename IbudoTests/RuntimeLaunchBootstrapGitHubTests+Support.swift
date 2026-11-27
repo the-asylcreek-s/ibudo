@@ -594,14 +594,6 @@ final class GitHubTerminationHookProbe: GitHubWorkflowExecutorTestDouble {
     return true
   }
 
-  func waitUntilMutationStarted() async {
-    while mutationStarts == 0 { await Task.yield() }
-  }
-
-  func waitUntilPresentationsTerminated() async {
-    while presentationTerminations == 0 { await Task.yield() }
-  }
-
   func mutationStartCount() -> Int { mutationStarts }
 
   func terminationCount() -> Int { presentationTerminations }

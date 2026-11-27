@@ -14,6 +14,7 @@ import XCTest
 @MainActor
 func makeRuntime(
   workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
+  localBinding: ManagedSSHServerBootstrap? = nil,
   defaultTerminalCWD: String,
   lineSink: @escaping @Sendable (String) -> Void = { _ in },
   gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
@@ -42,6 +43,7 @@ func makeRuntime(
     GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
 ) throws -> IbudoRuntime {
   try RuntimeLaunchBootstrap.runtime(
+    localServer: localBinding?.localServer, localBinding: localBinding,
     configuration: nil,
     database: StorageTestFixture.migratedDatabase(),
     runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lineSink),

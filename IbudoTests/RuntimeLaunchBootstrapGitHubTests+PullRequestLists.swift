@@ -226,6 +226,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let directory = try runtimeTemporaryDirectory()
       defer { try? FileManager.default.removeItem(at: directory) }
       let runtime = try makeRuntime(
+        localBinding: try await Self.verifiedGitHubCacheOwner(),
         defaultTerminalCWD: directory.path,
         gitFocusedRepoResolver: { path, _ in
           .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
