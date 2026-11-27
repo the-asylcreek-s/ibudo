@@ -7,7 +7,7 @@ import IbudoTerminalRuntime
 @MainActor
 struct ManagedSSHCopyInventory {
   struct Endpoint: Equatable, Sendable {
-    enum State: Sendable { case ready, helperUnavailable, stale }
+    enum State: Sendable { case ready, helperUnavailable }
 
     let label: String
     let owner: ServerIdentity
@@ -35,22 +35,14 @@ struct ManagedSSHCopyInventory {
     guard !candidates.isEmpty else { return [] }
     let owner = try await currentOwner()
     var endpoints: [Endpoint] = []
-    for (paneID, label, resource) in candidates where resource.owner.serverID == owner.serverID {
-      try validateOwner()
-      if resource.owner != owner {
-        endpoints.append(Endpoint(
-          label: label, owner: owner, paneID: paneID, state: .stale, resource: resource))
-        continue
-      }
+    // Ended or replaced sessions cannot copy, so they are not endpoints.
+    for (paneID, label, resource) in candidates where resource.owner == owner {
       let snapshot = try? await service.connection(resource)
       try validateOwner()
-      guard Self.references(resource, for: paneID, in: workspaceStore) else { continue }
-      let state: Endpoint.State
-      if let snapshot, Self.isLive(snapshot) {
-        state = Self.readySession(snapshot) == nil ? .helperUnavailable : .ready
-      } else {
-        state = .stale
-      }
+      guard Self.references(resource, for: paneID, in: workspaceStore),
+        let snapshot, Self.isLive(snapshot)
+      else { continue }
+      let state: Endpoint.State = Self.readySession(snapshot) == nil ? .helperUnavailable : .ready
       endpoints.append(Endpoint(
         label: label, owner: owner, paneID: paneID, state: state, resource: resource))
     }

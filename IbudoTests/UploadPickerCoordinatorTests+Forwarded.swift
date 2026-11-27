@@ -255,9 +255,7 @@ extension UploadPickerCoordinatorTests {
     let endpoint = CopyPickerEndpoint.ssh(.server("x"), "ssh-copy-pane")
     XCTAssertNotNil(model.endpoints[endpoint])
     let staleEndpoint = CopyPickerEndpoint.ssh(.server("stale"), "ssh-copy-pane")
-    XCTAssertEqual(
-      model.endpoints.disabledReason(for: staleEndpoint, asSource: false),
-      "This SSH session ended or was replaced.")
+    XCTAssertNil(model.endpoints[staleEndpoint])
     model.source.navigate(folder.path)
     model.chooseDestination(endpoint)
     try await copyFile(in: model, from: folder.path, to: "/ssh-home")

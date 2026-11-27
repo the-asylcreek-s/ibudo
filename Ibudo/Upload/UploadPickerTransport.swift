@@ -31,7 +31,6 @@ struct UploadPickerManagedSession {
       switch entry.state {
       case .ready: reason = nil
       case .helperUnavailable: reason = "The SSH file helper is unavailable."
-      case .stale: reason = "This SSH session ended or was replaced."
       }
       let option = CopyPickerEndpointOption(
         id: .ssh(owner, entry.paneID), label: entry.label, profileID: entry.profileID,
@@ -42,8 +41,7 @@ struct UploadPickerManagedSession {
   }
 
   func capture() async throws -> SSHManagedCopyEndpoint {
-    guard entry.state != .stale else { throw SSHFileUploadError.staleSession }
-    return try await inventory.capture(entry.paneID, expected: entry.resource)
+    try await inventory.capture(entry.paneID, expected: entry.resource)
   }
 }
 
