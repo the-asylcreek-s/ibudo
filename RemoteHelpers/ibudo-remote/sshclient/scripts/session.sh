@@ -8,13 +8,8 @@ deadline=$((started + 30))
 installing=$started
 while [ "$(date +%s)" -lt "$deadline" ]; do
   now=$(date +%s)
-  if [ -d "$HOME/.ibudo/.shell-integration-bootstrap.lock" ]; then
+  if [ -n "$(find "$HOME/.ibudo/.shell-integration-bootstrap.lock" "$HOME"/.ibudo/bin/ibudo-remote/*/*/ibudo-upload-* -prune -mmin -2 2>/dev/null | head -n 1)" ]; then
     installing=$now
-  else
-    for upload in "$HOME"/.ibudo/bin/ibudo-remote/*/*/ibudo-upload-*; do
-      [ ! -e "$upload" ] || installing=$now
-      break
-    done
   fi
   if [ -f "$launcher" ] && [ ! -L "$launcher" ] && \
 grep -q '^IBUDO_SESSION_BOOTSTRAP_VERSION=3$' "$launcher" && \

@@ -124,6 +124,22 @@ struct SSHSessionLauncherSwiftPMTests {
     #expect(text.contains("CURRENT:\(fixture.locator)"))
   }
 
+  // A lock left by a killed install never goes away, so it must not hold
+  // every later session for the full 20 seconds.
+  @Test func abandonedInstallLockDoesNotHoldTheSession() async throws {
+    let fixture = try LauncherFixture(launcher: launcherScript(digest: oldDigest, label: "STALE"))
+    defer { fixture.remove() }
+    let lock = fixture.home.appending(path: ".ibudo/.shell-integration-bootstrap.lock")
+    try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: lock.path)
+    let started = ContinuousClock.now
+    try fixture.process.run()
+    try await fixture.process.exit(within: 30)
+    #expect(fixture.output().contains("STALE:\(fixture.locator)"))
+    #expect(ContinuousClock.now - started < .seconds(5))
+  }
+
   @Test func coordinatorOffersEveryBundledHelperDigest() throws {
     let fixture = try BundleFixture()
     let catalog = try SSHRemoteHelperBundleLocator(rootURL: fixture.root).load()
