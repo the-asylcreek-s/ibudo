@@ -324,7 +324,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code != "" {
 			return fail(code, "Paste service: "+code)
 		}
-	case "files.upload.destination", "files.upload.begin", "files.upload.append", "files.upload.commit", "files.upload.status", "files.upload.cancel", "files.upload.release":
+	case "files.upload.destination", "files.upload.begin", "files.upload.beginHost", "files.upload.append", "files.upload.commit", "files.upload.status", "files.upload.cancel", "files.upload.release":
 		if h.owner == nil {
 			return fail("unavailable", "Host uploads are unavailable.")
 		}

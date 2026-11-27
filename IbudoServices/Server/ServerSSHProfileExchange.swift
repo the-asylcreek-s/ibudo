@@ -33,6 +33,20 @@ struct SSHProfileExchange: Sendable {
     return try await result(receipt, returning: returning, readOnly: isReadOnly(method))
   }
 
+  func executeTransferBegin<Request: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Request, returning: Value.Type,
+    beforeSubmit: (@Sendable () async throws -> Void)?
+  ) async throws -> ServerServiceResult<Value> {
+    let staged = try await stage(method: method, payload: payload) { _ in
+      try await beforeSubmit?()
+    }
+    // The admitted job can outlive the caller. Read its receipt so the caller can cancel it.
+    return try await Task.detached {
+      let receipt = try await submitStaged(method: method, id: staged.id, received: staged.received)
+      return try await result(receipt, returning: returning)
+    }.value
+  }
+
   func receipt(id: String, waitingForCompletion: Bool = false) async throws -> Receipt {
     guard UUID(uuidString: id) != nil else { throw ServerServiceError.invalidResponse }
     let receipt: Receipt = try await call("status", ID(id: id))
@@ -106,6 +120,13 @@ struct SSHProfileExchange: Sendable {
   ) async throws
     -> Receipt
   {
+    let staged = try await stage(method: method, payload: payload, beforeSubmit: beforeSubmit)
+    return try await submitStaged(method: method, id: staged.id, received: staged.received)
+  }
+
+  private func stage<Request: Encodable & Sendable>(
+    method: String, payload: Request, beforeSubmit: (@Sendable (String) async throws -> Void)?
+  ) async throws -> (id: String, received: Int) {
     try Task.checkCancellation()
     let encoder = JSONEncoder()
     if method == "github.mutation.begin" { encoder.outputFormatting = .withoutEscapingSlashes }
@@ -138,31 +159,35 @@ struct SSHProfileExchange: Sendable {
       await release(receipt.id)
       throw error
     }
+    return (receipt.id, data.count)
+  }
+
+  private func submitStaged(method: String, id: String, received: Int) async throws -> Receipt {
     // Once submit is sent, only status is safe. A new submit ID would duplicate
     // an accepted write whose acknowledgement was lost.
     do {
       let initial: Receipt
       do {
-        initial = try await call("submit", ID(id: receipt.id))
+        initial = try await call("submit", ID(id: id))
       } catch is RejectedOwnerEpoch {
         throw RejectedExchangeSubmit()
       } catch {
         try Task.checkCancellation()
-        initial = try await call("status", ID(id: receipt.id))
+        initial = try await call("status", ID(id: id))
       }
-      return try await completed(receipt.id, received: data.count, initial: initial)
+      return try await completed(id, received: received, initial: initial)
     } catch is RejectedExchangeSubmit {
-      await release(receipt.id)
+      await release(id)
       throw RejectedOwnerEpoch()
     } catch {
       guard isReadOnly(method) else {
-        throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id)
+        throw ServerSSHExchangeError.unconfirmed(operationID: id)
       }
       // Running reads reject release. Wait independently of the cancelled
       // caller, then free the completed spool and exchange slot.
       Task.detached {
-        _ = try? await completed(receipt.id, received: data.count)
-        await release(receipt.id)
+        _ = try? await completed(id, received: received)
+        await release(id)
       }
       throw error
     }
@@ -234,6 +259,7 @@ struct SSHProfileExchange: Sendable {
     [
       "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
       "ssh.profiles.invalidDeletionToken", "ssh.import.preview", "ssh.credentials.profile",
+      "ssh.files.request",
     ].contains(method)
   }
 

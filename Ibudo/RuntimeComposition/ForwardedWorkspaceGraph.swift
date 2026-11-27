@@ -32,6 +32,7 @@ final class ForwardedWorkspaceGraph {
   let serverID: String
   let handshake: ServerHandshake
   let serviceClient: ServerServiceClient
+  lazy var managedSSHService = ServerSSHService(client: serviceClient)
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
   var githubDidChange: @MainActor () -> Void = {}
@@ -40,8 +41,9 @@ final class ForwardedWorkspaceGraph {
   lazy var tools = ForwardedToolsRuntime(graph: self)
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
-  var forwardedUploadPicker: UploadPickerCoordinator?
-  var claimUploadPickerFocus: @MainActor () -> (@MainActor () -> Void)? = { nil }
+  var prepareUploadPicker: @MainActor (ActionRequest, ActionContextSnapshot) -> (@MainActor () -> Void)? = {
+    _, _ in nil
+  }
   let surfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
   let terminalBootstrap: TerminalRuntimeBootstrap
   let sessionWriter: ServerSessionPersistence
@@ -799,7 +801,6 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
-    cancelUploadPicker()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -813,7 +814,6 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
-    cancelUploadPicker()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -837,7 +837,8 @@ final class ForwardedWorkspaceGraph {
     guard CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.isSubset(
       of: handshake.info.methods)
     else { return }
-    let service = ServerSSHService(client: serviceClient)
+    let service = managedSSHService
+    terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in

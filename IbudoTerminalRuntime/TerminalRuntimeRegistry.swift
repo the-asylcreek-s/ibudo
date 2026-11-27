@@ -56,7 +56,9 @@ public final class TerminalRuntimeRegistry {
         any GitRemoteTransporting
     )?
   internal var managedSSHTransferRequest:
-    (@Sendable (ServerSSHConnectionResource, String, String, Data) async throws -> Data)?
+    (@Sendable (
+      ServerSSHConnectionResource, String, String, Data, (@Sendable () async throws -> Void)?
+    ) async throws -> Data)?
   internal let managedSSHRemoteTools = ManagedSSHRemoteToolCoordinator()
   internal var remoteFilesFocusRevision: UInt64 = 0
   internal var focusedPaneContentID: PaneContentID? {

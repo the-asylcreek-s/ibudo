@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,12 +28,8 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, changed := range []bool{false, true} {
-		name := "publish"
-		if changed {
-			name = "source_changed"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, mode := range []string{"publish", "midstream", "final_probe"} {
+		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			process, err := startSSHHelperCommand(ctx, exec.Command(executable, "serve", "--stdio", "--transport", "filesystem"))
@@ -46,16 +41,6 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer reader.Close()
-			starts := 1
-			files := newSSHFilesystem(reader, func() (*sshclient.Client, error) {
-				starts++
-				process, err := startSSHHelperCommand(ctx, exec.Command(executable, "serve", "--stdio", "--transport", "filesystem"))
-				if err != nil {
-					return nil, err
-				}
-				return sshclient.Connect(ctx, process, sshclient.Filesystem, artifact)
-			})
-			defer files.Close()
 			source := filepath.Join(t.TempDir(), "source")
 			source, _ = filepath.Abs(source)
 			data := bytes.Repeat([]byte("copy chunk\x00"), 20000)
@@ -66,6 +51,21 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			starts := 1
+			files := newSSHFilesystem(reader, func() (*sshclient.Client, error) {
+				starts++
+				if mode == "midstream" {
+					if err := os.WriteFile(source, []byte("changed"), 0600); err != nil {
+						return nil, err
+					}
+				}
+				process, err := startSSHHelperCommand(ctx, exec.Command(executable, "serve", "--stdio", "--transport", "filesystem"))
+				if err != nil {
+					return nil, err
+				}
+				return sshclient.Connect(ctx, process, sshclient.Filesystem, artifact)
+			})
+			defer files.Close()
 			initial, err := readSSHCopyFile(ctx, files, source, "", 0, 1)
 			if err != nil {
 				t.Fatal(err)
@@ -92,23 +92,22 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 			j.idle = time.AfterFunc(10*time.Second, cancel)
 			defer j.idle.Stop()
 			j.runCopy(ctx, files, source, initial.Revision, size, func(ctx context.Context) error {
-				if changed {
+				if mode == "final_probe" {
 					if err := os.WriteFile(source, []byte("changed"), 0600); err != nil {
 						return err
 					}
 				}
-				read, err := readSSHCopyFile(ctx, files, source, initial.Revision, 0, 1)
-				if err != nil || read.Size != size {
-					return errors.New("source_changed")
-				}
-				return nil
+				return validateSSHCopySource(ctx, files, source, initial.Revision, size)
 			})
 			if starts != 2 {
 				t.Fatal("filesystem did not renew during copy", starts)
 			}
-			if changed {
-				if j.status.State != "failed" {
-					t.Fatal(j.status)
+			if mode != "publish" {
+				if mode == "midstream" && (j.status.Received <= 0 || j.status.Received >= size) {
+					t.Fatalf("source did not change between chunks: %+v", j.status)
+				}
+				if j.status.State != "failed" || j.status.Error != "source_changed" {
+					t.Fatalf("want failed/source_changed, got %+v", j.status)
 				}
 				if _, err := os.Stat(filepath.Join(destination, "source")); !os.IsNotExist(err) {
 					t.Fatal("published changed source", err)
@@ -121,6 +120,48 @@ func TestSSHCopyStreamsExistingHelperAndRejectsChangedSource(t *testing.T) {
 				if err != nil || !bytes.Equal(actual, data) {
 					t.Fatal("copy content mismatch", err)
 				}
+			}
+		})
+	}
+}
+
+type sshCopyTestReader func(context.Context, sshclient.Channel, []byte) (sshclient.Frame, error)
+
+func (f sshCopyTestReader) Request(ctx context.Context, channel sshclient.Channel, payload []byte) (sshclient.Frame, error) {
+	return f(ctx, channel, payload)
+}
+
+func TestSSHCopyDistinguishesReadFailuresFromSourceChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, helperCode, want string
+		err                    error
+	}{
+		{name: "permission", helperCode: "permission_denied", want: "permission_denied"},
+		{name: "timeout", err: context.DeadlineExceeded, want: "transfer_failed"},
+		{name: "changed", helperCode: "file_changed", want: "source_changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := sshCopyTestReader(func(context.Context, sshclient.Channel, []byte) (sshclient.Frame, error) {
+				payload, _ := json.Marshal(map[string]string{"code": tc.helperCode})
+				return sshclient.Frame{MessageKind: "error", Payload: payload}, tc.err
+			})
+			for _, phase := range []string{"chunk", "final_probe"} {
+				t.Run(phase, func(t *testing.T) {
+					var size int64
+					if phase == "chunk" {
+						size = 1
+					}
+					j := &sshUploadJob{status: sshUploadStatus{State: "receiving", ExpectedSize: size}, cancel: func() {}}
+					j.runCopy(context.Background(), reader, "/source", "revision", size, func(ctx context.Context) error {
+						if phase == "chunk" {
+							t.Fatal("reached final probe after failed chunk")
+						}
+						return validateSSHCopySource(ctx, reader, "/source", "revision", size)
+					})
+					if j.status.State != "failed" || j.status.Error != tc.want {
+						t.Fatalf("want failed/%s, got %+v", tc.want, j.status)
+					}
+				})
 			}
 		})
 	}

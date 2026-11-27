@@ -4,6 +4,30 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
+extension PaneActionContext {
+  var reportedSSHFolder: String? {
+    guard kind == .sshTerminal, let location = resolvedTerminalContext?.remoteCWD,
+      location.trust == .reported
+    else { return nil }
+    return location.path
+  }
+}
+
+struct UploadPickerOrigin {
+  let owner: CopyPickerOwner
+  let pane: PaneActionContext?
+  var explicitPane: PaneContentID?
+  var profileID: UUID?
+  var folder: String?
+
+  var sshPane: PaneContentID? {
+    if profileID != nil { return explicitPane }
+    return pane?.kind == .sshTerminal ? pane?.id : nil
+  }
+
+  var endpoint: CopyPickerEndpoint { owner.endpoint(sshPane: sshPane) }
+}
+
 struct UploadPickerTarget: Equatable {
   let paneID: PaneContentID
   let profileID: UUID
@@ -16,39 +40,64 @@ struct UploadPickerTarget: Equatable {
     else { return nil }
     self.paneID = PaneContentID(pane)
     self.profileID = profileID
-    if case .string(let path) = request.payload["destination"], path.hasPrefix("/") {
-      destination = path
-    } else {
-      destination = nil
-    }
+    destination = Self.folder(in: request)
+  }
+
+  static func folder(in request: ActionRequest) -> String? {
+    guard case .string(let path) = request.payload["destination"], path.hasPrefix("/")
+    else { return nil }
+    return path
   }
 }
 
 extension IbudoRuntime {
   @MainActor
-  @discardableResult
-  func openUploadPicker(context: ActionContextSnapshot, request: ActionRequest? = nil) -> Bool {
-    guard workspaceServices.isLocal else { return false }
-    let target: UploadPickerTarget?
-    if let request, !request.payload.isEmpty {
-      guard let requestedTarget = UploadPickerTarget(request: request),
-        terminalRuntimeRegistry.uploadSessionOptions().contains(where: {
-          $0.id == requestedTarget.paneID && $0.profileID == requestedTarget.profileID
-        })
-      else { return false }
-      target = requestedTarget
+  func prepareUploadPicker(
+    _ request: ActionRequest, context: ActionContextSnapshot,
+    owner graph: ForwardedWorkspaceGraph? = nil
+  ) -> (@MainActor () -> Void)? {
+    let origin: UploadPickerOrigin?
+    if let graph {
+      guard remoteServers.isCurrent(graph) else { return nil }
+      origin = graph.uploadPickerOrigin(request, context: context)
     } else {
-      target = nil
+      origin = localUploadPickerOrigin(request, context: context)
     }
-    let uploadPickerCoordinator = resolveUploadPickerCoordinator()
-    let parent = NSApp.keyWindow ?? NSApp.mainWindow
-    Task { @MainActor [weak self] in
-      await Task.yield()
-      guard let self, workspaceServices.isLocal else { return }
-      uploadPickerCoordinator.present(
-        context: context, parent: parent, target: target, finishFocus: claimUploadPickerFocus())
+    guard let origin else { return nil }
+    return { [weak self] in
+      guard let self else { return }
+      let servers = remoteServers.copyPickerServers(origin: origin)
+      let coordinator = resolveUploadPickerCoordinator()
+      let parent = NSApp.keyWindow ?? graph?.terminalRuntimeRegistry.mainWindow
+        ?? terminalRuntimeRegistry.mainWindow ?? NSApp.mainWindow
+      Task { @MainActor [weak self] in
+        await Task.yield()
+        guard let self else { return }
+        await coordinator.present(
+          context: context, parent: parent, origin: origin, servers: servers,
+          localSSH: managedSSHCopyInventory, finishFocus: claimUploadPickerFocus())
+      }
     }
-    return true
+  }
+
+  @MainActor
+  private func localUploadPickerOrigin(
+    _ request: ActionRequest, context: ActionContextSnapshot
+  ) -> UploadPickerOrigin? {
+    let pane = context.commandDeliveryTargetPane ?? context.selectedPane
+    if request.payload.isEmpty {
+      return UploadPickerOrigin(
+        owner: .local, pane: pane, folder: pane?.kind == .sshTerminal ? pane?.reportedSSHFolder : pane?.localCWD)
+    }
+    guard let target = UploadPickerTarget(request: request),
+      managedSSHCopyInventory.matches(target.paneID, profileID: target.profileID)
+        || terminalRuntimeRegistry.uploadSessionOptions().contains(where: {
+          $0.id == target.paneID && $0.profileID == target.profileID
+        })
+    else { return nil }
+    return UploadPickerOrigin(
+      owner: .local, pane: nil, explicitPane: target.paneID, profileID: target.profileID,
+      folder: target.destination ?? (pane?.id == target.paneID ? pane?.reportedSSHFolder : nil))
   }
 
   @MainActor
@@ -67,26 +116,19 @@ extension IbudoRuntime {
     uploadPickerCoordinator = coordinator
     return coordinator
   }
-
 }
 
 #if !IBUDO_COMPONENT_TESTS
   extension IbudoApp {
     var uploadFilesMenuButton: some View {
       let request = ActionRequest(id: "ssh.upload_files")
-      let context = AppShellRouteContextProvider.currentActionContext()
       return Button("Copy files…") {
         guard let runtime else { return }
         let context = AppShellRouteContextProvider.currentActionContext()
-        if runtime.workspaceServices.isLocal {
-          runtime.openUploadPicker(context: context)
-        } else {
-          _ = runtime.actionDispatcher.dispatch(request, context: context)
-        }
+        _ = runtime.actionDispatcher.dispatch(request, context: context)
       }.disabled(
-        runtime == nil || (runtime?.workspaceServices.isLocal == false
-          && runtime?.actionDispatcher.canDispatch(request, context: context) != true))
+        runtime?.actionDispatcher.canDispatch(
+          request, context: AppShellRouteContextProvider.currentActionContext()) != true)
     }
   }
-
 #endif

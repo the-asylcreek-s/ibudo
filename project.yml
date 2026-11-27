@@ -687,6 +687,7 @@ targets:
           - ForwardedGitOwnershipTests.swift
           - ForwardedPaneOwnershipTests.swift
           - ForwardedPaneOwnershipTests+Support.swift
+          - ForwardedPaneOwnershipTests+OwnerService.swift
           - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
@@ -1079,6 +1080,7 @@ targets:
       - IbudoTests/ForwardedGitOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SettingsConfigurationTests.swift
       - IbudoTests/SettingsAppearanceTests.swift

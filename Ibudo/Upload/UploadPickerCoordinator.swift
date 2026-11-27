@@ -11,7 +11,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
   private let registry: TerminalRuntimeRegistry
   private var headlessTransfer: UploadPickerModel?
   private var startingTransfer = false
-  private var openingForwarded = false
+  private var opening = false
   private(set) var model: UploadPickerModel?
   private(set) var panel: NSPanel?
   private weak var parent: NSWindow?
@@ -24,50 +24,49 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
 
   init(registry: TerminalRuntimeRegistry) { self.registry = registry }
 
-  func presentForwarded(
-    _ target: ForwardedUploadPickerTarget, context: ActionContextSnapshot, parent: NSWindow?,
+  func present(
+    context: ActionContextSnapshot, parent: NSWindow?, origin: UploadPickerOrigin,
+    servers: [UploadPickerServer] = [], localSSH: ManagedSSHCopyInventory? = nil,
     finishFocus: (@MainActor () -> Void)? = nil
   ) async {
-    guard !openingForwarded, panel == nil, parent?.attachedSheet == nil, parent != nil,
-      target.isCurrent()
-    else { finishFocus?(); return }
-    openingForwarded = true
-    defer { openingForwarded = false }
-    guard let destination = try? await target.upload.destination(), target.isCurrent()
-    else { finishFocus?(); return }
-    let transport = UploadPickerTransport(
-      registry: registry, forwarded: target, forwardedHome: destination.home)
-    let model = makeModel(originWindowID: context.focusedWindowID, transport: transport)
-    model.sessions = [UploadPickerSession(id: target.paneID, label: target.label)]
-    model.fixedDestination = target.endpoint
-    model.launchDestinationFolder = destination.source == "launch" ? destination.directory : nil
-    model.chooseDestination(
-      target.endpoint, initialFolder: destination.directory.isEmpty ? nil : destination.directory,
-      requiresSelection: destination.source == "unusable")
-    present(context: context, parent: parent, finishFocus: finishFocus, forwardedModel: model)
-  }
-
-  func present(
-    context: ActionContextSnapshot, parent: NSWindow?,
-    target: UploadPickerTarget? = nil, finishFocus: (@MainActor () -> Void)? = nil,
-    forwardedModel: UploadPickerModel? = nil
-  ) {
-    guard panel == nil, let parent, parent.attachedSheet == nil else {
+    guard !opening, panel == nil, let parent, parent.attachedSheet == nil else {
       finishFocus?()
       return
     }
-    if let target,
-      !registry.uploadSessionOptions().contains(where: {
-        $0.id == target.paneID && $0.profileID == target.profileID
-      })
+    opening = true
+    defer { opening = false }
+    let ssh = await loadManagedSessions(servers: servers, local: localSSH)
+    let model = makeModel(
+      originWindowID: context.focusedWindowID, origin: origin, servers: servers, managedSSH: ssh)
+    guard let selection = model.endpoints.defaults(
+      owner: origin.owner, sshPane: origin.sshPane, folder: origin.folder),
+      origin.profileID == nil || model.endpoints[origin.endpoint]?.profileID == origin.profileID
+    else {
+      finishFocus?()
+      return
+    }
+    let server = servers.first { $0.endpoint == origin.owner.filesystem }
+    if let pane = origin.explicitPane, origin.profileID == nil,
+      server?.terminal?.id != pane || server?.terminal?.isCurrent() != true
     {
       finishFocus?()
       return
     }
+    let location = selection.folder == nil && origin.pane?.kind == .terminal
+      ? try? await server?.destination(for: origin.pane?.id) : nil
+    guard parent.isVisible, parent.attachedSheet == nil, server?.isCurrent() != false,
+      origin.explicitPane == nil || origin.profileID != nil || server?.terminal?.isCurrent() == true
+    else {
+      finishFocus?()
+      return
+    }
+    let folder = selection.folder ?? (location?.directory.isEmpty == false ? location?.directory : nil)
+    model.chooseDestination(
+      selection.destination, initialFolder: folder, requiresSelection: location?.source == "unusable")
+    model.launchDestinationFolder = location?.source == "launch" ? folder : nil
     self.parent = parent
     previousResponder = parent.firstResponder
     self.finishFocus = finishFocus
-    let model = forwardedModel ?? makeModel(originWindowID: context.focusedWindowID)
     model.close = { [weak self] in self?.close() }
     self.model = model
     let panel = NSPanel(
@@ -86,32 +85,63 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     parent.beginSheet(panel) { [weak self] _ in
       MainActor.assumeIsolated { self?.didClose() }
     }
-    if forwardedModel == nil, let origin = target?.paneID ?? context.commandDeliveryTargetPane?.id
-      ?? context.selectedPane?.id,
-      model.sessions.contains(where: { $0.id == origin })
-    {
-      model.chooseDestination(.remote(origin), initialFolder: target?.destination)
+  }
+
+  private func loadManagedSessions(
+    servers: [UploadPickerServer], local: ManagedSSHCopyInventory?
+  ) async -> [UploadPickerManagedSession] {
+    await withTaskGroup(of: [UploadPickerManagedSession].self) { group in
+      if let local {
+        group.addTask { await UploadPickerManagedSession.load(from: local, owner: .local) }
+      }
+      for server in servers {
+        group.addTask {
+          await UploadPickerManagedSession.load(
+            from: server.managedSSHInventory, owner: server.endpoint.owner, methods: server.methods)
+        }
+      }
+      var sessions: [UploadPickerManagedSession] = []
+      for await ownerSessions in group { sessions += ownerSessions }
+      return sessions
     }
   }
 
   private func makeModel(
-    originWindowID: String?, transport: UploadPickerTransport? = nil
+    originWindowID: String?, origin: UploadPickerOrigin? = nil, servers: [UploadPickerServer] = [],
+    managedSSH: [UploadPickerManagedSession] = [], transport: UploadPickerTransport? = nil
   ) -> UploadPickerModel {
-    let transport = transport ?? UploadPickerTransport(registry: registry)
+    let transport = transport ?? UploadPickerTransport(
+      registry: registry, servers: servers, managedSSH: managedSSH)
+    let managedOptions = managedSSH.map(\.option)
+    let managedIDs = Set(managedOptions.map(\.id))
+    var options = [CopyPickerEndpointOption(id: .local, label: "This Mac")]
+      + servers.map(\.option) + managedOptions
+    options += registry.uploadSessionOptions().compactMap {
+      let key = CopyPickerEndpoint.remote($0.id)
+      guard !managedIDs.contains(key),
+        origin == nil || registry.managedSSHResource(for: $0.id) == nil
+      else { return nil }
+      return CopyPickerEndpointOption(id: key, label: $0.label, profileID: $0.profileID)
+    }
+    if let origin, origin.profileID == nil, let pane = origin.pane, pane.kind == .sshTerminal,
+      !options.contains(where: { $0.id == origin.endpoint })
+    {
+      options.append(CopyPickerEndpointOption(
+        id: origin.endpoint, label: pane.title, disabledReason: "This SSH session is unavailable."))
+    }
+    let endpoints = CopyPickerEndpoints(options)
     let model = UploadPickerModel(
-      originWindowID: originWindowID,
-      home: { try await transport.home($0, endpoint: $1) },
+      originWindowID: originWindowID, endpoints: endpoints,
+      home: { side, endpoint in
+        try await transport.home(side, endpoint: endpoint, profileID: endpoints[endpoint]?.profileID)
+      },
       list: { try await transport.list($0, endpoint: $1, path: $2) },
       resetSources: { await transport.reset() },
       prepare: { await transport.prepare(source: $0, destination: $1, path: $2, entries: $3) },
       transfer: { entry, _, attempt, policy, progress, finalizing in
         try await transport.copy(
-          entry, attempt: attempt, policy: policy,
-          progress: progress, finalizing: finalizing)
+          entry, attempt: attempt, policy: policy, progress: progress, finalizing: finalizing)
       })
-    model.sessions = registry.uploadSessionOptions().map {
-      UploadPickerSession(id: $0.id, label: $0.label, profileID: $0.profileID)
-    }
     model.observation = { [weak self] in self?.observation?($0) }
     return model
   }

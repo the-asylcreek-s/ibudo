@@ -4,7 +4,9 @@ import IbudoCore
 extension TerminalRuntimeRegistry {
   public func bindManagedSSHTransferRequest(
     _ request:
-      @escaping @Sendable (ServerSSHConnectionResource, String, String, Data) async throws -> Data
+      @escaping @Sendable (
+        ServerSSHConnectionResource, String, String, Data, (@Sendable () async throws -> Void)?
+      ) async throws -> Data
   ) {
     managedSSHTransferRequest = request
   }

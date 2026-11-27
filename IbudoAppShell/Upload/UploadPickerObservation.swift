@@ -16,17 +16,6 @@ public struct UploadPickerEntry: Identifiable, Sendable {
   }
 }
 
-public struct UploadPickerSession: Identifiable, Sendable {
-  public let id: PaneContentID
-  public let label: String
-  public let profileID: UUID?
-  public init(id: PaneContentID, label: String, profileID: UUID? = nil) {
-    self.id = id
-    self.label = label
-    self.profileID = profileID
-  }
-}
-
 public struct UploadPickerResult: Identifiable, Sendable {
   public let id: UUID
   public let source: UploadPickerEntry
@@ -56,7 +45,7 @@ public struct UploadPickerObservation: Sendable {
   public let batchID: UUID
   public let fileID: UUID?
   public let attemptID: UUID?
-  public let session: PaneContentID
+  public let session: PaneContentID?
   public let sessionLabel: String
   public let originWindowID: String?
   public let basename: String?
@@ -77,7 +66,7 @@ public struct UploadPickerObservation: Sendable {
     batchID: UUID,
     fileID: UUID?,
     attemptID: UUID?,
-    session: PaneContentID,
+    session: PaneContentID?,
     sessionLabel: String,
     originWindowID: String?,
     basename: String?,
@@ -98,7 +87,7 @@ public struct UploadPickerObservation: Sendable {
       sourceEndpoint ?? UploadPickerProvenance(endpoint: .local, label: "This Mac", path: "")
     self.destinationEndpoint =
       destinationEndpoint
-      ?? UploadPickerProvenance(endpoint: .remote(session), label: sessionLabel, path: destination)
+      ?? UploadPickerProvenance(endpoint: session.map(CopyPickerEndpoint.remote) ?? .local, label: sessionLabel, path: destination)
     self.phase = phase
     self.pickerID = pickerID
     self.batchID = batchID

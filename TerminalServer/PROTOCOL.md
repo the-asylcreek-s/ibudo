@@ -698,14 +698,14 @@ turning a server off, and graceful shutdown reap the owned SSH children and
 remove their private socket directories. A daemon killed with SIGKILL can leave
 an orphan.
 
-### Ordinary terminal file uploads
+### Host file uploads
 
 The server advertises `files.upload.destination`, `files.upload.begin`,
-`files.upload.append`, `files.upload.commit`, `files.upload.status`,
-`files.upload.cancel`, and `files.upload.release` in `server.info.methods`.
+`files.upload.beginHost`, `files.upload.append`, `files.upload.commit`,
+`files.upload.status`, `files.upload.cancel`, and `files.upload.release` in `server.info.methods`.
 These use the host service envelope and its installation/epoch validation.
-Uploads require a live ordinary terminal on this server. Managed SSH terminals
-use their own protocol.
+`begin` requires a live ordinary terminal on this server. `beginHost` uploads
+directly to the server filesystem. Managed SSH terminals use their own protocol.
 
 - `destination {terminalID}` returns `{home,directory,source}`. A valid last
   OSC 7 report gives source `osc7`. With no report, the server uses the terminal's
@@ -716,24 +716,27 @@ use their own protocol.
   of at most 255 bytes without control characters. `collision` is `keepBoth`,
   `skip` or `replace`. Each file may be at most 1 GiB. Eight uploads per server
   may be in flight.
-- An ordinary `begin` receipt also includes `destinationIdentity {device,inode}`,
+- `beginHost {directory,name,size,collision,destinationIdentity?}` requires an
+  explicit absolute directory and rejects `terminalID` and `stageID`. It uses
+  the same partials, limits, collision policies and receipts as `begin`.
+- A non-staged `begin` or `beginHost` receipt also includes `destinationIdentity {device,inode}`,
   two unsigned 64-bit integers identifying the pinned directory. A batch sends
-  the first receipt's identity with each later `begin` in `destinationIdentity`.
-  If the directory is missing or has a different identity, `begin` returns
+  the first receipt's identity as `destinationIdentity` on later uploads.
+  If the directory is missing or has a different identity, both methods return
   `stale_destination` before creating a partial. Omitting the identity allows
   each upload to open the current directory independently.
 - `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
   exact received offset, up to the declared size. After an interrupted response,
   use `status {id}` to recover that offset before deciding whether to resend.
 - `commit {id,digest}` takes the streamed SHA-256 as 64 hexadecimal digits.
-  The server checks the size, digest, pinned directory and original terminal
-  before publishing. Keep-both adds a numbered suffix on collision. Skip keeps
-  the existing entry. Keep-both and skip publish with a hard link so they never
+  The server checks the size, digest and pinned directory before publishing.
+  For terminal-bound uploads it also checks the original terminal. Keep-both
+  adds a numbered suffix on collision. Skip keeps the existing entry. Keep-both and skip publish with a hard link so they never
   overwrite, so they fail with `publish_failed` on volumes without hard links,
   such as exFAT. Replace atomically replaces a file or symlink entry and
   refuses a directory.
-- `begin` fails with `server_stopping` once the server has started a graceful
-  shutdown. Shutdown removes the partials of active uploads.
+- Both begin methods fail with `server_stopping` once graceful shutdown starts.
+  Shutdown removes the partials of active uploads.
 - Receipts contain `id,state,size,received`, with `path` for `published` and
   `skipped` and an `error` code for `failed`. Other states are `staging` and
   `cancelled`. Repeat commit or query status on the original ID after an

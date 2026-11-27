@@ -13,6 +13,9 @@ import (
 	"ibudo-remote/sshclient"
 )
 
+var errSSHCopySourceChanged = &sshclient.UploadError{Code: "source_changed"}
+var errSSHCopySameFile = &sshclient.UploadError{Code: "same_file"}
+
 type sshTransferSession struct {
 	ConnectionID string `json:"connectionID"`
 	Generation   string `json:"generation"`
@@ -67,13 +70,34 @@ func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revisio
 		var failure struct {
 			Code string `json:"code"`
 		}
-		json.Unmarshal(frame.Payload, &failure)
-		return result, errors.New(failure.Code)
+		if decodeSSHRequest(frame.Payload, &failure) == nil {
+			switch failure.Code {
+			case "file_changed":
+				return result, errSSHCopySourceChanged
+			case "not_found", "permission_denied", "not_directory", "is_directory", "invalid_path":
+				return result, &sshclient.UploadError{Code: failure.Code}
+			}
+		}
+		return result, errors.New("filesystem read failed")
 	}
-	if frame.MessageKind != "response" || decodeSSHRequest(frame.Payload, &result) != nil || result.Kind != "file" || result.Encoding != "base64" || result.Offset != offset || result.Size < 0 || len(result.Data) > count || result.Revision == "" || (revision != "" && result.Revision != revision) {
-		return result, errors.New("source_changed")
+	if frame.MessageKind != "response" || decodeSSHRequest(frame.Payload, &result) != nil || result.Kind != "file" || result.Encoding != "base64" || result.Offset != offset || result.Size < 0 || len(result.Data) > count || result.Revision == "" {
+		return result, errors.New("invalid filesystem read reply")
+	}
+	if revision != "" && result.Revision != revision {
+		return result, errSSHCopySourceChanged
 	}
 	return result, nil
+}
+
+func validateSSHCopySource(ctx context.Context, reader sshFileRequester, path, revision string, size int64) error {
+	read, err := readSSHCopyFile(ctx, reader, path, revision, 0, 1)
+	if err != nil {
+		return err
+	}
+	if read.Size != size {
+		return errSSHCopySourceChanged
+	}
+	return nil
 }
 
 func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage) (any, string) {
@@ -99,32 +123,41 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 	}
 	basename := path.Base(request.Path)
 	validate := func(ctx context.Context) error {
-		read, err := readSSHCopyFile(ctx, reader, request.Path, request.Revision, 0, 1)
-		if err != nil || read.Size != request.Size {
-			return errors.New("source_changed")
+		if err := validateSSHCopySource(ctx, reader, request.Path, request.Revision, request.Size); err != nil {
+			return err
 		}
 		if request.CollisionPolicy != "replace" {
 			return nil
 		}
 		targetPath := path.Join(request.Directory, basename)
 		if source == destination && path.Clean(request.Path) == targetPath {
-			return errors.New("same_file")
+			return errSSHCopySameFile
 		}
 		other, err := readSSHCopyFile(ctx, target, targetPath, "", 0, 1)
 		if err != nil {
-			switch err.Error() {
-			case "not_found", "is_directory", "invalid_path", "permission_denied":
-				return nil
+			if errors.Is(err, errSSHCopySourceChanged) {
+				return errors.New("copy destination changed during read")
+			}
+			var failure *sshclient.UploadError
+			if errors.As(err, &failure) {
+				switch failure.Code {
+				case "not_found", "is_directory", "invalid_path", "permission_denied":
+					return nil
+				}
 			}
 			return err
 		}
 		if other.Revision == request.Revision {
-			return errors.New("same_file")
+			return errSSHCopySameFile
 		}
 		return nil
 	}
 	if err := validate(ctx); err != nil {
-		return nil, err.Error()
+		var failure *sshclient.UploadError
+		if errors.As(err, &failure) {
+			return nil, failure.Code
+		}
+		return nil, "transfer_failed"
 	}
 	begin, _ := json.Marshal(map[string]any{"connectionID": request.Destination.ConnectionID, "generation": request.Destination.Generation, "sessionID": request.Destination.SessionID, "destination": request.Directory, "basename": basename, "expectedSize": request.Size, "collisionPolicy": request.CollisionPolicy})
 	value, code := h.beginSSHUpload(begin, source.profile.DisplayName+":"+request.Path)
@@ -175,8 +208,16 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 	var offset int64
 	for offset < size {
 		read, err := readSSHCopyFile(copyCtx, reader, sourcePath, revision, offset, int(min(int64(64*1024), size-offset)))
-		if err != nil || read.Size != size || len(read.Data) == 0 {
-			fail(errors.New("source_changed"))
+		if err != nil {
+			fail(err)
+			return
+		}
+		if read.Size != size {
+			fail(errSSHCopySourceChanged)
+			return
+		}
+		if len(read.Data) == 0 {
+			fail(errors.New("empty filesystem read before end of file"))
 			return
 		}
 		j.mu.Lock()

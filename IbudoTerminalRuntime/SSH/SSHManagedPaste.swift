@@ -135,7 +135,7 @@ extension TerminalRuntimeRegistry {
       do {
         let data = try await managedSSHTransferRequest(
           resource, session.sessionID,
-          cleanup ? "ssh.paste.cleanup" : "ssh.paste.release", payload)
+          cleanup ? "ssh.paste.cleanup" : "ssh.paste.release", payload, nil)
         return try JSONDecoder().decode(ServerSSHPasteDirectory.self, from: data).id == directory.id
       } catch { return false }
     }.value

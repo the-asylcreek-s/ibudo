@@ -33,7 +33,7 @@ extension TerminalRuntimeRegistry {
     progress: @escaping @Sendable (Int64) async -> Void,
     finalizing: @escaping @Sendable () async -> Void
   ) async throws -> SSHFileUploadResult {
-    let reader = try copyReader(source)
+    let reader = copyReader(source)
     switch destination {
     case .local(let folder):
       guard case .remote = source else { throw SSHFileUploadError.invalidDestination }
@@ -61,55 +61,71 @@ extension TerminalRuntimeRegistry {
             try await self.refuseSameRemoteFile(file, destination: path, session: session)
           }
         }, readChunk: reader.readChunk)
-      if session.managedResource != nil {
-        if case .remote(let file) = source, file.session.managedResource != nil {
-          return try await managedCopy(
-            file, destination: path, session: session,
-            collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
-        }
-        return try await managedUpload(
-          checkedReader, destination: path, session: session,
+      if case .remote(let file) = source,
+        let sourceOwner = file.session.managedResource?.owner,
+        sourceOwner == session.managedResource?.owner
+      {
+        return try await managedCopy(
+          file, destination: path, session: session,
           collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
       }
-      let handle = try await uploadStore(session).startUploadCommand(.upload, session: session)
-      return try await SSHFileUploadTransfer.upload(
-        checkedReader, destination: path, operationID: operationID,
-        collisionPolicy: collisionPolicy, handle: handle, validateSession: validate,
+      return try await uploadCopyReader(
+        checkedReader, to: path, session: session, operationID: operationID,
+        collisionPolicy: collisionPolicy, validate: validate,
         progress: progress, finalizing: finalizing)
     }
   }
 
-  private func copyReader(_ source: SSHFileCopySource) throws -> SSHFileCopyReader {
+  public func uploadCopyReader(
+    _ reader: SSHFileCopyReader, to folder: String, session: SSHCapturedUploadSession,
+    operationID: UUID, collisionPolicy: SSHFileUploadCollisionPolicy,
+    progress: @escaping @Sendable (Int64) async -> Void,
+    finalizing: @escaping @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult {
+    do {
+      try validateUploadSession(session)
+      return try await uploadCopyReader(
+        reader, to: folder, session: session, operationID: operationID,
+        collisionPolicy: collisionPolicy,
+        validate: { [weak self] in
+          guard let self else { throw SSHFileUploadError.staleSession }
+          try await self.validateUploadSession(session)
+        }, progress: progress, finalizing: finalizing)
+    } catch { throw SSHFileCopySource.normalizedError(error) }
+  }
+
+  private func uploadCopyReader(
+    _ reader: SSHFileCopyReader, to folder: String, session: SSHCapturedUploadSession,
+    operationID: UUID, collisionPolicy: SSHFileUploadCollisionPolicy,
+    validate: @escaping @Sendable () async throws -> Void,
+    progress: @escaping @Sendable (Int64) async -> Void,
+    finalizing: @escaping @Sendable () async -> Void
+  ) async throws -> SSHFileUploadResult {
+    if session.managedResource != nil {
+      return try await managedUpload(
+        reader, destination: folder, session: session,
+        collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
+    }
+    let handle = try await uploadStore(session).startUploadCommand(.upload, session: session)
+    return try await SSHFileUploadTransfer.upload(
+      reader, destination: folder, operationID: operationID,
+      collisionPolicy: collisionPolicy, handle: handle, validateSession: validate,
+      progress: progress, finalizing: finalizing)
+  }
+
+  public func copyReader(_ source: SSHFileCopySource) -> SSHFileCopyReader {
     switch source {
     case .local(let file): return .local(file)
     case .remote(let file):
-      let validate: @Sendable () async throws -> Void = { [weak self] in
+      return .remote(basename: file.basename, size: file.size) { [weak self] offset, count in
         guard let self else { throw SSHFileUploadError.staleSession }
         try await self.validateUploadSession(file.session)
+        let read = try await self.readCopyFile(
+          file.path, session: file.session, offset: offset, maxBytes: count,
+          revision: file.revision)
+        try await self.validateUploadSession(file.session)
+        return read
       }
-      return .init(
-        basename: file.basename, size: file.size,
-        validate: { [weak self] in
-          try await validate()
-          guard let self else { throw SSHFileUploadError.staleSession }
-          let read = try await self.readCopyFile(
-            file.path, session: file.session, offset: 0, maxBytes: 1,
-            revision: file.revision)
-          guard read.size == file.size else { throw SSHFileUploadError.sourceChanged }
-          try await validate()
-        },
-        readChunk: { [weak self] offset, count in
-          try await validate()
-          guard let self else { throw SSHFileUploadError.staleSession }
-          let read = try await self.readCopyFile(
-            file.path, session: file.session, offset: offset, maxBytes: count,
-            revision: file.revision)
-          try await validate()
-          guard read.size == file.size, let data = read.data else {
-            throw SSHFileUploadError.sourceChanged
-          }
-          return data
-        })
     }
   }
 
@@ -149,39 +165,17 @@ extension TerminalRuntimeRegistry {
       destination: ServerSSHTransferSession(resource: target, sessionID: session.sessionID),
       path: file.path, revision: file.revision, size: file.size, directory: destination,
       collisionPolicy: collisionPolicy)
-    let accepted = try JSONDecoder().decode(
-      ServerSSHUploadStatus.self,
-      from: await managedSSHTransferRequest(
-        target, session.sessionID, "ssh.copy.begin", JSONEncoder().encode(request)))
-    try transfer.validateAcceptance(accepted, expectedSize: file.size)
-    var command = transfer.reference
-    command.id = accepted.id
-    do {
-      let status = try await transfer.wait(
-        accepted, command: command,
-        validate: { [weak self] in
-          guard let self else { throw SSHFileUploadError.staleSession }
-          try await self.validateUploadSession(session)
-          try await self.validateUploadSession(file.session)
-        }, progress: progress, finalizing: finalizing)
-      let result = try transfer.result(
-        status, basename: file.basename, size: file.size,
-        destination: destination, policy: collisionPolicy)
-      await transfer.release(command)
-      do {
-        try validateUploadSession(session)
-        try validateUploadSession(file.session)
-        try Task.checkCancellation()
-      } catch { throw SSHFileUploadError.unconfirmed }
-      return result
-    } catch {
-      // Cancellation ends this transfer, never the owner connection or helper session.
-      let cancelled = await transfer.cancel(command)
-      if cancelled?.state == "completed" || cancelled?.state == "unconfirmed" || cancelled == nil {
-        throw SSHFileUploadError.unconfirmed
-      }
-      throw error
-    }
+    return try await transfer.copy(
+      request, basename: file.basename,
+      begin: { payload, beforeSubmit in
+        try await managedSSHTransferRequest(
+          target, session.sessionID, "ssh.copy.begin", payload, beforeSubmit)
+      },
+      validate: { [weak self] in
+        guard let self else { throw SSHFileUploadError.staleSession }
+        try await self.validateUploadSession(session)
+        try await self.validateUploadSession(file.session)
+      }, progress: progress, finalizing: finalizing)
   }
 
   private func refuseSameRemoteFile(
@@ -189,7 +183,11 @@ extension TerminalRuntimeRegistry {
   ) async throws {
     guard source.session.refersToSameHost(as: session) else { return }
     let path = (destination == "/" ? "/" : destination + "/") + source.basename
-    if SSHRemoteFilesRequest.pathsEqual(path, source.path) { throw SSHFileUploadError.sameFile }
+    if source.session.managedResource?.owner == session.managedResource?.owner,
+      SSHRemoteFilesRequest.pathsEqual(path, source.path)
+    {
+      throw SSHFileUploadError.sameFile
+    }
     do {
       let target = try await readCopyFile(
         path, session: session, offset: 0, maxBytes: 1)

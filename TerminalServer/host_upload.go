@@ -25,7 +25,7 @@ const (
 )
 
 var hostUploadMethods = []string{
-	"files.upload.destination", "files.upload.begin", "files.upload.append", "files.upload.commit",
+	"files.upload.destination", "files.upload.begin", "files.upload.beginHost", "files.upload.append", "files.upload.commit",
 	"files.upload.status", "files.upload.cancel", "files.upload.release",
 }
 
@@ -81,7 +81,16 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 		if !ok {
 			return nil, "invalid_request"
 		}
+		if !validTerminalID(req.TerminalID) {
+			return nil, "invalid_request"
+		}
 		return h.beginUpload(req, directOwnerGUI(ctx))
+	case "beginHost":
+		req, ok := decodeUpload[hostUploadBegin](payload)
+		if !ok || !filepath.IsAbs(req.Directory) {
+			return nil, "invalid_request"
+		}
+		return h.beginUpload(uploadBegin{hostUploadBegin: req}, directOwnerGUI(ctx))
 	}
 
 	var id, digest string
@@ -164,9 +173,14 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 }
 
 type uploadBegin struct {
-	TerminalID, Directory, StageID, Name, Collision string
-	Size                                            *int64
-	DestinationIdentity                             *uploadDirectoryIdentity
+	TerminalID, StageID string
+	hostUploadBegin
+}
+
+type hostUploadBegin struct {
+	Directory, Name, Collision string
+	Size                       *int64
+	DestinationIdentity        *uploadDirectoryIdentity
 }
 
 type uploadDirectoryIdentity struct {
@@ -175,7 +189,7 @@ type uploadDirectoryIdentity struct {
 }
 
 func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, string) {
-	if !validTerminalID(req.TerminalID) || !validUploadName(req.Name) || req.Size == nil ||
+	if !validUploadName(req.Name) || req.Size == nil ||
 		*req.Size < 0 || *req.Size > hostUploadMaxSize {
 		return nil, "invalid_request"
 	}
@@ -196,11 +210,15 @@ func (h *hostServices) beginUpload(req uploadBegin, directOwner bool) (any, stri
 	if len(x.active) >= hostUploadMaxActive {
 		return nil, "busy"
 	}
-	term, unlock := h.owner.lockUploadTerminal(req.TerminalID, nil)
-	if term == nil {
-		return nil, "terminal_unavailable"
+	var term *terminal
+	if req.TerminalID != "" {
+		var unlock func()
+		term, unlock = h.owner.lockUploadTerminal(req.TerminalID, nil)
+		if term == nil {
+			return nil, "terminal_unavailable"
+		}
+		unlock()
 	}
-	unlock()
 
 	id, err := sshNewUUID()
 	if err != nil {
@@ -297,12 +315,14 @@ func (h *hostServices) commitUpload(u *hostUpload, digest string) {
 		x.finish(u, "failed", "write_failed")
 		return
 	}
-	term, unlock := h.owner.lockUploadTerminal(u.term.id, u.term)
-	if term == nil {
-		x.finish(u, "failed", "terminal_unavailable")
-		return
+	if u.term != nil {
+		term, unlock := h.owner.lockUploadTerminal(u.term.id, u.term)
+		if term == nil {
+			x.finish(u, "failed", "terminal_unavailable")
+			return
+		}
+		defer unlock()
 	}
-	defer unlock()
 	pinned, pinnedErr := u.root.Stat(".")
 	displayed, displayErr := os.Stat(u.displayedDirectory)
 	canonical, canonicalErr := os.Stat(u.directory)

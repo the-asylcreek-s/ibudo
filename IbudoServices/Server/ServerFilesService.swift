@@ -70,6 +70,49 @@ public actor ServerFilesService {
   public func list(
     _ request: LocalFileTreeListRequest, owner expectedOwner: ServerIdentity? = nil
   ) async -> LocalFileTreeListResult {
+    let identity = try? FileTreeRequestIdentity(
+      workspaceID: request.workspaceID,
+      workspaceTabID: request.workspaceTabID, panelMode: request.panelMode,
+      rootPath: request.rootPath, directoryPath: request.directoryPath,
+      sourcePaneContentID: request.sourcePaneContentID,
+      contextGeneration: request.contextGeneration, requestID: request.requestID)
+    var listing = FileTreePolicy.cappedListing([])
+    var loaded = false
+    var state: FileTreeDirectoryState = .unavailable(.invalidPath)
+    do {
+      guard let identity else { throw ServerServiceError.invalidResponse }
+      let owner: ServerIdentity
+      if let expectedOwner { owner = expectedOwner } else { owner = try await self.identity() }
+      listing = try await list(
+        root: identity.rootPath, path: identity.directoryPath, filters: request.filters, owner: owner)
+      state = .loaded(listing, identity)
+      loaded = true
+    } catch ServerServiceError.remote(let code, _) {
+      let reason: FileTreeUnavailableReason
+      switch code {
+      case "not_found": reason = .missing
+      case "permission_denied": reason = .unreadable
+      case "not_directory": reason = .notDirectory
+      case "invalid_path": reason = .outsideRoot
+      default: reason = .remoteUnavailable
+      }
+      state = .unavailable(reason)
+    } catch {
+      state = identity.map { .failed(.failedListing, $0) } ?? .unavailable(.invalidPath)
+    }
+    return LocalFileTreeListResult(
+      identity: identity, state: state,
+      diagnostics: LocalFileTreeDiagnostics(
+        request: request, returnedRowCount: listing.entries.count,
+        totalEntryCount: listing.totalEntryCount, rowLimit: listing.rowLimit,
+        isLimited: listing.isLimited,
+        resultState: loaded ? .loaded : .failed, executedOnMainThread: false))
+  }
+
+  public func list(
+    root rawRoot: String, path rawPath: String, filters: FileTreeFilters, owner: ServerIdentity,
+    isCurrent: @Sendable () async -> Bool = { true }
+  ) async throws -> FileTreeDirectoryListing {
     struct Payload: Encodable, Sendable {
       let root: String
       let path: String
@@ -93,71 +136,43 @@ public actor ServerFilesService {
       let page: Int
       let root: String
     }
-    let identity = try? FileTreeRequestIdentity(
-      workspaceID: request.workspaceID,
-      workspaceTabID: request.workspaceTabID, panelMode: request.panelMode,
-      rootPath: request.rootPath, directoryPath: request.directoryPath,
-      sourcePaneContentID: request.sourcePaneContentID,
-      contextGeneration: request.contextGeneration, requestID: request.requestID)
-    var listing = FileTreePolicy.cappedListing([])
-    var loaded = false
-    var state: FileTreeDirectoryState = .unavailable(.invalidPath)
-    do {
-      guard let identity else { throw ServerServiceError.invalidResponse }
-      let owner: ServerIdentity
-      if let expectedOwner { owner = expectedOwner } else { owner = try await self.identity() }
-      let reply = try await client.execute(
-        method: "files.list",
-        payload: Payload(
-          root: identity.rootPath, path: identity.directoryPath,
-          showHidden: request.filters.showHiddenDotfiles, showNoise: request.filters.showStaticNoise
-        ),
-        identity: owner, returning: Listing.self
+    let root = try FileTreePolicy.validateLocalAbsolutePath(rawRoot)
+    let path = try FileTreePolicy.validateLocalAbsolutePath(rawPath)
+    guard try FileTreePolicy.isLexicallyContained(path: path, root: root)
+    else { throw FileTreePathValidationError.outsideRoot }
+    guard await isCurrent() else { throw ServerServiceError.staleIdentity }
+    let reply = try await client.execute(
+      method: "files.list",
+      payload: Payload(
+        root: root, path: path,
+        showHidden: filters.showHiddenDotfiles, showNoise: filters.showStaticNoise
+      ),
+      identity: owner, returning: Listing.self
+    ).value
+    guard reply.pages >= 0, reply.pages <= 124 else { throw ServerServiceError.invalidResponse }
+    var values = reply.entries
+    for page in 0..<reply.pages {
+      guard await isCurrent() else { throw ServerServiceError.staleIdentity }
+      values += try await client.execute(
+        method: "files.page",
+        payload: Page(token: reply.token, page: page, root: root), identity: owner,
+        returning: [Entry].self
       ).value
-      guard reply.pages >= 0, reply.pages <= 124 else { throw ServerServiceError.invalidResponse }
-      var values = reply.entries
-      for page in 0..<reply.pages {
-        values += try await client.execute(
-          method: "files.page",
-          payload: Page(token: reply.token, page: page, root: request.rootPath), identity: owner,
-          returning: [Entry].self
-        ).value
-      }
-      let entries = try values.map { entry in
-        try FileTreeEntry(
-          rootPath: identity.rootPath,
-          absolutePath: (identity.directoryPath as NSString).appendingPathComponent(entry.name),
-          kind: Self.entryKind(entry.kind, path: entry.name),
-          byteSize: entry.kind == "file" ? entry.size : nil,
-          modificationDate: entry.modified.map { Date(timeIntervalSince1970: $0) })
-      }
-      listing = FileTreePolicy.prepareListing(entries: entries, filters: request.filters)
-      listing.isLimited = listing.isLimited || reply.limited
-      if reply.limited {
-        listing.totalEntryCount = max(listing.totalEntryCount, listing.rowLimit + 1)
-      }
-      state = .loaded(listing, identity)
-      loaded = true
-    } catch ServerServiceError.remote(let code, _) {
-      let reason: FileTreeUnavailableReason
-      switch code {
-      case "not_found": reason = .missing
-      case "permission_denied": reason = .unreadable
-      case "not_directory": reason = .notDirectory
-      case "invalid_path": reason = .outsideRoot
-      default: reason = .remoteUnavailable
-      }
-      state = .unavailable(reason)
-    } catch {
-      state = identity.map { .failed(.failedListing, $0) } ?? .unavailable(.invalidPath)
     }
-    return LocalFileTreeListResult(
-      identity: identity, state: state,
-      diagnostics: LocalFileTreeDiagnostics(
-        request: request, returnedRowCount: listing.entries.count,
-        totalEntryCount: listing.totalEntryCount, rowLimit: listing.rowLimit,
-        isLimited: listing.isLimited,
-        resultState: loaded ? .loaded : .failed, executedOnMainThread: false))
+    let entries = try values.map { entry in
+      try FileTreeEntry(
+        rootPath: root,
+        absolutePath: (path as NSString).appendingPathComponent(entry.name),
+        kind: Self.entryKind(entry.kind, path: entry.name),
+        byteSize: entry.kind == "file" ? entry.size : nil,
+        modificationDate: entry.modified.map { Date(timeIntervalSince1970: $0) })
+    }
+    var listing = FileTreePolicy.prepareListing(entries: entries, filters: filters)
+    listing.isLimited = listing.isLimited || reply.limited
+    if reply.limited {
+      listing.totalEntryCount = max(listing.totalEntryCount, listing.rowLimit + 1)
+    }
+    return listing
   }
 
   static func entryKind(_ kind: String, path: String) -> FileTreeEntryKind {

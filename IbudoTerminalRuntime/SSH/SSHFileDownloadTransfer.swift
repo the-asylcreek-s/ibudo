@@ -2,8 +2,8 @@ import Foundation
 import IbudoCore
 
 /// The local destination consumes one bounded read before requesting another.
-enum SSHFileDownloadTransfer {
-  static func copy(
+public enum SSHFileDownloadTransfer {
+  public static func copy(
     _ source: SSHFileCopyReader, to folder: SSHLocalCopyFolder,
     collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
     idleTimeout: Duration = .seconds(30),
