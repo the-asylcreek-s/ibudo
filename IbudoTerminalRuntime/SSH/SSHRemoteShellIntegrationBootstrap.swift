@@ -192,8 +192,44 @@ enum SSHRemoteShellIntegrationBootstrap {
       [ "$mode" = x ] || exit 1
     done
     [ ! -e "$release_path" ] && [ ! -L "$release_path" ] || exit 1
+    # A SIGKILL, reboot or OOM kill leaves the lock behind. It is abandoned when it
+    # is older than any install and its owner pid is gone; a lock without an owner
+    # was killed while being acquired.
+    lock_is_abandoned() {
+      old=$(find "$1" -prune -type d -user "$uid" -mmin +2 -exec printf x \\;) || return 1
+      [ "$old" = x ] || return 1
+      if [ -e "$1/owner" ] || [ -L "$1/owner" ]; then
+        [ -f "$1/owner" ] && [ ! -L "$1/owner" ] || return 1
+        owner=$(cat "$1/owner") || return 1
+        owner_pid=${owner##*:}
+        case "$owner_pid" in ''|*[!0-9]*) return 1 ;; esac
+        ! kill -0 "$owner_pid" 2>/dev/null || return 1
+      fi
+    }
+    recover_abandoned_lock() {
+      # Recoverers serialize on this short-lived mutex. Only a recoverer removes a
+      # dead owner's lock and acquirers cannot replace a lock that still exists,
+      # so the checked lock is the one moved aside.
+      recovering="$HOME/.ibudo/.shell-integration-bootstrap.recover"
+      if ! mkdir "$recovering" 2>/dev/null; then
+        # A recoverer killed mid-recovery leaves the mutex behind.
+        stale=$(find "$recovering" -prune -type d -user "$uid" -mmin +2 -exec printf x \\;) || return 1
+        [ "$stale" = x ] && rmdir "$recovering" && mkdir "$recovering" || return 1
+      fi
+      recovered=0
+      abandoned="$HOME/.ibudo/.shell-integration-bootstrap.abandoned-$lock_nonce"
+      if [ -d "$lock" ] && [ ! -L "$lock" ] && lock_is_abandoned "$lock" && \\
+        [ ! -e "$abandoned" ] && [ ! -L "$abandoned" ] && mv "$lock" "$abandoned"; then
+        rm -rf "$abandoned"
+        recovered=1
+      fi
+      rmdir "$recovering"
+      [ "$recovered" -eq 1 ]
+    }
     trap '' 1 2 3 15
-    if ! mkdir "$lock"; then arm_signal_traps; exit 1; fi
+    if ! mkdir "$lock"; then
+      if ! recover_abandoned_lock || ! mkdir "$lock"; then arm_signal_traps; exit 1; fi
+    fi
     lock_owned=1
     lock_phase=acquiring
     owned_lock_path=$lock

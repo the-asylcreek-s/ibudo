@@ -726,6 +726,8 @@ extension SSHRemoteHelperBootstrapCoordinator {
     done
     candidate="$directory/$3"
     mkdir -p "$directory" || exit 1
+    # Candidates of uploads killed mid-transfer; a live upload keeps writing its own.
+    find "$directory/." ! -name . -prune -type f -name 'ibudo-upload-*' -mmin +10 -exec rm -f {} + 2>/dev/null || :
     trap 'rm -f "$candidate"' 0 1 2 3 15
     cat > "$candidate" || exit 1
     chmod 600 "$candidate" || exit 1
