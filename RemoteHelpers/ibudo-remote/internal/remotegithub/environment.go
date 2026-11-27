@@ -61,7 +61,9 @@ func privateProcess(ctx context.Context, path string, args []string, env map[str
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = environmentList(env)
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Interactive shells must not stop on the caller's controlling terminal.
+	// A new session also provides the process group used for cancellation.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.WaitDelay = time.Second
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	r, w, err := os.Pipe()
