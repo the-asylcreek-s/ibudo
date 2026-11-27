@@ -459,7 +459,8 @@ public final class TerminalRuntimeRegistry {
       preparation: request,
       generation: processSnapshot.generation,
       remoteCWDChannel: channel,
-      ownedConnection: ownedConnection
+      ownedConnection: ownedConnection,
+      helperDigests: sshRemoteCapabilityRuntime?.bundledHelperDigests ?? []
     )
 
     let adapterResult =

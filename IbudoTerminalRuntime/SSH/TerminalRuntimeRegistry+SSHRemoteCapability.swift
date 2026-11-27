@@ -2,6 +2,7 @@ import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
 public protocol SSHRemoteCapabilityRuntimeManaging: Sendable {
+  var bundledHelperDigests: [String] { get }
   func start(
     paneContentID: PaneContentID,
     generation: SSHCapabilityConnectionGeneration,
@@ -74,7 +75,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     var store: SSHRemoteCapabilityStore?
   }
 
-  private let bundleRootURL: URL
+  internal let bundleRootURL: URL
   private let resolver: SSHCapabilityLaunchResolver
   private let processAdapter: SSHCapabilityProcessAdapter
   internal let lock = NSLock()

@@ -40,6 +40,18 @@ public struct SSHRemoteHelperBundleLocator: Sendable {
     self.rootURL = rootURL.standardizedFileURL
   }
 
+  /// Digests of the bundled helpers, read from the manifest alone so a pane
+  /// launch does not hash every artifact. Empty when the manifest is unusable.
+  public func manifestDigests() -> [String] {
+    let manifestURL = rootURL.appending(path: "helper-manifest.json")
+    guard
+      let data = try? boundedData(
+        at: manifestURL, maximum: SSHRemoteCapabilityProtocolLimits.maximumManifestBytes),
+      let manifest = try? SSHRemoteHelperManifest.decode(data)
+    else { return [] }
+    return manifest.artifacts.map(\.sha256)
+  }
+
   public func load() throws -> SSHRemoteHelperVerifiedCatalog {
     do {
       let manifestURL = rootURL.appending(path: "helper-manifest.json")
@@ -131,5 +143,15 @@ public struct SSHRemoteHelperBundleLocator: Sendable {
     return components.allSatisfy {
       !$0.isEmpty && SSHRemoteHelperManifest.isSafeComponent(String($0))
     }
+  }
+}
+
+extension SSHRemoteCapabilityRuntimeManaging {
+  public var bundledHelperDigests: [String] { [] }
+}
+
+extension SSHRemoteCapabilityRuntimeCoordinator {
+  public var bundledHelperDigests: [String] {
+    SSHRemoteHelperBundleLocator(rootURL: bundleRootURL).manifestDigests()
   }
 }

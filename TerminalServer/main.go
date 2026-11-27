@@ -245,7 +245,10 @@ type server struct {
 	mu                   sync.Mutex
 	host                 *hostServices
 	helperRoot           string
-	resourcesRoot        string
+	// helperDigests come from the verified catalog at helperRoot, loaded once
+	// because hashing the artifacts is too slow for the connection path.
+	helperDigests []string
+	resourcesRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable
@@ -1016,7 +1019,8 @@ func main() {
 	if _, err := rand.Read(id); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
+	root := sshHelperRoot(*helperRoot)
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)

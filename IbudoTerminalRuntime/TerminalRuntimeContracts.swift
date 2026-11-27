@@ -118,12 +118,14 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
     preparation: SSHTerminalPreparationRequest,
     generation: SSHProcessGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
-    ownedConnection: SSHOwnedConnection? = nil
+    ownedConnection: SSHOwnedConnection? = nil,
+    helperDigests: [String] = []
   ) {
     let environment = Self.environmentWithoutRemoteCWDChannel(preparation.environment)
     let childEnvironment = environment
     var argv = preparation.argv
-    argv = SSHSessionLauncher.invocation(argv, locator: remoteCWDChannel.locator)
+    argv = SSHSessionLauncher.invocation(
+      argv, locator: remoteCWDChannel.locator, helperDigests: helperDigests)
     if let ownedConnection { argv = ownedConnection.invocation(session: argv) }
     self.init(
       workspaceTabID: preparation.workspaceTabID,

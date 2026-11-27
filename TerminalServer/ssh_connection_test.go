@@ -235,3 +235,26 @@ func TestSSHSlaveAndOwnerEnvironmentCannotUseViewerLaunchSettings(t *testing.T) 
 		t.Fatal(args)
 	}
 }
+
+// The helper bootstrap runs beside the session, so the remote launcher must
+// know which ibudo.session builds are current.
+func TestSSHOwnerCommandCarriesBundledHelperDigests(t *testing.T) {
+	digests := sshHelperDigests("../Ibudo/remote-helpers")
+	if len(digests) == 0 {
+		t.Fatal("bundled helper catalog has no digests")
+	}
+	cmd, directory, err := sshOwnerCommand(sshProfile{Address: "example.invalid"}, "locator", digests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(directory)
+	script := strings.Join(cmd.Args, " ")
+	for _, digest := range digests {
+		if !strings.Contains(script, digest) {
+			t.Fatalf("owner command lacks digest %s: %s", digest, script)
+		}
+	}
+	if sshHelperDigests("") != nil || sshHelperDigests(t.TempDir()) != nil {
+		t.Fatal("missing catalog produced digests")
+	}
+}
