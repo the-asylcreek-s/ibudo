@@ -257,21 +257,28 @@ func readStartupFile(t *testing.T, path string) []byte {
 
 func TestHostStorageFreshSchemaMatchesNativeV12(t *testing.T) {
 	_, nativePath := copyV12ForStartup(t)
+	// Existing installs reach the current schema by adopting native v12 and
+	// running the later host migrations, so a fresh database must match that.
+	adopted := openHostStorage(nativePath)
+	if err := adopted.startupFailure(); err != nil {
+		t.Fatal(err)
+	}
+	var want [][4]string
+	if err := adopted.withDatabase(context.Background(), func(db *sql.DB) error {
+		want = schemaDefinitions(t, db)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	h, err := newHostServices(dir, "fresh-schema")
 	if err != nil {
 		t.Fatal(err)
 	}
-	native, err := sql.Open("sqlite3", nativePath+"?mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer native.Close()
-	want := schemaDefinitions(t, native)
 	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
 		got := schemaDefinitions(t, db)
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("fresh schema differs from Swift v12: got %v, want %v", got, want)
+			t.Errorf("fresh schema differs from adopted Swift v12: got %v, want %v", got, want)
 		}
 		return nil
 	}); err != nil {
@@ -283,7 +290,7 @@ func schemaDefinitions(t *testing.T, db *sql.DB) [][4]string {
 	t.Helper()
 	// Comparing intact CREATE SQL also checks column order, defaults and constraints.
 	rows, err := db.Query(`SELECT type, name, tbl_name, COALESCE(sql, '')
-		FROM sqlite_schema WHERE type IN ('table','index','trigger') AND tbl_name NOT IN ('host_storage_metadata', 'github_mutations')
+		FROM sqlite_schema WHERE type IN ('table','index','trigger')
 		ORDER BY type, name`)
 	if err != nil {
 		t.Fatal(err)

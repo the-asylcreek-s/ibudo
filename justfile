@@ -326,7 +326,7 @@ check: format-check lint
 install-app-test:
     python3 -B -m unittest discover -s scripts -p 'test_install_app.py'
 
-verify: check swiftpm-test unit-test component-test integration-test remote-helper-lint remote-helper-test remote-helper-verify-fresh terminal-server-lint terminal-server-test install-app-test
+verify: check swiftpm-test unit-test component-test integration-test remote-helper-lint remote-helper-test remote-helper-verify-fresh terminal-server-lint terminal-server-test terminal-server-interop-test install-app-test
 
 verify-packaging: remote-helper-verify-fresh remote-helper-verify-app-bundles install-app-test
 
