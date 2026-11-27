@@ -41,7 +41,9 @@ enum SSHCredentialPrivacyAcceptanceHarness {
       try? FileManager.default.removeItem(at: fixture.root)
     }
     let execution = try await SSHCredentialPrivacyFlows(fixture: fixture).run()
-    let pendingIsBounded = try inspectPendingDeletion(in: fixture.database)
+    // Pending deletions live in the owner's host database since credential metadata moved there.
+    let pendingIsBounded = try inspectPendingDeletion(
+      atHostDatabase: fixture.root.appendingPathComponent("server.sqlite"))
     let surfaces = try await captureSurfaces(fixture: fixture, execution: execution)
     let leaks = SSHCredentialPrivacySentinels.values.filter { sentinel in
       surfaces.flatMap(\.artifacts).contains { $0.range(of: Data(sentinel.utf8)) != nil }
@@ -273,8 +275,10 @@ enum SSHCredentialPrivacyAcceptanceHarness {
     return Data(rows.joined(separator: "\n").utf8)
   }
 
-  private static func inspectPendingDeletion(in database: AppDatabase) throws -> Bool {
-    try database.queue.read { db in
+  private static func inspectPendingDeletion(atHostDatabase url: URL) throws -> Bool {
+    var configuration = Configuration()
+    configuration.readonly = true
+    return try DatabaseQueue(path: url.path, configuration: configuration).read { db in
       let rows = try Row.fetchAll(
         db,
         sql: "SELECT credential_id, created_at FROM ssh_credential_pending_deletions")
