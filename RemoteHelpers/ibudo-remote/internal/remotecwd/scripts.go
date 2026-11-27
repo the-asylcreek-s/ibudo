@@ -131,11 +131,17 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
 	var composition string
 	switch shell {
 	case Bash:
-		composition = `  __ibudo_remote_cwd_report
+		composition = `  __ibudo_remote_cwd_prompt() {
+    local status=${__ibudo_prompt_status-0}
+    unset __ibudo_prompt_status
+    __ibudo_remote_cwd_report
+    return "$status"
+  }
+  __ibudo_remote_cwd_report
   if declare -p PROMPT_COMMAND 2>/dev/null | grep -q '^declare -a'; then
-    PROMPT_COMMAND=('` + bashGuardedCwdReport + `' "${PROMPT_COMMAND[@]}")
+    PROMPT_COMMAND=('` + bashPromptEntry("__ibudo_remote_cwd_prompt") + `' "${PROMPT_COMMAND[@]}")
   else
-    PROMPT_COMMAND='` + bashGuardedCwdReport + `'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    PROMPT_COMMAND='` + bashPromptEntry("__ibudo_remote_cwd_prompt") + `'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   fi
   fi
   if [ -n "$__ibudo_remote_cwd_activation_allexport" ]; then
@@ -168,9 +174,15 @@ func validReporterPath(path string) bool {
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 
-// PROMPT_COMMAND entries check that their function exists: a user who exports
-// PROMPT_COMMAND hands the entries, but not the functions, to nested shells.
-const bashGuardedCwdReport = `if declare -F __ibudo_remote_cwd_report >/dev/null; then __ibudo_remote_cwd_report; fi`
+// bashPromptEntry is the PROMPT_COMMAND entry for function, which must return
+// ${__ibudo_prompt_status-0} after unsetting it. The entry hands $? on to later
+// entries (bash-preexec, prompt themes) and checks that the function exists: a
+// user who exports PROMPT_COMMAND hands the entries, but not the functions, to
+// nested shells. "&& :" keeps the handed-on failure exempt from set -e and
+// ERR traps, which already handled the user's command.
+func bashPromptEntry(function string) string {
+	return `__ibudo_prompt_status=$?; if declare -F ` + function + ` >/dev/null; then ` + function + ` && :; else (exit "$__ibudo_prompt_status") && :; fi`
+}
 
 // bashPromptMarks emits OSC 133 prompt marks in the shape Ghostty's own bash
 // integration uses: 133;A before the prompt, P/B around PS1 so readline
@@ -184,18 +196,20 @@ const bashGuardedCwdReport = `if declare -F __ibudo_remote_cwd_report >/dev/null
 // __bp_interactive_mode entry: the DEBUG trap spends that entry's "next
 // command is interactive" flag on whichever command runs after it, so a hook
 // placed there would swallow preexec for the next command line.
-const bashPromptMarks = `case $- in *i*)
+var bashPromptMarks = `case $- in *i*)
   if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
     case $- in *a*) set +a; __ibudo_prompt_mark_allexport=1 ;; *) __ibudo_prompt_mark_allexport= ;; esac
     __ibudo_prompt_mark() {
-      local -
+      local - status=${__ibudo_prompt_status-0}
       set +a +x
+      unset __ibudo_prompt_status
       case $PS1 in *'\[\e]133;B\a\]') ;; *) PS1='\[\e]133;P;k=i\a\]'$PS1'\[\e]133;B\a\]' ;; esac
       case ${PS0-} in *'\e]133;C\a'*) ;; *) PS0=${PS0-}'\e]133;C\a' ;; esac
       builtin printf '\033]133;A\007'
+      return "$status"
     }
     __ibudo_prompt_mark_install() {
-      local - anchor index entry hook='if declare -F __ibudo_prompt_mark >/dev/null; then __ibudo_prompt_mark; fi'
+      local - anchor index entry hook='` + bashPromptEntry("__ibudo_prompt_mark") + `'
       set +u
       case "${PROMPT_COMMAND[*]-}" in *__ibudo_prompt_mark*) return ;; esac
       for anchor in '__bp_trap_string=' '__bp_interactive_mode'; do
@@ -230,7 +244,10 @@ esac
 // precmd_functions and preexec_functions, so themes that rebuild PROMPT in
 // their own precmd, even ones registered after this script, are still
 // wrapped. A zle line-init repair marks prompts that something replaced after
-// our precmd ran. Every function runs under emulate -L zsh, so allexport and
+// our precmd ran, and moves our precmd back to the end for the next prompt:
+// themes such as powerlevel10k move their own precmd last on every prompt,
+// and line-init is the first point after all precmd hooks have run. Every
+// function runs under emulate -L zsh, so allexport and
 // nounset neither export these globals nor break them.
 const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_prompt_mark_precmd]} )); then
   __ibudo_prompt_mark_restore() {
@@ -260,6 +277,8 @@ const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_pro
   __ibudo_prompt_mark_repair() {
     emulate -L zsh -o no_aliases
     [[ $PS1 == *$'\e]133;A'* ]] || print -n $'\e]133;P;k=i\a\e]133;B\a'
+    [[ ${precmd_functions[-1]-} == __ibudo_prompt_mark_precmd ]] ||
+      precmd_functions=(${precmd_functions:#__ibudo_prompt_mark_precmd} __ibudo_prompt_mark_precmd)
   }
   __ibudo_prompt_mark_init() {
     emulate -L zsh -o no_aliases
