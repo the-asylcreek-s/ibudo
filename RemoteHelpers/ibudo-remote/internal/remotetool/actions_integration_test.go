@@ -80,7 +80,7 @@ func TestTmuxActionRejectsMissingClientAndUnregisteredTarget(t *testing.T) {
 	socket := filepath.Join(dir, "tmux.sock")
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := exec.Command("tmux", append([]string{"-S", socket}, args...)...).CombinedOutput()
+		out, err := exec.Command("tmux", append([]string{"-u", "-S", socket}, args...)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("tmux %v: %s %v", args, out, err)
 		}
@@ -90,8 +90,15 @@ func TestTmuxActionRejectsMissingClientAndUnregisteredTarget(t *testing.T) {
 	t.Cleanup(func() { exec.Command("tmux", "-S", socket, "kill-server").Run() })
 	run("split-window", "-d", "-t", "bridge", "sleep 120")
 	fields := strings.Split(run("list-panes", "-t", "bridge", "-F", "#{session_id}\t#{window_id}\t#{pane_id}\t#{pid}"), "\n")
+	if len(fields) != 2 {
+		t.Fatalf("expected two tmux panes, got %q", fields)
+	}
 	f := strings.Split(fields[0], "\t")
-	second := strings.Split(fields[1], "\t")[2]
+	secondFields := strings.Split(fields[1], "\t")
+	if len(f) != 4 || len(secondFields) != 4 {
+		t.Fatalf("unexpected tmux pane fields: %q", fields)
+	}
+	second := secondFields[2]
 	s, r := fixture(t)
 	r.Address.ToolKind = "tmux"
 	r.RPCPath = ""

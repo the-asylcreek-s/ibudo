@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -222,6 +223,8 @@ func testCanonicalNvimPlugin(t *testing.T, terminalUI bool) {
 	}
 	plugin, _ := filepath.Abs("../../../../Ibudo/tool-integrations/ibudo.nvim")
 	nvim := exec.Command("nvim", "--headless", "--clean", "--cmd", "lua vim.opt.rtp:append(vim.env.IBUDO_TEST_PLUGIN)")
+	// The headless fixture must not inherit the runner's foreground terminal.
+	nvim.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if terminalUI {
 		if _, err := exec.LookPath("python3"); err != nil {
 			t.Skip("python3 unavailable")
