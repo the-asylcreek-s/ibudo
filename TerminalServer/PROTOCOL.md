@@ -239,6 +239,17 @@ results. Resource references carry the installation ID as their owner.
 Errors replace `result` with `error: {"code":"...", "message":"..."}`.
 Unknown methods return `unsupported_method`; mismatched identity returns
 `stale_identity`. No automatic retry or local host fallback is permitted.
+Clients branch on `code`, never on `message`. For `invalid_request` from the
+SSH profile and connection services, the message names the offending field
+(unknown, missing, wrong type, or malformed UUID) but never echoes its value.
+
+Some advertised names only run as operations staged through an exchange:
+`ssh.connect`, `ssh.close`, and the other `ssh.exchange` operations through
+`ssh.exchange.begin` with that `method`, and `snippets.list`, `snippets.read`,
+`snippets.create`, `snippets.update`, and `snippets.delete` through
+`snippets.exchange.begin` with `method` `list`, `read`, `create`, `update`,
+or `delete`. Calling one directly returns `unsupported_method` with a message
+naming its exchange. Clients also use these names as capability markers.
 
 `changes.wait` accepts `payload: {"after": revision}`. It returns the current
 revision immediately when newer, or waits up to 25 seconds. A successful timeout
@@ -612,6 +623,27 @@ the item. If Keychain reports the item missing on retry, Swift can still
 complete the pending work. Replacement writes Keychain first and then
 advances the metadata timestamp. Credential material stays in Keychain
 and is absent from every payload.
+
+### Managed SSH connections
+
+These methods require the serving owner; without one they return
+`unavailable`. A connection reference is `{connectionID,generation}`. The
+generation is a staleness guard for one SSH process: a reference from an
+earlier generation returns `stale_generation`. It is not an authorization
+secret; any host service caller can start, list, and close connections.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID` |
+| `ssh.connections.read` | `{connectionID,generation}` | `snapshot` |
+| `ssh.connections.operation` | `{operationID}` | `snapshot` started by that `ssh.connect` exchange |
+
+A snapshot is `{closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,error?,exitCode?,startedAt?,endedAt?}`.
+`ssh.connect` (`{profileID,expectedRevision,cols?,rows?}`) and `ssh.close`
+(a connection reference) run through `ssh.exchange.begin`. Closed connections
+have released their terminal and accept no operation, so the list omits them.
+Use a listed reference to read or close a connection whose `ssh.connect`
+receipt was lost, or as the `managed` reference when attaching its `terminalID`.
 
 ### Saved remote servers
 

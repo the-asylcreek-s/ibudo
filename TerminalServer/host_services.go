@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -152,7 +153,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
 		info.Methods = append(info.Methods, sshCredentialOwnerMethods...)
 		if h.githubReader() != nil {
 			info.Methods = append(info.Methods, hostGitHubReadMethods...)
@@ -242,17 +243,17 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code != "" {
 			return fail(code, "SSH Git: "+code)
 		}
-	case "ssh.connections.read", "ssh.connections.operation":
-		var code string
-		result, code = h.executeSSHConnections(ctx, req.Method, req.Payload)
+	case "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation":
+		var code, detail string
+		result, code, detail = h.executeSSHConnectionsDetailed(ctx, req.Method, req.Payload)
 		if code != "" {
-			return fail(code, "SSH connection: "+code)
+			return fail(code, invalidRequestMessage("SSH connection: ", code, detail))
 		}
 	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
-		var code string
-		result, code = h.executeSSHProfiles(ctx, req.Method, req.Payload)
+		var code, detail string
+		result, code, detail = h.executeSSHProfilesDetailed(ctx, req.Method, req.Payload)
 		if code != "" {
-			return fail(code, "SSH profiles service: "+code)
+			return fail(code, invalidRequestMessage("SSH profiles service: ", code, detail))
 		}
 		// Reads retain the entry cursor. A commit after their SQLite snapshot
 		// must still wake changes.wait, even if it races response encoding.
@@ -367,6 +368,9 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	default:
 		reader := h.githubReader()
 		if reader == nil || !slices.Contains(hostGitHubReadMethods, req.Method) {
+			if exchange := hostExchangeRoute(req.Method); exchange != "" {
+				return fail("unsupported_method", "Call "+req.Method+" through "+exchange+".")
+			}
 			return fail("unsupported_method", "This server does not support the requested method.")
 		}
 		var code string
@@ -387,4 +391,16 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	}
 	response.Result = encoded
 	return response
+}
+
+// Some advertised methods only run as operations staged through an exchange.
+// Clients also use their names as capability markers.
+func hostExchangeRoute(method string) string {
+	if sshExchangeMethod(method) {
+		return "ssh.exchange.begin with method " + strconv.Quote(method)
+	}
+	if operation, ok := strings.CutPrefix(method, "snippets."); ok && slices.Contains(hostSnippetOperations, operation) {
+		return "snippets.exchange.begin with method " + strconv.Quote(operation)
+	}
+	return ""
 }

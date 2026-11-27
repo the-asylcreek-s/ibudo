@@ -14,22 +14,28 @@ func decodeSSHRequest(data json.RawMessage, value any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
-		return err
+		return decodeRequestProblem(err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("invalid_request")
+		return &requestError{"the request has trailing data"}
 	}
 	return nil
 }
 
-func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (resultValue any, resultCode string) {
+func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	result, code, _ := h.executeSSHProfilesDetailed(ctx, method, payload)
+	return result, code
+}
+
+// The detail names the offending field of an invalid_request, never its value.
+func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method string, payload json.RawMessage) (resultValue any, resultCode string, detail string) {
 	displayName := ""
 	if sshProfileMethodMutates(method) {
 		defer func() { h.recordSSHProfileMutation(method, payload, resultValue, resultCode, displayName) }()
 	}
 	if h.storage == nil {
-		return nil, "storage_unavailable"
+		return nil, "storage_unavailable", ""
 	}
 	var result any
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
@@ -45,8 +51,8 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 		switch method {
 		case "ssh.profiles.list":
 			var request struct{}
-			if decodeSSHRequest(payload, &request) != nil {
-				return errors.New("invalid_request")
+			if err := decodeSSHRequest(payload, &request); err != nil {
+				return err
 			}
 			profiles, err := listSSHProfiles(ctx, db)
 			result = struct {
@@ -57,8 +63,11 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 			var request struct {
 				ID string `json:"id"`
 			}
-			if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ID) {
-				return errors.New("invalid_request")
+			if err := decodeSSHRequest(payload, &request); err != nil {
+				return err
+			}
+			if err := uuidFieldProblem("id", request.ID); err != nil {
+				return err
 			}
 			tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 			if err != nil {
@@ -77,16 +86,16 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 			var request struct {
 				ID string `json:"id"`
 			}
-			if decodeSSHRequest(payload, &request) != nil {
-				return errors.New("invalid_request")
+			if err := decodeSSHRequest(payload, &request); err != nil {
+				return err
 			}
 			reply, err := readSSHRecovery(ctx, db, request.ID, method == "ssh.profiles.invalidDeletionToken")
 			result = reply
 			return err
 		case "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 			var request sshRecoveryRequest
-			if decodeSSHRequest(payload, &request) != nil {
-				return errors.New("invalid_request")
+			if err := decodeSSHRequest(payload, &request); err != nil {
+				return err
 			}
 			mutation, err := mutateSSHRecovery(ctx, db, request, method == "ssh.profiles.deleteInvalid")
 			result = mutation
@@ -96,8 +105,8 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 			return err
 		default:
 			var request sshProfileMutation
-			if decodeSSHRequest(payload, &request) != nil {
-				return errors.New("invalid_request")
+			if err := decodeSSHRequest(payload, &request); err != nil {
+				return err
 			}
 			mutation, err := mutateSSHProfile(ctx, db, strings.TrimPrefix(method, "ssh.profiles."), request)
 			result = mutation
@@ -108,21 +117,21 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 		}
 	})
 	if err == nil {
-		return result, ""
+		return result, "", ""
 	}
 	if code := storageFailureCode(err); code != "" {
-		return nil, code
+		return nil, code, ""
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return nil, "cancelled"
+		return nil, "cancelled", ""
 	}
 	switch err.Error() {
 	case "invalid_request", "too_large", "unsupported_method":
-		return nil, err.Error()
+		return nil, err.Error(), requestErrorDetail(err)
 	case "invalid_revision", "empty_display_name", "empty_address", "invalid_username", "invalid_port", "invalid_authentication_mode", "too_many_values", "invalid_identity_file_path", "value_too_long", "invalid_supported_option", "invalid_environment_assignment", "invalid_local_command_policy", "invalid_ssh_address":
-		return nil, "invalid_profile"
+		return nil, "invalid_profile", ""
 	default:
-		return nil, "storage_unavailable"
+		return nil, "storage_unavailable", ""
 	}
 }
 

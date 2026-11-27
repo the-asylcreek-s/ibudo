@@ -154,3 +154,31 @@ func TestSSHDisconnectAcceptedResourcePreventsLaunch(t *testing.T) {
 		t.Fatal("cancelled accepted launch spawned")
 	}
 }
+
+func TestSSHConnectionsListReturnsUnclosedReferences(t *testing.T) {
+	if _, code := (&hostServices{}).executeSSHConnections(context.Background(), "ssh.connections.list", json.RawMessage(`{}`)); code != "unavailable" {
+		t.Fatal(code)
+	}
+	s := testServer(t)
+	h := &hostServices{owner: s, changed: make(chan struct{})}
+	open := testSSHConnectionSnapshot()
+	closed := testSSHConnectionSnapshot()
+	closed.Resource.ConnectionID, closed.Resource.TerminalID, closed.Closed = "44444444-2222-3333-4444-555555555555", "ssh-closed", true
+	s.sshConnections = map[string]*sshConnection{
+		open.Resource.ConnectionID:   {snapshot: open},
+		closed.Resource.ConnectionID: {snapshot: closed},
+	}
+	result, code := h.executeSSHConnections(context.Background(), "ssh.connections.list", json.RawMessage(`{}`))
+	if code != "" {
+		t.Fatal(code)
+	}
+	list := result.(sshConnectionList).Connections
+	if len(list) != 1 || list[0].Resource != open.Resource || list[0].State != sshAuthenticating {
+		t.Fatalf("%+v", list)
+	}
+	// The listed reference is sufficient for the generation-checked read.
+	ref := managedTerminalReference{list[0].Resource.ConnectionID, list[0].Resource.Generation}
+	if _, code := sshConnectionRequest(t, h, "ssh.connections.read", ref); code != "" {
+		t.Fatal(code)
+	}
+}

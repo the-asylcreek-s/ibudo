@@ -32,8 +32,8 @@ func listSSHProfiles(ctx context.Context, db *sql.DB) ([]sshProfileReadResult, e
 }
 
 func readSSHProfile(ctx context.Context, tx *sql.Tx, id string) (*sshProfileReadResult, error) {
-	if !sshUUID(id) {
-		return nil, errors.New("invalid_request")
+	if err := uuidFieldProblem("id", id); err != nil {
+		return nil, err
 	}
 	id = strings.ToUpper(id)
 	rows, err := readSSHRows(ctx, tx, "SELECT "+sshProfileProjection()+" FROM ssh_profiles WHERE id=?", id)

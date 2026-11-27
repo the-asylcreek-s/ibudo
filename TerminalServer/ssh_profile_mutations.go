@@ -122,7 +122,7 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 			return result("unavailable"), nil
 		}
 		if request.Draft == nil {
-			return result("unavailable"), errors.New("invalid_request")
+			return result("unavailable"), fieldProblem("draft", "is required")
 		}
 		updated, err = request.Draft.profile(previous)
 	case "favorite":

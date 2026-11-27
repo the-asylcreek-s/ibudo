@@ -54,8 +54,8 @@ func (v *sshRecoveryValues) unavailable(field, reason string) { v.mark(field, "u
 
 func readSSHRecoveryCandidate(ctx context.Context, tx *sql.Tx, id string) (sshRecoveryCandidate, error) {
 	unavailable := sshRecoveryCandidate{Outcome: "unavailable"}
-	if !sshUUID(id) {
-		return unavailable, errors.New("invalid_request")
+	if err := uuidFieldProblem("id", id); err != nil {
+		return unavailable, err
 	}
 	id = strings.ToUpper(id)
 	projection := sshProfileProjection()

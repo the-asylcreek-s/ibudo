@@ -222,9 +222,10 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	return revision, "storage_unavailable"
 }
 
+var hostSnippetOperations = []string{"list", "read", "create", "update", "delete"}
+
 func (h *hostServices) executeSnippetExchange(method string, payload json.RawMessage) (any, string) {
-	return h.snippets.execute(strings.TrimPrefix(method, "snippets.exchange."), payload, false,
-		[]string{"list", "read", "create", "update", "delete"},
+	return h.snippets.execute(strings.TrimPrefix(method, "snippets.exchange."), payload, false, hostSnippetOperations,
 		func(ctx context.Context, method string, input io.Reader, output io.Writer, id string) (uint64, string) {
 			return h.writeSnippetOperation(ctx, method, input, output, id)
 		})
