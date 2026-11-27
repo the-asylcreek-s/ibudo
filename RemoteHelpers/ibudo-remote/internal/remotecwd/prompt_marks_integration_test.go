@@ -148,3 +148,91 @@ func requirePromptMarkBash(t *testing.T) {
 		t.Skipf("prompt marks require Bash 4.4, found %s", version)
 	}
 }
+
+// zle only runs on a terminal, so these sessions get a pty. The user hook
+// rebuilds a two-line PROMPT on every precmd, like oh-my-zsh or kali themes.
+func TestZshHookMarksPromptAndCommandWhilePreservingUserHooks(t *testing.T) {
+	if _, err := exec.LookPath("zsh"); err != nil {
+		t.Skip("zsh unavailable")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	wrapped := "USER_HOOK\x1b]133;A;cl=line;redraw=1\atop\n\x1b]133;P;k=s\arebuilt> \x1b]133;B\a"
+	for name, test := range map[string]struct {
+		registerFirst bool
+		firstPrompt   string
+	}{
+		// Managed sessions source the hook from .zlogin, after .zshrc registered the theme.
+		"registered before": {true, wrapped},
+		// A hook registered later is wrapped from the second prompt; zle repairs the first.
+		"registered after": {false, "USER_HOOKtop\nrebuilt> \x1b]133;P;k=i\a\x1b]133;B\a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			directory := t.TempDir()
+			reporter, _ := reporterFixture(t, directory)
+			script, err := RenderScript(Zsh, reporter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scriptPath := filepath.Join(directory, "ibudo.zsh")
+			if err := os.WriteFile(scriptPath, script, 0600); err != nil {
+				t.Fatal(err)
+			}
+			userHook := "user_precmd() { print -n USER_HOOK; PROMPT=$'top\\nrebuilt> '; }\nprecmd_functions+=(user_precmd)\n"
+			// Sourced twice under allexport and nounset to prove the marks are not
+			// stacked, exported, or changing the user's options.
+			source := "IBUDO_REMOTE_CWD_CHANNEL=private-channel\n. '" + scriptPath + "'\n. '" + scriptPath + "'\n"
+			rc := "unsetopt prompt_sp\nset -a -u\n" + source + userHook
+			if test.registerFirst {
+				rc = "unsetopt prompt_sp\nset -a -u\n" + userHook + source
+			}
+			if err := os.WriteFile(filepath.Join(directory, ".zshrc"), []byte(rc), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "zsh", "--no-globalrcs", "-i")
+			command.Env = []string{"HOME=" + directory, "ZDOTDIR=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
+			command.Stdin = strings.NewReader("echo RUN_MARK\ntypeset +x | grep -c __ibudo_prompt\n[[ -o allexport && -o nounset ]] && echo OPTIONS_KEPT\nexit\n")
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("zsh: %v: %q", err, output)
+			}
+			got := strings.NewReplacer("\r", "", "\x1b[?2004h", "", "\x1b[?2004l", "").Replace(string(output))
+			if !strings.Contains(got, test.firstPrompt+"echo RUN_MARK\n\x1b]133;C\aRUN_MARK\n"+wrapped) ||
+				strings.Count(got, "133;B") != 4 || strings.Count(got, "133;C") != 4 ||
+				!strings.Contains(got, "\x1b]133;C\a0\n") || !strings.Contains(got, "OPTIONS_KEPT") {
+				t.Fatalf("output=%q", got)
+			}
+		})
+	}
+}
+
+// Nested shells inherit an exported PROMPT_COMMAND but not the hook functions.
+func TestBashHookKeepsNestedShellsWorkingWithExportedPromptCommand(t *testing.T) {
+	requirePromptMarkBash(t)
+	directory := t.TempDir()
+	reporter, _ := reporterFixture(t, directory)
+	script, err := RenderScript(Bash, reporter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(directory, "ibudo.bash")
+	rcfile := filepath.Join(directory, "bashrc")
+	if err := os.WriteFile(scriptPath, script, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rc := "export PROMPT_COMMAND='printf \"USER_HOOK\\n\"'\nIBUDO_REMOTE_CWD_CHANNEL=private-channel\n. '" + scriptPath + "'\n"
+	if err := os.WriteFile(rcfile, []byte(rc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("bash", "--noprofile", "--rcfile", rcfile, "-i")
+	command.Env = []string{"HOME=" + directory, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
+	command.Stdin = strings.NewReader("bash --norc -i\necho NESTED\nexit\n")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash: %v: %q", err, output)
+	}
+	if got := string(output); strings.Contains(got, "not found") || !strings.Contains(got, "NESTED\nUSER_HOOK\n") {
+		t.Fatalf("output=%q", got)
+	}
+}

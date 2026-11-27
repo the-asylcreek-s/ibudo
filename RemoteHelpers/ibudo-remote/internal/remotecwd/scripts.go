@@ -133,9 +133,9 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
 	case Bash:
 		composition = `  __ibudo_remote_cwd_report
   if declare -p PROMPT_COMMAND 2>/dev/null | grep -q '^declare -a'; then
-    PROMPT_COMMAND=(__ibudo_remote_cwd_report "${PROMPT_COMMAND[@]}")
+    PROMPT_COMMAND=('` + bashGuardedCwdReport + `' "${PROMPT_COMMAND[@]}")
   else
-    PROMPT_COMMAND="__ibudo_remote_cwd_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    PROMPT_COMMAND='` + bashGuardedCwdReport + `'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   fi
   fi
   if [ -n "$__ibudo_remote_cwd_activation_allexport" ]; then
@@ -146,14 +146,14 @@ fi
 ` + bashPromptMarks
 	case Zsh:
 		composition = `  __ibudo_remote_cwd_report
-  precmd_functions=(__ibudo_remote_cwd_report "${precmd_functions[@]}")
+  precmd_functions=(__ibudo_remote_cwd_report ${precmd_functions+"${precmd_functions[@]}"})
   fi
   if [ -n "$__ibudo_remote_cwd_activation_allexport" ]; then
     set -a
   fi
   unset __ibudo_remote_cwd_activation_allexport
 fi
-`
+` + zshPromptMarks
 	default:
 		return nil, errors.New("unsupported shell")
 	}
@@ -167,6 +167,10 @@ func validReporterPath(path string) bool {
 }
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+
+// PROMPT_COMMAND entries check that their function exists: a user who exports
+// PROMPT_COMMAND hands the entries, but not the functions, to nested shells.
+const bashGuardedCwdReport = `if declare -F __ibudo_remote_cwd_report >/dev/null; then __ibudo_remote_cwd_report; fi`
 
 // bashPromptMarks emits OSC 133 prompt marks in the shape Ghostty's own bash
 // integration uses: 133;A before the prompt, P/B around PS1 so readline
@@ -191,23 +195,23 @@ const bashPromptMarks = `case $- in *i*)
       builtin printf '\033]133;A\007'
     }
     __ibudo_prompt_mark_install() {
-      local - anchor index entry
+      local - anchor index entry hook='if declare -F __ibudo_prompt_mark >/dev/null; then __ibudo_prompt_mark; fi'
       set +u
       case "${PROMPT_COMMAND[*]-}" in *__ibudo_prompt_mark*) return ;; esac
       for anchor in '__bp_trap_string=' '__bp_interactive_mode'; do
         for index in "${!PROMPT_COMMAND[@]}"; do
           entry=${PROMPT_COMMAND[index]}
           case $entry in *"$anchor"*) ;; *) continue ;; esac
-          entry="${entry%%"$anchor"*}__ibudo_prompt_mark"$'\n'"$anchor${entry#*"$anchor"}"
+          entry="${entry%%"$anchor"*}$hook"$'\n'"$anchor${entry#*"$anchor"}"
           if [[ ${PROMPT_COMMAND@a} == *a* ]]; then PROMPT_COMMAND[index]=$entry; else PROMPT_COMMAND=$entry; fi
           return
         done
       done
       if [[ ${PROMPT_COMMAND@a} == *a* ]]; then
-        PROMPT_COMMAND+=(__ibudo_prompt_mark)
+        PROMPT_COMMAND+=("$hook")
       else
         PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
-}__ibudo_prompt_mark"
+}$hook"
       fi
     }
     __ibudo_prompt_mark_install
@@ -217,4 +221,59 @@ const bashPromptMarks = `case $- in *i*)
   fi
   ;;
 esac
+`
+
+// zshPromptMarks mirrors Ibudo's local zsh integration
+// (Ibudo/shell-integration/zsh/ghostty-integration): precmd wraps PS1 and PS2
+// in 133;A/P/B so zle redraws stay marked, preexec restores the unwrapped
+// prompts and sends 133;C. On the first prompt the hooks move to the end of
+// precmd_functions and preexec_functions, so themes that rebuild PROMPT in
+// their own precmd, even ones registered after this script, are still
+// wrapped. A zle line-init repair marks prompts that something replaced after
+// our precmd ran. Every function runs under emulate -L zsh, so allexport and
+// nounset neither export these globals nor break them.
+const zshPromptMarks = `if [[ -o interactive ]] && (( ! ${+functions[__ibudo_prompt_mark_precmd]} )); then
+  __ibudo_prompt_mark_restore() {
+    emulate -L zsh -o no_aliases
+    if [[ -n ${__ibudo_prompt_mark_ps1+x} && $PS1 == $__ibudo_prompt_mark_ps1 ]]; then PS1=$__ibudo_prompt_mark_clean_ps1; fi
+    if [[ -n ${__ibudo_prompt_mark_ps2+x} && $PS2 == $__ibudo_prompt_mark_ps2 ]]; then PS2=$__ibudo_prompt_mark_clean_ps2; fi
+  }
+  __ibudo_prompt_mark_precmd() {
+    emulate -L zsh -o no_aliases
+    __ibudo_prompt_mark_restore
+    if [[ -o prompt_percent ]]; then
+      typeset -g __ibudo_prompt_mark_clean_ps1=$PS1 __ibudo_prompt_mark_clean_ps2=$PS2
+      local continuation=$'%{\e]133;P;k=s\a%}'
+      PS1=${PS1//$'\n'/$'\n'$continuation}
+      PS1=$'%{\e]133;A;cl=line;redraw=1\a%}'$PS1$'%{\e]133;B\a%}'
+      PS2=$continuation$PS2$'%{\e]133;B\a%}'
+      typeset -g __ibudo_prompt_mark_ps1=$PS1 __ibudo_prompt_mark_ps2=$PS2
+    else
+      print -n $'\e]133;A;cl=line;redraw=1\a'
+    fi
+  }
+  __ibudo_prompt_mark_preexec() {
+    emulate -L zsh -o no_aliases
+    __ibudo_prompt_mark_restore
+    print -n $'\e]133;C\a'
+  }
+  __ibudo_prompt_mark_repair() {
+    emulate -L zsh -o no_aliases
+    [[ $PS1 == *$'\e]133;A'* ]] || print -n $'\e]133;P;k=i\a\e]133;B\a'
+  }
+  __ibudo_prompt_mark_init() {
+    emulate -L zsh -o no_aliases
+    typeset -ag precmd_functions preexec_functions
+    precmd_functions=(${precmd_functions:#__ibudo_prompt_mark_*} __ibudo_prompt_mark_precmd)
+    preexec_functions=(${preexec_functions:#__ibudo_prompt_mark_preexec} __ibudo_prompt_mark_preexec)
+    # zle loads lazily, and add-zle-hook-widget refuses to run before it has.
+    if zmodload zsh/zle 2>/dev/null && autoload -Uz add-zle-hook-widget; then add-zle-hook-widget line-init __ibudo_prompt_mark_repair 2>/dev/null; fi
+    __ibudo_prompt_mark_precmd
+  }
+  () {
+    emulate -L zsh
+    typeset -ag precmd_functions
+    precmd_functions+=(__ibudo_prompt_mark_init)
+  }
+fi
 `
