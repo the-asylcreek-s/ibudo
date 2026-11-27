@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -71,6 +72,9 @@ func TestManagedSessionPreservesStartupAndClaimsWithoutChannelEnvironment(t *tes
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, "/bin/sh", launcher, channel.LocatorHex())
+			// The scripted input must not compete with the runner's controlling terminal.
+			command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			command.WaitDelay = time.Second
 			command.Env = []string{"HOME=" + home, "SHELL=" + shellPath, "PATH=" + os.Getenv("PATH"), "TERM=dumb"}
 			if shell == "zsh" {
 				command.Env = append(command.Env, "ZDOTDIR="+filepath.Join(home, "user-zdot"))
@@ -168,7 +172,11 @@ func TestManagedSessionMissingReporterFallsBackToUsableShell(t *testing.T) {
 			}
 			launcher := filepath.Join(home, "session")
 			writeSessionFixture(t, launcher, string(script))
-			command := exec.Command("/bin/sh", launcher, "202122232425262728292a2b2c2d2e2f")
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, "/bin/sh", launcher, "202122232425262728292a2b2c2d2e2f")
+			command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			command.WaitDelay = time.Second
 			command.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "SHELL=" + shellPath, "TERM=dumb", "IBUDO_REMOTE_CWD_CHANNEL=stale-channel"}
 			command.Stdin = strings.NewReader("printf 'FALLBACK_READY\\n'\nenv\nexit\n")
 			output, err := command.CombinedOutput()
