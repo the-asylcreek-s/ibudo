@@ -679,20 +679,7 @@ private actor ForwardedPickerService: ServerServiceTransport {
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     if method == "server.info" {
-      var info = OwnerPaneService.info()
-      info["hostname"] = identity.serverID
-      var methods = ServerSessionService.methods.union(UploadPickerServer.browseMethods)
-        .union(HostFileUpload.methods).union(["files.upload.destination"])
-      if ssh != nil {
-        methods.formUnion(OwnerPaneService.info()["methods"] as? [String] ?? [])
-        methods.formUnion([
-          "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit",
-          "ssh.upload.cancel", "ssh.upload.release",
-        ])
-      }
-      if host { methods.formUnion(HostFileUpload.hostMethods.union(["files.read"])) }
-      info["methods"] = Array(methods)
-      return try serviceResponse(call, owner: identity, result: info)
+      return try serviceResponse(call, owner: identity, result: serverInfo())
     }
     if method.hasPrefix("ssh."), let ssh {
       if inventoryHeld && method == "ssh.connections.read" {
@@ -712,9 +699,6 @@ private actor ForwardedPickerService: ServerServiceTransport {
       "version": 1, "id": try XCTUnwrap(call["id"]),
       "identity": owner, "revision": 0,
     ]
-    func receipt(_ state: String = "staging") -> [String: Any] {
-      ["id": operation, "state": state, "size": size, "received": input.count]
-    }
     switch method {
     case "files.upload.destination":
       terminals.append(try XCTUnwrap(arguments["terminalID"] as? String))
@@ -737,24 +721,61 @@ private actor ForwardedPickerService: ServerServiceTransport {
       XCTAssertEqual(arguments["token"] as? String, "fixture-page-token")
       response["result"] = [["name": "page-child", "kind": "directory", "size": 0]]
     case "files.read":
-      let bytes = try XCTUnwrap(bytes)
-      let path = try XCTUnwrap(arguments["path"] as? String)
-      XCTAssertEqual(path, "/owner/from-book.txt")
-      readPaths.append(path)
-      let offset = try XCTUnwrap(arguments["offset"] as? Int)
-      let limit = try XCTUnwrap(arguments["max_bytes"] as? Int)
-      if readPaths.count > 1 { XCTAssertEqual(arguments["expected_revision"] as? String, revision) }
-      let changed = holdSecondChunk && offset > 0
-        ? await withCheckedContinuation { pausedRead = $0 } : false
-      if changed {
-        response["error"] = ["code": "file_changed", "message": "fixture changed"]
-      } else {
-        let end = min(bytes.count, offset + limit)
-        response["result"] = [
-          "kind": "file", "size": bytes.count, "offset": offset, "revision": revision,
-          "data": bytes.subdata(in: offset..<end).base64EncodedString(), "hasMore": end < bytes.count,
-        ]
-      }
+      try await read(arguments, into: &response)
+    case _ where method.hasPrefix("files.upload."):
+      try upload(method, arguments, into: &response)
+    default:
+      throw ServerServiceError.unsupported
+    }
+    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": response])
+  }
+
+  private func serverInfo() -> [String: Any] {
+    var info = OwnerPaneService.info()
+    info["hostname"] = identity.serverID
+    var methods = ServerSessionService.methods.union(UploadPickerServer.browseMethods)
+      .union(HostFileUpload.methods).union(["files.upload.destination"])
+    if ssh != nil {
+      methods.formUnion(OwnerPaneService.info()["methods"] as? [String] ?? [])
+      methods.formUnion([
+        "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit",
+        "ssh.upload.cancel", "ssh.upload.release",
+      ])
+    }
+    if host { methods.formUnion(HostFileUpload.hostMethods.union(["files.read"])) }
+    info["methods"] = Array(methods)
+    return info
+  }
+
+  private func read(_ arguments: [String: Any], into response: inout [String: Any]) async throws {
+    let bytes = try XCTUnwrap(bytes)
+    let path = try XCTUnwrap(arguments["path"] as? String)
+    XCTAssertEqual(path, "/owner/from-book.txt")
+    readPaths.append(path)
+    let offset = try XCTUnwrap(arguments["offset"] as? Int)
+    let limit = try XCTUnwrap(arguments["max_bytes"] as? Int)
+    if readPaths.count > 1 { XCTAssertEqual(arguments["expected_revision"] as? String, revision) }
+    let changed = holdSecondChunk && offset > 0
+      ? await withCheckedContinuation { pausedRead = $0 } : false
+    if changed {
+      response["error"] = ["code": "file_changed", "message": "fixture changed"]
+    } else {
+      let end = min(bytes.count, offset + limit)
+      response["result"] = [
+        "kind": "file", "size": bytes.count, "offset": offset, "revision": revision,
+        "data": bytes.subdata(in: offset..<end).base64EncodedString(), "hasMore": end < bytes.count,
+      ]
+    }
+  }
+
+  private func receipt(_ state: String = "staging") -> [String: Any] {
+    ["id": operation, "state": state, "size": size, "received": input.count]
+  }
+
+  private func upload(
+    _ method: String, _ arguments: [String: Any], into response: inout [String: Any]
+  ) throws {
+    switch method {
     case "files.upload.begin", "files.upload.beginHost":
       if host {
         XCTAssertEqual(method, "files.upload.beginHost")
@@ -797,6 +818,5 @@ private actor ForwardedPickerService: ServerServiceTransport {
     default:
       throw ServerServiceError.unsupported
     }
-    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": response])
   }
 }

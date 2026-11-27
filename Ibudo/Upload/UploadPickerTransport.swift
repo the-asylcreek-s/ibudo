@@ -197,60 +197,69 @@ final class UploadPickerTransport {
     destination = nil
     serverDirectoryIdentity = nil
     let sourceSession = sessions[.source]
-    let targetSession = sessions[.destination]
     let managedSource = managedCapture(.source, endpoint: source)
     do {
-      switch endpoint {
-      case .server:
-        guard let server = servers[endpoint], server.isCurrent()
-        else { throw SSHFileUploadError.staleSession }
-        guard let writer = server.writer else { throw SSHFileUploadError.destinationUnavailable }
-        guard writer.isCurrent() else { throw SSHFileUploadError.staleSession }
-        destination = .server(writer, directory: path)
-      case .ssh where managed[endpoint] != nil:
-        guard let capture = managedCapture(.destination, endpoint: endpoint)
-        else { throw SSHFileUploadError.staleSession }
-        try await capture.validate()
-        destination = .managed(capture, directory: path)
-      case .ssh(.server, _):
-        throw SSHFileUploadError.staleSession
-      case .local:
-        destination = .localOrSSH(.local(try SSHLocalCopyFolder.capture(URL(fileURLWithPath: path))))
-      case .ssh(.local, _):
-        guard let targetSession, targetSession.option.paneContentID == endpoint.paneID else {
-          throw SSHFileUploadError.staleSession
-        }
-        try registry.validateUploadSession(targetSession)
-        destination = .localOrSSH(.remote(path: path, session: targetSession))
-      }
+      destination = try await captureDestination(endpoint, path: path)
     } catch { return Dictionary(uniqueKeysWithValues: entries.map { ($0.path, normalize(error)) }) }
     var failures: [String: SSHFileUploadError] = [:]
     // Capture every selected revision before publishing any destination file.
     for entry in entries {
       do {
         try Task.checkCancellation()
-        let captured: Source
-        switch source {
-        case .server:
-          guard let server = servers[source] else { throw SSHFileUploadError.staleSession }
-          captured = .server(try await server.capture(entry.path))
-        case .ssh where managed[source] != nil:
-          guard let managedSource else { throw SSHFileUploadError.staleSession }
-          captured = .managed(try await managedSource.captureCopyFile(path: entry.path))
-        case .ssh(.server, _): throw SSHFileUploadError.staleSession
-        case .local: captured = .localOrSSH(.local(try await files.source(entry.path)))
-        case .ssh(.local, _):
-          guard let sourceSession, sourceSession.option.paneContentID == source.paneID else {
-            throw SSHFileUploadError.staleSession
-          }
-          captured = .localOrSSH(.remote(
-            try await registry.captureRemoteCopyFile(entry.path, session: sourceSession)))
-        }
+        let captured = try await captureSource(
+          source, path: entry.path, session: sourceSession, managed: managedSource)
         guard captured.size == entry.size else { throw SSHFileUploadError.sourceChanged }
         sources[entry.path] = captured
       } catch { failures[entry.path] = normalize(error) }
     }
     return failures
+  }
+
+  private func captureDestination(
+    _ endpoint: UploadPickerEndpoint, path: String
+  ) async throws -> Destination {
+    switch endpoint {
+    case .server:
+      guard let server = servers[endpoint], server.isCurrent()
+      else { throw SSHFileUploadError.staleSession }
+      guard let writer = server.writer else { throw SSHFileUploadError.destinationUnavailable }
+      guard writer.isCurrent() else { throw SSHFileUploadError.staleSession }
+      return .server(writer, directory: path)
+    case .ssh where managed[endpoint] != nil:
+      guard let capture = managedCapture(.destination, endpoint: endpoint)
+      else { throw SSHFileUploadError.staleSession }
+      try await capture.validate()
+      return .managed(capture, directory: path)
+    case .ssh(.server, _):
+      throw SSHFileUploadError.staleSession
+    case .local:
+      return .localOrSSH(.local(try SSHLocalCopyFolder.capture(URL(fileURLWithPath: path))))
+    case .ssh(.local, _):
+      guard let session = sessions[.destination], session.option.paneContentID == endpoint.paneID
+      else { throw SSHFileUploadError.staleSession }
+      try registry.validateUploadSession(session)
+      return .localOrSSH(.remote(path: path, session: session))
+    }
+  }
+
+  private func captureSource(
+    _ source: UploadPickerEndpoint, path: String,
+    session: SSHCapturedUploadSession?, managed managedSource: SSHManagedCopyEndpoint?
+  ) async throws -> Source {
+    switch source {
+    case .server:
+      guard let server = servers[source] else { throw SSHFileUploadError.staleSession }
+      return .server(try await server.capture(path))
+    case .ssh where managed[source] != nil:
+      guard let managedSource else { throw SSHFileUploadError.staleSession }
+      return .managed(try await managedSource.captureCopyFile(path: path))
+    case .ssh(.server, _): throw SSHFileUploadError.staleSession
+    case .local: return .localOrSSH(.local(try await files.source(path)))
+    case .ssh(.local, _):
+      guard let session, session.option.paneContentID == source.paneID
+      else { throw SSHFileUploadError.staleSession }
+      return .localOrSSH(.remote(try await registry.captureRemoteCopyFile(path, session: session)))
+    }
   }
   func copy(
     _ entry: UploadPickerEntry, attempt: UUID, policy: SSHFileUploadCollisionPolicy,
