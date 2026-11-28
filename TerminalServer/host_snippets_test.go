@@ -51,7 +51,7 @@ func TestSnippetsIdentityValidationAndExactBody(t *testing.T) {
 	if _, revision, code = snippetRun(t, h, "create", request); code != "" || revision != 2 {
 		t.Fatal(revision, code)
 	}
-	for _, draft := range []snippetRequest{{ID: "blank", Title: "\u0085\u2028", Body: "body"}, {ID: "blank", Title: "title", Body: "\u2007\r\n"}} {
+	for _, draft := range []snippetRequest{{ID: "blank", Title: "\u0085\u2028", Body: "body"}, {ID: "blank", Title: "title", Body: "\u2007\r\n"}, {Title: "title", Body: "body"}} {
 		if _, _, code := snippetRun(t, h, "create", draft); code != "invalid_snippet" {
 			t.Fatal(code)
 		}

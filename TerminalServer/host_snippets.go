@@ -104,7 +104,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	}
 	if method == "create" || method == "update" {
 		request.Title = strings.TrimFunc(request.Title, snippetWhitespace)
-		if request.Title == "" || strings.TrimFunc(request.Body, snippetWhitespace) == "" {
+		if request.ID == "" || request.Title == "" || strings.TrimFunc(request.Body, snippetWhitespace) == "" {
 			return 0, "invalid_snippet"
 		}
 	}
