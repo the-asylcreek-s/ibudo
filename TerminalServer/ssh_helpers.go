@@ -86,11 +86,6 @@ var sshHelperRetryDelays = [...]time.Duration{time.Second, 2 * time.Second, 4 * 
 
 func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, directory string) {
 	root := s.helperRoot
-	if root == "" {
-		if gui := containingOwnerGUI(); gui != "" {
-			root = filepath.Join(gui, "Contents", "Resources", "remote-helpers")
-		}
-	}
 	run := func(ctx context.Context, command string, input []byte) ([]byte, error) {
 		return runSSHHelper(ctx, c.profile, directory, command, input)
 	}
@@ -177,6 +172,35 @@ func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root
 			return
 		}
 	}
+}
+
+// sshHelperRoot is the standalone --helper-root, or else the helpers bundled
+// in the app that contains this server.
+func sshHelperRoot(flagRoot string) string {
+	if flagRoot != "" {
+		return flagRoot
+	}
+	if gui := containingOwnerGUI(); gui != "" {
+		return filepath.Join(gui, "Contents", "Resources", "remote-helpers")
+	}
+	return ""
+}
+
+// sshHelperDigests lists the helper builds bootstrapSSHHelper can install
+// from root, or nil when there is no usable catalog.
+func sshHelperDigests(root string) []string {
+	if root == "" {
+		return nil
+	}
+	catalog, err := sshclient.LoadCatalog(root)
+	if err != nil {
+		return nil
+	}
+	digests := make([]string, 0, len(catalog.Artifacts))
+	for _, artifact := range catalog.Artifacts {
+		digests = append(digests, artifact.SHA256)
+	}
+	return digests
 }
 
 func bootstrapSSHHelper(ctx context.Context, root string, run sshclient.RunCommand) (*sshclient.Installation, sshHelperFailure) {

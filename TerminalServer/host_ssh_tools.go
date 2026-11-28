@@ -10,6 +10,12 @@ import (
 )
 
 func (h *hostServices) executeSSHTools(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	result, code, _ := h.executeSSHToolsDetailed(ctx, method, payload)
+	return result, code
+}
+
+// The detail names the offending field of an invalid_request, never its value.
+func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method string, payload json.RawMessage) (any, string, string) {
 	var request struct {
 		ConnectionID string `json:"connectionID"`
 		Generation   string `json:"generation"`
@@ -19,30 +25,39 @@ func (h *hostServices) executeSSHTools(ctx context.Context, method string, paylo
 		Rejection    string `json:"rejection,omitempty"`
 		Payload      []byte `json:"payload,omitempty"`
 	}
-	if decodeSSHRequest(payload, &request) != nil {
-		return nil, "invalid_request"
+	err := decodeSSHRequest(payload, &request)
+	if err == nil {
+		err = errors.Join(uuidFieldProblem("connectionID", request.ConnectionID), uuidFieldProblem("generation", request.Generation), uuidFieldProblem("sessionID", request.SessionID))
+	}
+	if err != nil {
+		return nil, "invalid_request", requestErrorDetail(err)
 	}
 	_, helper, _, code := h.transferSession(sshTransferSession{request.ConnectionID, request.Generation, request.SessionID})
 	if code != "" {
-		return nil, code
+		return nil, code, ""
 	}
 	helper.mu.Lock()
 	tools, primary := helper.tools, helper.primary
 	helper.mu.Unlock()
 	if tools == nil || primary == nil {
-		return nil, "helper_unavailable"
+		return nil, "helper_unavailable", ""
 	}
 	switch method {
 	case "ssh.tools.read":
-		return tools.read()
+		result, code := tools.read()
+		return result, code, ""
 	case "ssh.tools.claim":
-		return tools.claim(request.ID, request.Owner)
+		result, code := tools.claim(request.ID, request.Owner)
+		return result, code, ""
 	case "ssh.tools.reply":
-		return struct{}{}, tools.reply(request.ID, request.Owner, request.Rejection)
+		return struct{}{}, tools.reply(request.ID, request.Owner, request.Rejection), ""
 	case "ssh.tools.action":
 		var action sshclient.ToolRequest
-		if decodeSSHRequest(request.Payload, &action) != nil || (action.Method != "tool.tmux.select" && action.Method != "tool.nvim.open") || action.Address.SessionAddress != tools.address {
-			return nil, "invalid_request"
+		if err := decodeSSHRequest(request.Payload, &action); err != nil {
+			return nil, "invalid_request", requestErrorDetail(err)
+		}
+		if (action.Method != "tool.tmux.select" && action.Method != "tool.nvim.open") || action.Address.SessionAddress != tools.address {
+			return nil, "invalid_request", ""
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -51,10 +66,10 @@ func (h *hostServices) executeSSHTools(ctx context.Context, method string, paylo
 			primary.Close()
 		}
 		if err != nil {
-			return nil, "helper_unavailable"
+			return nil, "helper_unavailable", ""
 		}
-		return response, ""
+		return response, "", ""
 	default:
-		return nil, "unsupported_method"
+		return nil, "unsupported_method", ""
 	}
 }

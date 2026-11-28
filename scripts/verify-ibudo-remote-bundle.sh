@@ -66,10 +66,11 @@ with open(manifest_path, "rb") as handle:
 manifest = json.loads(manifest_bytes)
 if set(manifest) != {"format", "appVersion", "helperVersion", "protocolVersion", "artifacts"}:
     raise SystemExit("invalid manifest keys")
-if (manifest["format"], manifest["appVersion"], manifest["helperVersion"], manifest["protocolVersion"]) != (1, app_version, "0.3.0", 1):
-    raise SystemExit("invalid manifest identity")
 if len(manifest["artifacts"]) != len(platforms):
     raise SystemExit("invalid artifact count")
+build_id = hashlib.sha256("".join(f"{artifact['sha256']}\n" for artifact in manifest["artifacts"]).encode()).hexdigest()[:12]
+if (manifest["format"], manifest["appVersion"], manifest["helperVersion"], manifest["protocolVersion"]) != (1, f"{app_version}-{build_id}", "0.3.0", 1):
+    raise SystemExit("invalid manifest identity")
 
 for artifact, platform in zip(manifest["artifacts"], platforms):
     relative = f"bin/ibudo-remote/{platform}/ibudo-remote"

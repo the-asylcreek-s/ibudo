@@ -245,7 +245,10 @@ type server struct {
 	mu                   sync.Mutex
 	host                 *hostServices
 	helperRoot           string
-	resourcesRoot        string
+	// helperDigests come from the verified catalog at helperRoot, loaded once
+	// because hashing the artifacts is too slow for the connection path.
+	helperDigests []string
+	resourcesRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	executable   launchedExecutable
@@ -766,6 +769,11 @@ func (s *server) handle(conn net.Conn) {
 			}
 			continue
 		}
+		// Observation without attachment: never creates, resizes, or claims the size.
+		if r.Op == "context" && t == nil {
+			v.send(s.observeContext(r))
+			continue
+		}
 		if r.Op == "attach" {
 			if t != nil {
 				v.send(event{Type: "error", Message: "already attached"})
@@ -904,18 +912,7 @@ func (s *server) handle(conn net.Conn) {
 			v.send(t.status(v))
 			t.sendResizeSnapshot(v, r)
 		case "context":
-			if t.emu == nil {
-				v.send(event{Type: "error", Message: "terminal closed"})
-				break
-			}
-			context, err := t.emu.context()
-			if err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
-			} else {
-				response := t.event("context", nil)
-				response.Context = context
-				v.send(response)
-			}
+			v.send(t.contextEvent())
 		case "snapshot":
 			if t.emu != nil {
 				snapshot, err := t.snapshotEvent("snapshot_request", t.sizeOwner == v, "")
@@ -1022,7 +1019,8 @@ func main() {
 	if _, err := rand.Read(id); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
+	root := sshHelperRoot(*helperRoot)
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)

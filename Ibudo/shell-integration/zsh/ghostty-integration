@@ -41,11 +41,17 @@ _ibudo_ghostty_repair_prompt_markers() {
     builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 
     [[ $PS1 == *$'\e]133;A'* ]] || builtin print -nru $_ibudo_ghostty_fd $'\e]133;P;k=i\a\e]133;B\a'
+    # Themes such as powerlevel10k move their precmd last on every prompt;
+    # line-init runs after all precmd hooks, so reclaim the end for the next one.
+    [[ ${precmd_functions[-1]-} == _ibudo_ghostty_precmd ]] ||
+        precmd_functions=(${precmd_functions:#_ibudo_ghostty_precmd} _ibudo_ghostty_precmd)
 }
 
 _ibudo_ghostty_install_prompt_repair() {
     builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 
+    # zle loads lazily, and add-zle-hook-widget refuses to run before it has.
+    builtin zmodload zsh/zle 2>/dev/null || return 0
     builtin autoload -Uz add-zle-hook-widget 2>/dev/null || return 0
     add-zle-hook-widget line-init _ibudo_ghostty_repair_prompt_markers 2>/dev/null || true
 }

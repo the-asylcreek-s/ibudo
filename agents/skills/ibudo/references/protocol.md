@@ -14,10 +14,11 @@ Use `scripts/ibudo.py` for normal tasks. Refer to this file when debugging failu
 - `list`: returns `terminals[]` with `terminalID`, `backend`, `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, `exited`, `exitCode?`.
 - `attach`: `{"op":"attach","backend":"ghostty","terminalID":"...","cols":120,"rows":40}`
   - Ordinary creation flags: `hostDefaults: true` (rejects `environment`, `command`, `managed`), `cwd` (absolute path), `recreate: true` (respawn a `lost` ID), `scrollbackLimit`, `scrollbackLimitLines`.
-  - Managed SSH terminals (`terminalID` prefixed `ssh-`): MUST include `"managed":{"connectionID":"<uuid>","generation":"<uuid>"}` and MUST omit `recreate`, `command`, `environment`, `cwd`, and `hostDefaults`. Omitting `managed` returns `managed_attachment_required`. Obtain `connectionID` and `generation` from `session.exchange` `read` (`snapshot.paneTabs[].payload` -> `sshTerminalContext.serverResource`) or from `ssh.connect`'s reply.
+  - Managed SSH terminals (`terminalID` prefixed `ssh-`): MUST include `"managed":{"connectionID":"<uuid>","generation":"<uuid>"}` and MUST omit `recreate`, `command`, `environment`, `cwd`, and `hostDefaults`. Omitting `managed` returns `managed_attachment_required`. Obtain `connectionID` and `generation` from `c.sock` `layout.get` (`connection_id`, `generation` on `sshTerminal` panes), `ssh.connections.list`, or `ssh.connect`'s reply.
   - Attaching to a terminal with 0 active viewers grants `sizeOwner: true` and resizes the PTY to `cols`x`rows` (defaults to 100x30). Always query `list` first and pass existing dimensions when observing an existing terminal.
   - Replies with `snapshot` followed by `status`.
-- `context` (attached): returns `context` object with `text` (active screen only, plain UTF-8), `title`, `pwd` (OSC 7 URI), `screen` (`primary` or `alternate`), `cursorX`, `cursorY`, `atPrompt` (OSC 133).
+- `context` (unattached, read-only): `{"op":"context","terminalID":"..."}` (plus `managed` for `ssh-` terminals) returns the same `context` event without attaching. It never creates a terminal, resizes the PTY, claims size ownership, or sends a snapshot; unknown, lost, and exited IDs return `missing`, `lost`, and `exited` (an unknown `ssh-` ID returns an error). Prefer this for observation.
+- `context` (attached): returns `context` object with `text` (active screen only, plain UTF-8), `title`, `pwd` (OSC 7 URI), `screen` (`primary` or `alternate`), `cursorX`, `cursorY`, `atPrompt` (OSC 133; false until a new shell draws its first prompt, so poll after `spawn`).
 - `input` (attached): `{"op":"input","data":"<base64>"}`.
 - `resize` (attached): `{"op":"resize","cols":120,"rows":40,"claim":true}`.
 - `snapshot` / `status` / `detach` / `terminate` (attached, or unattached `terminate` with `terminalID`; managed SSH terminals reject `terminate` with `managed_disconnect_required`, use `ssh.close` instead).
@@ -38,11 +39,13 @@ Request (single request per connection; server replies once and closes):
 
 - `ssh.profiles.list`: `{}`
 - `ssh.profiles.read`: `{"id":"<profile-uuid>"}` (field is `id`, not `profileID`)
-- `ssh.connect`: `{"profileID":"<profile-uuid>","expectedRevision":<int>,"cols":120,"rows":40}` -> returns `{resource:{owner,connectionID,generation,terminalID,profileID,profileRevision},state,...}`
-- `ssh.connections.read`: `{"connectionID":"<uuid>","generation":"<uuid>"}` (there is no `ssh.connections.list`; use `scripts/ibudo.py panes` or `session`)
+- `ssh.connect` (exchange only: stage it through `ssh.exchange.begin`, or use `ibudo.py` / `ts_exchange`; a direct call returns `unsupported_method` naming `ssh.exchange.begin`): `{"profileID":"<profile-uuid>","expectedRevision":<int>,"cols":120,"rows":40}` -> returns `{resource:{owner,connectionID,generation,terminalID,profileID,profileRevision},state,...}`
+- `ssh.connections.list`: `{}` -> `{"connections":[snapshot]}` for every managed SSH connection that is not closed. Snapshot: `{closed, resource:{connectionID, generation, terminalID, profileID, ...}, state, ...}`.
+- `ssh.connections.read`: `{"connectionID":"<uuid>","generation":"<uuid>"}`
 - `ssh.connections.operation`: `{"operationID":"<uuid>"}`
-- `ssh.close`: `{"connectionID":"<uuid>","generation":"<uuid>"}`
+- `ssh.close` (exchange only, like `ssh.connect`): `{"connectionID":"<uuid>","generation":"<uuid>"}`
 - `ssh.tools.read`: `{"connectionID":"<uuid>","generation":"<uuid>","sessionID":"<id>"}`
+- `snippets.{list,read,create,update,delete}` directly: `{}` for list (-> `{"snippets":[...]}`), `{"id":"<id>"}` for read/delete, `{"id":"<id>","title":"...","body":"..."}` for create/update (-> `{"snippet":...,"deleted":bool}`). A retried direct create with the same `id` returns `duplicate_id` even if the first attempt succeeded.
 - `session.exchange.*` and `snippets.exchange.*` (staged binary/JSON transfer, handled by `scripts/ibudo.py session`):
   1. `begin`: `{"method":"read","size":2,"digest":"<sha256-hex>"}` (`size` must be >= 2, e.g. `b"{}"` for empty payload)
   2. `append`: `{"id":"<ex-id>","offset":0,"data":"<base64-chunk-max-32KiB>"}`
@@ -71,7 +74,7 @@ Request (single request per connection; server replies once and closes):
 ## App local control socket (`c.sock`)
 
 - Discovery: `IBUDO_SOCKET_PATH` if set; otherwise `/tmp/ibudo-<uid>/<namespace>/endpoint.json` (`socket_path`).
-- Framing: connect, write one JSON object (max 512 KiB), call `shutdown(SHUT_WR)`, read one JSON object until EOF (max 64 KiB). 2s read and dispatch deadlines.
+- Framing: connect, write one JSON object (max 512 KiB), call `shutdown(SHUT_WR)`, read one JSON object until EOF (max 512 KiB). 2s read and dispatch deadlines.
 - Auth: same UID (`getpeereid`). `source.kind` must be `"helper"`; `source.tool` allows ASCII letters, digits, `.`, `-`, `_`.
 
 ### Addressing rules
@@ -82,6 +85,15 @@ Request (single request per connection; server replies once and closes):
 - `terminal.new_pane` rejects `address.pane` (`pane_not_terminal_creation_target`).
 - `git.status` and `layout.get` reject `address.pane`.
 - `tool.nvim.*` and `tool_context.*` require `source.tool` to be `"nvim"` or `"tmux"` with a registered `instance_id`.
+
+### `layout.get` pane entries
+
+Terminal IDs belong to the `server.sock` of the server that owns the workspace. For a forwarded remote workspace, use that server's socket (`--server <name>`), not the local one.
+
+- Every pane: `handle`, `index`, `kind`, `title` (effective display title; for terminals this is the program title when one was reported).
+- `terminal` and `sshTerminal` panes add `title_override` (user title or `null`) and `fallback_title` (generated title).
+- `terminal` panes add `terminal_id` (the `server.sock` terminal ID, equal to the pane UUID).
+- `sshTerminal` panes add `ssh_label` (SSH profile display label) and the pane's managed connection reference: `terminal_id` (`ssh-<connectionID>`), `connection_id`, `generation`. These three are `null` until the app holds a managed connection reference. Use them directly as the `managed` attach reference on `server.sock`. A reference restored from a saved session can be stale; `server.sock` then rejects it (`managed_terminal_stale`), and `ssh.connections.list` shows the live ones.
 
 ### Key error codes
 

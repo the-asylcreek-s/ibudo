@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -103,7 +104,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	}
 	if method == "create" || method == "update" {
 		request.Title = strings.TrimFunc(request.Title, snippetWhitespace)
-		if request.Title == "" || strings.TrimFunc(request.Body, snippetWhitespace) == "" {
+		if request.ID == "" || request.Title == "" || strings.TrimFunc(request.Body, snippetWhitespace) == "" {
 			return 0, "invalid_snippet"
 		}
 	}
@@ -212,6 +213,9 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if code := storageFailureCode(err); code != "" {
 		return revision, code
 	}
+	if errors.Is(err, errSnippetReplyTooLarge) {
+		return revision, "too_large"
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return revision, "cancelled"
 	}
@@ -222,10 +226,53 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	return revision, "storage_unavailable"
 }
 
-func (h *hostServices) executeSnippetExchange(method string, payload json.RawMessage) (any, string) {
-	return h.snippets.execute(strings.TrimPrefix(method, "snippets.exchange."), payload, false,
-		[]string{"list", "read", "create", "update", "delete"},
+var hostSnippetOperations = []string{"list", "read", "create", "update", "delete"}
+
+func (h *hostServices) executeSnippetExchange(method string, payload json.RawMessage) (any, string, string) {
+	return h.snippets.execute(strings.TrimPrefix(method, "snippets.exchange."), payload, false, hostSnippetOperations,
 		func(ctx context.Context, method string, input io.Reader, output io.Writer, id string) (uint64, string) {
 			return h.writeSnippetOperation(ctx, method, input, output, id)
 		})
+}
+
+// executeSnippet runs a snippet operation in one request. Its gating matches
+// snippets.exchange.*, which requires neither the direct owner nor any other
+// capability. The revision is the one the operation committed or read at.
+func (h *hostServices) executeSnippet(ctx context.Context, method string, payload json.RawMessage) (result any, revision uint64, code, detail string) {
+	if err := decodeSSHRequest(payload, &snippetRequest{}); err != nil {
+		return nil, 0, "invalid_request", requestErrorDetail(err)
+	}
+	output := snippetReplyBuffer{limit: hostPayloadLimit - 64}
+	revision, code = h.writeSnippetOperation(ctx, method, bytes.NewReader(payload), &output)
+	if code != "" {
+		return nil, revision, code, ""
+	}
+	if method != "list" {
+		return json.RawMessage(bytes.TrimSpace(output.Bytes())), revision, "", ""
+	}
+	snippets := []json.RawMessage{}
+	for line := range bytes.Lines(output.Bytes()) {
+		snippets = append(snippets, json.RawMessage(bytes.TrimSpace(line)))
+	}
+	return struct {
+		Snippets []json.RawMessage `json:"snippets"`
+	}{snippets}, revision, "", ""
+}
+
+var errSnippetReplyTooLarge = errors.New("snippet reply exceeds the direct response limit")
+
+// snippetReplyBuffer fails the write that would outgrow a direct response.
+// writeSnippetOperation serializes before committing, so an oversized reply
+// rolls the mutation back instead of reporting failure after it committed.
+// JSON escaping can make a reply larger than its request.
+type snippetReplyBuffer struct {
+	bytes.Buffer
+	limit int
+}
+
+func (b *snippetReplyBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.limit {
+		return 0, errSnippetReplyTooLarge
+	}
+	return b.Buffer.Write(p)
 }

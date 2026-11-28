@@ -12,3 +12,6 @@ default.profraw
 AGENTS.md
 .build/
 NativeSyntax/node_modules/
+
+__pycache__/
+*.pyc

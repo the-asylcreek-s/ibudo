@@ -63,13 +63,27 @@ detaches the viewer; it does not terminate the shell.
   accept it when it matches their current presentation grid. If the snapshot
   exceeds the frame budget, the server skips the repair and leaves the viewers
   connected.
-- `context`: attached Ghostty terminal only. Returns a `context` event with the
+- `context`: attached Ghostty terminal. Returns a `context` event with the
   usual identity/sequence and a `context` object containing `text` (active screen
   only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
   `screen` (`primary` or `alternate`), zero-based `cursorX`/`cursorY`, and
-  `atPrompt` (OSC 133 prompt/input marker, false if unavailable). These are
+  `atPrompt` (OSC 133 prompt/input marker, false if unavailable; a new
+  terminal reports false until its shell draws the first prompt, which can
+  take a second or two with heavy startup files, so poll rather than test once). These are
   program-reported values, not verified OS process or filesystem state. It is a
   read-only observation of one output sequence and emits no keystrokes.
+  An unattached connection can send `context` with an existing `terminalID`
+  (`{"op":"context","terminalID":"pane-one"}`) to observe a terminal without
+  attaching. It never creates a terminal, resizes the PTY, claims `sizeOwner`,
+  or sends a snapshot; `cols`/`rows` are ignored and the connection stays
+  unattached. Lookup matches attach: an unknown ID returns `missing` (an
+  unknown `ssh-` ID, or any request with `managed`, returns an error instead), a
+  lost ID `lost`, an exited ID `exited` with its
+  `exitCode`, a closed ID an error. A
+  managed SSH terminal requires the same exact `managed` reference as attach,
+  and rejects `recreate`, `command`, `environment`, and `cwd`. Other terminals
+  ignore launch options, including `recreate`, since context never launches
+  anything.
 - `configure`: `appearance` with `colors` (foreground/background/cursor-color
   RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
 - `terminate`: attached terminal, or an unattached control connection with an
@@ -227,6 +241,32 @@ results. Resource references carry the installation ID as their owner.
 Errors replace `result` with `error: {"code":"...", "message":"..."}`.
 Unknown methods return `unsupported_method`; mismatched identity returns
 `stale_identity`. No automatic retry or local host fallback is permitted.
+Clients branch on `code`, never on `message`. For `invalid_request` from the
+SSH profile, connection, snippet, host tools, SSH tools and staged exchange
+services, the message names the offending field (unknown, missing, wrong type,
+malformed or over its limit) but never echoes its value. An exchange `begin` with an inner `method`
+the exchange does not allow names that method. Exchange receipts store only the
+`error` code, never this detail.
+
+Some advertised names only run as operations staged through an exchange:
+`ssh.connect`, `ssh.close`, and the other `ssh.exchange` operations through
+`ssh.exchange.begin` with that `method`. Calling one directly returns
+`unsupported_method` with a message naming its exchange. Clients also use these
+names as capability markers.
+
+`snippets.list`, `snippets.read`, `snippets.create`, `snippets.update`, and
+`snippets.delete` run directly or through `snippets.exchange.begin` with
+`method` `list`, `read`, `create`, `update`, or `delete`, under the same gating.
+The direct payload is `{"id","title","body"}` with only the fields the
+operation uses. `snippets.list` returns `{"snippets":[snippet]}`; the others
+return `{"snippet":snippet|null,"deleted":bool}`. The response revision is the
+one the operation read or committed at. A direct call carries no operation ID,
+so a retried `snippets.create` after a lost reply can fail with `duplicate_id`
+or, with a new `id`, create a duplicate, as with `ssh.profiles.create`. A direct
+reply must fit the response limit; a mutation whose reply would not fit fails
+with `too_large` and is not committed, and a large `read` or `list` fails with
+`too_large`. Use the exchange for large records, or when a lost reply must be
+resolved through `status`.
 
 `changes.wait` accepts `payload: {"after": revision}`. It returns the current
 revision immediately when newer, or waits up to 25 seconds. A successful timeout
@@ -600,6 +640,27 @@ the item. If Keychain reports the item missing on retry, Swift can still
 complete the pending work. Replacement writes Keychain first and then
 advances the metadata timestamp. Credential material stays in Keychain
 and is absent from every payload.
+
+### Managed SSH connections
+
+These methods require the serving owner; without one they return
+`unavailable`. A connection reference is `{connectionID,generation}`. The
+generation is a staleness guard for one SSH process: a reference from an
+earlier generation returns `stale_generation`. It is not an authorization
+secret; any host service caller can start, list, and close connections.
+
+| Method | Payload | Result |
+| --- | --- | --- |
+| `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID` |
+| `ssh.connections.read` | `{connectionID,generation}` | `snapshot` |
+| `ssh.connections.operation` | `{operationID}` | `snapshot` started by that `ssh.connect` exchange |
+
+A snapshot is `{closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,error?,exitCode?,startedAt?,endedAt?}`.
+`ssh.connect` (`{profileID,expectedRevision,cols?,rows?}`) and `ssh.close`
+(a connection reference) run through `ssh.exchange.begin`. Closed connections
+have released their terminal and accept no operation, so the list omits them.
+Use a listed reference to read or close a connection whose `ssh.connect`
+receipt was lost, or as the `managed` reference when attaching its `terminalID`.
 
 ### Saved remote servers
 

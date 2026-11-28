@@ -219,7 +219,8 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
 
   @Test func uploadFailureAfterRemoteWriteRemovesCandidateAndPreservesInstall() async throws {
     let home = try TemporaryHome()
-    let directory = home.url.appending(path: ".ibudo/bin/ibudo-remote/1.0/darwin-arm64")
+    let directory = home.url.appending(
+      path: ".ibudo/bin/ibudo-remote/\(productionAppVersion)/darwin-arm64")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let installed = directory.appending(path: "ibudo-remote")
     let oldBytes = Data("old working helper".utf8)
@@ -393,7 +394,7 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
     _ = try await coordinator.start()
 
     let installed = home.url.appending(
-      path: ".ibudo/bin/ibudo-remote/1.0/darwin-arm64/ibudo-remote")
+      path: ".ibudo/bin/ibudo-remote/\(productionAppVersion)/darwin-arm64/ibudo-remote")
     #expect(FileManager.default.isExecutableFile(atPath: installed.path))
     #expect(try Data(contentsOf: installed) == Data(contentsOf: Self.productionDarwinHelper))
   }
@@ -433,6 +434,12 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
     try installFixture(root: root, version: "0.1", helper: helper, marked: true)
     try installFixture(root: root, version: "0.2", helper: helper, marked: false)
     try installFixture(root: root, version: "0.3", helper: helper, marked: true)
+    // The newest marker, not glob order, picks the one previous install that survives.
+    for (version, age) in [("0.1", 0.0), ("0.3", -60.0)] {
+      try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSinceNow: age)],
+        ofItemAtPath: root.appending(path: "\(version)/darwin-arm64/.ibudo-success").path)
+    }
     for index in 0...8 {
       try installFixture(root: root, version: "2.\(index)", helper: helper, marked: false)
     }
@@ -460,7 +467,7 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
       randomHex: { String(repeating: "7", count: 32) }
     )
     let result = try await coordinator.start()
-    let marker = root.appending(path: "1.0/darwin-arm64/.ibudo-success")
+    let marker = root.appending(path: "\(productionAppVersion)/darwin-arm64/.ibudo-success")
     #expect(!FileManager.default.fileExists(atPath: marker.path))
     await result.markTransportsReady()
 
@@ -513,7 +520,7 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
   {
     let home = try TemporaryHome()
     let platform = home.url.appending(
-      path: ".ibudo/bin/ibudo-remote/1.0/darwin-arm64")
+      path: ".ibudo/bin/ibudo-remote/\(productionAppVersion)/darwin-arm64")
     try FileManager.default.createDirectory(at: platform, withIntermediateDirectories: true)
     let outside = home.url.appending(path: "outside")
     try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -588,6 +595,13 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
   }
 }
 
+let productionAppVersion = try! JSONDecoder().decode(
+  SSHRemoteHelperManifest.self,
+  from: Data(
+    contentsOf: URL(fileURLWithPath: #filePath)
+      .appending(path: "../../../Ibudo/remote-helpers/helper-manifest.json").standardized)
+).appVersion
+
 enum BundleFault: CaseIterable {
   case missing, tampered, oversized, nonregular, symlink, wrongMode
   case ownerOnlyMode, groupExecutableMode, worldWritableMode, invalidManifest
@@ -606,9 +620,9 @@ enum NamespaceSymlinkFault: CaseIterable {
     case .appVersion:
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       try FileManager.default.createSymbolicLink(
-        at: root.appending(path: "1.0"), withDestinationURL: outside)
+        at: root.appending(path: productionAppVersion), withDestinationURL: outside)
     case .platform:
-      let app = root.appending(path: "1.0")
+      let app = root.appending(path: productionAppVersion)
       try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
       try FileManager.default.createSymbolicLink(
         at: app.appending(path: "darwin-arm64"), withDestinationURL: outside)
@@ -767,231 +781,4 @@ private final class TemporaryHome: @unchecked Sendable {
   }
 
   deinit { try? FileManager.default.removeItem(at: url) }
-}
-
-actor LocalBootstrapExecutor: SSHRemoteHelperProcessExecuting {
-  private let home: URL
-  private let writesStdin: Bool
-  private let failAfterSuccessfulRole: SSHCapabilityProcessRole?
-  private var nextPID: Int32 = 500
-  private(set) var roles: [SSHCapabilityProcessRole] = []
-  private(set) var failures: [String] = []
-
-  init(
-    home: URL,
-    writesStdin: Bool = true,
-    failAfterSuccessfulRole: SSHCapabilityProcessRole? = nil
-  ) {
-    self.home = home
-    self.writesStdin = writesStdin
-    self.failAfterSuccessfulRole = failAfterSuccessfulRole
-  }
-
-  func run(_ request: SSHRemoteHelperProcessRequest) async throws -> SSHRemoteHelperProcessOutput {
-    roles.append(request.role)
-    if request.role == .probe {
-      return SSHRemoteHelperProcessOutput(
-        stdout: Data("Darwin\0arm64\0\(home.path)\0\0".utf8),
-        processID: allocatePID(),
-        processGroupID: nextPID - 1
-      )
-    }
-    let process = Process()
-    let standardInput = Pipe()
-    let standardOutput = Pipe()
-    let standardError = Pipe()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", request.remoteCommand]
-    process.environment = ["HOME": home.path, "PATH": SSHCapabilityEnvironmentPolicy.systemPath]
-    process.standardInput = standardInput
-    process.standardOutput = standardOutput
-    process.standardError = standardError
-    try process.run()
-    if writesStdin, let stdin = request.stdin {
-      try standardInput.fileHandleForWriting.write(contentsOf: stdin)
-    }
-    try standardInput.fileHandleForWriting.close()
-    process.waitUntilExit()
-    let stdout = try standardOutput.fileHandleForReading.readToEnd() ?? Data()
-    let stderr = try standardError.fileHandleForReading.readToEnd() ?? Data()
-    guard process.terminationStatus == 0 else {
-      failures.append(String(decoding: stderr, as: UTF8.self))
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
-    }
-    if request.role == failAfterSuccessfulRole {
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
-    }
-    return SSHRemoteHelperProcessOutput(
-      stdout: stdout,
-      processID: process.processIdentifier,
-      processGroupID: process.processIdentifier
-    )
-  }
-
-  func start(_ request: SSHRemoteHelperProcessRequest) async throws
-    -> any SSHRemoteHelperStreamingHandle
-  {
-    roles.append(request.role)
-    let pid = allocatePID()
-    return TestStreamingHandle(identity: request.role, processID: pid, processGroupID: pid)
-  }
-
-  private func allocatePID() -> Int32 {
-    defer { nextPID += 1 }
-    return nextPID
-  }
-}
-
-actor RecordingBootstrapExecutor: SSHRemoteHelperProcessExecuting {
-  enum Probe {
-    case compatible(SSHRemoteHelperSelfCheck)
-    case incompatible
-  }
-
-  private(set) var roles: [SSHCapabilityProcessRole] = []
-  private(set) var commands: [String] = []
-  private(set) var uploadedBytes: Data?
-  private(set) var processIDs: [Int32] = []
-  private(set) var processGroupIDs: [Int32] = []
-  private(set) var startedHandles: [TestStreamingHandle] = []
-  private let probeOutput: Data
-  private let failingRole: SSHCapabilityProcessRole?
-  private let executionFailure: BootstrapExecutionFailure
-  private let unexpectedOutputRole: SSHCapabilityProcessRole?
-  private var nextPID: Int32 = 100
-
-  init(
-    probe: Probe,
-    failingRole: SSHCapabilityProcessRole? = nil,
-    executionFailure: BootstrapExecutionFailure = .remoteUnavailable,
-    unexpectedOutputRole: SSHCapabilityProcessRole? = nil
-  ) {
-    switch probe {
-    case .compatible(let selfCheck):
-      probeOutput = Self.probeData(selfCheck: selfCheck)
-    case .incompatible:
-      probeOutput = Self.probeData(selfCheck: nil)
-    }
-    self.failingRole = failingRole
-    self.executionFailure = executionFailure
-    self.unexpectedOutputRole = unexpectedOutputRole
-  }
-
-  init(rawProbe: Data) {
-    probeOutput = rawProbe
-    failingRole = nil
-    executionFailure = .remoteUnavailable
-    unexpectedOutputRole = nil
-  }
-
-  func run(_ request: SSHRemoteHelperProcessRequest) async throws -> SSHRemoteHelperProcessOutput {
-    roles.append(request.role)
-    commands.append(request.remoteCommand)
-    if request.role == .upload { uploadedBytes = request.stdin }
-    let pid = nextPID
-    nextPID += 1
-    processIDs.append(pid)
-    processGroupIDs.append(pid)
-    if request.role == failingRole { throw executionFailure.bootstrapError }
-    let stdout =
-      request.role == .probe
-      ? probeOutput
-      : request.role == unexpectedOutputRole ? Data("unexpected".utf8) : Data()
-    return SSHRemoteHelperProcessOutput(
-      stdout: stdout,
-      processID: pid,
-      processGroupID: pid
-    )
-  }
-
-  func start(_ request: SSHRemoteHelperProcessRequest) async throws
-    -> any SSHRemoteHelperStreamingHandle
-  {
-    roles.append(request.role)
-    commands.append(request.remoteCommand)
-    let pid = nextPID
-    nextPID += 1
-    processIDs.append(pid)
-    processGroupIDs.append(pid)
-    if request.role == failingRole { throw executionFailure.bootstrapError }
-    let handle = TestStreamingHandle(identity: request.role, processID: pid, processGroupID: pid)
-    startedHandles.append(handle)
-    return handle
-  }
-
-  private static func probeData(selfCheck: SSHRemoteHelperSelfCheck?) -> Data {
-    let check =
-      selfCheck.map { value in
-        let capabilities = value.capabilities.map { "\"\($0.rawValue)\"" }.joined(separator: ",")
-        return Data(
-          "{\"helperName\":\"\(value.helperName)\",\"helperVersion\":\"\(value.helperVersion)\",\"protocolVersion\":\(value.protocolVersion),\"platform\":\"\(value.platform.rawValue)\",\"buildDigest\":\"\(value.buildDigest)\",\"capabilities\":[\(capabilities)]}\n"
-            .utf8)
-      } ?? Data()
-    return Data("Linux\0x86_64\0/home/test\0".utf8) + check + Data([0])
-  }
-}
-
-enum BootstrapExecutionFailure: CaseIterable {
-  case localProcessLaunchFailure
-  case remoteUnavailable
-
-  var bootstrapError: SSHRemoteHelperBootstrapError {
-    switch self {
-    case .localProcessLaunchFailure: .localProcessLaunchFailure
-    case .remoteUnavailable: .preHandshakeUnavailable
-    }
-  }
-
-  var diagnostic: SSHRemoteCapabilityDiagnostic {
-    SSHRemoteHelperBootstrapCoordinator.diagnostic(for: bootstrapError)
-  }
-}
-
-final class TestStreamingHandle: SSHRemoteHelperStreamingHandle, @unchecked Sendable {
-  let role: SSHCapabilityProcessRole
-  let processID: Int32
-  let processGroupID: Int32
-  private let lock = NSLock()
-  private var cancelled = false
-
-  var wasCancelled: Bool { lock.withLock { cancelled } }
-
-  init(identity: SSHCapabilityProcessRole, processID: Int32, processGroupID: Int32) {
-    role = identity
-    self.processID = processID
-    self.processGroupID = processGroupID
-  }
-
-  func cancel() { lock.withLock { cancelled = true } }
-
-  func write(_: Data) async throws {}
-
-  func read(maxBytes _: Int) async throws -> Data? { nil }
-
-  func acceptHandshake() -> Bool { true }
-
-  func closeStdin() async {}
-
-  func waitUntilExit(before _: ContinuousClock.Instant) async -> Bool { true }
-
-  func wait() async -> SSHCapabilityProcessResult {
-    SSHCapabilityProcessResult(
-      identity: SSHCapabilityProcessIdentity(
-        paneContentID: "bootstrap-test",
-        generation: SSHCapabilityConnectionGeneration(),
-        role: role
-      ),
-      stdout: Data(),
-      stderr: Data(),
-      exitCode: 0,
-      timedOut: false,
-      cancelled: wasCancelled,
-      stdoutTruncated: false,
-      stderrTruncated: false,
-      processID: processID,
-      processGroupID: processGroupID,
-      wasReaped: true,
-      processGroupTerminated: true
-    )
-  }
 }

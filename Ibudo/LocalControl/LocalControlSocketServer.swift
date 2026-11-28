@@ -31,7 +31,7 @@ final class LocalControlSocketServer: @unchecked Sendable {
 
   // Bounded source comments can expand sixfold when JSON escapes control characters.
   static let maxRequestBytes = 512 * 1024
-  static let maxResponseBytes = 64 * 1024
+  static let maxResponseBytes = 512 * 1024
 
   let socketPath: String
   private let expectedPeerUserID: uid_t

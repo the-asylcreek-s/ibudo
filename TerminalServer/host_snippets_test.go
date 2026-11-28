@@ -51,7 +51,7 @@ func TestSnippetsIdentityValidationAndExactBody(t *testing.T) {
 	if _, revision, code = snippetRun(t, h, "create", request); code != "" || revision != 2 {
 		t.Fatal(revision, code)
 	}
-	for _, draft := range []snippetRequest{{ID: "blank", Title: "\u0085\u2028", Body: "body"}, {ID: "blank", Title: "title", Body: "\u2007\r\n"}} {
+	for _, draft := range []snippetRequest{{ID: "blank", Title: "\u0085\u2028", Body: "body"}, {ID: "blank", Title: "title", Body: "\u2007\r\n"}, {Title: "title", Body: "body"}} {
 		if _, _, code := snippetRun(t, h, "create", draft); code != "invalid_snippet" {
 			t.Fatal(code)
 		}
@@ -142,7 +142,7 @@ func TestSnippetsRollbackBeforeInvalidation(t *testing.T) {
 func snippetExchangeCall(t *testing.T, h *hostServices, method string, request hostExchangeRequest) any {
 	t.Helper()
 	payload, _ := json.Marshal(request)
-	value, code := h.executeSnippetExchange("snippets.exchange."+method, payload)
+	value, code, _ := h.executeSnippetExchange("snippets.exchange."+method, payload)
 	if code != "" {
 		t.Fatal(method, code)
 	}
@@ -202,7 +202,7 @@ func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
 	}
 	snippetExchangeCall(t, h, "release", hostExchangeRequest{ID: id})
 	payload, _ := json.Marshal(hostExchangeRequest{ID: id})
-	if _, code := h.executeSnippetExchange("snippets.exchange.submit", payload); code != "missing_operation" {
+	if _, code, _ := h.executeSnippetExchange("snippets.exchange.submit", payload); code != "missing_operation" {
 		t.Fatal(code)
 	}
 	// Lists stream the same large record without the response envelope cap.
@@ -266,5 +266,69 @@ func TestSnippetsConcurrentSnapshotDoesNotHideLaterCommit(t *testing.T) {
 	}
 	if h.currentRevision() <= before.revision {
 		t.Fatal("snapshot cursor hides subsequent mutation")
+	}
+}
+
+func TestSnippetsDirectRoute(t *testing.T) {
+	h := freshHost(t)
+	call := func(method, payload string) hostResponse {
+		return h.execute(context.Background(), hostRequest{Version: 1, ID: "probe", Identity: &h.identity, Method: "snippets." + method, Payload: json.RawMessage(payload)})
+	}
+	must := func(method, payload string) hostResponse {
+		t.Helper()
+		reply := call(method, payload)
+		if reply.Error != nil {
+			t.Fatal(method, reply.Error)
+		}
+		return reply
+	}
+	start := h.currentRevision()
+	created := must("create", `{"id":"a","title":"First","body":"echo one"}`)
+	var reply snippetReply
+	if json.Unmarshal(created.Result, &reply) != nil || reply.Snippet == nil || reply.Snippet.Title != "First" || created.Revision != start+1 || h.currentRevision() != start+1 {
+		t.Fatalf("%s %d", created.Result, created.Revision)
+	}
+	if updated := must("update", `{"id":"a","title":"Renamed","body":"echo two"}`); updated.Revision != start+2 {
+		t.Fatal(updated.Revision)
+	}
+	must("create", `{"id":"b","title":"Second","body":"echo three"}`)
+	var list struct{ Snippets []hostSnippet }
+	if json.Unmarshal(must("list", `{}`).Result, &list) != nil || len(list.Snippets) != 2 {
+		t.Fatalf("%+v", list)
+	}
+	if json.Unmarshal(must("read", `{"id":"a"}`).Result, &reply) != nil || reply.Snippet.Body != "echo two" {
+		t.Fatalf("%+v", reply)
+	}
+	deleted := must("delete", `{"id":"a"}`)
+	if json.Unmarshal(deleted.Result, &reply) != nil || !reply.Deleted || deleted.Revision != start+4 {
+		t.Fatalf("%s %d", deleted.Result, deleted.Revision)
+	}
+	if read := must("read", `{"id":"a"}`); string(read.Result) != `{"snippet":null,"deleted":false}` || read.Revision != start+4 {
+		t.Fatalf("%s %d", read.Result, read.Revision)
+	}
+	if failure := call("create", `{"id":"b","title":"t","body":"b"}`).Error; failure == nil || failure.Code != "duplicate_id" {
+		t.Fatal(failure)
+	}
+	if failure := call("create", `{"id":"c","title":"t","body":"b","tags":["x"]}`).Error; failure == nil || failure.Code != "invalid_request" || !strings.Contains(failure.Message, `field "tags" is not allowed`) {
+		t.Fatal(failure)
+	}
+	if failure := call("read", `{"id":7}`).Error; failure == nil || !strings.Contains(failure.Message, `field "id" has the wrong type`) {
+		t.Fatal(failure)
+	}
+	if h.currentRevision() != start+4 {
+		t.Fatal("failed request invalidated")
+	}
+	// Under the request cap, but JSON escaping makes the reply larger than the response cap.
+	escaped := `{"id":"big","title":"t","body":"echo ` + strings.Repeat("<", 500_000) + `"}`
+	if failure := call("create", escaped).Error; failure == nil || failure.Code != "too_large" {
+		t.Fatal(failure)
+	}
+	if read := must("read", `{"id":"big"}`); string(read.Result) != `{"snippet":null,"deleted":false}` || h.currentRevision() != start+4 {
+		t.Fatalf("oversized reply committed: %s %d", read.Result, h.currentRevision())
+	}
+	var empty struct{ Snippets []hostSnippet }
+	must("delete", `{"id":"b"}`)
+	if result := must("list", `{}`).Result; json.Unmarshal(result, &empty) != nil || empty.Snippets == nil || len(empty.Snippets) != 0 {
+		t.Fatalf("%s", result)
 	}
 }

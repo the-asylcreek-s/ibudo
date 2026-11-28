@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -67,74 +68,102 @@ func (x *sshExchanges) expire(id string) {
 	delete(x.entries, id)
 }
 
-func (h *hostServices) executeSSHExchange(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+// detail explains an invalid_request by field or inner method name only. It is
+// returned to the caller and never stored in a receipt.
+func (h *hostServices) executeSSHExchange(ctx context.Context, method string, payload json.RawMessage) (result any, code, detail string) {
+	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
 	var request sshExchangeRequest
-	if decodeSSHRequest(payload, &request) != nil {
-		return nil, "invalid_request"
+	if err := decodeSSHRequest(payload, &request); err != nil {
+		return invalid(err)
 	}
 	x := h.sshExchanges
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if method == "ssh.exchange.begin" {
-		if request.ID != "" || request.Offset != 0 || len(request.Data) != 0 || request.Size < 2 || request.Size > sshExchangeRequestLimit || !sshExchangeMethod(request.Method) {
-			return nil, "invalid_request"
+		if request.ID != "" {
+			return invalid(fieldProblem("id", "is not allowed on begin"))
 		}
-		if request.Method == "github.mutation.begin" && (h.githubMutator() == nil || request.Size > hostPayloadLimit) {
-			return nil, "invalid_request"
+		if err := exchangeUnexpectedChunk("begin", int64(request.Offset), len(request.Data)); err != nil {
+			return invalid(err)
+		}
+		if request.Size < 2 {
+			return invalid(fieldProblem("size", "must be at least 2"))
+		}
+		if request.Size > sshExchangeRequestLimit {
+			return invalid(fieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit", sshExchangeRequestLimit)))
+		}
+		if !sshExchangeMethod(request.Method) {
+			return invalid(exchangeMethodProblem(request.Method, "use the full method name, such as \"ssh.connect\""))
+		}
+		if request.Method == "github.mutation.begin" {
+			if h.githubMutator() == nil {
+				return invalid(exchangeMethodProblem(request.Method, "this server has no GitHub mutator"))
+			}
+			if request.Size > hostPayloadLimit {
+				return invalid(fieldProblem("size", fmt.Sprintf("exceeds the %d-byte limit for this method", hostPayloadLimit)))
+			}
 		}
 		if sshCredentialExchangeMethod(request.Method) && !directOwnerGUI(ctx) {
-			return nil, "local_owner_required"
+			return nil, "local_owner_required", ""
 		}
 		digest, err := hex.DecodeString(request.Digest)
 		if err != nil || len(digest) != sha256.Size {
-			return nil, "invalid_request"
+			return invalid(exchangeDigestProblem)
 		}
 		if len(x.entries) >= 8 {
-			return nil, "busy"
+			return nil, "busy", ""
 		}
 		id, err := sshNewUUID()
 		if err != nil {
-			return nil, "unavailable"
+			return nil, "unavailable", ""
 		}
 		entry := &sshExchange{id: id, method: request.Method, size: request.Size, digest: hex.EncodeToString(digest), receipt: sshExchangeReceipt{ID: id, State: "staging"}}
 		entry.timer = time.AfterFunc(sshExchangeLifetime, func() { x.expire(id) })
 		x.entries[id] = entry
-		return entry.receipt, ""
+		return entry.receipt, "", ""
 	}
-	if request.Method != "" || request.Size != 0 || request.Digest != "" {
-		return nil, "invalid_request"
+	if err := exchangeBeginOnlyFields(request.Method, request.Size != 0, request.Digest); err != nil {
+		return invalid(err)
 	}
 	entry := x.entries[request.ID]
 	if entry == nil {
-		return nil, "missing_operation"
+		return nil, "missing_operation", ""
 	}
 	ownerOnly := sshCredentialExchangeMethod(entry.method)
 	if ownerOnly && !directOwnerGUI(ctx) {
-		return nil, "local_owner_required"
+		return nil, "local_owner_required", ""
 	}
 	entry.timer.Reset(sshExchangeLifetime)
 	switch method {
 	case "ssh.exchange.append":
-		if entry.receipt.State != "staging" || request.Offset < 0 || len(request.Data) == 0 || len(request.Data) > sshExchangeChunk || request.Offset > len(entry.input) || len(request.Data) > entry.size-request.Offset {
-			return nil, "invalid_request"
+		if entry.receipt.State != "staging" {
+			return invalid(exchangeNotStaging)
+		}
+		if request.Offset < 0 || request.Offset > len(entry.input) {
+			return invalid(fieldProblem("offset", fmt.Sprintf("must be between 0 and the received byte count %d", len(entry.input))))
+		}
+		if err := exchangeChunkProblem(len(request.Data), sshExchangeChunk, int64(entry.size-request.Offset)); err != nil {
+			return invalid(err)
 		}
 		end := request.Offset + len(request.Data)
 		if request.Offset < len(entry.input) {
 			if end > len(entry.input) || string(entry.input[request.Offset:end]) != string(request.Data) {
-				return nil, "invalid_request"
+				return invalid(fieldProblem("data", "does not match the bytes already received at this offset"))
 			}
 		} else {
 			entry.input = append(entry.input, request.Data...)
 		}
 		entry.receipt.Received = len(entry.input)
 	case "ssh.exchange.submit":
-		if request.Offset != 0 || len(request.Data) != 0 {
-			return nil, "invalid_request"
+		if err := exchangeUnexpectedChunk("submit", int64(request.Offset), len(request.Data)); err != nil {
+			return invalid(err)
 		}
 		if entry.receipt.State == "staging" {
-			digest := sha256.Sum256(entry.input)
-			if len(entry.input) != entry.size || hex.EncodeToString(digest[:]) != entry.digest {
-				return nil, "invalid_request"
+			if len(entry.input) != entry.size {
+				return invalid(exchangeIncomplete)
+			}
+			if digest := sha256.Sum256(entry.input); hex.EncodeToString(digest[:]) != entry.digest {
+				return invalid(exchangeDigestMismatch)
 			}
 			entry.receipt.State = "running"
 			entry.receipt.Revision = h.currentRevision()
@@ -151,26 +180,29 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 			}
 		}
 	case "ssh.exchange.status":
-		if request.Offset != 0 || len(request.Data) != 0 {
-			return nil, "invalid_request"
+		if err := exchangeUnexpectedChunk("status", int64(request.Offset), len(request.Data)); err != nil {
+			return invalid(err)
 		}
 	case "ssh.exchange.page":
-		if len(request.Data) != 0 || entry.receipt.State != "completed" || entry.receipt.Error != "" || request.Offset < 0 || int64(request.Offset) > entry.receipt.Size {
-			return nil, "invalid_request"
+		if err := exchangePageProblem(len(request.Data), entry.receipt.State, entry.receipt.Error, int64(request.Offset), entry.receipt.Size); err != nil {
+			return invalid(err)
 		}
 		data := make([]byte, min(int64(sshExchangeChunk), entry.receipt.Size-int64(request.Offset)))
 		if _, err := entry.output.ReadAt(data, int64(request.Offset)); err != nil && err != io.EOF {
-			return nil, "unavailable"
+			return nil, "unavailable", ""
 		}
 		return struct {
 			ID     string `json:"id"`
 			Offset int    `json:"offset"`
 			Data   []byte `json:"data"`
 			Size   int64  `json:"size"`
-		}{entry.id, request.Offset, data, entry.receipt.Size}, ""
+		}{entry.id, request.Offset, data, entry.receipt.Size}, "", ""
 	case "ssh.exchange.release":
-		if request.Offset != 0 || len(request.Data) != 0 || entry.receipt.State == "running" {
-			return nil, "invalid_request"
+		if err := exchangeUnexpectedChunk("release", int64(request.Offset), len(request.Data)); err != nil {
+			return invalid(err)
+		}
+		if entry.receipt.State == "running" {
+			return invalid(exchangeRunning)
 		}
 		entry.timer.Stop()
 		if entry.output != nil {
@@ -178,9 +210,9 @@ func (h *hostServices) executeSSHExchange(ctx context.Context, method string, pa
 		}
 		delete(x.entries, entry.id)
 	default:
-		return nil, "unsupported_method"
+		return nil, "unsupported_method", ""
 	}
-	return entry.receipt, ""
+	return entry.receipt, "", ""
 }
 
 func sshExchangeMethod(method string) bool {

@@ -86,7 +86,8 @@ func TestSessionLargeReadThroughSharedExchange(t *testing.T) {
 	sessionSQL(t, h, "INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base',?,'stored timestamp')", payload)
 	call := func(operation string, request hostExchangeRequest, owner bool) (any, string) {
 		data, _ := json.Marshal(request)
-		return h.sessions.execute(operation, data, owner, []string{"read"}, h.writeSessionOperation)
+		result, code, _ := h.sessions.execute(operation, data, owner, []string{"read"}, h.writeSessionOperation)
+		return result, code
 	}
 	mustCall := func(operation string, request hostExchangeRequest) any {
 		value, code := call(operation, request, false)

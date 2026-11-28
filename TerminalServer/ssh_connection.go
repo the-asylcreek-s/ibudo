@@ -157,7 +157,7 @@ func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 		return
 	}
 	c.cwdChannel = channel
-	command, directory, err := sshOwnerCommand(c.profile, channel.Locator())
+	command, directory, err := sshOwnerCommand(c.profile, channel.Locator(), s.helperDigests)
 	if err != nil {
 		c.snapshot.State, c.snapshot.Error, c.snapshot.EndedAt = sshFailed, "launch_failed", time.Now().UnixMilli()
 		c.cwdChannel.Clear()

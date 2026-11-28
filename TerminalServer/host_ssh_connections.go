@@ -5,37 +5,71 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
 func (h *hostServices) executeSSHConnections(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+	result, code, _ := h.executeSSHConnectionsDetailed(ctx, method, payload)
+	return result, code
+}
+
+// The detail names the offending field of an invalid_request, never its value.
+func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method string, payload json.RawMessage) (any, string, string) {
 	if h.owner == nil {
-		return nil, "unavailable"
+		return nil, "unavailable", ""
 	}
+	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
 	if method == "ssh.connect" {
-		return h.connectSSH(ctx, payload)
+		request, err := decodeSSHConnectRequest(payload)
+		if err != nil {
+			return invalid(err)
+		}
+		result, code := h.connectSSHRequest(ctx, request)
+		return result, code, ""
+	}
+	if method == "ssh.connections.list" {
+		var request struct{}
+		if err := decodeSSHRequest(payload, &request); err != nil {
+			return invalid(err)
+		}
+		return h.owner.listSSHConnections(), "", ""
 	}
 	if method == "ssh.connections.operation" {
 		var request struct {
 			OperationID string `json:"operationID"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.OperationID) {
-			return nil, "invalid_request"
+		if err := decodeSSHRequest(payload, &request); err != nil {
+			return invalid(err)
+		}
+		if err := uuidFieldProblem("operationID", request.OperationID); err != nil {
+			return invalid(err)
 		}
 		h.owner.mu.Lock()
 		defer h.owner.mu.Unlock()
 		for _, snapshot := range h.owner.managedLedger {
 			if snapshot.Resource.OperationID == request.OperationID {
-				return *snapshot, ""
+				return *snapshot, "", ""
 			}
 		}
-		return nil, "missing_connection"
+		return nil, "missing_connection", ""
 	}
 	var ref managedTerminalReference
-	if decodeSSHRequest(payload, &ref) != nil || !sshUUID(ref.ConnectionID) || !sshUUID(ref.Generation) {
-		return nil, "invalid_request"
+	if err := decodeSSHRequest(payload, &ref); err != nil {
+		return invalid(err)
 	}
-	s := h.owner
+	if err := uuidFieldProblem("connectionID", ref.ConnectionID); err != nil {
+		return invalid(err)
+	}
+	if err := uuidFieldProblem("generation", ref.Generation); err != nil {
+		return invalid(err)
+	}
+	result, code := h.owner.applySSHConnectionMethod(method, ref)
+	return result, code, ""
+}
+
+func (s *server) applySSHConnectionMethod(method string, ref managedTerminalReference) (any, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.sshConnections[ref.ConnectionID]
@@ -79,16 +113,57 @@ func (h *hostServices) executeSSHConnections(ctx context.Context, method string,
 	return *c.snapshot, ""
 }
 
-func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, operationIDs ...string) (any, string) {
-	var request struct {
-		ProfileID        string `json:"profileID"`
-		ExpectedRevision uint64 `json:"expectedRevision"`
-		Cols             int    `json:"cols,omitempty"`
-		Rows             int    `json:"rows,omitempty"`
+// Closed connections have released their terminal and accept no further
+// operation, so listing them would only grow the reply for the owner's lifetime.
+func (s *server) listSSHConnections() sshConnectionList {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := sshConnectionList{Connections: []sshConnectionSnapshot{}}
+	for _, c := range s.sshConnections {
+		if !c.snapshot.Closed {
+			list.Connections = append(list.Connections, *c.snapshot)
+		}
 	}
-	if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.ProfileID) || request.ExpectedRevision == 0 {
+	slices.SortFunc(list.Connections, func(a, b sshConnectionSnapshot) int {
+		return strings.Compare(a.Resource.ConnectionID, b.Resource.ConnectionID)
+	})
+	return list
+}
+
+type sshConnectionList struct {
+	Connections []sshConnectionSnapshot `json:"connections"`
+}
+
+type sshConnectRequest struct {
+	ProfileID        string `json:"profileID"`
+	ExpectedRevision uint64 `json:"expectedRevision"`
+	Cols             int    `json:"cols,omitempty"`
+	Rows             int    `json:"rows,omitempty"`
+}
+
+func decodeSSHConnectRequest(payload json.RawMessage) (sshConnectRequest, error) {
+	var request sshConnectRequest
+	if err := decodeSSHRequest(payload, &request); err != nil {
+		return request, err
+	}
+	if err := uuidFieldProblem("profileID", request.ProfileID); err != nil {
+		return request, err
+	}
+	if request.ExpectedRevision == 0 {
+		return request, fieldProblem("expectedRevision", "is required")
+	}
+	return request, nil
+}
+
+func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, operationIDs ...string) (any, string) {
+	request, err := decodeSSHConnectRequest(payload)
+	if err != nil {
 		return nil, "invalid_request"
 	}
+	return h.connectSSHRequest(ctx, request, operationIDs...)
+}
+
+func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnectRequest, operationIDs ...string) (any, string) {
 	if h.storage == nil {
 		return nil, "storage_unavailable"
 	}

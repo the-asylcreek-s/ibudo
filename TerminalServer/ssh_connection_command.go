@@ -60,7 +60,9 @@ func sshShellCommand(executable string, arguments []string) string {
 	return strings.Join(words, " ")
 }
 
-func sshOwnerCommand(profile sshProfile, locator string) (*exec.Cmd, string, error) {
+// helperDigests let the remote launcher wait for the ibudo.session that the
+// concurrent helper bootstrap installs instead of running an older one.
+func sshOwnerCommand(profile sshProfile, locator string, helperDigests []string) (*exec.Cmd, string, error) {
 	base, err := sshProfileArguments(profile)
 	if err != nil {
 		return nil, "", err
@@ -78,7 +80,7 @@ func sshOwnerCommand(profile sshProfile, locator string) (*exec.Cmd, string, err
 		os.RemoveAll(directory)
 		return nil, "", errors.New("SSH socket path too long")
 	}
-	cmd := sshOwnerScript("/usr/bin/ssh", base, directory, sshclient.SessionCommand(locator))
+	cmd := sshOwnerScript("/usr/bin/ssh", base, directory, sshclient.SessionCommand(locator, helperDigests...))
 	cmd.Env, cmd.Dir = env, home
 	return cmd, directory, nil
 }

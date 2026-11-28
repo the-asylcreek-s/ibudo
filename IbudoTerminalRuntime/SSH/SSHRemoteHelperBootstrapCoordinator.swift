@@ -726,6 +726,8 @@ extension SSHRemoteHelperBootstrapCoordinator {
     done
     candidate="$directory/$3"
     mkdir -p "$directory" || exit 1
+    # Candidates of uploads killed mid-transfer; a live upload keeps writing its own.
+    find "$directory/." ! -name . -prune -type f -name 'ibudo-upload-*' -mmin +10 -exec rm -f {} + 2>/dev/null || :
     trap 'rm -f "$candidate"' 0 1 2 3 15
     cat > "$candidate" || exit 1
     chmod 600 "$candidate" || exit 1
@@ -794,6 +796,7 @@ extension SSHRemoteHelperBootstrapCoordinator {
     marker_nonce=$3
     removed=0
     previous=
+    previous_marker=
 
     exists() { [ -e "$1" ] || [ -L "$1" ]; }
     safe_component() {
@@ -918,8 +921,11 @@ extension SSHRemoteHelperBootstrapCoordinator {
       safe_component "$name" || continue
       [ "$name" = "$active" ] && continue
       version=$name
-      if [ -z "$previous" ] && successful_install "$path"; then
+      successful_install "$path" || continue
+      candidate_marker="$path/$platform/.ibudo-success"
+      if [ -z "$previous" ] || [ -n "$(find "$candidate_marker" -prune -newer "$previous_marker" -print)" ]; then
         previous=$version
+        previous_marker=$candidate_marker
       fi
     done
 

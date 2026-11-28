@@ -212,7 +212,7 @@ func TestSessionLargeReplaceThroughExchange(t *testing.T) {
 	}
 	call := func(operation string, request hostExchangeRequest) hostExchangeReceipt {
 		wire, _ := json.Marshal(request)
-		result, code := h.sessions.execute(operation, wire, false, []string{"replace"}, h.writeSessionOperation)
+		result, code, _ := h.sessions.execute(operation, wire, false, []string{"replace"}, h.writeSessionOperation)
 		if code != "" {
 			t.Fatal(operation, code)
 		}
