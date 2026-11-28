@@ -39,11 +39,11 @@ Request (single request per connection; server replies once and closes):
 
 - `ssh.profiles.list`: `{}`
 - `ssh.profiles.read`: `{"id":"<profile-uuid>"}` (field is `id`, not `profileID`)
-- `ssh.connect`: `{"profileID":"<profile-uuid>","expectedRevision":<int>,"cols":120,"rows":40}` -> returns `{resource:{owner,connectionID,generation,terminalID,profileID,profileRevision},state,...}`
+- `ssh.connect` (exchange only: stage it through `ssh.exchange.begin`, or use `ibudo.py` / `ts_exchange`; a direct call returns `unsupported_method` naming `ssh.exchange.begin`): `{"profileID":"<profile-uuid>","expectedRevision":<int>,"cols":120,"rows":40}` -> returns `{resource:{owner,connectionID,generation,terminalID,profileID,profileRevision},state,...}`
 - `ssh.connections.list`: `{}` -> `{"connections":[snapshot]}` for every managed SSH connection that is not closed. Snapshot: `{closed, resource:{connectionID, generation, terminalID, profileID, ...}, state, ...}`.
 - `ssh.connections.read`: `{"connectionID":"<uuid>","generation":"<uuid>"}`
 - `ssh.connections.operation`: `{"operationID":"<uuid>"}`
-- `ssh.close`: `{"connectionID":"<uuid>","generation":"<uuid>"}`
+- `ssh.close` (exchange only, like `ssh.connect`): `{"connectionID":"<uuid>","generation":"<uuid>"}`
 - `ssh.tools.read`: `{"connectionID":"<uuid>","generation":"<uuid>","sessionID":"<id>"}`
 - `snippets.{list,read,create,update,delete}` directly: `{}` for list (-> `{"snippets":[...]}`), `{"id":"<id>"}` for read/delete, `{"id":"<id>","title":"...","body":"..."}` for create/update (-> `{"snippet":...,"deleted":bool}`). A retried direct create with the same `id` returns `duplicate_id` even if the first attempt succeeded.
 - `session.exchange.*` and `snippets.exchange.*` (staged binary/JSON transfer, handled by `scripts/ibudo.py session`):
