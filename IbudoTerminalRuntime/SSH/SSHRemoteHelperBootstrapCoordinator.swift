@@ -796,6 +796,7 @@ extension SSHRemoteHelperBootstrapCoordinator {
     marker_nonce=$3
     removed=0
     previous=
+    previous_marker=
 
     exists() { [ -e "$1" ] || [ -L "$1" ]; }
     safe_component() {
@@ -920,8 +921,11 @@ extension SSHRemoteHelperBootstrapCoordinator {
       safe_component "$name" || continue
       [ "$name" = "$active" ] && continue
       version=$name
-      if [ -z "$previous" ] && successful_install "$path"; then
+      successful_install "$path" || continue
+      candidate_marker="$path/$platform/.ibudo-success"
+      if [ -z "$previous" ] || [ -n "$(find "$candidate_marker" -prune -newer "$previous_marker" -print)" ]; then
         previous=$version
+        previous_marker=$candidate_marker
       fi
     done
 

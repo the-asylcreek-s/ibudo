@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +64,13 @@ func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T)
 	if output, err := exec.Command("diff", "-rq", original, bundle).CombinedOutput(); err != nil {
 		t.Fatalf("check changed shipping bundle: %v: %s", err, output)
 	}
+	if output, err := exec.Command(builder).CombinedOutput(); err != nil {
+		t.Fatalf("changed sync: %v: %s", err, output)
+	}
+	before, after := manifestAppVersion(t, original), manifestAppVersion(t, bundle)
+	if !strings.HasPrefix(before, "1.0-") || before == after {
+		t.Fatalf("install folder must follow helper bytes: before=%q after=%q", before, after)
+	}
 	entries, err := os.ReadDir(filepath.Join(root, "Ibudo"))
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +103,8 @@ data = path.read_bytes() + b'older build fixture'
 path.write_bytes(data)
 artifact['size'] = len(data)
 artifact['sha256'] = hashlib.sha256(data).hexdigest()
+build_id = hashlib.sha256(''.join(a['sha256'] + '\n' for a in manifest['artifacts']).encode()).hexdigest()[:12]
+manifest['appVersion'] = manifest['appVersion'].rsplit('-', 1)[0] + '-' + build_id
 manifest_path.write_text(json.dumps(manifest))
 `, root)
 	if output, err := mutate.CombinedOutput(); err != nil {
@@ -161,6 +171,19 @@ func TestVerifierRejectsExtraNodesAndIncorrectModes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func manifestAppVersion(t *testing.T, bundle string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(bundle, "helper-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct{ AppVersion string }
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest.AppVersion
 }
 
 func repositoryRoot(t *testing.T) string {

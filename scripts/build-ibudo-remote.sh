@@ -72,9 +72,15 @@ for platform in linux-amd64 linux-arm64 darwin-arm64; do
 done
 find "$stage_root" "$repeat_root" -type d -exec chmod 0755 {} +
 
+# The install folder on SSH hosts is named after appVersion, so it must change with
+# the helper bytes; otherwise builds sharing a marketing version overwrite each other.
+build_id="$(for platform in linux-amd64 linux-arm64 darwin-arm64; do
+  shasum -a 256 "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" | awk '{print $1}'
+done | shasum -a 256 | cut -c1-12)"
+
 manifest="$stage_root/helper-manifest.json"
 {
-  printf '{"format":1,"appVersion":"%s","helperVersion":"0.3.0","protocolVersion":1,"artifacts":[' "$app_version"
+  printf '{"format":1,"appVersion":"%s-%s","helperVersion":"0.3.0","protocolVersion":1,"artifacts":[' "$app_version" "$build_id"
   separator=""
   for platform in linux-amd64 linux-arm64 darwin-arm64; do
     artifact="$stage_root/bin/ibudo-remote/$platform/ibudo-remote"
