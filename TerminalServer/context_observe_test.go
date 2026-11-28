@@ -84,6 +84,7 @@ func TestUnattachedContextNeverCreatesTerminals(t *testing.T) {
 	}{
 		{request{TerminalID: "unknown"}, "missing", ""},
 		{request{TerminalID: "lost"}, "lost", ""},
+		{request{TerminalID: "lost", Recreate: true}, "lost", ""},
 		{request{TerminalID: "exited"}, "exited", ""},
 		{request{TerminalID: "ssh-unknown", Managed: &managedTerminalReference{"connection", "generation"}}, "error", errManagedTerminalUnavailable.Error()},
 		{request{TerminalID: ""}, "error", "invalid terminalID"},

@@ -112,10 +112,12 @@ func (s *server) observeContext(r request) event {
 	}
 	s.mu.Lock()
 	target, err := s.existingTerminalLocked(r)
+	// recreate only lets attach respawn a lost ID; context never recreates.
+	lost := target == nil && err == nil && s.lost[r.TerminalID]
 	s.mu.Unlock()
 	var exited exitedError
 	switch {
-	case errors.Is(err, errLost):
+	case lost || errors.Is(err, errLost):
 		return event{Type: "lost", TerminalID: r.TerminalID}
 	case errors.As(err, &exited):
 		return event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code}
