@@ -200,10 +200,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 		}
 		if changed {
 			committed = true
-			h.revision++
-			close(h.changed)
-			h.changed = make(chan struct{})
-			revision = h.revision
+			revision = h.invalidateLocked(hostDomainSnippets)
 		}
 		return nil
 	})

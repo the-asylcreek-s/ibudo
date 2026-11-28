@@ -375,7 +375,7 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		return h.githubStatus(record), ""
 	}
 	started = true
-	h.invalidate()
+	h.invalidate(hostDomainGitHub)
 	// Build the admission status while this call still holds the runner slot.
 	status := h.githubStatus(record)
 	go h.runGitHubWorker(record.OperationID, func(workerCtx context.Context) {

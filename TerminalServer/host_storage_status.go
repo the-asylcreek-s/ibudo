@@ -112,6 +112,6 @@ func (h *hostServices) retryStorage(ctx context.Context) {
 	a.mu.Unlock()
 	if opened.startupError == nil {
 		h.recoverGitHubMutationsAtStartup()
-		h.invalidate()
+		h.invalidate(hostDomainStorage)
 	}
 }

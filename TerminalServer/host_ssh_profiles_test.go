@@ -104,7 +104,7 @@ func TestSSHProfileReadRetainsEntryInvalidationCursor(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("read did not reach storage barrier")
 	}
-	h.invalidate()
+	h.invalidate(hostDomainSSHProfiles)
 	if _, err = db.Exec("ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}

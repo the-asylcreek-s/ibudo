@@ -123,7 +123,7 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		var err error
 		result.Profiles, err = commitSSHImport(ctx, db, selected)
 		if err == nil && len(result.Profiles) > 0 {
-			h.invalidate()
+			h.invalidate(hostDomainSSHProfiles)
 		}
 		return err
 	})

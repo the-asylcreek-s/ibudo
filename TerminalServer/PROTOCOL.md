@@ -268,12 +268,20 @@ with `too_large` and is not committed, and a large `read` or `list` fails with
 `too_large`. Use the exchange for large records, or when a lost reply must be
 resolved through `status`.
 
-`changes.wait` accepts `payload: {"after": revision}`. It returns the current
-revision immediately when newer, or waits up to 25 seconds. A successful timeout
-returns the unchanged revision. The cursor remains valid across connections in
-the same epoch. A future cursor returns `stale_cursor`; a changed epoch requires
-fresh reads. Revisions are invalidations, not a replayable event history. Domain
-services will increment this revision as they introduce writes and watchers.
+`changes.wait` accepts `{"after": revision}` and an optional `domains` array,
+for example `{"after": revision, "domains": ["session"]}`. With `domains` omitted
+or empty, any newer host revision satisfies the wait. With a nonempty array,
+the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
+`activity`, `github`, and `storage` as requested. Unknown names are ignored.
+`storage` always counts so a viewer can refresh when storage becomes ready.
+
+If a matching domain changed after `after` before or during the wait, the
+response carries the current host revision. If the 25-second wait times out
+without a matching change, the response carries `after` unchanged. A successful
+response has an empty result object. The cursor remains valid across connections
+in the same epoch. A future cursor returns `stale_cursor` and cancellation
+returns `cancelled`. A changed epoch requires fresh reads. Revisions are
+invalidation cursors for refreshing authoritative reads.
 
 Requests are limited to 64 KiB; response envelopes to 2 MiB plus 4 KiB.
 The existing terminal scanner's 4 MiB ceiling also bounds initial parsing.

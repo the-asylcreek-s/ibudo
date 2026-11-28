@@ -76,7 +76,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshProfile, string) {
 		return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 	}
-	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate, profileReader, connect)
+	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.close)
 	peer := context.Background()
@@ -225,7 +225,7 @@ func TestRemoteServersHostService(t *testing.T) {
 
 	registry.close()
 	<-second.closed
-	registry = newRemoteServers(dir, h.identity.ServerID, h.invalidate, profileReader, connect)
+	registry = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.close)
 	third := nextAttempt()
@@ -301,7 +301,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			var holdRetry atomic.Bool
 			registryPath := filepath.Join(dir, "remote-servers.json")
 			start := func() *remoteServers {
-				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate,
+				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers,
 					func(_ context.Context, id string) (sshProfile, string) {
 						return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
@@ -426,7 +426,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
 	startRegistry := func() *remoteServers {
-		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate, profileReader, connect)
+		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
 		h.remoteServers = registry
 		return registry
 	}
@@ -612,7 +612,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshProfile, string) {
 		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
-	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidate, profileReader, connect)
+	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
 	h.remoteServers = registry
 	defer func() {
 		select {

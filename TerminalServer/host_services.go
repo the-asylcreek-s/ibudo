@@ -16,6 +16,21 @@ import (
 const hostProtocolVersion = 1
 const hostPayloadLimit = 2 * 1024 * 1024
 
+var changesWaitTimeout = 25 * time.Second
+
+type hostChangeDomain string
+
+const (
+	hostDomainSession        hostChangeDomain = "session"
+	hostDomainSnippets       hostChangeDomain = "snippets"
+	hostDomainSSHProfiles    hostChangeDomain = "sshProfiles"
+	hostDomainSSHConnections hostChangeDomain = "sshConnections"
+	hostDomainServers        hostChangeDomain = "servers"
+	hostDomainActivity       hostChangeDomain = "activity"
+	hostDomainGitHub         hostChangeDomain = "github"
+	hostDomainStorage        hostChangeDomain = "storage"
+)
+
 type hostRequest struct {
 	Version  int             `json:"version"`
 	ID       string          `json:"id"`
@@ -73,6 +88,7 @@ type hostServices struct {
 	trace              *hostTrace
 	mu                 sync.Mutex
 	revision           uint64
+	domainRevisions    map[hostChangeDomain]uint64
 	changed            chan struct{}
 
 	remoteServers *remoteServers
@@ -104,15 +120,42 @@ func (h *hostServices) currentRevision() uint64 {
 	return h.revision
 }
 
-// Revisions are invalidation cursors, not a history of events. Clients refresh
-// authoritative reads after a change or a new epoch, rather than replaying writes.
-func (h *hostServices) invalidate() uint64 {
+// invalidate advances the host cursor and records the domain's latest change.
+// Waiters use these cursors to decide when to refresh authoritative reads.
+func (h *hostServices) invalidate(domain hostChangeDomain) uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.invalidateLocked(domain)
+}
+
+// invalidateLocked requires h.mu to be held.
+func (h *hostServices) invalidateLocked(domain hostChangeDomain) uint64 {
+	if h.domainRevisions == nil {
+		h.domainRevisions = make(map[hostChangeDomain]uint64)
+	}
 	h.revision++
+	h.domainRevisions[domain] = h.revision
 	close(h.changed)
 	h.changed = make(chan struct{})
 	return h.revision
+}
+
+func (h *hostServices) changeWaitState(after uint64, domains []hostChangeDomain) (revision uint64, changed <-chan struct{}, relevant bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	revision, changed = h.revision, h.changed
+	if len(domains) == 0 {
+		return revision, changed, revision > after
+	}
+	if h.domainRevisions[hostDomainStorage] > after {
+		return revision, changed, true
+	}
+	for _, domain := range domains {
+		if h.domainRevisions[domain] > after {
+			return revision, changed, true
+		}
+	}
+	return revision, changed, false
 }
 
 func (h *hostServices) execute(ctx context.Context, req hostRequest) hostResponse {
@@ -308,7 +351,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code := h.activity.executeOwnerWrite(ctx, req.Method, req.Payload); code != "" {
 			return fail(code, "Activity service: "+code)
 		}
-		response.Revision = h.invalidate()
+		response.Revision = h.invalidate(hostDomainActivity)
 		result = struct{}{}
 	case "activity.history", "activity.get", "activity.health":
 		var code string
@@ -350,28 +393,40 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 	case "changes.wait":
 		var payload struct {
-			After *uint64 `json:"after"`
+			After   *uint64            `json:"after"`
+			Domains []hostChangeDomain `json:"domains"`
 		}
 		if json.Unmarshal(req.Payload, &payload) != nil || payload.After == nil {
 			return fail("invalid_request", "A revision cursor is required.")
 		}
-		h.mu.Lock()
-		revision, changed := h.revision, h.changed
-		h.mu.Unlock()
-		if *payload.After > revision {
+		after := *payload.After
+		revision, changed, relevant := h.changeWaitState(after, payload.Domains)
+		if after > revision {
 			return fail("stale_cursor", "Refresh after an invalid revision cursor.")
 		}
-		if *payload.After == revision {
-			timer := time.NewTimer(25 * time.Second)
+		if !relevant {
+			timer := time.NewTimer(changesWaitTimeout)
 			defer timer.Stop()
-			select {
-			case <-ctx.Done():
-				return fail("cancelled", "The read was cancelled.")
-			case <-changed:
-			case <-timer.C:
+		wait:
+			for !relevant {
+				select {
+				case <-ctx.Done():
+					return fail("cancelled", "The read was cancelled.")
+				case <-timer.C:
+					break wait
+				case <-changed:
+					revision, changed, relevant = h.changeWaitState(after, payload.Domains)
+				}
 			}
 		}
-		response.Revision = h.currentRevision()
+		switch {
+		case len(payload.Domains) == 0:
+			response.Revision = h.currentRevision()
+		case relevant:
+			response.Revision = revision
+		default:
+			response.Revision = after
+		}
 		result = struct{}{}
 	default:
 		reader := h.githubReader()

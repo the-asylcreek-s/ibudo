@@ -81,7 +81,7 @@ func (h *hostServices) executeSSHCredentials(ctx context.Context, method string,
 			return err
 		}
 		if invalidate {
-			h.invalidate()
+			h.invalidate(hostDomainSSHProfiles)
 		}
 		return nil
 	})
