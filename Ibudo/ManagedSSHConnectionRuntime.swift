@@ -13,6 +13,8 @@ final class ManagedSSHConnectionRuntime {
   private let persist: () async -> Bool
   private let didUpdate: (PaneContentRecord, WorkspaceTabID) -> Void
   private let didPrepare: (PaneContentID) -> Void
+  /// The owner accepted a new connection, which also records the profile's launch time.
+  private let didConnect: () -> Void
   private let deliversToolComments: Bool
   private let supportsClose: Bool
   private var tasks: [PaneContentID: Task<Void, Never>] = [:]
@@ -24,6 +26,7 @@ final class ManagedSSHConnectionRuntime {
     workspaceStore: @escaping () -> WorkspaceStore, persist: @escaping () async -> Bool,
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
+    didConnect: @escaping () -> Void = {},
     deliversToolComments: Bool = true, supportsClose: Bool = true
   ) {
     self.service = service
@@ -32,6 +35,7 @@ final class ManagedSSHConnectionRuntime {
     self.persist = persist
     self.didUpdate = didUpdate
     self.didPrepare = didPrepare
+    self.didConnect = didConnect
     self.deliversToolComments = deliversToolComments
     self.supportsClose = supportsClose
   }
@@ -71,6 +75,7 @@ final class ManagedSSHConnectionRuntime {
             guard let self else { throw PreparationError.missingPane }
             try await self.recordPending(operation, paneID: pane.id)
           }
+          didConnect()
           pending = currentPane(pane.id)?.sshTerminalContext?.pendingServerConnection
         }
         try Task.checkCancellation()

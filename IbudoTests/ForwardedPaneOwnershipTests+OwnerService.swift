@@ -25,8 +25,15 @@ actor OwnerPaneService: ServerServiceTransport {
     var output: Data?
   }
   private var operations: [String: Operation] = [:]
+  /// The latest connection; earlier ones stay readable and closable by ID.
   private var connection: ServerSSHConnectionResource?
+  private var connections: [String: ServerSSHConnectionResource] = [:]
+  private(set) var closedConnectionIDs: Set<String> = []
+  private var simulatedClose = false
+  /// Set by `ssh.connect`, as the owner records the profile's launch.
+  private var lastLaunchAttemptAt: Date?
   private let readyHelper: Bool
+  private let reportsCWD: Bool
   private let copyBytes: Data?
   private let changeDuringCopy: Bool
   private(set) var fileRequests: [String] = []
@@ -47,14 +54,19 @@ actor OwnerPaneService: ServerServiceTransport {
     rows: SessionRowSnapshot, pauseCloseReply: Bool = false, liveLayout: Bool = false,
     listsProfiles: Bool = false, omittedMethods: Set<String> = [], epoch: String = "remote-epoch",
     readyHelper: Bool = false, serverID: String = "remote-owner",
-    copyBytes: Data? = nil, changeDuringCopy: Bool = false
+    copyBytes: Data? = nil, changeDuringCopy: Bool = false, reportsCWD: Bool = false
   ) {
+    self.reportsCWD = reportsCWD
     identity = ServerIdentity(serverID: serverID, epoch: epoch)
     self.copyBytes = copyBytes
     self.changeDuringCopy = changeDuringCopy
     self.listsProfiles = listsProfiles
     self.readyHelper = readyHelper
-    if readyHelper { connection = Self.persistedResource(owner: identity) }
+    if readyHelper {
+      let persisted = Self.persistedResource(owner: identity)
+      connection = persisted
+      connections[persisted.connectionID] = persisted
+    }
     self.omittedMethods = omittedMethods
     self.pauseCloseReply = pauseCloseReply
     self.liveLayout = liveLayout
@@ -75,7 +87,10 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func advertiseClose() { omittedMethods.remove("ssh.close") }
 
-  func simulateClosedConnection() { closed += 1 }
+  func simulateClosedConnection() {
+    closed += 1
+    simulatedClose = true
+  }
 
   func resumeCloseReply() {
     closeReply?.resume()
@@ -127,12 +142,9 @@ actor OwnerPaneService: ServerServiceTransport {
       switch method {
       case "ssh.connections.read":
         connectionReads += 1
-        XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
-        XCTAssertEqual(payload["generation"] as? String, connection?.generation)
-        result = try snapshot()
+        result = try snapshot(of: knownConnection(payload))
       case "ssh.tools.read":
-        XCTAssertEqual(payload["connectionID"] as? String, connection?.connectionID)
-        XCTAssertEqual(payload["generation"] as? String, connection?.generation)
+        _ = try knownConnection(payload)
         XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
         result = ["comments": [] as [String]]
       case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
@@ -193,7 +205,8 @@ actor OwnerPaneService: ServerServiceTransport {
     case "ssh.profiles.read", "ssh.profiles.list":
       let profile = try SSHProfile(
         id: Self.profileID, profileRevision: 1, displayName: "Fixture owner",
-        address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+        address: "fixture.invalid", createdAt: Date(), updatedAt: Date(),
+        lastLaunchAttemptAt: lastLaunchAttemptAt)
       if operation.method == "ssh.profiles.list" {
         return try JSONEncoder().encode(SSHProfileReadResult.valid(profile)) + Data([10])
       }
@@ -218,32 +231,53 @@ actor OwnerPaneService: ServerServiceTransport {
       XCTAssertNil(input["environment"])
       XCTAssertNil(input["executable"])
       connected += 1
-      connection = ServerSSHConnectionResource(
-        owner: identity, connectionID: Self.connectionID, generation: Self.generation,
-        terminalID: "ssh-\(Self.connectionID)", profileID: Self.profileID.uuidString,
+      lastLaunchAttemptAt = Date()
+      // The first connection keeps the fixed IDs other tests assert; later ones are distinct.
+      let connectionID = connected == 1 ? Self.connectionID : UUID().uuidString
+      let created = ServerSSHConnectionResource(
+        owner: identity, connectionID: connectionID,
+        generation: connected == 1 ? Self.generation : UUID().uuidString,
+        terminalID: "ssh-\(connectionID)", profileID: Self.profileID.uuidString,
         profileRevision: 1,
         operationID: id)
+      connection = created
+      connections[connectionID] = created
+      return try JSONSerialization.data(withJSONObject: snapshot(of: created))
     case "ssh.close":
-      XCTAssertEqual(input["connectionID"] as? String, connection?.connectionID)
-      XCTAssertEqual(input["generation"] as? String, connection?.generation)
+      let target = try knownConnection(input)
       closed += 1
+      closedConnectionIDs.insert(target.connectionID)
+      return try JSONSerialization.data(withJSONObject: snapshot(of: target))
     default:
       throw ServerServiceError.unsupported
     }
-    return try JSONSerialization.data(withJSONObject: snapshot())
   }
 
-  private func snapshot() throws -> [String: Any] {
+  private func knownConnection(_ payload: [String: Any]) throws -> ServerSSHConnectionResource {
+    let known = try XCTUnwrap(connections[XCTUnwrap(payload["connectionID"] as? String)])
+    XCTAssertEqual(payload["generation"] as? String, known.generation)
+    return known
+  }
+
+  private func snapshot(of resource: ServerSSHConnectionResource) throws -> [String: Any] {
+    let isClosed = simulatedClose || closedConnectionIDs.contains(resource.connectionID)
     var value: [String: Any] = [
-      "resource": try JSONSerialization.jsonObject(
-        with: JSONEncoder().encode(XCTUnwrap(connection))),
-      "state": closed == 0 ? "connected" : "disconnected", "closed": closed != 0,
+      "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource)),
+      "state": isClosed ? "disconnected" : "connected", "closed": isClosed,
     ]
-    if readyHelper {
-      value["helper"] = [
+    if readyHelper || reportsCWD {
+      var helper: [String: Any] = [
         "generation": "helper-generation", "sessionID": Self.helperID, "state": "ready",
         "capabilities": ["control", "filesystem.transport"],
       ]
+      if reportsCWD {
+        helper["cwd"] = [
+          "method": "shell.cwd.report", "configurationGeneration": 1,
+          "reporterInstanceID": "reporter-1", "reportSequence": 0, "shell": "zsh",
+          "path": "/srv/app",
+        ]
+      }
+      value["helper"] = helper
     }
     return value
   }

@@ -558,7 +558,7 @@ public final class TerminalRuntimeBootstrap {
             isFocused: request.isKeyboardFocused,
             isVisible: request.isVisible,
             sshContext: request.paneContent.sshTerminalContext,
-            allowsSSHReplacement: self?.isForwarded == false,
+            allowsSSHReplacement: self?.isForwarded == false || self?.managedSSHRuntime != nil,
             reconnectSSHPane: { [weak self] paneContentID in
               await self?.reconnectSSHPane(paneContentID) ?? false
             }

@@ -254,19 +254,25 @@ struct RuntimeLaunchInputs {
 @MainActor
 extension RuntimeLaunchInputs.SSH {
   func publishPaneProjection(in workspaceStore: WorkspaceStore) {
-    publishPaneProjection(
-      workspaceStore.workspaces.flatMap { workspace in
-        workspace.tabStore.tabs.flatMap { tab in
-          tab.paneContents.compactMap { pane in
-            guard let context = pane.sshTerminalContext else { return nil }
-            switch context.launchIdentity {
-            case .profile(let profileID, _, _):
-              return SSHProfilePaneProjectionInput.profile(
-                profileID: profileID,
-                processState: context.processState)
-            }
+    publishPaneProjection(workspaceStore.sshProfilePaneProjection)
+  }
+}
+
+@MainActor
+extension WorkspaceStore {
+  var sshProfilePaneProjection: [SSHProfilePaneProjectionInput] {
+    workspaces.flatMap { workspace in
+      workspace.tabStore.tabs.flatMap { tab in
+        tab.paneContents.compactMap { pane in
+          guard let context = pane.sshTerminalContext else { return nil }
+          switch context.launchIdentity {
+          case .profile(let profileID, _, _):
+            return SSHProfilePaneProjectionInput.profile(
+              profileID: profileID,
+              processState: context.processState)
           }
         }
-      })
+      }
+    }
   }
 }
