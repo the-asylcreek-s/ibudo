@@ -78,12 +78,12 @@ detaches the viewer; it does not terminate the shell.
   or sends a snapshot; `cols`/`rows` are ignored and the connection stays
   unattached. Lookup matches attach: an unknown ID returns `missing` (an
   unknown `ssh-` ID, or any request with `managed`, returns an error instead), a
-  lost ID `lost` (`missing` with `recreate`), an exited ID `exited` with its
+  lost ID `lost`, an exited ID `exited` with its
   `exitCode`, a closed ID an error. A
   managed SSH terminal requires the same exact `managed` reference as attach,
   and rejects `recreate`, `command`, `environment`, and `cwd`. Other terminals
-  ignore launch options, since context never launches anything; `recreate`
-  only changes how a lost ID is reported.
+  ignore launch options, including `recreate`, since context never launches
+  anything.
 - `configure`: `appearance` with `colors` (foreground/background/cursor-color
   RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
 - `terminate`: attached terminal, or an unattached control connection with an
@@ -242,9 +242,9 @@ Errors replace `result` with `error: {"code":"...", "message":"..."}`.
 Unknown methods return `unsupported_method`; mismatched identity returns
 `stale_identity`. No automatic retry or local host fallback is permitted.
 Clients branch on `code`, never on `message`. For `invalid_request` from the
-SSH profile, connection, snippet and staged exchange services, the message
-names the offending field (unknown, missing, wrong type, malformed or over its
-limit) but never echoes its value. An exchange `begin` with an inner `method`
+SSH profile, connection, snippet, host tools, SSH tools and staged exchange
+services, the message names the offending field (unknown, missing, wrong type,
+malformed or over its limit) but never echoes its value. An exchange `begin` with an inner `method`
 the exchange does not allow names that method. Exchange receipts store only the
 `error` code, never this detail.
 

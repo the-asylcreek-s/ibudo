@@ -220,16 +220,16 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 			return fail(code, "GitHub mutation: "+code)
 		}
 	case "tools.read", "tools.action":
-		var code string
-		result, code = h.executeTools(req.Method, req.Payload)
+		var code, detail string
+		result, code, detail = h.executeTools(req.Method, req.Payload)
 		if code != "" {
-			return fail(code, "Host tools: "+code)
+			return fail(code, invalidRequestMessage("Host tools: ", code, detail))
 		}
 	case "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply":
-		var code string
-		result, code = h.executeSSHTools(ctx, req.Method, req.Payload)
+		var code, detail string
+		result, code, detail = h.executeSSHToolsDetailed(ctx, req.Method, req.Payload)
 		if code != "" {
-			return fail(code, "SSH tools: "+code)
+			return fail(code, invalidRequestMessage("SSH tools: ", code, detail))
 		}
 	case "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
 		var code string

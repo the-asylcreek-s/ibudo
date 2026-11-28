@@ -52,13 +52,17 @@ func (h *hostServices) toolSession(id string) *hosttools.Session {
 	return terminal.tools
 }
 
-func (h *hostServices) executeTools(method string, payload json.RawMessage) (any, string) {
+// The detail names the offending field of an invalid_request, never its value.
+func (h *hostServices) executeTools(method string, payload json.RawMessage) (any, string, string) {
 	if method == "tools.read" {
 		var request struct {
 			TerminalID string `json:"terminalID"`
 		}
-		if decodeSSHRequest(payload, &request) != nil || !validTerminalID(request.TerminalID) {
-			return nil, "invalid_request"
+		if err := decodeSSHRequest(payload, &request); err != nil {
+			return nil, "invalid_request", requestErrorDetail(err)
+		}
+		if !validTerminalID(request.TerminalID) {
+			return nil, "invalid_request", requestErrorDetail(terminalIDProblem)
 		}
 		result := hostToolObservation{TerminalID: request.TerminalID, State: "unavailable"}
 		if tools := h.toolSession(request.TerminalID); tools != nil {
@@ -70,22 +74,28 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 				result.ExpiresAtUnixMS = until.UnixMilli()
 			}
 		}
-		return result, ""
+		return result, "", ""
 	}
 	var request struct {
 		TerminalID  string          `json:"terminalID"`
 		Incarnation string          `json:"incarnation"`
 		Action      json.RawMessage `json:"action"`
 	}
-	if decodeSSHRequest(payload, &request) != nil || !validTerminalID(request.TerminalID) || request.Incarnation == "" || len(request.Incarnation) > 128 {
-		return nil, "invalid_request"
+	if err := decodeSSHRequest(payload, &request); err != nil {
+		return nil, "invalid_request", requestErrorDetail(err)
+	}
+	if !validTerminalID(request.TerminalID) {
+		return nil, "invalid_request", requestErrorDetail(terminalIDProblem)
+	}
+	if request.Incarnation == "" || len(request.Incarnation) > 128 {
+		return nil, "invalid_request", requestErrorDetail(fieldProblem("incarnation", "is required and at most 128 bytes"))
 	}
 	tools := h.toolSession(request.TerminalID)
 	if tools == nil {
-		return nil, "tool_unavailable"
+		return nil, "tool_unavailable", ""
 	}
 	if err := tools.Action(request.Incarnation, request.Action); err != nil {
-		return nil, err.Error()
+		return nil, err.Error(), ""
 	}
-	return struct{}{}, ""
+	return struct{}{}, "", ""
 }

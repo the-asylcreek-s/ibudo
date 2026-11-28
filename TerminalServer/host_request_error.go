@@ -30,6 +30,8 @@ func uuidFieldProblem(field, value string) error {
 	return nil
 }
 
+var terminalIDProblem = fieldProblem("terminalID", "must be a non-empty terminal ID")
+
 func decodeRequestProblem(err error) error {
 	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 		if name, unquoteErr := strconv.Unquote(name); unquoteErr == nil && len(name) <= 64 {
