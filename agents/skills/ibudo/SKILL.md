@@ -36,9 +36,9 @@ scripts/ibudo.py read <id> --snapshot          # raw ANSI screen + scrollback re
 Send input to an existing local or managed SSH terminal:
 
 ```sh
-# Use --if-idle on SSH panes (remote bash often lacks OSC 133 atPrompt); --if-at-prompt on local zsh
+# Use --if-at-prompt on local zsh and managed SSH bash (>= 4.4) / zsh; fall back to --if-idle on older or non-bash/zsh remote shells
 # Avoid raw literal TAB characters in interactive commands (readline treats TAB as completion)
-scripts/ibudo.py send <id> "docker ps -a" --enter --if-idle --wait-prompt --capture
+scripts/ibudo.py send <id> "docker ps -a" --enter --if-at-prompt --wait-prompt --capture
 ```
 
 ## Daemon commands (headless, works with `--server <name>`)
