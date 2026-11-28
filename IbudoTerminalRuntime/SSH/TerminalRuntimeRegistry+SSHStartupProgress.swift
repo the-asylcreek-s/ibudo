@@ -24,7 +24,8 @@ extension TerminalRuntimeRegistry {
       SSHStartupProgress(
         paneContentID: paneContentID, processGeneration: binding.processGeneration),
       reason: .started)
-    if sshRemoteCapabilityRuntime == nil {
+    // A managed connection's owner runs the helper and reports its state; no local runtime needed.
+    if sshRemoteCapabilityRuntime == nil, binding.managedResource == nil {
       applySSHStartupEvent(.stopped(.remoteServicesUnavailable(nil)), for: paneContentID)
     }
   }

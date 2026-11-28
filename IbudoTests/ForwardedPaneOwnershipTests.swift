@@ -575,6 +575,55 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertFalse(socket.operations.contains("terminate"))
   }
 
+  func testManagedSSHPaneReportsOwnerProgressCountsAndReconnects() async throws {
+    let owner = OwnerPaneService(
+      rows: try SessionRestoreFixture.validTwoTabRows(), listsProfiles: true, reportsCWD: true)
+    let socket = try TerminalAttachFixture(owner: owner.identity)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(
+        .init(
+          socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+          expectedEpoch: owner.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let graph = try makeGraph(try await load(owner), adapter: adapter)
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    _ = graph.selectedSurface()
+    XCTAssertSuccess(
+      try await graph.dispatchAsync(
+        ActionRequest(
+          id: "ssh.connect_profile",
+          payload: ["profile_id": .string(OwnerPaneService.profileID.uuidString)])))
+    let sshPanes = {
+      graph.workspaceStore.selectedTabStore.tabs.flatMap(\.paneContents)
+        .filter { $0.kind == .sshTerminal }
+    }
+    let pane = try XCTUnwrap(sshPanes().first)
+    try await attach(pane.id, adapter: adapter, socket: socket, count: 1)
+
+    try await wait("owner directory makes the pane ready") {
+      sshPanes().first?.sshTerminalContext?.startupProgress?.phase == .ready
+    }
+    let counts = SSHProfilePaneAggregation.countsByProfile(graph.panels.profiles.paneProjection)
+    XCTAssertEqual(counts[OwnerPaneService.profileID]?.running, 1)
+    try await wait("the owner's launch time reaches the viewer's profile list") {
+      guard case .loaded(let profiles) = graph.panels.profiles.snapshot else { return false }
+      return profiles.validProfiles.contains { $0.lastLaunchAttemptAt != nil }
+    }
+
+    let reconnected = await graph.terminalBootstrap.reconnectSSHPane(pane.id)
+    XCTAssertTrue(reconnected)
+    try await wait("replacement pane ready on the owner") {
+      let panes = sshPanes()
+      return panes.count == 1 && panes[0].id != pane.id
+        && panes[0].sshTerminalContext?.startupProgress?.phase == .ready
+    }
+    let connects = await owner.connected
+    let closedIDs = await owner.closedConnectionIDs
+    XCTAssertEqual(connects, 2)
+    XCTAssertEqual(closedIDs, [OwnerPaneService.connectionID])
+  }
+
   func testPaletteConnectOpensManagedSSHOnlyOnTheProfileOwner() async throws {
     let processState = FilesFixtureProcessState()
     defer { processState.restore() }
