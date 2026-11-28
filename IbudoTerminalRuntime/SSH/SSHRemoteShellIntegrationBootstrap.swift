@@ -209,7 +209,8 @@ enum SSHRemoteShellIntegrationBootstrap {
     recover_abandoned_lock() {
       # Recoverers serialize on this short-lived mutex. Only a recoverer removes a
       # dead owner's lock and acquirers cannot replace a lock that still exists,
-      # so the checked lock is the one moved aside.
+      # so the checked lock is the one moved aside. Reclaiming a killed recoverer's
+      # mutex is not atomic: two recoverers racing on it can both get in.
       recovering="$HOME/.ibudo/.shell-integration-bootstrap.recover"
       if ! mkdir "$recovering" 2>/dev/null; then
         # A recoverer killed mid-recovery leaves the mutex behind.
