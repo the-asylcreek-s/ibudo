@@ -436,6 +436,8 @@ def resolve_terminal_target(
     """Resolve a terminalID, pane:<uuid>, pane UUID, or SSH connectionID to (terminalID, info, managed)."""
     target = raw_id[5:] if raw_id.startswith("pane:") else raw_id
 
+    if bool(connection_id) != bool(generation):
+        raise IbudoError("Pass --connection-id and --generation together.")
     if connection_id and generation:
         tid = target if target in live_by_id else f"ssh-{connection_id}"
         if tid not in live_by_id:
@@ -489,7 +491,10 @@ def resolve_terminal_target(
             cid, gen = ssh.get("connectionID"), ssh.get("generation")
             if cid and gen:
                 return tid, live_by_id[tid], {"connectionID": cid, "generation": gen}
-            break
+            raise IbudoError(
+                f"Managed SSH terminal {tid!r} has no connection reference in ssh.connections.list "
+                "or the saved session snapshot. Pass --connection-id and --generation explicitly."
+            )
 
     if target in live_by_id and target.startswith("ssh-"):
         raise IbudoError(
