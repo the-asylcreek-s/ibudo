@@ -560,6 +560,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var terminalExitPolicy: TerminalLastPaneExitPolicy?
   private(set) var serverInfoFailures: [Error] = []
   private(set) var waits: [UInt64] = []
+  private(set) var waitDomains: [[String]?] = []
   private var waiters: [String: CheckedContinuation<UInt64, Error>] = [:]
   private var nextPausedPageMethod: String?
   private var nextPausedSubmitMethod: String?
@@ -678,6 +679,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       }
       let after = try XCTUnwrap(payload["after"] as? UInt64)
       waits.append(after)
+      waitDomains.append(payload["domains"] as? [String])
       let next = if revision > after { revision } else {
         try await withTaskCancellationHandler {
           try await withCheckedThrowingContinuation { waiters[requestID] = $0 }

@@ -592,6 +592,8 @@ final class LiveSessionLayoutTests: XCTestCase {
       try await fixture.waitForWaits([1])
       await fixture.transport.finishWait()
       try await fixture.waitForWaits([1, 1])
+      let domains = await fixture.transport.waitDomains
+      XCTAssertEqual(domains, [["session"], ["session"]])
       let before = await fixture.transport.submissions
       XCTAssertEqual(before.map(\.method), ["read"])
 

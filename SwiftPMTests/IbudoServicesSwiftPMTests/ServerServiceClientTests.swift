@@ -6,11 +6,16 @@ import XCTest
 
 final class ServerServiceClientTests: XCTestCase {
   private struct Stub: ServerServiceTransport {
+    var inspectWaitPayload: (@Sendable ([String: Any]) throws -> Void)?
     let change: @Sendable (inout [String: Any]) -> Void
 
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
       let outer = try JSONSerialization.jsonObject(with: request) as! [String: Any]
       let service = outer["service"] as! [String: Any]
+      if let inspectWaitPayload {
+        XCTAssertEqual(service["method"] as? String, "changes.wait")
+        try inspectWaitPayload(XCTUnwrap(service["payload"] as? [String: Any]))
+      }
       var response: [String: Any] = [
         "version": 1, "id": service["id"]!,
         "identity": ["serverID": "installation", "epoch": "process"], "revision": 4,
@@ -76,12 +81,36 @@ final class ServerServiceClientTests: XCTestCase {
   }
 
   func testSuccessiveWaitsPreserveCursor() async throws {
-    let client = ServerServiceClient(transport: Stub { $0["result"] = [:] })
+    let stub = Stub(
+      inspectWaitPayload: { XCTAssertNil($0["domains"]) },
+      change: { $0["result"] = [:] })
+    let client = ServerServiceClient(transport: stub)
     let cursor = ServerChangeCursor(
       identity: ServerIdentity(serverID: "installation", epoch: "process"), revision: 3)
     let first = try await client.waitForChanges(after: cursor)
     let second = try await client.waitForChanges(after: first)
     XCTAssertEqual(first, second)
     XCTAssertEqual(second.revision, 4)
+  }
+
+  func testFilteredWaitEncodesDomainNames() async throws {
+    let stub = Stub(
+      inspectWaitPayload: { payload in
+        XCTAssertEqual(payload["after"] as? UInt64, 3)
+        XCTAssertEqual(
+          payload["domains"] as? [String],
+          [
+            "session", "snippets", "sshProfiles", "sshConnections", "servers", "activity", "github",
+            "storage",
+          ])
+      },
+      change: { $0["result"] = [:] })
+    let cursor = ServerChangeCursor(
+      identity: ServerIdentity(serverID: "installation", epoch: "process"), revision: 3)
+    _ = try await ServerServiceClient(transport: stub).waitForChanges(
+      after: cursor,
+      domains: [
+        .session, .snippets, .sshProfiles, .sshConnections, .servers, .activity, .github, .storage,
+      ])
   }
 }

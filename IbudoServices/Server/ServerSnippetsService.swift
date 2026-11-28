@@ -62,7 +62,7 @@ public actor ServerSnippetsService: ServerSnippetsServing {
   }
 
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
-    try await client.waitForChanges(after: cursor)
+    try await client.waitForChanges(after: cursor, domains: [.snippets])
   }
 
   private func readOrMutate(_ method: String, request: Request) async throws

@@ -17,7 +17,7 @@ public actor RemoteServersService {
   }
 
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
-    try await client.waitForChanges(after: cursor)
+    try await client.waitForChanges(after: cursor, domains: [.servers])
   }
 
   public func add(

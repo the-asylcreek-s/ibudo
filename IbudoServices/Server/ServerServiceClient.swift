@@ -6,6 +6,17 @@ public protocol ServerServiceTransport: Sendable {
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data
 }
 
+public enum ServerChangeDomain: String, Encodable, Sendable {
+  case session
+  case snippets
+  case sshProfiles
+  case sshConnections
+  case servers
+  case activity
+  case github
+  case storage
+}
+
 /// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
   private static let protocolVersion = 1
@@ -88,11 +99,14 @@ public struct ServerServiceClient: Sendable {
   public var pinnedLocalOwnerIdentity: ServerIdentity? { localOwner?.identity }
   public var hasPinnedLocalOwner: Bool { localOwner != nil }
 
-  public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
+  public func waitForChanges(
+    after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
+  ) async throws -> ServerChangeCursor {
     do {
       let response: Response<Empty> = try await call(
         method: "changes.wait", identity: cursor.identity,
-        payload: Wait(after: cursor.revision), timeout: 30, minimumRevision: cursor.revision)
+        payload: Wait(after: cursor.revision, domains: domains), timeout: 30,
+        minimumRevision: cursor.revision)
       return response.cursor
     } catch is RejectedOwnerEpoch {
       throw ServerServiceError.staleIdentity
@@ -199,7 +213,10 @@ public struct ServerServiceClient: Sendable {
   }
 
   private struct Empty: Codable {}
-  private struct Wait: Encodable { let after: UInt64 }
+  private struct Wait: Encodable {
+    let after: UInt64
+    let domains: [ServerChangeDomain]?
+  }
   private struct Envelope<P: Encodable>: Encodable {
     let op = "service"
     let service: Request<P>
