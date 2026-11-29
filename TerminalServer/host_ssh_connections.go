@@ -65,18 +65,18 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 	if err := uuidFieldProblem("generation", ref.Generation); err != nil {
 		return invalid(err)
 	}
-	result, code := h.owner.applySSHConnectionMethod(method, ref)
+	result, code := h.owner.applySSHConnectionMethod(method, ref, runSSHHelper)
 	return result, code, ""
 }
 
-func (s *server) applySSHConnectionMethod(method string, ref managedTerminalReference) (any, string) {
+func (s *server) applySSHConnectionMethod(method string, ref managedTerminalReference, run sshPasteRun) (any, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.applySSHConnectionMethodLocked(method, ref)
+	return s.applySSHConnectionMethodLocked(method, ref, run)
 }
 
-// Requires s.mu.
-func (s *server) applySSHConnectionMethodLocked(method string, ref managedTerminalReference) (any, string) {
+// Requires s.mu. Pasted-batch cleanup releases s.mu while the remote removal runs.
+func (s *server) applySSHConnectionMethodLocked(method string, ref managedTerminalReference, run sshPasteRun) (any, string) {
 	c := s.sshConnections[ref.ConnectionID]
 	if c == nil {
 		return nil, "missing_connection"
@@ -91,15 +91,17 @@ func (s *server) applySSHConnectionMethodLocked(method string, ref managedTermin
 			s.sshChangedLocked(c)
 		case sshStarting, sshAuthenticating, sshConnected:
 			c.snapshot.State = sshDisconnecting
+			s.sshChangedLocked(c)
+			t := s.terminals[c.snapshot.Resource.TerminalID]
+			s.cleanupSSHPastesLocked(c, run)
 			if c.cancel != nil {
 				c.cancel()
 			}
-			if t := s.terminals[c.snapshot.Resource.TerminalID]; t != nil {
+			if t != nil {
 				t.mu.Lock()
 				t.terminate()
 				t.mu.Unlock()
 			}
-			s.sshChangedLocked(c)
 		}
 		if method == "ssh.close" {
 			c.snapshot.Closed = true

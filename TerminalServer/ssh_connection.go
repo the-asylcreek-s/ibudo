@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"ibudo-remote/sshclient"
@@ -101,6 +102,27 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	}
 }
 
+// Keep the master alive until the removal attempt returns. Called with s.mu held
+// after the connection enters sshDisconnecting.
+func (s *server) cleanupSSHPastesLocked(c *sshConnection, run sshPasteRun) {
+	var paths []string
+	for id, entry := range c.pastes {
+		if entry.completed == "" && validSSHPastePath(entry.directory, id) {
+			paths = append(paths, sshPasteQuote(entry.directory))
+		}
+	}
+	c.pastes = nil
+	if len(paths) == 0 {
+		return
+	}
+	directory := c.directory
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = run(ctx, c.profile, directory, "rm -rf -- "+strings.Join(paths, " "), nil)
+}
+
 func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if t.managed == nil {
 		return
@@ -109,6 +131,7 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if c == nil || c.snapshot.Resource.Generation != t.managed.Generation {
 		return
 	}
+	c.pastes = nil
 	if c.cancel != nil {
 		c.cancel()
 	}

@@ -169,7 +169,6 @@ final class SSHImagePasteCoordinator {
     let task = Task { [weak self] in
       guard let self else { return }
       var paths: [String] = []
-      var cleanupFailed = false
       do {
         try Task.checkCancellation()
         guard operation.isCurrent() else { throw CancellationError() }
@@ -188,6 +187,7 @@ final class SSHImagePasteCoordinator {
         await operation.complete()
         self.emit(operation, .succeeded, paths: paths)
       } catch {
+        var cleanupFailed = false
         let cancelled = error is CancellationError || Task.isCancelled || !operation.isCurrent()
         if !paths.isEmpty,
           operation.stagedBatch
@@ -202,7 +202,8 @@ final class SSHImagePasteCoordinator {
           code: cancelled
             ? (cleanupFailed || (error as? SSHFilePasteFailure)?.cleanupFailed == true
               ? "file_paste_cleanup_failed" : nil)
-            : SSHImagePasteTransfer.diagnosticCode(error))
+            : SSHImagePasteTransfer.diagnosticCode(
+              cleanupFailed ? SSHFilePasteFailure(cause: error, cleanupFailed: true) : error))
       }
       self.active.removeValue(forKey: pane)
       self.startNext(pane)

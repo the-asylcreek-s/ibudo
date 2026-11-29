@@ -111,7 +111,7 @@ extension TerminalRuntimeRegistry {
         guard let self else { return false }
         return (try? self.validateUploadSession(session)) != nil
       }, deliver: { [weak self] paths in
-        self?.pasteText(paths, to: origin.paneContentID) == .delivered(origin.paneContentID)
+        self?.pasteText(paths, to: origin.paneContentID).didDeliver == true
       })
   }
 }

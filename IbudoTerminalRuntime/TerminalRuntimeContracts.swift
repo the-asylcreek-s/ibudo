@@ -250,8 +250,16 @@ public enum TerminalClosePolicyResult: Equatable, Sendable {
 
 public enum TerminalPasteDeliveryResult: Equatable, Sendable {
   case delivered(PaneContentID)
+  case deliveredWithPasteboardRestoreFailure(PaneContentID, message: String, diagnosticCode: String)
   case unavailable(PaneContentID, reason: String, diagnosticCode: String)
   case failed(PaneContentID, message: String, diagnosticCode: String)
+
+  var didDeliver: Bool {
+    switch self {
+    case .delivered, .deliveredWithPasteboardRestoreFailure: true
+    case .unavailable, .failed: false
+    }
+  }
 }
 
 public enum TerminalKeyDeliveryResult: Equatable, Sendable {

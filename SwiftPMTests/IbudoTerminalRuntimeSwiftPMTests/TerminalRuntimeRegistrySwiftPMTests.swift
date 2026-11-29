@@ -390,7 +390,7 @@ struct TerminalRuntimeRegistryTests {
     }
   }
 
-  @Test func testPasteTextFailsWhenPasteboardSnapshotWritePasteOrRestoreFails() {
+  @Test func testPasteTextFailsWhenPasteboardSnapshotWriteOrPasteFails() {
     let paneContentID = PaneContentID("pane-terminal")
 
     let snapshotFailure = pasteResult(snapshotSucceeds: false, paneContentID: paneContentID)
@@ -419,15 +419,29 @@ struct TerminalRuntimeRegistryTests {
           message: "Terminal paste binding failed.",
           diagnosticCode: "terminal_paste_binding_failed"
         ))
+  }
 
-    let restoreFailure = pasteResult(restoreSucceeds: false, paneContentID: paneContentID)
+  @Test func pasteSucceedsEvenWhenClipboardRestoreFails() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let pasteboard = RecordingTerminalPasteboard(initialText: "original")
+    pasteboard.restoreSucceeds = false
+    adapter.clipboardTextProvider = { pasteboard.string }
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+    _ = registry.prepareLocalTerminal(request)
+
+    let result = registry.pasteText("echo hello", to: request.paneContentID)
+
+    #expect(adapter.deliveredPasteTexts == ["echo hello"])
+    #expect(pasteboard.operations.last == .restore("original"))
+
     #expect(
-      restoreFailure
-        == .failed(
-          paneContentID,
-          message: "Could not restore the pasteboard.",
-          diagnosticCode: "terminal_pasteboard_restore_failed"
-        ))
+      result == .deliveredWithPasteboardRestoreFailure(
+        request.paneContentID,
+        message: "Could not restore the pasteboard.",
+        diagnosticCode: "terminal_pasteboard_restore_failed"
+      )
+    )
   }
 
   @Test func testPasteTextRestoresPasteboardAfterPasteBindingFailure() {

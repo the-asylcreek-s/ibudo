@@ -110,6 +110,67 @@ func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 	}
 }
 
+func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.State = sshConnected
+	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "helper"}
+	c := &sshConnection{snapshot: snapshot, helper: &sshHelperSession{filesystem: &sshFilesystem{}}}
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	s := &server{sshConnections: map[string]*sshConnection{ref.ConnectionID: c}}
+	h := &hostServices{owner: s}
+	ctx := context.Background()
+	var removals []string
+	run := func(ctx context.Context, _ sshProfile, _, command string, _ []byte) ([]byte, error) {
+		if strings.HasPrefix(command, "rm -rf -- ") {
+			if !s.mu.TryLock() {
+				t.Fatal("cleanup ran under the server lock")
+			}
+			state := c.snapshot.State
+			s.mu.Unlock()
+			if state != sshDisconnecting {
+				t.Fatal("cleanup ran outside teardown", state)
+			}
+			removals = append(removals, command)
+		}
+		return exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+	}
+	call := func(method, id string) sshPasteResult {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]string{"connectionID": ref.ConnectionID, "generation": ref.Generation, "sessionID": "helper", "id": id})
+		result, code := h.executeSSHPasteWithRunner(ctx, method, payload, run)
+		if code != "" {
+			t.Fatal(method, code)
+		}
+		return result.(sshPasteResult)
+	}
+	create := func() sshPasteResult {
+		t.Helper()
+		result := call("ssh.paste.create", "")
+		t.Cleanup(func() { os.RemoveAll(result.Directory) })
+		if err := os.WriteFile(filepath.Join(result.Directory, "file"), []byte("paste"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	staged := create()
+	delivered := create()
+	call("ssh.paste.release", delivered.ID)
+
+	result, code := s.applySSHConnectionMethod("ssh.close", ref, run)
+	if code != "" || !result.(sshConnectionSnapshot).Closed {
+		t.Fatal("close failed", result, code)
+	}
+	if len(removals) != 1 || removals[0] != "rm -rf -- "+sshPasteQuote(staged.Directory) {
+		t.Fatal("wrong directories removed", removals)
+	}
+	if _, err := os.Stat(staged.Directory); !os.IsNotExist(err) {
+		t.Fatal("staged directory retained", err)
+	}
+	if _, err := os.Stat(filepath.Join(delivered.Directory, "file")); err != nil {
+		t.Fatal("released paste removed", err)
+	}
+}
+
 func TestSSHPastePathCannotEscapeOwnedDirectory(t *testing.T) {
 	id := "11111111-2222-3333-4444-555555555555"
 	valid := "/tmp/ibudo-paste-" + id + "-AbCd123456"
