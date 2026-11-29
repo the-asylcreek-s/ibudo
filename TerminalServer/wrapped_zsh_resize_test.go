@@ -181,6 +181,9 @@ func TestIBD215ResizeBurstAppliesLastSize(t *testing.T) {
 }
 
 func TestIBD215PendingClaimDisconnectRestoresOwnerResize(t *testing.T) {
+	quietPeriod := resizeQuietPeriod
+	resizeQuietPeriod = time.Second
+	t.Cleanup(func() { resizeQuietPeriod = quietPeriod })
 	s := testServer(t)
 	owner, claimer := connectTest(t, s), connectTest(t, s)
 	attach := request{
@@ -207,7 +210,7 @@ func TestIBD215PendingClaimDisconnectRestoresOwnerResize(t *testing.T) {
 	}
 	claimer.conn.Close()
 
-	owner.conn.SetReadDeadline(time.Now().Add(time.Second))
+	owner.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for {
 		var status event
 		if err := owner.decoder.Decode(&status); err != nil {

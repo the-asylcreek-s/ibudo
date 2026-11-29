@@ -604,7 +604,8 @@ func (t *terminal) resize(r request, cols, rows int) bool {
 	return changed
 }
 
-const resizeQuietPeriod = 50 * time.Millisecond
+// A var so ordering tests can hold a resize pending without racing the timer.
+var resizeQuietPeriod = 50 * time.Millisecond
 
 type pendingResize struct {
 	viewer               *viewer
