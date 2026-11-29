@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ func notificationTmuxRows(t *testing.T, s *server) []hostActivityRecord {
 
 func attachNotificationTmux(t *testing.T, s *server, home, socket, binary, id, session string, run func(...string) string) string {
 	t.Helper()
+	existing := strings.Fields(run("list-clients", "-F", "#{client_tty}"))
 	_, err := s.get(request{Backend: "ghostty", TerminalID: id, HostDefaults: true, Command: &launchCommand{
 		Kind:      "direct",
 		Arguments: []string{"/bin/sh", "-c", `"$@" ; exec /bin/sleep 60`, "fixture", binary, "-S", socket, "attach-session", "-t", session},
@@ -37,7 +40,7 @@ func attachNotificationTmux(t *testing.T, s *server, home, socket, binary, id, s
 	var tty string
 	awaitTmuxNotification(t, "PTY client in "+session, func() bool {
 		for _, row := range strings.Split(run("list-clients", "-F", "#{client_control_mode} #{session_name} #{client_tty}"), "\n") {
-			if value, ok := strings.CutPrefix(row, "0 "+session+" "); ok {
+			if value, ok := strings.CutPrefix(row, "0 "+session+" "); ok && !slices.Contains(existing, value) {
 				tty = value
 				return true
 			}
@@ -102,6 +105,83 @@ func TestTmuxNotificationLinkedWindowsAndOwnerFocus(t *testing.T) {
 	}
 }
 
+func TestTmuxNotificationPassthrough(t *testing.T) {
+	binary := findHostTool("tmux")
+	if binary == "" {
+		t.Skip("tmux is required")
+	}
+	for _, scenario := range []struct {
+		passthrough string
+		clients     int
+	}{{"off", 1}, {"on", 1}, {"on", 2}} {
+		t.Run(fmt.Sprintf("%s/%d", scenario.passthrough, scenario.clients), func(t *testing.T) {
+			s, home := hostToolFixture(t)
+			socket, run := existingToolTmux(t, home, binary)
+			run("set", "-g", "allow-passthrough", scenario.passthrough)
+			var clients []*terminal
+			for i := range scenario.clients {
+				id := fmt.Sprintf("owner-%d", i)
+				attachNotificationTmux(t, s, home, socket, binary, id, "old", run)
+				s.mu.Lock()
+				clients = append(clients, s.terminals[id])
+				s.mu.Unlock()
+			}
+			awaitTmuxNotification(t, "observer coverage for every PTY", func() bool {
+				for _, client := range clients {
+					if !client.tmuxNotificationCovered.Load() {
+						return false
+					}
+				}
+				return true
+			})
+			pane := run("display-message", "-p", "-t", "old", "#{pane_id}")
+			// The printable marker follows the wrapped OSC in each PTY output stream.
+			run("send-keys", "-t", pane, `printf '\033Ptmux;\033\033]9;Wrapped\007\033\\\nwrapped-%s\n' drained`, "Enter")
+			for _, client := range clients {
+				awaitTmuxNotification(t, "PTY output after wrapper", func() bool {
+					client.mu.Lock()
+					defer client.mu.Unlock()
+					snapshot, err := client.emu.snapshot()
+					return err == nil && strings.Contains(string(snapshot), "wrapped-drained")
+				})
+			}
+			awaitTmuxNotification(t, "wrapped notification", func() bool {
+				return len(notificationTmuxRows(t, s)) > 0
+			})
+			rows := notificationTmuxRows(t, s)
+			if len(rows) != 1 || rows[0].Metadata["tmux_pane_id"] != pane ||
+				rows[0].Message == nil || *rows[0].Message != "Wrapped" {
+				t.Fatalf("expected one observer row, got %+v", rows)
+			}
+			if scenario.passthrough == "on" && scenario.clients == 1 {
+				n := &s.tmuxNotifications
+				n.mu.Lock()
+				var done <-chan struct{}
+				for _, group := range n.servers {
+					for _, stream := range group.streams {
+						stream.cancel()
+						done = stream.done
+					}
+				}
+				n.mu.Unlock()
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatal("observer did not stop")
+				}
+				run("send-keys", "-t", pane, `printf '\033Ptmux;\033\033]9;Fallback\007\033\\'`, "Enter")
+				awaitTmuxNotification(t, "outer PTY notification after observer stops", func() bool {
+					return len(notificationTmuxRows(t, s)) == 2
+				})
+				row := notificationTmuxRows(t, s)[0]
+				if row.Metadata["tmux_pane_id"] != nil || row.Message == nil || *row.Message != "Fallback" {
+					t.Fatalf("expected outer PTY fallback row, got %+v", row)
+				}
+			}
+		})
+	}
+}
+
 func TestTmuxNotificationObserverStops(t *testing.T) {
 	binary := findHostTool("tmux")
 	if binary == "" {
@@ -145,13 +225,15 @@ func TestTmuxNotificationObserverStops(t *testing.T) {
 }
 
 func TestTmuxNotificationDecodeSplitOutput(t *testing.T) {
-	var parser terminalNotificationParser
+	parser := terminalNotificationParser{passthrough: &terminalNotificationParser{}}
 	var events [][2]string
 	emit := func(title, body string) { events = append(events, [2]string{title, body}) }
-	for _, escaped := range []string{`\033]777;notify;Café;`, `line\134path\033`, `\134`} {
+	for _, escaped := range []string{`\033]777;notify;Café;`, `line\134path\033`, `\134`,
+		`\033Ptm`, `ux;\033`, `\033]777;notify;Wrapped;Café\033`, `\033\134\033`, `\134`} {
 		parser.consume(decodeTmuxOutput(escaped), emit)
 	}
-	if len(events) != 1 || events[0] != [2]string{"Café", `line\path`} {
+	if len(events) != 2 || events[0] != [2]string{"Café", `line\path`} ||
+		events[1] != [2]string{"Wrapped", "Café"} {
 		t.Fatalf("notifications: %+v", events)
 	}
 }

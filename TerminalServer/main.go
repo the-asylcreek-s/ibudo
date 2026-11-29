@@ -199,24 +199,25 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
-	tools           *hosttools.Session
-	toolsReady      chan struct{}
-	toolSlave       *os.File
-	activityContext hostActivityContext
-	protectedInput  sshProtectedInputGate
-	managed         *managedTerminalReference
-	mu              sync.Mutex
-	id              string
-	exitCode        *int
-	pid, cols, rows int
-	sequence        uint64
-	master          *os.File
-	cmd             *exec.Cmd
-	emu             *emulator
-	viewers         map[*viewer]bool
-	sizeOwner       *viewer
-	pendingResize   *pendingResize
-	exited          bool
+	tmuxNotificationCovered atomic.Bool
+	tools                   *hosttools.Session
+	toolsReady              chan struct{}
+	toolSlave               *os.File
+	activityContext         hostActivityContext
+	protectedInput          sshProtectedInputGate
+	managed                 *managedTerminalReference
+	mu                      sync.Mutex
+	id                      string
+	exitCode                *int
+	pid, cols, rows         int
+	sequence                uint64
+	master                  *os.File
+	cmd                     *exec.Cmd
+	emu                     *emulator
+	viewers                 map[*viewer]bool
+	sizeOwner               *viewer
+	pendingResize           *pendingResize
+	exited                  bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
 }
@@ -477,7 +478,9 @@ func (s *server) read(t *terminal) {
 	readPTYOutput(t.master, func(b []byte) {
 		if s.host != nil {
 			notifications.consume(b, func(title, body string) {
-				s.recordTerminalNotification(t, title, body, nil)
+				if !t.tmuxNotificationCovered.Load() {
+					s.recordTerminalNotification(t, title, body, nil)
+				}
 			})
 		}
 		t.mu.Lock()

@@ -15,12 +15,19 @@ const (
 	notificationOSCEscape
 	notificationString
 	notificationStringEscape
+	notificationDCSPrefix
+	notificationPassthrough
+	notificationPassthroughEscape
 )
 
 type terminalNotificationParser struct {
 	mode    int
 	payload []byte
 	discard bool
+
+	// Only tmux control-mode output may unwrap passthrough DCS strings.
+	passthrough    *terminalNotificationParser
+	dcsPrefixBytes int
 }
 
 func (p *terminalNotificationParser) consume(data []byte, emit func(title, body string)) {
@@ -34,11 +41,48 @@ func (p *terminalNotificationParser) consume(data []byte, emit func(title, body 
 			switch b {
 			case ']':
 				p.mode = notificationOSC
-			case 'P', 'X', '^', '_':
+			case 'P':
+				p.mode = notificationString
+				if p.passthrough != nil {
+					p.dcsPrefixBytes = 0
+					p.mode = notificationDCSPrefix
+				}
+			case 'X', '^', '_':
 				p.mode = notificationString
 			case 0x1b:
 			default:
 				p.mode = notificationGround
+			}
+		case notificationDCSPrefix:
+			const prefix = "tmux;"
+			switch {
+			case b == 0x1b:
+				p.mode = notificationStringEscape
+			case b != prefix[p.dcsPrefixBytes]:
+				p.mode = notificationString
+			default:
+				p.dcsPrefixBytes++
+				if p.dcsPrefixBytes == len(prefix) {
+					p.mode = notificationPassthrough
+				}
+			}
+		case notificationPassthrough:
+			if b == 0x1b {
+				p.mode = notificationPassthroughEscape
+			} else {
+				p.passthrough.consume([]byte{b}, emit)
+			}
+		case notificationPassthroughEscape:
+			switch b {
+			case 0x1b:
+				p.mode = notificationPassthrough
+				p.passthrough.consume([]byte{b}, emit)
+			case '\\':
+				p.mode = notificationGround
+				*p.passthrough = terminalNotificationParser{}
+			default:
+				p.mode = notificationString
+				*p.passthrough = terminalNotificationParser{}
 			}
 		case notificationString:
 			if b == 0x1b {

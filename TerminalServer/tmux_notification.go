@@ -39,6 +39,7 @@ type tmuxNotificationStream struct {
 	session string
 	cancel  context.CancelFunc
 	done    chan struct{}
+	ready   bool // guarded by tmuxNotifications.mu
 }
 
 type tmuxNotificationRoute struct {
@@ -91,7 +92,21 @@ func (s *server) observeTerminalTmux(t *terminal) func([]hosttools.TmuxClient) {
 				delete(n.servers, key)
 			}
 		}
+		n.refreshCoverage(t)
 	}
+}
+
+// Requires the registry lock. A PTY may be registered on more than one server.
+func (n *tmuxNotifications) refreshCoverage(t *terminal) {
+	for _, group := range n.servers {
+		for _, client := range group.clients[t] {
+			if stream := group.streams[client.SessionID]; stream != nil && stream.ready {
+				t.tmuxNotificationCovered.Store(true)
+				return
+			}
+		}
+	}
+	t.tmuxNotificationCovered.Store(false)
 }
 
 // The registry lock is held during reconciliation. Processes are started and
@@ -115,7 +130,7 @@ func (s *server) syncTmuxNotificationStreams(key tmuxServerKey, group *tmuxNotif
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		stream := &tmuxNotificationStream{session, cancel, make(chan struct{})}
+		stream := &tmuxNotificationStream{session: session, cancel: cancel, done: make(chan struct{})}
 		group.streams[session] = stream
 		group.revision++
 		go s.runTmuxNotificationStream(ctx, key, group, stream)
@@ -131,6 +146,9 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 		if group.streams[stream.session] == stream {
 			delete(group.streams, stream.session)
 			group.revision++
+			for terminal := range group.clients {
+				n.refreshCoverage(terminal)
+			}
 		}
 		close(stream.done)
 	}()
@@ -183,7 +201,7 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 			}
 			parser := parsers[pane]
 			if parser == nil {
-				parser = &terminalNotificationParser{}
+				parser = &terminalNotificationParser{passthrough: &terminalNotificationParser{}}
 			}
 			parser.consume(decodeTmuxOutput(escaped), func(title, body string) {
 				s.recordTerminalNotification(route.owner, title, body, map[string]any{
@@ -196,8 +214,18 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 			} else {
 				parsers[pane] = parser
 			}
+		case "%session-changed":
+			n.mu.Lock()
+			group.revision++
+			if group.streams[stream.session] == stream && !stream.ready {
+				stream.ready = true
+				for terminal := range group.clients {
+					n.refreshCoverage(terminal)
+				}
+			}
+			n.mu.Unlock()
 		case "%layout-change", "%window-pane-changed", "%session-window-changed",
-			"%client-session-changed", "%client-detached", "%session-changed",
+			"%client-session-changed", "%client-detached",
 			"%sessions-changed", "%window-add", "%window-close",
 			"%unlinked-window-add", "%unlinked-window-close":
 			n.mu.Lock()
