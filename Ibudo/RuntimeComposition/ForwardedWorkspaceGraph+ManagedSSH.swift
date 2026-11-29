@@ -44,6 +44,9 @@ extension ForwardedWorkspaceGraph {
     let service = managedSSHService
     terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
+    terminalRuntimeRegistry.bindRemoteToolTransitionHandler { [weak self] pane, snapshot in
+      self?.tools.managedSnapshotChanged(pane, snapshot: snapshot)
+    }
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in
         workspaceStore

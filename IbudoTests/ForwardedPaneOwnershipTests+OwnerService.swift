@@ -49,6 +49,14 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var completedUploads: [Data] = []
   private let uploadID = "ffe71f9d-f67f-468a-8d99-4d577aacf454"
   static let helperID = "owner-copy-helper"
+  private var helperID = OwnerPaneService.helperID
+  private var toolSnapshot: RemoteToolSnapshotEvent?
+  private(set) var toolActions: [RemoteToolActionRequest] = []
+
+  func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
+    helperID = snapshot.address.remoteCapabilitySessionID
+    toolSnapshot = snapshot
+  }
   private let pauseCloseReply: Bool
   private let liveLayout: Bool
   private var closeReply: CheckedContinuation<Void, Never>?
@@ -187,8 +195,14 @@ actor OwnerPaneService: ServerServiceTransport {
         result = try snapshot(of: knownConnection(payload))
       case "ssh.tools.read":
         _ = try knownConnection(payload)
-        XCTAssertEqual(payload["sessionID"] as? String, Self.helperID)
-        result = ["comments": [] as [String]]
+        guard payload["sessionID"] as? String == helperID else {
+          throw ServerServiceError.staleIdentity
+        }
+        let read = ServerSSHToolRead(
+          snapshot: toolSnapshot, comments: [],
+          snapshotReceivedAt: Int64(Date().timeIntervalSince1970 * 1000),
+          snapshotAgeMilliseconds: 0)
+        result = try jsonObject(JSONEncoder().encode(read))
       case "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release":
         result = try upload(method, payload)
       case "ssh.exchange.begin":
@@ -259,6 +273,17 @@ actor OwnerPaneService: ServerServiceTransport {
           with: JSONEncoder().encode(
             SSHProfileReadResult.valid(profile)))
       ])
+    case "ssh.tools.action":
+      let resource = try knownConnection(input)
+      XCTAssertEqual(input["sessionID"] as? String, helperID)
+      let payload = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(input["payload"] as? String)))
+      let action = try JSONDecoder().decode(RemoteToolActionRequest.self, from: payload)
+      XCTAssertEqual(action.address.paneContentID, resource.terminalID)
+      XCTAssertEqual(action.address.remoteCapabilitySessionID, helperID)
+      toolActions.append(action)
+      return try JSONEncoder().encode(RemoteCapabilityFrame(
+        protocolVersion: 1, channel: .remoteTool, requestID: .init(rawValue: "tool-action"), sequence: 1,
+        messageKind: .response, payload: Data(#"{"status":"ok"}"#.utf8)))
     case "ssh.files.request":
       return try files(input)
     case "ssh.upload.home":
@@ -309,7 +334,7 @@ actor OwnerPaneService: ServerServiceTransport {
     ]
     if readyHelper || reportsCWD {
       var helper: [String: Any] = [
-        "generation": "helper-generation", "sessionID": Self.helperID, "state": "ready",
+        "generation": "helper-generation", "sessionID": helperID, "state": "ready",
         "capabilities": ["control", "filesystem.transport"],
       ]
       if reportsCWD {

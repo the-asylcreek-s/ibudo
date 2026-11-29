@@ -57,7 +57,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
       usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
-      fileRecords: index?.records ?? [], allowsViewerPaths: false)
+      fileRecords: index?.records ?? [], allowsViewerPaths: false,
+      forwardedNvimPayload: graph.tools.nvimFilePayload(in: captured))
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin,
       graph.actionContext(focusedWindowID: "main-window") == captured

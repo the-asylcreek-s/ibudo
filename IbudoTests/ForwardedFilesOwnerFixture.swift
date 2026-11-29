@@ -6,6 +6,7 @@ import XCTest
 actor FilesOwnerFixture: ServerServiceTransport {
   let identity: ServerIdentity
   let session: SessionPersistenceTransport
+  private let sshOwner: OwnerPaneService?
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
@@ -39,6 +40,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   }
 
   private var toolReplyEpoch: String?
+  private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
   var toolRequests: [String] { requests.filter { $0.hasPrefix("tools.") } }
 
@@ -46,17 +48,20 @@ actor FilesOwnerFixture: ServerServiceTransport {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
   }
 
+  func refuseToolOpen(_ path: String) { refusedToolPath = path }
+
   func replaceToolReplyEpoch(_ epoch: String) { toolReplyEpoch = epoch }
 
   init(
     replies: [SessionPersistenceTransport.Reply],
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
     files: [String: String] = [:], paused: Set<String> = [], failFirstSearch: Bool = false,
-    snippetTitle: String? = nil
+    snippetTitle: String? = nil, sshOwner: OwnerPaneService? = nil
   ) {
     self.identity = identity
     self.session = SessionPersistenceTransport(
       replies: replies, identity: identity, snippetTitle: snippetTitle)
+    self.sshOwner = sshOwner
     self.files = files
     self.paused = paused
     self.failFirstSearch = failFirstSearch
@@ -108,6 +113,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
     requests.append(method)
     if method.hasPrefix("tools.open.") {
       return try await exchangeToolOpen(method, call: call)
+    }
+    if let sshOwner, method == "server.info" || method.hasPrefix("ssh.") {
+      return try await sshOwner.exchange(request, timeout: timeout)
     }
     if method.hasPrefix("tools.") {
       return try exchangeTool(method, call: call)
@@ -295,6 +303,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
         RemoteToolActionRequest.self, from: JSONSerialization.data(withJSONObject: action))
       XCTAssertEqual(terminal, decoded.address.paneContentID)
       XCTAssertEqual(payload["incarnation"] as? String, decoded.address.remoteCapabilitySessionID)
+      if let refusedToolPath, decoded.absoluteRemotePath == refusedToolPath {
+        throw ServerServiceError.remote(code: "untrusted_remote_path", message: "")
+      }
       toolActions.append(decoded)
       result = [:]
     default:

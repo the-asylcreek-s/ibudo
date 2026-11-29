@@ -116,6 +116,19 @@ struct RemoteToolPaletteContextSwiftPMTests {
         == ActionContextSnapshot())
   }
 
+  @Test func unopenedFileIsAcceptedOnlyForHostTerminal() {
+    let snapshot = snapshot(at: openedAt)
+    let request = openRequest("/remote/unopened")
+    let ssh = context(snapshot: snapshot)
+    #expect(RemoteToolActions.action(request, context: ssh, now: openedAt) == nil)
+
+    let host = context(snapshot: snapshot, paneKind: .terminal)
+    let action = RemoteToolActions.action(request, context: host, now: openedAt, paneKind: .terminal)
+    #expect(action?.absoluteRemotePath == "/remote/unopened")
+    #expect(action?.openMode == .currentWindow)
+    #expect(RemoteToolActions.action(openRequest("relative"), context: host, now: openedAt, paneKind: .terminal) == nil)
+  }
+
   private func openRequest(_ path: String) -> ActionRequest {
     ActionRequest(
       id: RemoteToolActions.openNvim,
@@ -143,10 +156,12 @@ struct RemoteToolPaletteContextSwiftPMTests {
       address: session, revision: revision, registrations: [registration], receivedAt: date)
   }
 
-  private func context(snapshot: RemoteToolProviderSnapshot) -> ActionContextSnapshot {
+  private func context(
+    snapshot: RemoteToolProviderSnapshot, paneKind: PaneKind = .sshTerminal
+  ) -> ActionContextSnapshot {
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: "workspace", workspaceTabID: "tab",
-      paneContentID: "pane", paneKind: .sshTerminal, resolvedAt: openedAt, remoteTools: snapshot,
+      paneContentID: "pane", paneKind: paneKind, resolvedAt: openedAt, remoteTools: snapshot,
       cwdSource: .nvimPlugin)
     return ActionContextSnapshot(
       focusedWindowID: "captured-window",
@@ -156,7 +171,7 @@ struct RemoteToolPaletteContextSwiftPMTests {
         id: "browser", index: 1, kind: .browser, title: "browser"),
       selectedPane: PaneActionContext(id: "browser", index: 1, kind: .browser, title: "browser"),
       deliveryTargetPane: PaneActionContext(
-        id: "pane", index: 0, kind: .sshTerminal, title: "SSH",
+        id: "pane", index: 0, kind: paneKind, title: "Terminal",
         remoteCWD: "/captured-cwd", resolvedTerminalContext: resolved), composerFocused: true)
   }
 }
