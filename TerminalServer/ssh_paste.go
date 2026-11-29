@@ -13,6 +13,7 @@ import (
 type sshPasteDirectory struct {
 	mu        sync.Mutex
 	sessionID string
+	// Mutations hold both locks. Teardown reads under server.mu alone.
 	directory string
 	completed string
 	finished  time.Time
@@ -56,6 +57,10 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 		entry.mu.Lock()
 		defer entry.mu.Unlock()
 		s.mu.Lock()
+		if c.snapshot.State != sshConnected {
+			s.mu.Unlock()
+			return nil, "helper_unavailable"
+		}
 		active := 0
 		for _, paste := range c.pastes {
 			if paste.completed == "" {
@@ -80,7 +85,9 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 			remove()
 			return nil, "transfer_failed"
 		}
+		s.mu.Lock()
 		entry.directory = path
+		s.mu.Unlock()
 		// Uploads have no total-duration limit. Retain cleanup authority until
 		// explicit completion or connection teardown, including viewer loss.
 		_, current, _, code := h.transferSession(ref)
@@ -114,16 +121,17 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 			}
 			return sshPasteResult{ID: request.ID}, ""
 		}
-		if method == "ssh.paste.cleanup" && entry.directory != "" {
-			if !validSSHPastePath(entry.directory, request.ID) {
+		path := entry.directory
+		if method == "ssh.paste.cleanup" && path != "" {
+			if !validSSHPastePath(path, request.ID) {
 				return nil, "invalid_request"
 			}
-			if _, err := run(ctx, c.profile, directory, "rm -rf -- "+sshPasteQuote(entry.directory), nil); err != nil {
+			if _, err := run(ctx, c.profile, directory, "rm -rf -- "+sshPasteQuote(path), nil); err != nil {
 				return nil, "transfer_failed"
 			}
 		}
-		entry.directory = ""
 		s.mu.Lock()
+		entry.directory = ""
 		entry.completed = method
 		entry.finished = time.Now()
 		// Keep a bounded set of acknowledgements. Eviction cannot discard an
