@@ -267,6 +267,9 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		}
 		if reset != nil {
 			h.sessionResets++
+			h.pruneComposerTabs(nil)
+		} else if replacement != nil {
+			h.pruneComposerTabs(replacement.Snapshot.WorkspaceTabs)
 		}
 		if replacement != nil || reset != nil {
 			h.sessionCounter++

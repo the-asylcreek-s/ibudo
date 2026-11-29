@@ -13,10 +13,14 @@ const hostRequestLimit = 64 * 1024
 const hostUploadRequestLimit = 2 * 1024 * 1024
 
 func hostRequestSizeLimit(method string) int {
-	if method == "files.upload.append" {
+	switch method {
+	case "files.upload.append":
 		return hostUploadRequestLimit
+	case "composer.add":
+		return 1 << 20
+	default:
+		return hostRequestLimit
 	}
-	return hostRequestLimit
 }
 
 // Service replies bypass viewer queues. Only a fresh connection can enter here.
