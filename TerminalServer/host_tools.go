@@ -19,14 +19,20 @@ func discoverHostTools() map[string]string {
 	discovery := make(map[string]string, 2)
 	for _, name := range []string{"tmux", "nvim"} {
 		discovery[name] = "missing"
-		for _, executable := range []string{name, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name} {
-			if _, err := exec.LookPath(executable); err == nil {
-				discovery[name] = "found"
-				break
-			}
+		if findHostTool(name) != "" {
+			discovery[name] = "found"
 		}
 	}
 	return discovery
+}
+
+func findHostTool(name string) string {
+	for _, candidate := range []string{name, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name} {
+		if executable, err := exec.LookPath(candidate); err == nil {
+			return executable
+		}
+	}
+	return ""
 }
 
 func (h *hostServices) toolSession(id string) *hosttools.Session {

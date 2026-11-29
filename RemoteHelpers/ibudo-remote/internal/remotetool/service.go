@@ -44,6 +44,8 @@ type Service struct {
 	done           chan struct{}
 	closeOnce      sync.Once
 	forwardComment func(Request) (any, error)
+	hostTmuxTTY    string
+	observeTmux    func([]HostTmuxClient)
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -90,6 +92,7 @@ func (s *Service) Close() {
 		defer s.mu.Unlock()
 		s.configured = false
 		s.entries = map[string]*entry{}
+		s.publishHostTmuxClients()
 	})
 }
 func token() string {
@@ -132,6 +135,7 @@ func (s *Service) publish() Snapshot {
 	if s.enqueue != nil && !s.enqueue(v) {
 		s.entries = map[string]*entry{}
 	}
+	s.publishHostTmuxClients()
 	return v
 }
 func (s *Service) expire() {

@@ -65,6 +65,7 @@ func (a *hostActivity) health() hostActivityHealth {
 var errActivityConflict = errors.New("activity_conflict")
 var errActivityInvalid = errors.New("activity_invalid")
 var activityCode = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,192}$`)
+var activityTmuxPaneID = regexp.MustCompile(`^%[0-9]{1,10}$`)
 
 func (a *hostActivity) recordFailure(err error) {
 	a.failureCount++
@@ -243,6 +244,10 @@ func safeHostActivityMetadata(input map[string]any) map[string]any {
 			if text, ok := value.(string); ok && activityCode.MatchString(text) {
 				output[key] = text
 			}
+		case "tmux_pane_id":
+			if text, ok := value.(string); ok && activityTmuxPaneID.MatchString(text) {
+				output[key] = text
+			}
 		case "exit_code", "signal", "bytes", "byte_count", "file_count", "count", "limit", "duration_ms", "http_status":
 			switch number := value.(type) {
 			case int:
@@ -254,7 +259,7 @@ func safeHostActivityMetadata(input map[string]any) map[string]any {
 					output[key] = number
 				}
 			}
-		case "did_start", "dispatched", "cancelled", "timed_out", "uncertain":
+		case "did_start", "dispatched", "cancelled", "timed_out", "uncertain", "active":
 			if flag, ok := value.(bool); ok {
 				output[key] = flag
 			}
