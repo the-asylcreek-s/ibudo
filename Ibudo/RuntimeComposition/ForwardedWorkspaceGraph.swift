@@ -299,6 +299,7 @@ final class ForwardedWorkspaceGraph {
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
+      retryPendingTerminalNotifications()
       panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
       git?.scheduleReconcile()
       files.reconcile()
@@ -698,6 +699,7 @@ final class ForwardedWorkspaceGraph {
           snapshot, to: tabID, appendingPaneContent: pane)
         if case .applied = result {
           if let pane, pane.kind == .terminal { terminalBootstrap.prepare(pane, in: tabID) }
+          retryPendingTerminalNotifications()
           sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.layout.geometry")
         }
         return result
@@ -840,7 +842,12 @@ final class ForwardedWorkspaceGraph {
     surfaceRegistry.unregisterMissing(activeTabIDs: [])
   }
 
+  func retryPendingTerminalNotifications() {
+    terminalMetadata.retryPendingNotifications()
+  }
+
   func refreshProjection() {
+    retryPendingTerminalNotifications()
     projection.refresh()
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
   }

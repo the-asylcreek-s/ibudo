@@ -107,7 +107,7 @@ public actor ServerActivityService {
   /// The caller owns observation lifetime. Cancellation stops paging, delivery, and polling.
   public func observeHistory(
     limit: Int, filter: ActivityEventFilter = ActivityEventFilter(),
-    includingEventID: String? = nil, eventType: String? = nil,
+    includingEventID: String? = nil, eventType: String? = nil, includeUnchanged: Bool = false,
     receive: @Sendable ([ActivityEventRecord]) async -> Void
   ) async throws {
     var previous: [ActivityEventRecord]?
@@ -124,7 +124,7 @@ public actor ServerActivityService {
           limit: limit, filter: filter, includingEventID: includingEventID, eventType: eventType)
       }
       try Task.checkCancellation()
-      if previous != result.value {
+      if includeUnchanged || previous != result.value {
         await receive(result.value)
         previous = result.value
       }

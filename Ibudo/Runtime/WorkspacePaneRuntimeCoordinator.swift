@@ -635,6 +635,7 @@ extension IbudoRuntime {
   }
 
   func refreshActionContextProjectionWithoutCommandPaletteRefresh() {
+    terminalMetadataCoordinator.retryPendingNotifications()
     workspaceProjectionInvalidationObserver?()
     scheduleFileTreeRuntimeReconcile()
     scheduleGitFocusedRepoRuntimeReconcile()

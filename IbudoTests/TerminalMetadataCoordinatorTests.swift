@@ -451,13 +451,75 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     ) else { return XCTFail("Expected a managed SSH pane") }
     let resource = OwnerPaneService.persistedResource(owner: owner.identity)
     XCTAssertNotEqual(sshPane.rawValue, resource.terminalID)
-    XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: sshPane))
     await owner.addNotification("managed", terminal: resource.terminalID, active: false)
     try await waitForActivity(owner, 5)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: sshPane), 0)
+    XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: sshPane))
+    runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
     XCTAssertEqual(coordinator.unreadNotificationCount(for: sshPane), 1)
+
+    let latePane: PaneContentID = "late-activity-pane"
+    await owner.addNotification("early-local", terminal: latePane.rawValue, active: false)
+    try await waitForActivity(owner, 6)
+    XCTAssertEqual(store.createLocalTerminalPane(paneID: latePane), .created(latePane))
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: latePane), 0)
+    await owner.invalidateActivity()
+    try await waitForActivity(owner, 7)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: latePane), 1)
 
     let rows = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertFalse(rows.contains { $0.draft.eventType == "terminal.notification" })
+  }
+
+  func testForwardedNotificationWaitsForOwnerLayout() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let owner = OwnerPaneService(rows: rows, liveLayout: true)
+    let client = ServerServiceClient(transport: owner)
+    let handshake = try await client.handshake()
+    let loaded = try await ServerSessionService.loadForwarded(
+      client: client, handshake: handshake, expectedEpoch: owner.identity.epoch)
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let graph = try ForwardedWorkspaceGraph(
+      handshake: handshake, service: loaded.service, layout: loaded.layout.value,
+      viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      adapter: RecordingMetadataTerminalRuntimeAdapter(),
+      onWriteFailure: { XCTFail("Layout write failed: \($0)") }, onReconnect: {})
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    graph.observeLayout(loaded: loaded.layout, isCurrent: { true }, reload: {
+      XCTFail("Layout observation failed: \($0)")
+    })
+    let pane: PaneContentID = "late-pane"
+    try await waitForActivity(owner, 1)
+    await owner.addNotification("early", terminal: pane.rawValue, active: false)
+    try await waitForActivity(owner, 2)
+    XCTAssertNil(graph.workspaceStore.workspace(containingPaneContentID: pane))
+
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/owner")
+      .plan(from: rows, restoreOnStartup: .lastSession)
+    let peer = WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+      selectedWorkspaceID: graph.workspaceStore.selectedWorkspaceID)
+    XCTAssertEqual(peer.selectedTabStore.createLocalTerminalPane(paneID: pane), .created(pane))
+    let peerRows = try SessionSnapshotProjection().snapshot(
+      from: peer, selectedWindowID: SessionRestoreFixture.windowID, now: rows.updatedAt)
+    await owner.layout.setReplies([])
+    await owner.layout.publishLayout(.layout("peer", .init(rows: peerRows), resetCounter: 0))
+    for _ in 0..<200 {
+      if graph.workspaceStore.workspace(containingPaneContentID: pane) != nil { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(surface.tabID(for: pane))
+    XCTAssertEqual(surface.controller.tab(tab)?.showsNotificationBadge, true)
+    XCTAssertEqual(
+      graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+
+    await owner.addNotification("next-refresh", terminal: "pane-b")
+    try await waitForActivity(owner, 3)
+    XCTAssertEqual(
+      graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
   }
 
   private func waitForActivity(_ owner: OwnerPaneService, _ count: Int) async throws {

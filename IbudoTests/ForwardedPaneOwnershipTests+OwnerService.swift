@@ -115,6 +115,8 @@ actor OwnerPaneService: ServerServiceTransport {
     ]
   }
 
+  func invalidateActivity() { activityRevision += 1 }
+
   func addNotification(
     _ id: String, terminal: String, active: Bool? = nil, body: String = "Finished"
   ) {
