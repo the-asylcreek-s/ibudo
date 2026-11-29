@@ -291,7 +291,8 @@ final class ForwardedWorkspaceGraph {
         rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
         defaultTerminalCWD: handshake.info.home, isGraphActive: isDisplayed,
         savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
-        savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles)
+        savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
+        savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }

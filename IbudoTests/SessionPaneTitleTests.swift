@@ -19,6 +19,50 @@ final class SessionPaneTitleTests: XCTestCase {
     XCTAssertEqual(restored.userTitleOverride, "Named Tab")
   }
 
+  func testPassiveInstallUsesPeerWorkspaceTabRenameAndClear() throws {
+    let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
+    let tabs = store.selectedTabStore
+    let tabID = tabs.selectedTabID
+    let oldRows = try snapshot(store)
+    XCTAssertTrue(SessionViewStateRows.workspaceTabTitles(in: oldRows).isEmpty)
+    XCTAssertNil(try restorePlan(from: oldRows).tabs.first?.userTitleOverride)
+
+    XCTAssertEqual(tabs.renameTab(tabID, title: "Peer title"), .renamed(tabID))
+    let peerRows = try snapshot(store)
+    XCTAssertTrue(tabs.clearTabTitle(tabID))
+    try install(peerRows, in: store)
+    XCTAssertEqual(tabs.selectedTab?.userTitleOverride, "Peer title")
+
+    try install(
+      oldRows, in: store,
+      savedWorkspaceTabTitles: SessionViewStateRows.workspaceTabTitles(in: peerRows))
+    XCTAssertNil(tabs.selectedTab?.userTitleOverride)
+  }
+
+  func testPassiveInstallKeepsUnsavedLocalWorkspaceTabRenameAndClear() throws {
+    let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
+    let tabs = store.selectedTabStore
+    let tabID = tabs.selectedTabID
+    XCTAssertEqual(tabs.renameTab(tabID, title: "Peer title"), .renamed(tabID))
+    let peerRows = try snapshot(store)
+    XCTAssertEqual(tabs.renameTab(tabID, title: "Saved title"), .renamed(tabID))
+    let savedRows = try snapshot(store)
+    XCTAssertEqual(tabs.renameTab(tabID, title: "Local title"), .renamed(tabID))
+
+    try install(
+      peerRows, in: store,
+      savedWorkspaceTabTitles: SessionViewStateRows.workspaceTabTitles(in: savedRows))
+    XCTAssertEqual(tabs.selectedTab?.userTitleOverride, "Local title")
+    XCTAssertTrue(tabs.clearTabTitle(tabID))
+
+    let baseline = try SessionViewStateRows.sharedContent(
+      snapshot(store), workspaceTabTitles: SessionViewStateRows.workspaceTabTitles(in: peerRows))
+    try install(
+      savedRows, in: store,
+      savedWorkspaceTabTitles: SessionViewStateRows.workspaceTabTitles(in: baseline))
+    XCTAssertNil(tabs.selectedTab?.userTitleOverride)
+  }
+
   func testSnapshotStoresManualTitleAndOmitsItAfterClear() throws {
     let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
     let tabs = store.selectedTabStore
@@ -140,7 +184,8 @@ final class SessionPaneTitleTests: XCTestCase {
 
   private func install(
     _ rows: SessionRowSnapshot, in store: WorkspaceStore,
-    savedPaneTitles: [PaneContentID: String] = [:]
+    savedPaneTitles: [PaneContentID: String] = [:],
+    savedWorkspaceTabTitles: [WorkspaceTabID: String] = [:]
   ) throws {
     let plan = try restorePlan(from: SessionViewStateRows.stripped(rows))
     let workspace = try XCTUnwrap(plan.workspaces.first)
@@ -150,6 +195,7 @@ final class SessionPaneTitleTests: XCTestCase {
           id: workspace.id, displayIndex: workspace.displayIndex, name: workspace.name,
           isDefault: workspace.isDefault, selectedTabID: try XCTUnwrap(workspace.selectedTabID),
           tabs: workspace.tabs, createdAt: workspace.createdAt, updatedAt: workspace.updatedAt)
-      ], savedPaneTitles: savedPaneTitles, now: now)
+      ], savedPaneTitles: savedPaneTitles, savedWorkspaceTabTitles: savedWorkspaceTabTitles,
+      now: now)
   }
 }

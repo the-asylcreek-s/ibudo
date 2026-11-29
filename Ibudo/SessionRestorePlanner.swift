@@ -132,7 +132,7 @@ struct SessionRestorePlanner {
     return WorkspaceTabRecord(
       id: tab.id,
       displayIndex: displayIndex,
-      userTitleOverride: nil,
+      userTitleOverride: tab.payload.titleOverride,
       fallbackTitle: tabFallbackTitle(displayIndex: displayIndex),
       layoutState: layoutState,
       paneContents: paneRecords,

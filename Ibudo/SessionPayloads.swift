@@ -147,6 +147,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
   var workspaceID: String
   var workspaceTabID: String
   var generatedTitle: String
+  var titleOverride: String?
   var lastProgramTitle: String?
   var selectedPaneContentID: String?
   var lastFocusedTerminalLikePaneContentID: String?
@@ -160,6 +161,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     case workspaceID
     case workspaceTabID
     case generatedTitle
+    case titleOverride
     case lastProgramTitle
     case selectedPaneContentID
     case legacyFocusedPaneContentID = "focusedPaneContentID"
@@ -175,6 +177,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     workspaceID: String,
     workspaceTabID: String,
     generatedTitle: String,
+    titleOverride: String? = nil,
     lastProgramTitle: String?,
     selectedPaneContentID: String?,
     lastFocusedTerminalLikePaneContentID: String?,
@@ -187,6 +190,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     self.generatedTitle = generatedTitle
+    self.titleOverride = titleOverride
     self.lastProgramTitle = lastProgramTitle
     self.selectedPaneContentID = selectedPaneContentID
     self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
@@ -201,6 +205,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
       workspaceID: workspaceID,
       workspaceTabID: tab.id.rawValue,
       generatedTitle: tab.fallbackTitle,
+      titleOverride: tab.userTitleOverride,
       lastProgramTitle: tab.paneContents.first { $0.id == tab.focusState.selectedPaneContentID }?
         .terminalContext?.titleMetadata.programTitle,
       selectedPaneContentID: tab.focusState.selectedPaneContentID?.rawValue,
@@ -219,6 +224,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     workspaceID = try container.decode(String.self, forKey: .workspaceID)
     workspaceTabID = try container.decode(String.self, forKey: .workspaceTabID)
     generatedTitle = try container.decode(String.self, forKey: .generatedTitle)
+    titleOverride = try container.decodeIfPresent(String.self, forKey: .titleOverride)
     lastProgramTitle = try container.decodeIfPresent(String.self, forKey: .lastProgramTitle)
     selectedPaneContentID =
       try container.decodeIfPresent(String.self, forKey: .selectedPaneContentID)
@@ -239,6 +245,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     try container.encode(workspaceID, forKey: .workspaceID)
     try container.encode(workspaceTabID, forKey: .workspaceTabID)
     try container.encode(generatedTitle, forKey: .generatedTitle)
+    try container.encodeIfPresent(titleOverride, forKey: .titleOverride)
     try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
     try container.encodeIfPresent(selectedPaneContentID, forKey: .selectedPaneContentID)
     try container.encodeIfPresent(
@@ -257,6 +264,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
   var workspaceID: String
   var workspaceTabID: String
   var generatedTitle: String
+  var titleOverride: String?
   var lastProgramTitle: String?
   var selectedPaneContentID: String?
   var lastFocusedTerminalLikePaneContentID: String?
@@ -270,6 +278,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     case workspaceID
     case workspaceTabID
     case generatedTitle
+    case titleOverride
     case lastProgramTitle
     case selectedPaneContentID
     case legacyFocusedPaneContentID = "focusedPaneContentID"
@@ -285,6 +294,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     workspaceID: String,
     workspaceTabID: String,
     generatedTitle: String,
+    titleOverride: String? = nil,
     lastProgramTitle: String?,
     selectedPaneContentID: String?,
     lastFocusedTerminalLikePaneContentID: String?,
@@ -297,6 +307,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     self.generatedTitle = generatedTitle
+    self.titleOverride = titleOverride
     self.lastProgramTitle = lastProgramTitle
     self.selectedPaneContentID = selectedPaneContentID
     self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
@@ -311,6 +322,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
       workspaceID: workspaceID,
       workspaceTabID: payload.workspaceTabID,
       generatedTitle: payload.generatedTitle,
+      titleOverride: payload.titleOverride,
       lastProgramTitle: payload.lastProgramTitle,
       selectedPaneContentID: payload.selectedPaneContentID,
       lastFocusedTerminalLikePaneContentID: payload.lastFocusedTerminalLikePaneContentID,
@@ -327,6 +339,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     workspaceID = try container.decode(String.self, forKey: .workspaceID)
     workspaceTabID = try container.decode(String.self, forKey: .workspaceTabID)
     generatedTitle = try container.decode(String.self, forKey: .generatedTitle)
+    titleOverride = try container.decodeIfPresent(String.self, forKey: .titleOverride)
     lastProgramTitle = try container.decodeIfPresent(String.self, forKey: .lastProgramTitle)
     selectedPaneContentID =
       try container.decodeIfPresent(String.self, forKey: .selectedPaneContentID)
@@ -347,6 +360,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     try container.encode(workspaceID, forKey: .workspaceID)
     try container.encode(workspaceTabID, forKey: .workspaceTabID)
     try container.encode(generatedTitle, forKey: .generatedTitle)
+    try container.encodeIfPresent(titleOverride, forKey: .titleOverride)
     try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
     try container.encodeIfPresent(selectedPaneContentID, forKey: .selectedPaneContentID)
     try container.encodeIfPresent(

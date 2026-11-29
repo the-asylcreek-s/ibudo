@@ -156,13 +156,23 @@ enum SessionViewStateRows {
     return titles
   }
 
+  static func workspaceTabTitles(in rows: SessionRowSnapshot) -> [WorkspaceTabID: String] {
+    var titles: [WorkspaceTabID: String] = [:]
+    for row in rows.workspaceTabs {
+      let payload = (try? JSONSerialization.jsonObject(with: Data(row.payload.utf8))) as? JSON
+      titles[WorkspaceTabID(row.id)] = payload?["titleOverride"] as? String
+    }
+    return titles
+  }
+
   static func sharedContent(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    paneTitles: [PaneContentID: String]? = nil
+    paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = try applying(
       nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
-      terminalDirectories: terminalDirectories, paneTitles: paneTitles)
+      terminalDirectories: terminalDirectories, paneTitles: paneTitles,
+      workspaceTabTitles: workspaceTabTitles)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
     result.workspaceTabs.sort { $0.id < $1.id }
@@ -174,7 +184,7 @@ enum SessionViewStateRows {
   private static func applying(
     _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
     terminalDirectories: [PaneContentID: String]? = nil,
-    paneTitles: [PaneContentID: String]? = nil
+    paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil
   ) throws -> SessionRowSnapshot {
     var result = rows
     let workspacesByWindow = Dictionary(grouping: rows.workspaces, by: \.windowID)
@@ -244,6 +254,9 @@ enum SessionViewStateRows {
         versions: [1: SessionWorkspaceTabPayloadV1.self, 2: SessionWorkspaceTabPayloadV2.self],
         recovering: state != nil, comparing: comparing
       ) { json in
+        if let workspaceTabTitles {
+          json["titleOverride"] = workspaceTabTitles[WorkspaceTabID(row.id)]
+        }
         json["focusedPaneContentID"] = nil
         json["selectedPaneContentID"] = view?.selectedPaneID.flatMap {
           paneIDs.contains($0) ? $0 : nil

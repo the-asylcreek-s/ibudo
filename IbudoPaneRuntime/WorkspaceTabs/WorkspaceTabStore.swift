@@ -142,7 +142,7 @@ public final class WorkspaceTabStore {
 
   internal func installRestoredTabs(
     _ records: [WorkspaceTabRecord], savedTerminalDirectories: [PaneContentID: String],
-    savedPaneTitles: [PaneContentID: String]
+    savedPaneTitles: [PaneContentID: String], savedWorkspaceTabTitles: [WorkspaceTabID: String]
   ) {
     precondition(!records.isEmpty)
     let incomingIDs = Set(records.map(\.id))
@@ -158,7 +158,8 @@ public final class WorkspaceTabStore {
       guard let previous = existing[record.id] else { return record }
       return preservingPresentation(
         of: previous, in: record, savedTerminalDirectories: savedTerminalDirectories,
-        savedPaneTitles: savedPaneTitles)
+        savedPaneTitles: savedPaneTitles,
+        savedWorkspaceTabTitle: savedWorkspaceTabTitles[record.id])
     }
     let sshIDs = Set(tabs.flatMap(\.paneContents).filter { $0.kind == .sshTerminal }.map(\.id))
     sshRemoteCapabilityGenerations = sshRemoteCapabilityGenerations.filter { sshIDs.contains($0.key) }
@@ -171,14 +172,16 @@ public final class WorkspaceTabStore {
 
   private func preservingPresentation(
     of previous: WorkspaceTabRecord, in record: WorkspaceTabRecord,
-    savedTerminalDirectories: [PaneContentID: String], savedPaneTitles: [PaneContentID: String]
+    savedTerminalDirectories: [PaneContentID: String], savedPaneTitles: [PaneContentID: String],
+    savedWorkspaceTabTitle: String?
   ) -> WorkspaceTabRecord {
     var tab = record
     tab.composerState = previous.composerState
     tab.sidebarState = previous.sidebarState
 
-    // The current session payload omits manual title overrides.
-    tab.userTitleOverride = record.userTitleOverride ?? previous.userTitleOverride
+    if previous.userTitleOverride != savedWorkspaceTabTitle {
+      tab.userTitleOverride = previous.userTitleOverride
+    }
     let previousPanes = Dictionary(uniqueKeysWithValues: previous.paneContents.map { ($0.id, $0) })
     let survivingIDs = Set(tab.paneContents.filter { previousPanes[$0.id]?.kind == $0.kind }.map(\.id))
     for index in tab.paneContents.indices {
@@ -307,6 +310,14 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
     lifecycleRecorder?.recordRename(tabID: id)
     return .renamed(id)
+  }
+
+  @discardableResult
+  public func clearTabTitle(_ id: WorkspaceTabID, now: Date = Date()) -> Bool {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else { return false }
+    tabs[index].userTitleOverride = nil
+    tabs[index].updatedAt = now
+    return true
   }
 
   @discardableResult
