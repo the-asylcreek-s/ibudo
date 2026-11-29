@@ -278,6 +278,7 @@ public struct GitHubMergePullRequestFormView: View {
 
       Spacer(minLength: 0)
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .toggleStyle(.checkbox)
     .padding(AppChromeStyle.innerPadding)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -308,6 +309,7 @@ public struct GitHubMergePullRequestFormView: View {
           .accessibilityIdentifier("github-merge-submit")
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(AppChromeStyle.innerPadding)
   }
 }

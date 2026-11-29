@@ -126,7 +126,7 @@ struct TabItemView: View {
         .onChange(of: tab.icon) { _ in updateGlobeFallback() }
 
         Text(tab.title)
-          .font(.system(size: appearance.tabTitleFontSize))
+          .font(appearance.tabFont(size: appearance.tabTitleFontSize))
           .lineLimit(1)
           .foregroundStyle(
             isSelected
@@ -137,7 +137,7 @@ struct TabItemView: View {
 
         if let badge = tab.leadingBadge {
           Text(badge)
-            .font(.system(size: appearance.tabTitleFontSize, weight: .semibold))
+            .font(appearance.tabFont(size: appearance.tabTitleFontSize, weight: .semibold))
             .lineLimit(1)
             .foregroundStyle(Color(red: 0.92, green: 0.84, blue: 0.65))
             .padding(.horizontal, 5)
@@ -262,7 +262,7 @@ struct TabItemView: View {
   }
 
   private func shortcutHintWidth(for label: String) -> CGFloat {
-    let font = NSFont.systemFont(ofSize: accessoryFontSize, weight: .semibold)
+    let font = appearance.tabNSFont(size: accessoryFontSize, weight: .semibold)
     let textWidth = (label as NSString).size(withAttributes: [.font: font]).width
     return ceil(textWidth) + 8
   }
@@ -272,7 +272,9 @@ struct TabItemView: View {
     ZStack(alignment: .center) {
       if let shortcutHintLabel {
         Text(shortcutHintLabel)
-          .font(.system(size: accessoryFontSize, weight: .semibold, design: .rounded))
+          .font(
+            appearance.tabFont(
+              size: accessoryFontSize, weight: .semibold, fallbackDesign: .rounded))
           .monospacedDigit()
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)

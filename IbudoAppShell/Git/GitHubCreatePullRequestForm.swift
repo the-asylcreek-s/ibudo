@@ -474,6 +474,7 @@ public struct GitHubCreatePullRequestFormView: View {
         .accessibilityIdentifier("github-create-base")
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(AppChromeStyle.innerPadding)
   }
 
@@ -510,6 +511,7 @@ public struct GitHubCreatePullRequestFormView: View {
       .padding(AppChromeStyle.innerPadding)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .disabled(state.isPending)
   }
 
@@ -562,6 +564,7 @@ public struct GitHubCreatePullRequestFormView: View {
         .disabled(state.isPending || !state.canSubmit)
         .accessibilityIdentifier("github-create-submit")
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(AppChromeStyle.innerPadding)
   }
 

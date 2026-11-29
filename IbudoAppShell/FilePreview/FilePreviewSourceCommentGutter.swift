@@ -514,7 +514,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
       return
     }
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+      .font: IbudoTheme.uiFont(size: 13, weight: .medium),
       .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.76),
     ]
     let label = "+" as NSString

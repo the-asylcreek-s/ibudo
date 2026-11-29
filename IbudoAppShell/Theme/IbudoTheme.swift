@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum IbudoTheme {
+public enum IbudoTheme {
   static let name = "Gruvbox"
   static let backgroundHex = "#1d2021"
   static let foregroundHex = "#ebdbb2"
@@ -29,8 +29,8 @@ enum IbudoTheme {
   ]
   static let accentHex = paletteHex(at: 4)
   static let selectedTextHex = paletteHex(at: 11)
-  static let uiFontName = "Maple Mono"
-  static let codeFontName = "Maple Mono"
+  public static let uiFontName = "Maple Mono"
+  public static let codeFontName = "Maple Mono"
   static let translucentSidebarEnabled = true
   static let contrastReference = 60
   @MainActor static var backgroundOpacity: Double { AppAppearanceState.shared.opacity }
@@ -56,15 +56,15 @@ enum IbudoTheme {
     background.opacity(backgroundOpacity)
   }
 
-  static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+  public static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
     font(named: uiFontName, size: size, weight: weight)
   }
 
-  static func codeFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+  public static func codeFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
     font(named: codeFontName, size: size, weight: weight)
   }
 
-  static func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+  public static func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
     if NSFont(name: uiFontName, size: size) != nil {
       return .custom(uiFontName, size: size).weight(weight)
     }

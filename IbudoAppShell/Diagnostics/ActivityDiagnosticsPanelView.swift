@@ -43,13 +43,17 @@ struct ActivityDiagnosticsPanelView: View {
           DisclosureGroup("Recording health") {
             ForEach(
               ActivityDiagnosticsReportFormatter.ownerRecording(controller.ownerHealth), id: \.self
-            ) { Text($0).font(.caption).frame(maxWidth: .infinity, alignment: .leading) }
+            ) {
+              Text($0).font(AppChromeStyle.bodyFont(size: 11)).frame(
+                maxWidth: .infinity, alignment: .leading)
+            }
           }
           .task(id: controller.eventRequest) { await controller.refreshOwnerHealth() }
         }
         ActivityHistoryView(controller: controller)
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(12)
     .accessibilityIdentifier("activity.panel")
     .onAppear { controller.openActivity() }
@@ -63,7 +67,7 @@ struct ActivityDiagnosticsPanelView: View {
   private func diagnostics(_ controller: ActivityDiagnosticsPanelController) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("Diagnostics").font(.headline)
+        Text("Diagnostics").font(AppChromeStyle.titleFont(size: 13))
         Spacer()
         Button("Refresh", systemImage: "arrow.clockwise") {
           refreshTask?.cancel()
@@ -78,14 +82,16 @@ struct ActivityDiagnosticsPanelView: View {
           .accessibilityIdentifier("diagnostics.copy")
           .help("Copy report")
       }
-      Text("App-wide diagnostics").font(.caption).foregroundStyle(.secondary)
+      Text("App-wide diagnostics").font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
+        .secondary)
       if controller.isRefreshing { ProgressView("Reading diagnostics…").controlSize(.small) }
       if let message = controller.message {
-        Text(message).font(.caption).accessibilityIdentifier("diagnostics.feedback")
+        Text(message).font(AppChromeStyle.bodyFont(size: 11)).accessibilityIdentifier(
+          "diagnostics.feedback")
       }
       if let snapshot = controller.snapshot {
         Text("Captured \(snapshot.capturedAt.formatted(date: .abbreviated, time: .standard))")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
         ScrollView {
           VStack(alignment: .leading, spacing: 14) {
             ForEach(ActivityDiagnosticsReportFormatter.sections(snapshot), id: \.title) { section in
@@ -112,7 +118,8 @@ private struct ActivityDiagnosticsSectionView: View {
     DisclosureGroup(section.title, isExpanded: $expanded) {
       VStack(alignment: .leading, spacing: 5) {
         ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
-          Text(line).font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading)
+          Text(line).font(AppChromeStyle.bodyFont(size: 11)).frame(
+            maxWidth: .infinity, alignment: .leading)
         }
       }
       .textSelection(.enabled)

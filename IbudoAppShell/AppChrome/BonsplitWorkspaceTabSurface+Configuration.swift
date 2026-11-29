@@ -18,6 +18,7 @@ extension BonsplitWorkspaceTabSurface {
     var appearance = BonsplitConfiguration.Appearance(
       tabBarHeight: 33,
       tabTitleFontSize: 11,
+      tabTitleFontName: IbudoTheme.uiFontName,
       animationDuration: 0.15,
       enableAnimations: false,
       chromeColors: .init(

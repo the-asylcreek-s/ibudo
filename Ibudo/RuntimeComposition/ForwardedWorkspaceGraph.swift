@@ -657,7 +657,10 @@ final class ForwardedWorkspaceGraph {
     }
 
     let placeholder: (PaneContentRenderRequest) -> AnyView = { _ in
-      AnyView(Text(Self.unsupportedAction.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
+      AnyView(
+        Text(Self.unsupportedAction.reason)
+          .font(IbudoTheme.swiftUIFont(size: 12))
+          .frame(maxWidth: .infinity, maxHeight: .infinity))
     }
     let renderChanges: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
       guard let self else { return AnyView(EmptyView()) }
@@ -665,7 +668,10 @@ final class ForwardedWorkspaceGraph {
         writer: sessionWriter,
         content: { [weak self] in
           self?.git?.renderChanges(request)
-            ?? AnyView(Text(Self.gitUnavailable.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
+            ?? AnyView(
+              Text(Self.gitUnavailable.reason)
+                .font(IbudoTheme.swiftUIFont(size: 12))
+                .frame(maxWidth: .infinity, maxHeight: .infinity))
         },
         reconnect: onReconnect, offlineReason: Self.gitUnavailable.reason))
     }
@@ -956,6 +962,7 @@ private struct ForwardedPane: View {
         Text(offlineReason)
         Button("Reconnect", action: reconnect)
       }
+      .font(IbudoTheme.swiftUIFont(size: 12))
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }

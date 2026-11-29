@@ -7,7 +7,7 @@ struct ActivityHistoryView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("All activity").font(.headline)
+        Text("All activity").font(AppChromeStyle.titleFont(size: 13))
         Spacer()
         Button("Refresh", systemImage: "arrow.clockwise") { controller.refreshEvents() }
           .labelStyle(.iconOnly)
@@ -16,12 +16,13 @@ struct ActivityHistoryView: View {
       }
       if let error = controller.eventsError {
         VStack(alignment: .leading, spacing: 4) {
-          Text(error).font(.caption).foregroundStyle(.secondary)
+          Text(error).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
           Button("Retry") { controller.refreshEvents() }
         }.accessibilityIdentifier("activity.error")
       }
       if let message = controller.historyMessage {
-        Text(message).font(.caption).accessibilityIdentifier("activity.feedback")
+        Text(message).font(AppChromeStyle.bodyFont(size: 11)).accessibilityIdentifier(
+          "activity.feedback")
       }
       if controller.isReadingEvents {
         ProgressView("Reading activity…").controlSize(.small)
@@ -60,6 +61,7 @@ struct ActivityHistoryView: View {
       }
       Spacer(minLength: 0)
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .accessibilityIdentifier("activity.history")
     .task(id: controller.eventRequest) { await controller.watchEvents() }
   }
@@ -101,7 +103,7 @@ private struct ActivityHistoryRow: View {
         if !event.eventType.isEmpty { detail("Event", event.eventType) }
         if let action = event.action { detail("Action", action) }
       }
-      .font(.caption)
+      .font(AppChromeStyle.bodyFont(size: 11))
       .textSelection(.enabled)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.top, 6)
@@ -111,9 +113,9 @@ private struct ActivityHistoryRow: View {
           .accessibilityHidden(true).frame(width: 16)
         VStack(alignment: .leading, spacing: 4) {
           Text(event.summary.isEmpty ? "Activity recorded" : event.summary)
-            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            .font(AppChromeStyle.bodyFont(size: 12)).fixedSize(horizontal: false, vertical: true)
           if let target = event.context.summary, !event.summary.contains(target) {
-            Text(target).font(.caption).foregroundStyle(.secondary)
+            Text(target).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
               .lineLimit(2).help(target)
           }
           HStack(spacing: 5) {
@@ -122,7 +124,7 @@ private struct ActivityHistoryRow: View {
             Text(category)
             Spacer(minLength: 4)
             Text(event.occurredAt, format: .relative(presentation: .named, unitsStyle: .wide))
-          }.font(.caption2).foregroundStyle(.secondary)
+          }.font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(.secondary)
         }
       }
     }

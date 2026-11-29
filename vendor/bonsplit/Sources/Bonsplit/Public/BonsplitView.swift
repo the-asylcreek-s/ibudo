@@ -82,13 +82,19 @@ extension BonsplitView where EmptyContent == DefaultEmptyPaneView {
     ) {
         self.controller = controller
         self.contentBuilder = content
-        self.emptyPaneBuilder = { _ in DefaultEmptyPaneView() }
+        self.emptyPaneBuilder = { _ in
+            DefaultEmptyPaneView(appearance: controller.configuration.appearance)
+        }
     }
 }
 
 /// Default view shown when a pane has no tabs
 public struct DefaultEmptyPaneView: View {
-    public init() {}
+    private let appearance: BonsplitConfiguration.Appearance
+
+    public init(appearance: BonsplitConfiguration.Appearance = .default) {
+        self.appearance = appearance
+    }
 
     public var body: some View {
         VStack(spacing: 16) {
@@ -97,7 +103,11 @@ public struct DefaultEmptyPaneView: View {
                 .foregroundStyle(.tertiary)
 
             Text("No Open Tabs")
-                .font(.headline)
+                .font(
+                    appearance.tabTitleFontName != nil
+                        ? appearance.tabFont(size: 13, weight: .semibold)
+                        : .headline
+                )
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -98,7 +98,7 @@ private struct GitLatestCommitCard: View {
         }
         Spacer(minLength: 12)
         Text(commit.shortHash ?? String(commit.hash.prefix(7)))
-          .font(.system(size: 11, design: .monospaced))
+          .font(AppChromeStyle.bodyFont(size: 11))
           .textSelection(.enabled)
         Button {
           NSPasteboard.general.clearContents()

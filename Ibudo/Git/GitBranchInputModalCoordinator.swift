@@ -309,6 +309,7 @@ final class GitBranchInputModalCoordinator: NSObject {
     detailForTesting = detail
 
     let input = NSTextField(string: proposedName(request.workflow))
+    input.font = IbudoTheme.uiFont(size: 12)
     input.frame = NSRect(x: 24, y: 105, width: 372, height: 26)
     input.target = self
     input.action = #selector(submit)
@@ -318,6 +319,7 @@ final class GitBranchInputModalCoordinator: NSObject {
     inputForTesting = input
 
     let feedback = label("", frame: NSRect(x: 24, y: 67, width: 372, height: 30))
+    feedback.font = IbudoTheme.uiFont(size: 11)
     feedback.textColor = .systemRed
     feedback.maximumNumberOfLines = 2
     feedback.isHidden = true
@@ -325,6 +327,7 @@ final class GitBranchInputModalCoordinator: NSObject {
     feedbackForTesting = feedback
 
     let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
+    cancel.font = IbudoTheme.uiFont(size: 12)
     cancel.frame = NSRect(x: 218, y: 20, width: 84, height: 32)
     cancel.keyEquivalent = "\u{1b}"
     content.addSubview(cancel)
@@ -332,6 +335,7 @@ final class GitBranchInputModalCoordinator: NSObject {
 
     let submit = NSButton(
       title: submitTitle(request.workflow), target: self, action: #selector(submit))
+    submit.font = IbudoTheme.uiFont(size: 12)
     submit.frame = NSRect(x: 310, y: 20, width: 86, height: 32)
     submit.keyEquivalent = "\r"
     content.addSubview(submit)
@@ -342,6 +346,7 @@ final class GitBranchInputModalCoordinator: NSObject {
 
   private func label(_ value: String, frame: NSRect) -> NSTextField {
     let field = NSTextField(labelWithString: value)
+    field.font = IbudoTheme.uiFont(size: 12)
     field.frame = frame
     field.lineBreakMode = .byWordWrapping
     return field

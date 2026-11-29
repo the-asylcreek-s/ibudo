@@ -88,6 +88,7 @@ struct WorkspaceSwitcherView: View {
           .keyboardShortcut(.defaultAction)
         }
       }
+      .font(AppChromeStyle.bodyFont(size: 12))
       .padding(16)
       .frame(width: 280)
     }
@@ -115,6 +116,7 @@ struct WorkspaceSwitcherView: View {
           }
         }
       }
+      .font(AppChromeStyle.bodyFont(size: 12))
       .padding(16)
       .frame(width: 300)
     }

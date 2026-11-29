@@ -303,7 +303,7 @@ struct GitPanelNativeChangesList: View {
           if fallback == .metadataOnly(reason: "sidebar_preview_limit") {
             Button("Open full diff") {
               if let request = model.request(for: row, actionID: "git.open_changes", lane: mode) { _ = dispatch(request) }
-            }.buttonStyle(GitPanelButtonStyle()).padding(.bottom, 12)
+            }.buttonStyle(GitPanelButtonStyle()).font(AppChromeStyle.bodyFont(size: 11)).padding(.bottom, 12)
           }
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {

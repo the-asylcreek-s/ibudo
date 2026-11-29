@@ -737,6 +737,7 @@ struct GitBranchPicker: View {
           if pendingActionID == nil, let create = model.createRequest(query: query) {
             Button("New Branch “\(query)”") { run(create) }
               .buttonStyle(GitPanelButtonStyle())
+              .font(AppChromeStyle.bodyFont(size: 12))
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(8)
           }
@@ -752,6 +753,7 @@ struct GitBranchPicker: View {
       Divider()
       TextField("Search branches", text: $query)
         .textFieldStyle(.plain)
+        .font(AppChromeStyle.bodyFont(size: 12))
         .focused($searchFocused)
         .padding(AppChromeStyle.innerPadding)
         .accessibilityLabel("Search branches")
@@ -932,6 +934,7 @@ private struct GitBranchPickerRowView: View {
         .menuIndicator(.hidden)
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(7)
     .background(selected ? AppChromeStyle.selectedTabFill : Color.clear)
     .contentShape(Rectangle())

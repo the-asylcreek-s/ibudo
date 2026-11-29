@@ -20,6 +20,7 @@ struct ChipSearchNativeField: NSViewRepresentable {
 
   func makeNSView(context: Context) -> ChipSearchTextField {
     let field = ChipSearchTextField()
+    field.font = IbudoTheme.uiFont(size: 12)
     field.delegate = context.coordinator
     field.onFocus = context.coordinator.focusBegan
     field.placeholderString = prompt

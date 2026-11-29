@@ -514,6 +514,7 @@ struct AppShellView: View {
     } sidebar: {
       rightSidebarColumn
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .foregroundStyle(IbudoTheme.foreground)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task {

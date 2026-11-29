@@ -24,6 +24,7 @@ struct GitSidebarFileNavigator: View {
     VStack(spacing: 0) {
       TextField("Filter files…", text: filterBinding ?? $filter)
         .textFieldStyle(.roundedBorder)
+        .font(AppChromeStyle.bodyFont(size: 11))
         .padding(8)
       List {
         ForEach(visibleRows) { row in
@@ -44,6 +45,7 @@ struct GitSidebarFileNavigator: View {
       }
       .disabled(!isEnabled)
     }
+    .font(AppChromeStyle.bodyFont(size: 11))
   }
 }
 
