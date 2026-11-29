@@ -75,6 +75,7 @@ import Testing
         ?? FileManager.default.temporaryDirectory
       let folder = writerRoot.appendingPathComponent(UUID().uuidString)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: folder) }
       let destination = try SSHLocalCopyFolder.capture(folder)
       let started = ContinuousClock.now
       let result = try await SSHFileDownloadTransfer.copy(source, to: destination)
