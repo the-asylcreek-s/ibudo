@@ -19,11 +19,7 @@ enum IbudoMain {
     if !LocalTerminalServer.isRunningUnderXCTest, let bundleID = Bundle.main.bundleIdentifier {
       let currentPID = ProcessInfo.processInfo.processIdentifier
       let otherApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        .first { app in
-          DuplicateAppLaunch.isOtherRunningInstance(
-            processIdentifier: app.processIdentifier, isTerminated: app.isTerminated,
-            currentProcessIdentifier: currentPID)
-        }
+        .first { $0.processIdentifier != currentPID && !$0.isTerminated }
       if let otherApp {
         _ = otherApp.activate()
         Logger(subsystem: bundleID, category: "lifecycle").notice("Duplicate app launch exited")

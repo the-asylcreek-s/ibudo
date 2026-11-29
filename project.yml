@@ -769,7 +769,6 @@ targets:
           - WorkspaceSwitcherSectionsTests.swift
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
-      - Ibudo/DuplicateAppLaunch.swift
       - Ibudo/RuntimeComposition/RuntimePersistenceReconciliationPolicy.swift
       - Ibudo/SessionPayloads.swift
       - Ibudo/SessionSnapshotProjection.swift
