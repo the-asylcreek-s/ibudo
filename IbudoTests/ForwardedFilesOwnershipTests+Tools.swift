@@ -145,8 +145,7 @@ extension ForwardedFilesOwnershipTests {
   func testForwardedPaletteDispatchesNestedSSHToolsAndRejectsReplacedHelper() async throws {
     let (owner, sshOwner, resource) = try nestedToolOwner()
     let (local, graph) = try await makeRuntime(
-      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
-        .union(["ssh.tools.action"]))
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
     let palette = local.commandPaletteController
     palette.open(context: graph.actionContext())
     palette.updateQuery("tool-target")
@@ -234,7 +233,7 @@ extension ForwardedFilesOwnershipTests {
       paneID: resource.terminalID))
     let (local, graph) = try await makeRuntime(
       owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
-        .union(Self.fileMethods).union(["ssh.tools.action", "tools.read", "tools.action"]))
+        .union(Self.fileMethods).union(["tools.read", "tools.action"]))
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
     let palette = local.commandPaletteController
     palette.updateQuery("other.txt")

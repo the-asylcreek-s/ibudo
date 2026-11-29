@@ -6,7 +6,8 @@ import IbudoPaneRuntime
 @MainActor
 final class ForwardedToolsRuntime {
   private static let methods: Set<String> = ["tools.read", "tools.action"]
-  private static let sshMethods: Set<String> = ["ssh.tools.read", "ssh.tools.action"]
+  // `ssh.tools.action` travels over the SSH exchange, so servers advertise only the exchange methods.
+  private static let sshMethods = CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
   private static let scopeFields = [
     "forwarded_graph_id", "forwarded_pane_id", "pty_incarnation", "tool_binding_id",
     "tool_connection_generation",
