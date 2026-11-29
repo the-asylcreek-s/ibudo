@@ -44,7 +44,7 @@ final class RemoteFilePreviewRuntime {
   }
 
   func capture(_ location: RemoteFileLocation, target: TerminalContextTarget) throws {
-    guard readers[location] == nil else { return }
+    guard !isCurrent(location) else { return }
     readers[location] = (target, try capture(location, target))
   }
 
