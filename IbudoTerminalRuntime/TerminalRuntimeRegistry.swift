@@ -1,5 +1,13 @@
 import AppKit
 import IbudoCore
+import os
+
+// Explains why a requested terminal focus did or did not become the first responder.
+private let terminalFocusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
+
+private func describe(_ responder: NSResponder?) -> String {
+  responder.map { String(describing: type(of: $0)) } ?? "nil"
+}
 
 struct PendingFocusIntent {
   let paneContentID: PaneContentID
@@ -547,7 +555,11 @@ public final class TerminalRuntimeRegistry {
     intendedWindowID: String? = nil,
     recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
+    let pane = paneContentID.rawValue.prefix(8)
     guard isLive(paneContentID) else {
+      let keepsIntent = entries[paneContentID] == nil && adapter is TerminalFocusRealizingAdapter
+      terminalFocusLogger.notice(
+        "focus.not_live pane=\(pane, privacy: .public) prepared=\(self.entries[paneContentID] != nil) pending=\(keepsIntent)")
       // Managed SSH panes are focused before their asynchronous preparation records an entry.
       // Keep the intent so hostDidAttach can realize it once the terminal host is installed.
       if entries[paneContentID] == nil, adapter is TerminalFocusRealizingAdapter {
@@ -578,6 +590,7 @@ public final class TerminalRuntimeRegistry {
 
     let target = hostView(for: paneContentID)
     guard let window = target.window else {
+      terminalFocusLogger.notice("focus.pending_window pane=\(pane, privacy: .public)")
       if focusedPaneContentID == paneContentID {
         focusedPaneContentID = nil
       }
@@ -588,6 +601,8 @@ public final class TerminalRuntimeRegistry {
       return false
     }
     guard matches(window, intendedWindowID: intendedWindowID) else {
+      terminalFocusLogger.notice(
+        "focus.window_mismatch pane=\(pane, privacy: .public) intended=\(intendedWindowID ?? "nil", privacy: .public)")
       pendingFocusIntent = nil
       return false
     }
@@ -605,12 +620,16 @@ public final class TerminalRuntimeRegistry {
       target.window === window,
       Self.firstResponder(window.firstResponder, represents: target)
     else {
+      terminalFocusLogger.notice(
+        "focus.rejected pane=\(pane, privacy: .public) responder=\(describe(window.firstResponder), privacy: .public) key=\(window.isKeyWindow)")
       if focusedPaneContentID == paneContentID {
         focusedPaneContentID = nil
       }
       pendingFocusIntent = nil
       return false
     }
+    terminalFocusLogger.notice(
+      "focus.realized pane=\(pane, privacy: .public) key=\(window.isKeyWindow)")
     pendingFocusIntent = nil
     focusedPaneContentID = paneContentID
     if recordsLifecycleDiagnostics {
@@ -630,6 +649,8 @@ public final class TerminalRuntimeRegistry {
     }
     // A text field the user moved to while the connection prepared keeps the keyboard.
     if intent.yieldsToTextInput, window.firstResponder is NSText {
+      terminalFocusLogger.notice(
+        "focus.pending_yielded pane=\(paneContentID.rawValue.prefix(8), privacy: .public)")
       pendingFocusIntent = nil
       return
     }
@@ -640,6 +661,10 @@ public final class TerminalRuntimeRegistry {
   }
 
   public func cancelPendingFocus() {
+    if let pending = pendingFocusIntent {
+      terminalFocusLogger.notice(
+        "focus.pending_cancelled pane=\(pending.paneContentID.rawValue.prefix(8), privacy: .public)")
+    }
     pendingFocusIntent = nil
   }
 

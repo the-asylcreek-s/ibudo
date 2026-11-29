@@ -10,6 +10,7 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
+import os
 
 /// Owns the workspace, layout writer and pane runtimes for one forwarded installation.
 @MainActor
@@ -60,6 +61,9 @@ final class ForwardedWorkspaceGraph {
   private var isRoutedPaneClose = false
   private var managedSSHWorkspaceID: WorkspaceID?
   private var managedSSHResumeTask: Task<Void, Never>?
+  // A tab whose surface does not exist yet realizes preview focus once the surface is made.
+  private var pendingPreviewFocus: (paneID: PaneContentID, tabID: WorkspaceTabID)?
+  private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
 
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
@@ -458,6 +462,8 @@ final class ForwardedWorkspaceGraph {
         invalidateGit()
         browser.pendingWebViewFocusRequests.cancelAll()
         browser.addressFocusRegistry.cancelPendingFocus()
+        pendingPreviewFocus = nil
+        surfaceRegistry.cancelPendingInteractionFocus()
         surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
           false)
       }
@@ -598,15 +604,34 @@ final class ForwardedWorkspaceGraph {
     focus.claim(paneID: paneID, tabID: tabID)
     tools.reconcile()
     surface?.setKeyboardFocusedPaneContentID(paneID)
-    if realizeFocus, isDisplayed, pane.kind.isTerminalLike,
-      sessionPersistenceCoordinator.acceptsStructuralActions
-    {
-      terminalRuntimeRegistry.focus(paneID)
+    // A focus request still pending for another pane would take the keyboard back on attach.
+    pendingPreviewFocus = nil
+    surfaceRegistry.cancelPendingInteractionFocus()
+    if !pane.kind.isTerminalLike { terminalRuntimeRegistry.cancelPendingFocus() }
+    // An observed click inside a Changes pane keeps its focus for when the view reattaches.
+    if pane.kind != .changes || realizeFocus { git?.cancelPendingDiffFocus() }
+    if realizeFocus, pane.kind.isTerminalLike {
+      if isDisplayed, sessionPersistenceCoordinator.acceptsStructuralActions {
+        terminalRuntimeRegistry.focus(paneID)
+      } else {
+        Self.focusLogger.notice(
+          "remote.focus_skipped pane=\(paneID.rawValue.prefix(8), privacy: .public) displayed=\(self.isDisplayed) acceptsLayout=\(self.sessionPersistenceCoordinator.acceptsStructuralActions)")
+      }
     }
     if realizeFocus, isDisplayed, pane.kind == .browser, servicesAvailable,
       let store = runtimeAccess.tabStore(containing: tabID)
     {
       browser.focusRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+    }
+    if realizeFocus, isDisplayed, pane.kind == .filePreview {
+      if let surface {
+        _ = surface.realizeInteractionFocus(paneContentID: paneID)
+      } else {
+        pendingPreviewFocus = (paneID, tabID)
+      }
+    }
+    if realizeFocus, isDisplayed, pane.kind == .changes {
+      _ = git?.diff.realizeFocus(for: paneID, intendedWindowID: nil)
     }
     return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
   }
@@ -746,6 +771,10 @@ final class ForwardedWorkspaceGraph {
     surfaceRegistry.register(surface, for: tabID)
     surface.setActive(true)
     surface.setKeyboardFocusedPaneContentID(focus.paneID(in: tabID))
+    if let pending = pendingPreviewFocus, pending.tabID == tabID {
+      pendingPreviewFocus = nil
+      _ = surface.realizeInteractionFocus(paneContentID: pending.paneID)
+    }
     return surface
   }
 
