@@ -50,6 +50,7 @@ public enum LocalControlActionAllowlist {
     "workspace_tab.create",
     "workspace_tab.select",
     "workspace_tab.rename",
+    "workspace_tab.clear_title",
     "workspace_tab.close",
     "workspace_tab.goto",
     "ssh.connect_profile",

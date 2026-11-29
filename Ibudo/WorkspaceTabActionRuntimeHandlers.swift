@@ -70,6 +70,7 @@ extension WorkspaceTabActionHandlers {
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         onTabClosed: onTabClosed
       ),
+      clearTitle: clearTitleHandler(storeProvider, storeProviderForContext: storeProviderForContext),
       closeAsync: closeAsyncHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
@@ -265,6 +266,27 @@ extension WorkspaceTabActionHandlers {
         case .notFound:
           return workspaceTabNotFound()
         }
+      }
+    }
+  }
+
+  private static func clearTitleHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+  ) -> ActionHandler {
+    let actionID: ActionID = "workspace_tab.clear_title"
+    return { request, context, _ in
+      guard Thread.isMainThread else { return offMainThreadFailure(actionID: actionID) }
+      guard let id = payloadString("workspace_tab_id", in: request) else {
+        return missingPayloadFailure(
+          actionID: actionID, message: "Missing workspace tab ID.",
+          diagnosticCode: "missing_workspace_tab_id")
+      }
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider, storeProviderForContext: storeProviderForContext, context: context)
+        guard store.clearTabTitle(WorkspaceTabID(id)) else { return workspaceTabNotFound() }
+        return succeeded(actionID)
       }
     }
   }

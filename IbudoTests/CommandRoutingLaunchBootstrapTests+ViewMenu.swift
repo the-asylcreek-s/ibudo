@@ -210,6 +210,7 @@ extension CommandRoutingLaunchBootstrapTests {
         "pane.split_down",
         "pane.toggle_maximize",
         "pane.rename",
+        "workspace_tab.rename",
         "pane.clear_title",
         "pane.close",
         "browser.back",

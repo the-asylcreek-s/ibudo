@@ -232,12 +232,14 @@ final class SessionPersistenceCoordinator {
     }
     let reason = request.id.rawValue
     var retry: ServerSessionPersistence.Retry?
-    if receipt.actionID == "pane.rename" || receipt.actionID == "pane.clear_title" {
-      // The install keeps unsaved titles on surviving panes. Capture them on the new layout.
+    switch receipt.actionID {
+    case "pane.rename", "pane.clear_title", "workspace_tab.rename", "workspace_tab.clear_title":
+      // The install keeps unsaved titles on surviving panes and tabs.
       retry = .init(prepare: {}, shouldPerform: { true }, perform: { [weak self] in
         guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
         return snapshot
       })
+    default: break
     }
     switch writeDurableReplacement(reason: reason, retry: retry) {
     case .wroteReplacement:
@@ -449,6 +451,10 @@ final class SessionPersistenceCoordinator {
     serverSessionPersistence?.savedPaneTitles ?? [:]
   }
 
+  var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
+    serverSessionPersistence?.savedWorkspaceTabTitles ?? [:]
+  }
+
   func finishSavingForAppTermination() async {
     serverSessionPersistence?.stopObservingLayout()
     flushForAppTermination()
@@ -496,7 +502,7 @@ final class SessionPersistenceCoordinator {
       try install(rows)
     }
     if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
-      writer.seedSharedBaseline(snapshot, paneStateFrom: rows)
+      writer.seedSharedBaseline(snapshot, layoutStateFrom: rows)
       writer.captureViewerState(snapshot)
       if !writer.matchesSharedBaseline(snapshot) { scheduleDebouncedWrite(reason: "observed_layout") }
     }

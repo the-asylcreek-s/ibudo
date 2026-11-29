@@ -262,7 +262,7 @@ extension SessionPersistenceCoordinatorTests {
     try Self.assertEmptySessionRows(sessionStore.currentSessionRows())
   }
 
-  func testDurablePolicySavesPaneTitlesButExcludesWorkspaceTabRename() throws {
+  func testDurablePolicySavesPaneTitles() throws {
     let harness = try Self.harness()
     let tabs = harness.runtime.workspaceTabStore
     let tabID = tabs.selectedTabID
@@ -270,7 +270,6 @@ extension SessionPersistenceCoordinatorTests {
 
     XCTAssertTrue(harness.coordinator.isDurableSessionAction("pane.rename"))
     XCTAssertTrue(harness.coordinator.isDurableSessionAction("pane.clear_title"))
-    XCTAssertFalse(harness.coordinator.isDurableSessionAction("workspace_tab.rename"))
 
     XCTAssertEqual(
       tabs.renamePaneContent(paneID, in: tabID, title: "User Title"), .renamed(paneID))
@@ -288,16 +287,28 @@ extension SessionPersistenceCoordinatorTests {
     )
     let clearedRows = try harness.sessionStore.currentSessionRows()
     XCTAssertTrue(SessionViewStateRows.paneTitles(in: clearedRows).isEmpty)
+  }
 
-    harness.coordinator.recordDispatch(
-      request: ActionRequest(
-        id: "workspace_tab.rename",
-        payload: ["workspace_tab_id": .string("tab-1"), "title": .string("Workspace")]
-      ),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.rename"))
-    )
-
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), clearedRows)
+  func testDurablePolicySavesWorkspaceTabRenameAndClear() throws {
+    let harness = try Self.harness()
+    let tabID = harness.runtime.workspaceTabStore.selectedTabID
+    let target: [String: ActionPayload] = ["workspace_tab_id": .string(tabID.rawValue)]
+    var rename = target
+    rename["title"] = .string("User Title")
+    let requests = [
+      ActionRequest(id: "workspace_tab.rename", payload: rename),
+      ActionRequest(id: "workspace_tab.clear_title", payload: target),
+    ]
+    for (request, expectedTitle) in zip(requests, ["User Title", nil]) {
+      XCTAssertTrue(harness.coordinator.isDurableSessionAction(request.id))
+      let result = harness.runtime.actionDispatcher.dispatch(
+        request, context: harness.runtime.currentActionContext())
+      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+      harness.coordinator.recordDispatch(request: request, result: result)
+      let rows = try harness.sessionStore.currentSessionRows()
+      XCTAssertEqual(rows.workspaceTabs.map(\.id), [tabID.rawValue])
+      XCTAssertEqual(SessionViewStateRows.workspaceTabTitles(in: rows)[tabID], expectedTitle)
+    }
   }
 
   func testActivitySidebarActionsAreDurableAndReconciled() {

@@ -82,6 +82,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let create: ActionHandler
   public let select: ActionHandler
   public let rename: ActionHandler
+  public let clearTitle: ActionHandler
   public let close: ActionHandler
   public let closeAsync: AsyncActionHandler?
   public let reorderAvailability: ActionAvailabilityEvaluator
@@ -125,6 +126,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
     select: @escaping ActionHandler,
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler,
+    clearTitle: ActionHandler? = nil,
     closeAsync: AsyncActionHandler? = nil,
     reorderAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     reorder: @escaping ActionHandler = { _, _, _ in
@@ -193,6 +195,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.create = create
     self.select = select
     self.rename = rename
+    self.clearTitle = clearTitle ?? Self.unavailableHandler
     self.close = close
     self.closeAsync = closeAsync
     self.reorderAvailability = reorderAvailability

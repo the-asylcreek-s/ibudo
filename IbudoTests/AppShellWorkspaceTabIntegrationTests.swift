@@ -164,6 +164,14 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(request?.payload["workspace_tab_id"], .string("tab-1"))
   }
 
+  func testRenameTabIsNextToRenamePaneInViewMenu() throws {
+    let section = try XCTUnwrap(AppShellViewMenuDescriptor.sections.first {
+      $0.items.contains { $0.actionID == "pane.rename" }
+    })
+    XCTAssertEqual(section.items.prefix(2).map(\.actionID), ["pane.rename", "workspace_tab.rename"])
+    XCTAssertEqual(section.items.dropFirst().first?.title, "Rename Tab...")
+  }
+
   func testWorkspaceTabProjectionRefreshesAfterStoreBackedTabMutations() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -186,15 +194,13 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(projection.model.tabs.count, 2)
 
     _ = projection.dispatchWorkspaceTabAction(
-      ActionRequest(
-        id: "workspace_tab.rename",
-        payload: ["workspace_tab_id": .string("tab-2"), "title": .string("API")]
-      ),
+      WorkspaceTabStripModel.renameTabRequest("tab-1", title: "API"),
       focusedWindowID: "window-1"
     ) { request, context in
       runtime.actionDispatcher.dispatch(request, context: context)
     }
-    XCTAssertEqual(projection.model.tabs.last?.title, "API")
+    XCTAssertEqual(projection.model.tabs.first?.title, "API")
+    XCTAssertEqual(projection.model.selectedTabID, "tab-2")
 
     _ = projection.dispatchWorkspaceTabAction(
       ActionRequest(id: "workspace_tab.select", payload: ["workspace_tab_id": .string("tab-1")]),

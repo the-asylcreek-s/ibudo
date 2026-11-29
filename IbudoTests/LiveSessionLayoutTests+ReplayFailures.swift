@@ -34,6 +34,34 @@ extension LiveSessionLayoutTests {
     }
   }
 
+  func testWorkspaceTabTitleClearRetriesAgainstPeerLayout() async throws {
+    for forwarded in [false, true] {
+      let fixture = try await Fixture(forwarded: forwarded)
+      let tabID = WorkspaceTabID("tab-a")
+      let target: [String: ActionPayload] = ["workspace_tab_id": .string(tabID.rawValue)]
+      var rename = target
+      rename["title"] = .string("Saved title")
+      await fixture.transport.enqueueReply(.mutation("named"))
+      fixture.dispatch(ActionRequest(id: "workspace_tab.rename", payload: rename))
+      try await eventually { fixture.writer.revision == "named" }
+      XCTAssertEqual(fixture.coordinator.savedWorkspaceTabTitles[tabID], "Saved title")
+
+      let peer = try fixture.peerStore()
+      _ = peer.selectedTabStore.renameTab(tabID, title: "Peer title")
+      await fixture.transport.enqueueReply(.conflict)
+      await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+      await fixture.transport.enqueueReply(.mutation("cleared"))
+      fixture.dispatch(ActionRequest(id: "workspace_tab.clear_title", payload: target))
+      try await eventually { fixture.writer.revision == "cleared" }
+
+      let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+      XCTAssertEqual(writes.compactMap(\.revision), ["initial", "named", "peer"])
+      let committed = try XCTUnwrap(writes.last?.snapshot)
+      XCTAssertNil(SessionViewStateRows.workspaceTabTitles(in: committed.storageRows)[tabID])
+      try await fixture.stop()
+    }
+  }
+
   func testRefusedTerminalCreationAndDragStillSaveQueuedRename() async throws {
     let fixture = try await Fixture(forwarded: true)
     let graph = try XCTUnwrap(fixture.remote?.graph(for: fixture.transport.identity.serverID))

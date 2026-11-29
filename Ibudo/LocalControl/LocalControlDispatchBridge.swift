@@ -369,7 +369,7 @@ struct LocalControlDispatchBridge {
     case "tool.nvim.add_comment":
       .paneTargetCurrentAppBoot
     case "workspace.delete", "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
-      "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
+      "workspace_tab.clear_title", "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
       "diagnostics.copy_action_context", "composer.set_draft",
       "workspace.create", "workspace.next", "workspace.previous", "workspace.rename",
       "workspace.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.reorder",
