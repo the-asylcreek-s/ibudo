@@ -8,6 +8,51 @@ import Testing
 
 @MainActor
 struct LocalServerTerminalSessionTests {
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func dragEndClaimsTheGridWhenSessionStillBelievesItOwnsSize() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"data":""}"#.utf8))
+
+    let dragged = TerminalGridMetrics(
+      columns: 60, rows: 20, widthPixels: 600, heightPixels: 400,
+      cellWidthPixels: 10, cellHeightPixels: 20)
+    session.resizeRequested(dragged)
+    session.acknowledge(columns: 60, rows: 20)
+    session.memory.sendInput(Data("during drag".utf8))
+    let duringDrag = try await readUntilTerminalInput(fd)
+    #expect(duringDrag.map(\.op) == ["resize", "input"])
+    #expect(duringDrag.first?.claim == nil)
+
+    // The server could have transferred ownership before the next status reaches this viewer.
+    session.resizeRequested(dragged, claimOwnership: true)
+    session.memory.sendInput(Data("after drag".utf8))
+    let afterDrag = try await readUntilTerminalInput(fd)
+    #expect(afterDrag.map(\.op) == ["resize", "input"])
+    #expect(afterDrag.first?.claim == true)
+    #expect(afterDrag.first?.cols == 60 && afterDrag.first?.rows == 20)
+  }
+
   @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
