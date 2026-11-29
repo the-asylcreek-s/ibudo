@@ -426,12 +426,16 @@ import SwiftUI
       }
       let context = AppShellRouteContextProvider.currentActionContext()
       let request: ActionRequest
-      if item.actionID == "pane.rename" {
-        guard let renameRequest = paneRenameRequest(context: context) else {
-          return
-        }
+      switch item.actionID {
+      case "pane.rename":
+        guard let renameRequest = paneRenameRequest(context: context) else { return }
         request = renameRequest
-      } else {
+      case "workspace_tab.rename":
+        guard let tab = context.workspaceTab,
+          let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
+        else { return }
+        request = WorkspaceTabStripModel.renameTabRequest(tab.id, title: title)
+      default:
         request = Self.viewMenuActionRequest(for: item, context: context)
       }
       if case .forwarded = runtime.workspaceServices,
@@ -583,6 +587,9 @@ import SwiftUI
             "pane_id": .string(pane.id.rawValue),
           ])
       }
+      if actionID == "workspace_tab.rename", let tab = context.workspaceTab {
+        return WorkspaceTabStripModel.renameTabRequest(tab.id, title: tab.title)
+      }
       guard actionID.rawValue.hasPrefix("pane.") else {
         return ActionRequest(id: actionID)
       }
@@ -601,22 +608,9 @@ import SwiftUI
     }
 
     fileprivate func paneRenameRequest(context: ActionContextSnapshot) -> ActionRequest? {
-      guard let pane = context.selectedOrCurrentPane else {
-        return nil
-      }
-      let alert = NSAlert()
-      alert.messageText = "Rename Pane"
-      alert.informativeText = "Enter a pane title."
-      alert.addButton(withTitle: "Rename")
-      alert.addButton(withTitle: "Cancel")
-      let field = NSTextField(string: pane.title)
-      field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
-      alert.accessoryView = field
-      guard alert.runModal() == .alertFirstButtonReturn else {
-        return nil
-      }
-      let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !title.isEmpty else {
+      guard let pane = context.selectedOrCurrentPane,
+        let title = AppShellTitleRenamePrompt.title(for: "Pane", currentTitle: pane.title)
+      else {
         return nil
       }
       var payload: [String: ActionPayload] = [

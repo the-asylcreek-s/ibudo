@@ -292,6 +292,12 @@ private struct WorkspaceTabDragContent: View {
           closeTab: { _ = model.closeTab(tab.id, dispatch: dispatch) }, dragOwner: owner
         )
         .contextMenu {
+          Button("Rename Tab...") {
+            guard let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
+            else { return }
+            _ = dispatch(WorkspaceTabStripModel.renameTabRequest(tab.id, title: title))
+          }
+          Divider()
           Button("Move Tab Left") { move(tab.id, offset: -1) }
             .disabled(model.tabs.first?.id == tab.id)
           Button("Move Tab Right") { move(tab.id, offset: 1) }
