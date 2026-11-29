@@ -139,6 +139,7 @@ extension IbudoRuntime {
       let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate {
         onShutdownCommitted()
         self.terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
+        self.terminalMetadataCoordinator.stopObservingNotifications()
       }
       await sessionTermination.value
       await activityEventStore.drain(within: .seconds(3))

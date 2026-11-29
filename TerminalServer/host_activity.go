@@ -14,6 +14,7 @@ const hostActivityPageBytes = hostPayloadLimit - 16*1024
 // Offset pages describe one requested prefix. Readers must replace that prefix on
 // refresh, since native inserts and retention can move offsets between requests.
 type hostActivityFilter struct {
+	EventType string `json:"eventType,omitempty"`
 	Category  string `json:"category,omitempty"`
 	Severity  string `json:"severity,omitempty"`
 	Status    string `json:"status,omitempty"`
@@ -200,7 +201,7 @@ func activityErrorCode(err error) string {
 func (f hostActivityFilter) query() (string, []any, error) {
 	clauses := []string{}
 	args := []any{}
-	for _, field := range []struct{ column, value string }{{"category", f.Category}, {"severity", f.Severity}, {"status", f.Status}, {"action_id", f.ActionID}, {"pane_id", f.PaneID}, {"repo_path", f.RepoPath}, {"host_alias", f.HostAlias}} {
+	for _, field := range []struct{ column, value string }{{"category", f.Category}, {"event_type", f.EventType}, {"severity", f.Severity}, {"status", f.Status}, {"action_id", f.ActionID}, {"pane_id", f.PaneID}, {"repo_path", f.RepoPath}, {"host_alias", f.HostAlias}} {
 		if len(field.value) > 8192 {
 			return "", nil, errors.New("invalid_filter")
 		}

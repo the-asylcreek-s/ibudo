@@ -55,7 +55,11 @@ extension ForwardedWorkspaceGraph {
       didUpdate: { [weak self] pane, tabID in
         guard let self, !retired else { return }
         surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
-        if isDisplayed { refreshProjection() }
+        if isDisplayed {
+          refreshProjection()
+        } else {
+          retryPendingTerminalNotifications()
+        }
       },
       didPrepare: { [weak self] paneID in
         guard let self, isDisplayed else { return }

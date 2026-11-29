@@ -12,12 +12,12 @@ func jsonObject(_ data: Data) throws -> [String: Any] {
 }
 
 func serviceResponse(
-  _ call: [String: Any], owner: ServerIdentity, result: [String: Any]
+  _ call: [String: Any], owner: ServerIdentity, result: [String: Any], revision: UInt64 = 1
 ) throws -> Data {
   try JSONSerialization.data(withJSONObject: [
     "type": "service",
     "service": [
-      "id": XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+      "id": XCTUnwrap(call["id"] as? String), "version": 1, "revision": revision,
       "identity": ["serverID": owner.serverID, "epoch": owner.epoch], "result": result,
     ] as [String: Any],
   ])

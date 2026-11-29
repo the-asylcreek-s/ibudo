@@ -93,6 +93,7 @@ extension IbudoRuntime {
           terminalRuntimeBootstrap.prepare(pane.content, in: pane.tabID)
         }
         observeOwnerComposerTabs()
+        terminalMetadataCoordinator.retryPendingNotifications()
         refreshSSHProfilePaneProjection()
         reconcileBrowserRuntimes()
         scheduleDiffRuntimeReconcile()

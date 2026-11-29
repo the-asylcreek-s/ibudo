@@ -199,24 +199,25 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
-	tools           *hosttools.Session
-	toolsReady      chan struct{}
-	toolSlave       *os.File
-	activityContext hostActivityContext
-	protectedInput  sshProtectedInputGate
-	managed         *managedTerminalReference
-	mu              sync.Mutex
-	id              string
-	exitCode        *int
-	pid, cols, rows int
-	sequence        uint64
-	master          *os.File
-	cmd             *exec.Cmd
-	emu             *emulator
-	viewers         map[*viewer]bool
-	sizeOwner       *viewer
-	pendingResize   *pendingResize
-	exited          bool
+	tmuxNotificationCovered atomic.Bool
+	tools                   *hosttools.Session
+	toolsReady              chan struct{}
+	toolSlave               *os.File
+	activityContext         hostActivityContext
+	protectedInput          sshProtectedInputGate
+	managed                 *managedTerminalReference
+	mu                      sync.Mutex
+	id                      string
+	exitCode                *int
+	pid, cols, rows         int
+	sequence                uint64
+	master                  *os.File
+	cmd                     *exec.Cmd
+	emu                     *emulator
+	viewers                 map[*viewer]bool
+	sizeOwner               *viewer
+	pendingResize           *pendingResize
+	exited                  bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
 }
@@ -246,6 +247,7 @@ func (t *terminal) status(v *viewer) event {
 
 type server struct {
 	hostToolInstallation hostToolInstallation
+	tmuxNotifications    tmuxNotifications
 	debugTools           bool
 	mu                   sync.Mutex
 	host                 *hostServices
@@ -332,8 +334,11 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	}
 	if tools != nil {
 		// Keep the slave open until publication so its device cannot be reused.
-		if err := tools.PublishTTY(t.toolSlave.Name(), t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
+		tty := t.toolSlave.Name()
+		if err := tools.PublishTTY(tty, t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
 			log.Printf("owner tool TTY discovery unavailable: %v", err)
+		} else if err == nil && s.host != nil {
+			tools.ObserveTmuxClients(tty, s.observeTerminalTmux(t))
 		}
 		t.toolSlave.Close()
 		close(t.toolsReady)
@@ -469,7 +474,15 @@ func (t *terminal) sendOutput(b []byte) {
 }
 
 func (s *server) read(t *terminal) {
+	var notifications terminalNotificationParser
 	readPTYOutput(t.master, func(b []byte) {
+		if s.host != nil {
+			notifications.consume(b, func(title, body string) {
+				if !t.tmuxNotificationCovered.Load() {
+					s.recordTerminalNotification(t, title, body, nil)
+				}
+			})
+		}
 		t.mu.Lock()
 		t.emu.write(b)
 		t.sendOutput(b)

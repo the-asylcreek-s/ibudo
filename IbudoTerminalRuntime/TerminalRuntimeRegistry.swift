@@ -69,6 +69,7 @@ public final class TerminalRuntimeRegistry {
   internal var pendingFocusIntent: PendingFocusIntent?
   public private(set) weak var mainWindow: NSWindow?
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
+  internal var paneFocusedHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusEligibility: @MainActor (PaneContentID) -> Bool = { _ in true }
   internal var metadataHandler: TerminalMetadataHandler?
@@ -233,6 +234,10 @@ public final class TerminalRuntimeRegistry {
         break
       }
     }
+  }
+
+  public func bindPaneFocusedHandler(_ handler: (@MainActor (PaneContentID) -> Void)?) {
+    paneFocusedHandler = handler
   }
 
   public func bindObservedFocusHandler(
@@ -563,6 +568,7 @@ public final class TerminalRuntimeRegistry {
     guard let focusAdapter = adapter as? TerminalFocusRealizingAdapter else {
       pendingFocusIntent = nil
       if focusedPaneContentID == paneContentID {
+        paneFocusedHandler?(paneContentID)
         return true
       }
       blurFocusedPaneContent(replacingWith: paneContentID)
@@ -573,6 +579,7 @@ public final class TerminalRuntimeRegistry {
       if recordsLifecycleDiagnostics {
         record("terminal.lifecycle.focus", paneContentID: paneContentID)
       }
+      paneFocusedHandler?(paneContentID)
       return true
     }
 
@@ -595,6 +602,7 @@ public final class TerminalRuntimeRegistry {
       Self.firstResponder(window.firstResponder, represents: target)
     {
       pendingFocusIntent = nil
+      paneFocusedHandler?(paneContentID)
       return true
     }
 
@@ -616,6 +624,7 @@ public final class TerminalRuntimeRegistry {
     if recordsLifecycleDiagnostics {
       record("terminal.lifecycle.focus", paneContentID: paneContentID)
     }
+    paneFocusedHandler?(paneContentID)
     return true
   }
 

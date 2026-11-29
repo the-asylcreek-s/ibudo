@@ -19,6 +19,48 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
 
+  func testForwardedNotificationBadgesSurviveOwnerReconnectWithoutReplay() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let owner = OwnerPaneService(rows: rows)
+    let graph = try makeGraph(await load(owner))
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let selected = try XCTUnwrap(tab.focusState.selectedPaneContentID)
+    let pane = try XCTUnwrap(tab.paneContents.first { $0.id != selected }).id
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let tabID = try XCTUnwrap(surface.tabID(for: pane))
+    try await wait("activity baseline") { await owner.activityWaits >= 1 }
+    XCTAssertEqual(surface.controller.tab(tabID)?.showsNotificationBadge, false)
+
+    await owner.addNotification("first", terminal: pane.rawValue)
+    try await wait("forwarded pane badge") { surface.controller.tab(tabID)?.showsNotificationBadge == true }
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    graph.suspend()
+    try await wait("suspended activity observer to cancel") { await owner.pendingActivityWaits == 0 }
+
+    let replacementOwner = OwnerPaneService(rows: rows, epoch: "replacement-epoch")
+    await replacementOwner.addNotification("first", terminal: pane.rawValue)
+    await replacementOwner.addNotification("while-offline", terminal: pane.rawValue)
+    let replacement = try makeGraph(await load(replacementOwner), replacing: graph)
+    defer { replacement.retire() }
+    replacement.isDisplayed = true
+    let replacementSurface = try XCTUnwrap(replacement.selectedSurface())
+    let replacementTab = try XCTUnwrap(replacementSurface.tabID(for: pane))
+    try await wait("replacement activity refresh") { await replacementOwner.activityWaits >= 1 }
+    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, true)
+    XCTAssertEqual(
+      replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 2)
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    _ = replacement.claimFocus(pane, in: tab.id)
+    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, false)
+    XCTAssertEqual(
+      replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 0)
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    replacement.retire()
+    try await wait("retired activity observer to cancel") { await replacementOwner.pendingActivityWaits == 0 }
+  }
+
   func testLastPaneExitWithoutCWDRequestsForwardedServerHome() async throws {
     let rows = SessionRowSnapshot(
       windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
@@ -868,7 +910,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     _ loaded: RemoteServersRuntime.LayoutLoad,
     adapter: TerminalRuntimeAdapter = RecordingClosePolicyTerminalRuntimeAdapter(),
     browserFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory(),
-    viewStateRoot: URL? = nil
+    viewStateRoot: URL? = nil, replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws -> ForwardedWorkspaceGraph {
     return try ForwardedWorkspaceGraph(
       handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
@@ -876,7 +918,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       configuration: nil, trace: trace, adapter: adapter,
       onWriteFailure: { XCTFail("Layout write failed: \($0)") },
       onReconnect: {}, browserWebViewFactory: browserFactory,
-      paneContentIDGenerator: ids)
+      paneContentIDGenerator: ids, replacing: previous)
   }
 
   private func makeViewStateRoot() -> URL {

@@ -702,7 +702,7 @@ final class RemoteServersRuntime {
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
-          composerRemovalQueue: composerRemovals)
+          composerRemovalQueue: composerRemovals, replacing: previous)
         if let previous {
           graph.inheritComposerDrafts(from: previous)
           previous.retire()

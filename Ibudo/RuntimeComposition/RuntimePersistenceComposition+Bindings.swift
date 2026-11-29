@@ -255,6 +255,7 @@ extension RuntimePersistenceComposition {
         if case .succeeded = result {
           if let runtime = runtimeReference.runtime {
             runtime.observeOwnerComposerTabs()
+            runtime.terminalMetadataCoordinator.retryPendingNotifications()
             runtime.refreshSSHProfilePaneProjection()
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)

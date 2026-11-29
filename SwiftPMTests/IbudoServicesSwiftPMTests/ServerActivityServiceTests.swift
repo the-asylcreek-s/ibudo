@@ -79,9 +79,11 @@ struct ServerActivityServiceTests {
       limit: 100_001,
       filter: ActivityEventFilter(
         category: .ssh, severity: .warning, status: .failed, actionID: "action", paneID: "pane",
-        repoPath: "/repo", hostAlias: "remote", since: date, until: date))
+        repoPath: "/repo", hostAlias: "remote", since: date, until: date),
+      eventType: "terminal.notification")
     #expect(await transport.requestedLimits == [10_000])
     let filter = await transport.lastFilter
+    #expect(filter["eventType"] == "terminal.notification")
     #expect(filter["category"] == "ssh")
     #expect(filter["severity"] == "warning")
     #expect(filter["status"] == "failed")

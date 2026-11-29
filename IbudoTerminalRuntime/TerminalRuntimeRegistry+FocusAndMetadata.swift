@@ -82,6 +82,7 @@ extension TerminalRuntimeRegistry {
     }
 
     focusedPaneContentID = paneContentID
+    paneFocusedHandler?(paneContentID)
     observedFocusHandler?(paneContentID)
   }
 

@@ -20,6 +20,8 @@ import (
 type Snapshot = remotetool.Snapshot
 type Registration = remotetool.Registration
 type Request = remotetool.Request
+type TmuxClient = remotetool.HostTmuxClient
+
 type Comment = remotetool.Comment
 
 const OpenInIbudoMethod = remotetool.OpenInIbudoMethod
@@ -156,6 +158,10 @@ func (s *Session) Snapshot() Snapshot {
 
 func (s *Session) Observation() (Snapshot, time.Time) {
 	return s.service.Observation()
+}
+
+func (s *Session) ObserveTmuxClients(tty string, observe func([]TmuxClient)) {
+	s.service.ObserveHostTmuxClients(tty, observe)
 }
 
 func (s *Session) Action(incarnation string, payload json.RawMessage) error {

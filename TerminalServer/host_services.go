@@ -107,6 +107,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = newHostActivity(h.storage, h.identity)
+	h.activity.notificationCommitted = func() { h.invalidate(hostDomainActivity) }
 	h.trace = newHostTrace(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
 	if h.storage.startupError == nil {

@@ -194,7 +194,8 @@ final class ForwardedWorkspaceGraph {
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
-    clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil
+    clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
+    replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws {
     self.composerRemovalQueue = composerRemovalQueue
     serverID = service.serverID
@@ -288,6 +289,11 @@ final class ForwardedWorkspaceGraph {
     }
     sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
     sessionPersistenceCoordinator.finishStartupPreservation()
+    terminalMetadata.observeNotifications(
+      service: ServerActivityService(client: serviceClient, owner: handshake.cursor.identity),
+      ownerID: serverID, workspaceStore: workspaceStore, surfaces: surfaceRegistry,
+      isDisplayed: { [weak self] in self?.isDisplayed == true },
+      replacing: previous?.serverID == serverID ? previous?.terminalMetadata : nil)
   }
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
@@ -310,6 +316,7 @@ final class ForwardedWorkspaceGraph {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
       observeComposerSelection()
+      retryPendingTerminalNotifications()
       panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
       git?.scheduleReconcile()
       files.reconcile()
@@ -746,6 +753,7 @@ final class ForwardedWorkspaceGraph {
           snapshot, to: tabID, appendingPaneContent: pane)
         if case .applied = result {
           if let pane, pane.kind == .terminal { terminalBootstrap.prepare(pane, in: tabID) }
+          retryPendingTerminalNotifications()
           sessionPersistenceCoordinator.recordObservedLayoutMutation(reason: "pane.layout.geometry")
         }
         return result
@@ -856,6 +864,7 @@ final class ForwardedWorkspaceGraph {
     guard !suspended else { return }
     suspended = true
     observeComposerSelection()
+    terminalMetadata.stopObservingNotifications()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -870,6 +879,7 @@ final class ForwardedWorkspaceGraph {
     guard !retired else { return }
     retired = true
     observeComposerSelection()
+    terminalMetadata.stopObservingNotifications()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -889,8 +899,13 @@ final class ForwardedWorkspaceGraph {
     surfaceRegistry.unregisterMissing(activeTabIDs: [])
   }
 
+  func retryPendingTerminalNotifications() {
+    terminalMetadata.retryPendingNotifications()
+  }
+
   func refreshProjection() {
     observeComposerSelection()
+    retryPendingTerminalNotifications()
     projection.refresh()
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
   }
