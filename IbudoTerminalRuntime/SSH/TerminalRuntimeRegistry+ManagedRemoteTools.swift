@@ -12,7 +12,7 @@ extension TerminalRuntimeRegistry {
   }
 
   /// Called by the existing managed connection refresh loop after helper projection.
-  public func refreshManagedSSHTools(for paneID: PaneContentID, deliversComments: Bool = true) async {
+  public func refreshManagedSSHTools(for paneID: PaneContentID) async {
     guard let resource = managedSSHResource(for: paneID),
       let capability = sshRemoteCapabilitySnapshots[paneID], capability.state == .ready,
       let sessionID = capability.sessionID,
@@ -61,64 +61,6 @@ extension TerminalRuntimeRegistry {
         }
       } else {
         clearRemoteToolSnapshot(for: paneID)
-      }
-      guard deliversComments else { return }
-      for id in read.comments.prefix(8) {
-        // Reserve before claim and before the local side effect. A lost receipt cannot replay it.
-        guard managedSSHRemoteTools.states[paneID]?.reserveComment(id) == true else { continue }
-        // Each pane incarnation has a distinct claim owner, including duplicate resource views.
-        let viewerID = stateID.uuidString
-        let claimStarted = ContinuousClock.now
-        let claim: ServerSSHToolCommentClaim
-        do {
-          claim = try await operations.claim(resource, sessionID, id, viewerID)
-        } catch ServerServiceError.remote(let code, _)
-          where code == "already_claimed" || code == "missing_operation"
-        {
-          continue
-        }
-        let frame = claim.frame
-        guard !Task.isCancelled,
-          claim.permitsDelivery(
-            elapsed: Double(
-              SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: claimStarted)) / 1_000),
-          currentManagedToolResource(
-            resource, sessionID: sessionID, paneID: paneID, stateID: stateID),
-          frame.requestID.rawValue == id
-        else { return }
-        let result: RemoteNvimCommentResult
-        do {
-          guard let bridge = managedSSHRemoteTools.states[paneID]?.bridge else { return }
-          result = receiveRemoteComment(try bridge.viewerComment(frame), generation: generation)
-        } catch {
-          result = .rejected("stale_tool_identity")
-        }
-        let rejection: String?
-        let reason: RemoteToolBridgeDiagnosticReason
-        switch result {
-        case .accepted:
-          rejection = nil
-          reason = .actionCompleted
-        case .rejected(let code):
-          rejection = "tool_unavailable"
-          reason = RemoteToolBridgeDiagnosticReason(rawValue: code) ?? .actionRejected
-        }
-        recordRemoteToolDiagnostic(
-          .init(
-            operation: .nvimComment, result: rejection == nil ? .succeeded : .rejected,
-            reason: reason,
-            toolKind: .nvim, durationMilliseconds: 0),
-          paneContentID: paneID, generation: generation)
-        do {
-          try await operations.reply(resource, sessionID, id, viewerID, rejection)
-        } catch {
-          // Delivery may already have happened. The claimed request is never offered again.
-          recordRemoteToolDiagnostic(
-            .init(
-              operation: .nvimComment, result: .rejected, reason: .acknowledgementFailed,
-              toolKind: .nvim, durationMilliseconds: 0),
-            paneContentID: paneID, generation: generation)
-        }
       }
     } catch {
       if currentManagedToolResource(

@@ -39,10 +39,11 @@ public struct RemoteNvimCommentRequest: Codable, Sendable {
     guard data.count <= 512 * 1024,
       try !RemoteCapabilityStrictJSON.hasDuplicateTopLevelKeys(data),
       let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-      Set(object.keys) == [
+      Set(object.keys).subtracting(["cwd"]) == [
         "method", "address", "registrationID", "registrationGeneration",
         "capabilityID", "sequence", "comment",
       ],
+      object["cwd"] == nil || object["cwd"] is String,
       let source = object["comment"] as? [String: Any],
       Set(source.keys) == [
         "comment_id", "path", "start_line", "end_line", "selected_text", "comment_text",

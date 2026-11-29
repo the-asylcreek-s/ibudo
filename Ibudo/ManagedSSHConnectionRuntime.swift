@@ -15,7 +15,6 @@ final class ManagedSSHConnectionRuntime {
   private let didPrepare: (PaneContentID) -> Void
   /// The owner accepted a new connection, which also records the profile's launch time.
   private let didConnect: () -> Void
-  private let deliversToolComments: Bool
   private let supportsClose: Bool
   private var tasks: [PaneContentID: Task<Void, Never>] = [:]
   private var acknowledgedResourceCloses: Set<ServerSSHConnectionResource> = []
@@ -27,7 +26,7 @@ final class ManagedSSHConnectionRuntime {
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
     didConnect: @escaping () -> Void = {},
-    deliversToolComments: Bool = true, supportsClose: Bool = true
+    supportsClose: Bool = true
   ) {
     self.service = service
     self.registry = registry
@@ -36,7 +35,6 @@ final class ManagedSSHConnectionRuntime {
     self.didUpdate = didUpdate
     self.didPrepare = didPrepare
     self.didConnect = didConnect
-    self.deliversToolComments = deliversToolComments
     self.supportsClose = supportsClose
   }
 
@@ -114,7 +112,7 @@ final class ManagedSSHConnectionRuntime {
         guard result.failureCode == nil else { throw PreparationError.viewerUnavailable }
         didPrepare(pane.id)
         registry.applyManagedSSHConnection(snapshot, for: pane.id)
-        await registry.refreshManagedSSHTools(for: pane.id, deliversComments: deliversToolComments)
+        await registry.refreshManagedSSHTools(for: pane.id)
         while !Task.isCancelled, currentPane(pane.id) != nil {
           try await Task.sleep(for: .milliseconds(500))
           let updated: ServerSSHConnectionSnapshot
@@ -129,7 +127,7 @@ final class ManagedSSHConnectionRuntime {
           }
           try Task.checkCancellation()
           registry.applyManagedSSHConnection(updated, for: pane.id)
-          await registry.refreshManagedSSHTools(for: pane.id, deliversComments: deliversToolComments)
+          await registry.refreshManagedSSHTools(for: pane.id)
           if updated.closed || [.disconnected, .failed, .lost].contains(updated.state) { return }
         }
       } catch {

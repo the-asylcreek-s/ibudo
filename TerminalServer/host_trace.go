@@ -117,7 +117,7 @@ func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed tim
 	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
 		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.watch",
 		"ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-		"ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
+		"ssh.tools.read", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
 		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire",
 		"snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete",
 		"snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",

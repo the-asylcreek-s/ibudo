@@ -67,6 +67,22 @@ func TestCommentRejectsInvalidOwnershipPathAndBounds(t *testing.T) {
 		t.Fatal("expired registration accepted")
 	}
 }
+func TestCommentCWDIsAcceptedOnlyOnHelperForward(t *testing.T) {
+	_, request := commentFixture(t)
+	cwd := "/remote"
+	request.CWD = &cwd
+	data, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Request
+	if err := Decode(data, &decoded); err == nil {
+		t.Fatal("editor supplied a working directory in a comment")
+	}
+	if err := DecodeForwardedComment(data, &decoded); err != nil || decoded.CWD == nil || *decoded.CWD != cwd {
+		t.Fatalf("failed to read helper-authored working directory: %v", err)
+	}
+}
 func TestLargeCommentWireAndLifecycleLimits(t *testing.T) {
 	_, r := commentFixture(t)
 	r.Comment.SelectedText = strings.Repeat("\x00", 65540)

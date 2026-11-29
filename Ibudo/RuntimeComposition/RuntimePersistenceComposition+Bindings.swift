@@ -57,8 +57,11 @@ extension RuntimePersistenceComposition {
         projectionInvalidationObserver?()
       }
     }
-    registry.bindRemoteCommentHandler { request in
-      runtimeReference.runtime?.addRemoteNvimComment(request) ?? .rejected("tool_unavailable")
+    if let comments = dependencies.inputs.persistence.serverSessionPersistence?.sharedComposerComments {
+      registry.bindRemoteCommentHandler { request in
+        guard let runtime = runtimeReference.runtime else { return .rejected("tool_unavailable") }
+        return await runtime.addRemoteNvimComment(request, to: comments)
+      }
     }
     registry.bindRemoteToolTransitionHandler { paneContentID, snapshot in
       guard let runtime = runtimeReference.runtime else { return }

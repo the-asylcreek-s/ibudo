@@ -286,7 +286,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	cancel()
 	clear(configuration)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation}
-	tools := newSSHToolBridge(primary, address)
+	tools := &sshToolBridge{address: address}
 	toolConfiguration, _ := json.Marshal(map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channelConfiguration})
 	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
 	toolResponse, toolError := primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
@@ -393,11 +393,15 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 				return newSSHHelperFailure("transport_exit", "transport_closed", started)
 			}
 			if frame.MessageKind != "event" || !strings.HasPrefix(frame.RequestID, "cwd-") {
-				if err := tools.accept(frame); err != nil && frame.MessageKind == "request" {
-					_ = primary.ReplyTool(frame.RequestID, "tool_unavailable")
-				}
-				if s.host != nil {
-					s.host.invalidate(hostDomainSSHConnections)
+				switch frame.MessageKind {
+				case "event":
+					if tools.acceptSnapshot(frame) == nil && s.host != nil {
+						s.host.invalidate(hostDomainSSHConnections)
+					}
+				case "request":
+					_ = tools.replyToComment(frame, func(request sshclient.ToolRequest) string {
+						return s.appendSSHToolComment(c, h, request)
+					}, primary.ReplyTool)
 				}
 				continue
 			}

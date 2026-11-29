@@ -97,6 +97,16 @@ type Request struct {
 }
 
 func Decode(data []byte, value any) error {
+	return decode(data, value, false)
+}
+
+// DecodeForwardedComment accepts cwd metadata captured by the helper, which
+// the editor cannot supply in an ingress comment.
+func DecodeForwardedComment(data []byte, request *Request) error {
+	return decode(data, request, true)
+}
+
+func decode(data []byte, value any, forwarded bool) error {
 	if len(data) == 0 || len(data) > MaximumCommentBytes {
 		return errors.New("invalid_tool_message")
 	}
@@ -123,11 +133,11 @@ func Decode(data []byte, value any) error {
 		return errors.New("invalid_tool_message")
 	}
 	if request, ok := value.(*Request); ok {
-		return validateKeys(data, request.Method)
+		return validateKeys(data, request.Method, forwarded)
 	}
 	return nil
 }
-func validateKeys(data []byte, method string) error {
+func validateKeys(data []byte, method string, forwarded bool) error {
 	keys := map[string]json.RawMessage{}
 	if json.Unmarshal(data, &keys) != nil {
 		return errors.New("invalid_tool_message")
@@ -141,6 +151,9 @@ func validateKeys(data []byte, method string) error {
 	switch method {
 	case CommentMethod:
 		add("registrationID", "registrationGeneration", "capabilityID", "sequence", "comment")
+		if forwarded {
+			add("cwd")
+		}
 	case "tool.register":
 		add("cwd", "tmux", "socketPath", "clientID", "rpcPath", "processID", "foregroundProcessID", "tmuxPaneID", "currentFile", "buffers")
 	case "tool.context.update":

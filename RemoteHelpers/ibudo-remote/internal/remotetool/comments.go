@@ -36,6 +36,9 @@ func (s *Service) comment(r Request) (any, error) {
 	}
 	e.sequence = r.Sequence
 	e.expires = s.now().Add(Lifetime)
+	// Include the validated registration's working directory. The owner can
+	// process this request even if a later snapshot superseded this registration.
+	r.CWD = e.registration.CWD
 	forward := s.forwardComment
 	s.mu.Unlock()
 	if forward == nil {

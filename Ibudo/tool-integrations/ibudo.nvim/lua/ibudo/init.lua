@@ -887,7 +887,7 @@ function M.setup()
   if state.loaded then
     return
   end
-  local remote_helper, dual = remote_module.helper()
+  local remote_helper, dual, helper_comments = remote_module.helper()
   if remote_helper and not dual then
     remote_module.setup(remote_helper)
     comments.setup({ capture = remote_module.capture_comment_transport })
@@ -933,7 +933,7 @@ function M.setup()
   vim.api.nvim_create_user_command("IbudoOpenUnderCursor", M.open_under_cursor, {})
   vim.api.nvim_create_user_command("IbudoOpenSelection", M.open_selection, { range = true })
 
-  comments.setup({ capture = capture_comment_transport })
+  comments.setup({ capture = helper_comments and remote_module.capture_comment_transport or capture_comment_transport })
   begin_initial_registration()
   if remote_helper then
     remote_module.setup(remote_helper)

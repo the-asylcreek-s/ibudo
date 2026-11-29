@@ -64,7 +64,7 @@ func (s *Service) Handle(c *net.UnixConn, line []byte, reader *bufio.Reader) boo
 		ClientProof []byte          `json:"clientProof"`
 		Request     json.RawMessage `json:"request"`
 	}
-	if Decode(line, &raw) != nil || validateKeys(raw.Request, submission.Request.Method) != nil {
+	if Decode(line, &raw) != nil || validateKeys(raw.Request, submission.Request.Method, false) != nil {
 		return true
 	}
 	if submission.Request.Address.SessionAddress != address {

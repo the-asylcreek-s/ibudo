@@ -20,6 +20,9 @@ import (
 type Snapshot = remotetool.Snapshot
 type Registration = remotetool.Registration
 type Request = remotetool.Request
+type Comment = remotetool.Comment
+
+type CommentForwarder func(*Session, Request) (any, error)
 
 const DebugEnvironmentKey = remotetool.DebugEnvironmentKey
 
@@ -31,6 +34,7 @@ type Session struct {
 	helper      string
 	channel     string
 	dual        bool
+	comments    bool
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -39,7 +43,7 @@ type Session struct {
 	pty       remotetool.HostPTY
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string) (*Session, error) {
+func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string, forwardComment CommentForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -59,11 +63,12 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace s
 		return nil, err
 	}
 	session := &Session{
-		ingress: entry,
-		root:    remotetool.OwnerToolRoot(home, debug),
-		helper:  helper,
-		channel: channel,
-		dual:    dual,
+		ingress:  entry,
+		root:     remotetool.OwnerToolRoot(home, debug),
+		helper:   helper,
+		channel:  channel,
+		dual:     dual,
+		comments: forwardComment != nil,
 	}
 	if root, err := filepath.EvalSymlinks(workspace); err == nil && filepath.IsAbs(root) {
 		session.pty.Workspace = root
@@ -72,14 +77,14 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace s
 		RemoteCapabilitySessionID: rand.Text(),
 		PaneContentID:             terminalID,
 		ConnectionGeneration:      epoch,
-	}); err != nil {
+	}, forwardComment); err != nil {
 		session.Close()
 		return nil, err
 	}
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress, forwardComment CommentForwarder) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -95,6 +100,11 @@ func (s *Session) listen(config string, address remotetool.SessionAddress) error
 	})
 	if err := s.service.Configure(remotetool.Configuration{Address: address, Channel: config}); err != nil {
 		return err
+	}
+	if forwardComment != nil {
+		s.service.SetCommentForwarder(func(request Request) (any, error) {
+			return forwardComment(s, request)
+		})
 	}
 	go s.accept()
 	return nil
@@ -130,7 +140,11 @@ func (s *Session) Environment() []string {
 		// Plugins that predate dual registration only recognize the original key.
 		key = "IBUDO_REMOTE_TOOL_DUAL_HELPER"
 	}
-	return []string{key + "=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
+	environment := []string{key + "=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
+	if s.comments {
+		environment = append(environment, "IBUDO_REMOTE_TOOL_COMMENTS=1")
+	}
+	return environment
 }
 
 func (s *Session) Snapshot() Snapshot {
@@ -165,12 +179,18 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual)
+	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual, s.comments)
 	if err == nil {
 		s.unroute = unroute
 		s.pty.TTY, s.pty.RouteRoot, s.pty.Dual = tty, s.root, s.dual
 	}
 	return err
+}
+
+func (s *Session) IsClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 func (s *Session) Close() {

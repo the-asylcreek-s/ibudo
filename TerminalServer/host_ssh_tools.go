@@ -20,9 +20,6 @@ func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method strin
 		ConnectionID string `json:"connectionID"`
 		Generation   string `json:"generation"`
 		SessionID    string `json:"sessionID"`
-		ID           string `json:"id,omitempty"`
-		Owner        string `json:"owner,omitempty"`
-		Rejection    string `json:"rejection,omitempty"`
 		Payload      []byte `json:"payload,omitempty"`
 	}
 	err := decodeSSHRequest(payload, &request)
@@ -46,11 +43,6 @@ func (h *hostServices) executeSSHToolsDetailed(ctx context.Context, method strin
 	case "ssh.tools.read":
 		result, code := tools.read()
 		return result, code, ""
-	case "ssh.tools.claim":
-		result, code := tools.claim(request.ID, request.Owner)
-		return result, code, ""
-	case "ssh.tools.reply":
-		return struct{}{}, tools.reply(request.ID, request.Owner, request.Rejection), ""
 	case "ssh.tools.action":
 		var action sshclient.ToolRequest
 		if err := decodeSSHRequest(request.Payload, &action); err != nil {

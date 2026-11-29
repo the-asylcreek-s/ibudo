@@ -161,9 +161,5 @@ extension TerminalRuntimeBootstrap {
 func managedSSHTools(_ service: ServerSSHService) -> ManagedSSHRemoteToolOperations {
   ManagedSSHRemoteToolOperations(
     read: { try await service.tools($0, sessionID: $1) },
-    claim: { try await service.claimToolComment($0, sessionID: $1, id: $2, owner: $3) },
-    reply: {
-      try await service.replyToolComment($0, sessionID: $1, id: $2, owner: $3, rejection: $4)
-    },
     action: { try await service.toolAction($0, sessionID: $1, payload: $2) })
 }

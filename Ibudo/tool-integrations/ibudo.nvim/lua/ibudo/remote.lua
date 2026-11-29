@@ -25,6 +25,9 @@ function M.helper()
       local options = { text = true, env = helper_environment() }
       local mode = vim.system({ helper, "internal-tool-route-mode" }, options):wait(2000)
       if mode.code == 0 then
+        if mode.stdout == "dual-comments" then
+          return helper, true, true
+        end
         if mode.stdout == "dual" or mode.stdout == "remote" then
           return helper, mode.stdout == "dual"
         end
@@ -41,7 +44,7 @@ function M.helper()
     return nil
   end
   if dual_helper and dual_helper ~= "" then
-    return dual_helper, true
+    return dual_helper, true, vim.env.IBUDO_REMOTE_TOOL_COMMENTS == "1"
   end
   if helper and helper ~= "" then
     return helper

@@ -20,7 +20,7 @@ func DecodeToolSnapshot(frame Frame) (ToolSnapshot, error) {
 }
 func DecodeToolComment(frame Frame) (ToolRequest, error) {
 	var request ToolRequest
-	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.RequestKind || remotetool.Decode(frame.Payload, &request) != nil || request.Method != remotetool.CommentMethod || request.Comment == nil {
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.RequestKind || remotetool.DecodeForwardedComment(frame.Payload, &request) != nil || request.Method != remotetool.CommentMethod || request.Comment == nil {
 		return request, ErrProtocol
 	}
 	return request, nil
