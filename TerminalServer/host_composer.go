@@ -23,6 +23,7 @@ const (
 	composerIDLimit        = 128
 	composerItemLimit      = 64
 	composerTabLimit       = 1 << 20
+	composerRemovedIDLimit = 1_024
 )
 
 type composerComment struct {
@@ -108,9 +109,10 @@ type composerEntry struct {
 }
 
 type composerTab struct {
-	entries []composerEntry
-	digests map[string][sha256.Size]byte
-	bytes   int // Sum of the encoded live entries, excluding array punctuation.
+	entries    []composerEntry
+	digests    map[string][sha256.Size]byte
+	removedIDs []string // Oldest removal first. Live IDs are never evicted.
+	bytes      int      // Sum of the encoded live entries, excluding array punctuation.
 }
 
 type composerListResult struct {
@@ -230,6 +232,11 @@ func (h *hostServices) removeComposerCommentsLocked(tabID string, ids []string) 
 		if !slices.Contains(ids, entry.id) {
 			return false
 		}
+		if len(tab.removedIDs) == composerRemovedIDLimit {
+			delete(tab.digests, tab.removedIDs[0])
+			tab.removedIDs = slices.Delete(tab.removedIDs, 0, 1)
+		}
+		tab.removedIDs = append(tab.removedIDs, entry.id)
 		tab.bytes -= len(entry.encoded)
 		return true
 	})
