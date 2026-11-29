@@ -52,6 +52,51 @@ func decodeManagedReset(key string) (*managedResetIntent, error) {
 	return &intent, nil
 }
 
+func (i managedResetIntent) matchesResource(r sshConnectionResource) bool {
+	if r.Owner != (hostIdentity{i.ServerID, i.Epoch}) {
+		return false
+	}
+	if i.Kind == "pendingSSH" {
+		return r.OperationID == i.OperationID
+	}
+	return r.ConnectionID == i.ConnectionID && r.Generation == i.Generation && r.TerminalID == i.TerminalID
+}
+
+// At startup the restored ledger is the only source of accepted SSH work.
+// There are no in-flight or staged exchanges until the owner starts serving.
+func (s *server) closeStartupManagedReset(intent *managedResetIntent) bool {
+	if intent.ServerID != s.host.identity.ServerID {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var snapshot *sshConnectionSnapshot
+	if intent.Kind == "pendingSSH" {
+		for _, candidate := range s.managedLedger {
+			if candidate.Resource.OperationID == intent.OperationID {
+				snapshot = candidate
+				break
+			}
+		}
+	} else if c := s.sshConnections[intent.ConnectionID]; c != nil {
+		snapshot = c.snapshot
+	}
+	if snapshot == nil {
+		return true
+	}
+	resource := snapshot.Resource
+	if !intent.matchesResource(resource) {
+		return false
+	}
+	if snapshot.Closed {
+		return true
+	}
+	_, code := s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{
+		ConnectionID: resource.ConnectionID, Generation: resource.Generation,
+	})
+	return code == ""
+}
+
 func resetHostCall(path string, identity *hostIdentity, method string, payload any) (hostResponse, error) {
 	var response hostResponse
 	conn, err := net.DialTimeout("unix", path, time.Second)

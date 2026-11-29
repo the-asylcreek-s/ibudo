@@ -109,6 +109,9 @@ final class RemoteServersRuntime {
   typealias LayoutLoader =
     @MainActor (ServerConnection.Forwarded, String) async throws -> LayoutLoad
 
+  typealias LocalActivityMonitorInstaller =
+    @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void
+
   private struct Endpoint: Equatable {
     let socketPath: String
     let epoch: String
@@ -157,7 +160,15 @@ final class RemoteServersRuntime {
   private var observer: Task<Void, Never>?
   private var retries: Set<UUID> = []
   private var isQuitting = false
-  private var pendingDisplayedServerID: String?
+  @ObservationIgnored private var removeLocalActivityMonitor: (@MainActor () -> Void)?
+  private var pendingDisplayedServerID: String? {
+    didSet {
+      if pendingDisplayedServerID == nil {
+        removeLocalActivityMonitor?()
+        removeLocalActivityMonitor = nil
+      }
+    }
+  }
 
   private let loadLayout: LayoutLoader
   private var graphConfiguration:
@@ -331,6 +342,11 @@ final class RemoteServersRuntime {
     activeServerID = nil
   }
 
+  func noteLocalUserActivity() {
+    guard activeServerID == nil, pendingDisplayedServerID != nil else { return }
+    cancelPendingDisplayRestore()
+  }
+
   func cancelPendingDisplayRestore() {
     guard pendingDisplayedServerID != nil else { return }
     pendingDisplayedServerID = nil
@@ -480,6 +496,7 @@ final class RemoteServersRuntime {
   func configureWorkspaceLoading(
     viewStateRoot: URL, configuration: ConfigurationBootstrapResult?, trace: RuntimeTraceRecorder,
     clientDatabase: AppDatabase? = nil,
+    installLocalActivityMonitor: LocalActivityMonitorInstaller? = nil,
     adapter: @escaping @MainActor (ServerConnection) -> TerminalRuntimeAdapter =
       LocalTerminalServer.makeTerminalRuntimeAdapter
   ) {
@@ -493,6 +510,11 @@ final class RemoteServersRuntime {
     } catch {
       pendingDisplayedServerID = nil
       viewStateLogger.warning("Could not read the displayed server: \(error)")
+    }
+    if pendingDisplayedServerID != nil, removeLocalActivityMonitor == nil {
+      removeLocalActivityMonitor = installLocalActivityMonitor? { [weak self] in
+        self?.noteLocalUserActivity()
+      }
     }
   }
 
@@ -523,12 +545,18 @@ final class RemoteServersRuntime {
     observer = Task { [weak self] in await self?.observe() }
   }
 
-  func finishWorkspaceSaving() async {
+  func beginWorkspaceShutdown() {
+    guard !isQuitting else { return }
     isQuitting = true
+    // Keep the saved server available for the next launch.
+    pendingDisplayedServerID = nil
     observer?.cancel()
-    let current = entries.values
-    for entry in current { entry.loading?.cancel() }
-    let graphs = current.compactMap(\.graph)
+    for entry in entries.values { entry.loading?.cancel() }
+  }
+
+  func finishWorkspaceSaving() async {
+    beginWorkspaceShutdown()
+    let graphs = entries.values.compactMap(\.graph)
     guard !graphs.isEmpty else { return }
     await withTaskGroup(of: Void.self) { group in
       for graph in graphs {

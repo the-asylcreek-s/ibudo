@@ -7,6 +7,25 @@ import XCTest
 
 @MainActor
 final class SSHCredentialProfilesPanelTests: XCTestCase {
+  func testLastOpenedClampsFutureDatesAndPreservesPastFormatting() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .abbreviated
+    formatter.dateTimeStyle = .named
+    let nowText = formatter.localizedString(for: now, relativeTo: now)
+
+    XCTAssertEqual(
+      SSHProfilesPanelView.lastOpenedText(at: now.addingTimeInterval(8), now: now), nowText)
+    XCTAssertEqual(
+      SSHProfilesPanelView.lastOpenedText(at: now.addingTimeInterval(-0.5), now: now), nowText)
+
+    formatter.dateTimeStyle = .numeric
+    let past = now.addingTimeInterval(-86_400)
+    XCTAssertEqual(
+      SSHProfilesPanelView.lastOpenedText(at: past, now: now),
+      formatter.localizedString(for: past, relativeTo: now))
+  }
+
   func testConfiguredPurposesProduceAcceptedConditionalDeleteActions() throws {
     let profile = try Self.profile(
       links: [

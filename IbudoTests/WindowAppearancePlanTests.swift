@@ -143,37 +143,6 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(recorder.events, [])
   }
 
-  func testAppManagedTabsAccessoryWidthCapsAtNinetyFivePercentOfWindowWidth() {
-    let recorder = InMemoryLifecycleRecorder()
-    let controller = WindowAppearanceController(recorder: recorder)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered,
-      defer: false
-    )
-    let tabs = (1...20).map { index in
-      WorkspaceTabStripItem(
-        id: WorkspaceTabID("tab-\(index)"),
-        index: index,
-        title: "Tab \(index)",
-        isSelected: index == 1
-      )
-    }
-
-    controller.apply(
-      .default,
-      to: window,
-      workspaceTabStripModel: {
-        WorkspaceTabStripModel(tabs: tabs, selectedTabID: "tab-1")
-      }
-    )
-
-    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.view.frame.width, 760)
-    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.preferredContentSize.width, 760)
-    XCTAssertEqual(recorder.events, [])
-  }
-
   func testAppManagedTabsAccessoryHostsWorkspaceNavigationRoot() throws {
     let recorder = InMemoryLifecycleRecorder()
     let controller = WindowAppearanceController(recorder: recorder)

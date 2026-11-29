@@ -232,7 +232,11 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     for window: NSWindow,
     workspaceTabStripModel: WorkspaceTabStripModel
   ) -> NSSize {
-    let maximumWidth = floor(window.frame.width * nativeTitlebarSideTabStripWidthRatio)
+    let windowWidth = window.frame.width
+    // AppKit places a left accessory after the window controls.
+    let availableWidth = windowWidth - AppChromeStyle.workspaceTabLeadingInset(for: window)
+    let maximumWidth = floor(
+      min(windowWidth * nativeTitlebarSideTabStripWidthRatio, availableWidth))
     let contentWidth = AppChromeStyle.titlebarAccessoryWidth(
       workspaceTabStripModel: workspaceTabStripModel,
       maximumWidth: maximumWidth

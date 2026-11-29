@@ -60,6 +60,7 @@ type sshConnection struct {
 	retiredGit                                    map[string]*hostGit
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
+	pasteCleanupDone                              chan struct{}
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
@@ -101,6 +102,18 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	}
 }
 
+// Requires server.mu.
+func (c *sshConnection) takeSSHPastePathsLocked() []string {
+	var paths []string
+	for id, entry := range c.pastes {
+		if entry.completed == "" && validSSHPastePath(entry.directory, id) {
+			paths = append(paths, sshPasteQuote(entry.directory))
+		}
+	}
+	c.pastes = nil
+	return paths
+}
+
 func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if t.managed == nil {
 		return
@@ -109,6 +122,7 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if c == nil || c.snapshot.Resource.Generation != t.managed.Generation {
 		return
 	}
+	c.pastes = nil
 	if c.cancel != nil {
 		c.cancel()
 	}

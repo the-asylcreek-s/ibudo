@@ -163,17 +163,20 @@ final class LocalServerTerminalSession {
   }
 
   func resizeRequested(_ size: TerminalGridMetrics, claimOwnership: Bool = false) {
-    requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
+    let grid = Grid(columns: Int(size.columns), rows: Int(size.rows))
+    requestedGrid = grid
     let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
     let cellsChanged = cells != cellSize
     cellSize = cells
-    if presentationGrid != nil {
+    if claimOwnership, acceptsInput {
+      // Ownership may have transferred since the last status.
+      sendResize(grid, claim: true)
+    } else if presentationGrid != nil {
       proposePaneGridIfFollowing()
     } else if cellsChanged, let acknowledgedGrid {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
       sendResize(acknowledgedGrid)
     }
-    if claimOwnership { claimSizeForUserInput() }
     connectWhenReady()
   }
 

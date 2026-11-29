@@ -65,13 +65,49 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 	if err := uuidFieldProblem("generation", ref.Generation); err != nil {
 		return invalid(err)
 	}
-	result, code := h.owner.applySSHConnectionMethod(method, ref)
+	result, code := h.owner.applySSHConnectionMethod(method, ref, runSSHHelper)
 	return result, code, ""
 }
 
-func (s *server) applySSHConnectionMethod(method string, ref managedTerminalReference) (any, string) {
+func (s *server) applySSHConnectionMethod(method string, ref managedTerminalReference, run sshPasteRun) (any, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	c := s.sshConnections[ref.ConnectionID]
+	if c == nil || c.snapshot.Resource.Generation != ref.Generation || (method != "ssh.close" && method != "ssh.disconnect") {
+		return s.applySSHConnectionMethodLocked(method, ref)
+	}
+	if done := c.pasteCleanupDone; done != nil {
+		s.mu.Unlock()
+		<-done
+		s.mu.Lock()
+		return s.applySSHConnectionMethodLocked(method, ref)
+	}
+
+	switch c.snapshot.State {
+	case sshStarting, sshAuthenticating, sshConnected:
+		paths := c.takeSSHPastePathsLocked()
+		if len(paths) == 0 {
+			break
+		}
+		// Keep the pane's SSH master alive until remote cleanup returns.
+		done := make(chan struct{})
+		c.pasteCleanupDone = done
+		profile, directory := c.profile, c.directory
+		s.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = run(ctx, profile, directory, "rm -rf -- "+strings.Join(paths, " "), nil)
+		cancel()
+		s.mu.Lock()
+		defer func() {
+			c.pasteCleanupDone = nil
+			close(done)
+		}()
+	}
+	return s.applySSHConnectionMethodLocked(method, ref)
+}
+
+// Requires s.mu.
+func (s *server) applySSHConnectionMethodLocked(method string, ref managedTerminalReference) (any, string) {
 	c := s.sshConnections[ref.ConnectionID]
 	if c == nil {
 		return nil, "missing_connection"

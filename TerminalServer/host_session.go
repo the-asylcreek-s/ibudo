@@ -221,8 +221,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		}
 		switch method {
 		case "read":
-			keys, err := sessionRows(ctx, tx, "SELECT id FROM session_reset_terminals ORDER BY id",
-				func(key *string) []any { return []any{key} })
+			keys, err := readSessionResetKeys(ctx, tx)
 			if err != nil {
 				return err
 			}

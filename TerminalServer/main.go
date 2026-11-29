@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -515,6 +516,23 @@ func (s *server) close(id string) *terminal {
 	return t
 }
 
+func (s *server) terminateUnattachedTerminal(id string) event {
+	s.mu.Lock()
+	var target *terminal
+	// Fence an in-flight first attachment under the same lock as creation.
+	if validTerminalID(id) && !s.isManagedTerminalLocked(id) {
+		target = s.close(id)
+	}
+	s.mu.Unlock()
+	if target == nil {
+		return event{Type: "missing", TerminalID: id}
+	}
+	target.mu.Lock()
+	defer target.mu.Unlock()
+	target.terminateClosedLocked()
+	return target.event("terminated", nil)
+}
+
 // Requires s.mu.
 func (s *server) isManagedTerminalLocked(id string) bool {
 	t := s.terminals[id]
@@ -751,22 +769,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
-			s.mu.Lock()
-			var target *terminal
-			// An explicit close can race an in-flight first attachment. Reserve
-			// cancellation under the same lock as creation, without spawning.
-			if validTerminalID(r.TerminalID) && !s.isManagedTerminalLocked(r.TerminalID) {
-				target = s.close(r.TerminalID)
-			}
-			s.mu.Unlock()
-			if target == nil {
-				v.send(event{Type: "missing", TerminalID: r.TerminalID})
-			} else {
-				target.mu.Lock()
-				target.terminateClosedLocked()
-				v.send(target.event("terminated", nil))
-				target.mu.Unlock()
-			}
+			v.send(s.terminateUnattachedTerminal(r.TerminalID))
 			continue
 		}
 		// Observation without attachment: never creates, resizes, or claims the size.
@@ -1029,6 +1032,11 @@ func main() {
 	s.host.uploads.sweepPasteAtStartup()
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
+	}
+	if s.host.storage.startupFailure() == nil {
+		if err := s.host.drainSessionResetAtStartup(context.Background()); err != nil {
+			log.Printf("session reset startup cleanup: %v", err)
+		}
 	}
 	listener, err := net.Listen("unix", *socket)
 	if err != nil {

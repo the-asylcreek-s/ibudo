@@ -76,6 +76,24 @@ final class SSHImagePasteCoordinatorTests: XCTestCase {
     XCTAssertEqual(failures.last?.remotePath, "/retained/image.png")
   }
 
+  func testStagedDeliveryFailureReportsFailedCleanup() async {
+    let coordinator = SSHImagePasteCoordinator()
+    let paths = ["/staged/image.png"]
+    var cleanupPaths: [String] = []
+    var failure: SSHImagePasteEvent?
+    coordinator.observer = { if $0.phase == .failed { failure = $0 } }
+    coordinator.enqueue(.init(
+      origin: origin("a"), byteCount: 1, fileCount: 1, clipboardMetadata: nil,
+      upload: { _ in paths },
+      cleanup: { cleanupPaths = $0; return false },
+      isCurrent: { true }, deliver: { _ in false }, stagedBatch: true))
+
+    await settle()
+
+    XCTAssertEqual(cleanupPaths, paths)
+    XCTAssertEqual(failure?.diagnosticCode, SSHImagePasteError.deliveryFailed.rawValue + "_cleanup_failed")
+  }
+
   func testCancellationDropsQueuedAndRejectsActiveCompletion() async {
     let coordinator = SSHImagePasteCoordinator()
     let gate = ImageUploadGate()

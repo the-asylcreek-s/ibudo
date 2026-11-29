@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
@@ -107,6 +108,180 @@ func TestSSHPastePrivateDirectoryOpaqueCleanupAndRelease(t *testing.T) {
 	before = calls
 	if _, code := call("ssh.paste.cleanup", third.ID); code != "helper_unavailable" || calls != before {
 		t.Fatal("stale session dispatched", code)
+	}
+}
+
+func TestSSHPasteCloseRemovesStagedDirectory(t *testing.T) {
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.State = sshConnected
+	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "helper"}
+	c := &sshConnection{snapshot: snapshot, helper: &sshHelperSession{filesystem: &sshFilesystem{}}}
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	s := &server{sshConnections: map[string]*sshConnection{ref.ConnectionID: c}}
+	h := &hostServices{owner: s}
+	ctx := context.Background()
+	createPayload, _ := json.Marshal(map[string]string{
+		"connectionID": ref.ConnectionID, "generation": ref.Generation, "sessionID": "helper",
+	})
+	createStarted, resumeCreate := make(chan struct{}), make(chan struct{})
+	createResult := make(chan string, 1)
+	var removals []string
+	run := func(ctx context.Context, _ sshProfile, _, command string, _ []byte) ([]byte, error) {
+		if strings.HasPrefix(command, "rm -rf -- ") {
+			if !s.mu.TryLock() {
+				t.Error("cleanup ran under the server lock")
+				return nil, nil
+			}
+			state := c.snapshot.State
+			s.mu.Unlock()
+			if state != sshConnected {
+				t.Error("close changed state before cleanup", state)
+			}
+			rejectCommand := func(context.Context, sshProfile, string, string, []byte) ([]byte, error) {
+				t.Error("paste creation ran a command during cleanup")
+				return nil, nil
+			}
+			if _, code := h.executeSSHPasteWithRunner(ctx, "ssh.paste.create", createPayload, rejectCommand); code != "helper_unavailable" {
+				t.Error("paste creation was not refused during cleanup", code)
+			}
+			close(resumeCreate)
+			select {
+			case code := <-createResult:
+				if code != "helper_unavailable" {
+					t.Error("in-flight create acknowledged a directory during cleanup", code)
+				}
+			case <-ctx.Done():
+				t.Error("in-flight create did not finish during cleanup")
+			}
+			removals = append(removals, command)
+		}
+		return exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+	}
+	call := func(method, id string) sshPasteResult {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]string{"connectionID": ref.ConnectionID, "generation": ref.Generation, "sessionID": "helper", "id": id})
+		result, code := h.executeSSHPasteWithRunner(ctx, method, payload, run)
+		if code != "" {
+			t.Fatal(method, code)
+		}
+		return result.(sshPasteResult)
+	}
+	create := func() sshPasteResult {
+		t.Helper()
+		result := call("ssh.paste.create", "")
+		t.Cleanup(func() { os.RemoveAll(result.Directory) })
+		if err := os.WriteFile(filepath.Join(result.Directory, "file"), []byte("paste"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	staged := create()
+	delivered := create()
+	call("ssh.paste.release", delivered.ID)
+
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		pendingRun := func(ctx context.Context, _ sshProfile, _, command string, _ []byte) ([]byte, error) {
+			output, err := exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+			if strings.HasPrefix(command, "sh -c ") {
+				close(createStarted)
+				select {
+				case <-resumeCreate:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return output, err
+		}
+		_, code := h.executeSSHPasteWithRunner(ctx, "ssh.paste.create", createPayload, pendingRun)
+		createResult <- code
+	}()
+	select {
+	case <-createStarted:
+	case code := <-createResult:
+		t.Fatal("create returned before staging started", code)
+	case <-time.After(time.Second):
+		t.Fatal("create did not start staging")
+	}
+
+	result, code := s.applySSHConnectionMethod("ssh.close", ref, run)
+	if code != "" || !result.(sshConnectionSnapshot).Closed {
+		t.Fatal("close failed", result, code)
+	}
+	if len(removals) != 1 || removals[0] != "rm -rf -- "+sshPasteQuote(staged.Directory) {
+		t.Fatal("wrong directories removed", removals)
+	}
+	if _, err := os.Stat(staged.Directory); !os.IsNotExist(err) {
+		t.Fatal("staged directory retained", err)
+	}
+	if _, err := os.Stat(filepath.Join(delivered.Directory, "file")); err != nil {
+		t.Fatal("released paste removed", err)
+	}
+}
+
+func TestSSHPasteConcurrentCloseWaitsForCleanup(t *testing.T) {
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.State = sshConnected
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	id := "11111111-2222-3333-4444-555555555555"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &sshConnection{snapshot: snapshot, cancel: cancel, pastes: map[string]*sshPasteDirectory{
+		id: {directory: "/tmp/ibudo-paste-" + id + "-AbCd123456"},
+	}}
+	s := &server{sshConnections: map[string]*sshConnection{ref.ConnectionID: c}}
+
+	cleanupStarted := make(chan struct{})
+	finishCleanup := make(chan struct{})
+	run := func(ctx context.Context, _ sshProfile, _, _ string, _ []byte) ([]byte, error) {
+		close(cleanupStarted)
+		select {
+		case <-finishCleanup:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	closeConnection := func() <-chan bool {
+		result := make(chan bool, 1)
+		go func() {
+			value, code := s.applySSHConnectionMethod("ssh.close", ref, run)
+			result <- code == "" && value.(sshConnectionSnapshot).Closed && ctx.Err() != nil
+		}()
+		return result
+	}
+
+	first := closeConnection()
+	select {
+	case <-cleanupStarted:
+	case <-time.After(time.Second):
+		t.Fatal("close did not reach paste cleanup")
+	}
+	value, code := s.applySSHConnectionMethod("ssh.connections.read", ref, nil)
+	if code != "" || value.(sshConnectionSnapshot).State != sshConnected {
+		t.Errorf("state changed before cleanup returned: %+v (%s)", value, code)
+	}
+	second := closeConnection()
+	select {
+	case <-second:
+		t.Error("concurrent close returned before cleanup finished")
+		second = nil
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(finishCleanup)
+	for _, result := range []<-chan bool{first, second} {
+		if result == nil {
+			continue
+		}
+		select {
+		case closedAfterCancellation := <-result:
+			if !closedAfterCancellation {
+				t.Error("close did not report completion after cancellation")
+			}
+		case <-time.After(time.Second):
+			t.Error("close did not complete after cleanup")
+		}
 	}
 }
 

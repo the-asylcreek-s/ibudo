@@ -265,6 +265,15 @@ public struct SSHProfilesPanelView: View {
       try? await state.dispatchAsync(request, context: context(), using: dispatchAsync)
     }
   }
+
+  static func lastOpenedText(at lastLaunchAttemptAt: Date, now: Date) -> String {
+    let date = min(lastLaunchAttemptAt, now)
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .abbreviated
+    // Numeric formatting displays zero seconds as a future time.
+    formatter.dateTimeStyle = now.timeIntervalSince(date) < 1 ? .named : .numeric
+    return formatter.localizedString(for: date, relativeTo: now)
+  }
 }
 
 private struct SSHProfilePanelRow: View {
@@ -372,10 +381,12 @@ private struct SSHProfilePanelRow: View {
   private var footer: some View {
     HStack(spacing: 8) {
       if let lastLaunchAttemptAt = row.profile.lastLaunchAttemptAt {
-        Label(
-          Self.relativeDate.localizedString(for: lastLaunchAttemptAt, relativeTo: Date()),
-          systemImage: "clock"
-        )
+        TimelineView(.periodic(from: .now, by: 30)) { timeline in
+          Label(
+            SSHProfilesPanelView.lastOpenedText(at: lastLaunchAttemptAt, now: timeline.date),
+            systemImage: "clock"
+          )
+        }
         Text("|")
           .accessibilityHidden(true)
       }
@@ -395,12 +406,6 @@ private struct SSHProfilePanelRow: View {
       }
     }
   }
-
-  private static let relativeDate: RelativeDateTimeFormatter = {
-    let formatter = RelativeDateTimeFormatter()
-    formatter.unitsStyle = .abbreviated
-    return formatter
-  }()
 }
 
 private struct SSHCredentialResultBanner: View {

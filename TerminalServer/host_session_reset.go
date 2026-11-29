@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"log"
+	"slices"
 )
 
 type sessionResetKeys struct {
@@ -48,4 +50,103 @@ func acknowledgeSessionReset(ctx context.Context, tx *sql.Tx, keys []string, out
 		}
 	}
 	return json.NewEncoder(output).Encode(struct{}{})
+}
+
+func readSessionResetKeys(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	return sessionRows(ctx, tx, "SELECT id FROM session_reset_terminals ORDER BY id",
+		func(key *string) []any { return []any{key} })
+}
+
+type sessionResetSSHContext struct {
+	ServerResource          *sshConnectionResource `json:"serverResource"`
+	PendingServerConnection *struct {
+		Owner       hostIdentity `json:"owner"`
+		OperationID string       `json:"operationID"`
+	} `json:"pendingServerConnection"`
+}
+
+func (c sessionResetSSHContext) adopts(intent *managedResetIntent) bool {
+	if c.ServerResource != nil {
+		return intent.matchesResource(*c.ServerResource)
+	}
+	pending := c.PendingServerConnection
+	return intent.Kind == "pendingSSH" && pending != nil &&
+		pending.Owner == (hostIdentity{intent.ServerID, intent.Epoch}) && pending.OperationID == intent.OperationID
+}
+
+func (h *hostServices) drainSessionResetAtStartup(ctx context.Context) error {
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	return h.storage.withDatabase(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		keys, err := readSessionResetKeys(ctx, tx)
+		if err != nil || len(keys) == 0 {
+			return err
+		}
+		panes, err := sessionRows(ctx, tx,
+			"SELECT id, kind, payload FROM session_pane_tabs WHERE kind IN ('terminal', 'sshTerminal')",
+			func(p *sessionPaneTab) []any { return []any{&p.ID, &p.Kind, &p.Payload} })
+		if err != nil {
+			return err
+		}
+		// Closing a terminal can write activity. Release the SQLite transaction
+		// before closing, while sessionMu still excludes layout mutations.
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+
+		// A replacement layout can adopt a resource before reset is acknowledged.
+		local := make(map[string]bool)
+		var ssh []sessionResetSSHContext
+		for _, pane := range panes {
+			if pane.Kind == "terminal" {
+				local[pane.ID] = true
+			} else {
+				var payload struct {
+					Context sessionResetSSHContext `json:"sshTerminalContext"`
+				}
+				if err := json.Unmarshal([]byte(pane.Payload), &payload); err != nil {
+					return err
+				}
+				ssh = append(ssh, payload.Context)
+			}
+		}
+		acknowledged := make([]string, 0, len(keys))
+		for _, key := range keys {
+			if validTerminalID(key) {
+				if !local[key] {
+					h.owner.terminateUnattachedTerminal(key)
+				}
+			} else {
+				intent, err := decodeManagedReset(key)
+				if err != nil {
+					continue
+				}
+				adopted := slices.ContainsFunc(ssh, func(c sessionResetSSHContext) bool { return c.adopts(intent) })
+				if !adopted && !h.owner.closeStartupManagedReset(intent) {
+					continue
+				}
+			}
+			acknowledged = append(acknowledged, key)
+		}
+		if remaining := len(keys) - len(acknowledged); remaining > 0 {
+			log.Printf("session reset startup cleanup left %d unresolved keys", remaining)
+		}
+		if len(acknowledged) == 0 {
+			return nil
+		}
+		ack, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer ack.Rollback()
+		if err := acknowledgeSessionReset(ctx, ack, acknowledged, io.Discard); err != nil {
+			return err
+		}
+		return ack.Commit()
+	})
 }
