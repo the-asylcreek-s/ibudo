@@ -66,6 +66,7 @@ Agreed with the user on 2026-11-29. The parent task is IBD-239; the subtasks are
   - The store's comment array becomes a projection of server state.
   - Apply list replies to the captured graph, workspace and tab, with an epoch and request-generation check.
   - Keep body and presentation across same-tab layout updates.
+  - Keep the viewer's in-memory body and drawer state across graph replacement for matching owner, workspace and tab IDs, including when the owner's epoch changes. The new graph lists its own comments. An epoch change discards pending removal feedback from the old process.
 - Route the drawer, shortcuts and palette through the active graph, and add composer descriptors and capability checks to `makeForwardedRegistry`. Remove the non-local nil at `Ibudo/IbudoApp.swift:101`. Cover the main window and detached windows. References: `IbudoPaneRuntime/WorkspaceTabs/WorkspaceTabStore.swift:179`, `CommandRoutingLaunchBootstrap+Registry.swift:639`, `CommandRoutingLaunchBootstrap+PaletteSearch.swift:69`.
 - Reuse `ComposerActionHandlers.storeBacked` with the graph's store and terminal registry.
   - Track composer focus in the displayed graph and keep the last terminal target available for sending.

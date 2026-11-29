@@ -703,7 +703,10 @@ final class RemoteServersRuntime {
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
           composerRemovalQueue: composerRemovals)
-        entries[row.id]?.graph?.retire()
+        if let previous {
+          graph.inheritComposerDrafts(from: previous)
+          previous.retire()
+        }
         graph.prepareUploadPicker = { [weak self, weak graph] request, context in
           guard let graph else { return nil }
           return self?.prepareUploadPicker(graph, request, context)

@@ -3,6 +3,25 @@ import IbudoCore
 import IbudoDiagnostics
 
 extension ForwardedWorkspaceGraph {
+  func inheritComposerDrafts(from previous: ForwardedWorkspaceGraph) {
+    guard serverID == previous.serverID else { return }
+    let sameEpoch = handshake.cursor.identity.epoch == previous.handshake.cursor.identity.epoch
+    for workspace in previous.workspaceStore.workspaces {
+      guard let store = workspaceStore.workspaceRuntimeOwner(for: workspace.id)?.tabStore
+      else { continue }
+      for tab in workspace.tabStore.tabs {
+        let state = tab.composerState
+        guard case .updated = store.updateComposerDraftBody(state.composerDraft.bodyText, for: tab.id)
+        else { continue }
+        var presentation = state.presentation
+        if !sameEpoch, presentation.sendError == .deliveryUnavailable(diagnosticCode: .commentRemovalPending) {
+          presentation.sendError = nil
+        }
+        store.updateComposerPresentation(presentation, for: tab.id)
+      }
+    }
+  }
+
   func observesComposerTab(_ tabID: WorkspaceTabID) -> Bool {
     isDisplayed && servicesAvailable && workspaceStore.selectedTabStore.selectedTabID == tabID
   }

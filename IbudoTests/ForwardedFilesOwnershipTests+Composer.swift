@@ -92,19 +92,23 @@ extension ForwardedFilesOwnershipTests {
       pending.diagnosticCode, ComposerSendDiagnosticCode.commentRemovalPending.rawValue)
 
     XCTAssertEqual(graph.composerProjection(for: tabID)?.composerDraft.bodyText, "")
+    XCTAssertEqual(
+      dispatch("composer.set_draft", payload: ["text": .string("next draft")]),
+      .succeeded(.init(actionID: "composer.set_draft")))
     let row = try XCTUnwrap(viewer.remoteServers.snapshot?.servers.first)
     viewer.remoteServers.apply(
       try makeListing(owner, id: row.id, socketPath: "/fixture/reconnected.sock"),
       identity: .init(serverID: "viewer", epoch: "viewer-run"))
     try await waitForFiles { viewer.remoteServers.activeGraph.map { $0 !== graph } == true }
     let reconnected = try XCTUnwrap(viewer.remoteServers.activeGraph)
+    XCTAssertEqual(composerDraft(reconnected.workspaceStore).bodyText, "next draft")
     XCTAssertTrue(reconnected.composerCommentObserver?.isRemoving(from: tabID) == true)
     try await owner.waitForComposer { $0.composerRemovals.count == 2 }
     await owner.resumeRequests()
     try await waitForFiles {
       self.composerDraft(ownerStore).sourceComments == [concurrent]
         && reconnected.composerProjection(for: tabID)?.composerDraft
-          == .init(sourceComments: [concurrent])
+          == .init(bodyText: "next draft", sourceComments: [concurrent])
     }
     let removals = await owner.composerRemovals
     XCTAssertEqual(removals, [["sent"], ["sent"]])
@@ -123,6 +127,40 @@ extension ForwardedFilesOwnershipTests {
     }
     let allRemovals = await owner.composerRemovals
     XCTAssertEqual(allRemovals, [["sent"], ["sent"], ["concurrent"]])
+  }
+
+  func testForwardedComposerKeepsDraftAndDrawerAcrossOwnerEpochChange() async throws {
+    let rows = try Self.workspaceRows()
+    let owner = FilesOwnerFixture(replies: [.layout("remote", .init(rows: rows))])
+    let restarted = FilesOwnerFixture(
+      replies: [.layout("restarted", .init(rows: rows))],
+      identity: .init(serverID: owner.identity.serverID, epoch: "new-epoch"))
+    let methods = ServerComposerService.methods
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: methods, reconnect: (restarted, methods))
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let presentation = ComposerPresentationState(
+      isVisible: true, drawerState: .expanded, focusRequestNonce: 1)
+    store.updateComposerDraftBody("unsent", for: tabID)
+    store.updateComposerPresentation(presentation, for: tabID)
+    let oldComment = try composerComment(id: "old", text: "Old epoch")
+    let newComment = try composerComment(id: "new", text: "New epoch")
+    try await SharedComposerComments(service: composerService(owner)).add(oldComment, tabID: tabID)
+    try await SharedComposerComments(service: composerService(restarted)).add(newComment, tabID: tabID)
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [oldComment] }
+
+    let row = try XCTUnwrap(viewer.remoteServers.snapshot?.servers.first)
+    viewer.remoteServers.apply(
+      try makeListing(restarted, id: row.id),
+      identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    try await waitForFiles { viewer.remoteServers.activeGraph.map { $0 !== graph } == true }
+    let replacement = try XCTUnwrap(viewer.remoteServers.activeGraph)
+    try await waitForFiles {
+      self.composerDraft(replacement.workspaceStore).sourceComments == [newComment]
+    }
+    XCTAssertEqual(composerDraft(replacement.workspaceStore).bodyText, "unsent")
+    XCTAssertEqual(replacement.composerProjection(for: tabID)?.presentation, presentation)
   }
 
   func testForwardedComposerDropsListReplyAfterSwitchAndCancelsOnRetire() async throws {
