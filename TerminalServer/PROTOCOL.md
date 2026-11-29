@@ -48,9 +48,11 @@ detaches the viewer; it does not terminate the shell.
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
 - `resize`: `cols`, `rows`, optional `cellWidth`, `cellHeight`, and boolean `claim`.
-  The attached viewer can resize if it owns the size or sends `claim: true`,
-  which transfers ownership to it. Other requests to resize leave the grid,
-  PTY, and emulator untouched. Every resize replies with the current `status`.
+  The server accepts resizes from the size owner or a viewer sending
+  `claim: true`. While a claim is pending, its viewer can send further resizes
+  in place of the current owner. After 50 ms without another accepted resize,
+  the server applies the latest size and its ownership together and sends
+  `status`. Rejected requests get the current `status` immediately.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.

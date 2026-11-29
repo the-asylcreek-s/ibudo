@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/creack/pty"
 )
@@ -31,70 +29,27 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 
 	for _, variant := range []string{"unmarked", "ibudo", "ghostty-marks", "ibudo-queued"} {
 		t.Run(variant, func(t *testing.T) {
-			cmd := exec.Command("/bin/zsh", "-fi")
-			cmd.Dir = dir
-			cmd.Env = []string{
-				"HOME=" + dir, "ZDOTDIR=" + dir, "PATH=/usr/bin:/bin",
-				"TERM=xterm-256color", "LC_ALL=en_US.UTF-8", "IBD215_INTEGRATION=" + integration,
-			}
-			master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: initialCols, Rows: rows})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-				_ = master.Close()
+			s := testServer(t)
+			client := connectTest(t, s)
+			client.send(t, request{
+				Op: "attach", TerminalID: "wrapped-zsh", Backend: "ghostty",
+				Cols: initialCols, Rows: rows,
+				// Start zsh after attach so its initial output goes through the stream.
+				Command: &launchCommand{Kind: "direct", Arguments: []string{
+					"/bin/sh", "-c", "read -r start; exec /bin/zsh -fi",
+				}},
+				Environment: map[string]string{
+					"HOME": dir, "ZDOTDIR": dir, "PATH": "/usr/bin:/bin",
+					"TERM": "xterm-256color", "LC_ALL": "en_US.UTF-8", "IBD215_INTEGRATION": integration,
+				},
 			})
-			e, err := newEmulator(initialCols, rows, int(master.Fd()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer e.close()
-			term := terminal{cols: initialCols, rows: rows, master: master, emu: e}
-
-			chunks := make(chan []byte)
-			stop := make(chan struct{})
-			defer close(stop)
-			go func() {
-				defer close(chunks)
-				for {
-					var buf [4096]byte
-					n, err := master.Read(buf[:])
-					if n > 0 {
-						select {
-						case chunks <- buf[:n]:
-						case <-stop:
-							return
-						}
-					}
-					if err != nil {
-						return
-					}
-				}
-			}()
-
-			readThrough := func(suffix string) []byte {
-				t.Helper()
-				timer := time.NewTimer(3 * time.Second)
-				defer timer.Stop()
-				var output []byte
-				for {
-					select {
-					case data, ok := <-chunks:
-						if !ok {
-							t.Fatalf("zsh PTY closed after %q, waiting for %q", output, suffix)
-						}
-						output = append(output, data...)
-						if bytes.HasSuffix(output, []byte(suffix)) {
-							return output
-						}
-					case <-timer.C:
-						t.Fatalf("zsh redraw timed out after %q, waiting for %q", output, suffix)
-					}
-				}
-			}
-			e.write(readThrough("\x1b[?2004h"))
+			client.kind(t, "snapshot")
+			client.kind(t, "status")
+			client.send(t, request{Op: "input", Data: []byte("start\n")})
+			client.output(t, "\x1b[?2004h")
+			s.mu.Lock()
+			term := s.terminals["wrapped-zsh"]
+			s.mu.Unlock()
 
 			setup := "unsetopt PROMPT_SP; PS1=$'" + header + "\\n└─$ '; RPROMPT='" + right + "'; "
 			switch variant {
@@ -109,10 +64,8 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 			// Clear startup and bootstrap echoes. Keep one line of preceding
 			// output to catch a redraw that erases too far up.
 			setup += "printf '\\033[3J\\033[2J\\033[Hhistory\\n'\r"
-			if _, err := master.WriteString(setup); err != nil {
-				t.Fatal(err)
-			}
-			e.write(readThrough("\x1b[?2004h"))
+			client.send(t, request{Op: "input", Data: []byte(setup)})
+			client.output(t, "\x1b[?2004h")
 
 			dump := func(label string, emu *emulator) []byte {
 				t.Helper()
@@ -131,27 +84,32 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 			rightPromptEnd := func(cols int) string {
 				return fmt.Sprintf("%s\x1b[%dD", right, cols-5)
 			}
-			assertSinglePrompt := func(cols int, all []byte) {
+			assertPrompt := func(cols, headers, historyLines int, all []byte) {
 				t.Helper()
 				for _, marker := range []string{"┌──", "└─$", right, "history"} {
-					if count := bytes.Count(all, []byte(marker)); count != 1 {
-						t.Errorf("%d columns: found %d copies of %q, want 1", cols, count, marker)
+					want := 1
+					if marker == "┌──" {
+						want = headers
+					} else if marker == "history" {
+						want = historyLines
+					}
+					if count := bytes.Count(all, []byte(marker)); count != want {
+						t.Errorf("%d columns: found %d copies of %q, want %d", cols, count, marker, want)
 					}
 				}
 			}
-			assertSinglePrompt(initialCols, dump("52 columns initial", e))
-			for _, cols := range []int{14, 52, 15, 20, 17, 52} {
-				var queued []byte
-				if variant == "ibudo-queued" {
-					// Let zsh finish the intermediate redraw while its output is
-					// still pending at the parser. Apply it after the next resize.
-					term.resize(request{}, queuedCols, rows)
-					queued = readThrough(rightPromptEnd(queuedCols))
-					t.Logf("%d columns queued zsh redraw=%q", queuedCols, queued)
-				}
+			dumpTerminal := func(label string) []byte {
+				term.mu.Lock()
+				defer term.mu.Unlock()
+				return dump(label, term.emu)
+			}
+			assertPrompt(initialCols, 1, 1, dumpTerminal("52 columns initial"))
+			for i, cols := range []int{14, 52, 15, 20, 17, 52} {
 				var viewer *emulator
 				if variant == "ibudo" && cols == 14 {
-					snapshot, err := e.snapshot()
+					term.mu.Lock()
+					snapshot, err := term.emu.snapshot()
+					term.mu.Unlock()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -164,21 +122,75 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 					viewer.write(snapshot)
 					viewer.resize(cols, rows, 0, 0)
 				}
-				term.resize(request{}, cols, rows)
-				dump(fmt.Sprintf("%d columns before zsh redraw", cols), e)
-				redraw := readThrough(rightPromptEnd(cols))
-				if len(queued) > 0 {
-					e.write(queued)
-					dump(fmt.Sprintf("%d columns after delayed %d-column redraw", cols, queuedCols), e)
+				if variant == "ibudo-queued" {
+					client.send(t, request{Op: "resize", Cols: queuedCols, Rows: rows})
 				}
-				e.write(redraw)
+				client.send(t, request{Op: "resize", Cols: cols, Rows: rows})
+				var redraw []byte
+				client.until(t, func(e event) bool {
+					if e.Type == "status" && e.Cols != cols {
+						t.Errorf("intermediate grid %dx%d applied before %dx%d", e.Cols, e.Rows, cols, rows)
+					}
+					if e.Type == "output" {
+						redraw = append(redraw, e.Data...)
+					}
+					return bytes.HasSuffix(redraw, []byte(rightPromptEnd(cols)))
+				})
 				t.Logf("%d columns zsh redraw=%q", cols, redraw)
 				if viewer != nil {
 					viewer.write(redraw)
 					dump("14 columns snapshot viewer after zsh redraw", viewer)
 				}
-				assertSinglePrompt(cols, dump(fmt.Sprintf("%d columns after zsh redraw", cols), e))
+				headers, historyLines := 1, 1
+				if variant == "unmarked" || variant == "ghostty-marks" {
+					// These controls already duplicate on wrapping shrinks and
+					// erase the preceding line when widening again.
+					if cols < 19 {
+						headers = 2
+					}
+					if i > 0 {
+						historyLines = 0
+					}
+				}
+				assertPrompt(cols, headers, historyLines, dumpTerminal(fmt.Sprintf("%d columns after zsh redraw", cols)))
 			}
 		})
+	}
+}
+
+func TestIBD215ResizeBurstAppliesLastSize(t *testing.T) {
+	s := testServer(t)
+	client := connectTest(t, s)
+	client.send(t, request{
+		Op: "attach", TerminalID: "resize-burst", Backend: "ghostty", Cols: 52, Rows: 12,
+		Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sleep", "60"}},
+	})
+	client.kind(t, "snapshot")
+	client.kind(t, "status")
+
+	client.send(t, request{Op: "resize", Cols: 80, Rows: 30})
+	client.send(t, request{Op: "resize", Cols: 28, Rows: 10})
+	last := request{Op: "resize", Cols: 73, Rows: 19, CellWidth: 9, CellHeight: 17}
+	client.send(t, last)
+	if status := client.kind(t, "status"); status.Cols != last.Cols || status.Rows != last.Rows {
+		t.Fatalf("resize status = %dx%d, want %dx%d", status.Cols, status.Rows, last.Cols, last.Rows)
+	}
+
+	s.mu.Lock()
+	term := s.terminals["resize-burst"]
+	s.mu.Unlock()
+	term.mu.Lock()
+	defer term.mu.Unlock()
+	size, err := pty.GetsizeFull(term.master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (pty.Winsize{Cols: 73, Rows: 19, X: 73 * 9, Y: 19 * 17}); *size != want {
+		t.Fatalf("PTY winsize = %+v, want %+v", size, want)
+	}
+	// Ghostty clamps cursor addressing to the size of its active grid.
+	term.emu.write([]byte("\x1b[9999;9999H"))
+	if x, y := term.emu.cursorPosition(); int(x)+1 != last.Cols || int(y)+1 != last.Rows {
+		t.Fatalf("emulator grid = %dx%d, want %dx%d", x+1, y+1, last.Cols, last.Rows)
 	}
 }
