@@ -274,6 +274,9 @@ or empty, any newer host revision satisfies the wait. With a nonempty array,
 the wait checks `session`, `snippets`, `sshProfiles`, `sshConnections`, `servers`,
 `activity`, `github`, and `storage` as requested. Unknown names are ignored.
 `storage` always counts so a viewer can refresh when storage becomes ready.
+`activity` advances only for `activity.append` and `activity.reclassify`.
+Events the server records itself, such as SSH connection lifecycle events, do
+not advance it.
 
 If a matching domain changed after `after` before or during the wait, the
 response carries the current host revision. If the 25-second wait times out
