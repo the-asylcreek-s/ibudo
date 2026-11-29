@@ -2,6 +2,7 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 
 enum GitHubModalOutcome: Equatable, Sendable {
   case succeeded
@@ -339,10 +340,13 @@ final class GitHubModalCoordinator: NSObject {
       confirmation = .confirmed(confirmationRequest.prompt.id)
     }
     if mode == .create { createStateForTesting?.feedback = nil }
+    let mergeClick = request.id == "github.merge_pull_request" ? Date() : nil
     setPending(true)
     scheduleSubmission { [weak self] in
       guard let self else { return }
-      let result = await self.dispatch(request, context, confirmation)
+      let result = await GitHubMergeTiming.$clickAcceptedAt.withValue(mergeClick) {
+        await self.dispatch(request, context, confirmation)
+      }
       guard let targetID = self.targetID, self.isValid(targetID, context) else {
         self.clearCreateForm()
         self.finish(.invalidated)

@@ -146,7 +146,9 @@ public struct GitHubService: Sendable {
         nameWithOwner url defaultBranchRef { name } mergeCommitAllowed squashMergeAllowed
         rebaseMergeAllowed viewerDefaultMergeMethod
         """, viewer: true)
-    let body = try await graphQL(host: candidate.host, input: input)
+    let body = try await GitHubMergeTiming.read("repository") {
+      try await graphQL(host: candidate.host, input: input)
+    }
     return try resolvedRepository(data: graphQLData(body), expected: candidate)
   }
 
@@ -276,8 +278,8 @@ public struct GitHubService: Sendable {
   }
 
   public func pullRequestDetail(_ id: GitHubPullRequestID) async throws -> GitHubPullRequestDetail {
-    async let summary = pullRequest(id)
-    async let checks = checks(id)
+    async let summary = GitHubMergeTiming.read("summary") { try await pullRequest(id) }
+    async let checks = GitHubMergeTiming.read("checks") { try await checks(id) }
     return try await GitHubPullRequestDetail(summary: summary, checks: checks)
   }
 
@@ -342,8 +344,10 @@ public struct GitHubService: Sendable {
     }
     let body: Data
     do {
-      body = try await graphQL(
-        host: repository.id.host, input: graphqlInput(repository: repository.id, number: number))
+      body = try await GitHubMergeTiming.read("authority") {
+        try await graphQL(
+          host: repository.id.host, input: graphqlInput(repository: repository.id, number: number))
+      }
     } catch GitHubServiceError.malformedOutput {
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     }
@@ -355,8 +359,10 @@ public struct GitHubService: Sendable {
       let path =
         endpoint(repository: repository.id, prefix: "rules/branches", ref: preliminary.baseRefName)
         + "?per_page=100"
-      let result = await executor.execute(
-        GitHubHTTPRequest(host: repository.id.host, path: path, timeout: timeout))
+      let result = await GitHubMergeTiming.read("exact_base_rules") {
+        await executor.execute(
+          GitHubHTTPRequest(host: repository.id.host, path: path, timeout: timeout))
+      }
       let rulesBody = try result.requireBody(host: repository.id.host)
       guard !(result.headers["link"] ?? "").contains("rel=\"next\"") else {
         throw GitHubParseError.authorityUnavailable

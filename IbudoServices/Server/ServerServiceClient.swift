@@ -170,6 +170,11 @@ public struct ServerServiceClient: Sendable {
     encoder.outputFormatting = .withoutEscapingSlashes
     let encoded = try encoder.encode(request)
     guard encoded.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
+    if method == "github.mutation.begin", let begin = payload as? ServerGitHubBeginPayload,
+      case .merge = begin.intent, let operationID = begin.scope.operationID
+    {
+      GitHubMergeTiming.current?.beginSent(operationID: operationID, requestID: id)
+    }
     let data = try await transport.exchange(encoded, timeout: timeout)
     try Task.checkCancellation()
     guard data.count <= UnixServerServiceTransport.responseLimit else {

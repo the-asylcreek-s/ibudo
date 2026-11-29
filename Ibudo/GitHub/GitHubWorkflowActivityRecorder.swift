@@ -8,9 +8,8 @@ struct GitHubWorkflowActivityRecorder {
   let store: (any ActivityEventSink)?
   let traceRecorder: RuntimeTraceRecorder
 
-  func begin(actionID: ActionID, context: ActivityEventContext = ActivityEventContext(),
-    displayName: String? = nil) -> String {
-    let operationID = UUID().uuidString
+  func begin(actionID: ActionID, operationID: String = UUID().uuidString,
+    context: ActivityEventContext = ActivityEventContext(), displayName: String? = nil) -> String {
     try? store?.submit(
       ActivityEventDraft(
         id: operationID, category: .github, eventType: "\(actionID.rawValue).started",
@@ -79,5 +78,26 @@ struct GitHubWorkflowActivityRecorder {
     case .unresolved:
       return (.blocked, .warning, "requires reconciliation.")
     }
+  }
+}
+
+@MainActor
+extension GitHubWorkflowCoordinator {
+  func beginActivity(actionID: ActionID, targetID: String? = nil, operationID: String = UUID().uuidString) -> String {
+    let target = targetID.flatMap { targets[$0] }
+    return activityRecorder.begin(actionID: actionID, operationID: operationID,
+      context: ActivityEventContext(workspaceTabID: target?.workspaceTabID,
+        repoPath: target.flatMap { $0.localRepositoryID.endpoint == .local ? $0.localRepositoryID.root : nil },
+        scopeType: .repo),
+      displayName: target?.pullRequest.map { "Pull request #\($0.id.number)" })
+  }
+
+  func finishActivity(
+    operationID: String, actionID: ActionID, outcome: GitHubMutationOutcome,
+    diagnosticCode: String? = nil
+  ) {
+    activityRecorder.finish(
+      operationID: operationID, actionID: actionID, outcome: outcome,
+      diagnosticCode: diagnosticCode)
   }
 }
