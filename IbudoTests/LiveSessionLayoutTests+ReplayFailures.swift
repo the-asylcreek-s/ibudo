@@ -5,6 +5,37 @@ import IbudoServices
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testForwardedWriteFailureReloadsLayoutOnSameEndpoint() async throws {
+    for error: ServerServiceError in [.timeout, .disconnected] {
+      let fixture = try await Fixture(forwarded: true)
+      defer { try? fixture.retireRemoteGraph() }
+      let runtime = try XCTUnwrap(fixture.remote)
+      let serverID = fixture.transport.identity.serverID
+      try await fixture.waitForWaits([1])
+
+      await fixture.transport.failNextSessionBegin(for: "replace", with: error)
+      await fixture.transport.failNextSessionBegin(for: "read", with: .timeout)
+      let peer = try renamedLayout(fixture.rows, "Host edit")
+      // The host has newer rows, but the forwarded endpoint never changes or wakes the observer.
+      await fixture.transport.enqueueReply(.layout("peer", peer, resetCounter: 0))
+      fixture.dispatchRename("Unsaved viewer edit")
+      XCTAssertEqual(fixture.store.workspaces.last?.name, "Unsaved viewer edit")
+
+      try await eventually {
+        runtime.connectedGraph(for: serverID)?.workspaceStore.workspaces.last?.name == "Host edit"
+      }
+      let graph = try XCTUnwrap(runtime.connectedGraph(for: serverID))
+      XCTAssertFalse(graph.sessionWriter === fixture.writer)
+      try await fixture.waitForWaits([1, 1])
+
+      await fixture.transport.enqueueReply(.mutation("saved"))
+      fixture.dispatchRename("Edit after recovery")
+      try await eventually { graph.sessionWriter.revision == "saved" }
+      let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+      XCTAssertEqual(writes.map(\.revision), ["peer"])
+    }
+  }
+
   func testReplayedTabCreationKeepsQueuedTitle() async throws {
     let fixture = try await Fixture(forwarded: true)
     try await pauseTitleConflict(in: fixture)

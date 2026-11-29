@@ -564,6 +564,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var waiters: [String: CheckedContinuation<UInt64, Error>] = [:]
   private var nextPausedPageMethod: String?
   private var nextPausedSubmitMethod: String?
+  private var sessionBeginFailures: [String: ServerServiceError] = [:]
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
   private var loseReplaceReply = false
@@ -586,6 +587,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   func wakeAfterNextWrite() { publishOwnWrite = true }
 
   func enqueueReply(_ reply: Reply) { replies.append(reply) }
+
+  func failNextSessionBegin(for method: String, with error: ServerServiceError) {
+    sessionBeginFailures[method] = error
+  }
 
   func setTerminalExitPolicy(_ policy: TerminalLastPaneExitPolicy) {
     terminalExitPolicy = policy
@@ -693,8 +698,14 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     let id: String
     var exchange: Exchange
     if operation.hasSuffix(".exchange.begin") {
+      let method = try XCTUnwrap(payload["method"] as? String)
+      if operation == "session.exchange.begin",
+        let error = sessionBeginFailures.removeValue(forKey: method)
+      {
+        throw error
+      }
       id = UUID().uuidString
-      exchange = Exchange(method: try XCTUnwrap(payload["method"] as? String), revision: revision)
+      exchange = Exchange(method: method, revision: revision)
     } else {
       id = try XCTUnwrap(payload["id"] as? String)
       exchange = try XCTUnwrap(exchanges[id])
