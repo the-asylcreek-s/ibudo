@@ -199,7 +199,7 @@ actor OwnerPaneService: ServerServiceTransport {
           throw ServerServiceError.staleIdentity
         }
         let read = ServerSSHToolRead(
-          snapshot: toolSnapshot, comments: [],
+          snapshot: toolSnapshot,
           snapshotReceivedAt: Int64(Date().timeIntervalSince1970 * 1000),
           snapshotAgeMilliseconds: 0)
         result = try jsonObject(JSONEncoder().encode(read))
