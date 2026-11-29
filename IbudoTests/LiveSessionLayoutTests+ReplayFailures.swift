@@ -1,10 +1,56 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoTerminalRuntime
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testForwardedTerminalReattachReloadsLayoutOnSameEndpoint() async throws {
+    var adapter: GhosttyTerminalRuntimeAdapter?
+    let fixture = try await Fixture(forwarded: true, forwardedAdapter: { connection in
+      let next = GhosttyTerminalRuntimeAdapter(
+        serverConnection: connection, makeServerStatusView: { _, _, _ in NSView() })
+      adapter = next
+      return next
+    })
+    defer { try? fixture.retireRemoteGraph() }
+    let runtime = try XCTUnwrap(fixture.remote)
+    let serverID = fixture.transport.identity.serverID
+    let graph = try XCTUnwrap(runtime.connectedGraph(for: serverID))
+    let reportStatus = try XCTUnwrap(adapter?.forwardedTerminalStatusHandler)
+    try await fixture.waitForWaits([1])
+
+    reportStatus("pane-a", .offline)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
+    XCTAssertFalse(graph.servicesAvailable)
+
+    reportStatus("pane-b", .shellLost)
+    reportStatus("pane-b", nil)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .offline)
+    reportStatus("pane-b", .offline)
+
+    // The peer edit is available to a new read without waking the cancelled observer.
+    let peer = try renamedLayout(fixture.rows, "Host edit")
+    await fixture.transport.enqueueReply(.layout("peer", peer, resetCounter: 0))
+    reportStatus("pane-a", nil)
+    reportStatus("pane-b", nil)
+
+    try await eventually {
+      runtime.connectedGraph(for: serverID)?.workspaceStore.workspaces.last?.name == "Host edit"
+    }
+    let reloaded = try XCTUnwrap(runtime.connectedGraph(for: serverID))
+    try await fixture.waitForWaits([1, 1])
+
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    fixture.dispatchRename("Edit after recovery")
+    try await eventually { reloaded.sessionWriter.revision == "saved" }
+    let submissions = await fixture.transport.submissions
+    XCTAssertEqual(submissions.filter { $0.method == "read" }.count, 2)
+    XCTAssertEqual(submissions.filter { $0.method == "replace" }.map(\.revision), ["peer"])
+  }
+
   func testForwardedWriteFailureReloadsLayoutOnSameEndpoint() async throws {
     for error: ServerServiceError in [.timeout, .disconnected] {
       let fixture = try await Fixture(forwarded: true)

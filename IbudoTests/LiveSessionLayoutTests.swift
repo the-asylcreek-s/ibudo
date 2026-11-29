@@ -808,7 +808,8 @@ final class LiveSessionLayoutTests: XCTestCase {
       initialRows: SessionRowSnapshot? = nil,
       serverExitPolicy: TerminalLastPaneExitPolicy? = nil,
       localConfiguration: ConfigurationBootstrapResult? = nil,
-      localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
+      localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+      forwardedAdapter: (@MainActor (ServerConnection) -> TerminalRuntimeAdapter)? = nil
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
       self.rows = rows
@@ -878,7 +879,7 @@ final class LiveSessionLayoutTests: XCTestCase {
         projection = nil
         runtime.configureWorkspaceLoading(
           viewStateRoot: root, configuration: nil, trace: viewer.runtimeTraceRecorder,
-          adapter: { _ in
+          adapter: forwardedAdapter ?? { _ in
             if let adapter { return adapter }
             return RecordingSessionRestoreTerminalAdapter()
           })
