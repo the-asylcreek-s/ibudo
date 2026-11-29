@@ -176,8 +176,7 @@ final class ForwardedWorkspaceGraph {
     handshake: ServerHandshake, service: ServerSessionService, layout: ServerSessionService.ReadResult,
     viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
     trace: RuntimeTraceRecorder, adapter: TerminalRuntimeAdapter,
-    onWriteFailure: @escaping (Error) -> Void, onOffline: @escaping @MainActor () -> Void,
-    onReattach: @escaping @MainActor () -> Void = {},
+    onWriteFailure: @escaping (Error) -> Void,
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
@@ -256,15 +255,6 @@ final class ForwardedWorkspaceGraph {
       }
     }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
-      var offlinePanes: Set<PaneContentID> = []
-      ghostty.forwardedTerminalStatusHandler = { paneID, status in
-        if status == .offline {
-          offlinePanes.insert(paneID)
-          onOffline()
-        } else if offlinePanes.remove(paneID) != nil, status == nil {
-          onReattach()
-        }
-      }
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
       ghostty.forwardedShellCWDProvider = { [workspaceStore] paneID in
         workspaceStore.workspace(containingPaneContentID: paneID)?.tabStore

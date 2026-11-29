@@ -541,7 +541,7 @@ extension UploadPickerCoordinatorTests {
       viewStateRoot: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString),
       configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: HeadlessTerminalRuntimeAdapter(),
-      onWriteFailure: { XCTFail("\($0)") }, onOffline: {}, onReconnect: {})
+      onWriteFailure: { XCTFail("\($0)") }, onReconnect: {})
   }
 
   private func startCopy(in model: UploadPickerModel) async throws -> Data {
@@ -602,7 +602,7 @@ extension UploadPickerCoordinatorTests {
       handshake: handshake, service: loaded.service, layout: loaded.layout.value,
       viewStateRoot: URL.temporaryDirectory.appendingPathComponent(UUID().uuidString),
       configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
-      adapter: adapter, onWriteFailure: { XCTFail("\($0)") }, onOffline: {}, onReconnect: {})
+      adapter: adapter, onWriteFailure: { XCTFail("\($0)") }, onReconnect: {})
     let pane = try XCTUnwrap(graph.actionContext().selectedPane?.id)
     let session = try XCTUnwrap(adapter.handles[pane]?.localServerSession)
     session.receive(Data(#"{"type":"snapshot","data":"","pid":123}"#.utf8))

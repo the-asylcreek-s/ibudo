@@ -695,17 +695,6 @@ final class RemoteServersRuntime {
               }
             }
           },
-          onOffline: { [weak self] in
-            guard let self, entries[row.id]?.generation == generation else { return }
-            entries[row.id]?.graph?.suspend()
-            entries[row.id]?.status = .offline
-          },
-          onReattach: { [weak self] in
-            guard let self, entries[row.id]?.generation == generation,
-              entries[row.id]?.status == .offline
-            else { return }
-            load(row, at: endpoint)
-          },
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase)
