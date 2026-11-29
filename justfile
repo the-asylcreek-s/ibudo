@@ -167,6 +167,9 @@ unit-test: generate
 swiftpm-test:
     swift test --no-parallel
 
+bonsplit-test:
+    swift test --package-path vendor/bonsplit
+
 component-test: generate
     xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
