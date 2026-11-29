@@ -375,6 +375,10 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		return h.githubStatus(record), ""
 	}
 	started = true
+	if input.Kind == "merge" && sshUUID(record.OperationID) {
+		h.trace.append(hostTraceRecord{Name: "github.merge.journal_admitted", Operation: record.OperationID,
+			Method: "github.mutation.begin", Status: "succeeded"})
+	}
 	h.invalidate(hostDomainGitHub)
 	// Build the admission status while this call still holds the runner slot.
 	status := h.githubStatus(record)

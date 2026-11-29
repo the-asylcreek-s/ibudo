@@ -75,7 +75,7 @@ public actor GitHubOwnerMutationWorkflow {
         }
         pending[repository] = nil
       }
-      let owner = try await client(checkout)
+      let owner = try await GitHubMergeTiming.read("owner_pin") { try await client(checkout) }
       try owner.requireJournal()
       try await drainLegacy(repository)
       guard try await validate() else { throw Failure.staleContext }

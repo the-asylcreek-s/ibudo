@@ -109,15 +109,16 @@ func (t *hostTrace) ownerEvent(event hostActivityEvent, recordingFailed bool) {
 	}
 }
 
-func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.Duration) {
+func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed time.Duration) {
+	method, requestID := request.Method, request.ID
 	// Method and error text can originate in an untrusted request or helper.
 	// Unknown values are categorized, never copied into diagnostic output.
 	switch method {
 	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
-		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.watch",
+		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.watch",
 		"ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
 		"ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
-		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack",
+		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire",
 		"snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete",
 		"snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",
 		"session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release",
@@ -141,6 +142,27 @@ func (t *hostTrace) serviceFailure(method, requestID, code string, elapsed time.
 	if sshUUID(requestID) {
 		correlation = requestID
 	}
-	t.append(hostTraceRecord{Name: "service.failed", Method: method, RequestID: correlation,
-		Code: code, Status: "failed", DurationMS: max(0, elapsed.Milliseconds())})
+	record := hostTraceRecord{Name: "service.failed", Method: method, RequestID: correlation,
+		Code: code, Status: "failed", DurationMS: max(0, elapsed.Milliseconds())}
+	if method == "git.lease.acquire" {
+		var lease struct {
+			Purpose     string `json:"purpose"`
+			OperationID string `json:"operationID"`
+		}
+		purpose := "unknown"
+		if json.Unmarshal(request.Payload, &lease) == nil {
+			switch lease.Purpose {
+			case "github.workflow", "github.owner_refresh", "git.queue.refresh", "git.queue.status",
+				"git.queue.diff", "git.queue.stage", "git.queue.unstage", "git.queue.discard",
+				"git.queue.resolve", "git.queue.commit", "git.queue.branch", "git.queue.history",
+				"git.queue.stash", "git.queue.remote":
+				purpose = lease.Purpose
+			}
+			if sshUUID(lease.OperationID) {
+				record.Operation = lease.OperationID
+			}
+		}
+		record.Metadata = map[string]any{"purpose": purpose}
+	}
+	t.append(record)
 }
