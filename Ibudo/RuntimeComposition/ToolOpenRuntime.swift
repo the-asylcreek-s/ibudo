@@ -24,9 +24,15 @@ enum ToolOpenRuntime {
         let failure: String?
         if Task.isCancelled || !isShowing() || request.workspaceTabID != tabID.rawValue {
           failure = "the Ibudo tab is no longer showing"
-        } else {
+        } else if let deadline = claim.expiresAtUnixMs,
+          Date().timeIntervalSince1970 * 1_000 < Double(deadline)
+        {
           failure = await open(request)
+        } else {
+          failure = "the Ibudo open claim expired"
         }
+        // A timely open can finish saving after the server's reply deadline. The
+        // server then rejects the reply and Neovim reports a confirmation timeout.
         // A window change can cancel its claim task while the layout write is in flight.
         _ = await Task { try? await service.reply(id: request.id, token: token, failure: failure) }
           .value

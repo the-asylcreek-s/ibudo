@@ -24,6 +24,7 @@ public struct ServerToolOpenService: Sendable {
   public struct Claim: Decodable, Sendable {
     public let request: Request?
     public let claimToken: String?
+    public let expiresAtUnixMs: Int64?
   }
 
   private struct ClaimPayload: Encodable, Sendable {

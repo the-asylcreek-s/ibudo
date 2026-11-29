@@ -39,6 +39,26 @@ extension ForwardedFilesOwnershipTests {
       } == true)
   }
 
+  func testToolOpenClaimDeliveredAfterDeadlineDoesNotOpenPreview() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(ServerToolOpenService.methods))
+    await owner.publishToolOpen(
+      tabID: "files-tab", paneID: "files-terminal", path: "/repo/expired.txt", root: "/repo",
+      deadline: Date().addingTimeInterval(-1))
+    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
+    defer { observer.cancel() }
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply["failure"], "the Ibudo open claim expired")
+    XCTAssertFalse(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
+        $0.kind == .filePreview
+      } ?? true)
+    let writes = await owner.session.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(writes.isEmpty)
+  }
+
   func testToolOpenClaimRefusesStaleSourcePane() async throws {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])

@@ -86,8 +86,9 @@ func (q *toolOpenQueue) remove(index int) {
 }
 
 type toolOpenClaim struct {
-	Request *toolOpenRequest `json:"request,omitempty"`
-	Token   string           `json:"claimToken,omitempty"`
+	Request         *toolOpenRequest `json:"request,omitempty"`
+	Token           string           `json:"claimToken,omitempty"`
+	ExpiresAtUnixMS int64            `json:"expiresAtUnixMs,omitempty"`
 }
 
 func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim {
@@ -104,7 +105,7 @@ func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim 
 		for _, entry := range q.pending {
 			if entry.claim == "" && shown[entry.request.TabID] && time.Now().Before(entry.expires) {
 				entry.claim = rand.Text()
-				result := toolOpenClaim{Request: &entry.request, Token: entry.claim}
+				result := toolOpenClaim{Request: &entry.request, Token: entry.claim, ExpiresAtUnixMS: entry.expires.UnixMilli()}
 				q.mu.Unlock()
 				return result
 			}

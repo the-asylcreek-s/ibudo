@@ -16,6 +16,7 @@ final class ServerToolOpenServiceTests: XCTestCase {
     XCTAssertEqual(request.path, "/repo/file")
     XCTAssertEqual(request.rootPath, "/repo")
     XCTAssertNil(request.sshResource)
+    XCTAssertEqual(claim.expiresAtUnixMs, 1_800_000_000_000)
     try await service.reply(id: request.id, token: token, failure: "stale pane")
     let methods = await transport.methods
     XCTAssertEqual(methods, ["tools.open.claim", "tools.open.reply"])
@@ -39,6 +40,7 @@ final class ServerToolOpenServiceTests: XCTestCase {
         XCTAssertEqual(payload["workspaceTabIDs"] as? [String], ["tab"])
         result = [
           "claimToken": "claim",
+          "expiresAtUnixMs": 1_800_000_000_000,
           "request": [
             "id": "request", "workspaceTabID": "tab", "paneContentID": "pane",
             "path": "/repo/file", "rootPath": "/repo",
