@@ -52,13 +52,7 @@ func removeAllMainWorkspaceTabComposerSourceComments(
   runtime: IbudoRuntime?,
   refresh: () -> Void
 ) {
-  guard let runtime else { return }
-  removeAllNativeWorkspaceTabComposerSourceComments(
-    requestedTabID: tabID,
-    detachedTabID: tabID,
-    store: runtime.tabStore(containing: tabID),
-    refresh: refresh
-  )
+  if case .updated = runtime?.removeComposerComments(tabID: tabID) { refresh() }
 }
 
 @MainActor
@@ -68,10 +62,9 @@ func removeWorkspaceTabComposerSourceComment(
   runtime: IbudoRuntime?,
   refresh: () -> Void
 ) {
-  guard let store = runtime?.tabStore(containing: tabID),
-    case .updated = store.removeComposerSourceComment(commentID, for: tabID)
-  else { return }
-  refresh()
+  if case .updated = runtime?.removeComposerComments(tabID: tabID, commentID: commentID) {
+    refresh()
+  }
 }
 
 @MainActor
@@ -118,9 +111,11 @@ func openWorkspaceTabComposerSourceComment(
   let result: ComposerActionUpdateResult
   if let file = comment.location.ownerFile ?? comment.location.local {
     result = openHostFileComment(file) { request in
-      let result = runtime.actionDispatcher.dispatch(request, context: context)
-      runtime.postDispatchObserver?(request, result)
-      return result
+      RemoteServersRuntime.$actionTarget.withValue(.local) {
+        let result = runtime.actionDispatcher.dispatch(request, context: context)
+        runtime.postDispatchObserver?(request, result)
+        return result
+      }
     }
   } else if let remote = comment.location.remote {
     guard let target = runtime.liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID),
@@ -194,6 +189,42 @@ func openComposerDiffComment(
 
 @MainActor
 extension IbudoRuntime {
+  func observeOwnerComposerTabs() {
+    var tabs = Set(nativeComposerTabs.values)
+    if workspaceServices.isLocal { tabs.insert(selectedWorkspaceTabStore.selectedTabID) }
+    composerCommentObserver?.observe(tabs)
+  }
+
+  func isNativeComposerWindow(_ context: ActionContextSnapshot) -> Bool {
+    guard let windowID = context.focusedWindowID, let tabID = context.workspaceTab?.id else {
+      return false
+    }
+    return nativeComposerTabs[windowID] == tabID
+  }
+
+  func removeComposerComments(
+    tabID: WorkspaceTabID, commentID: ComposerSourceCommentID? = nil
+  ) -> ComposerActionUpdateResult {
+    guard let store = tabStore(containing: tabID),
+      let tab = store.tabs.first(where: { $0.id == tabID })
+    else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+    if let observer = composerCommentObserver {
+      let ids = commentID.map { [$0] } ?? tab.composerState.composerDraft.sourceComments.map(\.id)
+      guard observer.remove(ids, tabID: tabID)
+      else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+    } else {
+      let result = if let commentID {
+        store.removeComposerSourceComment(commentID, for: tabID)
+      } else {
+        store.removeAllComposerSourceComments(for: tabID)
+      }
+      guard case .updated = result
+      else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+      refreshActionContextProjection()
+    }
+    return .updated
+  }
+
   func composerCommentSourceIsAvailable(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> Bool {
     guard let context = workspaceStore.workspace(containingTabID: tabID),
       let tab = context.tabStore.tabs.first(where: { $0.id == tabID })

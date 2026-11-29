@@ -25,11 +25,36 @@ extension ComposerCommentActionHandlers {
       },
       deleteComment: { tabID, commentID in
         onMain(fallback: .unavailable(missingComment)) {
-          guard let runtime = runtimeReference.runtime,
-            let store = runtime.tabStore(containing: tabID),
-            case .updated = store.removeComposerSourceComment(commentID, for: tabID)
+          runtimeReference.runtime?.removeComposerComments(tabID: tabID, commentID: commentID)
+            ?? .unavailable(missingComment)
+        }
+      })
+  }
+
+  @MainActor
+  static func forwarded(graph: ForwardedWorkspaceGraph) -> Self {
+    Self(
+      comment: { [weak graph] tabID, commentID in
+        onMain(fallback: nil) {
+          graph?.composerProjection(for: tabID)?.composerDraft.sourceComments
+            .first { $0.id == commentID }
+        }
+      },
+      sourceAvailable: { [weak graph] tabID, comment in
+        onMain(fallback: false) {
+          graph?.composerCommentSourceIsAvailable(comment, tabID: tabID) == true
+        }
+      },
+      openSource: { [weak graph] tabID, commentID in
+        onMain(fallback: .unavailable(missingSource)) {
+          graph?.openComposerSourceComment(commentID, tabID: tabID) ?? .unavailable(missingSource)
+        }
+      },
+      deleteComment: { [weak graph] tabID, commentID in
+        onMain(fallback: .unavailable(missingComment)) {
+          guard graph?.observesComposerTab(tabID) == true,
+            graph?.composerCommentObserver?.remove([commentID], tabID: tabID) == true
           else { return .unavailable(missingComment) }
-          runtime.refreshActionContextProjection(refreshingCommandPaletteContext: false)
           return .updated
         }
       })

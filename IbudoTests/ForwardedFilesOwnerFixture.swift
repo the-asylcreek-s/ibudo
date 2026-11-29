@@ -10,6 +10,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
   private(set) var composerAdds: [ServerComposerComment] = []
+  private var composerComments: [ServerComposerComment] = []
+  private var composerRevision: UInt64 = 1
+  private var composerRemoveFailures = 0
+  private(set) var composerWaitCancelled = false
+  var isComposerListPaused: Bool { !pending.isEmpty && paused.contains("composer.list") }
   private(set) var composerRemovals: [[String]] = []
   private(set) var requests: [String] = []
   var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
@@ -63,6 +68,18 @@ actor FilesOwnerFixture: ServerServiceTransport {
     return false
   }
 
+  func waitForComposer(_ predicate: @Sendable (isolated FilesOwnerFixture) -> Bool) async throws {
+    for _ in 0..<250 {
+      if predicate(self) { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Timed out waiting for the fixture's composer request")
+  }
+
+  func pauseComposerList() { paused.insert("composer.list") }
+  func pauseComposerRemoval() { paused.insert("composer.remove") }
+  func failNextComposerRemoval() { composerRemoveFailures += 1 }
+
   func resumeRequests() {
     paused.removeAll()
     let requests = pending
@@ -78,23 +95,21 @@ actor FilesOwnerFixture: ServerServiceTransport {
     if method.hasPrefix("tools.") {
       return try exchangeTool(method, call: call)
     }
-    if method == "composer.add" || method == "composer.remove" {
-      let owner = try XCTUnwrap(call["identity"] as? [String: String])
-      XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
-      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
-      XCTAssertEqual(payload["workspaceTabID"] as? String, "files-tab")
-      if method == "composer.add" {
-        let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
-        composerAdds.append(try JSONDecoder().decode(ServerComposerComment.self, from: data))
-      } else {
-        composerRemovals.append(try XCTUnwrap(payload["commentIDs"] as? [String]))
+    if method.hasPrefix("composer.") {
+      return try await exchangeComposer(method, call: call)
+    }
+    if method == "changes.wait",
+      let payload = call["payload"] as? [String: Any],
+      payload["domains"] as? [String] == ["composer"]
+    {
+      let after = try XCTUnwrap(payload["after"] as? UInt64)
+      do {
+        while composerRevision <= after { try await Task.sleep(for: .milliseconds(10)) }
+      } catch {
+        composerWaitCancelled = true
+        throw error
       }
-      return try JSONSerialization.data(withJSONObject: [
-        "type": "service", "service": [
-          "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
-          "result": ["changed": true], "identity": owner,
-        ],
-      ])
+      return try composerReply(call, revision: composerRevision, result: [:])
     }
     guard method.hasPrefix("files.") else {
       return try await session.exchange(request, timeout: timeout)
@@ -163,6 +178,49 @@ actor FilesOwnerFixture: ServerServiceTransport {
       "type": "service",
       "service": [
         "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+        "result": result, "identity": owner,
+      ],
+    ])
+  }
+
+  private func exchangeComposer(_ method: String, call: [String: Any]) async throws -> Data {
+    let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    XCTAssertEqual(payload["workspaceTabID"] as? String, "files-tab")
+    switch method {
+    case "composer.list":
+      let snapshot = try composerComments.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+      let revision = composerRevision
+      if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
+      return try composerReply(call, revision: revision, result: ["comments": snapshot])
+    case "composer.add":
+      let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
+      let comment = try JSONDecoder().decode(ServerComposerComment.self, from: data)
+      composerAdds.append(comment)
+      composerComments.append(comment)
+    case "composer.remove":
+      let ids = try XCTUnwrap(payload["commentIDs"] as? [String])
+      composerRemovals.append(ids)
+      if composerRemoveFailures > 0 {
+        composerRemoveFailures -= 1
+        throw ServerServiceError.disconnected
+      }
+      if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
+      composerComments.removeAll { ids.contains($0.id) }
+    default:
+      throw ServerServiceError.unsupported
+    }
+    composerRevision += 1
+    return try composerReply(call, revision: composerRevision, result: ["changed": true])
+  }
+
+  private func composerReply(
+    _ call: [String: Any], revision: UInt64, result: [String: Any]
+  ) throws -> Data {
+    let owner = ["serverID": identity.serverID, "epoch": identity.epoch]
+    XCTAssertEqual(call["identity"] as? [String: String], owner)
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service", "service": [
+        "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": revision,
         "result": result, "identity": owner,
       ],
     ])

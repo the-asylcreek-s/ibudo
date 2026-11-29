@@ -24,6 +24,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalKeyInputDeliveringAdapter,
   TerminalRenderingVisibilityAdapter
 {
+  internal var confirmProgrammaticPaste: @MainActor (String) -> Bool = terminalConfirmUnsafePaste
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
   internal var forwardedPasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
   internal var managedSSHReconnectHandler: (@MainActor (PaneContentID) -> Void)?
@@ -569,11 +570,22 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return false
     }
 
+    guard let delegate = handle.delegate, delegate.capturePasteConfirmation == nil else { return false }
+    var confirmation: TerminalClipboardConfirmationRequest?
+    delegate.capturePasteConfirmation = { confirmation = $0 }
+    defer { delegate.capturePasteConfirmation = nil }
     handle.localServerSession?.claimSizeForUserInput()
-    return Self.deliverClipboardPaste(
+    let started = Self.deliverClipboardPaste(
       to: paneContentID,
       invokeBinding: handle.view.performBindingAction
     )
+    guard let confirmation else { return started }
+    // A started clipboard request may still be waiting for approval. Prompt after the binding returns.
+    let allowed = started && confirmProgrammaticPaste(confirmation.contents)
+      && handles[paneContentID] === handle && handle.state == .running
+      && (serverConnection.isLocal || handle.localServerSession?.acceptsInput == true)
+    confirmation.respond(allow: allowed)
+    return allowed
   }
 
   static func deliverClipboardPaste(

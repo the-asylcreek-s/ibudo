@@ -49,6 +49,8 @@ final class IbudoRuntime {
     }
   }
   let localGraphID = UUID()
+  var composerCommentObserver: ComposerCommentObserver?
+  var nativeComposerTabs: [String: WorkspaceTabID] = [:]
 
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
   var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
@@ -482,8 +484,9 @@ final class IbudoRuntime {
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
       self?.prepareUploadPicker(request, context: context, owner: graph)
     }
-    remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
+    remoteServers.onLocalWorkspaceDisplayChanged = { [weak self, weak fileSearchRuntimeStore] displayed in
       fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
+      self?.observeOwnerComposerTabs()
     }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
       // Readiness follows accepted context changes, not the polling queue becoming idle.
@@ -582,6 +585,15 @@ extension IbudoRuntime {
   func configureSharedComposerComments(_ binding: ManagedSSHServerBootstrap) {
     filesRuntimeCoordinator.configureSharedComments(binding.sharedComposerComments)
     diffRuntimeCoordinator.sharedComments = { _ in binding.sharedComposerComments() }
+    if let service = binding.composerService {
+      composerCommentObserver = ComposerCommentObserver(
+        service: service, workspaceStore: workspaceStore,
+        didChange: { [weak self] in
+          self?.workspaceProjectionInvalidationObserver?()
+          self?.commandPaletteController.refreshResultsIfOpen()
+        })
+      observeOwnerComposerTabs()
+    }
   }
 
   func reconcileFileTreeRuntimes() async {

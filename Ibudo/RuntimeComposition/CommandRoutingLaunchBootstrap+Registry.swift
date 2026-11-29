@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 
@@ -242,6 +243,7 @@ extension CommandRoutingLaunchBootstrap {
             refreshingCommandPaletteContext: true
           )
         },
+        commentObserver: { runtimeReference.runtime?.composerCommentObserver },
         claimComposerFocus: { tabID, context, reason in
           guard let runtime = runtimeReference.runtime else {
             return nil
@@ -547,6 +549,7 @@ extension CommandRoutingLaunchBootstrap {
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
     if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
+    if actionID.rawValue.hasPrefix("composer.") { return ServerComposerService.methods }
     return []
   }
 
@@ -636,7 +639,9 @@ extension CommandRoutingLaunchBootstrap {
       })
   }
 
-  static func makeForwardedRegistry(for graph: ForwardedWorkspaceGraph) throws -> ActionRegistry {
+  static func makeForwardedRegistry(
+    for graph: ForwardedWorkspaceGraph, trace: RuntimeTraceRecorder
+  ) throws -> ActionRegistry {
     let workspaceHandler: ActionHandler = { [weak graph] request, context, confirmation in
       MainActor.assumeIsolated {
         graph?.performWorkspaceAction(request, context: context, confirmation: confirmation)
@@ -719,7 +724,8 @@ extension CommandRoutingLaunchBootstrap {
             ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
         },
         next: workspaceHandler, previous: workspaceHandler),
-      workspaceTabActions: tabActions, paneActions: paneActions, inputActions: inputActions,
+      workspaceTabActions: tabActions, paneActions: paneActions,
+      composerActions: graph.makeComposerActions(trace: trace), inputActions: inputActions,
       sshActions: sshActions,
       browserActions: browserActions,
       filePreviewActions: graph.files.previewActions(),
@@ -775,7 +781,7 @@ extension CommandRoutingLaunchBootstrap {
       case .ssh:
         $0.id == "ssh.connect_profile" || $0.id == "ssh.upload_files"
           || ForwardedWorkspacePanels.profilesActions.contains($0.id)
-      case .browser: true
+      case .browser, .composer: true
       case .system: $0.id == "input.send_key"
       default: false
       }

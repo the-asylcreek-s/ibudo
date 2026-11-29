@@ -421,8 +421,15 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       }
     )
   }
-  installNativeWorkspaceTabActionContextRouting(
-    window: child,
+  let windowID = String(child.windowNumber)
+  request.runtime.nativeComposerTabs[windowID] = request.workspaceTabID
+  request.runtime.observeOwnerComposerTabs()
+  AppShellRouteContextProvider.registerActionContext(
+    for: child,
+    onClose: { [weak runtime = request.runtime] in
+      runtime?.nativeComposerTabs[windowID] = nil
+      runtime?.observeOwnerComposerTabs()
+    },
     context: currentActionContext
   )
   let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
@@ -446,12 +453,9 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   }
   let removeAllComposerSourceComments: @MainActor @Sendable (WorkspaceTabID) -> Void = { tabID in
     guard tabID == request.workspaceTabID else { return }
-    removeAllNativeWorkspaceTabComposerSourceComments(
-      requestedTabID: tabID,
-      detachedTabID: request.workspaceTabID,
-      store: request.runtime.tabStore(containing: request.workspaceTabID),
-      refresh: { request.workspaceTabActionContextProjection?.refresh() }
-    )
+    removeAllMainWorkspaceTabComposerSourceComments(
+      tabID, runtime: request.runtime,
+      refresh: { request.workspaceTabActionContextProjection?.refresh() })
   }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     [weak child] actionRequest in

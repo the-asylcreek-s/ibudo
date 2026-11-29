@@ -67,6 +67,15 @@ public struct ServerServiceClient: Sendable {
     }
   }
 
+  func reconnectLocalOwner(after identity: ServerIdentity) async throws -> ServerIdentity? {
+    guard let localOwner, localOwner.serverID == identity.serverID else { return nil }
+    if localOwner.identity != identity { return localOwner.identity }
+    let refreshed = try await handshake(expectedServerID: identity.serverID).cursor.identity
+    guard refreshed != identity else { return nil }
+    localOwner.update(refreshed, replacing: identity)
+    return localOwner.identity
+  }
+
   func executeForLocalOwner<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
     method: String, payload: Payload, identity: ServerIdentity,
     returning: Value.Type = Value.self

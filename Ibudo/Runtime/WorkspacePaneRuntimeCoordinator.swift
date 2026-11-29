@@ -635,6 +635,7 @@ extension IbudoRuntime {
   }
 
   func refreshActionContextProjectionWithoutCommandPaletteRefresh() {
+    observeOwnerComposerTabs()
     workspaceProjectionInvalidationObserver?()
     scheduleFileTreeRuntimeReconcile()
     scheduleGitFocusedRepoRuntimeReconcile()

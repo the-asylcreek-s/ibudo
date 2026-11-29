@@ -36,6 +36,18 @@ final class ForwardedWorkspaceGraph {
   let githubPersistence: GitHubPersistenceAdapter?
   var openGitHubURL: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
   var githubDidChange: @MainActor () -> Void = {}
+  var composerDidChange: @MainActor () -> Void = {}
+  var notifyComposerFailure: @MainActor (String) -> Void = ComposerActionHandlers.presentSendFailure
+  var composerFocus: (tabID: WorkspaceTabID, paneID: PaneContentID)?
+  private let composerRemovalQueue: ComposerCommentRemovalQueue?
+  private(set) lazy var composerCommentObserver: ComposerCommentObserver? =
+    ServerComposerService.methods.isSubset(of: handshake.info.methods)
+      ? ComposerCommentObserver(
+        service: composerService, workspaceStore: workspaceStore, removalQueue: composerRemovalQueue,
+        didChange: { [weak self] in
+        self?.refreshProjection()
+        self?.composerDidChange()
+      }, report: { [weak self] message in self?.notifyComposerFailure(message) }) : nil
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
   lazy var tools = ForwardedToolsRuntime(graph: self)
@@ -182,8 +194,9 @@ final class ForwardedWorkspaceGraph {
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
-    clientDatabase: AppDatabase? = nil
+    clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil
   ) throws {
+    self.composerRemovalQueue = composerRemovalQueue
     serverID = service.serverID
     self.handshake = handshake
     serviceClient = service.client
@@ -223,7 +236,7 @@ final class ForwardedWorkspaceGraph {
         activityEventStore: nil))
     workspaceStore = launchState.workspaceStore
     actionRegistry = try ActionRegistry(descriptors: [])
-    actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self)
+    actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self, trace: trace)
     bindManagedSSH()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
@@ -296,6 +309,7 @@ final class ForwardedWorkspaceGraph {
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
+      observeComposerSelection()
       panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
       git?.scheduleReconcile()
       files.reconcile()
@@ -318,7 +332,9 @@ final class ForwardedWorkspaceGraph {
 
   func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     var context = runtimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
-    if let tab = context.workspaceTab?.id, let pane = focus.paneID(in: tab),
+    if let tab = context.workspaceTab?.id, composerFocus?.tabID == tab {
+      context.composerFocused = true
+    } else if let tab = context.workspaceTab?.id, let pane = focus.paneID(in: tab),
       context.selectedPane?.id == pane
     {
       context.keyboardOwnerPane = context.selectedPane
@@ -474,6 +490,7 @@ final class ForwardedWorkspaceGraph {
 
   var isDisplayed = false {
     didSet {
+      observeComposerSelection()
       refreshManagedSSHViewers()
       panels.setActive(isDisplayed && servicesAvailable)
       tools.reconcile()
@@ -513,6 +530,7 @@ final class ForwardedWorkspaceGraph {
       return Self.gitUnavailable
     }
     guard servicesAvailable || allowsOfflineNavigation(id) else { return Self.offlineAction }
+    if id.rawValue.hasPrefix("composer."), !isDisplayed { return Self.offlineAction }
     let methods = CommandRoutingLaunchBootstrap.forwardedPaneMethods(for: id)
     guard methods.isSubset(of: handshake.info.methods) else {
       return ActionUnavailable(
@@ -627,6 +645,7 @@ final class ForwardedWorkspaceGraph {
     {
       surface?.installRestoredTab(updatedTab)
     }
+    if composerFocus?.tabID == tabID { composerFocus = nil }
     focus.claim(paneID: paneID, tabID: tabID)
     tools.reconcile()
     surface?.setKeyboardFocusedPaneContentID(paneID)
@@ -644,7 +663,7 @@ final class ForwardedWorkspaceGraph {
   }
 
   func paneHasKeyboardFocus(_ paneID: PaneContentID, in tabID: WorkspaceTabID) -> Bool {
-    focus.paneID(in: tabID) == paneID
+    composerFocus?.tabID != tabID && focus.paneID(in: tabID) == paneID
   }
 
   // The local projection's surface callbacks mutate stores directly. Bind the same surface
@@ -777,7 +796,8 @@ final class ForwardedWorkspaceGraph {
       managedSSHCloseState: store.managedSSHCloseState)
     surfaceRegistry.register(surface, for: tabID)
     surface.setActive(true)
-    surface.setKeyboardFocusedPaneContentID(focus.paneID(in: tabID))
+    surface.setKeyboardFocusedPaneContentID(
+      composerFocus?.tabID == tabID ? nil : focus.paneID(in: tabID))
     return surface
   }
 
@@ -833,6 +853,7 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
+    observeComposerSelection()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -846,6 +867,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    observeComposerSelection()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -866,6 +888,7 @@ final class ForwardedWorkspaceGraph {
   }
 
   func refreshProjection() {
+    observeComposerSelection()
     projection.refresh()
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
   }

@@ -254,6 +254,7 @@ extension RuntimePersistenceComposition {
         }
         if case .succeeded = result {
           if let runtime = runtimeReference.runtime {
+            runtime.observeOwnerComposerTabs()
             runtime.refreshSSHProfilePaneProjection()
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
@@ -280,6 +281,7 @@ extension RuntimePersistenceComposition {
       { notification in
         if case .succeeded = notification.result {
           if let runtime = runtimeReference.runtime {
+            runtime.observeOwnerComposerTabs()
             runtime.refreshSSHProfilePaneProjection()
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)

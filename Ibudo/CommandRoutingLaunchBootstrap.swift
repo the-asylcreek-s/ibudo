@@ -817,7 +817,13 @@ extension CommandRoutingLaunchBootstrap {
         return MainActor.assumeIsolated {
           let canonical = ActionRequest(
             id: registry.canonicalID(for: request.id), payload: request.payload)
-          guard let servers = runtimeReference.runtime?.remoteServers else { return nil }
+          guard let runtime = runtimeReference.runtime else { return nil }
+          let servers = runtime.remoteServers
+          if RemoteServersRuntime.actionTarget == nil, runtime.isNativeComposerWindow(context),
+            canonical.id.rawValue.hasPrefix("composer.") || canonical.id == "command_palette.open"
+          {
+            return nil
+          }
           if canonical.id == "command_palette.open", !servers.routedActionTarget.isLocal {
             // The palette's local focus coordinator must never capture a forwarded pane ID.
             let appContext = ActionContextSnapshot(focusedWindowID: context.focusedWindowID)

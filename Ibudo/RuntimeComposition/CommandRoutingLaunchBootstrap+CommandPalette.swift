@@ -282,6 +282,7 @@ extension CommandRoutingLaunchBootstrap {
         searchRows: { query in
           let runtime = inputs.runtimeReference.runtime
           let snapshot: ActionContextSnapshot
+          if isNativeComposerPalette { return readySections(query) }
           switch runtime?.workspaceServices ?? .local {
           case .local: return readySections(query)
           case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
@@ -298,6 +299,10 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
+          if isNativeComposerPalette {
+            await searchRowsAsync(query, trigger: trigger, publish: publish)
+            return
+          }
           switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
           case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
           case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
@@ -305,7 +310,9 @@ extension CommandRoutingLaunchBootstrap {
           }
         },
         searchSourceIdentity: {
-          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
+          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal,
+            !isNativeComposerPalette
+          {
             // A queued Enter must not carry over to results from another directory.
             return AnyHashable([
               runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
@@ -410,9 +417,20 @@ extension CommandRoutingLaunchBootstrap {
           inputs.usageScoreCache.record(actionID)
         }
       )
-      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
+      controller.trackWorkspaceIdentity { [weak controller] in
+        guard let runtime = inputs.runtimeReference.runtime else { return nil }
+        if let context = controller?.openedContext, runtime.isNativeComposerWindow(context) {
+          return AnyHashable(runtime.localGraphID)
+        }
+        return runtime.paletteWorkspaceIdentity
+      }
       controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
       return controller
+    }
+
+    private var isNativeComposerPalette: Bool {
+      guard let context = inputs.controllerReference.controller?.openedContext else { return false }
+      return inputs.runtimeReference.runtime?.isNativeComposerWindow(context) == true
     }
 
     private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
@@ -452,7 +470,7 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
-      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let target = dispatchTarget(for: context)
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
@@ -469,7 +487,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
       let result = RemoteServersRuntime.$actionTarget.withValue(target) {
         trace.commandRoutingRuntime
@@ -494,6 +512,11 @@ extension CommandRoutingLaunchBootstrap {
       return result
     }
 
+    private func dispatchTarget(for context: ActionContextSnapshot) -> RemoteServersRuntime.ActionTarget? {
+      if inputs.runtimeReference.runtime?.isNativeComposerWindow(context) == true { return .local }
+      return trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+    }
+
     private func requiresAsyncDispatch(
       _ request: ActionRequest, target: RemoteServersRuntime.ActionTarget?
     ) -> Bool {
@@ -508,7 +531,7 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) async throws -> ActionDispatchResult? {
-      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let target = dispatchTarget(for: context)
       guard requiresAsyncDispatch(request, target: target) else { return nil }
 
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
@@ -527,7 +550,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
       let isAppWide = RemoteServersRuntime.appWideActionIDs.contains(
         inputs.registry.canonicalID(for: request.id))

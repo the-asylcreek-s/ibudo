@@ -98,6 +98,31 @@ final class ServerComposerServiceTests: XCTestCase {
     XCTAssertTrue(requests.isEmpty)
   }
 
+  func testOnlyPinnedDirectOwnerCanRelistAfterEpochChange() async throws {
+    let replacement = ServerIdentity(serverID: identity.serverID, epoch: "replacement")
+    let transport = Host(identity: replacement)
+    let client = ServerServiceClient(transport: transport)
+    let oldInfo = try JSONDecoder().decode(ServerInfo.self, from: JSONSerialization.data(withJSONObject: [
+      "hostname": "owner", "home": "/home", "os": "darwin", "methods": [],
+      "directOwnerGUI": true, "serverOwnedStorage": true,
+    ]))
+    let pinned = try client.pinLocalOwner(.init(info: oldInfo, cursor: .init(identity: identity, revision: 0)))
+    let original = ServerComposerService(client: pinned, identity: identity)
+
+    let reconnect = try await original.reconnectLocalOwner()
+    let refreshed = try XCTUnwrap(reconnect)
+    XCTAssertEqual(refreshed.identity, replacement)
+    XCTAssertEqual(pinned.pinnedLocalOwnerIdentity, replacement)
+    let list = try await refreshed.list(tabID: "tab")
+    XCTAssertEqual(list.cursor.identity, replacement)
+
+    let other = ServerComposerService(client: client, identity: identity)
+    let unexpected = try await other.reconnectLocalOwner()
+    XCTAssertNil(unexpected)
+    let requests = await transport.methods
+    XCTAssertEqual(requests, ["server.info", "composer.list"])
+  }
+
   private actor Host: ServerServiceTransport {
     let identity: ServerIdentity
     private(set) var methods: [String] = []
@@ -111,13 +136,18 @@ final class ServerComposerServiceTests: XCTestCase {
       let service = try XCTUnwrap(outer["service"] as? [String: Any])
       let method = try XCTUnwrap(service["method"] as? String)
       let payload = try XCTUnwrap(service["payload"] as? [String: Any])
-      let owner = try XCTUnwrap(service["identity"] as? [String: String])
-      XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
+      let owner = ["serverID": identity.serverID, "epoch": identity.epoch]
+      if method != "server.info" { XCTAssertEqual(service["identity"] as? [String: String], owner) }
       methods.append(method)
 
       var revision = 5
       let result: [String: Any]
       switch method {
+      case "server.info":
+        result = [
+          "hostname": "owner", "home": "/home", "os": "darwin", "methods": [],
+          "directOwnerGUI": true, "serverOwnedStorage": true,
+        ]
       case "composer.list":
         XCTAssertEqual(payload["workspaceTabID"] as? String, "tab")
         revision = 4

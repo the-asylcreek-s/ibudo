@@ -307,6 +307,15 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertTrue(harness.traceText.contains(#""result":"succeeded""#))
   }
 
+  func testSendClearsDeliveredDraftWhenPasteboardRestoreFails() throws {
+    let draft = ComposerDraft(bodyText: "deliver once", sourceComments: [try Self.comment()])
+    let harness = try ComposerRuntimeHarness(draft: draft)
+    harness.pasteboard.restoreSucceeds = false
+    XCTAssertEqual(harness.send(), Self.success("composer.send"))
+    XCTAssertEqual(harness.currentDraft, ComposerDraft())
+    XCTAssertEqual(harness.pasteboard.writtenStrings, [draft.renderableText])
+  }
+
   func testMixedSendPastesExactRenderedTextWithoutReturn() throws {
     let draft = ComposerDraft(bodyText: "run tests", sourceComments: [try Self.comment()])
     let harness = try ComposerRuntimeHarness(draft: draft)
@@ -970,6 +979,7 @@ private final class ComposerRuntimeTerminalAdapter: TerminalRuntimeAdapter,
 @MainActor
 private final class ComposerRuntimePasteboard: TerminalPasteboard {
   private(set) var writtenStrings: [String] = []
+  var restoreSucceeds = true
 
   func snapshot() -> TerminalPasteboardSnapshot? { TerminalPasteboardSnapshot(string: "before") }
   func canRestore(_: TerminalPasteboardSnapshot) -> Bool { true }
@@ -977,5 +987,5 @@ private final class ComposerRuntimePasteboard: TerminalPasteboard {
     writtenStrings.append(string)
     return true
   }
-  func restore(_: TerminalPasteboardSnapshot) -> Bool { true }
+  func restore(_: TerminalPasteboardSnapshot) -> Bool { restoreSucceeds }
 }

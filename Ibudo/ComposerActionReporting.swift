@@ -36,14 +36,24 @@ enum ComposerActionReporting {
   }
 
   @MainActor
-  static func attributes(_ request: ActionRequest, context: ActionContextSnapshot, runtime: IbudoRuntime?)
-    -> [String: RuntimeTraceAttributeValue]
-  {
+  static func attributes(
+    _ request: ActionRequest, context: ActionContextSnapshot, runtime: IbudoRuntime?,
+    target: RemoteServersRuntime.ActionTarget? = nil
+  ) -> [String: RuntimeTraceAttributeValue] {
     guard contains(request.id) else { return [:] }
-    guard let tabID = context.workspaceTab?.id,
-      let draft = runtime?.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
+    guard let tabID = context.workspaceTab?.id else {
+      return ["composer.source_kind": .string("unavailable")]
+    }
+    let draft: ComposerDraft? = switch target ?? runtime?.remoteServers.routedActionTarget {
+    case .local:
+      runtime?.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
         .composerState.composerDraft
-    else { return ["composer.source_kind": .string("unavailable")] }
+    case .forwarded(let graph):
+      graph.composerProjection(for: tabID)?.composerDraft
+    case .unavailable, nil:
+      nil
+    }
+    guard let draft else { return ["composer.source_kind": .string("unavailable")] }
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "composer.comment_count": .number(Double(min(draft.sourceComments.count, 1_000_000))),
       "composer.has_body": .bool(!draft.bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),

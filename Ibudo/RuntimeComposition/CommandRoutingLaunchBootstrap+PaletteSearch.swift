@@ -17,6 +17,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.tools.reconcile()
+    graph.composerDidChange = { [weak controller = inputs.controllerReference.controller] in
+      controller?.refreshResultsIfOpen()
+    }
     graph.githubDidChange = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
@@ -83,6 +86,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let allowsConnect = graph.actionRegistry.contains(id: connect) && graph.actionRefusal(connect) == nil
       rows += SSHProfileRootSearchSource(profiles: snapshot.validProfiles, allowsConnect: allowsConnect)
         .rows(context: context)
+    }
+    if graph.actionRefusal("composer.toggle") == nil,
+      let tabID = context.capturedActionContext.workspaceTab?.id,
+      let projection = graph.composerProjection(for: tabID)
+    {
+      rows += ComposerRootSearchSource().rows(
+        tabID: tabID, comments: projection.composerDraft.sourceComments, context: context,
+        sourceAvailable: { graph.composerCommentSourceIsAvailable($0, tabID: tabID) })
     }
     return rows + graph.tools.rows(context: context) + forwardedGitHubRows(graph, context: context)
   }

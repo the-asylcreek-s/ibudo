@@ -36,6 +36,7 @@ public enum AppShellRouteContextProvider {
   @MainActor
   public static func registerActionContext(
     for window: NSWindow,
+    onClose: @escaping @MainActor @Sendable () -> Void = {},
     context: @escaping @MainActor () -> ActionContextSnapshot
   ) {
     let identifier = ObjectIdentifier(window)
@@ -51,6 +52,7 @@ public enum AppShellRouteContextProvider {
     ) { _ in
       MainActor.assumeIsolated {
         unregisterActionContext(identifier: identifier)
+        onClose()
       }
     }
     windowActionContextRegistrations[identifier] = registration

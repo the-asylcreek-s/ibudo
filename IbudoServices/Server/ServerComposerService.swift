@@ -2,6 +2,8 @@ import IbudoCore
 
 /// A composer list and its change cursor belong to one owner and process epoch.
 public struct ServerComposerService: Sendable {
+  public static let methods: Set<String> = ["composer.list", "composer.add", "composer.remove"]
+
   private let client: ServerServiceClient
   public let identity: ServerIdentity
 
@@ -31,6 +33,13 @@ public struct ServerComposerService: Sendable {
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
     guard cursor.identity == identity else { throw ServerServiceError.staleIdentity }
     return try await client.waitForChanges(after: cursor, domains: [.composer])
+  }
+
+  /// A direct-owner app can relist after its own server process restarts.
+  public func reconnectLocalOwner() async throws -> ServerComposerService? {
+    try await client.reconnectLocalOwner(after: identity).map {
+      ServerComposerService(client: client, identity: $0)
+    }
   }
 
   private func execute<Payload: Encodable & Sendable, Value: Decodable & Sendable>(

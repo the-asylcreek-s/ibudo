@@ -98,10 +98,23 @@ struct IbudoApp: App {
           ?? runtime?.selectedWorkspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
+      let composerOwner = runtime?.workspaceServicesIdentity
+      let composerSelection = runtime?.remoteServers.workspaceSelectionRevision
+      let composerGraph = runtime?.remoteServers.activeGraph
       let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
+        if let composerGraph {
+          guard composerGraph.actionRefusal("composer.toggle") == nil else { return nil }
+          return composerGraph.composerProjection(for: composerGraph.tabStripModel.selectedTabID)
+        }
         guard runtime?.workspaceServices.isLocal != false else { return nil }
         return workspaceTabActionContextProjection?.selectedComposerProjection
           ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
+      }
+      let composerTabID = composerProjection()?.workspaceTabID
+      let composerIsCurrent: @MainActor @Sendable (WorkspaceTabID) -> Bool = { tabID in
+        runtime?.workspaceServicesIdentity == composerOwner
+          && runtime?.remoteServers.workspaceSelectionRevision == composerSelection
+          && currentActionContext().workspaceTab?.id == tabID
       }
       let workspaceSwitcherModel: @MainActor @Sendable () -> WorkspaceSwitcherModel = {
         let local =
@@ -301,16 +314,29 @@ struct IbudoApp: App {
         )
       }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
-        updateMainWorkspaceTabComposerDraft(
-          bodyText, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
+        guard let tabID = composerTabID, composerIsCurrent(tabID) else { return }
+        if let composerGraph {
+          updateNativeWorkspaceTabComposerDraft(
+            bodyText, tabID: tabID, store: composerGraph.workspaceStore.selectedTabStore,
+            refresh: composerGraph.refreshProjection)
+        } else {
+          updateMainWorkspaceTabComposerDraft(
+            bodyText, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
+        }
       }
       let removeAllComposerSourceComments = { (tabID: WorkspaceTabID) in
-        removeAllMainWorkspaceTabComposerSourceComments(
-          tabID, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
+        guard composerIsCurrent(tabID) else { return }
+        if let composerGraph {
+          let ids = composerGraph.composerProjection(for: tabID)?.composerDraft.sourceComments.map(\.id) ?? []
+          composerGraph.composerCommentObserver?.remove(ids, tabID: tabID)
+        } else {
+          removeAllMainWorkspaceTabComposerSourceComments(
+            tabID, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
+        }
       }
       let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
         request in
-        guard let runtime else {
+        guard let runtime, let tabID = composerTabID, composerIsCurrent(tabID) else {
           return .unavailable(
             ActionUnavailable(
               reason: "Composer runtime is not available.",
@@ -605,11 +631,21 @@ struct IbudoApp: App {
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: { tabID, commentID in
+            guard composerIsCurrent(tabID) else { return }
+            if let composerGraph {
+              composerGraph.composerCommentObserver?.remove([commentID], tabID: tabID)
+              return
+            }
             removeWorkspaceTabComposerSourceComment(
               tabID: tabID, commentID: commentID, runtime: runtime,
               refresh: { workspaceTabActionContextProjection?.refresh() })
           },
           openComposerSourceComment: { tabID, commentID in
+            guard composerIsCurrent(tabID) else { return }
+            if let composerGraph {
+              _ = composerGraph.openComposerSourceComment(commentID, tabID: tabID)
+              return
+            }
             openWorkspaceTabComposerSourceComment(
               tabID: tabID, commentID: commentID, runtime: runtime,
               projection: workspaceTabActionContextProjection)

@@ -93,6 +93,18 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
+  public func projectComposerSourceComments(
+    _ comments: [ComposerSourceComment], for id: WorkspaceTabID
+  ) -> Bool {
+    guard let index = tabs.firstIndex(where: { $0.id == id }),
+      tabs[index].composerState.composerDraft.sourceComments != comments
+    else { return false }
+    tabs[index].composerState.composerDraft.sourceComments = comments
+    publishComposerComments(for: id)
+    return true
+  }
+
+  @discardableResult
   public func addComposerSourceComment(
     _ comment: ComposerSourceComment,
     for id: WorkspaceTabID,

@@ -34,6 +34,8 @@ extension ComposerActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     refreshActionProjection: @escaping @MainActor () -> Void,
     notifySendFailure: @escaping @MainActor (String) -> Void = presentSendFailure,
+    commentObserver: @escaping @MainActor () -> ComposerCommentObserver? = { nil },
+    restoreComposerFocus: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil,
     claimComposerFocus:
       @escaping @MainActor (
         WorkspaceTabID,
@@ -96,27 +98,39 @@ extension ComposerActionHandlers {
       },
       clearDraft: { tabID in
         mainActorResult(fallback: offMainMutationResult()) {
-          let result = mutationResult(
-            storeProviderForTabID(tabID)?.clearComposerDraft(for: tabID)
-          )
+          let store = storeProviderForTabID(tabID)
+          let result: ComposerActionUpdateResult
+          if let observer = commentObserver(),
+            let draft = store?.tabs.first(where: { $0.id == tabID })?.composerState.composerDraft
+          {
+            result = clearSharedDraft(draft, tabID: tabID, store: store, observer: observer, afterPaste: false)
+          } else {
+            result = mutationResult(store?.clearComposerDraft(for: tabID))
+          }
           refreshIfUpdated(result, refreshActionProjection)
           return result
         }
       },
       clearSubmittedDraft: { tabID, submittedDraft in
         mainActorResult(fallback: offMainMutationResult()) {
-          let result = mutationResult(
-            storeProviderForTabID(tabID)?.clearComposerDraft(
-              matchingSubmittedDraft: submittedDraft,
-              forSubmittedTabID: tabID
-            )
-          )
+          let store = storeProviderForTabID(tabID)
+          let result: ComposerActionUpdateResult
+          if let observer = commentObserver() {
+            result = clearSharedDraft(
+              submittedDraft, tabID: tabID, store: store, observer: observer, afterPaste: true)
+          } else {
+            result = mutationResult(
+              store?.clearComposerDraft(matchingSubmittedDraft: submittedDraft, forSubmittedTabID: tabID))
+          }
           refreshIfUpdated(result, refreshActionProjection)
           return result
         }
       },
       deliver: { submission in
         mainActorResult(fallback: .unavailable(.missingRuntime)) {
+          guard commentObserver()?.isRemoving(from: submission.workspaceTabID) != true else {
+            return .unavailable(.commentRemovalPending)
+          }
           let result = terminalRuntimeRegistry.pasteText(
             submission.renderedText,
             to: submission.target.paneContentID
@@ -178,6 +192,10 @@ extension ComposerActionHandlers {
       },
       onToggleHidden: { state, _ in
         mainActorResult(fallback: ()) {
+          if let restoreComposerFocus {
+            restoreComposerFocus(state.workspaceTabID)
+            return
+          }
           if let handle = focusRestorations.take(for: state.workspaceTabID) {
             _ = finishComposerFocusRestoration(state.workspaceTabID, handle, .composerAction)
             return
@@ -255,6 +273,8 @@ extension ComposerActionHandlers {
     case "no_workspace_tab": message = "The workspace tab is no longer available."
     case "no_terminal_like_target", "stale_terminal_like_target":
       message = "Focus an available terminal or SSH pane, then try again. Your draft has been kept."
+    case "composer_comment_removal_pending":
+      message = "Composer comment removal is still in progress."
     case "terminal_paste_not_running", "missing_composer_runtime", "terminal_paste_unsupported":
       message = "The paste target is not ready. Your draft has been kept."
     default: message = "Paste could not be completed. Your draft has been kept. Check the terminal before retrying."
@@ -318,6 +338,18 @@ extension ComposerActionHandlers {
     )
   }
 
+  private static func clearSharedDraft(
+    _ draft: ComposerDraft, tabID: WorkspaceTabID, store: WorkspaceTabStore?,
+    observer: ComposerCommentObserver, afterPaste: Bool
+  ) -> ComposerActionUpdateResult {
+    let result = mutationResult(store?.clearComposerDraftBody(
+      matchingSubmittedBody: draft.bodyText, forSubmittedTabID: tabID))
+    if case .updated = result {
+      observer.remove(draft.sourceComments.map(\.id), tabID: tabID, afterPaste: afterPaste)
+    }
+    return result
+  }
+
   private static func mutationResult(_ result: WorkspaceTabComposerMutationResult?)
     -> ComposerActionUpdateResult
   {
@@ -363,12 +395,11 @@ extension ComposerActionHandlers {
     from result: TerminalPasteDeliveryResult
   ) -> ComposerSendDeliveryResult {
     switch result {
-    case .delivered:
+    case .delivered, .deliveredWithPasteboardRestoreFailure:
       .delivered
     case .unavailable(_, _, let diagnosticCode):
       .unavailable(composerDiagnosticCode(diagnosticCode))
-    case .failed(_, _, let diagnosticCode),
-      .deliveredWithPasteboardRestoreFailure(_, _, let diagnosticCode):
+    case .failed(_, _, let diagnosticCode):
       .failed(composerDiagnosticCode(diagnosticCode))
     }
   }

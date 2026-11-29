@@ -1,0 +1,285 @@
+import AppKit
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+@testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
+
+extension ForwardedFilesOwnershipTests {
+  func testForwardedComposerPastesToOwnerAndRetriesOnlySubmittedIDs() async throws {
+    let rows = try Self.workspaceRows()
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: rows)),
+      .layout("reconnected", .init(rows: rows)),
+    ])
+    let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(
+        .init(
+          socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+          expectedEpoch: owner.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter)
+
+    var notices: [String] = []
+    graph.notifyComposerFailure = { notices.append($0) }
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let terminalID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    let ownerStore = try composerStore(rows)
+    let ownerObserver = ComposerCommentObserver(
+      service: composerService(owner), workspaceStore: ownerStore, didChange: {})
+    ownerObserver.observe([tabID])
+    defer { ownerObserver.observe([]) }
+    ownerStore.selectedTabStore.updateComposerDraftBody("owner body", for: tabID)
+
+    func dispatch(_ actionID: ActionID, payload: [String: ActionPayload] = [:])
+      -> ActionDispatchResult
+    {
+      viewer.actionDispatcher.dispatch(
+        .init(id: actionID, payload: payload), context: graph.actionContext())
+    }
+    XCTAssertEqual(
+      dispatch("composer.set_draft", payload: ["text": .string("viewer body")]),
+      .succeeded(.init(actionID: "composer.set_draft")))
+    let sent = try composerComment(id: "sent", text: "Please review.")
+    try await SharedComposerComments(service: composerService(owner)).add(sent, tabID: tabID)
+    try await waitForFiles {
+      self.composerDraft(ownerStore).sourceComments == [sent]
+        && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [sent]
+    }
+    XCTAssertEqual(composerDraft(ownerStore).bodyText, "owner body")
+    XCTAssertEqual(graph.composerProjection(for: tabID)?.composerDraft.bodyText, "viewer body")
+
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let handle = try XCTUnwrap(adapter.handles[terminalID])
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.contentView?.addSubview(handle.view)
+    handle.view.frame = try XCTUnwrap(window.contentView?.bounds)
+    defer { handle.view.removeFromSuperview() }
+    try await waitForFiles { handle.localServerSession?.acceptsInput == true }
+
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    let expected = try XCTUnwrap(graph.composerProjection(for: tabID)).composerDraft.renderableText
+    adapter.confirmProgrammaticPaste = { _ in false }
+    guard case .failed = dispatch("composer.send") else {
+      return XCTFail("Declining Ghostty's paste confirmation did not fail delivery")
+    }
+    XCTAssertEqual(graph.composerProjection(for: tabID)?.composerDraft.renderableText, expected)
+    XCTAssertTrue(socket.input(for: terminalID.rawValue).isEmpty)
+    let declinedRemovals = await owner.composerRemovals
+    XCTAssertTrue(declinedRemovals.isEmpty)
+
+    adapter.confirmProgrammaticPaste = { _ in true }
+    await owner.failNextComposerRemoval()
+    await owner.pauseComposerRemoval()
+    XCTAssertEqual(dispatch("composer.send"), .succeeded(.init(actionID: "composer.send")))
+    try await owner.waitForComposer { $0.composerRemovals.count == 1 }
+    let concurrent = try composerComment(id: "concurrent", text: "Another note.")
+    try await SharedComposerComments(service: composerService(owner)).add(concurrent, tabID: tabID)
+    guard case .unavailable(let pending) = dispatch("composer.send") else {
+      return XCTFail("Composer sent again while removal was pending")
+    }
+    XCTAssertEqual(
+      pending.diagnosticCode, ComposerSendDiagnosticCode.commentRemovalPending.rawValue)
+
+    XCTAssertEqual(graph.composerProjection(for: tabID)?.composerDraft.bodyText, "")
+    let row = try XCTUnwrap(viewer.remoteServers.snapshot?.servers.first)
+    viewer.remoteServers.apply(
+      try makeListing(owner, id: row.id, socketPath: "/fixture/reconnected.sock"),
+      identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    try await waitForFiles { viewer.remoteServers.activeGraph.map { $0 !== graph } == true }
+    let reconnected = try XCTUnwrap(viewer.remoteServers.activeGraph)
+    XCTAssertTrue(reconnected.composerCommentObserver?.isRemoving(from: tabID) == true)
+    try await owner.waitForComposer { $0.composerRemovals.count == 2 }
+    await owner.resumeRequests()
+    try await waitForFiles {
+      self.composerDraft(ownerStore).sourceComments == [concurrent]
+        && reconnected.composerProjection(for: tabID)?.composerDraft
+          == .init(sourceComments: [concurrent])
+    }
+    let removals = await owner.composerRemovals
+    XCTAssertEqual(removals, [["sent"], ["sent"]])
+    XCTAssertTrue(notices.contains("Paste was delivered. Retrying removal of the sent comments."))
+    XCTAssertEqual(
+      socket.input(for: terminalID.rawValue), expected.replacingOccurrences(of: "\n", with: "\r"))
+    XCTAssertEqual(composerDraft(ownerStore).bodyText, "owner body")
+
+    reconnected.workspaceStore.selectedTabStore.updateComposerDraftBody("clear me", for: tabID)
+    XCTAssertEqual(
+      reconnected.dispatch(.init(id: "composer.clear")),
+      .succeeded(.init(actionID: "composer.clear")))
+    try await waitForFiles {
+      self.composerDraft(ownerStore).sourceComments.isEmpty
+        && reconnected.composerProjection(for: tabID)?.composerDraft == .init()
+    }
+    let allRemovals = await owner.composerRemovals
+    XCTAssertEqual(allRemovals, [["sent"], ["sent"], ["concurrent"]])
+  }
+
+  func testForwardedComposerDropsListReplyAfterSwitchAndCancelsOnRetire() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try Self.workspaceRows()))
+    ])
+    let comments = SharedComposerComments(service: composerService(owner))
+    let tabID: WorkspaceTabID = "files-tab"
+    let stale = try composerComment(id: "stale", text: "Old selection")
+    let fresh = try composerComment(id: "fresh", text: "Current selection")
+    try await comments.add(stale, tabID: tabID)
+    await owner.pauseComposerList()
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: ServerComposerService.methods)
+    let store = graph.workspaceStore.selectedTabStore
+    var projected: [[ComposerSourceComment]] = []
+    let token = store.observeComposerComments { _ in
+      projected.append(self.composerDraft(graph.workspaceStore).sourceComments)
+    }
+    defer { store.removeComposerCommentObserver(token) }
+    try await owner.waitForComposer { $0.isComposerListPaused }
+    viewer.remoteServers.activateLocal()
+    try await comments.remove(ids: [stale.id], tabID: tabID)
+    try await comments.add(fresh, tabID: tabID)
+    await owner.resumeRequests()
+    graph.isDisplayed = true
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [fresh] }
+    XCTAssertFalse(projected.contains([stale]))
+    try await owner.waitForComposer { $0.requests.contains("changes.wait") }
+    graph.retire()
+    try await owner.waitForComposer { $0.composerWaitCancelled }
+  }
+
+  func testForwardedComposerKeepsCommentsWhenPasteFailsAndRestoresOnlyDisplayedFocus() async throws
+  {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try Self.workspaceRows()))
+    ])
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter)
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    graph.notifyComposerFailure = { _ in }
+    let paneID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    let comment = try composerComment(id: "shared", text: "Owner comment")
+    try await SharedComposerComments(service: composerService(owner)).add(comment, tabID: tabID)
+    try await waitForFiles {
+      graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
+    }
+    let send = graph.dispatch(.init(id: "composer.send"))
+    guard case .unavailable = send else { return XCTFail("Paste unexpectedly succeeded") }
+    XCTAssertEqual(graph.composerProjection(for: tabID)?.composerDraft.sourceComments, [comment])
+    let removals = await owner.composerRemovals
+    XCTAssertTrue(removals.isEmpty)
+
+    _ = graph.dispatch(.init(id: "composer.toggle"))
+    XCTAssertTrue(graph.actionContext().composerFocused)
+    XCTAssertFalse(graph.paneHasKeyboardFocus(paneID, in: tabID))
+    _ = graph.dispatch(.init(id: "composer.toggle"))
+    XCTAssertFalse(graph.actionContext().composerFocused)
+    XCTAssertTrue(graph.paneHasKeyboardFocus(paneID, in: tabID))
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, paneID)
+    _ = graph.dispatch(.init(id: "composer.toggle"))
+    viewer.remoteServers.activateLocal()
+    let before = adapter.focusedPaneContentIDs
+    graph.restoreComposerFocus(in: tabID)
+    XCTAssertEqual(adapter.focusedPaneContentIDs, before)
+  }
+
+  func testComposerRemovalWithEqualIDsIsScopedToOneOwner() async throws {
+    let rows = try Self.workspaceRows()
+    let ownerA = FilesOwnerFixture(replies: [.layout("remote", .init(rows: rows))])
+    let ownerB = FilesOwnerFixture(replies: [], identity: .init(serverID: "other", epoch: "epoch"))
+    let (viewer, graph) = try await makeRuntime(
+      owner: ownerA, methods: ServerComposerService.methods)
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let otherStore = try composerStore(rows)
+    let otherObserver = ComposerCommentObserver(
+      service: composerService(ownerB), workspaceStore: otherStore, didChange: {})
+    otherObserver.observe([tabID])
+    defer { otherObserver.observe([]) }
+    let a = try composerComment(id: "same", text: "Owner A")
+    let b = try composerComment(id: "same", text: "Owner B")
+    try await SharedComposerComments(service: composerService(ownerA)).add(a, tabID: tabID)
+    try await SharedComposerComments(service: composerService(ownerB)).add(b, tabID: tabID)
+    try await waitForFiles {
+      graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [a]
+        && self.composerDraft(otherStore).sourceComments == [b]
+    }
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        .init(id: "command_palette.open"), context: graph.actionContext()),
+      .succeeded(.init(actionID: "command_palette.open")))
+    let palette = viewer.commandPaletteController
+    palette.updateQuery("Owner A")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.title, "Owner A")
+    XCTAssertEqual(palette.selectedRow?.secondaryActions.first?.actionID, "composer.comment.delete")
+    palette.openActionList()
+    palette.runActionListSelected()
+    try await waitForFiles {
+      graph.composerProjection(for: tabID)?.composerDraft.sourceComments == []
+    }
+    XCTAssertEqual(composerDraft(otherStore).sourceComments, [b])
+    let otherRemovals = await ownerB.composerRemovals
+    XCTAssertTrue(otherRemovals.isEmpty)
+  }
+
+  func testDetachedComposerShortcutsAndPaletteStayOnTheLocalOwner() async throws {
+    let (viewer, graph) = try await makeRuntime(methods: ServerComposerService.methods)
+    let store = viewer.selectedWorkspaceTabStore
+    let tabID = store.selectedTabID
+    let remoteTabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let windowID = "detached-composer"
+    let context = try XCTUnwrap(viewer.actionContext(tabID: tabID, focusedWindowID: windowID))
+    viewer.nativeComposerTabs[windowID] = tabID
+    let request = ActionRequest(id: "composer.set_draft", payload: ["text": .string("detached")])
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(request, context: context),
+      .succeeded(.init(actionID: request.id)))
+    XCTAssertEqual(store.selectedTabComposerState?.composerDraft.bodyText, "detached")
+    XCTAssertEqual(graph.composerProjection(for: remoteTabID)?.composerDraft.bodyText, "")
+
+    let comment = try composerComment(id: "detached", text: "Detached note")
+    store.addComposerSourceComment(comment, for: tabID)
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(.init(id: "command_palette.open"), context: context),
+      .succeeded(.init(actionID: "command_palette.open")))
+    let palette = viewer.commandPaletteController
+    palette.updateQuery("Detached note")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.title, "Detached note")
+    palette.openActionList()
+    palette.updateActionListQuery("Delete Comment")
+    palette.runActionListSelected()
+    XCTAssertEqual(store.selectedTabComposerState?.composerDraft, .init(bodyText: "detached"))
+  }
+
+  private func composerStore(_ rows: SessionRowSnapshot) throws -> WorkspaceStore {
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/remote-home")
+      .plan(from: rows, restoreOnStartup: .lastSession)
+    return WorkspaceStore(
+      restoredWorkspaces: try XCTUnwrap(AppShellRestorer.restoredWorkspaceRecords(from: plan)),
+      selectedWorkspaceID: WorkspaceStore.defaultWorkspaceID)
+  }
+
+  private func composerService(_ owner: FilesOwnerFixture) -> ServerComposerService {
+    ServerComposerService(client: .init(transport: owner), identity: owner.identity)
+  }
+
+  private func composerDraft(_ store: WorkspaceStore) -> ComposerDraft {
+    store.selectedTabStore.selectedTabComposerState?.composerDraft ?? .init()
+  }
+
+  private func composerComment(id: String, text: String) throws -> ComposerSourceComment {
+    try ComposerSourceComment(
+      id: .init(id), location: .ownerFile(.init(path: "/repo/file", rootPath: "/repo")),
+      lineRange: .init(startLine: 1, endLine: 1), selectedText: "line", commentText: text)
+  }
+}

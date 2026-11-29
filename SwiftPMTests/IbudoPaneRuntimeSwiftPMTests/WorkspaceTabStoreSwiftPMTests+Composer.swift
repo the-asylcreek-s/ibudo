@@ -257,6 +257,29 @@ extension WorkspaceTabStoreSwiftPMTests {
     )
   }
 
+  @Test func testServerProjectionAndSubmittedBodyClearPreserveConcurrentChanges() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let submitted = try sourceComment(id: "submitted", startLine: 1, endLine: 1)
+    let concurrent = try sourceComment(id: "concurrent", startLine: 1, endLine: 1)
+    let tabID = store.selectedTabID
+    let presentation = ComposerPresentationState(isVisible: true, drawerState: .expanded, focusRequestNonce: 7)
+    store.updateComposerPresentation(presentation, for: tabID)
+    store.updateComposerDraftBody("submitted body", for: tabID)
+    #expect(store.projectComposerSourceComments([submitted], for: tabID))
+    let sent = try #require(store.selectedTabComposerState?.composerDraft)
+    store.updateComposerDraftBody("new body", for: tabID)
+    #expect(store.projectComposerSourceComments([submitted, concurrent], for: tabID))
+
+    store.clearComposerDraftBody(matchingSubmittedBody: sent.bodyText, forSubmittedTabID: tabID)
+    let sentIDs = sent.sourceComments.map(\.id)
+    #expect(sentIDs == [submitted.id])
+    #expect(store.projectComposerSourceComments([concurrent], for: tabID))
+    #expect(store.selectedTabComposerState?.composerDraft == ComposerDraft(
+      bodyText: "new body", sourceComments: [concurrent]))
+    #expect(store.selectedTabComposerState?.presentation == presentation)
+    #expect(!store.projectComposerSourceComments([concurrent], for: tabID))
+  }
+
   @Test func testUpdatingOneTabDraftDoesNotMutateAnotherTabDraft() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     expectEqual(store.createTab(), .created("tab-2"))

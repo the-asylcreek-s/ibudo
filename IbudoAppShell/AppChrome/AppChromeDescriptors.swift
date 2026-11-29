@@ -202,6 +202,8 @@ struct AppShellComposerModel: Equatable {
       return nil
     case .targetUnavailable(let reason):
       return unavailableTargetDetail(for: reason)
+    case .deliveryUnavailable(.commentRemovalPending):
+      return "Composer comment removal is still in progress."
     case .deliveryUnavailable:
       return "Paste target is not ready."
     case .deliveryFailed:
