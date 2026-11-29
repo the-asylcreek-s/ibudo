@@ -4,8 +4,11 @@ import IbudoCore
 /// Binds Files reads to the installation reached through the configured socket.
 /// Epochs are refreshed between operations, never in the middle of a download.
 public actor ServerFilesService {
+  public static let maximumReadBytes = 1 << 20
+  private static let legacyReadBytes = 64 << 10
   public let client: ServerServiceClient
   private var serverID: String?
+  private var readLimit: (identity: ServerIdentity, bytes: Int)?
 
   public init(client: ServerServiceClient) { self.client = client }
 
@@ -48,18 +51,29 @@ public actor ServerFilesService {
       identity: identity, returning: Metadata.self
     ).value
   }
+  public func transferChunkSize(identity: ServerIdentity) async throws -> Int {
+    if let readLimit, readLimit.identity == identity { return readLimit.bytes }
+    let bytes = try await client.supportsLargeFileChunks(for: identity)
+      ? Self.maximumReadBytes : Self.legacyReadBytes
+    readLimit = (identity, bytes)
+    return bytes
+  }
+
   public func read(
     root: String, path: String, offset: Int, revision: String? = nil,
     identity: ServerIdentity, limit: Int = 65_536
   ) async throws -> Chunk {
+    guard limit <= Self.maximumReadBytes else { throw ServerServiceError.tooLarge }
+    let readBytes = limit > Self.legacyReadBytes
+      ? min(limit, try await transferChunkSize(identity: identity)) : limit
     let chunk = try await client.execute(
       method: "files.read",
       payload: ReadRequest(
         root: root, path: path, offset: offset,
-        max_bytes: limit, expected_revision: revision), identity: identity, returning: Chunk.self
+        max_bytes: readBytes, expected_revision: revision), identity: identity, returning: Chunk.self
     ).value
     guard chunk.kind == "file", chunk.offset == offset, chunk.size >= offset,
-      chunk.data.count <= limit, chunk.data.count <= chunk.size - offset,
+      chunk.data.count <= readBytes, chunk.data.count <= chunk.size - offset,
       chunk.hasMore == (offset + chunk.data.count < chunk.size),
       !chunk.data.isEmpty || !chunk.hasMore,
       revision == nil || chunk.revision == revision

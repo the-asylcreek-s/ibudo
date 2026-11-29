@@ -4,6 +4,7 @@ import IbudoCore
 
 /// Nonblocking socket I/O runs off the cooperative executor, with one total deadline.
 public struct UnixServerServiceTransport: ServerServiceTransport {
+  static let uploadRequestLimit = 2 * 1024 * 1024
   public static let responseLimit = 2 * 1024 * 1024 + 4096
   public let socketPath: String
 
@@ -31,7 +32,7 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
   private func perform(_ request: Data, timeout: TimeInterval, cancellation: Cancellation) throws
     -> Data
   {
-    guard request.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
+    guard request.count <= Self.uploadRequestLimit else { throw ServerServiceError.tooLarge }
     guard timeout.isFinite, timeout > 0, timeout <= 30 else { throw ServerServiceError.timeout }
     let deadline = ProcessInfo.processInfo.systemUptime + timeout
     let fd = try NativeDescriptorInheritance.withCreationOrFork {

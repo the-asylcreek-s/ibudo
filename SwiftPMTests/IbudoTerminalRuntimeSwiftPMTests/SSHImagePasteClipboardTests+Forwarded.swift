@@ -234,13 +234,17 @@ private actor ForwardedPasteService: ServerServiceTransport {
   func exchange(_ request: Data, timeout _: TimeInterval) async throws -> Data {
     let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
     let call = try XCTUnwrap(frame["service"] as? [String: Any])
-    let owner = try XCTUnwrap(call["identity"] as? [String: String])
-    XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
+    let owner = ["serverID": identity.serverID, "epoch": identity.epoch]
     let method = try XCTUnwrap(call["method"] as? String)
-    calls.append(method)
+    if method != "server.info" {
+      XCTAssertEqual(call["identity"] as? [String: String], owner)
+      calls.append(method)
+    }
     let fields = try XCTUnwrap(call["payload"] as? [String: Any])
     var reply: [String: Any] = [:]
     switch method {
+    case "server.info":
+      reply = ["hostname": identity.serverID, "home": "/", "os": "darwin", "methods": []]
     case "files.paste.begin":
       XCTAssertEqual(fields["terminalID"] as? String, "origin")
       reply = ["id": stageID, "directory": directory, "state": "staging"]

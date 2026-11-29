@@ -19,6 +19,8 @@ import (
 const MaximumEntries = 1024
 const MaximumPayloadBytes = 512 * 1024
 const MaximumReadBytes = 65536
+const maximumHostReadBytes = 1 << 20
+const maximumHostReadPayloadBytes = 2 << 20
 
 type request struct {
 	Method           string  `json:"method"`
@@ -55,6 +57,10 @@ type ByteReadResult struct {
 }
 
 func Execute(payload []byte) ([]byte, string) {
+	return execute(payload, false)
+}
+
+func execute(payload []byte, host bool) ([]byte, string) {
 	var req request
 	if !decodeRequest(payload, &req) || req.Method == "" {
 		return nil, "invalid_path"
@@ -65,7 +71,11 @@ func Execute(payload []byte) ([]byte, string) {
 	if !validPath(req.Root) || !validPath(req.Path) || (req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/")) {
 		return nil, "invalid_path"
 	}
-	if req.Method == "fs.read" && (req.Offset == nil || *req.Offset < 0 || req.MaxBytes == nil || *req.MaxBytes < 1 || *req.MaxBytes > MaximumReadBytes || *req.Offset > math.MaxInt64-int64(*req.MaxBytes)) {
+	readLimit, payloadLimit := MaximumReadBytes, MaximumPayloadBytes
+	if host && req.Method == "fs.read" && req.Encoding != nil && *req.Encoding == "base64" {
+		readLimit, payloadLimit = maximumHostReadBytes, maximumHostReadPayloadBytes
+	}
+	if req.Method == "fs.read" && (req.Offset == nil || *req.Offset < 0 || req.MaxBytes == nil || *req.MaxBytes < 1 || *req.MaxBytes > readLimit || *req.Offset > math.MaxInt64-int64(*req.MaxBytes)) {
 		return nil, "invalid_path"
 	}
 	root, err := os.OpenRoot(req.Root)
@@ -97,7 +107,7 @@ func Execute(payload []byte) ([]byte, string) {
 	if err != nil {
 		return nil, "internal_error"
 	}
-	if len(encoded) > MaximumPayloadBytes {
+	if len(encoded) > payloadLimit {
 		return nil, "too_large"
 	}
 	return encoded, ""
