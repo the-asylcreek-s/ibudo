@@ -1,3 +1,4 @@
+import IbudoAppShell
 import IbudoStorage
 import Observation
 import SwiftUI
@@ -33,7 +34,7 @@ struct SettingsFieldView: View {
         control
         if setting.allowsRemoval {
           Button("Use Ghostty/default") { remove() }
-            .font(.caption)
+            .font(IbudoTheme.swiftUIFont(size: 11))
         }
         if field.error != nil {
           Button("Reload and retry") {
@@ -42,30 +43,31 @@ struct SettingsFieldView: View {
               field.expected = try configuration.source()
               commit()
             } catch { field.error = error.localizedDescription }
-          }.font(.caption)
+          }.font(IbudoTheme.swiftUIFont(size: 11))
         }
       }
     } label: {
       VStack(alignment: .leading, spacing: 3) {
         Text(setting.label)
-        Text(rowHelp).font(.caption).foregroundStyle(.secondary)
+        Text(rowHelp).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
         if setting.allowsRemoval {
           Text(
             configuration.current.configSourcePresence.contains(setting.rawValue)
               ? "Explicit override" : "Ghostty/default; shown value is the Ibudo fallback"
           )
-          .font(.caption).foregroundStyle(.secondary)
+          .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
         }
         if setting.applyTiming == .restart || setting.applyTiming == .nextLaunch {
           Text(
             configuration.isPendingRestart(setting)
               ? "Pending restart" : setting.applyTiming.rawValue
           )
-          .font(.caption)
+          .font(IbudoTheme.swiftUIFont(size: 11))
           .foregroundStyle(configuration.isPendingRestart(setting) ? Color.orange : Color.secondary)
         }
         if let error = field.error {
-          Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+          Text(error).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.red).textSelection(
+            .enabled)
         }
       }
     }

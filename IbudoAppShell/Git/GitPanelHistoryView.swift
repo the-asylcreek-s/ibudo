@@ -272,7 +272,7 @@ private struct GitPanelHistoryRowView: View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 7) {
         Text(row.hash)
-          .font(.system(size: 10, design: .monospaced))
+          .font(AppChromeStyle.bodyFont(size: 10))
           .foregroundStyle(AppChromeStyle.tertiaryText)
         Text(row.subject)
           .font(AppChromeStyle.bodyFont(size: 11))
@@ -304,7 +304,7 @@ private struct GitPanelStashRowView: View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 7) {
         Text(row.selector)
-          .font(.system(size: 10, design: .monospaced))
+          .font(AppChromeStyle.bodyFont(size: 10))
           .foregroundStyle(AppChromeStyle.tertiaryText)
         Text(row.subject)
           .font(AppChromeStyle.bodyFont(size: 11))

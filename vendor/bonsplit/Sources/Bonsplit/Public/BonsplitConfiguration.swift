@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -162,6 +163,9 @@ extension BonsplitConfiguration {
     /// Font size for tab titles in the surface tab bar
     public var tabTitleFontSize: CGFloat
 
+    /// Optional font family name for tab titles and tab chrome text
+    public var tabTitleFontName: String?
+
     /// Spacing between tabs
     public var tabSpacing: CGFloat
 
@@ -227,6 +231,7 @@ extension BonsplitConfiguration {
       tabMinWidth: CGFloat = 140,
       tabMaxWidth: CGFloat = 220,
       tabTitleFontSize: CGFloat = 11,
+      tabTitleFontName: String? = nil,
       tabSpacing: CGFloat = 0,
       minimumPaneWidth: CGFloat = 100,
       minimumPaneHeight: CGFloat = 100,
@@ -244,6 +249,7 @@ extension BonsplitConfiguration {
       self.tabMinWidth = tabMinWidth
       self.tabMaxWidth = tabMaxWidth
       self.tabTitleFontSize = tabTitleFontSize
+      self.tabTitleFontName = tabTitleFontName
       self.tabSpacing = tabSpacing
       self.minimumPaneWidth = minimumPaneWidth
       self.minimumPaneHeight = minimumPaneHeight
@@ -256,6 +262,33 @@ extension BonsplitConfiguration {
       self.enableAnimations = enableAnimations
       self.chromeColors = chromeColors
       self.usesSharedBackdrop = usesSharedBackdrop
+    }
+
+    func tabFont(
+      size: CGFloat,
+      weight: Font.Weight = .regular,
+      fallbackDesign: Font.Design = .default
+    ) -> Font {
+      if let fontName = tabTitleFontName {
+        if NSFont(name: fontName, size: size) != nil {
+          return .custom(fontName, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight, design: .monospaced)
+      }
+      return .system(size: size, weight: weight, design: fallbackDesign)
+    }
+
+    func tabNSFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+      if let fontName = tabTitleFontName {
+        let descriptor = NSFontDescriptor(fontAttributes: [
+          .family: fontName, .traits: [NSFontDescriptor.TraitKey.weight: weight],
+        ])
+        if let font = NSFont(descriptor: descriptor, size: size) {
+          return font
+        }
+        return .monospacedSystemFont(ofSize: size, weight: weight)
+      }
+      return .systemFont(ofSize: size, weight: weight)
     }
   }
 }

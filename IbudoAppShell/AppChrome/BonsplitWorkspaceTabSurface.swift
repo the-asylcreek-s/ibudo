@@ -531,7 +531,7 @@ private struct SSHClosingIndicator: View {
         ProgressView().controlSize(.small)
         Text("Closing…")
       }
-      .font(.callout)
+      .font(AppChromeStyle.bodyFont(size: 12))
       .padding(8)
       .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
       .padding(8)

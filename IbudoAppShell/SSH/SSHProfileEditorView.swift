@@ -64,6 +64,7 @@ public struct SSHProfileEditorView: View {
       .padding(AppChromeStyle.innerPadding)
       .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .interactiveDismissDisabled(Self.interactiveDismissDisabled(saveDisabled: saveDisabled))
   }
 

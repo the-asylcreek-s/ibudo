@@ -1,5 +1,6 @@
 import AppKit
 @testable import IbudoAppShell
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -47,5 +48,37 @@ final class IbudoThemeTests: XCTestCase {
   func testFontFallbackKeepsAppLaunchableWithoutMapleMono() {
     XCTAssertNotNil(IbudoTheme.uiFont(size: 14))
     XCTAssertNotNil(IbudoTheme.codeFont(size: 14))
+  }
+
+  func testPaneHeadersAndNativeControlsUseUIFont() {
+    XCTAssertEqual(
+      BonsplitWorkspaceTabSurface.configuration.appearance.tabTitleFontName,
+      IbudoTheme.uiFontName
+    )
+
+    let summaryRow = ComposerSourceCommentSummaryNSView(frame: .zero)
+    XCTAssertEqual(summaryRow.pathField.font?.fontName, IbudoTheme.uiFont(size: 11, weight: .medium).fontName)
+    XCTAssertEqual(summaryRow.rangeField.font?.fontName, IbudoTheme.uiFont(size: 11, weight: .medium).fontName)
+    XCTAssertEqual(summaryRow.commentField.font?.fontName, IbudoTheme.uiFont(size: 11).fontName)
+
+    let navigatorHost = NSHostingView(
+      rootView: GitSidebarFileNavigator(
+        rows: [],
+        selectedPath: nil,
+        statistics: [:],
+        reviewedPaths: [],
+        isEnabled: true,
+        select: { _ in }
+      )
+    )
+    navigatorHost.frame = NSRect(x: 0, y: 0, width: 220, height: 160)
+    navigatorHost.layoutSubtreeIfNeeded()
+    let filterField = firstTextField(in: navigatorHost)
+    XCTAssertEqual(filterField?.font?.fontName, IbudoTheme.uiFont(size: 11).fontName)
+  }
+
+  private func firstTextField(in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField { return field }
+    return view.subviews.lazy.compactMap { self.firstTextField(in: $0) }.first
   }
 }

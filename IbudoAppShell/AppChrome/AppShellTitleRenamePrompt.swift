@@ -9,6 +9,7 @@ public enum AppShellTitleRenamePrompt {
     alert.addButton(withTitle: "Rename")
     alert.addButton(withTitle: "Cancel")
     let field = NSTextField(string: currentTitle)
+    field.font = IbudoTheme.uiFont(size: 12)
     field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
     alert.accessoryView = field
     guard alert.runModal() == .alertFirstButtonReturn else {

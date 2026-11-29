@@ -287,6 +287,7 @@ private struct RemoteServerSettingsRow: View {
       }
       .disabled(draftColor == nil || draftColor == color)
     }
+    .font(IbudoTheme.swiftUIFont(size: 12))
     .padding(12)
   }
 
@@ -307,14 +308,14 @@ private func serverDeviceTile(reportedKind: String?, color: Color = .gray, glyph
 
 private func serverSummary(name: String, metadata: String, statusColor: Color? = nil) -> some View {
   VStack(alignment: .leading, spacing: 3) {
-    Text(name).font(.body.weight(.semibold)).lineLimit(1).help(name)
+    Text(name).font(IbudoTheme.swiftUIFont(size: 13, weight: .semibold)).lineLimit(1).help(name)
     HStack(spacing: 5) {
       if let statusColor {
         Circle().fill(statusColor).frame(width: 6, height: 6)
           .accessibilityHidden(true)
       }
       Text(metadata)
-        .font(.callout)
+        .font(IbudoTheme.swiftUIFont(size: 12))
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }

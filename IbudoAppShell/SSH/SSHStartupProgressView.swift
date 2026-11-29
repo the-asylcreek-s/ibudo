@@ -67,7 +67,7 @@ public struct SSHStartupProgressView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
     }
-    .font(.system(size: 11))
+    .font(AppChromeStyle.bodyFont(size: 11))
     .padding(.horizontal, 10)
     .padding(.vertical, 7)
     .frame(maxWidth: .infinity, alignment: .leading)

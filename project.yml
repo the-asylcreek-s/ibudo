@@ -76,6 +76,7 @@ targetTemplates:
           - tool-integrations
           - remote-helpers
           - schemas
+          - fonts
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/AppIcon.icon
@@ -92,9 +93,13 @@ targetTemplates:
       - path: Ibudo/schemas
         type: folder
         buildPhase: resources
+      - path: Ibudo/fonts
+        type: folder
+        buildPhase: resources
     info:
       path: Ibudo/Info.plist
       properties:
+        ATSApplicationFontsPath: fonts
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
         CFBundleDocumentTypes:
           - CFBundleTypeName: Previewable File
@@ -846,6 +851,7 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - IbudoAppLaunch.swift
+          - fonts
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md
@@ -1181,6 +1187,7 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - IbudoAppLaunch.swift
+          - fonts
           - shell-integration
           - tool-integrations/ibudo-tmux/README.md
           - tool-integrations/ibudo.nvim/README.md

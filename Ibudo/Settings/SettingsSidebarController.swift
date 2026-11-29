@@ -1,4 +1,5 @@
 import AppKit
+import IbudoAppShell
 
 /// AppKit owns the sidebar material, native search field, and source-list selection.
 @MainActor
@@ -28,6 +29,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     view = background
 
     searchField.placeholderString = "Search Settings"
+    searchField.font = IbudoTheme.uiFont(size: 12)
     searchField.sendsSearchStringImmediately = true
     searchField.delegate = self
     searchField.setAccessibilityIdentifier("settings.search")
@@ -86,6 +88,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     cell.identifier = identifier
     let image = NSImageView()
     let label = NSTextField(labelWithString: "")
+    label.font = IbudoTheme.uiFont(size: 13)
     image.translatesAutoresizingMaskIntoConstraints = false
     label.translatesAutoresizingMaskIntoConstraints = false
     image.contentTintColor = .controlAccentColor

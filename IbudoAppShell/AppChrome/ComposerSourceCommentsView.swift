@@ -228,14 +228,14 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     setAccessibilityRole(.button)
     setAccessibilityHelp("Open comment file")
 
-    pathField.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    pathField.font = IbudoTheme.uiFont(size: 11, weight: .medium)
     pathField.lineBreakMode = .byTruncatingMiddle
     pathField.maximumNumberOfLines = 1
     pathField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    rangeField.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    rangeField.font = IbudoTheme.uiFont(size: 11, weight: .medium)
     rangeField.textColor = .tertiaryLabelColor
     rangeField.setContentCompressionResistancePriority(.required, for: .horizontal)
-    commentField.font = NSFont.systemFont(ofSize: 11)
+    commentField.font = IbudoTheme.uiFont(size: 11)
     commentField.textColor = .secondaryLabelColor
     commentField.lineBreakMode = .byTruncatingTail
     commentField.maximumNumberOfLines = 2
@@ -311,7 +311,7 @@ struct ComposerSourceCommentsButton: NSViewRepresentable {
     )
     button.bezelStyle = .roundRect
     button.controlSize = .small
-    button.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    button.font = IbudoTheme.uiFont(size: 11, weight: .medium)
     button.imagePosition = .imageLeading
     button.image = imageSystemName.flatMap {
       NSImage(systemSymbolName: $0, accessibilityDescription: nil)

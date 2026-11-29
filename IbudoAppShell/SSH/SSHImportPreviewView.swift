@@ -22,7 +22,7 @@ public struct SSHImportPreviewView: View {
   public var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Import OpenSSH Config")
-        .font(.headline)
+        .font(AppChromeStyle.titleFont(size: 14))
 
       HStack(spacing: 16) {
         count("Accepted", state.acceptedCount)
@@ -71,13 +71,14 @@ public struct SSHImportPreviewView: View {
         .disabled(!state.canConfirm)
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(20)
     .frame(width: 620, height: 520)
   }
 
   private func count(_ title: String, _ value: Int) -> some View {
     Text("\(title) \(value)")
-      .font(.subheadline)
+      .font(AppChromeStyle.labelFont(size: 12, weight: .medium))
   }
 
   @ViewBuilder
@@ -113,19 +114,19 @@ public struct SSHImportPreviewView: View {
             }
           )
         )
-        .font(.caption)
+        .font(AppChromeStyle.bodyFont(size: 11))
         Text(reasonSummary(candidate.reasonCodes))
-          .font(.caption)
+          .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(.orange)
       }
     case .rejected(let rejection):
       VStack(alignment: .leading, spacing: 4) {
         Label("Rejected", systemImage: "xmark.circle")
         Text(locationSummary(rejection.location))
-          .font(.caption)
+          .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(.secondary)
         Text(reasonSummary(rejection.reasonCodes))
-          .font(.caption)
+          .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(.red)
       }
     }
@@ -136,20 +137,20 @@ public struct SSHImportPreviewView: View {
     return VStack(alignment: .leading, spacing: 4) {
       Text(profile.displayName)
       Text(summary.destination)
-        .font(.caption)
+        .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(.secondary)
         .lineLimit(1)
       Text(summary.supportedOptions)
-        .font(.caption)
+        .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(.secondary)
         .lineLimit(2)
       if let provenance = profile.sourceProvenance {
         Text("Declared: \(locationSummary(provenance.declaration))")
-          .font(.caption2)
+          .font(AppChromeStyle.bodyFont(size: 10))
           .foregroundStyle(.secondary)
         ForEach(Array(provenance.contributingSpans.enumerated()), id: \.offset) { _, span in
           Text("Contributes: \(locationSummary(span))")
-            .font(.caption2)
+            .font(AppChromeStyle.bodyFont(size: 10))
             .foregroundStyle(.secondary)
         }
       }

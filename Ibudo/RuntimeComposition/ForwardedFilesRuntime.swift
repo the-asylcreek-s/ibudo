@@ -184,6 +184,7 @@ private struct ForwardedFilePreviewPane: View {
         dispatch: { graph.dispatch($0) })
     } else {
       ContentUnavailableView("Preview unavailable", systemImage: "doc")
+        .font(IbudoTheme.swiftUIFont(size: 12))
     }
   }
 }

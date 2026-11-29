@@ -1,3 +1,4 @@
+import IbudoAppShell
 import IbudoCore
 import SwiftUI
 
@@ -13,7 +14,7 @@ struct AddRemoteServerSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Add Server…").font(.headline)
+      Text("Add Server…").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       if let profiles {
         if profiles.isEmpty {
           Text("Create an SSH profile for the other Mac first.").foregroundStyle(.secondary)
@@ -66,6 +67,7 @@ struct AddRemoteServerSheet: View {
         }
       }
     }
+    .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
     .task { await loadProfiles() }
@@ -136,7 +138,7 @@ struct RenameRemoteServerSheet: View {
   var body: some View {
     let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     VStack(alignment: .leading, spacing: 16) {
-      Text("Rename Server").font(.headline)
+      Text("Rename Server").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       TextField("Name", text: $name)
       HStack {
         Spacer()
@@ -150,6 +152,7 @@ struct RenameRemoteServerSheet: View {
         .disabled(displayName.isEmpty || displayName == currentName)
       }
     }
+    .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 340)
   }
@@ -165,7 +168,7 @@ struct RemoteServerDetailsSheet: View {
   var body: some View {
     let row = runtime.snapshot?.servers.first(where: { $0.id == initialRow.id })
     VStack(alignment: .leading, spacing: 16) {
-      Text("Connection details").font(.headline)
+      Text("Connection details").font(IbudoTheme.swiftUIFont(size: 14, weight: .semibold))
       LabeledContent("Server", value: row?.displayName ?? initialRow.displayName)
       LabeledContent("Target", value: row?.target ?? initialRow.target ?? "Unavailable")
       if let row {
@@ -198,6 +201,7 @@ struct RemoteServerDetailsSheet: View {
         .disabled(retrying || row == nil || row?.status == .connecting || row?.status == .off)
       }
     }
+    .font(IbudoTheme.swiftUIFont(size: 13))
     .padding(20)
     .frame(width: 440)
   }

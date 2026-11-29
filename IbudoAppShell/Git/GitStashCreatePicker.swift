@@ -119,6 +119,7 @@ struct GitStashCreatePicker: View {
         .accessibilityIdentifier("git-stash-create-submit")
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
     .padding(20)
     .frame(width: 380)
     .onAppear {

@@ -589,6 +589,7 @@ private struct CommandPaletteBottomBar: View {
     HStack(spacing: 12) {
       if let feedback = model.feedback {
         Text(feedback)
+          .font(AppChromeStyle.bodyFont(size: 12))
           .foregroundStyle(AppChromeStyle.secondaryText)
           .lineLimit(1)
       }
