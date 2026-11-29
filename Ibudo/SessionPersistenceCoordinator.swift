@@ -267,6 +267,7 @@ final class SessionPersistenceCoordinator {
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
+    let actionRegistry = actionRegistry
     let surfaceForTab = paneSurfaceForTab
     let previousPanes = Set(workspaceStore?.workspaces.flatMap {
       $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
@@ -316,8 +317,8 @@ final class SessionPersistenceCoordinator {
         dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
           in: request, through: destinationPanes, store: workspaceStore)
         try SessionLayoutActionReplay.validatePaneSurface(
-          dispatchRequest, context: context, store: workspaceStore, surfaceForTab: surfaceForTab,
-          acknowledgedClose: acknowledgedClose)
+          dispatchRequest, context: context, store: workspaceStore, actionRegistry: actionRegistry,
+          surfaceForTab: surfaceForTab, acknowledgedClose: acknowledgedClose)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }

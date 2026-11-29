@@ -111,9 +111,18 @@ enum SessionLayoutActionReplay {
 
   static func validatePaneSurface(
     _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?,
-    surfaceForTab: PaneActionSurfaceLookup?, acknowledgedClose: Bool
+    actionRegistry: ActionRegistry, surfaceForTab: PaneActionSurfaceLookup?, acknowledgedClose: Bool
   ) throws {
-    guard surfaceActionIDs.contains(request.id), let store, let surfaceForTab else { return }
+    guard surfaceActionIDs.contains(request.id), let store else { return }
+    if request.id == "pane.close" {
+      switch ActionDispatcher(registry: actionRegistry).availability(request, context: context) {
+      case .available:
+        break
+      case .unavailable(let refusal), .hidden(let refusal):
+        throw ServerServiceError.remote(code: "session_retry_refused", message: refusal.reason)
+      }
+    }
+    guard let surfaceForTab else { return }
     let tabStore = context.workspaceTab.flatMap { store.workspace(containingTabID: $0.id)?.tabStore }
       ?? store.selectedTabStore
     let target = PaneActionTarget.resolve(request: request, context: context, store: tabStore)

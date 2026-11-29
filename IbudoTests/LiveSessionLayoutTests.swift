@@ -807,6 +807,7 @@ final class LiveSessionLayoutTests: XCTestCase {
       forwarded: Bool, liveLayout: Bool = true, adapter: RecordingClosePolicyTerminalRuntimeAdapter? = nil,
       initialRows: SessionRowSnapshot? = nil,
       serverExitPolicy: TerminalLastPaneExitPolicy? = nil,
+      localConfiguration: ConfigurationBootstrapResult? = nil,
       localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
@@ -834,7 +835,7 @@ final class LiveSessionLayoutTests: XCTestCase {
           owner: .local(clientDatabase: nil), viewState: viewState)
       }
       let viewer = try RuntimeLaunchBootstrap.runtime(
-        localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,
+        localServer: localServer, filesServices: .localFixture, configuration: localConfiguration, database: database,
         restorePlan: plan, serverSessionPersistence: localWriter,
         windowMetadataProvider: {
           SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
