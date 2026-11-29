@@ -291,18 +291,26 @@ func TestHostRejectsOversizedEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, peer := net.Pipe()
-	defer client.Close()
-	go func() {
-		defer peer.Close()
-		(&server{host: h}).serveHost(peer, bufio.NewScanner(peer), &hostRequest{Version: 1, ID: "large"}, hostRequestLimit+1)
-	}()
-	var reply struct{ Service hostResponse }
-	if err := json.NewDecoder(client).Decode(&reply); err != nil {
-		t.Fatal(err)
-	}
-	if reply.Service.Error == nil || reply.Service.Error.Code != "invalid_request" {
-		t.Fatalf("%+v", reply)
+	for _, tc := range []struct {
+		method string
+		limit  int
+	}{{"server.info", 64 << 10}, {"files.upload.append", 2 << 20}} {
+		t.Run(tc.method, func(t *testing.T) {
+			client, peer := net.Pipe()
+			defer client.Close()
+			go func() {
+				defer peer.Close()
+				req := &hostRequest{Version: 1, ID: "large", Method: tc.method}
+				(&server{host: h}).serveHost(peer, bufio.NewScanner(peer), req, tc.limit+1)
+			}()
+			var reply struct{ Service hostResponse }
+			if err := json.NewDecoder(client).Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Service.Error == nil || reply.Service.Error.Code != "invalid_request" {
+				t.Fatalf("%+v", reply)
+			}
+		})
 	}
 }
 

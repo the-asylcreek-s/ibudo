@@ -35,25 +35,27 @@ public enum SSHFileCopyDestination: Sendable {
 
 /// Readers retain metadata and request at most one bounded chunk at a time.
 public struct SSHFileCopyReader: Sendable {
+  static let maximumChunkSize = 1 << 20
   public let basename: String
   public let size: Int64
+  let chunkSize: Int
   public let validate: @Sendable () async throws -> Void
   public let readChunk: @Sendable (Int64, Int) async throws -> Data
 
   public init(
-    basename: String, size: Int64,
+    basename: String, size: Int64, chunkSize: Int = 65_536,
     validate: @escaping @Sendable () async throws -> Void,
     readChunk: @escaping @Sendable (Int64, Int) async throws -> Data
   ) {
     self.basename = basename
     self.size = size
+    self.chunkSize = min(max(1, chunkSize), Self.maximumChunkSize)
     self.validate = validate
     self.readChunk = readChunk
   }
 
   public func read(offset: Int64, maxBytes: Int) async throws -> Data {
-    guard offset >= 0, offset <= size, maxBytes > 0,
-      maxBytes <= SSHFileUploadTransfer.chunkSize
+    guard offset >= 0, offset <= size, maxBytes > 0, maxBytes <= chunkSize
     else { throw SSHFileUploadError.protocolFailure }
     let count = min(maxBytes, Int(clamping: size - offset))
     let bytes = try await readChunk(offset, max(1, count))
@@ -82,7 +84,7 @@ public struct SSHFileCopyReader: Sendable {
 
   public static func local(_ file: SSHLocalUploadFile) -> Self {
     Self(
-      basename: file.basename, size: file.size,
+      basename: file.basename, size: file.size, chunkSize: Self.maximumChunkSize,
       validate: { try file.validateIdentity() },
       readChunk: { offset, count in
         let descriptor = try file.openValidated()

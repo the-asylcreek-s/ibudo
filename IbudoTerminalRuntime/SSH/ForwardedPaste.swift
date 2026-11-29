@@ -41,7 +41,8 @@ struct ForwardedPaste {
         let bytes = try await image.pngData(isCurrent: isCurrent)
         return [
           SSHFileCopyReader(
-            basename: "image.png", size: Int64(bytes.count), validate: {},
+            basename: "image.png", size: Int64(bytes.count),
+            chunkSize: SSHFileCopyReader.maximumChunkSize, validate: {},
             readChunk: { offset, count in
               let start = Int(offset)
               return bytes.subdata(in: start..<start + count)

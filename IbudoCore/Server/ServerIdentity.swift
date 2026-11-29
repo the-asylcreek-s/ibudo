@@ -43,6 +43,7 @@ public struct ServerInfo: Decodable, Sendable {
   public let hostDefaults: Bool?
   public let whenLastPaneExits: TerminalLastPaneExitPolicy?
   public let sessionLayoutCleanup: Bool?
+  public let largeFileChunks: Bool?
 }
 
 public struct ServerHandshake: Sendable {

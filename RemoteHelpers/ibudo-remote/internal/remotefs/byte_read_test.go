@@ -33,6 +33,39 @@ func byteRead(t *testing.T, root, name string, offset int64, count int, revision
 	return result, code
 }
 
+func TestLargeByteReadIsHostOnly(t *testing.T) {
+	content := bytes.Repeat([]byte{0xff}, 1<<20)
+	root := t.TempDir()
+	name := root + "/large"
+	if err := os.WriteFile(name, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	request := map[string]any{"method": "fs.read", "root": root, "path": name, "offset": 0, "max_bytes": len(content), "encoding": "base64"}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, code := LocalRead(payload)
+	var result ByteReadResult
+	if code != "" || len(data) > 2<<20 || json.Unmarshal(data, &result) != nil || !bytes.Equal(result.Data, content) {
+		t.Fatalf("invalid host read: %s, %d encoded bytes, %d decoded bytes", code, len(data), len(result.Data))
+	}
+	if _, code := Execute(payload); code != "invalid_path" {
+		t.Fatalf("helper accepted a large read: %q", code)
+	}
+	request["max_bytes"] = len(content) + 1
+	payload, _ = json.Marshal(request)
+	if _, code := LocalRead(payload); code != "invalid_path" {
+		t.Fatalf("host accepted a read above 1 MiB: %q", code)
+	}
+	delete(request, "encoding")
+	request["max_bytes"] = len(content)
+	payload, _ = json.Marshal(request)
+	if _, code := LocalRead(payload); code != "invalid_path" {
+		t.Fatalf("host accepted a large text read: %q", code)
+	}
+}
+
 func TestByteReadReassemblesAllBytesAcrossBoundedChunks(t *testing.T) {
 	root := t.TempDir()
 	content := make([]byte, MaximumReadBytes*3+257)

@@ -12,7 +12,7 @@ public struct HostFileUpload: Sendable {
   public static let hostMethods = methods.subtracting(["files.upload.begin"])
     .union(["files.upload.beginHost"])
   public static let pasteMethods = methods.union(["files.paste.begin", "files.paste.finish"])
-  private static let chunkSize = 32 * 1024
+  private static let legacyChunkSize = 32 * 1024
 
   let client: ServerServiceClient
   let identity: ServerIdentity
@@ -105,6 +105,10 @@ public struct HostFileUpload: Sendable {
       destinationIdentity: destinationIdentity, name: reader.basename,
       size: reader.size, collision: policy)
     do {
+      let limit = try await client.supportsLargeFileChunks(for: identity)
+        ? SSHFileCopyReader.maximumChunkSize : Self.legacyChunkSize
+      let chunkSize = min(limit, reader.chunkSize)
+      try await requireCurrent(isCurrent)
       // Retain the operation ID if cancellation arrives while begin is replying.
       let begin: Receipt = try await Task.detached { try await call(operation, request) }.value
       guard UUID(uuidString: begin.id) != nil else { throw SSHFileUploadError.protocolFailure }
@@ -119,7 +123,7 @@ public struct HostFileUpload: Sendable {
         var digest = SHA256()
         while offset < reader.size {
           try await requireCurrent(isCurrent)
-          let chunk = try await reader.read(offset: offset, maxBytes: Self.chunkSize)
+          let chunk = try await reader.read(offset: offset, maxBytes: chunkSize)
           try await requireCurrent(isCurrent)
           digest.update(data: chunk)
           try await append(

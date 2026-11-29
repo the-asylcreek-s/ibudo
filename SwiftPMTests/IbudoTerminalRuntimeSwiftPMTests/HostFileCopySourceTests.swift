@@ -7,6 +7,49 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @Suite struct HostFileCopySourceTests {
+  @Test(arguments: [false, true])
+  func transfersUseAdvertisedChunkSize(largeChunks: Bool) async throws {
+    let bytes = Data(repeating: 0xff, count: (1 << 20) + 1)
+    let source = CopyHostFixture(role: .source, bytes: bytes, largeChunks: largeChunks)
+    let target = CopyHostFixture(role: .destination, largeChunks: largeChunks)
+    try await withLocalFolder { folder in
+      let reader = try await source.reader()
+      let result = try await SSHFileDownloadTransfer.copy(reader, to: folder)
+      let reads = await source.reads.filter { $0.limit > 1 }
+      #expect(reads.map(\.limit) == Array(repeating: largeChunks ? 1 << 20 : 1 << 16,
+        count: largeChunks ? 1 : 16))
+      #expect(try Data(contentsOf: URL(filePath: result.path)) == bytes)
+      let upload = try HostFileUpload(
+        client: target.client, identity: target.identity, advertisedMethods: HostFileUpload.hostMethods)
+      let local = try SSHLocalUploadFile.capture(URL(filePath: result.path))
+      _ = try await upload.upload(
+        local, to: CopyHostFixture.directory, policy: .keepBoth, isCurrent: { true },
+        progress: { _ in }, finalizing: {})
+      let appends = await target.appendSizes
+      #expect(appends == Array(repeating: largeChunks ? 1 << 20 : 1 << 15,
+        count: largeChunks ? 1 : 32) + [1])
+      #expect(await target.uploaded == bytes)
+    }
+  }
+
+  @Test func rejectsRequestsAboveTheClientCaps() async throws {
+    let transport = UnixServerServiceTransport(socketPath: "/unused")
+    let identity = ServerIdentity(serverID: "server", epoch: "epoch")
+    let client = ServerServiceClient(transport: transport, recordFailure: { _ in })
+    let files = ServerFilesService(client: client)
+    await #expect(throws: ServerServiceError.tooLarge) {
+      try await files.read(root: "/", path: "/file", offset: 0, identity: identity, limit: (1 << 20) + 1)
+    }
+    await #expect(throws: ServerServiceError.tooLarge) {
+      try await client.execute(
+        method: "files.upload.append", payload: Data(repeating: 0xff, count: 2 << 20),
+        identity: identity, returning: Data.self)
+    }
+    await #expect(throws: ServerServiceError.tooLarge) {
+      try await transport.exchange(Data(repeating: 0x20, count: (2 << 20) + 1), timeout: 5)
+    }
+  }
+
   @Test func downloadsBinaryWithPinnedReads() async throws {
     try await withLocalFolder { folder in
       let source = CopyHostFixture(role: .source)
@@ -142,17 +185,20 @@ private actor CopyHostFixture: ServerServiceTransport {
   private let role: Role
   private let bytes: Data
   private let failure: Failure?
+  private let largeChunks: Bool
   private let uploadID = UUID().uuidString
   private var expectedSize = 0
   private(set) var reads: [Read] = []
   private(set) var operations: [String] = []
+  private(set) var appendSizes: [Int] = []
   private(set) var uploaded = Data()
   private(set) var digest: String?
 
-  init(role: Role, bytes: Data = CopyHostFixture.bytes, failure: Failure? = nil) {
+  init(role: Role, bytes: Data = CopyHostFixture.bytes, failure: Failure? = nil, largeChunks: Bool = false) {
     self.role = role
     self.bytes = bytes
     self.failure = failure
+    self.largeChunks = largeChunks
     identity = ServerIdentity(serverID: role.rawValue, epoch: "original")
   }
 
@@ -179,10 +225,12 @@ private actor CopyHostFixture: ServerServiceTransport {
     ]
     switch method {
     case "server.info":
-      reply["result"] = [
+      var info: [String: Any] = [
         "hostname": identity.serverID, "home": "/", "os": "linux",
         "methods": Array(HostFileUpload.hostMethods),
       ]
+      if largeChunks { info["largeFileChunks"] = true }
+      reply["result"] = info
     case "files.read":
       try #require(role == .source)
       try read(payload, reply: &reply)
@@ -190,7 +238,8 @@ private actor CopyHostFixture: ServerServiceTransport {
       try #require(role == .destination)
       reply["result"] = try upload(method, payload: payload)
     }
-    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
+    return try JSONSerialization.data(
+      withJSONObject: ["type": "service", "service": reply], options: .withoutEscapingSlashes)
   }
 
   private func read(_ payload: [String: Any], reply: inout [String: Any]) throws {
@@ -240,7 +289,9 @@ private actor CopyHostFixture: ServerServiceTransport {
     case "files.upload.append":
       #expect(payload["offset"] as? Int == uploaded.count)
       let encoded = try #require(payload["data"] as? String)
-      uploaded.append(try #require(Data(base64Encoded: encoded)))
+      let chunk = try #require(Data(base64Encoded: encoded))
+      appendSizes.append(chunk.count)
+      uploaded.append(chunk)
     case "files.upload.commit":
       digest = try #require(payload["digest"] as? String)
       state = "published"

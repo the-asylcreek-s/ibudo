@@ -20,6 +20,7 @@ import (
 
 const (
 	hostUploadMaxSize     = 1 << 30
+	hostUploadChunkSize   = 1 << 20
 	hostUploadMaxActive   = 8
 	hostUploadMaxReceipts = 128
 )
@@ -103,7 +104,7 @@ func (h *hostServices) executeUpload(ctx context.Context, op string, payload jso
 			Offset *int64
 			Data   []byte
 		}](payload)
-		if !ok || req.Offset == nil || len(req.Data) == 0 || len(req.Data) > hostExchangeChunkSize {
+		if !ok || req.Offset == nil || len(req.Data) == 0 || len(req.Data) > hostUploadChunkSize {
 			return nil, "invalid_request"
 		}
 		id, offset, data = req.ID, *req.Offset, req.Data

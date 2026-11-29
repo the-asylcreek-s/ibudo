@@ -231,6 +231,12 @@ The server sends one newline-delimited reply, then closes the connection:
 host-owned launches. Forwarded terminal clients require this capability before
 attaching. The terminal protocol version remains 3.
 
+`largeFileChunks: true` advertises 1 MiB host `files.read` chunks for base64
+reads and 1 MiB raw `files.upload.append` chunks. Clients use 64 KiB reads and
+32 KiB upload chunks when the flag is absent. Upload append request envelopes
+may be up to 2 MiB, excluding the newline. Other host requests retain their
+64 KiB limit. The response envelope limit remains 2 MiB plus 4 KiB.
+
 The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.
 Missing identity is created at startup; malformed identity fails startup.
@@ -799,7 +805,7 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   If the directory is missing or has a different identity, both methods return
   `stale_destination` before creating a partial. Omitting the identity allows
   each upload to open the current directory independently.
-- `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
+- `append {id,offset,data}` accepts up to 1 MiB of raw bytes encoded as base64 at the
   exact received offset, up to the declared size. After an interrupted response,
   use `status {id}` to recover that offset before deciding whether to resend.
 - `commit {id,digest}` takes the streamed SHA-256 as 64 hexadecimal digits.
