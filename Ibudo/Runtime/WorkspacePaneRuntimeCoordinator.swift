@@ -522,7 +522,7 @@ extension IbudoRuntime {
     reason: FocusTransitionReason,
     scheduleFileWatchReconcile: Bool = true
   ) -> ActionDispatchResult {
-    guard remoteServers.activeGraph == nil else {
+    guard remoteServers.activeGraph == nil || isNativeComposerWindow(context) else {
       return .unavailable(
         ActionUnavailable(
           reason: "This Mac's workspace is not displayed.",

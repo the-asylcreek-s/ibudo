@@ -282,7 +282,9 @@ extension CommandRoutingLaunchBootstrap {
         searchRows: { query in
           let runtime = inputs.runtimeReference.runtime
           let snapshot: ActionContextSnapshot
-          if isNativeComposerPalette { return readySections(query) }
+          if isNativeComposerPalette {
+            return RemoteServersRuntime.$actionTarget.withValue(.local) { readySections(query) }
+          }
           switch runtime?.workspaceServices ?? .local {
           case .local: return readySections(query)
           case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
@@ -300,7 +302,9 @@ extension CommandRoutingLaunchBootstrap {
         },
         searchRowsAsync: { query, trigger, publish in
           if isNativeComposerPalette {
-            await searchRowsAsync(query, trigger: trigger, publish: publish)
+            await RemoteServersRuntime.$actionTarget.withValue(.local) {
+              await searchRowsAsync(query, trigger: trigger, publish: publish)
+            }
             return
           }
           switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
@@ -326,16 +330,13 @@ extension CommandRoutingLaunchBootstrap {
             request, context: context, confirmation: confirmation)
         },
         needsDispatchContextPreflight: { request, context in
-          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
-            return requiresAsyncDispatch(
-              request, target: trace.commandRoutingRuntime.captureWorkspaceActionTarget())
-          }
-          return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
-            || (inputs.runtimeReference.runtime?
-              .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
+          let target = dispatchTarget()
+          return requiresAsyncDispatch(request, target: target)
+            || (target?.isLocal != false && inputs.runtimeReference.runtime?
+              .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) == true)
         },
         dispatchContextPreflight: { request, context in
-          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false { return context }
+          if dispatchTarget()?.isLocal == false { return context }
           if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
           {
             guard let runtime = inputs.runtimeReference.runtime else {
@@ -411,16 +412,17 @@ extension CommandRoutingLaunchBootstrap {
         recordUsage: { actionID in
           if !inputs.registry.contains(id: actionID) {
             guard let runtime = inputs.runtimeReference.runtime,
-              inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
+              isNativeComposerPalette
+                || inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
             else { return }
           }
           inputs.usageScoreCache.record(actionID)
         }
       )
-      controller.trackWorkspaceIdentity { [weak controller] in
+      controller.trackWorkspaceIdentity { context in
         guard let runtime = inputs.runtimeReference.runtime else { return nil }
-        if let context = controller?.openedContext, runtime.isNativeComposerWindow(context) {
-          return AnyHashable(runtime.localGraphID)
+        if runtime.isNativeComposerWindow(context) {
+          return AnyHashable([AnyHashable(runtime.localGraphID), AnyHashable(context.focusedWindowID)])
         }
         return runtime.paletteWorkspaceIdentity
       }
@@ -428,14 +430,18 @@ extension CommandRoutingLaunchBootstrap {
       return controller
     }
 
+    private var capturedPaletteContext: ActionContextSnapshot? {
+      inputs.controllerReference.controller?.capturedWorkspaceContext
+    }
+
     private var isNativeComposerPalette: Bool {
-      guard let context = inputs.controllerReference.controller?.openedContext else { return false }
+      guard let context = capturedPaletteContext else { return false }
       return inputs.runtimeReference.runtime?.isNativeComposerWindow(context) == true
     }
 
     private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
       guard inputs.registry.canonicalID(for: request.id) == "pane.close",
-        case .forwarded(let graph) = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+        case .forwarded(let graph) = dispatchTarget()
       else { return request }
       let context = graph.actionContext()
       guard let tabID = context.workspaceTab?.id, let paneID = context.selectedOrCurrentPane?.id
@@ -470,7 +476,7 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
-      let target = dispatchTarget(for: context)
+      let target = dispatchTarget()
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
@@ -512,8 +518,8 @@ extension CommandRoutingLaunchBootstrap {
       return result
     }
 
-    private func dispatchTarget(for context: ActionContextSnapshot) -> RemoteServersRuntime.ActionTarget? {
-      if inputs.runtimeReference.runtime?.isNativeComposerWindow(context) == true { return .local }
+    private func dispatchTarget() -> RemoteServersRuntime.ActionTarget? {
+      if isNativeComposerPalette { return .local }
       return trace.commandRoutingRuntime.captureWorkspaceActionTarget()
     }
 
@@ -531,7 +537,7 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) async throws -> ActionDispatchResult? {
-      let target = dispatchTarget(for: context)
+      let target = dispatchTarget()
       guard requiresAsyncDispatch(request, target: target) else { return nil }
 
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
@@ -554,7 +560,15 @@ extension CommandRoutingLaunchBootstrap {
           appendActivity: recordDispatchActivity)
       let isAppWide = RemoteServersRuntime.appWideActionIDs.contains(
         inputs.registry.canonicalID(for: request.id))
-      let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
+      let nativeContext = isNativeComposerPalette ? capturedPaletteContext : nil
+      let ownerIdentity: @MainActor () -> AnyHashable? = {
+        guard let runtime = inputs.runtimeReference.runtime else { return nil }
+        if let nativeContext {
+          return runtime.isNativeComposerWindow(nativeContext) ? AnyHashable(runtime.localGraphID) : nil
+        }
+        return runtime.workspaceServicesIdentity
+      }
+      let owner = ownerIdentity()
       return try await RemoteServersRuntime.$actionTarget.withValue(target) {
         do {
           let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -565,8 +579,7 @@ extension CommandRoutingLaunchBootstrap {
             confirmation: confirmation,
             tracing: traceContext
           )
-          guard isAppWide || inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner
-          else {
+          guard isAppWide || ownerIdentity() == owner else {
             throw CancellationError()
           }
           if !isSecretInsertion {
