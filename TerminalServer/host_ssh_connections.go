@@ -72,6 +72,11 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 func (s *server) applySSHConnectionMethod(method string, ref managedTerminalReference) (any, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.applySSHConnectionMethodLocked(method, ref)
+}
+
+// Requires s.mu.
+func (s *server) applySSHConnectionMethodLocked(method string, ref managedTerminalReference) (any, string) {
 	c := s.sshConnections[ref.ConnectionID]
 	if c == nil {
 		return nil, "missing_connection"

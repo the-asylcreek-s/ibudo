@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -93,5 +95,83 @@ func TestSessionResetRollsBackWhenResultCannotBeStaged(t *testing.T) {
 		if _, code := h.writeSessionOperation(context.Background(), "reset", strings.NewReader(input), &bytes.Buffer{}, ""); code != "invalid_request" {
 			t.Fatal(code)
 		}
+	}
+}
+
+func TestServerStartupDrainsSessionReset(t *testing.T) {
+	dir := serverProcessTestDir(t)
+	h, err := newHostServices(dir, "previous")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ssh := testSSHConnectionSnapshot()
+	ssh.Resource.Owner = h.identity
+	ssh.Resource.TerminalID = "ssh-" + ssh.Resource.ConnectionID
+	ssh.Resource.OperationID = "44444444-2222-3333-4444-555555555555"
+	pendingKey := resetTestKey(managedResetIntent{
+		Kind: "pendingSSH", PaneID: "ssh-pane", ServerID: h.identity.ServerID,
+		Epoch: h.identity.Epoch, OperationID: ssh.Resource.OperationID,
+	})
+	managed := *ssh
+	managed.Resource.ConnectionID = "55555555-2222-3333-4444-555555555555"
+	managed.Resource.TerminalID = "ssh-" + managed.Resource.ConnectionID
+	managed.Resource.OperationID = ""
+	managedKey := resetTestKey(managedResetIntent{
+		Kind: "managedSSH", PaneID: "other-ssh-pane", ServerID: h.identity.ServerID, Epoch: h.identity.Epoch,
+		ConnectionID: managed.Resource.ConnectionID, TerminalID: managed.Resource.TerminalID, Generation: managed.Resource.Generation,
+	})
+	before := sessionRead(t, h)
+	payload, err := json.Marshal(sessionResetRequest{
+		before.SessionRevision, sessionResetKeys{[]string{"reset-pane", "adopted-pane", "missing-pane", pendingKey, managedKey}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, code := h.writeSessionOperation(context.Background(), "reset", bytes.NewReader(payload), &bytes.Buffer{}, ""); code != "" {
+		t.Fatal(code)
+	}
+	// A later layout can adopt a key before the reset is acknowledged.
+	sessionSQL(t, h, `INSERT INTO session_windows (id,selected_workspace_id,payload,updated_at) VALUES ('window','base','{}','now');
+ INSERT INTO session_workspaces VALUES ('base','window',1,'{}','now');
+ INSERT INTO session_workspace_tabs (id,window_id,workspace_id,position,payload,updated_at) VALUES ('tab','window','base',0,'{}','now');
+ INSERT INTO session_pane_tabs (id,workspace_tab_id,position,kind,payload,updated_at) VALUES ('adopted-pane','tab',0,'terminal','{}','now');`)
+	ledgerPath := filepath.Join(dir, "terminals.json")
+	ledger, err := json.Marshal([]ledgerEntry{
+		{ID: "reset-pane"}, {ID: "adopted-pane"}, {ID: "unrelated-pane"},
+		{ID: ssh.Resource.TerminalID, Managed: ssh}, {ID: managed.Resource.TerminalID, Managed: &managed},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ledgerPath, ledger, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	startShutdownServer(t, filepath.Join(dir, "s"))
+
+	entries, parseErr, readErr := readLedger(ledgerPath)
+	if parseErr != nil || readErr != nil {
+		t.Fatal(parseErr, readErr)
+	}
+	remaining := make(map[string]ledgerEntry)
+	for _, entry := range entries {
+		remaining[entry.ID] = entry
+	}
+	if _, ok := remaining["reset-pane"]; ok {
+		t.Error("startup kept the reset terminal in the ledger")
+	}
+	for _, id := range []string{"adopted-pane", "unrelated-pane"} {
+		if _, ok := remaining[id]; !ok {
+			t.Errorf("startup removed %s", id)
+		}
+	}
+	for _, id := range []string{ssh.Resource.TerminalID, managed.Resource.TerminalID} {
+		if got := remaining[id].Managed; got == nil || !got.Closed {
+			t.Errorf("startup did not close reset SSH resource %s: %+v", id, got)
+		}
+	}
+	if keys := sessionRead(t, h).ResetTerminals; len(keys) != 0 {
+		t.Errorf("startup left reset keys: %q", keys)
 	}
 }
