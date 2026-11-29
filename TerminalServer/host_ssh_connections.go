@@ -235,7 +235,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	}
 	s.sshConnections[connectionID] = c
 	s.recordSSHConnectionOwnerEvent(c)
-	h.invalidate()
+	h.invalidate(hostDomainSSHConnections)
 	cols, rows := dimensions(request.Cols, request.Rows)
 	go s.launchSSHConnection(c, cols, rows)
 	return *snapshot, ""

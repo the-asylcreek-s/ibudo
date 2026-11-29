@@ -271,7 +271,7 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		}
 		if replacement != nil || reset != nil {
 			h.sessionCounter++
-			revision = h.invalidate()
+			revision = h.invalidate(hostDomainSession)
 		}
 		return revision, ""
 	case errors.Is(err, errSessionConflict):

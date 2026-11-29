@@ -100,7 +100,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			mutation, err := mutateSSHRecovery(ctx, db, request, method == "ssh.profiles.deleteInvalid")
 			result = mutation
 			if err == nil && mutation.Outcome == "succeeded" {
-				h.invalidate()
+				h.invalidate(hostDomainSSHProfiles)
 			}
 			return err
 		default:
@@ -111,7 +111,7 @@ func (h *hostServices) executeSSHProfilesDetailed(ctx context.Context, method st
 			mutation, err := mutateSSHProfile(ctx, db, strings.TrimPrefix(method, "ssh.profiles."), request)
 			result = mutation
 			if err == nil && mutation.Outcome == "succeeded" {
-				h.invalidate()
+				h.invalidate(hostDomainSSHProfiles)
 			}
 			return err
 		}

@@ -62,7 +62,7 @@ func (c sessionWaitContext) Done() <-chan struct{} {
 func TestSessionConcurrentReplacementsPublishOnlyOneChange(t *testing.T) {
 	h := sessionFixture(t)
 	initial := sessionRead(t, h)
-	h.invalidate() // Other services publish on the same host cursor.
+	h.invalidate(hostDomainActivity) // Other services publish on the same host cursor.
 	sessionSQL(t, h, "INSERT INTO session_reset_terminals VALUES ('preserve')")
 	sessionSQL(t, h, "CREATE TABLE unrelated(id TEXT); INSERT INTO unrelated VALUES ('preserve')")
 	input, _ := json.Marshal(sessionReplaceRequest{ExpectedSessionRevision: initial.SessionRevision, Snapshot: initial.Snapshot})

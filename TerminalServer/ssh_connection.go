@@ -97,7 +97,7 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	}
 	s.recordSSHConnectionOwnerEvent(connection)
 	if s.host != nil {
-		s.host.invalidate()
+		s.host.invalidate(hostDomainSSHConnections)
 	}
 }
 

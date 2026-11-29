@@ -27,6 +27,8 @@ final class RemoteServersRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.snapshot?.servers.first?.reason?.code, "connection_lost")
     let revisions = await transport.waitRevisions
     XCTAssertEqual(revisions.first, 8)
+    let domains = await transport.firstWaitDomains
+    XCTAssertEqual(domains, ["servers"])
   }
 
   func testLostAddReplyChecksForTheSavedProfileWithoutResending() async throws {
@@ -448,6 +450,8 @@ final class RemoteServersRuntimeTests: XCTestCase {
     try await waitUntil { local.snippets.map(\.title) == ["Edited remote"] }
     await localTransport.resumeFirstSubmit()
     await localTransport.waitForSnippetObservation()
+    let domains = await localTransport.waitDomains
+    XCTAssertEqual(domains.first ?? nil, ["snippets"])
     XCTAssertEqual(local.snippets.map(\.title), ["Edited remote"])
     servers.apply(
       try listing(savedID, owner: remoteTransport.identity, connected: false),
@@ -915,6 +919,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
     private let rowID = UUID()
     private var revision = 8
     private(set) var waitRevisions: [UInt64] = []
+    private(set) var firstWaitDomains: [String]?
     private(set) var addRequests = 0
 
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
@@ -944,6 +949,7 @@ final class RemoteServersRuntimeTests: XCTestCase {
         result = ["local": ["hostname": "local", "protocolVersion": 3], "servers": rows]
       case "changes.wait":
         waitRevisions.append(try XCTUnwrap(payload["after"] as? NSNumber).uint64Value)
+        if waitRevisions.count == 1 { firstWaitDomains = payload["domains"] as? [String] }
         if revision == 9 { try await Task.sleep(for: .seconds(30)) }
         revision = 9
         replyRevision = revision

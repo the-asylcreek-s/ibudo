@@ -82,7 +82,7 @@ func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
 		t.Fatalf("server.info did not advertise this host's device kind: %s", info.Result)
 	}
 	for i := uint64(0); i < 2; i++ {
-		h.invalidate()
+		h.invalidate(hostDomainActivity)
 		payload, _ := json.Marshal(map[string]uint64{"after": i})
 		response := hostExchange(t, s, hostRequest{Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: payload})
 		if response.Error != nil || response.Revision != i+1 {
@@ -93,6 +93,169 @@ func TestHostUnattachedAndSuccessiveWaits(t *testing.T) {
 	response := hostExchange(t, s, hostRequest{Version: 1, ID: "stale", Identity: &wrong, Method: "changes.wait", Payload: json.RawMessage(`{"after":0}`)})
 	if response.Error == nil || response.Error.Code != "stale_identity" {
 		t.Fatalf("%+v", response)
+	}
+}
+
+type hostWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c hostWaitContext) Done() <-chan struct{} {
+	select {
+	case c.waiting <- struct{}{}:
+	default:
+	}
+	return c.Context.Done()
+}
+
+func startHostWait(t *testing.T, h *hostServices, payload string) (awaitWait func(), reply <-chan hostResponse) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	waiting := make(chan struct{}, 1)
+	replies := make(chan hostResponse, 1)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		replies <- h.execute(hostWaitContext{ctx, waiting}, hostRequest{
+			Version: 1, ID: "wait", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(payload),
+		})
+	}()
+	return func() {
+		t.Helper()
+		select {
+		case <-waiting:
+		case r := <-replies:
+			t.Fatalf("wait returned before a matching change: %+v", r)
+		case <-ctx.Done():
+			t.Fatal("request did not reach its wait")
+		}
+	}, replies
+}
+
+func requireHostWaitRevision(t *testing.T, reply hostResponse, revision uint64) {
+	t.Helper()
+	if reply.Error != nil || reply.Revision != revision || string(reply.Result) != "{}" {
+		t.Fatalf("want revision %d and empty result, got %+v", revision, reply)
+	}
+}
+
+func TestHostWaitFiltersUnrelatedWrites(t *testing.T) {
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := sessionRead(t, h)
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)
+	awaitWait()
+
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	for i, write := range []struct{ method, payload string }{
+		{"ssh.profiles.create", `{"draft":{"displayName":"Test","address":"example.invalid","identityFilePaths":[],"tags":[],"setEnv":[]}}`},
+		{"activity.append", `{"id":"gui-event","producerInstance":"test-gui","occurredAt":"` + activityTimestamp(time.Now()) + `","category":"github","eventType":"github.operation","severity":"info","status":"started","summary":"Starting","attentionState":"unread"}`},
+		{"snippets.create", `{"id":"snippet","title":"Test","body":"test"}`},
+	} {
+		r := h.execute(owner, hostRequest{
+			Version: 1, ID: "write", Identity: &h.identity, Method: write.method, Payload: json.RawMessage(write.payload),
+		})
+		if r.Error != nil || r.Revision != uint64(i+1) {
+			t.Fatalf("%s: %+v", write.method, r)
+		}
+		awaitWait()
+	}
+
+	_, revision, code := sessionReplace(t, h, initial.SessionRevision, initial.Snapshot)
+	if code != "" || revision != 4 {
+		t.Fatal(revision, code)
+	}
+	requireHostWaitRevision(t, <-reply, revision)
+}
+
+func TestHostWaitFilteredTimeoutPreservesCursor(t *testing.T) {
+	originalTimeout := changesWaitTimeout
+	changesWaitTimeout = 250 * time.Millisecond
+	t.Cleanup(func() { changesWaitTimeout = originalTimeout })
+
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.invalidate(hostDomainActivity)
+	h.invalidate(hostDomainActivity)
+	awaitWait, reply := startHostWait(t, h, `{"after":1,"domains":["session","unknown"]}`)
+	awaitWait()
+	h.invalidate(hostDomainActivity)
+	awaitWait()
+	requireHostWaitRevision(t, <-reply, 1)
+}
+
+func TestHostWaitFilteredStorageReady(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.sqlite")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHostServices(dir, "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.storage.startupFailure() == nil {
+		t.Fatal("storage unexpectedly ready")
+	}
+	awaitWait, reply := startHostWait(t, h, `{"after":0,"domains":["session"]}`)
+	awaitWait()
+	if err := os.Rename(path, path+".blocked"); err != nil {
+		t.Fatal(err)
+	}
+	owner := context.WithValue(context.Background(), hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: true})
+	status := h.execute(owner, hostRequest{
+		Version: 1, ID: "status", Identity: &h.identity, Method: "storage.status", Payload: json.RawMessage("{}"),
+	})
+	if status.Error != nil {
+		t.Fatalf("storage retry: %+v", status.Error)
+	}
+	requireHostWaitRevision(t, <-reply, 1)
+}
+
+func TestHostWaitWithoutDomainsWakesForAnyChange(t *testing.T) {
+	for _, payload := range []string{`{"after":0}`, `{"after":0,"domains":[]}`} {
+		t.Run(payload, func(t *testing.T) {
+			h, err := newHostServices(t.TempDir(), "epoch")
+			if err != nil {
+				t.Fatal(err)
+			}
+			awaitWait, reply := startHostWait(t, h, payload)
+			awaitWait()
+			revision := h.invalidate(hostDomainActivity)
+			requireHostWaitRevision(t, <-reply, revision)
+		})
+	}
+}
+
+func TestHostWaitFilteredChecksPriorChangeAndFutureCursor(t *testing.T) {
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := sessionRead(t, h)
+	if _, _, code := sessionReplace(t, h, initial.SessionRevision, initial.Snapshot); code != "" {
+		t.Fatal(code)
+	}
+	revision := h.invalidate(hostDomainActivity)
+	s := &server{host: h}
+	reply := hostExchange(t, s, hostRequest{
+		Version: 1, ID: "prior", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":0,"domains":["session"]}`),
+	})
+	requireHostWaitRevision(t, reply, revision)
+	reply = hostExchange(t, s, hostRequest{
+		Version: 1, ID: "future", Identity: &h.identity, Method: "changes.wait", Payload: json.RawMessage(`{"after":3,"domains":["session"]}`),
+	})
+	if reply.Error == nil || reply.Error.Code != "stale_cursor" {
+		t.Fatalf("future cursor: %+v", reply)
 	}
 }
 

@@ -10,10 +10,14 @@ import (
 	"unicode/utf8"
 )
 
+func (h *hostServices) invalidateRemoteServers() uint64 {
+	return h.invalidate(hostDomainServers)
+}
+
 func (h *hostServices) startRemoteServers(dir, socket string) {
 	home, _ := os.UserHomeDir()
 	relative := remoteServerSocketRelative(socket, home)
-	h.remoteServers = newRemoteServers(dir, h.identity.ServerID, h.invalidate, h.remoteServerProfile,
+	h.remoteServers = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, h.remoteServerProfile,
 		func(ctx context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
 			return connectRemoteSSH(ctx, "/usr/bin/ssh", relative, profile)
 		})

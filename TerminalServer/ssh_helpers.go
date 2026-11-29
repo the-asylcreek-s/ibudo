@@ -71,7 +71,7 @@ func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnap
 	// CWD and helper sessions are process-local observations, never restored as
 	// live capabilities from the terminal ledger.
 	if s.host != nil {
-		s.host.invalidate()
+		s.host.invalidate(hostDomainSSHConnections)
 	}
 }
 
@@ -397,7 +397,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 					_ = primary.ReplyTool(frame.RequestID, "tool_unavailable")
 				}
 				if s.host != nil {
-					s.host.invalidate()
+					s.host.invalidate(hostDomainSSHConnections)
 				}
 				continue
 			}

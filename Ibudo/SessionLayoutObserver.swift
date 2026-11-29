@@ -27,7 +27,7 @@ enum SessionLayoutObserver {
       while !Task.isCancelled, isCurrent(), coordinator?.observedLayoutRevision != nil {
         do {
           do {
-            let wake = try await service.client.waitForChanges(after: cursor)
+            let wake = try await service.client.waitForChanges(after: cursor, domains: [.session])
             if wake == cursor { continue }
           } catch ServerServiceError.staleIdentity where service.client.hasPinnedLocalOwner {
             // A revision cursor is local to its process. Read a new snapshot.
