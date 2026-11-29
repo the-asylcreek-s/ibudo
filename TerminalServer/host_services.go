@@ -413,6 +413,8 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 				case <-ctx.Done():
 					return fail("cancelled", "The read was cancelled.")
 				case <-timer.C:
+					// A change may have been ready alongside the timer.
+					revision, _, relevant = h.changeWaitState(after, payload.Domains)
 					break wait
 				case <-changed:
 					revision, changed, relevant = h.changeWaitState(after, payload.Domains)
