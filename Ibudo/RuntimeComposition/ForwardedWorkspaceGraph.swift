@@ -120,7 +120,7 @@ final class ForwardedWorkspaceGraph {
     workspaceStore: workspaceStore, bonsplitSurfaceRegistry: surfaceRegistry,
     terminalContextProviders: { TerminalContextProviderStore().snapshot() })
 
-  private lazy var terminalMetadata = TerminalMetadataCoordinator(
+  private(set) lazy var terminalMetadata = TerminalMetadataCoordinator(
     workspaceTabStore: workspaceStore.selectedTabStore,
     terminalRuntimeRegistry: terminalRuntimeRegistry,
     policy: TerminalMetadataPolicy(homeDirectory: handshake.info.home),
@@ -289,11 +289,7 @@ final class ForwardedWorkspaceGraph {
     }
     sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
     sessionPersistenceCoordinator.finishStartupPreservation()
-    terminalMetadata.observeNotifications(
-      service: ServerActivityService(client: serviceClient, owner: handshake.cursor.identity),
-      ownerID: serverID, workspaceStore: workspaceStore, surfaces: surfaceRegistry,
-      isDisplayed: { [weak self] in self?.isDisplayed == true },
-      replacing: previous?.serverID == serverID ? previous?.terminalMetadata : nil)
+    observeTerminalNotifications(replacing: previous)
   }
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
@@ -897,10 +893,6 @@ final class ForwardedWorkspaceGraph {
       terminalRuntimeRegistry.destroy(pane.id)
     }
     surfaceRegistry.unregisterMissing(activeTabIDs: [])
-  }
-
-  func retryPendingTerminalNotifications() {
-    terminalMetadata.retryPendingNotifications()
   }
 
   func refreshProjection() {
