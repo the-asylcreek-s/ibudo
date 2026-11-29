@@ -8,8 +8,10 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 struct SSHManagedTransferTests {
-  @MainActor @Test(arguments: [false, true])
-  func managedPasteDeliveryFailureCleansStagedDirectory(isFile: Bool) async throws {
+  @MainActor @Test(arguments: [false, true], [false, true])
+  func managedPasteKeepsStagedDirectoryOnlyWhenDelivered(
+    isFile: Bool, pasteSucceeds: Bool
+  ) async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let file = URL(filePath: #filePath)
@@ -29,7 +31,8 @@ struct SSHManagedTransferTests {
     let pane: PaneContentID = "managed-paste"
     let adapter = RecordingTerminalRuntimeAdapter()
     let pasteboard = RecordingTerminalPasteboard(initialText: "original")
-    adapter.pasteSucceeds = false
+    adapter.pasteSucceeds = pasteSucceeds
+    pasteboard.restoreSucceeds = !pasteSucceeds
     adapter.clipboardTextProvider = { pasteboard.string }
     let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
@@ -51,21 +54,30 @@ struct SSHManagedTransferTests {
       let request = try JSONDecoder().decode(ServerSSHUploadRequest.self, from: payload)
       return try await owner.request(method, request)
     }
-    var failure: SSHImagePasteEvent?
+    var completion: SSHImagePasteEvent?
     registry.bindImagePasteObserver { event in
-      if event.phase == .failed { failure = event }
+      if event.phase == .failed || event.phase == .succeeded { completion = event }
     }
 
     try #require(registry.captureImagePaste(in: pane, pasteboard: board))
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while failure == nil && ContinuousClock.now < deadline {
+    while completion == nil && ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(10))
     }
 
     #expect(adapter.deliveredPasteTexts.count == 1)
-    #expect(failure?.diagnosticCode == SSHImagePasteError.deliveryFailed.rawValue)
-    #expect(await owner.methods.suffix(2) == ["ssh.upload.release", "ssh.paste.cleanup"])
-    #expect(await owner.stagedDirectory == nil)
+    if pasteSucceeds {
+      #expect(completion?.phase == .succeeded)
+      let methods = await owner.methods
+      #expect(methods.suffix(2) == ["ssh.upload.release", "ssh.paste.release"])
+      #expect(!methods.contains("ssh.paste.cleanup"))
+      let stagedDirectory = await owner.stagedDirectory
+      #expect(stagedDirectory != nil)
+    } else {
+      #expect(completion?.diagnosticCode == SSHImagePasteError.deliveryFailed.rawValue)
+      #expect(await owner.methods.suffix(2) == ["ssh.upload.release", "ssh.paste.cleanup"])
+      #expect(await owner.stagedDirectory == nil)
+    }
   }
 
   @Test func identityChangeDuringReceiptReleaseRemainsUnconfirmed() async throws {

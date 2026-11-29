@@ -735,11 +735,15 @@ public final class TerminalRuntimeRegistry {
     let didRestore = pasteboard.restore(snapshot)
 
     guard didRestore else {
-      return .failed(
-        paneContentID,
-        message: "Could not restore the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_restore_failed"
-      )
+      let message = "Could not restore the pasteboard."
+      let code = "terminal_pasteboard_restore_failed"
+      if didPaste {
+        record(
+          "terminal.paste.restore_failed", paneContentID: paneContentID, state: .running,
+          metadataAttributes: ["diagnostic.code": code])
+        return .deliveredWithPasteboardRestoreFailure(paneContentID, message: message, diagnosticCode: code)
+      }
+      return .failed(paneContentID, message: message, diagnosticCode: code)
     }
 
     guard didPaste else {

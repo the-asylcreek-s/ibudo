@@ -367,7 +367,8 @@ extension ComposerActionHandlers {
       .delivered
     case .unavailable(_, _, let diagnosticCode):
       .unavailable(composerDiagnosticCode(diagnosticCode))
-    case .failed(_, _, let diagnosticCode):
+    case .failed(_, _, let diagnosticCode),
+      .deliveredWithPasteboardRestoreFailure(_, _, let diagnosticCode):
       .failed(composerDiagnosticCode(diagnosticCode))
     }
   }

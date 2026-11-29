@@ -173,7 +173,7 @@ extension TerminalRuntimeRegistry {
       },
       cleanup: { _ in true }, isCurrent: isCurrent,
       deliver: { [weak self] path in
-        self?.pasteText(path, to: pane) == .delivered(pane)
+        self?.pasteText(path, to: pane).didDeliver == true
       }))
     return true
   }

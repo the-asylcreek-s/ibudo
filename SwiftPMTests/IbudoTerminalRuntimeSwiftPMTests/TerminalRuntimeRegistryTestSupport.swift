@@ -260,7 +260,6 @@ final class RecordingTerminalPasteboard: TerminalPasteboard {
 
   func canRestore(_ snapshot: TerminalPasteboardSnapshot) -> Bool {
     operations.append(.canRestore(snapshot.string))
-    guard restoreSucceeds else { return false }
     guard !snapshot.items.isEmpty else {
       return true
     }
