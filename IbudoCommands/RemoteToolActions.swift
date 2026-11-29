@@ -11,13 +11,13 @@ public enum RemoteToolActions {
   public static func descriptors(
     perform: @escaping @MainActor @Sendable (RemoteToolActionRequest) async throws -> Void
   ) -> [ActionDescriptor] {
-    descriptors(paneKind: .sshTerminal, scopeFields: [:]) { _, action in
+    descriptors(paneKinds: [.sshTerminal], scopeFields: [:]) { _, action in
       try await perform(action)
     }
   }
 
   public static func descriptors(
-    paneKind: PaneKind, scopeFields: [String: ActionPayloadField],
+    paneKinds: [PaneKind], scopeFields: [String: ActionPayloadField],
     perform: @escaping @MainActor @Sendable (ActionRequest, RemoteToolActionRequest) async throws -> Void
   ) -> [ActionDescriptor] {
     [(selectTmux, "Switch Remote Tmux Target"), (openNvim, "Open Remote File in Neovim")].map {
@@ -33,10 +33,12 @@ public enum RemoteToolActions {
         ].merging(scopeFields) { field, _ in field }),
         sideEffects: [.mutatesExternalState], requiresConfirmation: false, recordsActivity: false,
         availability: { request, context in
-          action(request, context: context, paneKind: paneKind) == nil ? .unavailable(unavailable) : .available
+          paneKinds.contains { action(request, context: context, paneKind: $0) != nil }
+            ? .available : .unavailable(unavailable)
         },
         asyncHandler: { request, context, _, _ in
-          guard let action = action(request, context: context, paneKind: paneKind) else {
+          guard let action = paneKinds.lazy.compactMap({ action(request, context: context, paneKind: $0) }).first
+          else {
             return .unavailable(unavailable)
           }
           do {

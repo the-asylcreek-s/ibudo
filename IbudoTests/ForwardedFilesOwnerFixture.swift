@@ -6,6 +6,7 @@ import XCTest
 actor FilesOwnerFixture: ServerServiceTransport {
   let identity: ServerIdentity
   let session: SessionPersistenceTransport
+  private let sshOwner: OwnerPaneService?
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
@@ -31,11 +32,12 @@ actor FilesOwnerFixture: ServerServiceTransport {
     replies: [SessionPersistenceTransport.Reply],
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
     files: [String: String] = [:], paused: Set<String> = [], failFirstSearch: Bool = false,
-    snippetTitle: String? = nil
+    snippetTitle: String? = nil, sshOwner: OwnerPaneService? = nil
   ) {
     self.identity = identity
     self.session = SessionPersistenceTransport(
       replies: replies, identity: identity, snippetTitle: snippetTitle)
+    self.sshOwner = sshOwner
     self.files = files
     self.paused = paused
     self.failFirstSearch = failFirstSearch
@@ -73,6 +75,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     requests.append(method)
+    if let sshOwner, method == "server.info" || method.hasPrefix("ssh.") {
+      return try await sshOwner.exchange(request, timeout: timeout)
+    }
     if method.hasPrefix("tools.") {
       return try exchangeTool(method, call: call)
     }

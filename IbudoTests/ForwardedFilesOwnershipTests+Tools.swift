@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoServices
 import XCTest
 
@@ -141,6 +142,76 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(replacementActions, [])
   }
 
+  func testForwardedPaletteDispatchesNestedSSHToolsAndRejectsReplacedHelper() async throws {
+    let (owner, sshOwner, resource) = try nestedToolOwner()
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
+        .union(["ssh.tools.action"]))
+    let palette = local.commandPaletteController
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("tool-target")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.isEmpty)
+
+    await sshOwner.publishTools(hostToolSnapshot(
+      incarnation: OwnerPaneService.helperID, epoch: resource.generation,
+      paneID: resource.terminalID))
+    try await waitForFiles { palette.selectedRow?.primaryAction.actionID == RemoteToolActions.selectTmux }
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let tmuxActions = await sshOwner.toolActions
+    XCTAssertEqual(tmuxActions.map(\.targetID), ["$2"])
+
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let captured = try XCTUnwrap(palette.selectedRow?.primaryAction)
+    XCTAssertEqual(captured.actionID, RemoteToolActions.openNvim)
+    let request = ActionRequest(id: RemoteToolActions.openNvim, payload: captured.payload ?? [:])
+    await sshOwner.publishTools(hostToolSnapshot(
+      incarnation: "replacement-helper", epoch: resource.generation, paneID: resource.terminalID))
+    try await waitForFiles {
+      palette.selectedRow?.primaryAction.payload?["pty_incarnation"] == .string("replacement-helper")
+    }
+    guard case .unavailable = try await graph.dispatchAsync(request) else {
+      return XCTFail("A row captured for the previous helper could act")
+    }
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let actions = await sshOwner.toolActions
+    XCTAssertEqual(actions.map(\.method), [.selectTmux, .openNvim])
+    XCTAssertEqual(actions.last?.absoluteRemotePath, "/repo/tool-buffer.txt")
+    let hostRequests = await owner.toolRequests
+    XCTAssertEqual(hostRequests, [])
+  }
+
+  private func nestedToolOwner() throws -> (
+    FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
+  ) {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let resource = OwnerPaneService.persistedResource(owner: identity)
+    let tab: WorkspaceTabID = "files-tab"
+    let pane: PaneContentID = "nested-pane"
+    let profile = try SSHProfile(
+      id: OwnerPaneService.profileID, profileRevision: 1, displayName: "Fixture owner",
+      address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
+    let context = SSHTerminalPaneContext(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
+    let rows = try SessionRestoreFixture.rows(
+      selectedTabID: tab,
+      tabs: [SessionRestoreFixture.tabPayload(id: tab, focusedPaneID: pane)],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["nested-slot"]),
+      ])
+    let ssh = OwnerPaneService(rows: rows, readyHelper: true)
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows))],
+      identity: identity, files: ["/repo/other.txt": "owner"], sshOwner: ssh)
+    return (owner, ssh, resource)
+  }
+
   private func hostToolOwner(
     secondPane: Bool = false, paused: Set<String> = [],
     identity: ServerIdentity = .init(serverID: "owner", epoch: "epoch")
@@ -152,10 +223,10 @@ extension ForwardedFilesOwnershipTests {
   }
 
   private func hostToolSnapshot(
-    incarnation: String = "initial", epoch: String = "epoch"
+    incarnation: String = "initial", epoch: String = "epoch", paneID: String = "files-terminal"
   ) -> RemoteToolSnapshotEvent {
     let session = RemoteToolSessionAddress(
-      remoteCapabilitySessionID: incarnation, paneContentID: "files-terminal",
+      remoteCapabilitySessionID: incarnation, paneContentID: paneID,
       connectionGeneration: epoch)
     return RemoteToolSnapshotEvent(
       address: session, revision: 1,
