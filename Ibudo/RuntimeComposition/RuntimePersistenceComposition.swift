@@ -55,6 +55,7 @@ enum RuntimePersistenceComposition {
         SessionPersistenceWriteSnapshot(workspaceStore: foundation.workspaceStore())
       },
       actionRegistry: registry.registry,
+      paneSurfaceForTab: foundation.surfaceRegistry.surface(for:),
       windowMetadataProvider: inputs.persistence.windowMetadataProvider,
       scheduler: inputs.persistence.sessionPersistenceScheduler,
       activityEventStore: foundation.activityEventStore,

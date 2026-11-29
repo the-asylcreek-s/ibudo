@@ -108,6 +108,7 @@ final class SessionPersistenceCoordinator {
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
+  private let paneSurfaceForTab: PaneActionSurfaceLookup?
   private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
   private let scheduler: SessionPersistenceScheduling
   private let activityEventStore: (any ActivityEventSink)?
@@ -135,6 +136,7 @@ final class SessionPersistenceCoordinator {
     writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
+    paneSurfaceForTab: PaneActionSurfaceLookup? = nil,
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
     },
@@ -150,6 +152,7 @@ final class SessionPersistenceCoordinator {
     self.writeSnapshotProvider = writeSnapshotProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
+    self.paneSurfaceForTab = paneSurfaceForTab
     self.windowMetadataProvider = windowMetadataProvider
     self.scheduler = scheduler
     self.activityEventStore = activityEventStore
@@ -264,6 +267,7 @@ final class SessionPersistenceCoordinator {
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
+    let surfaceForTab = paneSurfaceForTab
     let previousPanes = Set(workspaceStore?.workspaces.flatMap {
       $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
     } ?? [])
@@ -304,6 +308,9 @@ final class SessionPersistenceCoordinator {
         try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
         dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
           in: request, through: destinationPanes, store: workspaceStore)
+        try SessionLayoutActionReplay.validatePaneSurface(
+          dispatchRequest, context: context, store: workspaceStore, surfaceForTab: surfaceForTab,
+          acknowledgedClose: acknowledgedClose)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
