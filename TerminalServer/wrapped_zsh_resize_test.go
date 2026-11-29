@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/creack/pty"
 )
@@ -176,8 +177,57 @@ func TestIBD215ResizeBurstAppliesLastSize(t *testing.T) {
 		t.Fatalf("resize status = %dx%d, want %dx%d", status.Cols, status.Rows, last.Cols, last.Rows)
 	}
 
+	assertIBD215ResizeGrid(t, s, "resize-burst", last)
+}
+
+func TestIBD215PendingClaimDisconnectRestoresOwnerResize(t *testing.T) {
+	s := testServer(t)
+	owner, claimer := connectTest(t, s), connectTest(t, s)
+	attach := request{
+		Op: "attach", TerminalID: "resize-claim", Backend: "ghostty", Cols: 52, Rows: 12,
+		Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/sleep", "60"}},
+	}
+	for _, client := range []*wireClient{owner, claimer} {
+		client.send(t, attach)
+		client.kind(t, "snapshot")
+		client.kind(t, "status")
+	}
+
+	last := request{Op: "resize", Cols: 73, Rows: 19, CellWidth: 9, CellHeight: 17}
+	owner.send(t, last)
+	// The status reply confirms A's request was processed before B's claim.
+	owner.send(t, request{Op: "status"})
+	if status := owner.kind(t, "status"); status.Cols != attach.Cols || status.Rows != attach.Rows {
+		t.Fatalf("owner resize committed before claim: %dx%d", status.Cols, status.Rows)
+	}
+	claimer.send(t, request{Op: "resize", Claim: true, Cols: 80, Rows: 30})
+	claimer.send(t, request{Op: "status"})
+	if status := claimer.kind(t, "status"); status.Cols != attach.Cols || status.Rows != attach.Rows {
+		t.Fatalf("a resize committed before disconnect: %dx%d", status.Cols, status.Rows)
+	}
+	claimer.conn.Close()
+
+	owner.conn.SetReadDeadline(time.Now().Add(time.Second))
+	for {
+		var status event
+		if err := owner.decoder.Decode(&status); err != nil {
+			t.Errorf("owner did not receive a resize status: %v", err)
+			break
+		}
+		if status.Type == "status" {
+			if status.Cols != last.Cols || status.Rows != last.Rows || status.SizeOwner == nil || !*status.SizeOwner {
+				t.Errorf("resize status = %dx%d, owner = %t, want %dx%d with A as owner", status.Cols, status.Rows, status.SizeOwner != nil && *status.SizeOwner, last.Cols, last.Rows)
+			}
+			break
+		}
+	}
+	assertIBD215ResizeGrid(t, s, attach.TerminalID, last)
+}
+
+func assertIBD215ResizeGrid(t *testing.T, s *server, id string, last request) {
+	t.Helper()
 	s.mu.Lock()
-	term := s.terminals["resize-burst"]
+	term := s.terminals[id]
 	s.mu.Unlock()
 	term.mu.Lock()
 	defer term.mu.Unlock()
@@ -185,12 +235,16 @@ func TestIBD215ResizeBurstAppliesLastSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (pty.Winsize{Cols: 73, Rows: 19, X: 73 * 9, Y: 19 * 17}); *size != want {
-		t.Fatalf("PTY winsize = %+v, want %+v", size, want)
+	want := pty.Winsize{
+		Cols: uint16(last.Cols), Rows: uint16(last.Rows),
+		X: uint16(last.Cols * last.CellWidth), Y: uint16(last.Rows * last.CellHeight),
+	}
+	if *size != want {
+		t.Errorf("PTY winsize = %+v, want %+v", size, want)
 	}
 	// Ghostty clamps cursor addressing to the size of its active grid.
 	term.emu.write([]byte("\x1b[9999;9999H"))
 	if x, y := term.emu.cursorPosition(); int(x)+1 != last.Cols || int(y)+1 != last.Rows {
-		t.Fatalf("emulator grid = %dx%d, want %dx%d", x+1, y+1, last.Cols, last.Rows)
+		t.Errorf("emulator grid = %dx%d, want %dx%d", x+1, y+1, last.Cols, last.Rows)
 	}
 }
