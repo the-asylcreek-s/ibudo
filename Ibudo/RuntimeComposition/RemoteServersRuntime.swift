@@ -697,7 +697,8 @@ final class RemoteServersRuntime {
           },
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
-          }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase)
+          }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
+          replacing: entries[row.id]?.graph)
         entries[row.id]?.graph?.retire()
         graph.prepareUploadPicker = { [weak self, weak graph] request, context in
           guard let graph else { return nil }

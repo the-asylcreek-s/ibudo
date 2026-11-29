@@ -135,6 +135,15 @@ struct TabItemView: View {
           )
           .saturation(saturation)
 
+        if tab.showsNotificationBadge {
+          Circle()
+            .fill(TabBarColors.notificationBadge(for: appearance))
+            .frame(
+              width: TabBarMetrics.notificationBadgeSize,
+              height: TabBarMetrics.notificationBadgeSize)
+            .accessibilityHidden(true)
+        }
+
         if let badge = tab.leadingBadge {
           Text(badge)
             .font(.system(size: appearance.tabTitleFontSize, weight: .semibold))
@@ -498,33 +507,17 @@ struct TabItemView: View {
   @ViewBuilder
   private var closeOrDirtyIndicator: some View {
     ZStack {
-      // Dirty indicator (shown when dirty and not hovering, hidden for selected tab)
-      if (!isSelected && !isHovered && !isCloseHovered)
-        && (tab.isDirty || tab.showsNotificationBadge)
-      {
-        HStack(spacing: 2) {
-          if tab.showsNotificationBadge {
-            Circle()
-              .fill(TabBarColors.notificationBadge(for: appearance))
-              .frame(
-                width: TabBarMetrics.notificationBadgeSize,
-                height: TabBarMetrics.notificationBadgeSize)
-          }
-          if tab.isDirty {
-            Circle()
-              .fill(TabBarColors.dirtyIndicator(for: appearance))
-              .frame(
-                width: TabBarMetrics.dirtyIndicatorSize, height: TabBarMetrics.dirtyIndicatorSize
-              )
-              .saturation(saturation)
-          }
-        }
+      if !isSelected && !isHovered && !isCloseHovered && tab.isDirty {
+        Circle()
+          .fill(TabBarColors.dirtyIndicator(for: appearance))
+          .frame(
+            width: TabBarMetrics.dirtyIndicatorSize, height: TabBarMetrics.dirtyIndicatorSize
+          )
+          .saturation(saturation)
       }
 
       if tab.isPinned {
-        if isSelected || isHovered || isCloseHovered
-          || (!tab.isDirty && !tab.showsNotificationBadge)
-        {
+        if isSelected || isHovered || isCloseHovered || !tab.isDirty {
           Image(systemName: "pin.fill")
             .font(.system(size: TabBarMetrics.closeIconSize, weight: .semibold))
             .foregroundStyle(TabBarColors.inactiveText(for: appearance))

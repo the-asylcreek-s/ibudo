@@ -2,6 +2,7 @@ import AppKit
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
@@ -207,67 +208,25 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.invalidationCount, 1)
   }
 
-  func testDesktopNotificationRecordsUnreadOnlyWhenOriginPaneIsNotAppVisibleFocused() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make()
-
-    harness.coordinator.handle(
-      .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Visible")),
-      for: "pane-1"
-    )
-
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
-    XCTAssertEqual(
-      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 0)
-
+  func testGhosttyAndTmuxSignalsOnlyTraceDesktopNotifications() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
     _ = harness.store.createTab()
     harness.coordinator.handle(
       .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Hidden")),
-      for: "pane-1"
-    )
-
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
-    XCTAssertEqual(
-      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 1)
-  }
-
-  func testBackgroundTmuxNotificationIsUnreadInsideSelectedIbudoPane() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
-
-    harness.coordinator.handleTmuxEvent(
-      .desktopNotification(title: "Done", body: "token=secret-value"),
-      from: "%7", for: "pane-1", isActivePane: false)
-
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
-    let metadata = try XCTUnwrap(
-      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata)
-    XCTAssertEqual(metadata.unreadCount, 1)
-    XCTAssertEqual(metadata.body, "token=[redacted]")
-    let activity = try XCTUnwrap(harness.activityEventStore?.recent(limit: 1).first?.draft)
-    XCTAssertEqual(activity.attentionState, .unread)
-    XCTAssertEqual(activity.context.paneID, "pane-1")
-    XCTAssertEqual(activity.metadata["tmux.pane.id"], .string("%7"))
-    XCTAssertEqual(harness.traceEvents.last?.metadataAttributes["tmux.pane.id"], "%7")
-  }
-
-  func testActiveTmuxNotificationUsesIbudoPaneFocusForUnreadState() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
-    harness.coordinator.handleTmuxEvent(
-      .desktopNotification(title: "Done", body: "Visible"),
-      from: "%3", for: "pane-1", isActivePane: true)
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
-    XCTAssertEqual(
-      try harness.activityEventStore?.recent(limit: 1).first?.draft.attentionState,
-      ActivityAttentionState.none)
-
-    _ = harness.store.createTab()
+      for: "pane-1")
     harness.coordinator.handleTmuxEvent(
       .desktopNotification(title: "Done", body: "Hidden"),
-      from: "%3", for: "pane-1", isActivePane: true)
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
-    XCTAssertEqual(try harness.activityEventStore?.recent(limit: 1).first?.draft.attentionState, .unread)
+      from: "%7", for: "pane-1", isActivePane: false)
+
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
+    XCTAssertTrue(try XCTUnwrap(harness.activityEventStore).recent(limit: 10).isEmpty)
+    let traces = harness.traceEvents.filter { $0.name == "terminal.metadata.notification_signal" }
+    XCTAssertEqual(traces.count, 2)
+    XCTAssertEqual(traces.last?.metadataAttributes["tmux.pane.id"], "%7")
   }
 
   func testTmuxCommandCompletionOnlyRecordsOriginScopedDiagnostics() throws {
+    _ = NSApplication.shared
     let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
 
     harness.coordinator.handleTmuxEvent(
@@ -334,72 +293,6 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.traceEvents.filter { $0.name == "terminal.metadata.progress" }.count, 2)
   }
 
-  func testNotificationUnreadCountAccumulatesAcrossNotifications() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make()
-    _ = harness.store.createTab()
-
-    harness.coordinator.handle(
-      .desktopNotification(TerminalDesktopNotificationReport(title: "One", body: "A")),
-      for: "pane-1"
-    )
-    harness.coordinator.handle(
-      .desktopNotification(TerminalDesktopNotificationReport(title: "Two", body: "B")),
-      for: "pane-1"
-    )
-
-    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 2)
-    XCTAssertEqual(
-      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 2)
-
-    let notificationTrace = try XCTUnwrap(
-      harness.traceEvents.last { $0.name == "terminal.metadata.notification" }
-    )
-    XCTAssertEqual(notificationTrace.metadataAttributes["terminal_notification_unread_count"], "2")
-  }
-
-  func testNotificationMetadataIsRedactedBeforeSnapshotAndActivityEvent() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
-
-    harness.coordinator.handle(
-      .desktopNotification(
-        TerminalDesktopNotificationReport(
-          title: "token=secret-value",
-          body: "Authorization: Bearer abcdef123456"
-        )),
-      for: "pane-1"
-    )
-
-    let snapshot = harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata
-    XCTAssertEqual(snapshot?.title, "token=[redacted]")
-    XCTAssertEqual(snapshot?.body, "Authorization: [redacted]")
-
-    let event = try XCTUnwrap(harness.activityEventStore?.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.notification")
-    XCTAssertEqual(event.summary, "token=[redacted]")
-    XCTAssertEqual(event.message, "Authorization: [redacted]")
-  }
-
-  func testWhitespaceNotificationTitleUsesActivitySummaryFallback() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
-
-    harness.coordinator.handle(
-      .desktopNotification(
-        TerminalDesktopNotificationReport(title: "   \t\n", body: "Build finished")),
-      for: "pane-1"
-    )
-
-    let snapshot = harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata
-    XCTAssertEqual(snapshot?.title, "")
-    XCTAssertEqual(snapshot?.body, "Build finished")
-
-    let event = try XCTUnwrap(harness.activityEventStore?.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.notification")
-    XCTAssertEqual(event.summary, "Terminal notification")
-    XCTAssertEqual(event.message, "Build finished")
-    XCTAssertEqual(event.metadata["terminal_notification_title"], .string(""))
-    XCTAssertEqual(event.metadata["terminal_notification_body"], .string("Build finished"))
-  }
-
   func testUnavailableShellIntegrationRecordsOneActivityEventPerUnavailableRun() throws {
     let metadataChanges = TerminalMetadataChangeCollector()
     let harness = try TerminalMetadataCoordinatorHarness.make(
@@ -441,6 +334,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
   }
 
   func testCommandFinishedTracesDiagnosticsWithoutCommandText() throws {
+    _ = NSApplication.shared
     let harness = try TerminalMetadataCoordinatorHarness.make()
 
     harness.coordinator.handle(
@@ -495,45 +389,70 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(invalidationCount, 0)
   }
 
-  func testHiddenWorkspaceNotificationIsUnreadAndNotFocused() throws {
+  func testLocalOwnerNotificationRowsBaselineDeduplicateAndRespectFocus() async throws {
     let adapter = RecordingMetadataTerminalRuntimeAdapter()
-    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(lineSink: lines.enqueue),
+      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-metadata",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
-    let hiddenPaneID = try XCTUnwrap(
-      runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id
-    )
+    let pane = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id)
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows(), serverID: "local")
+    let coordinator = runtime.terminalMetadataCoordinator
+    let client = ServerServiceClient(transport: owner)
+    await owner.addNotification("historical", terminal: pane.rawValue, active: false)
+    coordinator.observeNotifications(
+      service: ServerActivityService(client: client, owner: owner.identity),
+      ownerID: owner.identity.serverID, workspaceStore: runtime.workspaceStore,
+      surfaces: runtime.bonsplitWorkspaceTabSurfaceRegistry, isDisplayed: { true })
+    defer { coordinator.stopObservingNotifications() }
+    try await waitForActivity(owner, 1)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 0)
+
+    await owner.addNotification("focused", terminal: pane.rawValue, active: true)
+    try await waitForActivity(owner, 2)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 0)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.title, "Done")
+
+    await owner.addNotification(
+      "inactive", terminal: pane.rawValue, active: false, body: "token=secret-value")
+    try await waitForActivity(owner, 3)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.body,
+      "token=[redacted]")
+
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    await owner.addNotification("hidden", terminal: pane.rawValue)
+    try await waitForActivity(owner, 4)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 2)
 
-    adapter.emitMetadata(
-      hiddenPaneID,
-      .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Hidden"))
-    )
+    let store = runtime.selectedWorkspaceTabStore
+    guard case .created(let sshPane) = store.createSSHTerminalPane(
+      launchIdentity: .testProfile(address: "prod"), in: store.selectedTabID
+    ) else { return XCTFail("Expected a managed SSH pane") }
+    let resource = OwnerPaneService.persistedResource(owner: owner.identity)
+    XCTAssertNotEqual(sshPane.rawValue, resource.terminalID)
+    XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: sshPane))
+    await owner.addNotification("managed", terminal: resource.terminalID, active: false)
+    try await waitForActivity(owner, 5)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: sshPane), 1)
 
-    XCTAssertEqual(
-      runtime.terminalMetadataCoordinator.unreadNotificationCount(for: hiddenPaneID), 1)
-    XCTAssertEqual(
-      runtime.terminalRuntimeRegistry.debugSnapshot(for: hiddenPaneID)?.notificationMetadata
-        .unreadCount,
-      1
-    )
-    let event = try XCTUnwrap(runtime.activityEventStore.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.attentionState, .unread)
+    let rows = try runtime.activityEventStore.recent(limit: 10)
+    XCTAssertFalse(rows.contains { $0.draft.eventType == "terminal.notification" })
+  }
 
-    let notificationTrace = try RuntimeLaunchBootstrapTests.parseTraceObject(
-      from: lines.lines,
-      named: "terminal.metadata.notification"
-    )
-    let attributes = try XCTUnwrap(notificationTrace["attributes"] as? [String: Any])
-    XCTAssertNil(attributes["terminal_focused"])
-    XCTAssertEqual(attributes["terminal_selected"] as? String, "false")
+  private func waitForActivity(_ owner: OwnerPaneService, _ count: Int) async throws {
+    for _ in 0..<200 {
+      if await owner.activityWaits >= count { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Activity observer did not reach wait \(count)")
   }
 
   func testHiddenWorkspaceCWDAndShellIntegrationMetadataUpdateOwnerStore() throws {

@@ -478,6 +478,16 @@ final class IbudoAppLaunch {
     workspaceTabActionContextProjection?.refresh()
     initializedRuntime.installImagePaste { workspaceTabActionContextProjection?.refresh() }
     runtime = initializedRuntime
+    if let ownerService {
+      initializedRuntime.terminalMetadataCoordinator.observeNotifications(
+        service: ServerActivityService(client: ownerService.client, owner: ownerService.identity),
+        ownerID: ownerService.serverID, workspaceStore: initializedRuntime.workspaceStore,
+        surfaces: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
+        isDisplayed: { [weak initializedRuntime] in
+          guard let initializedRuntime else { return false }
+          return initializedRuntime.remoteServers.activeServerID == nil
+        })
+    }
     let gitBranchInputModalCoordinator = installGitBranchInputModal(
       runtime: initializedRuntime,
       recorder: lifecycleRecorder

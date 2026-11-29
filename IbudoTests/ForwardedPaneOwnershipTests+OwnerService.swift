@@ -12,6 +12,10 @@ actor OwnerPaneService: ServerServiceTransport {
   let identity: ServerIdentity
   private(set) var methods: [String] = []
   let layout: SessionPersistenceTransport
+  private(set) var activityWaits = 0
+  private(set) var pendingActivityWaits = 0
+  private var activityRevision: UInt64 = 1
+  private var notifications: [[String: Any]] = []
   private(set) var connected = 0
   private(set) var closed = 0
   private(set) var connectionReads = 0
@@ -111,10 +115,47 @@ actor OwnerPaneService: ServerServiceTransport {
     ]
   }
 
+  func addNotification(
+    _ id: String, terminal: String, active: Bool? = nil, body: String = "Finished"
+  ) {
+    var metadata: [String: Any] = ["producer_kind": "server"]
+    if let active {
+      metadata["active"] = active
+      metadata["tmux_pane_id"] = "%7"
+    }
+    notifications.insert([
+      "id": id, "occurredAt": "2026-11-29T00:00:00.000Z", "category": "terminal",
+      "eventType": "terminal.notification", "severity": "info", "status": "succeeded",
+      "summary": "Done", "message": body, "attentionState": "none",
+      "context": ["paneID": terminal, "scopeID": terminal, "paneKind": "terminal", "scopeType": "pane"],
+      "metadata": metadata,
+    ], at: 0)
+    activityRevision += 1
+  }
+
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let call = try XCTUnwrap(jsonObject(request)["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     methods.append(method)
+    let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    if method == "activity.history" {
+      let offset = try XCTUnwrap(payload["offset"] as? Int)
+      let limit = try XCTUnwrap(payload["limit"] as? Int)
+      XCTAssertEqual((payload["filter"] as? [String: String])?["eventType"], "terminal.notification")
+      let page = Array(notifications.dropFirst(offset).prefix(limit))
+      return try serviceResponse(call, owner: identity, result: [
+        "events": page, "nextOffset": offset + page.count,
+        "hasMore": offset + page.count < notifications.count,
+      ], revision: activityRevision)
+    }
+    if method == "changes.wait", payload["domains"] as? [String] == ["activity"] {
+      let after = try XCTUnwrap(payload["after"] as? UInt64)
+      activityWaits += 1
+      pendingActivityWaits += 1
+      defer { pendingActivityWaits -= 1 }
+      while activityRevision == after { try await Task.sleep(for: .milliseconds(10)) }
+      return try serviceResponse(call, owner: identity, result: [:], revision: activityRevision)
+    }
     if method.hasPrefix("session.") || method == "changes.wait" {
       return try await layout.exchange(request, timeout: timeout)
     }
@@ -138,7 +179,6 @@ actor OwnerPaneService: ServerServiceTransport {
       XCTAssertEqual(
         call["identity"] as? [String: String],
         ["serverID": identity.serverID, "epoch": identity.epoch])
-      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
       switch method {
       case "ssh.connections.read":
         connectionReads += 1

@@ -180,7 +180,7 @@ final class ForwardedWorkspaceGraph {
     onReconnect: @escaping @MainActor () -> Void,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
-    clientDatabase: AppDatabase? = nil
+    clientDatabase: AppDatabase? = nil, replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws {
     serverID = service.serverID
     self.handshake = handshake
@@ -273,6 +273,11 @@ final class ForwardedWorkspaceGraph {
     }
     sessionPersistenceCoordinator.seedServerBaselineIfPreservingStartupRows()
     sessionPersistenceCoordinator.finishStartupPreservation()
+    terminalMetadata.observeNotifications(
+      service: ServerActivityService(client: serviceClient, owner: handshake.cursor.identity),
+      ownerID: serverID, workspaceStore: workspaceStore, surfaces: surfaceRegistry,
+      isDisplayed: { [weak self] in self?.isDisplayed == true },
+      replacing: previous?.serverID == serverID ? previous?.terminalMetadata : nil)
   }
 
   var tabStripModel: WorkspaceTabStripModel { projection.model }
@@ -801,6 +806,7 @@ final class ForwardedWorkspaceGraph {
   func suspend() {
     guard !suspended else { return }
     suspended = true
+    terminalMetadata.stopObservingNotifications()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
@@ -814,6 +820,7 @@ final class ForwardedWorkspaceGraph {
   func retire() {
     guard !retired else { return }
     retired = true
+    terminalMetadata.stopObservingNotifications()
     tools.reconcile()
     invalidateGit()
     refreshManagedSSHViewers()
