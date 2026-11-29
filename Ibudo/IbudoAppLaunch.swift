@@ -501,7 +501,12 @@ final class IbudoAppLaunch {
         let monitor = NSEvent.addLocalMonitorForEvents(
           matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { event in
-          MainActor.assumeIsolated { onActivity() }
+          // Quitting is not local work; the pending restore should survive it.
+          let isQuitShortcut =
+            event.type == .keyDown
+            && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+            && event.charactersIgnoringModifiers == "q"
+          if !isQuitShortcut { MainActor.assumeIsolated { onActivity() } }
           return event
         }
         return {
