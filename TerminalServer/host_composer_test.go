@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -131,6 +132,42 @@ func TestComposerFramedPeersAndRetries(t *testing.T) {
 	requireComposerCode(t, add(strings.Replace(composerOwnerFixture, "Explain this.", "Change this.", 1)), "id_conflict")
 	if reply := composerRPC(t, s, "composer.list", list); reply.Revision != initial.Revision+3 || string(reply.Result) != `{"comments":[]}` {
 		t.Fatal(reply)
+	}
+}
+
+func TestComposerLocationWireFixtures(t *testing.T) {
+	data, err := os.ReadFile("testdata/composer-location-wire.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct {
+		Name        string
+		DecodedPath *string
+		Comment     json.RawMessage
+	}
+	if err := json.Unmarshal(data, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range fixtures {
+		t.Run(fixture.Name, func(t *testing.T) {
+			s := composerServer(t)
+			add := composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+string(fixture.Comment)+`}`)
+			if fixture.DecodedPath != nil {
+				requireComposerChange(t, add, true, 1)
+				return
+			}
+			requireComposerCode(t, add, "invalid_request")
+			var comment composerComment
+			if err := json.Unmarshal(fixture.Comment, &comment); err == nil {
+				if changed, code := s.host.appendComposerComment("tab", comment); changed || code != "invalid_request" {
+					t.Fatalf("append: changed=%t code=%q", changed, code)
+				}
+			}
+			list := composerRPC(t, s, "composer.list", `{"workspaceTabID":"tab"}`)
+			if list.Error != nil || list.Revision != 0 || string(list.Result) != `{"comments":[]}` {
+				t.Fatalf("list after rejection: %+v %s", list, list.Result)
+			}
+		})
 	}
 }
 

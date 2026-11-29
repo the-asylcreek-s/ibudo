@@ -10,7 +10,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -40,6 +44,25 @@ type composerLocation struct {
 	LaunchIdentity      composerJSONObject    `json:"launchIdentity,omitempty"`
 	SourceName          *string               `json:"sourceName,omitempty"`
 	SourceTarget        *composerSourceTarget `json:"sourceTarget,omitempty"`
+}
+
+func (l *composerLocation) UnmarshalJSON(data []byte) error {
+	type location composerLocation
+	fields := struct {
+		*location
+		RootPath *string `json:"rootPath"`
+	}{location: (*location)(l)}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	l.RootPath = ""
+	if fields.RootPath != nil {
+		if *fields.RootPath == "" {
+			return errors.New("empty composer rootPath")
+		}
+		l.RootPath = *fields.RootPath
+	}
+	return nil
 }
 
 type composerSourceTarget struct {
@@ -286,19 +309,88 @@ func (c composerComment) valid() bool {
 }
 
 func (l composerLocation) valid() bool {
-	if !strings.HasPrefix(l.Path, "/") || strings.ContainsRune(l.Path, 0) ||
-		(l.RootPath != "" && (!strings.HasPrefix(l.RootPath, "/") || strings.ContainsRune(l.RootPath, 0))) {
-		return false
-	}
 	switch l.Kind {
 	case "ownerFile":
-		return l.SourcePaneContentID == "" && l.LaunchIdentity == nil && l.SourceName == nil && l.SourceTarget == nil
+		return l.SourcePaneContentID == "" && l.LaunchIdentity == nil && l.SourceName == nil && l.SourceTarget == nil &&
+			validComposerOwnerPath(l.Path, l.RootPath)
 	case "ssh":
 		target := l.SourceTarget
-		return l.RootPath != "" && l.SourcePaneContentID != "" && len(l.LaunchIdentity) > 0 &&
+		return validComposerSSHPath(l.RootPath) && validComposerSSHPath(l.Path) && commentPathWithinRoot(l.Path, l.RootPath) &&
+			l.SourcePaneContentID != "" && len(l.LaunchIdentity) > 0 &&
 			target != nil && target.Locality == "remote" && target.PaneContentID == l.SourcePaneContentID &&
 			target.RemoteConnectionGeneration != "" && target.RemoteCapabilitySessionID != ""
 	default:
 		return false
 	}
+}
+
+func validComposerOwnerPath(path, root string) bool {
+	parts := normalizedComposerOwnerPath(path)
+	if parts == nil || root == "" {
+		return parts != nil
+	}
+	rootParts := normalizedComposerOwnerPath(root)
+	return rootParts != nil && len(parts) >= len(rootParts) && slices.Equal(parts[:len(rootParts)], rootParts)
+}
+
+// LocalFileLocation rejects traversal above / and compares paths using Swift
+// String's canonical equivalence. These components are only used for validation.
+func normalizedComposerOwnerPath(path string) []string {
+	parts := composerAbsolutePathParts(path)
+	if parts == nil {
+		return nil
+	}
+	normalized := make([]string, 0, len(parts))
+	for _, part := range parts {
+		switch part {
+		case "", ".":
+		case "..":
+			if len(normalized) == 0 {
+				return nil
+			}
+			normalized = normalized[:len(normalized)-1]
+		default:
+			normalized = append(normalized, norm.NFC.String(part))
+		}
+	}
+	return normalized
+}
+
+func validComposerSSHPath(path string) bool {
+	// SSHRemoteFilesRequest validates the original bytes and requires clean paths.
+	if len(path) > 4096 || strings.ContainsFunc(path, unicode.IsControl) {
+		return false
+	}
+	if path == "/" {
+		return true
+	}
+	parts := composerAbsolutePathParts(path)
+	if parts == nil {
+		return false
+	}
+	return !slices.ContainsFunc(parts, func(part string) bool {
+		return part == "" || part == "." || part == ".."
+	})
+}
+
+// Swift splits on a standalone "/" Character. A slash with a combining mark
+// belongs to the surrounding component.
+func composerAbsolutePathParts(path string) []string {
+	if !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
+		return nil
+	}
+	characters := uniseg.NewGraphemes(path)
+	if !characters.Next() || characters.Str() != "/" {
+		return nil
+	}
+	var parts []string
+	start := 1
+	for characters.Next() {
+		if characters.Str() == "/" {
+			from, to := characters.Positions()
+			parts = append(parts, path[start:from])
+			start = to
+		}
+	}
+	return append(parts, path[start:])
 }
