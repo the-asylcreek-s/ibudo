@@ -717,8 +717,9 @@ final class RemoteServersRuntime {
         graph.observeLayout(loaded: loaded.layout, isCurrent: { [weak self, weak graph] in
           guard let self, let graph else { return false }
           return !isQuitting && entries[row.id]?.generation == generation && isCurrent(graph)
-        }, reload: { [weak self] _ in
-          self?.load(row, at: endpoint)
+        }, reload: { [weak self] error in
+          self?.load(
+            row, at: endpoint, recoveringWriteFailure: Self.isLayoutTransportFailure(error))
         })
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }

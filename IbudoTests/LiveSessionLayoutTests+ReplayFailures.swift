@@ -105,6 +105,23 @@ extension LiveSessionLayoutTests {
     }
   }
 
+  func testForwardedObserverReloadRetriesAfterTransportFailure() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    defer { try? fixture.retireRemoteGraph() }
+    let runtime = try XCTUnwrap(fixture.remote)
+    let serverID = fixture.transport.identity.serverID
+    try await fixture.waitForWaits([1])
+
+    // The forward is still down when the observer's reload runs; the endpoint never changes.
+    await fixture.transport.failNextSessionBegin(for: "read", with: .timeout)
+    let afterDrop = try renamedLayout(fixture.rows, "While disconnected")
+    await fixture.transport.dropConnection(with: .layout("reconnected", afterDrop, resetCounter: 0))
+
+    try await eventually {
+      runtime.connectedGraph(for: serverID)?.workspaceStore.workspaces.last?.name == "While disconnected"
+    }
+  }
+
   func testReplayedTabCreationKeepsQueuedTitle() async throws {
     let fixture = try await Fixture(forwarded: true)
     try await pauseTitleConflict(in: fixture)
