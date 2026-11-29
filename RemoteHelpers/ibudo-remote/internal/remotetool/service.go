@@ -44,6 +44,7 @@ type Service struct {
 	done           chan struct{}
 	closeOnce      sync.Once
 	forwardComment func(Request) (any, error)
+	forwardOpen    func(Request) (any, error)
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -171,8 +172,8 @@ func (s *Service) Current() Snapshot {
 	return s.publish()
 }
 func (s *Service) Apply(r Request) (any, error) {
-	if r.Method == CommentMethod {
-		return s.comment(r)
+	if IsEditorRequest(r.Method) {
+		return s.forwardEditorRequest(r)
 	}
 	if r.Comment != nil {
 		return nil, errors.New("invalid_tool_message")

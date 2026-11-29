@@ -22,19 +22,21 @@ type Registration = remotetool.Registration
 type Request = remotetool.Request
 type Comment = remotetool.Comment
 
-type CommentForwarder func(*Session, Request) (any, error)
+const OpenInIbudoMethod = remotetool.OpenInIbudoMethod
+
+type EditorRequestForwarder func(*Session, Request) (any, error)
 
 const DebugEnvironmentKey = remotetool.DebugEnvironmentKey
 
 type Session struct {
-	service     *remotetool.Service
-	ingress     *ingress.Entry
-	publication *remotecwd.Publication
-	root        string
-	helper      string
-	channel     string
-	dual        bool
-	comments    bool
+	service        *remotetool.Service
+	ingress        *ingress.Entry
+	publication    *remotecwd.Publication
+	root           string
+	helper         string
+	channel        string
+	dual           bool
+	editorRequests bool
 
 	mu        sync.Mutex
 	closeOnce sync.Once
@@ -43,7 +45,7 @@ type Session struct {
 	pty       remotetool.HostPTY
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string, forwardComment CommentForwarder) (*Session, error) {
+func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -63,12 +65,12 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace s
 		return nil, err
 	}
 	session := &Session{
-		ingress:  entry,
-		root:     remotetool.OwnerToolRoot(home, debug),
-		helper:   helper,
-		channel:  channel,
-		dual:     dual,
-		comments: forwardComment != nil,
+		ingress:        entry,
+		root:           remotetool.OwnerToolRoot(home, debug),
+		helper:         helper,
+		channel:        channel,
+		dual:           dual,
+		editorRequests: forwardEditorRequest != nil,
 	}
 	if root, err := filepath.EvalSymlinks(workspace); err == nil && filepath.IsAbs(root) {
 		session.pty.Workspace = root
@@ -77,14 +79,14 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace s
 		RemoteCapabilitySessionID: rand.Text(),
 		PaneContentID:             terminalID,
 		ConnectionGeneration:      epoch,
-	}, forwardComment); err != nil {
+	}, forwardEditorRequest); err != nil {
 		session.Close()
 		return nil, err
 	}
 	return session, nil
 }
 
-func (s *Session) listen(config string, address remotetool.SessionAddress, forwardComment CommentForwarder) error {
+func (s *Session) listen(config string, address remotetool.SessionAddress, forwardEditorRequest EditorRequestForwarder) error {
 	channel, err := remotecwd.ParseChannel(s.channel)
 	if err != nil {
 		return err
@@ -101,10 +103,10 @@ func (s *Session) listen(config string, address remotetool.SessionAddress, forwa
 	if err := s.service.Configure(remotetool.Configuration{Address: address, Channel: config}); err != nil {
 		return err
 	}
-	if forwardComment != nil {
-		s.service.SetCommentForwarder(func(request Request) (any, error) {
-			return forwardComment(s, request)
-		})
+	if forwardEditorRequest != nil {
+		forward := func(request Request) (any, error) { return forwardEditorRequest(s, request) }
+		s.service.SetCommentForwarder(forward)
+		s.service.SetOpenForwarder(forward)
 	}
 	go s.accept()
 	return nil
@@ -141,8 +143,8 @@ func (s *Session) Environment() []string {
 		key = "IBUDO_REMOTE_TOOL_DUAL_HELPER"
 	}
 	environment := []string{key + "=" + s.helper, "IBUDO_REMOTE_TOOL_CHANNEL=" + s.channel}
-	if s.comments {
-		environment = append(environment, "IBUDO_REMOTE_TOOL_COMMENTS=1")
+	if s.editorRequests {
+		environment = append(environment, "IBUDO_REMOTE_TOOL_COMMENTS=1", "IBUDO_REMOTE_TOOL_OPEN=1")
 	}
 	return environment
 }
@@ -179,7 +181,7 @@ func (s *Session) PublishTTY(tty string, pid int) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual, s.comments)
+	unroute, err := remotetool.PublishOwnerTTYRoute(s.root, s.helper, s.channel, tty, pid, s.dual, s.editorRequests, s.editorRequests)
 	if err == nil {
 		s.unroute = unroute
 		s.pty.TTY, s.pty.RouteRoot, s.pty.Dual = tty, s.root, s.dual

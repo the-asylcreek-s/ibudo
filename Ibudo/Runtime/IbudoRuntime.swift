@@ -48,6 +48,9 @@ final class IbudoRuntime {
       remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
     }
   }
+  var localToolOpenService: ServerToolOpenService?
+  var openToolLocalPreview: FilePreviewActionHandlers?
+  var openToolSSHPreview: (@MainActor (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
   let localGraphID = UUID()
 
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }

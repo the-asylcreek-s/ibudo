@@ -46,21 +46,26 @@ func (b *sshToolBridge) acceptSnapshot(frame sshclient.Frame) error {
 	return nil
 }
 
-func (b *sshToolBridge) replyToComment(frame sshclient.Frame, appendComment func(sshclient.ToolRequest) string, reply func(string, string) error) error {
+func (b *sshToolBridge) replyToEditorRequest(frame sshclient.Frame, perform func(sshclient.ToolRequest) string, reply func(string, string) error) error {
 	b.mu.Lock()
 	closed := b.closed
 	b.mu.Unlock()
 	if closed {
 		return reply(frame.RequestID, "helper_unavailable")
 	}
-	request, err := sshclient.DecodeToolComment(frame)
+	request, err := sshclient.DecodeToolEditorRequest(frame)
 	if err != nil || request.Address.SessionAddress != b.address || request.Address.ToolKind != "nvim" {
 		return reply(frame.RequestID, "invalid_tool_message")
 	}
-	if request.CWD == nil || !commentPathWithinRoot(request.Comment.Path, *request.CWD) {
+	if request.Comment != nil && (request.CWD == nil || !commentPathWithinRoot(request.Comment.Path, *request.CWD)) {
 		return reply(frame.RequestID, "stale_tool_context")
 	}
-	return reply(frame.RequestID, appendComment(request))
+	if request.Method == sshclient.ToolOpenInIbudoMethod {
+		// The preview can read from this connection before replying to the claim.
+		go func() { _ = reply(frame.RequestID, perform(request)) }()
+		return nil
+	}
+	return reply(frame.RequestID, perform(request))
 }
 
 func (b *sshToolBridge) read() (sshToolRead, string) {

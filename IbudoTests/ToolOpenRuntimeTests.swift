@@ -1,0 +1,99 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import XCTest
+
+@MainActor
+extension ForwardedFilesOwnershipTests {
+  func testToolOpenClaimWritesPreviewToForwardedTab() async throws {
+    let rows = try Self.workspaceRows()
+    let path = "/repo/tool-open.txt"
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("preview")],
+      files: [path: "owner bytes"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"))
+    let (local, graph) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: Self.fileMethods.union(ServerToolOpenService.methods))
+    _ = try XCTUnwrap(graph.selectedSurface())
+    await owner.publishToolOpen(
+      tabID: "files-tab", paneID: "files-terminal", path: path, root: "/repo")
+    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
+    defer { observer.cancel() }
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    XCTAssertEqual(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.compactMap {
+        $0.filePreviewContext?.location.path
+      }, [path])
+    let loadedContents = try await owner.waitForRequests(["files.read"])
+    XCTAssertTrue(loadedContents)
+    let writes = await owner.session.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.count, 1)
+    let viewerRequests = await viewer.toolRequests
+    XCTAssertTrue(viewerRequests.isEmpty)
+    XCTAssertTrue(
+      local.workspaceStore.selectedTabStore.selectedTab?.paneContents.allSatisfy {
+        $0.kind != .filePreview
+      } == true)
+  }
+
+  func testToolOpenClaimRefusesStaleSourcePane() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))])
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(ServerToolOpenService.methods))
+    await owner.publishToolOpen(
+      tabID: "files-tab", paneID: "missing", path: "/repo/stale.txt", root: "/repo")
+    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
+    defer { observer.cancel() }
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply["failure"], "the Neovim source pane is no longer available")
+    XCTAssertFalse(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains {
+        $0.kind == .filePreview
+      } ?? true)
+    let writes = await owner.session.submissions.filter { $0.method == "replace" }
+    XCTAssertTrue(writes.isEmpty)
+  }
+
+  func testToolOpenClaimWritesPreviewToLocalTab() async throws {
+    let rows = try Self.workspaceRows()
+    let path = "/repo/local-tool-open.txt"
+    let owner = FilesOwnerFixture(replies: [.mutation("preview")])
+    let service = ServerSessionService(client: .init(transport: owner), identity: owner.identity)
+    let writer = ServerSessionPersistence(
+      service: service, revision: "old", owner: .local(clientDatabase: nil))
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: rows, restoreOnStartup: .lastSession)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      restorePlan: plan, serverSessionPersistence: writer,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    await owner.publishToolOpen(
+      tabID: "files-tab", paneID: "files-terminal", path: path, root: "/repo")
+    let observer = Task {
+      await runtime.observeToolOpens(
+        in: .init(graphID: runtime.localGraphID, tabID: "files-tab"), isShowing: { true })
+    }
+    defer { observer.cancel() }
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    XCTAssertEqual(
+      runtime.workspaceStore.selectedTabStore.selectedTab?.paneContents.compactMap {
+        $0.filePreviewContext?.location.path
+      }, [path])
+    let writes = await owner.session.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.count, 1)
+  }
+
+  private func openReply(from owner: FilesOwnerFixture) async throws -> [String: String] {
+    for _ in 0..<200 {
+      if let result = await owner.toolOpenReply { return result }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw ServerServiceError.timeout
+  }
+}

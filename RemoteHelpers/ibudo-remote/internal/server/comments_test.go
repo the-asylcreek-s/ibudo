@@ -46,7 +46,7 @@ func TestCommentsWaitForIndividualAppAcknowledgements(t *testing.T) {
 	results := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			_, err := bridge.forwardComment(remotetool.Request{Method: remotetool.CommentMethod})
+			_, err := bridge.forwardEditorRequest(remotetool.Request{Method: remotetool.CommentMethod})
 			results <- err
 		}()
 	}
@@ -82,7 +82,7 @@ func TestCommentTimeoutIgnoresLateAckAndDisconnectReleasesWaiter(t *testing.T) {
 	bridge, reader := commentBridge(t)
 	result := make(chan error, 1)
 	go func() {
-		_, err := bridge.forwardComment(remotetool.Request{Method: remotetool.CommentMethod})
+		_, err := bridge.forwardEditorRequest(remotetool.Request{Method: remotetool.CommentMethod})
 		result <- err
 	}()
 	frame := nextComment(t, reader)
@@ -101,7 +101,7 @@ func TestCommentTimeoutIgnoresLateAckAndDisconnectReleasesWaiter(t *testing.T) {
 		t.Fatalf("late ACK: %v", err)
 	}
 	go func() {
-		_, err := bridge.forwardComment(remotetool.Request{Method: remotetool.CommentMethod})
+		_, err := bridge.forwardEditorRequest(remotetool.Request{Method: remotetool.CommentMethod})
 		result <- err
 	}()
 	nextComment(t, reader)

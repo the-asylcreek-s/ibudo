@@ -686,6 +686,13 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         (NSApp.delegate as? AppDelegate)?.observeMainWindow(window)
       }
     )
+    .claimToolOpens(
+      runtime: request.runtime,
+      display: ToolOpenRuntime.Display(graphID: request.runtime.localGraphID, tabID: request.workspaceTabID),
+      window: { [weak child] in child },
+      isCurrent: { [weak runtime = request.runtime] in
+        runtime?.tabStore(containing: request.workspaceTabID) != nil
+      })
     .environment(\.gitAuthorAvatarProvider, request.runtime.gitAuthorAvatarProvider)
   )
 
