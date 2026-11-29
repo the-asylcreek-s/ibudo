@@ -13,7 +13,7 @@ private let hasPatchedGhosttyKit = true
 private let hasPatchedGhosttyKit = false
 #endif
 
-private let requiresPatchedGhosttyKit = ConditionTrait.enabled(
+let requiresPatchedGhosttyKit = ConditionTrait.enabled(
   if: hasPatchedGhosttyKit, "Requires the patched GhosttyKit host configuration export")
 
 struct PerServerConnectionTests {
@@ -608,7 +608,7 @@ struct PerServerConnectionTests {
   }
 }
 
-private struct ForwardedPeer {
+struct ForwardedPeer {
   let socket: PrivateSocketPeer
   let installation: String
   let epoch: String
@@ -671,7 +671,7 @@ private struct ForwardedPeer {
   }
 }
 
-private struct Frame: Decodable, Sendable {
+struct Frame: Decodable, Sendable {
   struct Service: Decodable, Sendable {
     let id: String
     let method: String
@@ -692,7 +692,7 @@ private struct Frame: Decodable, Sendable {
   let resizeSnapshotID: String?
 }
 
-private func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {
+func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {
   var frames: [Frame] = []
   while let frame = try await readFrame(fd) {
     if frame.op == "status" { continue }
@@ -702,7 +702,7 @@ private func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {
   return frames
 }
 
-private func readFrame(_ fd: Int32) async throws -> Frame? {
+func readFrame(_ fd: Int32) async throws -> Frame? {
   try await withCheckedThrowingContinuation { continuation in
     DispatchQueue.global().async {
       continuation.resume(with: Result {
