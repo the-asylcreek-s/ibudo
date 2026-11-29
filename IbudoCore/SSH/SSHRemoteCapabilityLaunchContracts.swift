@@ -1,12 +1,23 @@
 import Foundation
 
-public struct SSHCapabilityConnectionGeneration: Sendable, Equatable, Hashable {
+public struct SSHCapabilityConnectionGeneration: Codable, Sendable, Equatable, Hashable {
   private let value: UUID
   private let lifecycle: Lifecycle
 
   public init() {
     self.value = UUID()
     lifecycle = Lifecycle()
+  }
+
+  // Only the captured identity crosses the wire. Live lifecycle state stays with the owner.
+  public init(from decoder: Decoder) throws {
+    value = try decoder.singleValueContainer().decode(UUID.self)
+    lifecycle = Lifecycle()
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(value)
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value }

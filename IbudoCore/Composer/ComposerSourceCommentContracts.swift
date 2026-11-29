@@ -18,7 +18,7 @@ public enum ComposerSourceLineRangeValidationError: Error, Equatable, Sendable {
   case descendingRange
 }
 
-public struct ComposerSourceLineRange: Equatable, Hashable, Sendable {
+public struct ComposerSourceLineRange: Codable, Equatable, Hashable, Sendable {
   public let startLine: Int
   public let endLine: Int
 
@@ -37,6 +37,13 @@ public struct ComposerSourceLineRange: Equatable, Hashable, Sendable {
     self.endLine = endLine
   }
 
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    try self.init(
+      startLine: values.decode(Int.self, forKey: .startLine),
+      endLine: values.decode(Int.self, forKey: .endLine))
+  }
+
   public var label: String {
     if startLine == endLine {
       return "L\(startLine)"
@@ -51,7 +58,7 @@ public enum ComposerSourceCommentValidationError: Error, Equatable, Sendable {
   case invalidSource
 }
 
-public struct ComposerDiffProvenance: Equatable, Sendable {
+public struct ComposerDiffProvenance: Codable, Equatable, Sendable {
   public let sourceKey: String
   public let anchor: DiffSelectionAnchor
   public let selectedTextDigest: String
@@ -90,6 +97,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     location: FilePreviewLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
+    selectedTextWasTruncated: Bool = false,
     commentText: String,
     diffSide: DiffLineSide? = nil,
     diffProvenance: ComposerDiffProvenance? = nil,
@@ -110,7 +118,8 @@ public struct ComposerSourceComment: Equatable, Sendable {
         }
       } else {
         guard let context = diffProvenance?.changesContext,
-          context.repositoryID == GitRepositoryID(root: remote.rootPath, endpoint: .ssh(remote.launchIdentity)),
+          context.repositoryID
+            == GitRepositoryID(root: remote.rootPath, endpoint: .ssh(remote.launchIdentity)),
           context.sourcePaneContentID == remote.sourcePaneContentID
         else { throw ComposerSourceCommentValidationError.invalidSource }
       }
@@ -123,7 +132,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
       location: location,
       lineRange: lineRange,
       selectedText: selectedTextCapture.text,
-      selectedTextWasTruncated: selectedTextCapture.wasTruncated,
+      capturedTruncation: selectedTextWasTruncated || selectedTextCapture.wasTruncated,
       commentText: validatedCommentText,
       diffSide: diffSide,
       diffProvenance: diffProvenance,
@@ -136,7 +145,8 @@ public struct ComposerSourceComment: Equatable, Sendable {
     lineRange: ComposerSourceLineRange, selectedText: String, commentText: String,
     diffSide: DiffLineSide? = nil, diffProvenance: ComposerDiffProvenance? = nil
   ) throws {
-    try self.init(id: id, location: .local(location), lineRange: lineRange,
+    try self.init(
+      id: id, location: .local(location), lineRange: lineRange,
       selectedText: selectedText, commentText: commentText, diffSide: diffSide,
       diffProvenance: diffProvenance)
   }
@@ -147,7 +157,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
       location: location,
       lineRange: lineRange,
       selectedText: selectedText,
-      selectedTextWasTruncated: selectedTextWasTruncated,
+      capturedTruncation: selectedTextWasTruncated,
       commentText: try Self.validatedCommentText(commentText),
       diffSide: diffSide,
       diffProvenance: diffProvenance,
@@ -160,7 +170,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     location: FilePreviewLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
-    selectedTextWasTruncated: Bool,
+    capturedTruncation: Bool,
     commentText: String,
     diffSide: DiffLineSide?,
     diffProvenance: ComposerDiffProvenance?,
@@ -171,7 +181,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     self.remoteTarget = remoteTarget
     self.lineRange = lineRange
     self.selectedText = selectedText
-    self.selectedTextWasTruncated = selectedTextWasTruncated
+    self.selectedTextWasTruncated = capturedTruncation
     self.commentText = commentText
     self.diffSide = diffSide
     self.diffProvenance = diffProvenance

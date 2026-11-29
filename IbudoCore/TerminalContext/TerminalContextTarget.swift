@@ -1,11 +1,11 @@
 import Foundation
 
-public enum TerminalContextLocality: String, Sendable, Equatable {
+public enum TerminalContextLocality: String, Codable, Sendable, Equatable {
   case local
   case remote
 }
 
-public struct TerminalContextTarget: Sendable, Equatable {
+public struct TerminalContextTarget: Codable, Sendable, Equatable {
   public let locality: TerminalContextLocality
   public let paneContentID: PaneContentID
   public let cwdSource: TerminalContextCWDSource

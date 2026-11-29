@@ -8,6 +8,7 @@ public protocol ServerServiceTransport: Sendable {
 
 public enum ServerChangeDomain: String, Encodable, Sendable {
   case session
+  case composer
   case snippets
   case sshProfiles
   case sshConnections
@@ -175,8 +176,12 @@ public struct ServerServiceClient: Sendable {
     // Escaping "/" can inflate base64 beyond the frame cap.
     encoder.outputFormatting = .withoutEscapingSlashes
     let encoded = try encoder.encode(request)
-    let limit = method == "files.upload.append"
-      ? UnixServerServiceTransport.uploadRequestLimit : 64 * 1024
+    let limit: Int
+    switch method {
+    case "files.upload.append": limit = UnixServerServiceTransport.uploadRequestLimit
+    case "composer.add": limit = 1_024 * 1_024
+    default: limit = 64 * 1_024
+    }
     guard encoded.count <= limit else { throw ServerServiceError.tooLarge }
     if method == "github.mutation.begin", let begin = payload as? ServerGitHubBeginPayload,
       case .merge = begin.intent, let operationID = begin.scope.operationID
@@ -264,7 +269,6 @@ public struct ServerServiceClient: Sendable {
     var cursor: ServerChangeCursor { ServerChangeCursor(identity: identity, revision: revision) }
   }
 }
-
 
 struct RejectedOwnerEpoch: Error {}
 struct RejectedExchangeSubmit: Error {}
