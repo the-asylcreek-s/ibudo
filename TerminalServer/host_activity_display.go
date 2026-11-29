@@ -102,6 +102,11 @@ func hostActivitySummary(event hostActivityEvent) string {
 	operation, _ := event.Metadata["operation"].(string)
 	label := "Server operation"
 	switch {
+	case event.EventType == terminalNotificationEvent:
+		if event.Summary == "" {
+			return "Terminal notification"
+		}
+		return event.Summary
 	case event.EventType == "git.operation":
 		labels := map[string]string{"apply": "Apply patch", "fetch": "Git fetch", "pull": "Git pull", "push": "Git push", "commit": "Git commit", "add": "Stage files", "reset": "Git reset", "restore": "Restore files", "checkout": "Git checkout", "switch": "Switch branch", "branch": "Update branch", "merge": "Git merge", "rebase": "Git rebase", "cherry-pick": "Git cherry-pick", "revert": "Git revert", "stash": "Update stash", "tag": "Update tag", "remote": "Update Git remote", "clean": "Clean files", "rm": "Remove files", "mv": "Move files", "init": "Initialize repository", "clone": "Clone repository", "replace_file": "Replace file", "resolve_conflict": "Resolve conflict", "github_mutation": "GitHub request"}
 		label = labels[operation]

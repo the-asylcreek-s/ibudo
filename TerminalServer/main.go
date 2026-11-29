@@ -469,7 +469,13 @@ func (t *terminal) sendOutput(b []byte) {
 }
 
 func (s *server) read(t *terminal) {
+	var notifications terminalNotificationParser
 	readPTYOutput(t.master, func(b []byte) {
+		if s.host != nil {
+			notifications.consume(b, func(title, body string) {
+				s.recordTerminalNotification(t, title, body)
+			})
+		}
 		t.mu.Lock()
 		t.emu.write(b)
 		t.sendOutput(b)
