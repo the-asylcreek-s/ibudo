@@ -8,12 +8,14 @@ enum SessionLayoutActionReplay {
     "workspace.create", "workspace_tab.create", "terminal.new_pane", "pane.split_right", "pane.split_down",
   ]
   private static let slotTargetIDs: Set<ActionID> = ["pane.move_to_slot", "pane.split_with_pane"]
+  private static let surfaceActionIDs = slotTargetIDs.union([
+    "pane.split_right", "pane.split_down", "pane.close", "pane.reorder_in_slot",
+    "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
+  ])
 
   static func supports(_ id: ActionID) -> Bool {
-    creationIDs.contains(id) || slotTargetIDs.contains(id) || [
-      "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete", "pane.close",
-      "pane.reorder_in_slot",
-      "pane.move_left", "pane.move_right", "pane.move_up", "pane.move_down",
+    creationIDs.contains(id) || surfaceActionIDs.contains(id) || [
+      "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete",
     ].contains(id.rawValue)
   }
 
@@ -56,6 +58,29 @@ enum SessionLayoutActionReplay {
   private static func addressedTab(in request: ActionRequest, store: WorkspaceStore?) -> WorkspaceTabRecord? {
     guard let tabID = value("workspace_tab_id", request).map({ WorkspaceTabID($0) }) else { return nil }
     return store?.workspace(containingTabID: tabID)?.tabStore.tabs.first { $0.id == tabID }
+  }
+
+  static func validatePaneSurface(
+    _ request: ActionRequest, context: ActionContextSnapshot, store: WorkspaceStore?,
+    surfaceForTab: PaneActionSurfaceLookup?, acknowledgedClose: Bool
+  ) throws {
+    guard surfaceActionIDs.contains(request.id), let store, let surfaceForTab else { return }
+    let tabStore = context.workspaceTab.flatMap { store.workspace(containingTabID: $0.id)?.tabStore }
+      ?? store.selectedTabStore
+    let target = PaneActionTarget.resolve(request: request, context: context, store: tabStore)
+    guard let tab = tabStore.tabs.first(where: { $0.id == target.tabID }),
+      let paneID = target.paneID, tab.paneContents.contains(where: { $0.id == paneID })
+    else { return }
+    if request.id == "pane.close",
+      tab.paneContents.count == 1
+        || (!acknowledgedClose && tabStore.managedSSHCloseState.coveredPaneIDs.contains(paneID))
+    {
+      return
+    }
+    guard surfaceForTab(tab.id) != nil else {
+      throw ServerServiceError.remote(
+        code: "session_retry_refused", message: PaneActionHandlers.missingPaneSurface.reason)
+    }
   }
 
   static func addCreationIDs(
