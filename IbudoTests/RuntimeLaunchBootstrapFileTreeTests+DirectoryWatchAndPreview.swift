@@ -509,6 +509,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
     await runtime.reconcileFileTreeRuntimes()
     XCTAssertTrue(trace.contains(#""reconciliation.disposition":"reused""#))
+    XCTAssertEqual(tree.invalidations, 0, "An unchanged reconcile invalidated Files presentation")
     await runtime.reconcileGitFocusedRepoRuntime()
     _ = runtime.activeActionContext(focusedWindowID: "main-window")
     XCTAssertEqual(search.invalidations, 0, "Reusing the search snapshot invalidated search state")
