@@ -57,7 +57,7 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 		entry.mu.Lock()
 		defer entry.mu.Unlock()
 		s.mu.Lock()
-		if c.snapshot.State != sshConnected {
+		if c.snapshot.State != sshConnected || c.pasteCleanupDone != nil {
 			s.mu.Unlock()
 			return nil, "helper_unavailable"
 		}
@@ -85,13 +85,14 @@ func (h *hostServices) executeSSHPasteWithRunner(ctx context.Context, method str
 			remove()
 			return nil, "transfer_failed"
 		}
-		s.mu.Lock()
-		entry.directory = path
-		s.mu.Unlock()
 		// Uploads have no total-duration limit. Retain cleanup authority until
 		// explicit completion or connection teardown, including viewer loss.
 		_, current, _, code := h.transferSession(ref)
-		if code != "" || current != helper {
+		s.mu.Lock()
+		retained := c.pastes[id] == entry
+		entry.directory = path
+		s.mu.Unlock()
+		if code != "" || current != helper || !retained {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			_, _ = run(cleanupCtx, c.profile, directory, "rm -rf -- "+sshPasteQuote(path), nil)
 			cancel()

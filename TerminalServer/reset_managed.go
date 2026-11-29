@@ -93,7 +93,7 @@ func (s *server) closeStartupManagedReset(intent *managedResetIntent) bool {
 	}
 	_, code := s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{
 		ConnectionID: resource.ConnectionID, Generation: resource.Generation,
-	}, runSSHHelper)
+	})
 	return code == ""
 }
 

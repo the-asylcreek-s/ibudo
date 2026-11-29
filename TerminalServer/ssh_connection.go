@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"time"
 
 	"ibudo-remote/sshclient"
@@ -61,6 +60,7 @@ type sshConnection struct {
 	retiredGit                                    map[string]*hostGit
 	uploads                                       map[string]*sshUploadJob
 	pastes                                        map[string]*sshPasteDirectory
+	pasteCleanupDone                              chan struct{}
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
@@ -102,9 +102,8 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	}
 }
 
-// Keep the master alive until the removal attempt returns. Called with s.mu held
-// after the connection enters sshDisconnecting.
-func (s *server) cleanupSSHPastesLocked(c *sshConnection, run sshPasteRun) {
+// Requires server.mu.
+func (c *sshConnection) takeSSHPastePathsLocked() []string {
 	var paths []string
 	for id, entry := range c.pastes {
 		if entry.completed == "" && validSSHPastePath(entry.directory, id) {
@@ -112,15 +111,7 @@ func (s *server) cleanupSSHPastesLocked(c *sshConnection, run sshPasteRun) {
 		}
 	}
 	c.pastes = nil
-	if len(paths) == 0 {
-		return
-	}
-	directory := c.directory
-	s.mu.Unlock()
-	defer s.mu.Lock()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, _ = run(ctx, c.profile, directory, "rm -rf -- "+strings.Join(paths, " "), nil)
+	return paths
 }
 
 func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
