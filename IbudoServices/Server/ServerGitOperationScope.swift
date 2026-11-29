@@ -6,16 +6,21 @@ public actor ServerGitOperationScope {
   let service: ServerGitService
   let binding: ServerGitRepositoryBinding
   private let operationID: String
+  private let purpose: String?
   private var token: String?
   private var acquisition: Task<String, Error>?
   private var releasing: Task<Void, Never>?
   private var renewal: Task<Void, Never>?
   private var lost = false
 
-  init(service: ServerGitService, binding: ServerGitRepositoryBinding, operationID: String) {
+  init(
+    service: ServerGitService, binding: ServerGitRepositoryBinding, operationID: String,
+    purpose: String? = nil
+  ) {
     self.service = service
     self.binding = binding
     self.operationID = operationID
+    self.purpose = purpose
   }
 
   func check(identity: ServerIdentity, repository: String) throws {
@@ -46,7 +51,7 @@ public actor ServerGitOperationScope {
       do {
         let result = try await service.execute(
           method: "git.lease.acquire",
-          payload: payload(), identity: binding.identity, returning: Lease.self
+          payload: payload(purpose: purpose), identity: binding.identity, returning: Lease.self
         ).value
         guard !lost else {
           await release(result.lease)
@@ -109,11 +114,12 @@ public actor ServerGitOperationScope {
     let repository: String
     let root: String
     var lease: String?
+    let purpose: String?
   }
-  private func payload() -> Payload {
+  private func payload(purpose: String? = nil) -> Payload {
     Payload(
       owner: service.owner, operationID: operationID, repository: binding.repository.token,
-      root: binding.repository.root, lease: token)
+      root: binding.repository.root, lease: token, purpose: purpose)
   }
   func renew() async {
     guard !Task.isCancelled, !lost, let token else { return }
@@ -151,7 +157,8 @@ extension ServerGitService {
     let binding = try await binding(for: context.request.repositoryID)
     let scope = ServerGitOperationScope(
       service: self, binding: binding,
-      operationID: context.request.operationID.rawValue)
+      operationID: context.request.operationID.rawValue,
+      purpose: "git.queue.\(context.request.family.rawValue)")
     do {
       let result = try await ServerGitOperationScope.$current.withValue(scope) {
         try await execute(context)

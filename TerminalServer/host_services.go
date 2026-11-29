@@ -163,7 +163,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	response := hostResponse{Version: hostProtocolVersion, ID: req.ID}
 	fail := func(code, message string) hostResponse {
 		if h != nil {
-			h.trace.serviceFailure(req.Method, req.ID, code, time.Since(started))
+			h.trace.serviceFailure(req, code, time.Since(started))
 		}
 		switch code {
 		case string(errStorageBusy):

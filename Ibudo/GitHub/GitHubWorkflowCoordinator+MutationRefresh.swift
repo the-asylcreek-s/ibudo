@@ -268,7 +268,7 @@ extension GitHubProductionWorkflowCoordinator {
       await ServerGitOperationScope.$current.withValue(nil) {
         await GitHubEnvironmentScope.withRepository(
           checkout, backend: await self.backendProvider(checkout), fresh: true,
-          operation: operation)
+          leasePurpose: .ownerRefresh, operation: operation)
       }
     }
   }
