@@ -32,7 +32,7 @@ func replyToToolOpen(t *testing.T, s *server, claim toolOpenClaim, token, failur
 
 func TestToolOpenFramedClaimIsExclusiveAndTabScoped(t *testing.T) {
 	s := composerServer(t)
-	entry := s.host.toolOpens.enqueue(toolOpenRequest{TabID: "tab", PaneID: "pane", Path: "/repo/file"})
+	entry := s.host.toolOpens.enqueue(toolOpenRequest{TabID: "tab", PaneID: "pane", Path: "/repo/file"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if wrong := s.host.toolOpens.claim(ctx, []string{"other"}); wrong.Request != nil {
@@ -64,13 +64,13 @@ func TestToolOpenUnclaimedTimeoutAndWakeup(t *testing.T) {
 	defer cancel()
 	done := make(chan toolOpenClaim, 1)
 	go func() { done <- queue.claim(ctx, []string{"tab"}) }()
-	entry := queue.enqueue(toolOpenRequest{TabID: "tab"})
+	entry := queue.enqueue(toolOpenRequest{TabID: "tab"}, nil)
 	claim := <-done
 	if claim.Request == nil || !queue.reply(claim.Request.ID, claim.Token, "") || queue.await(entry) != "" {
 		t.Fatal("waiting claimer did not complete the request", claim)
 	}
 
-	entry = queue.enqueue(toolOpenRequest{TabID: "absent"})
+	entry = queue.enqueue(toolOpenRequest{TabID: "absent"}, nil)
 	if got := queue.await(entry); got != "no Ibudo app is showing this tab" {
 		t.Fatal("wrong no-app failure", got)
 	}
@@ -199,5 +199,74 @@ func TestToolOpenFromManagedSSHClaimsTheCommittedPane(t *testing.T) {
 	}
 	if code := <-ack; code != "" {
 		t.Fatal(code)
+	}
+}
+
+func TestHostToolOpenRejectsSourceThatChangedWhileQueued(t *testing.T) {
+	for _, change := range []string{"moved", "exited"} {
+		t.Run(change, func(t *testing.T) {
+			s, home := hostToolFixture(t)
+			seedCommentTabs(t, s.host)
+			const id = "queued-editor"
+			launch := sessionCleanupRequest(id)
+			launch.HostDefaults, launch.Command, launch.CWD = true, nil, home
+			terminal, err := s.get(launch, 80, 24)
+			if err != nil || terminal.tools == nil {
+				t.Fatalf("start owner tools: %v", err)
+			}
+			sessionSQL(t, s.host, "INSERT INTO session_pane_tabs VALUES (?, 'other',0,'terminal','{}','now')", id)
+
+			q := &s.host.toolOpens
+			q.changed = make(chan struct{})
+			queued := q.changed
+			result := make(chan string, 1)
+			go func() {
+				result <- s.openHostToolFile(id, terminal.tools, hosttools.Request{
+					AbsoluteRemotePath: filepath.Join(home, "file"),
+				})
+			}()
+			select {
+			case <-queued:
+			case code := <-result:
+				t.Fatalf("open did not enqueue: %s", code)
+			case <-time.After(time.Second):
+				t.Fatal("open did not enqueue")
+			}
+
+			want := "stale_tool_context"
+			if change == "moved" {
+				sessionSQL(t, s.host, "UPDATE session_pane_tabs SET workspace_tab_id = 'tab' WHERE id = ?", id)
+			} else {
+				if err := terminal.cmd.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				for deadline := time.Now().Add(time.Second); ; {
+					terminal.mu.Lock()
+					exited := terminal.exited
+					terminal.mu.Unlock()
+					if exited {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("source PTY did not exit")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				want = "stale_tool_identity"
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			if got := q.claim(ctx, []string{"other", "tab"}); got.Request != nil {
+				t.Fatalf("claimed an open after the source %s: %+v", change, got.Request)
+			}
+			select {
+			case got := <-result:
+				if got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("source did not receive an immediate failure")
+			}
+		})
 	}
 }

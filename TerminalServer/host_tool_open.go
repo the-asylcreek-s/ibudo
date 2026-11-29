@@ -25,10 +25,11 @@ type toolOpenRequest struct {
 }
 
 type pendingToolOpen struct {
-	request toolOpenRequest
-	reply   chan string
-	claim   string
-	expires time.Time
+	request           toolOpenRequest
+	reply             chan string
+	claim             string
+	expires           time.Time
+	withCurrentSource func(award func()) string
 }
 
 type toolOpenQueue struct {
@@ -37,14 +38,14 @@ type toolOpenQueue struct {
 	changed chan struct{}
 }
 
-func (q *toolOpenQueue) enqueue(request toolOpenRequest) *pendingToolOpen {
+func (q *toolOpenQueue) enqueue(request toolOpenRequest, withCurrentSource func(award func()) string) *pendingToolOpen {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.pending) >= 64 {
 		return nil
 	}
 	request.ID = rand.Text()
-	entry := &pendingToolOpen{request: request, reply: make(chan string, 1), expires: time.Now().Add(toolOpenTimeout)}
+	entry := &pendingToolOpen{request: request, reply: make(chan string, 1), expires: time.Now().Add(toolOpenTimeout), withCurrentSource: withCurrentSource}
 	q.pending = append(q.pending, entry)
 	if q.changed != nil {
 		close(q.changed)
@@ -96,6 +97,7 @@ func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim 
 	for _, tab := range tabs {
 		shown[tab] = true
 	}
+search:
 	for {
 		q.mu.Lock()
 		if ctx.Err() != nil {
@@ -104,10 +106,11 @@ func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim 
 		}
 		for _, entry := range q.pending {
 			if entry.claim == "" && shown[entry.request.TabID] && time.Now().Before(entry.expires) {
-				entry.claim = rand.Text()
-				result := toolOpenClaim{Request: &entry.request, Token: entry.claim, ExpiresAtUnixMS: entry.expires.UnixMilli()}
 				q.mu.Unlock()
-				return result
+				if result := q.claimEntry(ctx, entry); result.Request != nil {
+					return result
+				}
+				continue search
 			}
 		}
 		if q.changed == nil {
@@ -121,6 +124,34 @@ func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim 
 		case <-changed:
 		}
 	}
+}
+
+func (q *toolOpenQueue) claimEntry(ctx context.Context, entry *pendingToolOpen) toolOpenClaim {
+	var result toolOpenClaim
+	finish := func(failure string) {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		for i, pending := range q.pending {
+			if pending != entry || pending.claim != "" || ctx.Err() != nil || !time.Now().Before(pending.expires) {
+				continue
+			}
+			if failure != "" {
+				entry.reply <- failure
+				q.remove(i)
+				return
+			}
+			entry.claim = rand.Text()
+			result = toolOpenClaim{Request: &entry.request, Token: entry.claim, ExpiresAtUnixMS: entry.expires.UnixMilli()}
+			return
+		}
+	}
+	// Reuse the enqueue lock order: source locks first, then the queue lock.
+	if entry.withCurrentSource == nil {
+		finish("")
+	} else if code := entry.withCurrentSource(func() { finish("") }); code != "" {
+		finish(code)
+	}
+	return result
 }
 
 func (q *toolOpenQueue) reply(id, token, failure string) bool {
@@ -176,7 +207,16 @@ func toolOpenFile(pane committedToolPane, file string, cwd *string) toolOpenRequ
 func (s *server) openHostToolFile(id string, session *hosttools.Session, request hosttools.Request) string {
 	var entry *pendingToolOpen
 	code := s.withHostToolPane(id, session, func(pane committedToolPane) string {
-		entry = s.host.toolOpens.enqueue(toolOpenFile(pane, request.AbsoluteRemotePath, request.CWD))
+		open := toolOpenFile(pane, request.AbsoluteRemotePath, request.CWD)
+		entry = s.host.toolOpens.enqueue(open, func(award func()) string {
+			return s.withHostToolPane(id, session, func(current committedToolPane) string {
+				if current.id != open.PaneID || current.tabID != open.TabID {
+					return "stale_tool_context"
+				}
+				award()
+				return ""
+			})
+		})
 		return ""
 	})
 	if code != "" {
@@ -190,7 +230,7 @@ func (s *server) openSSHToolFile(connection *sshConnection, helper *sshHelperSes
 	code := s.withSSHToolPane(connection, helper, request, func(pane committedToolPane, resource sshConnectionResource, session string) string {
 		open := toolOpenFile(pane, request.AbsoluteRemotePath, request.CWD)
 		open.SSH, open.SessionID = &resource, session
-		entry = s.host.toolOpens.enqueue(open)
+		entry = s.host.toolOpens.enqueue(open, nil)
 		return ""
 	})
 	if code != "" {
