@@ -28,7 +28,7 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, variant := range []string{"unmarked", "ibudo", "ghostty-marks", "ibudo-queued"} {
+	for _, variant := range []string{"unmarked", "ibudo", "ghostty-marks", "ibudo-queued", "ibudo-late-prompt"} {
 		t.Run(variant, func(t *testing.T) {
 			s := testServer(t)
 			client := connectTest(t, s)
@@ -56,6 +56,9 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 			switch variant {
 			case "ibudo", "ibudo-queued":
 				setup += `source "$IBD215_INTEGRATION"; `
+			case "ibudo-late-prompt":
+				setup += `source "$IBD215_INTEGRATION"; ` +
+					`late_prompt_value=$PS1; late_prompt() { PS1=$late_prompt_value; }; precmd_functions+=(late_prompt); `
 			case "ghostty-marks":
 				// Match stock Ghostty zsh's stable PS1 markers, including its
 				// prompt start without Ibudo's explicit redraw=1 argument.
@@ -66,7 +69,20 @@ func TestIBD215WrappedZshPromptResize(t *testing.T) {
 			// output to catch a redraw that erases too far up.
 			setup += "printf '\\033[3J\\033[2J\\033[Hhistory\\n'\r"
 			client.send(t, request{Op: "input", Data: []byte(setup)})
-			client.output(t, "\x1b[?2004h")
+			if variant == "ibudo-late-prompt" {
+				var firstPrompt []byte
+				client.until(t, func(e event) bool {
+					firstPrompt = append(firstPrompt, e.Data...)
+					return bytes.Contains(firstPrompt, []byte("\x1b[?2004h"))
+				})
+				const start = "\x1b]133;A;cl=line;redraw=1\a"
+				markedPrompt := start + header + "\r\n\x1b]133;P;k=s\a└─$ \x1b]133;B\a"
+				if !bytes.Contains(firstPrompt, []byte(markedPrompt)) || bytes.Count(firstPrompt, []byte(start)) != 1 {
+					t.Errorf("first prompt should carry one set of OSC 133 markers: %q", firstPrompt)
+				}
+			} else {
+				client.output(t, "\x1b[?2004h")
+			}
 
 			dump := func(label string, emu *emulator) []byte {
 				t.Helper()
