@@ -79,11 +79,49 @@ public struct ComposerDiffProvenance: Codable, Equatable, Sendable {
   }
 }
 
+public enum ComposerSourceLocation: Equatable, Sendable {
+  case local(LocalFileLocation)
+  case ownerFile(LocalFileLocation)
+  case remote(RemoteFileLocation)
+
+  public init(capturing location: FilePreviewLocation) {
+    switch location {
+    case .local(let file): self = .ownerFile(file)
+    case .remote(let file): self = .remote(file)
+    }
+  }
+
+  public var local: LocalFileLocation? {
+    guard case .local(let file) = self else { return nil }
+    return file
+  }
+
+  public var ownerFile: LocalFileLocation? {
+    guard case .ownerFile(let file) = self else { return nil }
+    return file
+  }
+
+  public var remote: RemoteFileLocation? { previewLocation.remote }
+  public var path: String { previewLocation.path }
+  public var rootPath: String? { previewLocation.rootPath }
+
+  public var previewLocation: FilePreviewLocation {
+    switch self {
+    case .local(let file), .ownerFile(let file): .local(file)
+    case .remote(let file): .remote(file)
+    }
+  }
+
+  public func matchesPreview(_ location: FilePreviewLocation) -> Bool {
+    previewLocation.matchesSameFile(location)
+  }
+}
+
 public struct ComposerSourceComment: Equatable, Sendable {
   public static let selectedTextUTF8ByteLimit = 65_536
 
   public let id: ComposerSourceCommentID
-  public let location: FilePreviewLocation
+  public let location: ComposerSourceLocation
   public let remoteTarget: TerminalContextTarget?
   public let lineRange: ComposerSourceLineRange
   public let selectedText: String
@@ -94,7 +132,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
 
   public init(
     id: ComposerSourceCommentID,
-    location: FilePreviewLocation,
+    location: ComposerSourceLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
     selectedTextWasTruncated: Bool = false,
@@ -104,7 +142,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     remoteTarget: TerminalContextTarget? = nil
   ) throws {
     switch location {
-    case .local:
+    case .local, .ownerFile:
       guard remoteTarget == nil else { throw ComposerSourceCommentValidationError.invalidSource }
     case .remote(let remote):
       guard let remoteTarget, remoteTarget.locality == .remote,
@@ -151,6 +189,19 @@ public struct ComposerSourceComment: Equatable, Sendable {
       diffProvenance: diffProvenance)
   }
 
+  public func matchesLiveRemoteTarget(_ live: TerminalContextTarget?) -> Bool {
+    if remoteTarget == live { return true }
+    guard let captured = remoteTarget, let live, live.locality == .remote,
+      live.remoteConnectionGeneration != nil,
+      let sessionID = captured.remoteCapabilitySessionID, !sessionID.isEmpty
+    else { return false }
+    // Managed SSH viewers assign their own capability generation to the same owner helper.
+    return live.remoteCapabilitySessionID == sessionID
+      && live.paneContentID == captured.paneContentID && live.path == captured.path
+      && live.cwdSource == captured.cwdSource && live.remoteSession == captured.remoteSession
+      && live.remoteTool == captured.remoteTool && live.registrationGeneration == captured.registrationGeneration
+  }
+
   public func updatingCommentText(_ commentText: String) throws -> ComposerSourceComment {
     ComposerSourceComment(
       id: id,
@@ -167,7 +218,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
 
   private init(
     id: ComposerSourceCommentID,
-    location: FilePreviewLocation,
+    location: ComposerSourceLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
     capturedTruncation: Bool,
@@ -195,7 +246,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     displayPath(for: .local(location))
   }
 
-  public static func displayPath(for location: FilePreviewLocation) -> String {
+  public static func displayPath(for location: ComposerSourceLocation) -> String {
     guard let rootPath = location.rootPath,
       rootPath == "/" || location.path == rootPath || location.path.hasPrefix(rootPath + "/")
     else {

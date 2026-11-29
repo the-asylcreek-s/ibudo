@@ -5,10 +5,12 @@ import XCTest
 
 @MainActor
 final class ComposerSourceCommentSummaryRuntimeTests: XCTestCase {
-  func testDeleteUsesOwningTabWithoutOriginalPreviewAndIgnoresStaleComment() throws {
+  func testDeleteUsesOwningTabWithoutOriginalPreviewAndIgnoresStaleComment() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "first")), .updated)
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "second")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "first"))
+    XCTAssertEqual(addition, .updated)
+    let secondAddition = await fixture.actions.add(fixture.addRequest(commentText: "second"))
+    XCTAssertEqual(secondAddition, .updated)
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
     let ids = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
       .composerState.composerDraft.sourceComments.map(\.id)
@@ -28,9 +30,10 @@ final class ComposerSourceCommentSummaryRuntimeTests: XCTestCase {
     XCTAssertEqual(refreshed, 1)
   }
 
-  func testOpenRecreatesPreviewInOwningNonselectedTabWithoutChangingDraft() throws {
+  func testOpenRecreatesPreviewInOwningNonselectedTabWithoutChangingDraft() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "comment")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "comment"))
+    XCTAssertEqual(addition, .updated)
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
     let draft = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
       .composerState.composerDraft

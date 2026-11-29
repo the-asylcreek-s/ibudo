@@ -8,6 +8,7 @@ public enum FilePreviewSourceCommentMutationResult: Equatable, Sendable {
   case invalidComment
   case stalePreview
   case commentNotFound
+  case failed
 }
 
 public struct FilePreviewSourceCommentAddRequest: Sendable {
@@ -114,28 +115,28 @@ public struct FilePreviewSourceCommentDeleteRequest: Sendable {
 
 @MainActor
 public struct FilePreviewSourceCommentActions {
-  public let add: (FilePreviewSourceCommentAddRequest) -> FilePreviewSourceCommentMutationResult
-  public let update: (FilePreviewSourceCommentEditRequest) -> FilePreviewSourceCommentMutationResult
-  public let delete:
-    (FilePreviewSourceCommentDeleteRequest) -> FilePreviewSourceCommentMutationResult
+  public let add: @MainActor (FilePreviewSourceCommentAddRequest) async -> FilePreviewSourceCommentMutationResult
+  public let update: @MainActor (FilePreviewSourceCommentEditRequest) async -> FilePreviewSourceCommentMutationResult
+  public let delete: @MainActor (FilePreviewSourceCommentDeleteRequest) async -> FilePreviewSourceCommentMutationResult
+  public let canAdd: Bool
+  public let canEdit: Bool
 
   public init(
-    add: @escaping (FilePreviewSourceCommentAddRequest) -> FilePreviewSourceCommentMutationResult,
-    update:
-      @escaping (FilePreviewSourceCommentEditRequest) -> FilePreviewSourceCommentMutationResult,
-    delete:
-      @escaping (FilePreviewSourceCommentDeleteRequest) -> FilePreviewSourceCommentMutationResult
+    add: @escaping @MainActor (FilePreviewSourceCommentAddRequest) async -> FilePreviewSourceCommentMutationResult,
+    update: @escaping @MainActor (FilePreviewSourceCommentEditRequest) async -> FilePreviewSourceCommentMutationResult = { _ in .stalePreview },
+    delete: @escaping @MainActor (FilePreviewSourceCommentDeleteRequest) async -> FilePreviewSourceCommentMutationResult,
+    canAdd: Bool = true,
+    canEdit: Bool = true
   ) {
     self.add = add
     self.update = update
     self.delete = delete
+    self.canAdd = canAdd
+    self.canEdit = canEdit
   }
 
   public static let unavailable = FilePreviewSourceCommentActions(
-    add: { _ in .stalePreview },
-    update: { _ in .stalePreview },
-    delete: { _ in .stalePreview }
-  )
+    add: { _ in .stalePreview }, delete: { _ in .stalePreview }, canAdd: false, canEdit: false)
 }
 
 public struct FilePreviewSourceCommentEntry: Equatable {
@@ -193,6 +194,7 @@ public struct FilePreviewSourceCommentsView: View {
   @State private var validationMessage: String?
   @State private var editorFocusNonce: UInt64 = 1
   @State private var hasMarkedText = false
+  @State private var mutation: Task<Void, Never>?
 
   public init(
     workspaceTabID: WorkspaceTabID,
@@ -270,18 +272,22 @@ public struct FilePreviewSourceCommentsView: View {
         )
         .fixedSize(horizontal: false, vertical: true)
       }
-      FilePreviewSourceCommentEditor(
-        text: $text,
-        hasMarkedText: $hasMarkedText,
-        accessibilityIdentifier: selectedIndex.map {
-          "file-preview-source-comment-edit-editor-\($0)"
-        }
-          ?? "file-preview-source-comment-entry-editor",
-        focusRequestNonce: editorFocusNonce,
-        onCommit: commit,
-        onEscape: { close(true) }
-      )
-      .frame(height: 88)
+      if selectedID == nil || actions.canEdit {
+        FilePreviewSourceCommentEditor(
+          text: $text,
+          hasMarkedText: $hasMarkedText,
+          accessibilityIdentifier: selectedIndex.map {
+            "file-preview-source-comment-edit-editor-\($0)"
+          }
+            ?? "file-preview-source-comment-entry-editor",
+          focusRequestNonce: editorFocusNonce,
+          onCommit: commit,
+          onEscape: { close(true) }
+        )
+        .frame(height: 88)
+      } else if let selectedComment {
+        Text(selectedComment.commentText).textSelection(.enabled)
+      }
       if let validationMessage {
         FilePreviewSourceCommentFeedback(message: validationMessage)
           .fixedSize(horizontal: false, vertical: true)
@@ -308,19 +314,21 @@ public struct FilePreviewSourceCommentsView: View {
             "file-preview-source-comment-edit-cancel-\($0)"
           }
             ?? "file-preview-source-comment-cancel",
-          nextFocusAccessibilityIdentifier: selectedIndex.map {
-            "file-preview-source-comment-save-\($0)"
-          }
-            ?? "file-preview-source-comment-add"
+          nextFocusAccessibilityIdentifier: selectedID == nil ? "file-preview-source-comment-add"
+            : actions.canEdit ? selectedIndex.map { "file-preview-source-comment-save-\($0)" } : nil
         ) { close(true) }
-        FilePreviewSourceCommentButton(
-          title: selectedID == nil ? "Add" : "Save",
-          accessibilityIdentifier: selectedIndex.map { "file-preview-source-comment-save-\($0)" }
-            ?? "file-preview-source-comment-add",
-          accessibilityLabel: selectedID == nil ? "Add comment" : "Save \(spokenValue)"
-        ) { commit(hasMarkedText: hasMarkedText) }
+        if selectedID == nil || actions.canEdit {
+          FilePreviewSourceCommentButton(
+            title: selectedID == nil ? "Add" : "Save",
+            accessibilityIdentifier: selectedIndex.map { "file-preview-source-comment-save-\($0)" }
+              ?? "file-preview-source-comment-add",
+            accessibilityLabel: selectedID == nil ? "Add comment" : "Save \(spokenValue)"
+          ) { commit(hasMarkedText: hasMarkedText) }
+        }
       }
     }
+    .disabled(mutation != nil)
+    .onDisappear { mutation?.cancel() }
     .padding(12)
     .fixedSize(horizontal: false, vertical: true)
     .background(FilePreviewSourceCommentPanelAccessibilityView())
@@ -356,15 +364,16 @@ public struct FilePreviewSourceCommentsView: View {
   }
 
   private func commit(hasMarkedText: Bool) {
-    guard !hasMarkedText else { return }
-    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    guard !hasMarkedText, mutation == nil else { return }
+    let commentText = text
+    guard !commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       validationMessage = "Enter a comment."
       return
     }
     switch presentation {
     case .entry(let location, let entry):
-      handle(
-        actions.add(
+      perform {
+        await actions.add(
           FilePreviewSourceCommentAddRequest(
             workspaceTabID: workspaceTabID,
             paneContentID: paneContentID,
@@ -373,12 +382,13 @@ public struct FilePreviewSourceCommentsView: View {
             previewRequestID: previewRequestID,
             lineRange: entry.lineRange,
             selectedText: entry.selectedText,
-            commentText: text
-          )))
+            commentText: commentText
+          ))
+      }
     case .management:
-      guard let selectedID else { return }
-      handle(
-        actions.update(
+      guard actions.canEdit, let selectedID else { return }
+      perform {
+        await actions.update(
           FilePreviewSourceCommentEditRequest(
             workspaceTabID: workspaceTabID,
             paneContentID: paneContentID,
@@ -386,14 +396,15 @@ public struct FilePreviewSourceCommentsView: View {
             remoteTarget: remoteTarget,
             previewRequestID: previewRequestID,
             commentID: selectedID,
-            commentText: text
-          )))
+            commentText: commentText
+          ))
+      }
     }
   }
 
   private func delete(_ comment: ComposerSourceComment) {
-    handle(
-      actions.delete(
+    perform {
+      await actions.delete(
         FilePreviewSourceCommentDeleteRequest(
           workspaceTabID: workspaceTabID,
           paneContentID: paneContentID,
@@ -401,7 +412,18 @@ public struct FilePreviewSourceCommentsView: View {
             remoteTarget: remoteTarget,
             previewRequestID: previewRequestID,
           commentID: comment.id
-        )))
+        ))
+    }
+  }
+
+  private func perform(_ operation: @escaping @MainActor () async -> FilePreviewSourceCommentMutationResult) {
+    guard mutation == nil else { return }
+    mutation = Task {
+      let result = await operation()
+      guard !Task.isCancelled else { return }
+      mutation = nil
+      handle(result)
+    }
   }
 
   private func handle(_ result: FilePreviewSourceCommentMutationResult) {
@@ -413,6 +435,8 @@ public struct FilePreviewSourceCommentsView: View {
       validationMessage = "Enter a valid comment."
     case .stalePreview:
       validationMessage = "This source preview is no longer current."
+    case .failed:
+      validationMessage = "The comment could not be saved on the owning server."
     case .commentNotFound:
       validationMessage = "This comment is no longer available."
     }

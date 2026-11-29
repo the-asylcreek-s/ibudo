@@ -11,35 +11,31 @@ import XCTest
 
 @MainActor
 final class ComposerSourceCommentRuntimeTests: XCTestCase {
-  func testPaneRuntimeAddUpdateDeleteUsesExactTabPaneAndPathAndRefreshes() throws {
+  func testPaneRuntimeAddUpdateDeleteUsesExactTabPaneAndPathAndRefreshes() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
 
-    let addResult = fixture.actions.add(fixture.addRequest(commentText: "  explain this  "))
+    let addResult = await fixture.actions.add(fixture.addRequest(commentText: "  explain this  "))
 
     XCTAssertEqual(addResult, .updated)
     let added = try XCTUnwrap(fixture.comments.first)
     XCTAssertEqual(added.commentText, "explain this")
-    XCTAssertEqual(added.location, .local(fixture.location))
+    XCTAssertEqual(added.location, .ownerFile(fixture.location))
     XCTAssertEqual(added.lineRange, try ComposerSourceLineRange(startLine: 1, endLine: 2))
     XCTAssertEqual(added.selectedText, "first\nsecond")
 
-    XCTAssertEqual(
-      fixture.actions.update(
-        fixture.editRequest(id: added.id, commentText: "updated text")),
-      .updated
-    )
+    let edit = await fixture.actions.update(
+        fixture.editRequest(id: added.id, commentText: "updated text"))
+    XCTAssertEqual(edit, .updated)
     XCTAssertEqual(fixture.comments.first?.commentText, "updated text")
     XCTAssertEqual(fixture.comments.first?.selectedText, "first\nsecond")
 
-    XCTAssertEqual(
-      fixture.actions.delete(fixture.deleteRequest(id: added.id)),
-      .updated
-    )
+    let removal = await fixture.actions.delete(fixture.deleteRequest(id: added.id))
+    XCTAssertEqual(removal, .updated)
     XCTAssertTrue(fixture.comments.isEmpty)
     XCTAssertEqual(fixture.refreshCount, 3)
   }
 
-  func testPaneRuntimeRejectsMissingAndStaleTargetsWithoutMutationOrRefresh() throws {
+  func testPaneRuntimeRejectsMissingAndStaleTargetsWithoutMutationOrRefresh() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
     let replacement = try LocalFileLocation(path: fixture.directory.path + "/Replacement.swift")
     let missingPaneRequest = FilePreviewSourceCommentAddRequest(
@@ -51,58 +47,54 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       commentText: "comment"
     )
 
-    XCTAssertEqual(
-      fixture.actions.add(
-        fixture.addRequest(location: replacement, commentText: "stale path")),
-      .stalePreview
-    )
-    XCTAssertEqual(fixture.actions.add(missingPaneRequest), .stalePreview)
+    let staleAddition = await fixture.actions.add(
+        fixture.addRequest(location: replacement, commentText: "stale path"))
+    XCTAssertEqual(staleAddition, .stalePreview)
+    let missingAddition = await fixture.actions.add(missingPaneRequest)
+    XCTAssertEqual(missingAddition, .stalePreview)
     XCTAssertTrue(fixture.comments.isEmpty)
     XCTAssertEqual(fixture.refreshCount, 0)
     XCTAssertEqual(fixture.generatedIDCount, 0)
   }
 
-  func testPaneRuntimeRejectsAddUpdateDeleteAfterPaneReplacement() throws {
+  func testPaneRuntimeRejectsAddUpdateDeleteAfterPaneReplacement() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "original")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "original"))
+    XCTAssertEqual(addition, .updated)
     let comment = try XCTUnwrap(fixture.comments.first)
     try fixture.replacePreviewLocation(
       LocalFileLocation(path: fixture.directory.path + "/Replacement.swift")
     )
 
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "stale add")), .stalePreview)
-    XCTAssertEqual(
-      fixture.actions.update(fixture.editRequest(id: comment.id, commentText: "stale edit")),
-      .stalePreview
-    )
-    XCTAssertEqual(fixture.actions.delete(fixture.deleteRequest(id: comment.id)), .stalePreview)
+    let staleAddition = await fixture.actions.add(fixture.addRequest(commentText: "stale add"))
+    XCTAssertEqual(staleAddition, .stalePreview)
+    let staleEdit = await fixture.actions.update(fixture.editRequest(id: comment.id, commentText: "stale edit"))
+    XCTAssertEqual(staleEdit, .stalePreview)
+    let staleRemoval = await fixture.actions.delete(fixture.deleteRequest(id: comment.id))
+    XCTAssertEqual(staleRemoval, .stalePreview)
     XCTAssertEqual(fixture.comments, [comment])
     XCTAssertEqual(fixture.generatedIDCount, 1)
     XCTAssertEqual(fixture.refreshCount, 1)
   }
 
-  func testPaneRuntimeWhitespaceValidationDoesNotMutateOrRefresh() throws {
+  func testPaneRuntimeWhitespaceValidationDoesNotMutateOrRefresh() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
 
-    XCTAssertEqual(
-      fixture.actions.add(fixture.addRequest(commentText: " \n ")),
-      .invalidComment
-    )
+    let staleAddition = await fixture.actions.add(fixture.addRequest(commentText: " \n "))
+    XCTAssertEqual(staleAddition, .invalidComment)
     XCTAssertTrue(fixture.comments.isEmpty)
     XCTAssertEqual(fixture.refreshCount, 0)
   }
 
-  func testPaneRuntimeRoutineMutationsDoNotRecordActivityOrTraceContent() throws {
+  func testPaneRuntimeRoutineMutationsDoNotRecordActivityOrTraceContent() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
     let activityCount = try fixture.activityStore.recent(limit: 100).count
     let traceCount = fixture.traceLines.values.count
     let persistenceCount = fixture.persistenceScheduleCount
 
-    XCTAssertEqual(
-      fixture.actions.add(
-        fixture.addRequest(commentText: "private comment")),
-      .updated
-    )
+    let addition = await fixture.actions.add(
+        fixture.addRequest(commentText: "private comment"))
+    XCTAssertEqual(addition, .updated)
 
     XCTAssertEqual(try fixture.activityStore.recent(limit: 100).count, activityCount)
     XCTAssertEqual(fixture.traceLines.values.count, traceCount)
@@ -111,7 +103,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertFalse(fixture.traceLines.values.joined().contains("first\nsecond"))
   }
 
-  func testPaneProjectionsShareSameTabPathCommentsAndIsolateOtherTab() throws {
+  func testPaneProjectionsShareSameTabPathCommentsAndIsolateOtherTab() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
     let sameTabPane = try fixture.addSamePathPane()
     let other = try fixture.addOtherTabSamePathPane()
@@ -122,10 +114,8 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     ]
     XCTAssertTrue(initial.allSatisfy { $0?.composerDraft.sourceComments.isEmpty == true })
 
-    XCTAssertEqual(
-      fixture.actions.add(fixture.addRequest(commentText: "shared marker")),
-      .updated
-    )
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "shared marker"))
+    XCTAssertEqual(addition, .updated)
     XCTAssertEqual(
       fixture.projection.composerProjection(for: fixture.tabID)?.composerDraft.sourceComments.count,
       1
@@ -143,10 +133,11 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(fixture.refreshCount, 1)
   }
 
-  func testNativeRemoveAllClearsCommentsAndSendErrorThenRefreshesAfterUpdated() throws {
+  func testNativeRemoveAllClearsCommentsAndSendErrorThenRefreshesAfterUpdated() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "remove me")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "remove me"))
+    XCTAssertEqual(addition, .updated)
     _ = store.updateComposerDraftBody("preserve body", for: fixture.tabID)
     var presentation = try XCTUnwrap(
       store.tabs.first(where: { $0.id == fixture.tabID })?.composerState.presentation)
@@ -172,10 +163,11 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(refreshCount, 1)
   }
 
-  func testMainWindowRemoveAllClearsSendErrorAndRefreshesComposerAndMarkers() throws {
+  func testMainWindowRemoveAllClearsSendErrorAndRefreshesComposerAndMarkers() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "main comment")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "main comment"))
+    XCTAssertEqual(addition, .updated)
     XCTAssertEqual(
       store.updateComposerDraftBody("preserve body", for: fixture.tabID), .updated(fixture.tabID))
     let presentation = ComposerPresentationState(
@@ -220,9 +212,10 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(fixture.persistenceScheduleCount, persistenceCount)
   }
 
-  func testDetachedRemoveAllNeverFallsBackToMainSelectedTab() throws {
+  func testDetachedRemoveAllNeverFallsBackToMainSelectedTab() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "detached")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "detached"))
+    XCTAssertEqual(addition, .updated)
     let other = try fixture.addOtherTabSamePathPane()
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
     _ = store.addComposerSourceComment(try Self.comment(), for: other.tabID)
@@ -244,9 +237,10 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(refreshCount, 0)
   }
 
-  func testRenderedComposerModelsSwitchExactMainAndDetachedTabRows() throws {
+  func testRenderedComposerModelsSwitchExactMainAndDetachedTabRows() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "main row")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "main row"))
+    XCTAssertEqual(addition, .updated)
     let other = try fixture.addOtherTabSamePathPane()
     let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
     let detachedComment = try ComposerSourceComment(
@@ -272,9 +266,10 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(detached.workspaceTabID, other.tabID)
   }
 
-  func testStaleDetachedRemoveAllDoesNotMutateOrRefresh() throws {
+  func testStaleDetachedRemoveAllDoesNotMutateOrRefresh() async throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
-    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "preserve")), .updated)
+    let addition = await fixture.actions.add(fixture.addRequest(commentText: "preserve"))
+    XCTAssertEqual(addition, .updated)
     var refreshCount = 0
 
     removeAllNativeWorkspaceTabComposerSourceComments(

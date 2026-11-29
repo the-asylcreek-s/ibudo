@@ -34,8 +34,10 @@ final class ForwardedGitRuntime {
     server: server, gitCommandRunner: ServerGitCommandRunner(server: server),
     workspaceStore: { [workspaceStore] in workspaceStore },
     traceRecorder: trace, terminalRegistry: terminalRegistry,
-    currentTerminalContext: { [weak self] paneID, _ in
-      let terminal = self?.graph?.actionContext().lastTerminalLikePane
+    currentTerminalContext: { [weak self] paneID, tabID in
+      guard let graph = self?.graph else { return nil }
+      if let ssh = graph.liveSSHContext(paneID: paneID, tabID: tabID) { return ssh }
+      let terminal = graph.actionContext().lastTerminalLikePane
       return terminal?.id == paneID ? terminal?.resolvedTerminalContext : nil
     },
     isCurrent: { [weak self] in self?.isCurrent == true },
@@ -77,8 +79,9 @@ final class ForwardedGitRuntime {
       workspaceStore: workspaceStore, runtimeStore: handles, documentProviderFactory: nil,
       changesRuntimeDependencies: assembly.changesRuntimeDependencies,
       sessionPersistenceCoordinator: persistence,
-      bonsplitWorkspaceTabSurfaceRegistry: surfaces, supportsComposerComments: false,
+      bonsplitWorkspaceTabSurfaceRegistry: surfaces,
       refreshWorkspaceProjection: { [weak graph] in graph?.refreshGitProjection() })
+    coordinator.sharedComments = { [weak graph] tabID in graph?.sharedComposerComments(for: tabID) }
     coordinator.nativeConflictStore = store
     if graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true {
       coordinator.openNativeFilePreview = { [weak self] paneID, captured, _, path in
@@ -116,6 +119,14 @@ final class ForwardedGitRuntime {
     persistence = graph.sessionPersistenceCoordinator
     self.trace = trace
     server = ServerGitService(client: graph.serviceClient)
+    if graph.handshake.info.methods.contains("ssh.git.capabilities") {
+      let ssh = graph.managedSSHService
+      terminalRegistry.bindManagedSSHGitTransport { resource, sessionID, receipt in
+        ServerSSHGitTransport(
+          service: ssh, connection: ServerSSHGitConnection(resource: resource, sessionID: sessionID),
+          receipt: receipt)
+      }
+    }
     if ForwardedGitHubRuntime.supportsReads(graph.handshake) {
       github = ForwardedGitHubRuntime(
         graph: graph, server: server, store: store, runner: assembly.commandRunner,
@@ -129,6 +140,14 @@ final class ForwardedGitRuntime {
           captured.repositoryID, path: path, workspaceID: captured.workspaceID,
           tabID: captured.workspaceTabID)
       }
+    }
+    store.sidebarCommentOwner = { [weak self] context in
+      guard let self, isCurrent, let graph = self.graph,
+        let owner = workspaceStore.workspace(containingPaneContentID: context.sourcePaneContentID),
+        owner.workspaceID == context.workspaceID, owner.workspaceTabID == context.workspaceTabID,
+        let shared = graph.sharedComposerComments(for: context.workspaceTabID)
+      else { return nil }
+      return ChangesPaneCommentOwner(store: owner.tabStore, tabID: context.workspaceTabID, shared: shared)
     }
     store.branchPresentationHandler = { [weak self] presentation in
       guard let self, isCurrent else { return }

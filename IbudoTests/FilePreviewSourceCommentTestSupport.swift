@@ -9,7 +9,7 @@ import XCTest
 
 @MainActor
 extension FilePreviewSourceCommentTests {
-  func testHostedMarkerManagementEditsDeletesAndBlocksMarkedText() throws {
+  func testHostedMarkerManagementEditsDeletesAndBlocksMarkedText() async throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comments = try [
       sourceComment("first", location: location, start: 1, end: 2),
@@ -30,7 +30,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(editor.string, "duplicate")
     update(editor, text: "changed duplicate")
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
-    drain(hosted.host)
+    try await drainMutation(hosted.host) { !recorder.editRequests.isEmpty }
     XCTAssertEqual(recorder.editRequests.map(\.commentID), [comments[1].id])
     XCTAssertEqual(recorder.editRequests.map(\.commentText), ["changed duplicate"])
     XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
@@ -55,12 +55,12 @@ extension FilePreviewSourceCommentTests {
     drain(hosted.host)
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-2", in: hosted.host))
       .performClick(nil)
-    drain(hosted.host)
+    try await drainMutation(hosted.host) { !recorder.deleteRequests.isEmpty }
     XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comments[2].id])
     XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
   }
 
-  func testHostedTruncatedPreviewAddCapsDisplayedMultibyteSelection() throws {
+  func testHostedTruncatedPreviewAddCapsDisplayedMultibyteSelection() async throws {
     let location = try LocalFileLocation(path: "/repo/Large.swift", rootPath: "/repo")
     let selectedLine = String(repeating: "a", count: 65_535) + "🙂"
     let displayedText = selectedLine + "\nvisible tail"
@@ -87,7 +87,7 @@ extension FilePreviewSourceCommentTests {
         capturedRequest = addRequest
         storedComment = try? ComposerSourceComment(
           id: ComposerSourceCommentID("stored-comment"),
-          location: addRequest.location,
+          location: .init(capturing: addRequest.location),
           lineRange: addRequest.lineRange,
           selectedText: addRequest.selectedText,
           commentText: addRequest.commentText
@@ -137,7 +137,7 @@ extension FilePreviewSourceCommentTests {
     update(editor, text: "Review this boundary")
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: host))
       .performClick(nil)
-    drain(host)
+    try await drainMutation(host) { capturedRequest != nil }
 
     let submitted = try XCTUnwrap(capturedRequest)
     let stored = try XCTUnwrap(storedComment)
@@ -155,7 +155,7 @@ extension FilePreviewSourceCommentTests {
     )
     XCTAssertTrue(stored.selectedTextWasTruncated)
     XCTAssertEqual(stored.commentText, "Review this boundary")
-    XCTAssertEqual(stored.location, .local(location))
+    XCTAssertEqual(stored.location, .ownerFile(location))
     XCTAssertEqual(stored.lineRange, try lineRange(1, 1))
     XCTAssertEqual(dispatchRequestCount, 0)
     XCTAssertEqual(nativeSessionRequestCount, 0)
@@ -205,7 +205,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(activatedLines, [2])
   }
 
-  func testHostedAddAndSaveButtonsRespectLiveMarkedText() throws {
+  func testHostedAddAndSaveButtonsRespectLiveMarkedText() async throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let addRecorder = FilePreviewSourceCommentActionRecorder()
     let addPane = try hostPane(location: location, recorder: addRecorder)
@@ -231,7 +231,7 @@ extension FilePreviewSourceCommentTests {
     drain(addPane.host)
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: addPane.host))
       .performClick(nil)
-    drain(addPane.host)
+    try await drainMutation(addPane.host) { !addRecorder.addRequests.isEmpty }
     XCTAssertEqual(addRecorder.addRequests.count, 1)
     XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: addPane.host))
 
@@ -267,12 +267,12 @@ extension FilePreviewSourceCommentTests {
     drain(savePane.host)
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-save-0", in: savePane.host))
       .performClick(nil)
-    drain(savePane.host)
+    try await drainMutation(savePane.host) { !saveRecorder.editRequests.isEmpty }
     XCTAssertEqual(saveRecorder.editRequests.map(\.commentID), [comment.id])
     XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: savePane.host))
   }
 
-  func testHostedMarkerKeyboardAndAccessibilityActivationTransferEditorFocus() throws {
+  func testHostedMarkerKeyboardAndAccessibilityActivationTransferEditorFocus() async throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comment = try sourceComment("existing", location: location, start: 1, end: 2)
     for usesAccessibility in [false, true] {
@@ -292,7 +292,7 @@ extension FilePreviewSourceCommentTests {
       XCTAssertEqual(editor.string, "existing")
       try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-0", in: hosted.host))
         .accessibilityPerformPress()
-      drain(hosted.host)
+      try await drainMutation(hosted.host) { !recorder.deleteRequests.isEmpty }
       XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comment.id])
       XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     }
@@ -336,7 +336,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertTrue(selections.isEmpty)
   }
 
-  func testHostedDuplicateCommentsExposeDistinctSpokenActionsAndExactIDs() throws {
+  func testHostedDuplicateCommentsExposeDistinctSpokenActionsAndExactIDs() async throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comments = try ["duplicate-a", "duplicate-b"].map { id in
       try ComposerSourceComment(
@@ -363,6 +363,7 @@ extension FilePreviewSourceCommentTests {
       secondDelete.accessibilityLabel(),
       "Delete Comment 2 of 2, /repo/Source.swift, L1-L2, same comment")
     XCTAssertTrue(secondDelete.accessibilityPerformPress())
+    try await drainMutation(hosted.host) { !recorder.deleteRequests.isEmpty }
     XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comments[1].id])
   }
 

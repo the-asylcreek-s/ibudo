@@ -108,7 +108,7 @@ extension ChangesPaneRuntimeModel {
         captured.repositoryID == capturedRepositoryID,
         captured.capturedSource.acquisitionIdentity == context.capturedSource.acquisitionIdentity,
         captured.selectedFile == path.rawValue,
-        comment.remoteTarget == commentDependencies.commentTarget()
+        comment.matchesLiveRemoteTarget(commentDependencies.commentTarget())
       else { return nil }
       return provenance.contextLines
     }.max() ?? 3

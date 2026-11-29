@@ -143,14 +143,20 @@ enum RuntimeLaunchComposition {
         else { return "The Changes pane is no longer available." }
         return openGitFilePreview(captured.repositoryID, sourcePaneID, path, context)
       }
+      let localBinding = inputs.core.localBinding
+      if let localBinding {
+        runtime.configureSharedComposerComments(localBinding)
+      }
       runtime.gitFocusedRepoRuntimeStore.sidebarCommentOwner = { [weak runtime] context in
         guard let runtime,
           let owner = runtime.workspaceStore.workspace(
             containingPaneContentID: context.sourcePaneContentID),
           owner.workspaceTabID == context.workspaceTabID, owner.workspaceID == context.workspaceID
         else { return nil }
+        let shared = localBinding?.sharedComposerComments()
+        guard localBinding == nil || shared != nil else { return nil }
         return ChangesPaneCommentOwner(
-          store: owner.tabStore, tabID: context.workspaceTabID,
+          store: owner.tabStore, tabID: context.workspaceTabID, shared: shared,
           didMutate: { [weak runtime] in runtime?.workspaceProjectionInvalidationObserver?() })
       }
       runtimeSpan.finish(status: .succeeded)

@@ -7,7 +7,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension FilePreviewSourceCommentTests {
-  func testExistingCommentOpensFocusedEditorAndSaveCloses() throws {
+  func testExistingCommentOpensFocusedEditorAndSaveCloses() async throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     var closed = false
     let hosted = try hostCommentForm(texts: ["existing"], recorder: recorder) { _ in closed = true }
@@ -19,11 +19,12 @@ extension FilePreviewSourceCommentTests {
     update(editor, text: "revised")
     drain(hosted.host)
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
+    try await drainMutation(hosted.host) { !recorder.editRequests.isEmpty }
     XCTAssertEqual(recorder.editRequests.map(\.commentText), ["revised"])
     XCTAssertTrue(closed)
   }
 
-  func testOverlappingNavigationPreservesUnsavedEditAndSelectsCorrectComment() throws {
+  func testOverlappingNavigationPreservesUnsavedEditAndSelectsCorrectComment() async throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     let hosted = try hostCommentForm(texts: ["first", "second"], recorder: recorder)
     defer { hosted.window.orderOut(nil) }
@@ -53,11 +54,12 @@ extension FilePreviewSourceCommentTests {
     drain(hosted.host)
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-save-1", in: hosted.host))
       .performClick(nil)
+    try await drainMutation(hosted.host) { !recorder.editRequests.isEmpty }
     XCTAssertEqual(recorder.editRequests.map(\.commentID), [hosted.comments[1].id])
     XCTAssertEqual(recorder.editRequests.map(\.commentText), ["second revised"])
   }
 
-  func testOverlappingDotAndRailShowBothRangesAndOpenSelectedComment() throws {
+  func testOverlappingDotAndRailShowBothRangesAndOpenSelectedComment() async throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     let hosted = try hostCommentForm(
       texts: ["range comment", "single line comment"], recorder: recorder,
@@ -82,10 +84,11 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(dot.accessibilityValue() as? String, "Selected")
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-1", in: hosted.host))
       .performClick(nil)
+    try await drainMutation(hosted.host) { !recorder.deleteRequests.isEmpty }
     XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [hosted.comments[1].id])
   }
 
-  func testCancelDiscardsLocalEditAndDeleteTargetsSelectedComment() throws {
+  func testCancelDiscardsLocalEditAndDeleteTargetsSelectedComment() async throws {
     for deletes in [false, true] {
       let recorder = FilePreviewSourceCommentActionRecorder()
       var closed = false
@@ -103,6 +106,7 @@ extension FilePreviewSourceCommentTests {
         deletes
         ? "file-preview-source-comment-delete-1" : "file-preview-source-comment-edit-cancel-1"
       try XCTUnwrap(descendant(identifier: identifier, in: hosted.host)).performClick(nil)
+      if deletes { try await drainMutation(hosted.host) { closed } }
       XCTAssertTrue(closed)
       XCTAssertTrue(recorder.editRequests.isEmpty)
       XCTAssertEqual(

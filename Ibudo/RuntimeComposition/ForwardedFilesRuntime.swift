@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoTerminalRuntime
 import Observation
 import SwiftUI
 
@@ -30,6 +31,7 @@ final class ForwardedFilesRuntime {
   private weak var graph: ForwardedWorkspaceGraph?
   let tree: ForwardedFilesTree
   let previews: FilePreviewRuntimeStore
+  let commentBridge: FilePreviewSourceCommentRuntimeBridge
   private(set) var presentationGeneration = UUID()
   @ObservationIgnored private var previewTask: Task<Void, Never>?
   private var previewTabID: WorkspaceTabID?
@@ -42,6 +44,45 @@ final class ForwardedFilesRuntime {
     let service = ServerFilePreviewService(service: files)
     previews = FilePreviewRuntimeStore(
       loader: { await service.load($0) }, traceRecorder: nil)
+    commentBridge = FilePreviewSourceCommentRuntimeBridge(
+      workspaceStore: graph.workspaceStore, runtimeStore: previews, refreshWorkspaceProjection: {})
+    commentBridge.sharedComments = { [weak graph] tabID in
+      graph?.sharedComposerComments(for: tabID)
+    }
+    commentBridge.acceptsSource = { [weak self] tabID in
+      guard let self, supports(Self.previewMethods), let graph = self.graph else { return false }
+      return graph.workspaceStore.selectedTabStore.selectedTabID == tabID
+    }
+    previews.remoteRuntime = RemoteFilePreviewRuntime(
+      capture: { [weak self] location, target in
+        guard let self, let graph = self.graph, graph.servicesAvailable else { throw SSHRemoteFilesError.staleContext }
+        let registry = graph.terminalRuntimeRegistry
+        let source = try registry.captureRemoteResourceSource(target: target, root: location.rootPath)
+        let generation = presentationGeneration
+        return RemoteFilePreviewRuntime.Binding(
+          reader: { [weak self] request, rpc in
+            let current: @MainActor @Sendable (PaneContentID) -> UInt64? = { [weak self] paneID in
+              guard let self, let graph = self.graph, self.presentationGeneration == generation,
+                graph.isDisplayed, graph.servicesAvailable,
+                graph.workspaceStore.selectedWorkspaceID == request.identity.workspaceID,
+                let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == request.identity.tabID,
+                tab.focusState.selectedPaneContentID == paneID,
+                self.previews.model(for: paneID)?.accepts(request) == true
+              else { return nil }
+              return 0
+            }
+            guard let revision = current(request.identity.paneID)
+            else { throw SSHRemoteFilesError.staleContext }
+            return try await registry.readCapturedRemotePreview(target: target, request: rpc,
+              authorization: SSHCapturedPreviewReadAuthorization(
+                previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
+                sourceIdentity: source, focusRevision: revision, currentFocusRevision: current))
+          },
+          isCurrent: { [weak self] in
+            self?.presentationGeneration == generation && registry.isCurrentRemotePreviewSource(source)
+          })
+      },
+      restoredShellTarget: { _ in nil })
   }
 
   func supports(_ methods: Set<String>) -> Bool {
@@ -119,8 +160,51 @@ final class ForwardedFilesRuntime {
     guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
     else { return .unavailable(Self.unavailable) }
 
+    return openPreview(.local(ownedLocation), in: tab, graph: graph)
+  }
+
+  func liveCommentTarget(
+    _ comment: ComposerSourceComment, location: RemoteFileLocation, tabID: WorkspaceTabID
+  ) -> TerminalContextTarget? {
+    guard let graph, supports(Self.previewMethods),
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains(where: {
+        $0.id == location.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == location.launchIdentity
+      }) == true,
+      let target = graph.liveSSHContext(paneID: location.sourcePaneContentID, tabID: tabID)?.contextTarget,
+      comment.matchesLiveRemoteTarget(target),
+      (try? graph.terminalRuntimeRegistry.captureRemoteResourceSource(target: target, root: location.rootPath)) != nil
+    else { return nil }
+    return target
+  }
+
+  func openSSHComment(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> FilePreviewActionResult {
+    guard let graph, let location = comment.location.remote,
+      let target = liveCommentTarget(comment, location: location, tabID: tabID),
+      let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
+      let remoteRuntime = previews.remoteRuntime,
+      (try? remoteRuntime.bindComment(location, target: target)) != nil
+    else { return .unavailable(Self.unavailable) }
+    let result = openPreview(.remote(location), in: tab, graph: graph)
+    if case .succeeded = result {
+      graph.sessionPersistenceCoordinator.writeNow(reason: "composer.comment.open")
+      reconcile()
+      if let paneID = graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
+        let model = previews.model(for: paneID), case .failed = model.state {
+        Task { [weak self, weak model] in
+          guard let self, let model, previews.model(for: paneID) === model else { return }
+          _ = await previews.refresh(paneID: paneID)
+        }
+      }
+    }
+    return result
+  }
+
+  private func openPreview(
+    _ location: FilePreviewLocation, in tab: WorkspaceTabRecord, graph: ForwardedWorkspaceGraph
+  ) -> FilePreviewActionResult {
+    let tabID = tab.id
     let store = graph.workspaceStore.selectedTabStore
-    let previewContext = FilePreviewPaneContext(location: .local(ownedLocation))
+    let previewContext = FilePreviewPaneContext(location: location)
     let paneID: PaneContentID
     if let existing = tab.paneContents.first(where: {
       $0.filePreviewContext?.location.matchesSameFile(previewContext.location) == true
@@ -179,7 +263,9 @@ private struct ForwardedFilePreviewPane: View {
     {
       FilePreviewRuntimePaneBridge(
         request: request, runtimeStore: graph.files.previews,
-        composerProjection: { _ in nil }, sourceCommentActions: .unavailable,
+        composerProjection: graph.composerProjection(for:),
+        sourceCommentActions: graph.sharedComposerComments(for: request.workspaceTabID) == nil
+          ? .unavailable : graph.files.commentBridge.actions,
         allowsViewerPaths: false,
         dispatch: { graph.dispatch($0) })
     } else {

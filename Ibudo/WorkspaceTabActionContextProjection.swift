@@ -329,7 +329,7 @@ public final class WorkspaceTabActionContextProjection {
   public private(set) var viewMenuAvailabilityRevision = 0
   private var composerProjectionRevision = 0
   var composerCommentSourceIsAvailable: @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool = {
-    comment, _ in comment.location.remote == nil
+    comment, _ in comment.location.local != nil
   }
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
@@ -526,6 +526,13 @@ public final class WorkspaceTabActionContextProjection {
       workspace: workspace,
       terminalContextProviders: terminalContextProviders()
     )
+  }
+
+  func withComposerSourceAvailability(
+    _ sourceIsAvailable: @escaping @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool
+  ) -> Self {
+    composerCommentSourceIsAvailable = sourceIsAvailable
+    return self
   }
 
   public func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {

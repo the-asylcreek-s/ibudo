@@ -105,7 +105,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(gutter.markerGeometriesForTesting().map(\.id), [saved.id.rawValue])
   }
 
-  func testSavingEntryPreservesTheDragMarkerGeometry() throws {
+  func testSavingEntryPreservesTheDragMarkerGeometry() async throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let recorder = FilePreviewSourceCommentActionRecorder()
     let hosted = try hostPane(location: location, recorder: recorder)
@@ -115,11 +115,11 @@ extension FilePreviewSourceCommentTests {
     let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     update(editor, text: "keep this range")
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
-    drain(hosted.host)
+    try await drainMutation(hosted.host) { !recorder.addRequests.isEmpty }
     let added = try XCTUnwrap(recorder.addRequests.first)
     let comment = try ComposerSourceComment(
       id: ComposerSourceCommentID("saved-drag"),
-      location: added.location, lineRange: added.lineRange,
+      location: .init(capturing: added.location), lineRange: added.lineRange,
       selectedText: added.selectedText, commentText: added.commentText)
     let request = hosted.host.rootView.request
     hosted.host.rootView = FilePreviewPaneView(

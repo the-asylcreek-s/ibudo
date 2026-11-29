@@ -70,6 +70,7 @@ struct ComposerDiffSelectionSwiftPMTests {
       id: ComposerSourceCommentID("diff"), location: selection.location,
       lineRange: selection.lineRange, selectedText: String(repeating: "🙂", count: 20_000),
       commentText: " explain\nthis ", diffSide: selection.side)
+    #expect(comment.location == .ownerFile(try LocalFileLocation(path: "/repo/Old.swift", rootPath: "/repo")))
     #expect(comment.displayLabel == "Old.swift:old:L7-L8")
     #expect(comment.selectedText.utf8.count == 65_536 && comment.selectedTextWasTruncated)
     let edited = try comment.updatingCommentText("updated")
@@ -174,7 +175,7 @@ struct ComposerDiffSelectionSwiftPMTests {
       repositoryID: otherHost, remoteTarget: target) == nil)
     let reconnected = TerminalContextTarget(locality: .remote, paneContentID: "ssh-a",
       cwdSource: .sshRemote, path: "/", remoteConnectionGeneration: .init(),
-      remoteCapabilitySessionID: "session", remoteSession: nil, remoteTool: nil,
+      remoteCapabilitySessionID: "new-helper", remoteSession: nil, remoteTool: nil,
       registrationGeneration: nil, localToolInstanceID: nil)
     #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",
       repositoryID: repository, remoteTarget: reconnected) == nil)

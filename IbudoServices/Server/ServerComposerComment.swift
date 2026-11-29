@@ -13,7 +13,7 @@ public struct ServerComposerComment: Codable, Equatable, Sendable {
   public init(_ comment: ComposerSourceComment) throws {
     id = comment.id.rawValue
     switch comment.location {
-    case .local(let file):
+    case .local(let file), .ownerFile(let file):
       location = .ownerFile(file)
     case .remote(let file):
       guard let target = comment.remoteTarget else {
@@ -30,11 +30,11 @@ public struct ServerComposerComment: Codable, Equatable, Sendable {
   }
 
   public func sourceComment() throws -> ComposerSourceComment {
-    let file: FilePreviewLocation
+    let file: ComposerSourceLocation
     let target: TerminalContextTarget?
     switch location {
     case .ownerFile(let local):
-      file = .local(local)
+      file = .ownerFile(local)
       target = nil
     case .ssh(let remote, let sourceTarget):
       file = .remote(remote)

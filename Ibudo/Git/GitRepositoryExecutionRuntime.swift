@@ -621,11 +621,15 @@ final class GitRepositoryExecutionRuntime {
   }
 
   func commentBundle(for comment: ComposerSourceComment) -> GitRepositoryServiceBundle? {
-    guard let repository = comment.diffProvenance?.changesContext?.repositoryID,
-      let target = comment.remoteTarget
-    else { return nil }
-    return (Array(captured.values) + Array(focused.values)).first {
-      $0.repositoryID == repository && $0.receipt?.terminalTarget == target && isCurrent($0)
+    guard let context = comment.diffProvenance?.changesContext else { return nil }
+    if let ownerFile = comment.location.ownerFile {
+      guard context.repositoryID.endpoint == .local, ownerFile.rootPath == context.repoRoot else { return nil }
+      return captureSource(for: context)
+    }
+    guard let target = comment.remoteTarget else { return nil }
+    return ([focused[context.sourceWorkspaceTabID]].compactMap { $0 } + Array(captured.values)).first {
+      $0.repositoryID == context.repositoryID && $0.receipt?.terminalTarget.paneContentID == target.paneContentID
+        && isCurrent($0) && comment.matchesLiveRemoteTarget($0.receipt?.terminalTarget)
     }
   }
 

@@ -146,6 +146,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   private var pendingCommentReveals: [PaneContentID: ComposerSourceComment] = [:]
   private var pendingCapturedUserReadIntents: [PaneContentID: CapturedChangesUserReadIntent] = [:]
   private var isTerminating = false
+  var sharedComments: ((WorkspaceTabID) -> SharedComposerComments?)?
   private let supportsComposerComments: Bool
   private let refreshWorkspaceProjection: @MainActor () -> Void
 
@@ -511,8 +512,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
         let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
         tab.paneContents.contains(where: { $0.id == paneID && $0.changesContext == model.context })
       else { return nil }
+      let shared = self.sharedComments?(tabID)
+      guard self.sharedComments == nil || shared != nil else { return nil }
       return ChangesPaneCommentOwner(
-        store: owner.tabStore, tabID: tabID,
+        store: owner.tabStore, tabID: tabID, shared: shared,
         didMutate: self.refreshWorkspaceProjection)
     }
     guard let owner = model.commentOwner() else { return }

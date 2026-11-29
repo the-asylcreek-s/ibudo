@@ -1,4 +1,6 @@
 import AppKit
+import IbudoAppShell
+import IbudoServices
 import Foundation
 import IbudoCore
 import IbudoPaneRuntime
@@ -7,10 +9,33 @@ import IbudoPaneRuntime
 struct ChangesPaneCommentOwner {
   let store: WorkspaceTabStore
   let tabID: WorkspaceTabID
+  var shared: SharedComposerComments? = nil
   var didMutate: () -> Void = {}
 
   var comments: [ComposerSourceComment] {
     store.tabs.first(where: { $0.id == tabID })?.composerState.composerDraft.sourceComments ?? []
+  }
+
+  func add(_ comment: ComposerSourceComment) async -> FilePreviewSourceCommentMutationResult {
+    if let shared {
+      do {
+        try await shared.add(comment, tabID: tabID)
+        return .updated
+      } catch { return .failed }
+    }
+    return store.addComposerSourceComment(comment, for: tabID) == .updated(tabID)
+      ? .updated : .stalePreview
+  }
+
+  func remove(_ id: ComposerSourceCommentID) async -> FilePreviewSourceCommentMutationResult {
+    if let shared {
+      do {
+        try await shared.remove(ids: [id], tabID: tabID)
+        return .updated
+      } catch { return .failed }
+    }
+    return store.removeComposerSourceComment(id, for: tabID) == .updated(tabID)
+      ? .updated : .commentNotFound
   }
 }
 
@@ -31,10 +56,14 @@ extension ChangesPaneRuntimeModel {
   func revealComposerComment(_ comment: ComposerSourceComment) {
     guard let captured = comment.diffProvenance?.changesContext,
       captured.repositoryID == context.repositoryID,
-      comment.remoteTarget == commentDependencies.commentTarget(), commentDependencies.commentSourceIsCurrent(),
       captured.capturedSource.acquisitionIdentity == context.capturedSource.acquisitionIdentity,
       let path = captured.selectedFile
     else { return }
+    if lastSafeDocument != nil {
+      guard commentDependencies.commentSourceIsCurrent(),
+        comment.matchesLiveRemoteTarget(commentDependencies.commentTarget())
+      else { return }
+    }
     activateFile(path, commentID: comment.id)
     if (comment.diffProvenance?.contextLines ?? 3) > 3, let relativePath = RepositoryRelativePath(rawValue: path) {
       _ = requestFileDiff(relativePath, revealContext: true)
@@ -86,6 +115,11 @@ extension ChangesPaneRuntimeModel {
             lane: file.lane, changesContext: context.replacingSelectedFile(file.displayPath)),
           remoteTarget: commentDependencies.commentTarget())
       else { return false }
+      if owner.shared != nil {
+        return enqueueSharedCommentMutation(intent.mutationID, identity: identity, owner: owner) {
+          await owner.add(comment)
+        }
+      }
       if let existing = owner.comments.first(where: { $0.id == comment.id }) {
         return existing == comment
       }
@@ -96,9 +130,9 @@ extension ChangesPaneRuntimeModel {
 
   func updateComment(_ intent: DiffCommentUpdateIntent, identity: DiffRendererIdentity) -> Bool {
     mutateComment(mutationID: intent.mutationID, identity: identity) { owner, document in
-      guard let comment = currentComment(intent.commentID, owner: owner, document: document) else {
-        return false
-      }
+      guard owner.shared == nil,
+        let comment = currentComment(intent.commentID, owner: owner, document: document)
+      else { return false }
       return owner.store.updateComposerSourceComment(
         comment.id, commentText: intent.commentText, for: owner.tabID)
         == .updated(owner.tabID)
@@ -109,6 +143,11 @@ extension ChangesPaneRuntimeModel {
     mutateComment(mutationID: intent.mutationID, identity: identity) { owner, document in
       guard let comment = currentComment(intent.commentID, owner: owner, document: document) else {
         return false
+      }
+      if owner.shared != nil {
+        return enqueueSharedCommentMutation(intent.mutationID, identity: identity, owner: owner) {
+          await owner.remove(comment.id)
+        }
       }
       return owner.store.removeComposerSourceComment(comment.id, for: owner.tabID)
         == .updated(owner.tabID)
@@ -136,7 +175,7 @@ extension ChangesPaneRuntimeModel {
 
   private func mutateComment(
     mutationID: String, identity: DiffRendererIdentity,
-    mutation: (ChangesPaneCommentOwner, DiffDocument) -> Bool
+    mutation: (ChangesPaneCommentOwner, DiffDocument) -> Bool?
   ) -> Bool {
     guard ownsPresentation(identity: identity) else { return false }
     if commentDependencies.commentSourceIsCurrent(),
@@ -146,11 +185,31 @@ extension ChangesPaneRuntimeModel {
     }
     var succeeded = false
     if commentDependencies.commentSourceIsCurrent(), [.ready, .pending, .refreshing].contains(presentationState), let owner = commentOwner(), let document = lastSafeDocument {
-      succeeded = mutation(owner, document)
+      guard let result = mutation(owner, document) else { return true }
+      succeeded = result
       if succeeded { owner.didMutate() }
     }
     commentMutationResult = DiffCommentMutationResult(mutationID: mutationID, succeeded: succeeded)
     synchronizeCurrentPresentation()
     return succeeded
+  }
+
+  private func enqueueSharedCommentMutation(
+    _ mutationID: String, identity: DiffRendererIdentity, owner: ChangesPaneCommentOwner,
+    operation: @escaping @MainActor () async -> FilePreviewSourceCommentMutationResult
+  ) -> Bool? {
+    guard pendingSharedCommentMutations.insert(mutationID).inserted else { return nil }
+    Task { [weak self] in
+      guard let self else { return }
+      defer { pendingSharedCommentMutations.remove(mutationID) }
+      guard ownsPresentation(identity: identity), commentDependencies.commentSourceIsCurrent(),
+        let current = commentOwner(), current.store === owner.store, current.tabID == owner.tabID
+      else { return }
+      let result = await operation()
+      guard ownsPresentation(identity: identity) else { return }
+      commentMutationResult = DiffCommentMutationResult(mutationID: mutationID, succeeded: result == .updated)
+      synchronizeCurrentPresentation()
+    }
+    return nil
   }
 }

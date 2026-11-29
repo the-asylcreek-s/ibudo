@@ -9,6 +9,8 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
+  private(set) var composerAdds: [ServerComposerComment] = []
+  private(set) var composerRemovals: [[String]] = []
   private(set) var requests: [String] = []
   var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
   var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
@@ -75,6 +77,24 @@ actor FilesOwnerFixture: ServerServiceTransport {
     requests.append(method)
     if method.hasPrefix("tools.") {
       return try exchangeTool(method, call: call)
+    }
+    if method == "composer.add" || method == "composer.remove" {
+      let owner = try XCTUnwrap(call["identity"] as? [String: String])
+      XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
+      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+      XCTAssertEqual(payload["workspaceTabID"] as? String, "files-tab")
+      if method == "composer.add" {
+        let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
+        composerAdds.append(try JSONDecoder().decode(ServerComposerComment.self, from: data))
+      } else {
+        composerRemovals.append(try XCTUnwrap(payload["commentIDs"] as? [String]))
+      }
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service", "service": [
+          "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+          "result": ["changed": true], "identity": owner,
+        ],
+      ])
     }
     guard method.hasPrefix("files.") else {
       return try await session.exchange(request, timeout: timeout)

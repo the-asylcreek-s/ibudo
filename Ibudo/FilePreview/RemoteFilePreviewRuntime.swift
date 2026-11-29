@@ -48,6 +48,13 @@ final class RemoteFilePreviewRuntime {
     readers[location] = (target, try capture(location, target))
   }
 
+  func bindComment(_ location: RemoteFileLocation, target: TerminalContextTarget) throws {
+    if commentTarget(for: location) == target { return }
+    let binding = try capture(location, target)
+    guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
+    readers[location] = (target, binding)
+  }
+
   func retainLocations(_ locations: Set<RemoteFileLocation>) {
     readers = readers.filter { locations.contains($0.key) }
   }

@@ -26,7 +26,7 @@ final class ServerComposerServiceTests: XCTestCase {
     }
 
     let local = try JSONDecoder().decode(ServerComposerComment.self, from: Data(ownerFixture.utf8))
-    XCTAssertEqual(try local.sourceComment().location.local?.path, "/repo/a.txt")
+    XCTAssertEqual(try local.sourceComment().location.ownerFile?.path, "/repo/a.txt")
     XCTAssertTrue(try local.sourceComment().selectedTextWasTruncated)
     XCTAssertEqual(try local.sourceComment().diffProvenance?.lane, .unstaged)
 
@@ -44,7 +44,7 @@ final class ServerComposerServiceTests: XCTestCase {
       repoRoot: "/repo", sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "pane", selectedFile: "a.txt")
     let comment = try ComposerSourceComment(
-      id: .init(base.id), location: try XCTUnwrap(base.sourceComment().location.local),
+      id: .init(base.id), location: .ownerFile(try XCTUnwrap(base.sourceComment().location.ownerFile)),
       lineRange: base.lineRange, selectedText: base.selectedText, commentText: base.commentText,
       diffSide: .new,
       diffProvenance: .init(

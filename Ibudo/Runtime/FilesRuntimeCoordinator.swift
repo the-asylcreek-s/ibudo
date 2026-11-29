@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 @_spi(WorkspaceLifecycle) import IbudoPaneRuntime
 import SwiftUI
+import IbudoServices
 
 @MainActor
 final class FilesRuntimeCoordinator {
@@ -50,6 +51,10 @@ final class FilesRuntimeCoordinator {
       refreshWorkspaceProjection: refreshWorkspaceProjection,
       sourceCommentIDGenerator: sourceCommentIDGenerator
     )
+  }
+
+  func configureSharedComments(_ provider: @escaping () -> SharedComposerComments?) {
+    sourceCommentRuntimeBridge.sharedComments = { _ in provider() }
   }
 
   func reconcileFilePreviewRuntimes(
@@ -435,6 +440,8 @@ final class FilesRuntimeCoordinator {
 
 @MainActor
 final class FilePreviewSourceCommentRuntimeBridge {
+  var sharedComments: ((WorkspaceTabID) -> SharedComposerComments?)?
+  var acceptsSource: (WorkspaceTabID) -> Bool = { _ in true }
   private let runtimeStore: FilePreviewRuntimeStore?
   private let workspaceStore: WorkspaceStore
   private let refreshWorkspaceProjection: @MainActor () -> Void
@@ -456,7 +463,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
 
   func addSourceComment(
     _ request: FilePreviewSourceCommentAddRequest
-  ) -> FilePreviewSourceCommentMutationResult {
+  ) async -> FilePreviewSourceCommentMutationResult {
     guard !request.commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return .invalidComment
     }
@@ -471,7 +478,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
     else {
       return .stalePreview
     }
-    if request.location.remote != nil {
+    if sharedComments != nil || request.location.remote != nil {
       guard let model = runtimeStore?.model(for: request.paneContentID),
         case .text(let content) = model.content,
         IbudoAppShell.FilePreviewTextContent(text: content.text).selectedText(in: request.lineRange)
@@ -482,7 +489,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
     do {
       comment = try ComposerSourceComment(
         id: sourceCommentIDGenerator(),
-        location: request.location,
+        location: .init(capturing: request.location),
         lineRange: request.lineRange,
         selectedText: request.selectedText,
         commentText: request.commentText,
@@ -491,6 +498,13 @@ final class FilePreviewSourceCommentRuntimeBridge {
     } catch {
       return .invalidComment
     }
+    if let sharedComments {
+      guard let comments = sharedComments(request.workspaceTabID) else { return .stalePreview }
+      do {
+        try await comments.add(comment, tabID: request.workspaceTabID)
+        return .updated
+      } catch { return .failed }
+    }
     return publish(
       tabStore.addComposerSourceComment(comment, for: request.workspaceTabID))
   }
@@ -498,6 +512,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
   func updateSourceComment(
     _ request: FilePreviewSourceCommentEditRequest
   ) -> FilePreviewSourceCommentMutationResult {
+    guard sharedComments == nil else { return .stalePreview }
     guard !request.commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return .invalidComment
     }
@@ -533,7 +548,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
 
   func deleteSourceComment(
     _ request: FilePreviewSourceCommentDeleteRequest
-  ) -> FilePreviewSourceCommentMutationResult {
+  ) async -> FilePreviewSourceCommentMutationResult {
     guard
       let tabStore = currentPreviewTabStore(
         workspaceTabID: request.workspaceTabID,
@@ -556,15 +571,23 @@ final class FilePreviewSourceCommentRuntimeBridge {
     else {
       return .commentNotFound
     }
+    if let sharedComments {
+      guard let comments = sharedComments(request.workspaceTabID) else { return .stalePreview }
+      do {
+        try await comments.remove(ids: [request.commentID], tabID: request.workspaceTabID)
+        return .updated
+      } catch { return .failed }
+    }
     return publish(
       tabStore.removeComposerSourceComment(request.commentID, for: request.workspaceTabID))
   }
 
   var actions: FilePreviewSourceCommentActions {
     FilePreviewSourceCommentActions(
-      add: { [weak self] in self?.addSourceComment($0) ?? .stalePreview },
+      add: { [weak self] in await self?.addSourceComment($0) ?? .stalePreview },
       update: { [weak self] in self?.updateSourceComment($0) ?? .stalePreview },
-      delete: { [weak self] in self?.deleteSourceComment($0) ?? .stalePreview }
+      delete: { [weak self] in await self?.deleteSourceComment($0) ?? .stalePreview },
+      canEdit: sharedComments == nil
     )
   }
 
@@ -574,21 +597,26 @@ final class FilePreviewSourceCommentRuntimeBridge {
     location: FilePreviewLocation,
     remoteTarget: TerminalContextTarget?, previewRequestID: String?
   ) -> WorkspaceTabStore? {
-    guard let owner = workspaceStore.workspace(containingTabID: workspaceTabID),
+    guard acceptsSource(workspaceTabID),
+      let owner = workspaceStore.workspace(containingTabID: workspaceTabID),
       let tab = owner.tabStore.tabs.first(where: { $0.id == workspaceTabID }),
       let pane = tab.paneContents.first(where: { $0.id == paneContentID }),
       pane.kind == .filePreview,
-      pane.filePreviewContext?.location.matchesSameFile(location) == true
+      let paneLocation = pane.filePreviewContext?.location, paneLocation.matchesSameFile(location)
     else {
       return nil
+    }
+    if sharedComments != nil || location.remote != nil {
+      guard paneLocation == location, let model = runtimeStore?.model(for: paneContentID), !model.isClosed,
+        model.context.location == location,
+        previewRequestID != nil, model.currentRequestID == previewRequestID,
+        case .ready(.text, _) = model.state
+      else { return nil }
     }
     if let remote = location.remote {
       guard let remoteTarget,
         tab.paneContents.contains(where: { $0.id == remote.sourcePaneContentID && $0.kind == .sshTerminal }),
-        runtimeStore?.remoteRuntime?.commentTarget(for: remote) == remoteTarget,
-        let model = runtimeStore?.model(for: paneContentID), !model.isClosed,
-        previewRequestID != nil, model.currentRequestID == previewRequestID,
-        case .ready(.text, _) = model.state
+        runtimeStore?.remoteRuntime?.commentTarget(for: remote) == remoteTarget
       else { return nil }
     }
     return owner.tabStore
@@ -603,7 +631,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
   ) -> Bool {
     tabStore.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.contains {
-        $0.id == commentID && $0.location.matchesSameFile(location) && $0.remoteTarget == remoteTarget
+        $0.id == commentID && $0.diffSide == nil && $0.location.matchesPreview(location)
+          && $0.matchesLiveRemoteTarget(remoteTarget)
       } == true
   }
 

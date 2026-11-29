@@ -50,9 +50,12 @@ enum ComposerActionReporting {
     ]
     if case .string(let id)? = request.payload["comment_id"],
       let comment = draft.sourceComments.first(where: { $0.id.rawValue == id }) {
-      attributes["composer.source_kind"] = .string(
-        comment.diffSide != nil ? (comment.location.remote == nil ? "local_diff" : "remote_diff")
-          : (comment.location.remote == nil ? "local_file" : "remote_file"))
+      let kind: String = switch comment.location {
+      case .ownerFile: "owner"
+      case .local: "local"
+      case .remote: "remote"
+      }
+      attributes["composer.source_kind"] = .string(kind + (comment.diffSide == nil ? "_file" : "_diff"))
     } else {
       attributes["composer.source_kind"] = .string(request.id.rawValue.hasPrefix("composer.comment.") ? "unavailable" : "draft")
     }

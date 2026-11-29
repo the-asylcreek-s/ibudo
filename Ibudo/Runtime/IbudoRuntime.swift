@@ -579,6 +579,11 @@ extension IbudoRuntime {
     )
   }
 
+  func configureSharedComposerComments(_ binding: ManagedSSHServerBootstrap) {
+    filesRuntimeCoordinator.configureSharedComments(binding.sharedComposerComments)
+    diffRuntimeCoordinator.sharedComments = { _ in binding.sharedComposerComments() }
+  }
+
   func reconcileFileTreeRuntimes() async {
     await terminalToolRuntimeCoordinator.preparePanelContext()
     await filesRuntimeCoordinator.reconcileFileTreeRuntimes(

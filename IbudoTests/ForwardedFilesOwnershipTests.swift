@@ -62,6 +62,63 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerRequests, 0)
   }
 
+  func testOwnerFileCommentCaptureRevealAndRemoveUseForwardedFiles() async throws {
+    let path = "/repo/README.md"
+    let snapshot = ServerSessionSnapshot(rows: try Self.workspaceRows())
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", snapshot), .mutation("open"), .mutation("reopen")],
+      files: [path: "owner contents"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
+    let (local, graph) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: Self.fileMethods.union(["composer.add", "composer.remove"]))
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Owner preview did not open") }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: pane.id)?.content else { return false }
+      return content.text == "owner contents"
+    }
+    let location = try XCTUnwrap(pane.filePreviewContext?.location)
+    let bridge = graph.files.commentBridge
+    let add = FilePreviewSourceCommentAddRequest(
+      workspaceTabID: tabID, paneContentID: pane.id, location: location,
+      previewRequestID: graph.files.previews.model(for: pane.id)?.currentRequestID,
+      lineRange: try .init(startLine: 1, endLine: 1), selectedText: "owner contents", commentText: "Review")
+    let added = await bridge.addSourceComment(add)
+    XCTAssertEqual(added, .updated)
+    let wireComments = await owner.composerAdds
+    let comment = try XCTUnwrap(wireComments.first).sourceComment()
+    XCTAssertEqual(comment.location, .ownerFile(try XCTUnwrap(location.local)))
+    XCTAssertEqual(comment.selectedText, "owner contents")
+    XCTAssertTrue(store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
+
+    _ = store.addComposerSourceComment(comment, for: tabID)
+    _ = store.closePaneContent(pane.id, in: tabID)
+    let stale = await bridge.addSourceComment(add)
+    XCTAssertEqual(stale, .stalePreview)
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+    let revealed = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertNotEqual(revealed.id, pane.id)
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: revealed.id)?.content else { return false }
+      return content.text == "owner contents"
+    }
+    let removed = await bridge.deleteSourceComment(.init(
+      workspaceTabID: tabID, paneContentID: revealed.id, location: location,
+      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID, commentID: comment.id))
+    XCTAssertEqual(removed, .updated)
+    let removals = await owner.composerRemovals
+    XCTAssertEqual(removals, [[comment.id.rawValue]])
+    let viewerRequests = await viewer.requests
+    XCTAssertFalse(viewerRequests.contains { $0.hasPrefix("composer.") || $0.hasPrefix("files.") })
+    local.remoteServers.activateLocal()
+    XCTAssertNotEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+  }
+
   func testRemoteFilesIgnoreTheViewerDecoy() async throws {
     let rows = try Self.workspaceRows()
     let root = "/Users/asyl/ibd5-fixture/repo"

@@ -5,7 +5,7 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
@@ -100,7 +100,9 @@ final class ForwardedWorkspaceGraph {
     workspaceSwitcherModelProvider: { [workspaceStore] in workspaceStore.workspaceSwitcherModel() },
     dispatchAction: { [weak self] request, confirmation in
       self?.dispatch(request, confirmation: confirmation) ?? .unavailable(Self.offlineAction)
-    })
+    }).withComposerSourceAvailability { [weak self] comment, tabID in
+      self?.composerCommentSourceIsAvailable(comment, tabID: tabID) == true
+    }
 
   private lazy var runtimeAccess = WorkspaceRuntimeAccess(
     workspaceStore: workspaceStore, bonsplitSurfaceRegistry: surfaceRegistry,
@@ -323,6 +325,36 @@ final class ForwardedWorkspaceGraph {
     }
     context = tools.resolve(context)
     return git?.coordinator.actionContextWithRepoContext(context) ?? context
+  }
+
+  func liveSSHContext(paneID: PaneContentID, tabID: WorkspaceTabID) -> ResolvedTerminalContextSnapshot? {
+    guard isDisplayed, servicesAvailable, workspaceStore.selectedTabStore.selectedTabID == tabID,
+      let tab = workspaceStore.selectedTabStore.selectedTab,
+      let pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .sshTerminal }),
+      let capability = terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID),
+      capability.state == .ready, capability.sessionID == pane.sshTerminalContext?.remoteCapabilitySessionID
+    else { return nil }
+    var providers = TerminalContextProviderStore()
+    providers.recordRemoteToolProvider(terminalRuntimeRegistry.remoteToolSnapshot(for: paneID), for: paneID)
+    return TerminalContextResolver.resolve(
+      pane: pane, workspaceID: workspaceStore.selectedWorkspaceID,
+      workspaceTabID: tabID, providers: providers.snapshot(), now: Date())
+  }
+
+  var composerService: ServerComposerService {
+    ServerComposerService(client: serviceClient, identity: handshake.cursor.identity)
+  }
+
+  func sharedComposerComments(for tabID: WorkspaceTabID) -> SharedComposerComments? {
+    guard isDisplayed, servicesAvailable, workspaceStore.selectedTabStore.selectedTabID == tabID,
+      ["composer.add", "composer.remove"].allSatisfy(handshake.info.methods.contains)
+    else { return nil }
+    return SharedComposerComments(service: composerService)
+  }
+
+  func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {
+    guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID else { return nil }
+    return projection.composerProjection(for: tabID)
   }
 
   func tabStoreForGit(_ id: WorkspaceTabID) -> WorkspaceTabStore? {

@@ -30,6 +30,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   @Published var lastSafeDocument: DiffDocument?
   var commentOwner: () -> ChangesPaneCommentOwner? = { nil }
   var cancelCommentObservation: (() -> Void)?
+  var pendingSharedCommentMutations: Set<String> = []
   var commentMutationResult: DiffCommentMutationResult?
   var isCommentEditorFocused = false
   @Published var inlineFailure: ChangesPaneInlineFailure?

@@ -29,6 +29,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   func requireConcurrentGitHubHTTP() { requireConcurrentHTTP = true }
   func seedRecovery() { recoveryPending = true }
   func finishRecovery() { recoveryPending = false }
+  private(set) var composerAdds: [ServerComposerComment] = []
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
@@ -134,9 +135,15 @@ actor GitOwnerFixture: ServerServiceTransport {
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ] : []) + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
+        ] : []) + ["composer.add", "composer.remove"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
         "hostDefaults": true,
       ]
+    case "composer.add":
+      XCTAssertEqual(frame["identity"] as? [String: String], ["serverID": identity.serverID, "epoch": identity.epoch])
+      XCTAssertEqual(payload["workspaceTabID"] as? String, "tab-a")
+      let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
+      composerAdds.append(try JSONDecoder().decode(ServerComposerComment.self, from: data))
+      result = ["changed": true]
     case "files.stat", "files.read":
       fileRequests.append(method)
       XCTAssertEqual(

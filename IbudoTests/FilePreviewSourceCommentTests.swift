@@ -527,7 +527,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     XCTAssertEqual(commitCount, 0)
   }
 
-  func testHostedEntryValidationAndExplicitDismissalRestoreFocus() throws {
+  func testHostedEntryValidationAndExplicitDismissalRestoreFocus() async throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let hosted = try hostPane(location: location, recorder: recorder)
@@ -554,7 +554,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     update(editor, text: "typed comment")
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: hosted.host))
       .performClick(nil)
-    drain(hosted.host)
+    try await drainMutation(hosted.host) { !recorder.addRequests.isEmpty }
     XCTAssertEqual(recorder.addRequests.map(\.commentText), ["typed comment"])
     XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     XCTAssertTrue(hosted.window.firstResponder === sourceTextView)
@@ -585,7 +585,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     XCTAssertNotNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
   }
 
-  func testHostedStaleMutationAndSourceReplacementDoNotRestoreOldSourceFocus() throws {
+  func testHostedStaleMutationAndSourceReplacementDoNotRestoreOldSourceFocus() async throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     recorder.addResult = .stalePreview
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
@@ -598,7 +598,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     update(editor, text: "stale comment")
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: hosted.host))
       .performClick(nil)
-    drain(hosted.host)
+    try await drainMutation(hosted.host) { !recorder.addRequests.isEmpty }
     XCTAssertTrue(editor.window?.firstResponder === editor)
     XCTAssertFalse(hosted.window.firstResponder === oldSource)
     XCTAssertNotNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
@@ -816,6 +816,14 @@ final class FilePreviewSourceCommentTests: XCTestCase {
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       view.layoutSubtreeIfNeeded()
     }
+  }
+
+  func drainMutation(_ view: NSView, until submitted: @escaping () -> Bool) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while !submitted(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    drain(view)
   }
 
   func descendant<View: NSView>(
