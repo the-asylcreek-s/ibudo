@@ -15,7 +15,7 @@ enum ToolOpenRuntime {
   static func claim(
     service: ServerToolOpenService, tabID: WorkspaceTabID,
     isShowing: @escaping @MainActor () -> Bool,
-    open: @escaping @MainActor (ServerToolOpenService.Request) async -> String?
+    open: @escaping @MainActor (ServerToolOpenService.Request, Int64) async -> String?
   ) async {
     while !Task.isCancelled, isShowing() {
       do {
@@ -24,10 +24,8 @@ enum ToolOpenRuntime {
         let failure: String?
         if Task.isCancelled || !isShowing() || request.workspaceTabID != tabID.rawValue {
           failure = "the Ibudo tab is no longer showing"
-        } else if let deadline = claim.expiresAtUnixMs,
-          Date().timeIntervalSince1970 * 1_000 < Double(deadline)
-        {
-          failure = await open(request)
+        } else if let deadline = claim.expiresAtUnixMs, isBeforeDeadline(deadline) {
+          failure = await open(request, deadline)
         } else {
           failure = "the Ibudo open claim expired"
         }
@@ -67,7 +65,40 @@ enum ToolOpenRuntime {
     return pane
   }
 
-  static func fileAction(_ request: ServerToolOpenService.Request) -> ActionRequest {
+  private static func isBeforeDeadline(_ deadline: Int64) -> Bool {
+    Date().timeIntervalSince1970 * 1_000 < Double(deadline)
+  }
+
+  static func refusal(_ reason: String) -> ActionDispatchResult {
+    .unavailable(ActionUnavailable(reason: reason, diagnosticCode: "tool_open_unavailable"))
+  }
+
+  static func openAndSave(
+    _ request: ServerToolOpenService.Request, deadline: Int64,
+    persistence: SessionPersistenceCoordinator, context: ActionContextSnapshot,
+    perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  ) async -> String? {
+    return await withCheckedContinuation { continuation in
+      _ = persistence.dispatchLayoutAction(
+        fileAction(request), context: context, onComplete: { result, saved in
+          let failure: String?
+          switch result {
+          case .succeeded: failure = saved ? nil : "Ibudo could not save the file preview"
+          case .unavailable(let reason): failure = reason.reason
+          case .failed, .requiresConfirmation: failure = "Ibudo could not open the file preview"
+          }
+          continuation.resume(returning: failure)
+        }
+      ) { action, context in
+        guard SessionPersistenceCoordinator.isReplayingAction || isBeforeDeadline(deadline) else {
+          return refusal("the Ibudo open claim expired")
+        }
+        return perform(action, context)
+      }
+    }
+  }
+
+  private static func fileAction(_ request: ServerToolOpenService.Request) -> ActionRequest {
     ActionRequest(
       id: "file_preview.open",
       payload: [
@@ -94,34 +125,37 @@ extension IbudoRuntime {
   ) async {
     guard let service = localToolOpenService else { return }
     await ToolOpenRuntime.claim(service: service, tabID: tabID, isShowing: isShowing) {
-      [weak self] request in
-      guard let self, let pane = ToolOpenRuntime.source(request, in: workspaceStore),
-        let context = actionContext(tabID: tabID)
-      else { return "the Neovim source pane is no longer available" }
+      [weak self] request, deadline in
+      guard let self, let context = actionContext(tabID: tabID) else {
+        return "the Neovim source pane is no longer available"
+      }
       guard let persistence = sessionPersistenceCoordinator else {
         return "Ibudo could not save the file preview"
       }
-      let action = ToolOpenRuntime.fileAction(request)
-      let failure: String? = persistence.withActionMediatedObservationSuppression(for: action) {
+      return await ToolOpenRuntime.openAndSave(
+        request, deadline: deadline, persistence: persistence, context: context
+      ) { action, context in
+        guard let pane = ToolOpenRuntime.source(request, in: self.workspaceStore) else {
+          return ToolOpenRuntime.refusal("the Neovim source pane is no longer available")
+        }
         if let resource = request.sshResource {
           guard let sessionID = request.sshSessionID,
-            terminalRuntimeRegistry.managedSSHResource(for: pane.id) == resource,
-            let capability = terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
+            self.terminalRuntimeRegistry.managedSSHResource(for: pane.id) == resource,
+            let capability = self.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
             capability.state == .ready, capability.sessionID == sessionID,
             let identity = pane.sshTerminalContext?.launchIdentity,
             let location = try? RemoteFileLocation(
               sourcePaneContentID: pane.id, launchIdentity: identity,
               rootPath: request.rootPath, path: request.path)
-          else { return "the SSH file context changed" }
-          if openToolSSHPreview?(location, context) == .succeeded { return nil }
-        } else if case .succeeded = openToolLocalPreview?.open(action, context) {
-          return nil
+          else { return ToolOpenRuntime.refusal("the SSH file context changed") }
+          if self.openToolSSHPreview?(location, context) == .succeeded {
+            return .succeeded(ActionDispatchReceipt(actionID: action.id))
+          }
+        } else if let preview = self.openToolLocalPreview {
+          return preview.open(action, context)
         }
-        return "Ibudo could not open the file preview"
+        return ToolOpenRuntime.refusal("Ibudo could not open the file preview")
       }
-      if let failure { return failure }
-      return await persistence.writeNowAndWait(reason: "tool.open")
-        ? nil : "Ibudo could not save the file preview"
     }
   }
 }
@@ -137,36 +171,37 @@ extension ForwardedWorkspaceGraph {
         return isShowing() && isDisplayed && servicesAvailable
           && workspaceStore.selectedTabStore.selectedTab?.id == tabID
       }
-    ) { [weak self] request in
+    ) { [weak self] request, deadline in
       guard let self else { return "the forwarded workspace is no longer available" }
-      return await openToolPreview(request)
+      return await openToolPreview(request, deadline: deadline)
     }
   }
 
-  private func openToolPreview(_ request: ServerToolOpenService.Request) async -> String? {
-    guard isDisplayed, servicesAvailable,
-      workspaceStore.selectedTabStore.selectedTab?.id.rawValue == request.workspaceTabID,
-      let source = ToolOpenRuntime.source(request, in: workspaceStore)
-    else { return "the Neovim source pane is no longer available" }
-    let context = actionContext()
-    let persistence = sessionPersistenceCoordinator
-    let result: FilePreviewActionResult = persistence.withActionMediatedObservationSuppression(
-      for: ToolOpenRuntime.fileAction(request)
-    ) {
-      if let resource = request.sshResource, let sessionID = request.sshSessionID {
-        return files.openSSHPreview(
-          request, source: source, resource: resource, sessionID: sessionID, context: context)
+  private func openToolPreview(_ request: ServerToolOpenService.Request, deadline: Int64) async -> String? {
+    await ToolOpenRuntime.openAndSave(
+      request, deadline: deadline, persistence: sessionPersistenceCoordinator, context: actionContext()
+    ) { action, context in
+      guard self.isDisplayed, self.servicesAvailable,
+        self.workspaceStore.selectedTabStore.selectedTab?.id.rawValue == request.workspaceTabID,
+        let source = ToolOpenRuntime.source(request, in: self.workspaceStore)
+      else { return ToolOpenRuntime.refusal("the Neovim source pane is no longer available") }
+      let result: ActionDispatchResult
+      if let resource = request.sshResource {
+        guard let sessionID = request.sshSessionID,
+          self.files.openSSHPreview(
+            request, source: source, resource: resource, sessionID: sessionID, context: context
+          ) == .succeeded
+        else { return ToolOpenRuntime.refusal("Ibudo could not open the file preview") }
+        result = .succeeded(ActionDispatchReceipt(actionID: action.id))
+      } else {
+        result = ActionDispatcher(registry: self.actionRegistry).dispatch(action, context: context)
       }
-      guard request.sshResource == nil,
-        let location = try? LocalFileLocation(path: request.path, rootPath: request.rootPath)
-      else { return .unavailable(ForwardedFilesRuntime.unavailable) }
-      return files.openPreview(location, context: context)
+      if case .succeeded = result {
+        self.refreshProjection()
+        self.files.reconcile()
+      }
+      return result
     }
-    guard result == .succeeded else { return "Ibudo could not open the file preview" }
-    refreshProjection()
-    files.reconcile()
-    return await sessionPersistenceCoordinator.writeNowAndWait(reason: "tool.open")
-      ? nil : "Ibudo could not save the file preview"
   }
 }
 

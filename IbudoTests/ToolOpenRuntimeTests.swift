@@ -81,7 +81,8 @@ extension ForwardedFilesOwnershipTests {
   func testToolOpenClaimWritesPreviewToLocalTab() async throws {
     let rows = try Self.workspaceRows()
     let path = "/repo/local-tool-open.txt"
-    let owner = FilesOwnerFixture(replies: [.mutation("preview")])
+    // Preview loading can persist metadata after the acknowledged layout edit.
+    let owner = FilesOwnerFixture(replies: [.mutation("preview"), .mutation("preview-metadata")])
     let service = ServerSessionService(client: .init(transport: owner), identity: owner.identity)
     let writer = ServerSessionPersistence(
       service: service, revision: "old", owner: .local(clientDatabase: nil))
@@ -105,8 +106,48 @@ extension ForwardedFilesOwnershipTests {
       runtime.workspaceStore.selectedTabStore.selectedTab?.paneContents.compactMap {
         $0.filePreviewContext?.location.path
       }, [path])
+    let layoutWrites = await owner.session.submissions.filter {
+      $0.method == "replace" && $0.revision == "old"
+    }
+    XCTAssertEqual(layoutWrites.count, 1)
+  }
+
+  func testToolOpenReplaysAfterPeerLayoutCommitBeforeReplying() async throws {
+    let initial = ServerSessionSnapshot(rows: try Self.workspaceRows())
+    let peer = ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))
+    let path = "/repo/after-peer-edit.txt"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("initial", initial, resetCounter: 0), .conflict,
+        .layout("peer", peer, resetCounter: 0), .mutation("preview"),
+      ],
+      files: [path: "owner bytes"])
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(ServerToolOpenService.methods), liveLayout: true)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    await owner.publishToolOpen(tabID: "files-tab", paneID: "files-terminal", path: path, root: "/repo")
+    await owner.session.pauseNextSubmit(for: "replace")
+    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
+    defer { observer.cancel() }
+
+    for _ in 0..<200 {
+      if await owner.session.submissions.contains(where: { $0.method == "replace" }) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let earlyReply = await owner.toolOpenReply
+    XCTAssertNil(earlyReply)
+    await owner.session.resumeFirstSubmit()
+
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    let panes = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab).paneContents
+    XCTAssertTrue(panes.contains { $0.id == "other-terminal" })
+    XCTAssertEqual(panes.compactMap { $0.filePreviewContext?.location.path }, [path])
     let writes = await owner.session.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.count, 1)
+    XCTAssertEqual(writes.map(\.revision), ["initial", "peer"])
+    let committed = try XCTUnwrap(writes.last?.snapshot)
+    XCTAssertTrue(committed.paneTabs.contains { $0.id == "other-terminal" })
+    XCTAssertEqual(committed.paneTabs.filter { $0.kind == "filePreview" }.count, 1)
   }
 
   private func openReply(from owner: FilesOwnerFixture) async throws -> [String: String] {

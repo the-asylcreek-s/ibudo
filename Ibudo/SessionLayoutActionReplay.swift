@@ -18,6 +18,7 @@ enum SessionLayoutActionReplay {
   static func supports(_ id: ActionID) -> Bool {
     creationIDs.contains(id) || surfaceActionIDs.contains(id) || editsTitle(id) || [
       "workspace.rename", "workspace_tab.reorder", "workspace_tab.close", "workspace.delete",
+      "file_preview.open",
     ].contains(id.rawValue)
   }
 
@@ -175,6 +176,15 @@ enum SessionLayoutActionReplay {
     {
       throw ServerServiceError.remote(
         code: "session_retry_refused", message: "The workspace is no longer available.")
+    }
+    if request.id == "file_preview.open" {
+      guard let tabID = context.workspaceTab?.id,
+        let workspace = store.workspace(containingTabID: tabID),
+        context.workspace.map({ $0.id == workspace.workspaceID }) ?? true
+      else {
+        throw ServerServiceError.remote(
+          code: "session_retry_refused", message: "The workspace tab is no longer available.")
+      }
     }
     guard creationIDs.contains(request.id) else { return }
     let refusal = ServerServiceError.remote(
