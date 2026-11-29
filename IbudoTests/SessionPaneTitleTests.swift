@@ -8,6 +8,17 @@ import XCTest
 final class SessionPaneTitleTests: XCTestCase {
   private let now = Date(timeIntervalSince1970: 10)
 
+  func testManualWorkspaceTabTitleSurvivesSnapshotRestore() throws {
+    let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
+    let tabs = store.selectedTabStore
+    let tabID = tabs.selectedTabID
+    XCTAssertEqual(tabs.renameTab(tabID, title: "Named Tab"), .renamed(tabID))
+
+    let rows = try snapshot(store)
+    let restored = try XCTUnwrap(restorePlan(from: rows).tabs.first { $0.id == tabID })
+    XCTAssertEqual(restored.userTitleOverride, "Named Tab")
+  }
+
   func testSnapshotStoresManualTitleAndOmitsItAfterClear() throws {
     let store = WorkspaceStore(defaultTerminalCWD: "/repo", now: now)
     let tabs = store.selectedTabStore
