@@ -758,6 +758,10 @@ final class RemoteServersRuntime {
     switch error {
     case ServerServiceError.timeout, ServerServiceError.disconnected, ServerServiceError.transport:
       return true
+    // The terminal socket connects separately after the service handshake and
+    // surfaces a forward that dropped in between as a raw POSIX error.
+    case is POSIXError:
+      return true
     default:
       return false
     }
