@@ -395,19 +395,48 @@ public actor GitHubPullRequestMutationService {
     return Self.matches(summary, presentation)
   }
 
+  private enum MergeFact: Sendable {
+    case detail(GitHubPullRequestDetail)
+    case authority(GitHubPullRequestMergeAuthority)
+  }
+
   private func finalMergeFactsMatch(
     _ binding: GitHubMergeConfirmationBinding, confirmedSummary: GitHubPullRequestSummary? = nil
   ) async -> Bool {
     let id = binding.presentation.pullRequestID
-    guard let detail = try? await readDetail(id),
-      confirmedSummary.map({ $0 == detail.summary }) ?? true,
-      Self.matches(detail.summary, binding.presentation), detail.checks == binding.checks,
-      let authority = try? await readAuthority(id), authority == binding.authorization.authority
-    else { return false }
-    return GitHubPullRequestMergePolicy.authorize(
-      detail: detail, authority: authority,
-      selectedMethod: binding.authorization.selectedMethod,
-      consequence: binding.consequence) == binding.authorization
+    do {
+      return try await withThrowingTaskGroup(of: MergeFact.self) { group in
+        group.addTask { [readDetail] in .detail(try await readDetail(id)) }
+        group.addTask { [readAuthority] in .authority(try await readAuthority(id)) }
+        var detail: GitHubPullRequestDetail?
+        var authority: GitHubPullRequestMergeAuthority?
+        for try await fact in group {
+          switch fact {
+          case .detail(let live):
+            guard confirmedSummary.map({ $0 == live.summary }) ?? true,
+              Self.matches(live.summary, binding.presentation), live.checks == binding.checks
+            else {
+              group.cancelAll()
+              return false
+            }
+            detail = live
+          case .authority(let live):
+            guard live == binding.authorization.authority else {
+              group.cancelAll()
+              return false
+            }
+            authority = live
+          }
+        }
+        guard let detail, let authority else { return false }
+        return GitHubPullRequestMergePolicy.authorize(
+          detail: detail, authority: authority,
+          selectedMethod: binding.authorization.selectedMethod,
+          consequence: binding.consequence) == binding.authorization
+      }
+    } catch {
+      return false
+    }
   }
 
   private static func matches(

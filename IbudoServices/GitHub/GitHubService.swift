@@ -277,10 +277,30 @@ public struct GitHubService: Sendable {
     try await GitHubCheckReader(executor: executor, timeout: timeout).read(id)
   }
 
+  private enum DetailRead: Sendable {
+    case summary(GitHubPullRequestSummary)
+    case checks(GitHubCheckSummary)
+  }
+
   public func pullRequestDetail(_ id: GitHubPullRequestID) async throws -> GitHubPullRequestDetail {
-    async let summary = GitHubMergeTiming.read("summary") { try await pullRequest(id) }
-    async let checks = GitHubMergeTiming.read("checks") { try await checks(id) }
-    return try await GitHubPullRequestDetail(summary: summary, checks: checks)
+    try await withThrowingTaskGroup(of: DetailRead.self) { group in
+      group.addTask {
+        .summary(try await GitHubMergeTiming.read("summary") { try await self.pullRequest(id) })
+      }
+      group.addTask {
+        .checks(try await GitHubMergeTiming.read("checks") { try await self.checks(id) })
+      }
+      var summary: GitHubPullRequestSummary?
+      var checks: GitHubCheckSummary?
+      for try await read in group {
+        switch read {
+        case .summary(let result): summary = result
+        case .checks(let result): checks = result
+        }
+      }
+      guard let summary, let checks else { throw GitHubServiceError.malformedOutput }
+      return GitHubPullRequestDetail(summary: summary, checks: checks)
+    }
   }
 
   public func liveHead(repository: GitHubRepositoryID, fullRef: String) async throws
