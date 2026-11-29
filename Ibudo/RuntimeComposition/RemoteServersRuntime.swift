@@ -652,7 +652,9 @@ final class RemoteServersRuntime {
     }
   }
 
-  private func load(_ row: RemoteServerRow, at endpoint: Endpoint) {
+  private func load(
+    _ row: RemoteServerRow, at endpoint: Endpoint, recoveringWriteFailure: Bool = false
+  ) {
     guard !isQuitting, let config = graphConfiguration else { return }
     var entry = entries[row.id] ?? Entry()
     entry.loading?.cancel()
@@ -660,7 +662,7 @@ final class RemoteServersRuntime {
     entry.endpoint = endpoint
     let generation = UUID()
     entry.generation = generation
-    entry.status = .loading
+    if !recoveringWriteFailure { entry.status = .loading }
     entry.loading = Task { [weak self] in
       guard let self else { return }
       do {
@@ -688,6 +690,9 @@ final class RemoteServersRuntime {
               entries[row.id]?.graph?.suspend()
               entries[row.id]?.status = .unavailable(
                 reason: "Could not save the workspace layout on \(row.displayName).")
+              if Self.isLayoutTransportFailure(error) {
+                load(row, at: endpoint, recoveringWriteFailure: true)
+              }
             }
           },
           onOffline: { [weak self] in
@@ -722,6 +727,13 @@ final class RemoteServersRuntime {
         })
       } catch {
         guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
+        if recoveringWriteFailure, Self.isLayoutTransportFailure(error) {
+          // A transient layout failure can outlast the write's timeout without changing the endpoint.
+          do { try await Task.sleep(for: .seconds(1)) } catch { return }
+          guard !Task.isCancelled, entries[row.id]?.generation == generation else { return }
+          load(row, at: endpoint, recoveringWriteFailure: true)
+          return
+        }
         if pendingDisplayedServerID == row.installationID {
           cancelPendingDisplayRestore()
         }
@@ -740,6 +752,15 @@ final class RemoteServersRuntime {
       if entries[row.id]?.generation == generation { entries[row.id]?.loading = nil }
     }
     entries[row.id] = entry
+  }
+
+  private static func isLayoutTransportFailure(_ error: Error) -> Bool {
+    switch error {
+    case ServerServiceError.timeout, ServerServiceError.disconnected, ServerServiceError.transport:
+      return true
+    default:
+      return false
+    }
   }
 
   private static func status(
