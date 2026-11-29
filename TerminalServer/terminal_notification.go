@@ -97,8 +97,8 @@ func (p *terminalNotificationParser) finish(emit func(title, body string)) {
 	}
 }
 
-func (s *server) recordTerminalNotification(t *terminal, title, body string) {
-	event := ownerEvent("notification/"+rand.Text(), "", "terminal", terminalNotificationEvent, "succeeded", nil)
+func (s *server) recordTerminalNotification(t *terminal, title, body string, metadata map[string]any) {
+	event := ownerEvent("notification/"+rand.Text(), "", "terminal", terminalNotificationEvent, "succeeded", metadata)
 	event.Summary, event.Message = title, body
 	event.Context = t.activityContext
 	event.Context.PaneKind = activityText("terminal")
