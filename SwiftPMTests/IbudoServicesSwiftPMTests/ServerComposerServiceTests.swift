@@ -37,6 +37,24 @@ final class ServerComposerServiceTests: XCTestCase {
     XCTAssertEqual(remote.remoteTarget?.registrationGeneration, 5)
   }
 
+  func testSharedLocationValidationFixtures() throws {
+    let fixturesURL = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("TerminalServer/testdata/composer-location-wire.json")
+    let fixtures = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: fixturesURL)) as? [[String: Any]])
+    for fixture in fixtures {
+      let name = try XCTUnwrap(fixture["name"] as? String)
+      let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(fixture["comment"]))
+      if let expectedPath = fixture["decodedPath"] as? String {
+        let wire = try JSONDecoder().decode(ServerComposerComment.self, from: data)
+        XCTAssertEqual(try wire.sourceComment().location.path, expectedPath, name)
+      } else {
+        XCTAssertThrowsError(try JSONDecoder().decode(ServerComposerComment.self, from: data), name)
+      }
+    }
+  }
+
   func testOwnerDiffContextSurvivesWireMapping() throws {
     let base = try JSONDecoder().decode(ServerComposerComment.self, from: Data(ownerFixture.utf8))
     let provenance = try XCTUnwrap(base.diffProvenance)

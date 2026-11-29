@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -131,6 +132,83 @@ func TestComposerFramedPeersAndRetries(t *testing.T) {
 	requireComposerCode(t, add(strings.Replace(composerOwnerFixture, "Explain this.", "Change this.", 1)), "id_conflict")
 	if reply := composerRPC(t, s, "composer.list", list); reply.Revision != initial.Revision+3 || string(reply.Result) != `{"comments":[]}` {
 		t.Fatal(reply)
+	}
+}
+
+func TestComposerRemovedIDRetention(t *testing.T) {
+	s := composerServer(t)
+	h := s.host
+	var base composerComment
+	if err := json.Unmarshal([]byte(composerOwnerFixture), &base); err != nil {
+		t.Fatal(err)
+	}
+	appendID := func(id string, wantChanged bool) {
+		t.Helper()
+		comment := base
+		comment.ID = id
+		if changed, code := h.appendComposerComment("tab", comment); changed != wantChanged || code != "" {
+			t.Fatalf("append %q: changed=%t code=%q, want changed=%t", id, changed, code, wantChanged)
+		}
+	}
+	removeID := func(id string) {
+		t.Helper()
+		revision := h.currentRevision()
+		reply := composerRPC(t, s, "composer.remove", fmt.Sprintf(`{"workspaceTabID":"tab","commentIDs":[%q]}`, id))
+		requireComposerChange(t, reply, true, revision+1)
+	}
+
+	// Added first, removed last. Eviction follows removal order.
+	appendID("recent", true)
+	for i := range 1024 {
+		id := fmt.Sprintf("removed-%d", i)
+		appendID(id, true)
+		removeID(id)
+	}
+	appendID("removed-0", false)
+	removeID("recent")
+	revision := h.currentRevision()
+	appendID("recent", false)
+	appendID("removed-1", false)
+	if h.currentRevision() != revision {
+		t.Fatal("retry changed the composer revision")
+	}
+	appendID("removed-0", true)
+	appendID("new", true)
+}
+
+func TestComposerLocationWireFixtures(t *testing.T) {
+	data, err := os.ReadFile("testdata/composer-location-wire.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct {
+		Name        string
+		DecodedPath *string
+		Comment     json.RawMessage
+	}
+	if err := json.Unmarshal(data, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range fixtures {
+		t.Run(fixture.Name, func(t *testing.T) {
+			s := composerServer(t)
+			add := composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+string(fixture.Comment)+`}`)
+			if fixture.DecodedPath != nil {
+				requireComposerChange(t, add, true, 1)
+				return
+			}
+			requireComposerCode(t, add, "invalid_request")
+			var comment composerComment
+			if err := json.Unmarshal(fixture.Comment, &comment); err == nil {
+				if changed, code := s.host.appendComposerComment("tab", comment); changed || code != "invalid_request" {
+					t.Fatalf("append: changed=%t code=%q", changed, code)
+				}
+			}
+			list := composerRPC(t, s, "composer.list", `{"workspaceTabID":"tab"}`)
+			if list.Error != nil || list.Revision != 0 || string(list.Result) != `{"comments":[]}` {
+				t.Fatalf("list after rejection: %+v %s", list, list.Result)
+			}
+		})
 	}
 }
 
