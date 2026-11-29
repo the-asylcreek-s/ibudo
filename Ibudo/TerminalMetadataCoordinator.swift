@@ -330,6 +330,14 @@ final class TerminalMetadataCoordinator {
         }
       }
     }
+    terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self, weak surfaces] paneID in
+      guard isDisplayed(), let self, let surfaces,
+        let tabID = paneOwnerProvider(paneID)?.workspaceTabID,
+        var metadata = notifications[paneID], metadata.unreadCount > 0
+      else { return }
+      metadata.unreadCount = 0
+      updateNotificationMetadata(metadata, for: paneID, in: tabID, surfaces: surfaces)
+    }
     surfaces.bindNotificationBadges { [weak self] in self?.unreadNotificationCount(for: $0) ?? 0 }
     notificationObservation = Task { [weak self, weak workspaceStore, weak surfaces] in
       while !Task.isCancelled {
@@ -373,17 +381,24 @@ final class TerminalMetadataCoordinator {
         title: policy.sanitizeNotificationText(row.summary),
         body: policy.sanitizeNotificationText(row.message ?? ""),
         deliveredAt: row.occurredAt, unreadCount: unreadCount)
-      notifications[pane.id] = metadata
-      terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: pane.id) {
-        $0.notificationMetadata = metadata
-      }
-      surfaces.surface(for: pane.tab.id)?.setNotificationBadge(unreadCount > 0, for: pane.id)
+      updateNotificationMetadata(metadata, for: pane.id, in: pane.tab.id, surfaces: surfaces)
       var attributes = ["terminal_notification_unread_count": String(unreadCount)]
       if case .string(let tmuxPaneID) = row.metadata["tmux_pane_id"] {
         attributes["tmux.pane.id"] = tmuxPaneID
       }
       recordTrace("terminal.metadata.notification", paneContentID: pane.id, metadataAttributes: attributes)
     }
+  }
+
+  private func updateNotificationMetadata(
+    _ metadata: TerminalNotificationMetadata, for paneID: PaneContentID, in tabID: WorkspaceTabID,
+    surfaces: BonsplitWorkspaceTabSurfaceRegistry
+  ) {
+    notifications[paneID] = metadata
+    terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneID) {
+      $0.notificationMetadata = metadata
+    }
+    surfaces.surface(for: tabID)?.setNotificationBadge(metadata.unreadCount > 0, for: paneID)
   }
 
   private func notificationPane(

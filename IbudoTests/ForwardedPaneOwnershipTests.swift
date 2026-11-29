@@ -52,6 +52,11 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(
       replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 2)
     XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    _ = replacement.claimFocus(pane, in: tab.id)
+    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, false)
+    XCTAssertEqual(
+      replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 0)
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
     replacement.retire()
     try await wait("retired activity observer to cancel") { await replacementOwner.pendingActivityWaits == 0 }
   }

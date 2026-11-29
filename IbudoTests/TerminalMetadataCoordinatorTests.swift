@@ -427,10 +427,23 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       runtime.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.body,
       "token=[redacted]")
 
+    let storeBeforeSwitch = runtime.selectedWorkspaceTabStore
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: storeBeforeSwitch,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let paneTab = try XCTUnwrap(surface.tabID(for: pane))
+    XCTAssertEqual(surface.controller.tab(paneTab)?.showsNotificationBadge, true)
+    runtime.restoreSelectedSessionFocus()
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 0)
+    XCTAssertEqual(surface.controller.tab(paneTab)?.showsNotificationBadge, false)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 0)
+
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     await owner.addNotification("hidden", terminal: pane.rawValue)
     try await waitForActivity(owner, 4)
-    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 2)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
 
     let store = runtime.selectedWorkspaceTabStore
     guard case .created(let sshPane) = store.createSSHTerminalPane(
