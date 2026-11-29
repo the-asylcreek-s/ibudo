@@ -63,8 +63,8 @@ extension TerminalRuntimeRegistry {
         collisionPolicy: .keepBoth, progress: { _ in }, finalizing: {})
       return result.path
     } catch {
-      _ = await finishManagedPaste(directory, session: session, cleanup: true)
-      throw error
+      let cleaned = await finishManagedPaste(directory, session: session, cleanup: true)
+      throw SSHFilePasteFailure(cause: error, cleanupFailed: !cleaned)
     }
   }
 

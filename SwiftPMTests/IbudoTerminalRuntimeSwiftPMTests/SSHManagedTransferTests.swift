@@ -8,9 +8,13 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 struct SSHManagedTransferTests {
-  @MainActor @Test(arguments: [false, true], [false, true])
+  enum PasteOutcome: CaseIterable {
+    case delivered, deliveryFailed, uploadAndCleanupFailed
+  }
+
+  @MainActor @Test(arguments: [false, true], PasteOutcome.allCases)
   func managedPasteKeepsStagedDirectoryOnlyWhenDelivered(
-    isFile: Bool, pasteSucceeds: Bool
+    isFile: Bool, outcome: PasteOutcome
   ) async throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
@@ -24,15 +28,17 @@ struct SSHManagedTransferTests {
       try #require(board.setData(png, forType: .png))
       size = Int64(png.count)
     }
-    let owner = ManagedUploadStub(size: size)
+    let uploadFails = outcome == .uploadAndCleanupFailed
+    let owner = ManagedUploadStub(
+      size: size, commitState: uploadFails ? "failed" : "completed", failPasteCleanup: uploadFails)
     let resource = ServerSSHConnectionResource(
       owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
       generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
     let pane: PaneContentID = "managed-paste"
     let adapter = RecordingTerminalRuntimeAdapter()
     let pasteboard = RecordingTerminalPasteboard(initialText: "original")
-    adapter.pasteSucceeds = pasteSucceeds
-    pasteboard.restoreSucceeds = !pasteSucceeds
+    adapter.pasteSucceeds = outcome == .delivered
+    pasteboard.restoreSucceeds = outcome != .delivered
     adapter.clipboardTextProvider = { pasteboard.string }
     let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
     let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
@@ -65,18 +71,25 @@ struct SSHManagedTransferTests {
       try await Task.sleep(for: .milliseconds(10))
     }
 
-    #expect(adapter.deliveredPasteTexts.count == 1)
-    if pasteSucceeds {
+    switch outcome {
+    case .delivered:
+      #expect(adapter.deliveredPasteTexts.count == 1)
       #expect(completion?.phase == .succeeded)
       let methods = await owner.methods
       #expect(methods.suffix(2) == ["ssh.upload.release", "ssh.paste.release"])
       #expect(!methods.contains("ssh.paste.cleanup"))
       let stagedDirectory = await owner.stagedDirectory
       #expect(stagedDirectory != nil)
-    } else {
+    case .deliveryFailed:
+      #expect(adapter.deliveredPasteTexts.count == 1)
       #expect(completion?.diagnosticCode == SSHImagePasteError.deliveryFailed.rawValue)
       #expect(await owner.methods.suffix(2) == ["ssh.upload.release", "ssh.paste.cleanup"])
       #expect(await owner.stagedDirectory == nil)
+    case .uploadAndCleanupFailed:
+      #expect(adapter.deliveredPasteTexts.isEmpty)
+      #expect(completion?.phase == .failed)
+      #expect(completion?.diagnosticCode == "file_paste_remote_failure_cleanup_failed")
+      #expect(await owner.methods.suffix(2) == ["ssh.upload.release", "ssh.paste.cleanup"])
     }
   }
 
@@ -365,6 +378,7 @@ private actor ManagedUploadStub {
   let loseCommit: Bool
   let commitState: String
   let pollCommit: Bool
+  let failPasteCleanup: Bool
   private var committed = false
   var methods: [String] = []
   var chunks: [Int] = []
@@ -376,12 +390,13 @@ private actor ManagedUploadStub {
   private var destination = "/dest"
   init(
     size: Int64, loseCommit: Bool = false, commitState: String = "completed",
-    pollCommit: Bool = false
+    pollCommit: Bool = false, failPasteCleanup: Bool = false
   ) {
     self.size = size
     self.loseCommit = loseCommit
     self.commitState = commitState
     self.pollCommit = pollCommit
+    self.failPasteCleanup = failPasteCleanup
   }
   func request(_ method: String, _ request: ServerSSHUploadRequest) async throws -> Data {
     methods.append(method)
@@ -397,6 +412,7 @@ private actor ManagedUploadStub {
         ])
       case "ssh.paste.cleanup":
         #expect(request.id == pasteID)
+        if failPasteCleanup { throw ServerServiceError.disconnected }
         if pasteReleased { throw ServerServiceError.remote(code: "missing_paste", message: "Released") }
         stagedDirectory = nil
       case "ssh.paste.release":
