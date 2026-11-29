@@ -19,12 +19,15 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
   private var toolReplyEpoch: String?
+  private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
   var toolRequests: [String] { requests.filter { $0.hasPrefix("tools.") } }
 
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
   }
+
+  func refuseToolOpen(_ path: String) { refusedToolPath = path }
 
   func replaceToolReplyEpoch(_ epoch: String) { toolReplyEpoch = epoch }
 
@@ -175,6 +178,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
         RemoteToolActionRequest.self, from: JSONSerialization.data(withJSONObject: action))
       XCTAssertEqual(terminal, decoded.address.paneContentID)
       XCTAssertEqual(payload["incarnation"] as? String, decoded.address.remoteCapabilitySessionID)
+      if let refusedToolPath, decoded.absoluteRemotePath == refusedToolPath {
+        throw ServerServiceError.remote(code: "untrusted_remote_path", message: "")
+      }
       toolActions.append(decoded)
       result = [:]
     default:

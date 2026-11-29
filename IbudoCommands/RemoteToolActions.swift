@@ -113,7 +113,7 @@ public enum RemoteToolActions {
         request.payload["target_kind"] == nil, request.payload["target_id"] == nil,
         case .string(let path) = request.payload["remote_path"],
         path.hasPrefix("/"), path != "/",
-        path == registration.currentFile || registration.buffers.contains(path)
+        paneKind == .terminal || path == registration.currentFile || registration.buffers.contains(path)
       else { return nil }
       let mode: RemoteNvimOpenMode
       if let payload = request.payload["open_mode"] {

@@ -11,6 +11,7 @@ struct CommandPaletteRootSearchSnapshot: Sendable {
   let fileRoot: FileSearchRootIdentity?
   let fileRecords: [FileSearchRecord]
   var allowsViewerPaths = true
+  var forwardedNvimPayload: [String: ActionPayload]?
 }
 
 struct CommandPaletteRootSearchEvaluation: Sendable {
@@ -96,7 +97,8 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     }
     try Task.checkCancellation()
     let rows = FileSearchRootSearchSource(
-      root: root, records: records, limit: records.count, allowsViewerPaths: snapshot.allowsViewerPaths)
+      root: root, records: records, limit: records.count,
+      allowsViewerPaths: snapshot.allowsViewerPaths, forwardedNvimPayload: snapshot.forwardedNvimPayload)
       .rows(context: snapshot.context)
     return RootSearchEngine().search(
       snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,

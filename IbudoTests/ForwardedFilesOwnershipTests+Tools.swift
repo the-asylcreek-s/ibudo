@@ -183,6 +183,69 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(hostRequests, [])
   }
 
+  func testForwardedOwnerFileOffersNeovimActionsAndDispatchesToHost() async throws {
+    let owner = try hostToolOwner()
+    let snapshot = hostToolSnapshot()
+    let path = "/repo/other.txt"
+    XCTAssertFalse(snapshot.registrations.contains {
+      $0.currentFile == path || $0.buffers.contains(path)
+    })
+    await owner.publishTools(snapshot)
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let palette = local.commandPaletteController
+    palette.updateQuery("other.txt")
+    await palette.waitForPendingSearchForTesting()
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(row.kind, .file)
+    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
+    let actions = row.secondaryActions.filter { $0.actionID == RemoteToolActions.openNvim }
+    XCTAssertEqual(actions.compactMap { $0.payload?["open_mode"] }, [
+      .string("current_window"), .string("vertical_split"), .string("horizontal_split"),
+    ])
+    XCTAssertEqual(
+      actions.compactMap { $0.payload?["remote_path"] }, Array(repeating: .string(path), count: 3))
+
+    palette.openActionList()
+    palette.updateActionListQuery("Vertical Split")
+    palette.runActionListSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let sent = await owner.toolActions
+    XCTAssertEqual(sent.map(\.absoluteRemotePath), [path])
+    XCTAssertEqual(sent.map(\.openMode), [.verticalSplit])
+
+    await owner.refuseToolOpen(path)
+    let split = try XCTUnwrap(actions.first)
+    let result = try await graph.dispatchAsync(
+      ActionRequest(id: RemoteToolActions.openNvim, payload: split.payload ?? [:]))
+    XCTAssertEqual(result, .unavailable(RemoteToolActions.unavailable))
+    let requests = await owner.toolRequests
+    XCTAssertEqual(requests.filter { $0 == "tools.action" }.count, 2)
+    let accepted = await owner.toolActions
+    XCTAssertEqual(accepted, sent)
+  }
+
+  func testForwardedOwnerFileOnNestedSSHOffersPreviewWithoutNeovimActions() async throws {
+    let (owner, sshOwner, resource) = try nestedToolOwner()
+    await owner.addFile("/remote-home/other.txt")
+    await sshOwner.publishTools(hostToolSnapshot(
+      incarnation: OwnerPaneService.helperID, epoch: resource.generation,
+      paneID: resource.terminalID))
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
+        .union(Self.fileMethods).union(["ssh.tools.action", "tools.read", "tools.action"]))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let palette = local.commandPaletteController
+    palette.updateQuery("other.txt")
+    await palette.waitForPendingSearchForTesting()
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(row.kind, .file)
+    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
+    XCTAssertEqual(row.primaryAction.payload?["path"], .string("/remote-home/other.txt"))
+    XCTAssertFalse(row.secondaryActions.contains { $0.actionID == RemoteToolActions.openNvim })
+  }
+
   private func nestedToolOwner() throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {

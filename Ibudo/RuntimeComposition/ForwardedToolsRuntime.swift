@@ -87,12 +87,7 @@ final class ForwardedToolsRuntime {
   }
 
   func rows(context: RootSearchContext) -> [RootSearchRow] {
-    guard let graph, let binding, target(in: context.capturedActionContext) == binding.target,
-      let snapshot = RemoteToolActions.snapshot(
-        in: context.capturedActionContext, paneKind: binding.target.kind),
-      snapshot.address.paneContentID == binding.target.paneID.rawValue,
-      snapshot.address == (binding.target.kind == .terminal
-        ? observation?.snapshot?.address : managedSnapshot?.address)
+    guard let graph, let (binding, snapshot) = boundSnapshot(in: context.capturedActionContext)
     else { return [] }
     let endpoint = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
       .first { $0.id == binding.target.paneID }?.sshTerminalContext?.launchIdentity
@@ -100,6 +95,29 @@ final class ForwardedToolsRuntime {
       endpoint: endpoint.map { .ssh($0) }, paneKind: binding.target.kind,
       scopePayload: scope(binding, address: snapshot.address)
     ).rows(context: context)
+  }
+
+  func nvimFilePayload(in context: ActionContextSnapshot) -> [String: ActionPayload]? {
+    guard let (binding, snapshot) = boundSnapshot(in: context), binding.target.kind == .terminal,
+      let nvim = snapshot.registrations.first(where: {
+        $0.address.toolKind == .nvim && $0.capabilities.contains("nvim.open")
+      })
+    else { return nil }
+    var payload = scope(binding, address: snapshot.address)
+    payload["registration_id"] = .string(nvim.registrationID)
+    return payload
+  }
+
+  private func boundSnapshot(in context: ActionContextSnapshot)
+    -> (Binding, RemoteToolProviderSnapshot)?
+  {
+    guard let binding, target(in: context) == binding.target,
+      let snapshot = RemoteToolActions.snapshot(in: context, paneKind: binding.target.kind),
+      snapshot.address.paneContentID == binding.target.paneID.rawValue,
+      snapshot.address == (binding.target.kind == .terminal
+        ? observation?.snapshot?.address : managedSnapshot?.address)
+    else { return nil }
+    return (binding, snapshot)
   }
 
   func managedSnapshotChanged(_ pane: PaneContentID, snapshot: RemoteToolProviderSnapshot?) {

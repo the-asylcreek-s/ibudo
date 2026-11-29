@@ -32,7 +32,6 @@ public struct RemoteToolRootSearchSource: Sendable {
             suffix: "\(target.kind.rawValue):\(target.id)",
             title: "Switch to tmux \(target.kind.rawValue): \(target.name)",
             subtitle: "Remote · \(target.subtitle ?? target.kind.rawValue.capitalized)",
-            primaryTitle: "Switch",
             actionID: RemoteToolActions.selectTmux,
             payload: [
               "target_kind": .string(target.kind.rawValue), "target_id": .string(target.id),
@@ -47,7 +46,7 @@ public struct RemoteToolRootSearchSource: Sendable {
           return row(
             registration: registration, scope: scope, suffix: path,
             title: String(path[path.index(after: separator)...]),
-            subtitle: "Remote · \(parent)", primaryTitle: "Open in nvim - Current Window",
+            subtitle: "Remote · \(parent)",
             actionID: RemoteToolActions.openNvim, payload: ["remote_path": .string(path)],
             searchableText: "remote neovim nvim \(path)")
         }
@@ -55,7 +54,7 @@ public struct RemoteToolRootSearchSource: Sendable {
     }
   }
 
-  private func nvimSplitAction(
+  private static func nvimAction(
     _ title: String, mode: RemoteNvimOpenMode,
     payload: [String: ActionPayload]
   ) -> RootSearchAction {
@@ -66,26 +65,35 @@ public struct RemoteToolRootSearchSource: Sendable {
       payload: payload, enabled: true)
   }
 
+  public static func nvimOpenActions(payload: [String: ActionPayload])
+    -> (primary: RootSearchAction, splits: [RootSearchAction])
+  {
+    (
+      nvimAction("Open in nvim - Current Window", mode: .currentWindow, payload: payload),
+      [
+        nvimAction("Open in nvim - Vertical Split", mode: .verticalSplit, payload: payload),
+        nvimAction("Open in nvim - Horizontal Split", mode: .horizontalSplit, payload: payload),
+      ]
+    )
+  }
+
   private func row(
     registration: RemoteToolRegistration, scope: String, suffix: String, title: String,
-    subtitle: String = "Remote tool", primaryTitle: String = "Select",
+    subtitle: String,
     actionID: ActionID, payload: [String: ActionPayload], searchableText: String? = nil
   ) -> RootSearchRow {
     var payload = payload.merging(scopePayload) { value, _ in value }
     payload["registration_id"] = .string(registration.registrationID)
+    let nvimActions = actionID == RemoteToolActions.openNvim
+      ? Self.nvimOpenActions(payload: payload) : nil
     return RootSearchRow(
       id: "remote-tool:\(registration.registrationID):\(suffix)", kind: .action,
       title: title, subtitle: subtitle, category: ActionCategory.terminal.rawValue,
       typeLabel: RootSearchResultKind.action.typeLabel, actionID: nil, context: .terminalPane,
       shortcutLabel: nil,
-      primaryAction: RootSearchAction(
-        title: primaryTitle, actionID: actionID, payload: payload, enabled: true),
-      secondaryActions: actionID == RemoteToolActions.openNvim
-        ? [
-          nvimSplitAction("Open in nvim - Vertical Split", mode: .verticalSplit, payload: payload),
-          nvimSplitAction(
-            "Open in nvim - Horizontal Split", mode: .horizontalSplit, payload: payload),
-        ] : [], searchableText: searchableText ?? title,
+      primaryAction: nvimActions?.primary ?? RootSearchAction(
+        title: "Switch", actionID: actionID, payload: payload, enabled: true),
+      secondaryActions: nvimActions?.splits ?? [], searchableText: searchableText ?? title,
       usageID: RootSearchRow.itemUsageID(
         "remote-tool", scope, registration.address.toolKind.rawValue,
         registration.address.toolKind == .tmux
