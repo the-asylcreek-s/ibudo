@@ -474,6 +474,15 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let scopes = await watcher.waitForStartedCount(1)
     let scope = try XCTUnwrap(scopes.last)
+    // A same-target reconcile can return while startup's discovery is still in flight.
+    let initialGitDiscoverySettled = await waitUntil {
+      let model = runtime.gitFocusedRepoRuntimeStore.model(for: tabID)
+      guard case .unavailable(let discovery)? = model?.state else { return false }
+      return discovery.requestID != nil
+    }
+    guard initialGitDiscoverySettled else {
+      return XCTFail("Initial Git discovery did not finish for the empty directory")
+    }
     let initialIndexSettled = await waitUntil {
       !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
     }
