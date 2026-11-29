@@ -64,7 +64,7 @@ extension ForwardedWorkspaceGraph {
           terminalRuntimeRegistry.focus(paneID)
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
-      deliversToolComments: false, supportsClose: handshake.info.methods.contains("ssh.close"))
+      supportsClose: handshake.info.methods.contains("ssh.close"))
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
     }

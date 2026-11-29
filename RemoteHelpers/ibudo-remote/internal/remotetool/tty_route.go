@@ -20,6 +20,7 @@ type ttyRoute struct {
 	ShellPID   int    `json:"shellPID"`
 	ShellStart string `json:"shellStart"`
 	Dual       bool   `json:"-"`
+	Comments   bool   `json:"comments,omitempty"`
 }
 
 const DebugEnvironmentKey = "IBUDO_REMOTE_TOOL_DEBUG"
@@ -107,11 +108,11 @@ func PublishTTYRoute(home, channel, tty string, shellPID int) error {
 	if err != nil {
 		return err
 	}
-	_, err = PublishOwnerTTYRoute(filepath.Join(home, ".ibudo"), helper, channel, tty, shellPID, false)
+	_, err = PublishOwnerTTYRoute(filepath.Join(home, ".ibudo"), helper, channel, tty, shellPID, false, false)
 	return err
 }
 
-func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int, dual bool) (func(), error) {
+func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int, dual, comments bool) (func(), error) {
 	if !validPath(root) || !validPath(tty) {
 		return nil, errors.New("tool_unavailable")
 	}
@@ -148,7 +149,7 @@ func PublishOwnerTTYRoute(root, helper, channel, tty string, shellPID int, dual 
 	if err := os.Rename(pointer, filepath.Join(root, "tool-helper")); err != nil {
 		return nil, err
 	}
-	data, _ := json.Marshal(ttyRoute{channel, shellPID, start, dual})
+	data, _ := json.Marshal(ttyRoute{Channel: channel, ShellPID: shellPID, ShellStart: start, Comments: comments})
 	file, err := os.CreateTemp(directory, ".route-")
 	if err != nil {
 		return nil, err
@@ -314,6 +315,9 @@ func ProbeToolRoute(home string, dualSupported bool) (string, error) {
 			return "", err
 		}
 		if route.Dual {
+			if route.Comments {
+				return "dual-comments", nil
+			}
 			return "dual", nil
 		}
 		return "remote", nil

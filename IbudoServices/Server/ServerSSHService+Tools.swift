@@ -12,29 +12,6 @@ extension ServerSSHService {
     ).value
   }
 
-  public func claimToolComment(
-    _ resource: ServerSSHConnectionResource, sessionID: String, id: String, owner: String
-  ) async throws -> ServerSSHToolCommentClaim {
-    try await requireOwner(resource)
-    return try await client.execute(
-      method: "ssh.tools.claim", payload: SSHToolRequest(resource, sessionID, id: id, owner: owner),
-      identity: resource.owner, returning: ServerSSHToolCommentClaim.self
-    ).value
-  }
-
-  /// A lost acknowledgment is ambiguous. Never repeat local comment delivery to resolve it.
-  public func replyToolComment(
-    _ resource: ServerSSHConnectionResource, sessionID: String, id: String, owner: String,
-    rejection: String?
-  ) async throws {
-    struct Reply: Decodable, Sendable {}
-    try await requireOwner(resource)
-    _ = try await client.execute(
-      method: "ssh.tools.reply",
-      payload: SSHToolRequest(resource, sessionID, id: id, owner: owner, rejection: rejection),
-      identity: resource.owner, returning: Reply.self)
-  }
-
   public func toolAction(
     _ resource: ServerSSHConnectionResource, sessionID: String, payload: Data
   ) async throws -> RemoteCapabilityFrame {
@@ -50,21 +27,12 @@ private struct SSHToolRequest: Encodable, Sendable {
   let connectionID: String
   let generation: String
   let sessionID: String
-  var id: String?
-  var owner: String?
-  var rejection: String?
   var payload: Data?
 
-  init(
-    _ resource: ServerSSHConnectionResource, _ sessionID: String, id: String? = nil,
-    owner: String? = nil, rejection: String? = nil, payload: Data? = nil
-  ) {
+  init(_ resource: ServerSSHConnectionResource, _ sessionID: String, payload: Data? = nil) {
     connectionID = resource.connectionID
     generation = resource.generation
     self.sessionID = sessionID
-    self.id = id
-    self.owner = owner
-    self.rejection = rejection
     self.payload = payload
   }
 }

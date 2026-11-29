@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -73,7 +74,16 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 		log.Printf("owner tool integration installation unavailable: %v", err)
 		return nil
 	}
-	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id, cmd.Dir)
+	var forwardComment hosttools.CommentForwarder
+	if s.host != nil {
+		forwardComment = func(session *hosttools.Session, request hosttools.Request) (any, error) {
+			if code := s.appendHostToolComment(r.TerminalID, session, cmd.Dir, request); code != "" {
+				return nil, errors.New(code)
+			}
+			return map[string]string{"status": "ok"}, nil
+		}
+	}
+	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id, cmd.Dir, forwardComment)
 	if err != nil {
 		log.Printf("owner tool ingress unavailable: %v", err)
 		return nil

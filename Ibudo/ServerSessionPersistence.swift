@@ -69,6 +69,11 @@ final class ServerSessionPersistence {
     updateFileSearchMembership(committedRows)
   }
 
+  var sharedComposerComments: SharedComposerComments {
+    SharedComposerComments(service: ServerComposerService(
+      client: service.client, identity: service.identity))
+  }
+
   var acceptsStructuralActions: Bool {
     guard case .forwarded = owner else { return true }
     return !suspended && !finishing

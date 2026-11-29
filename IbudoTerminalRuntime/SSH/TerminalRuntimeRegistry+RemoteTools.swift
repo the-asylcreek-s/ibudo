@@ -27,20 +27,20 @@ extension SSHRemoteToolRuntimeManaging {
 
 extension TerminalRuntimeRegistry {
   public func bindRemoteCommentHandler(
-    _ handler: @escaping @MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult
+    _ handler: @escaping @MainActor (RemoteNvimCommentRequest) async -> RemoteNvimCommentResult
   ) {
     remoteCommentHandler = handler
   }
 
   internal func receiveRemoteComment(
     _ request: RemoteNvimCommentRequest, generation: SSHCapabilityConnectionGeneration
-  ) -> RemoteNvimCommentResult {
+  ) async -> RemoteNvimCommentResult {
     let paneID = PaneContentID(request.address.paneContentID)
     guard !Task.isCancelled, sshRemoteCapabilityGenerations[paneID] == generation,
       !generation.isEnded, let tools = remoteToolSnapshots[paneID], tools.isFresh(at: Date()),
       tools.address == request.address.session, tools.registrations.contains(where: request.matches)
     else { return .rejected("stale_tool_identity") }
-    return remoteCommentHandler?(request) ?? .rejected("tool_unavailable")
+    return await remoteCommentHandler?(request) ?? .rejected("tool_unavailable")
   }
 
   public func bindRemoteToolTransitionHandler(

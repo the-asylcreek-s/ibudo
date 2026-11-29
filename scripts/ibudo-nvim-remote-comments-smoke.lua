@@ -4,7 +4,15 @@ vim.opt.runtimepath:prepend(root .. '/Ibudo/tool-integrations/ibudo.nvim')
 local directory = vim.fn.tempname()
 vim.fn.mkdir(directory, 'p')
 local helper, requests = directory .. '/helper', directory .. '/requests'
-vim.env.IBUDO_REMOTE_TOOL_HELPER = helper
+if vim.env.IBUDO_COMMENT_SMOKE_DUAL == '1' then
+  vim.env.IBUDO_REMOTE_TOOL_HELPER = nil
+  vim.env.IBUDO_REMOTE_TOOL_DUAL_HELPER = helper
+  vim.env.IBUDO_REMOTE_TOOL_COMMENTS = '1'
+  vim.env.IBUDO_SOCKET_PATH = directory .. '/absent-app.sock'
+else
+  vim.env.IBUDO_REMOTE_TOOL_HELPER = helper
+  vim.env.IBUDO_REMOTE_TOOL_DUAL_HELPER = nil
+end
 vim.env.TMUX, vim.env.TMUX_PANE = nil, nil
 vim.env.IBUDO_COMMENT_REQUESTS = requests
 vim.fn.writefile({
