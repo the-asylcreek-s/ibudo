@@ -30,6 +30,84 @@ extension RemoteServersRuntimeTests {
     await relaunched.finishWorkspaceSaving()
   }
 
+  func testLocalUserActivityCancelsDisplayRestoreWhileServerIsConnecting() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let monitor = DisplayRestoreActivityMonitor()
+    let runtime = try makeDisplayRestoreRuntime(root: root, monitor: monitor)
+    let id = UUID()
+    let connecting = try JSONDecoder().decode(
+      RemoteServersSnapshot.self,
+      from: Data(
+        """
+        {
+          "local": {"hostname": "viewer", "protocolVersion": 3},
+          "servers": [{
+            "id": "\(id.uuidString)", "profileID": "\(UUID().uuidString)", "displayName": "Book",
+            "installationID": "\(displayRestoreOwner.serverID)", "status": "connecting"
+          }]
+        }
+        """.utf8))
+    runtime.apply(connecting, identity: displayRestoreViewer)
+    XCTAssertEqual(runtime.workspaceSections.first?.status, .connecting)
+
+    XCTAssertNotNil(monitor.onActivity)
+    runtime.noteLocalUserActivity()
+    XCTAssertNil(monitor.onActivity)
+    XCTAssertNil(try savedDisplayServerID(root))
+
+    try await connectDisplayRestoreServer(runtime, id: id)
+    XCTAssertNil(runtime.activeServerID)
+    XCTAssertNil(try savedDisplayServerID(root))
+    await runtime.finishWorkspaceSaving()
+  }
+
+  func testIdleLaunchRestoresTheRemoteAndRemovesTheActivityMonitor() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let monitor = DisplayRestoreActivityMonitor()
+    let runtime = try makeDisplayRestoreRuntime(root: root, monitor: monitor)
+    XCTAssertNotNil(monitor.onActivity)
+
+    try await connectDisplayRestoreServer(runtime)
+
+    XCTAssertEqual(runtime.activeServerID, displayRestoreOwner.serverID)
+    XCTAssertNil(monitor.onActivity)
+    XCTAssertEqual(try savedDisplayServerID(root), displayRestoreOwner.serverID)
+    await runtime.finishWorkspaceSaving()
+  }
+
+  func testLocalUserActivityLeavesTheDisplayedRemoteSelected() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let monitor = DisplayRestoreActivityMonitor()
+    let runtime = try makeDisplayRestoreRuntime(root: root, monitor: monitor)
+    let onActivity = monitor.onActivity
+    XCTAssertNotNil(onActivity)
+    try await connectDisplayRestoreServer(runtime)
+    let selectionRevision = runtime.workspaceSelectionRevision
+
+    onActivity?()
+
+    XCTAssertEqual(runtime.activeServerID, displayRestoreOwner.serverID)
+    XCTAssertEqual(runtime.workspaceSelectionRevision, selectionRevision)
+    XCTAssertEqual(try savedDisplayServerID(root), displayRestoreOwner.serverID)
+    await runtime.finishWorkspaceSaving()
+  }
+
+  func testQuittingRemovesTheActivityMonitorAndKeepsTheSavedRemote() async throws {
+    let root = try makeDisplayRestoreRoot()
+    try seedDisplayedServer(root)
+    let monitor = DisplayRestoreActivityMonitor()
+    let runtime = try makeDisplayRestoreRuntime(root: root, monitor: monitor)
+    XCTAssertNotNil(monitor.onActivity)
+
+    await runtime.finishWorkspaceSaving()
+
+    XCTAssertNil(monitor.onActivity)
+    XCTAssertEqual(try savedDisplayServerID(root), displayRestoreOwner.serverID)
+  }
+
   func testSelectingThisMacCancelsDisplayRestoreDuringConnection() async throws {
     let root = try makeDisplayRestoreRoot()
     try seedDisplayedServer(root)
@@ -112,7 +190,8 @@ extension RemoteServersRuntimeTests {
   }
 
   private func makeDisplayRestoreRuntime(
-    root: URL, beforeLoad: @escaping @MainActor () throws -> Void = {}
+    root: URL, monitor: DisplayRestoreActivityMonitor? = nil,
+    beforeLoad: @escaping @MainActor () throws -> Void = {}
   ) throws -> RemoteServersRuntime {
     let rows = try twoWorkspaceRows()
     let transport = SessionPersistenceTransport(
@@ -121,8 +200,13 @@ extension RemoteServersRuntimeTests {
       try beforeLoad()
       return try await Self.load(transport, epoch: epoch)
     }
+    let installMonitor: RemoteServersRuntime.LocalActivityMonitorInstaller = { onActivity in
+      guard let monitor else { return {} }
+      return monitor.install(onActivity)
+    }
     runtime.configureWorkspaceLoading(
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      installLocalActivityMonitor: installMonitor,
       adapter: { _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     return runtime
   }
@@ -139,5 +223,15 @@ extension RemoteServersRuntimeTests {
     XCTAssertTrue(runtime.workspaceServices.isLocal)
     XCTAssertNil(try savedDisplayServerID(root))
     await runtime.finishWorkspaceSaving()
+  }
+}
+
+@MainActor
+private final class DisplayRestoreActivityMonitor {
+  private(set) var onActivity: (@MainActor () -> Void)?
+
+  func install(_ onActivity: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+    self.onActivity = onActivity
+    return { self.onActivity = nil }
   }
 }

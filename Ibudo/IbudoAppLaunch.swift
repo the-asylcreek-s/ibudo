@@ -496,7 +496,18 @@ final class IbudoAppLaunch {
     }
     remoteServers.configureWorkspaceLoading(
       viewStateRoot: storageRoot,
-      configuration: configuration, trace: runtimeTraceRecorder, clientDatabase: clientDatabase)
+      configuration: configuration, trace: runtimeTraceRecorder, clientDatabase: clientDatabase,
+      installLocalActivityMonitor: { onActivity in
+        let monitor = NSEvent.addLocalMonitorForEvents(
+          matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { event in
+          MainActor.assumeIsolated { onActivity() }
+          return event
+        }
+        return {
+          if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+      })
     localServerStartup?.didBecomeReady = {
       sshProfileSearchRuntime.refresh()
       remoteServers.startObserving()
@@ -519,6 +530,7 @@ final class IbudoAppLaunch {
     }
     appDelegate.onApplicationShouldTerminate = {
       let termination = initializedRuntime.applicationWillTerminate(onShutdownCommitted: {
+        remoteServers.beginWorkspaceShutdown()
         fileSearchCleanupTask?.cancel()
         serverSessionPersistence?.stopObservingLayout()
       })
