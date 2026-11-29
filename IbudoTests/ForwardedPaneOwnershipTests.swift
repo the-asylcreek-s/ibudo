@@ -21,7 +21,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
 
   func testForwardedNotificationBadgesSurviveOwnerReconnectWithoutReplay() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
-    let owner = OwnerPaneService(rows: rows)
+    let owner = OwnerPaneService(rows: rows, advertisesActivity: true)
     let graph = try makeGraph(await load(owner))
     defer { graph.retire() }
     graph.isDisplayed = true
@@ -39,7 +39,8 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     graph.suspend()
     try await wait("suspended activity observer to cancel") { await owner.pendingActivityWaits == 0 }
 
-    let replacementOwner = OwnerPaneService(rows: rows, epoch: "replacement-epoch")
+    let replacementOwner = OwnerPaneService(
+      rows: rows, epoch: "replacement-epoch", advertisesActivity: true)
     await replacementOwner.addNotification("first", terminal: pane.rawValue)
     await replacementOwner.addNotification("while-offline", terminal: pane.rawValue)
     let replacement = try makeGraph(await load(replacementOwner), replacing: graph)

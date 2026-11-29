@@ -473,7 +473,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
 
   func testForwardedNotificationWaitsForOwnerLayout() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
-    let owner = OwnerPaneService(rows: rows, liveLayout: true)
+    let owner = OwnerPaneService(rows: rows, liveLayout: true, advertisesActivity: true)
     let client = ServerServiceClient(transport: owner)
     let handshake = try await client.handshake()
     let loaded = try await ServerSessionService.loadForwarded(
