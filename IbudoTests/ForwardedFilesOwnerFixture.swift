@@ -10,7 +10,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
   private(set) var composerAdds: [ServerComposerComment] = []
-  private var composerComments: [ServerComposerComment] = []
+  private var composerComments: [String: [ServerComposerComment]] = [:]
   private var composerRevision: UInt64 = 1
   private var composerRemoveFailures = 0
   private(set) var composerWaitCancelled = false
@@ -185,10 +185,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   private func exchangeComposer(_ method: String, call: [String: Any]) async throws -> Data {
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
-    XCTAssertEqual(payload["workspaceTabID"] as? String, "files-tab")
+    let tabID = try XCTUnwrap(payload["workspaceTabID"] as? String)
     switch method {
     case "composer.list":
-      let snapshot = try composerComments.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+      let snapshot = try composerComments[tabID, default: []].map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
       let revision = composerRevision
       if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
       return try composerReply(call, revision: revision, result: ["comments": snapshot])
@@ -196,7 +196,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
       let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
       let comment = try JSONDecoder().decode(ServerComposerComment.self, from: data)
       composerAdds.append(comment)
-      composerComments.append(comment)
+      composerComments[tabID, default: []].append(comment)
     case "composer.remove":
       let ids = try XCTUnwrap(payload["commentIDs"] as? [String])
       composerRemovals.append(ids)
@@ -205,7 +205,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
         throw ServerServiceError.disconnected
       }
       if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
-      composerComments.removeAll { ids.contains($0.id) }
+      composerComments[tabID, default: []].removeAll { ids.contains($0.id) }
     default:
       throw ServerServiceError.unsupported
     }

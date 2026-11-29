@@ -437,11 +437,13 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       ?? request.runtime.selectedWorkspaceTabStore.workspaceTabStripModel()
   }
   let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
-    request.workspaceTabActionContextProjection?.composerProjection(for: request.workspaceTabID)
+    guard let projection = request.workspaceTabActionContextProjection?.composerProjection(for: request.workspaceTabID)
       ?? nativeWorkspaceTabComposerProjection(
         tabID: request.workspaceTabID,
         store: request.runtime.tabStore(containing: request.workspaceTabID)
       )
+    else { return nil }
+    return request.runtime.composerCommentObserver?.updatingCommentReadiness(projection) ?? projection
   }
   let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
     updateNativeWorkspaceTabComposerDraft(

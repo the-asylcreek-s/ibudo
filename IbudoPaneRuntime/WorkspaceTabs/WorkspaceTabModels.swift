@@ -206,6 +206,7 @@ public struct ComposerTabState: Equatable, Sendable {
 }
 
 public struct WorkspaceTabComposerProjection: Equatable, Sendable {
+  public var commentsReady = true
   public let workspaceTabID: WorkspaceTabID
   public let composerDraft: ComposerDraft
   public let presentation: ComposerPresentationState

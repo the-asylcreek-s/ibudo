@@ -107,8 +107,10 @@ struct IbudoApp: App {
           return composerGraph.composerProjection(for: composerGraph.tabStripModel.selectedTabID)
         }
         guard runtime?.workspaceServices.isLocal != false else { return nil }
-        return workspaceTabActionContextProjection?.selectedComposerProjection
+        guard let projection = workspaceTabActionContextProjection?.selectedComposerProjection
           ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
+        else { return nil }
+        return runtime?.composerCommentObserver?.updatingCommentReadiness(projection) ?? projection
       }
       let composerTabID = composerProjection()?.workspaceTabID
       let composerIsCurrent: @MainActor @Sendable (WorkspaceTabID) -> Bool = { tabID in

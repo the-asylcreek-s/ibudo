@@ -369,8 +369,10 @@ final class ForwardedWorkspaceGraph {
   }
 
   func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {
-    guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID else { return nil }
-    return projection.composerProjection(for: tabID)
+    guard isDisplayed, workspaceStore.selectedTabStore.selectedTabID == tabID,
+      let projection = self.projection.composerProjection(for: tabID)
+    else { return nil }
+    return composerCommentObserver?.updatingCommentReadiness(projection) ?? projection
   }
 
   func tabStoreForGit(_ id: WorkspaceTabID) -> WorkspaceTabStore? {

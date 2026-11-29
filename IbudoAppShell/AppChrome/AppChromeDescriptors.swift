@@ -138,8 +138,8 @@ struct AppShellComposerModel: Equatable {
     switch projection.targetAvailability {
     case .available(let target):
       self.targetLabel = target.displayName
-      self.targetDetail = "Ready"
-      self.canSend = projection.composerDraft.hasAuthorContent
+      self.targetDetail = projection.commentsReady ? "Ready" : "Loading comments…"
+      self.canSend = projection.commentsReady && projection.composerDraft.hasAuthorContent
     case .unavailable(let reason):
       self.targetLabel = Self.unavailableTargetLabel(for: reason)
       self.targetDetail = Self.unavailableTargetDetail(for: reason)

@@ -60,14 +60,16 @@ extension ComposerActionHandlers {
     return ComposerActionHandlers(
       selectedStateForContext: { context in
         mainActorResult(fallback: nil) {
-          selectedState(
+          guard var state = selectedState(
             in: resolvedStore(
               storeProvider,
               storeProviderForContext: storeProviderForContext,
               context: context
             ),
             context: context
-          )
+          ) else { return nil }
+          state.commentsReady = commentObserver()?.hasListedComments(for: state.workspaceTabID) ?? true
+          return state
         }
       },
       stateForWorkspaceTabID: { tabID in
@@ -275,6 +277,8 @@ extension ComposerActionHandlers {
       message = "Focus an available terminal or SSH pane, then try again. Your draft has been kept."
     case "composer_comment_removal_pending":
       message = "Composer comment removal is still in progress."
+    case ComposerSendDiagnosticCode.commentsLoading.rawValue:
+      message = "Composer comments are still loading."
     case "terminal_paste_not_running", "missing_composer_runtime", "terminal_paste_unsupported":
       message = "The paste target is not ready. Your draft has been kept."
     default: message = "Paste could not be completed. Your draft has been kept. Check the terminal before retrying."
@@ -414,7 +418,8 @@ extension ComposerActionHandlers {
     if let reason = ComposerTargetUnavailableReason(rawValue: unavailable.diagnosticCode) {
       return .targetUnavailable(reason)
     }
-    guard let diagnosticCode = ComposerSendDiagnosticCode(rawValue: unavailable.diagnosticCode)
+    guard let diagnosticCode = ComposerSendDiagnosticCode(rawValue: unavailable.diagnosticCode),
+      diagnosticCode != .commentsLoading
     else {
       return nil
     }

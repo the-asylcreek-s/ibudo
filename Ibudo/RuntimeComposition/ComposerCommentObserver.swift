@@ -22,6 +22,7 @@ final class ComposerCommentObserver {
   private let report: @MainActor (String) -> Void
   private(set) var removalQueue: ComposerCommentRemovalQueue
   private var targets: [Target] = []
+  private var listedTargets: [Target] = []
   private var generation = 0
   private var observation: Task<Void, Never>?
 
@@ -54,6 +55,7 @@ final class ComposerCommentObserver {
     guard targets != next else { return }
     let previous = targets
     targets = next
+    listedTargets.removeAll { !next.contains($0) }
     restart()
     for target in previous where !next.contains(target) {
       target.store.projectComposerSourceComments([], for: target.tabID)
@@ -118,15 +120,21 @@ final class ComposerCommentObserver {
       result.cursor.identity == service.identity, self.target(for: target.tabID) == target
     else { return false }
     let comments = result.value.comments.compactMap { try? $0.sourceComment() }
-    if target.store.projectComposerSourceComments(comments, for: target.tabID) { didChange() }
+    let firstList = !listedTargets.contains(target)
+    if firstList { listedTargets.append(target) }
+    let changed = target.store.projectComposerSourceComments(comments, for: target.tabID)
+    if firstList || changed { didChange() }
     return true
   }
 
   private func invalidate(generation: Int) {
     guard !Task.isCancelled, self.generation == generation else { return }
+    var changed = !listedTargets.isEmpty
+    listedTargets.removeAll()
     for target in targets where self.target(for: target.tabID) == target {
-      if target.store.projectComposerSourceComments([], for: target.tabID) { didChange() }
+      if target.store.projectComposerSourceComments([], for: target.tabID) { changed = true }
     }
+    if changed { didChange() }
   }
 
   private func target(for tabID: WorkspaceTabID) -> Target? {
@@ -135,6 +143,19 @@ final class ComposerCommentObserver {
   }
 
   func isRemoving(from tabID: WorkspaceTabID) -> Bool { removalQueue.isRemoving(from: tabID) }
+
+  func hasListedComments(for tabID: WorkspaceTabID) -> Bool {
+    guard let target = target(for: tabID) else { return false }
+    return listedTargets.contains(target)
+  }
+
+  func updatingCommentReadiness(
+    _ projection: WorkspaceTabComposerProjection
+  ) -> WorkspaceTabComposerProjection {
+    var projection = projection
+    projection.commentsReady = hasListedComments(for: projection.workspaceTabID)
+    return projection
+  }
 
   @discardableResult
   func remove(

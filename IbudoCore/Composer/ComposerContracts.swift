@@ -105,6 +105,7 @@ public enum ComposerSendErrorState: Equatable, Sendable {
 }
 
 public enum ComposerSendDiagnosticCode: String, CaseIterable, Equatable, Sendable {
+  case commentsLoading = "composer_comments_loading"
   case commentRemovalPending = "composer_comment_removal_pending"
   case emptyDraft = "composer_empty_draft"
   case missingRuntime = "missing_composer_runtime"

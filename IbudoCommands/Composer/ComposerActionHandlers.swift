@@ -6,6 +6,7 @@ public struct ComposerActionState: Equatable, Sendable {
   public var draft: ComposerDraft
   public var presentation: ComposerPresentationState
   public var targetAvailability: ComposerTargetAvailability
+  public var commentsReady = true
 
   public init(
     workspaceTabID: WorkspaceTabID,
@@ -225,6 +226,7 @@ public struct ComposerActionHandlers: Sendable {
         return .unavailable(Self.noWorkspaceTab())
       }
 
+      guard state.commentsReady else { return .unavailable(Self.commentsLoading) }
       guard state.draft.hasAuthorContent else {
         return .unavailable(Self.emptyDraft())
       }
@@ -407,6 +409,7 @@ public struct ComposerActionHandlers: Sendable {
       return .unavailable(noWorkspaceTab())
     }
 
+    guard state.commentsReady else { return .unavailable(commentsLoading) }
     guard state.draft.hasAuthorContent else {
       return .unavailable(emptyDraft())
     }
@@ -462,6 +465,11 @@ public struct ComposerActionHandlers: Sendable {
       diagnosticCode: ComposerSendDiagnosticCode.emptyDraft.rawValue
     )
   }
+
+  private static let commentsLoading = ActionUnavailable(
+    reason: "Composer comments are still loading.",
+    diagnosticCode: ComposerSendDiagnosticCode.commentsLoading.rawValue
+  )
 
   private static func targetUnavailable(_ reason: ComposerTargetUnavailableReason)
     -> ActionUnavailable

@@ -163,6 +163,61 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(replacement.composerProjection(for: tabID)?.presentation, presentation)
   }
 
+  func testForwardedComposerDisablesSendUntilReselectedTabLoadsComments() async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try SessionRestoreFixture.validTwoTabRows()))
+    ])
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: ServerComposerService.methods)
+    graph.notifyComposerFailure = { _ in }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    store.updateComposerDraftBody("unsent", for: tabID)
+    let comment = try composerComment(id: "shared", text: "Owner comment")
+    try await SharedComposerComments(service: composerService(owner)).add(comment, tabID: tabID)
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [comment] }
+
+    await owner.pauseComposerList()
+    _ = store.selectTab("tab-b")
+    graph.refreshProjection()
+    _ = store.selectTab(tabID)
+    graph.refreshProjection()
+    try await owner.waitForComposer { $0.isComposerListPaused }
+    XCTAssertTrue(composerDraft(graph.workspaceStore).sourceComments.isEmpty)
+
+    let request = ActionRequest(id: "composer.send")
+    graph.claimComposerFocus(in: tabID)
+    let context = graph.actionContext()
+    XCTAssertTrue(context.composerFocused)
+    guard case .unavailable(let reason) = viewer.actionDispatcher.availability(request, context: context)
+    else { return XCTFail("Send was available before the owner returned the comment list") }
+    XCTAssertEqual(reason.diagnosticCode, ComposerSendDiagnosticCode.commentsLoading.rawValue)
+    let pendingProjection = try XCTUnwrap(graph.composerProjection(for: tabID))
+    XCTAssertFalse(AppShellComposerModel(projection: pendingProjection).canSend)
+
+    let event = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.command],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+      characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+    let key = try XCTUnwrap(ShortcutEventAdapter.keyEvent(from: event))
+    var result: ActionDispatchResult?
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: event, keyEvent: key, runtime: viewer.commandRoutingRuntime,
+        routeContext: .init(activeContexts: [], composerFocused: true, actionContext: context),
+        postDispatchObserver: { _, dispatched in result = dispatched }),
+      .dispatch(request, context))
+    XCTAssertEqual(result, .unavailable(reason))
+    XCTAssertEqual(composerDraft(graph.workspaceStore).bodyText, "unsent")
+
+    await owner.resumeRequests()
+    try await waitForFiles { self.composerDraft(graph.workspaceStore).sourceComments == [comment] }
+    let readyProjection = try XCTUnwrap(graph.composerProjection(for: tabID))
+    XCTAssertTrue(AppShellComposerModel(projection: readyProjection).canSend)
+    XCTAssertEqual(
+      viewer.actionDispatcher.availability(request, context: graph.actionContext()), .available)
+  }
+
   func testForwardedComposerDropsListReplyAfterSwitchAndCancelsOnRetire() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", .init(rows: try Self.workspaceRows()))
