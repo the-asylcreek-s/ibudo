@@ -232,14 +232,12 @@ final class SessionPersistenceCoordinator {
     }
     let reason = request.id.rawValue
     var retry: ServerSessionPersistence.Retry?
-    switch receipt.actionID {
-    case "pane.rename", "pane.clear_title", "workspace_tab.rename", "workspace_tab.clear_title":
-      // The install keeps unsaved titles on surviving panes and tabs.
-      retry = .init(prepare: {}, shouldPerform: { true }, perform: { [weak self] in
+    if SessionLayoutActionReplay.editsTitle(receipt.actionID) {
+      // Dispatches outside the layout recorder can still save surviving titles.
+      retry = .init(prepare: {}, shouldPerform: { _ in true }, perform: { [weak self] in
         guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
         return snapshot
       })
-    default: break
     }
     switch writeDurableReplacement(reason: reason, retry: retry) {
     case .wroteReplacement:
@@ -269,12 +267,14 @@ final class SessionPersistenceCoordinator {
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
+    let actionRegistry = actionRegistry
     let surfaceForTab = paneSurfaceForTab
     let previousPanes = Set(workspaceStore?.workspaces.flatMap {
       $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
     } ?? [])
     let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
     let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
+    let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
       guard let self else { return }
       guard case .succeeded = result,
@@ -292,12 +292,18 @@ final class SessionPersistenceCoordinator {
       let workspaceSelection = workspaceStore?.selectedWorkspaceID
       let tabSelection = tabStore?.selectedTabID
       var selectCreatedTab = true
-      var dispatchRequest = request
+      var dispatchRequest = targetedRequest
+      var dispatchContext: ActionContextSnapshot? = context
       let retry = ServerSessionPersistence.Retry(prepare: {
         guard let tabStore else { return }
         selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
           && tabStore.selectedTabID == tabSelection
-      }, shouldPerform: {
+      }, shouldPerform: { installedRows in
+        if SessionLayoutActionReplay.editsTitle(request.id) {
+          dispatchContext = try SessionLayoutActionReplay.titleReplayContext(
+            targetedRequest, context: context, store: workspaceStore, installedRows: installedRows)
+          return true
+        }
         if let confirmed, let current = SessionLayoutActionReplay.closeContents(
           request, context: context, store: workspaceStore)
         {
@@ -311,14 +317,20 @@ final class SessionPersistenceCoordinator {
         dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
           in: request, through: destinationPanes, store: workspaceStore)
         try SessionLayoutActionReplay.validatePaneSurface(
-          dispatchRequest, context: context, store: workspaceStore, surfaceForTab: surfaceForTab,
-          acknowledgedClose: acknowledgedClose)
+          dispatchRequest, context: context, store: workspaceStore, actionRegistry: actionRegistry,
+          surfaceForTab: surfaceForTab, acknowledgedClose: acknowledgedClose)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
+        guard let dispatchContext else {
+          guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
+          return snapshot
+        }
         let replay = Self.$replayRequest.withValue(replayRequest) {
           Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
-            withActionMediatedObservationSuppression(for: dispatchRequest) { perform(dispatchRequest, context) }
+            withActionMediatedObservationSuppression(for: dispatchRequest) {
+              perform(dispatchRequest, dispatchContext)
+            }
           }
         }
         switch replay {

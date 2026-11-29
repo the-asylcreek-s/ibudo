@@ -5,6 +5,53 @@ import IbudoServices
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testReplayedTabCreationKeepsQueuedTitle() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    try await pauseTitleConflict(in: fixture)
+
+    fixture.dispatch(ActionRequest(id: "workspace_tab.create"))
+    let tabID = fixture.store.selectedTabStore.selectedTabID
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatch(ActionRequest(id: "workspace_tab.rename", payload: [
+      "workspace_tab_id": .string(tabID.rawValue), "title": .string("Manual tab title"),
+    ]))
+
+    let committed = try await commitTitleConflict(in: fixture)
+    XCTAssertEqual(SessionViewStateRows.workspaceTabTitles(in: committed.storageRows)[tabID], "Manual tab title")
+  }
+
+  func testReplayedPaneCreationKeepsQueuedTitle() async throws {
+    let fixture = try await Fixture(forwarded: true)
+    try await pauseTitleConflict(in: fixture)
+
+    fixture.dispatch(ActionRequest(id: "terminal.new_pane"))
+    let paneID = try XCTUnwrap(fixture.store.selectedTabStore.selectedTab?.focusState.selectedPaneContentID)
+    XCTAssertNotEqual(paneID, "pane-a")
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatch(ActionRequest(id: "pane.rename", payload: ["title": .string("Manual pane title")]))
+
+    let committed = try await commitTitleConflict(in: fixture)
+    XCTAssertEqual(SessionViewStateRows.paneTitles(in: committed.storageRows)[paneID], "Manual pane title")
+  }
+
+  private func pauseTitleConflict(in fixture: Fixture) async throws {
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout(
+      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+  }
+
+  private func commitTitleConflict(in fixture: Fixture) async throws -> ServerSessionSnapshot {
+    await fixture.transport.resumeReadPage()
+    try await eventually { fixture.writer.revision == "saved" }
+    try await fixture.writer.finishSaving()
+    try fixture.retireRemoteGraph()
+    XCTAssertEqual(fixture.writer.revision, "saved")
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    return try XCTUnwrap(writes.first { $0.revision == "peer" }?.snapshot)
+  }
+
   func testPaneTitleClearRetriesAgainstPeerLayout() async throws {
     for forwarded in [false, true] {
       let fixture = try await Fixture(forwarded: forwarded)

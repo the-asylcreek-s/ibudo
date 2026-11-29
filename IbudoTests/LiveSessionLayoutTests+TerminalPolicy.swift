@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
@@ -6,6 +7,49 @@ import IbudoStorage
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testReplayedSolePaneCloseRefusesOnlyTheCloseWhenPeerClosedOtherTab() async throws {
+    var config = IbudoConfig.defaults
+    config.terminal.whenLastPaneExits = .closeWorkspaceTab
+    let configuration = ConfigurationBootstrapResult(
+      config: config, keymap: .defaults,
+      paths: ConfigurationPaths(
+        configURL: URL(fileURLWithPath: "/nonexistent/config.toml"),
+        keymapURL: URL(fileURLWithPath: "/nonexistent/keymap.toml")),
+      createdFiles: [], configState: .loaded, keymapState: .loaded, diagnostics: [])
+    let fixture = try await Fixture(
+      forwarded: false, adapter: RecordingClosePolicyTerminalRuntimeAdapter(),
+      localConfiguration: configuration)
+    let peer = try fixture.peerStore()
+    XCTAssertEqual(peer.selectedTabStore.closeTab("tab-a"), .closed(selectedTabID: "tab-b"))
+
+    var refusals: [String] = []
+    fixture.coordinator.onLayoutRetryRefused = { refusals.append($0) }
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("saved"))
+    await fixture.transport.pauseNextReadPage()
+
+    let close = ActionRequest(id: "pane.close", payload: [
+      "workspace_tab_id": .string("tab-b"), "pane_id": .string("pane-c"),
+    ])
+    let result = fixture.viewer.actionDispatcher.dispatch(close, context: fixture.viewer.currentActionContext())
+    fixture.viewer.postDispatchObserver?(close, result)
+    XCTAssertEqual(result, .succeeded(.init(actionID: "workspace_tab.close")))
+    XCTAssertEqual(fixture.store.selectedTabStore.tabs.map(\.id), ["tab-a"])
+    try await eventually { await fixture.transport.readPagePaused }
+    fixture.dispatchRename("Queued rename")
+    await fixture.transport.resumeReadPage()
+    try await eventually { !refusals.isEmpty }
+    try await fixture.writer.finishSaving()
+
+    XCTAssertEqual(refusals, ["Cannot close the last pane."])
+    XCTAssertEqual(fixture.store.selectedTabStore.tabs.map(\.id), ["tab-b"])
+    XCTAssertEqual(fixture.store.workspaces.last?.name, "Queued rename")
+    XCTAssertEqual(fixture.writer.revision, "saved")
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
+  }
+
   func testTwoExitRoutersConvergeOnTheCommittedReplacement() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let winnerAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
