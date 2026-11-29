@@ -33,9 +33,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     (
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
     )?
-  /// Called when a forwarded pane's status changes. Nil clears the status.
-  public var forwardedTerminalStatusHandler:
-    (@MainActor (PaneContentID, ForwardedTerminalStatus?) -> Void)?
   /// Requests reconnection of the server owning this adapter.
   public var forwardedReconnectHandler: (@MainActor (PaneContentID) -> Void)?
   /// Reads the pane's current directory when replacing a lost forwarded shell.
@@ -253,7 +250,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         status.flatMap {
           makeForwardedStatusView($0, for: paneID, view: terminalView, session: localServerSession)
         })
-      forwardedTerminalStatusHandler?(paneID, status)
     }
     localServerSession.controller = viewState.controller
     localServerSession.onExit = { [weak self, weak handle] code in

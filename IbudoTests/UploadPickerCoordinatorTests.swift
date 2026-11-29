@@ -23,7 +23,7 @@ final class UploadPickerCoordinatorTests: XCTestCase {
       handshake: handshake, service: loaded.service, layout: loaded.layout.value,
       viewStateRoot: root, configuration: nil, trace: RuntimeTraceRecorder(lineSink: { _ in }),
       adapter: HeadlessTerminalRuntimeAdapter(), onWriteFailure: { XCTFail("\($0)") },
-      onOffline: {}, onReconnect: {})
+      onReconnect: {})
     defer { graph.retire() }
     graph.isDisplayed = true
     let action = ActionRequest(id: "ssh.upload_files")

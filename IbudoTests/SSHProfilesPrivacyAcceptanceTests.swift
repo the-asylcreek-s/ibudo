@@ -17,6 +17,19 @@ import XCTest
 
 @MainActor
 final class SSHProfilesPrivacyAcceptanceTests: XCTestCase {
+  func testNumericPrivacySentinelsMatchWholeTokens() {
+    let leaks = SSHProfilesDisposableAcceptanceHarness.leaks(in:additionalSentinels:)
+    XCTAssertEqual(leaks(["6557660208e44a43", "0.42420799", "1.60208", "60208.5"], []), [])
+    for message in ["port 60208", #""60208""#, ":60208,"] {
+      XCTAssertEqual(leaks([message], []), ["60208"])
+    }
+    XCTAssertEqual(leaks(["revision -424209"], []), ["-424209"])
+    XCTAssertEqual(
+      leaks(["prefixdistinctive-valuesuffix"], ["distinctive-value"]),
+      ["distinctive-value"]
+    )
+  }
+
   func testInitializationFailureRemovesFixtureDatabaseAndSidecars() throws {
     let root = fixtureRoot("initialization-failure")
     XCTAssertThrowsError(
@@ -820,12 +833,21 @@ private final class SSHProfilesDisposableAcceptanceHarness {
     )
   }
 
-  private static func leaks(
+  static func leaks(
     in messages: [String],
     additionalSentinels: [String] = []
   ) -> [String] {
     (SSHProfilesPrivacySentinels.values + additionalSentinels).filter { sentinel in
-      messages.contains { $0.contains(sentinel) }
+      guard sentinel.range(of: #"\A-?[0-9]+(?:\.[0-9]+)?\z"#, options: .regularExpression) != nil
+      else { return messages.contains { $0.contains(sentinel) } }
+
+      let escaped = NSRegularExpression.escapedPattern(for: sentinel)
+      // A decimal point joins digits into one number, so `1.60208` and `60208.5` are not `60208`.
+      let token = try! NSRegularExpression(
+        pattern: "(?<![A-Za-z0-9]|[0-9]\\.)\(escaped)(?![A-Za-z0-9]|\\.[0-9])")
+      return messages.contains { message in
+        token.firstMatch(in: message, range: NSRange(message.startIndex..., in: message)) != nil
+      }
     }
   }
 

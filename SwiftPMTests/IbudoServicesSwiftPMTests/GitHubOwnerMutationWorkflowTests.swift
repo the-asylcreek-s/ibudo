@@ -398,6 +398,61 @@ struct GitHubOwnerMutationWorkflowTests {
     #expect(await coordinator.ownership(for: fixture.repository) == nil)
   }
 
+  enum MergeRead: Sendable, Hashable {
+    case detail
+    case authority
+  }
+
+  @Test(arguments: [nil, .detail, .authority] as [MergeRead?])
+  func ownerMergeOverlapsValidationAndCancelsOnReadFailure(_ failingRead: MergeRead?) async throws {
+    let fixture = try GitHubMutationFixture()
+    let checkout = GitRepositoryID(root: "/repo")
+    let detail = try fixture.detail()
+    let authority = try fixture.ordinaryAuthority()
+    let cleanup = try GitHubMergeCleanupProgress(requested: [.deleteRemoteHead], completed: [])
+    let binding = try GitHubMergeConfirmationBinding(
+      presentation: fixture.presentation(), checks: detail.checks,
+      authorization: .init(authority: authority, selectedMethod: .squash),
+      consequence: .immediate, cleanup: cleanup,
+      cleanupBindings: .init(
+        progress: cleanup, localRepositoryID: checkout, localHead: nil, switchTarget: nil,
+        remoteHead: .init(
+          repositoryID: fixture.headRepository,
+          fullRef: "refs/heads/feature", objectID: fixture.headOID)))
+    let reads = MergeReadOverlap(failingRead: failingRead)
+    let transport = GitHubOwnerStub(dropBegin: false)
+    let owner = try await makeGitHubOwnerService(transport)
+    let coordinator = emptyCoordinator()
+    let runner = RecordingGitHubRunner([])
+    let service = GitHubPullRequestMutationService(
+      executor: runner, coordinator: coordinator, readPresentation: { _ in binding.presentation },
+      readDetail: { _ in
+        try await reads.read(.detail)
+        return detail
+      },
+      readAuthority: { _ in
+        try await reads.read(.authority)
+        return authority
+      },
+      ownerMutation: .init(client: { _ in owner }, coordinator: coordinator, reconcile: { _ in }))
+    let confirmation = await service.confirmMerge(binding)
+    let result = await GitHubEnvironmentScope.withRepository(checkout) {
+      await service.merge(
+        binding, confirmationID: confirmation, workingRepositoryID: checkout,
+        operationID: "merge", confirmedSummary: detail.summary)
+    }
+    #expect(await reads.overlapped)
+    if let failingRead {
+      #expect(result.failure == .stalePresentation)
+      #expect(await transport.operations.isEmpty)
+      #expect(await reads.cancelled == (failingRead == .detail ? .authority : .detail))
+    } else {
+      #expect(result.outcome == .applied)
+      #expect(await transport.operations == ["github.mutation.begin:merge"])
+    }
+    #expect(await runner.requests.isEmpty)
+  }
+
   private func emptyCoordinator() -> GitHubOperationCoordinator {
     GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
@@ -473,4 +528,35 @@ private actor OwnerSummaryReads {
   private(set) var ids: [GitHubPullRequestID] = []
 
   func record(_ id: GitHubPullRequestID) { ids.append(id) }
+}
+
+private actor MergeReadOverlap {
+  typealias Read = GitHubOwnerMutationWorkflowTests.MergeRead
+  let failingRead: Read?
+  private var active: Set<Read> = []
+  private var scope: GitHubEnvironmentScope.Snapshot?
+  private(set) var overlapped = false
+  private(set) var cancelled: Read?
+
+  init(failingRead: Read?) { self.failingRead = failingRead }
+
+  func read(_ read: Read) async throws {
+    let currentScope = try #require(GitHubEnvironmentScope.current)
+    if let scope { #expect(scope === currentScope) } else { scope = currentScope }
+    active.insert(read)
+    if active.count == 2 { overlapped = true }
+    defer { active.remove(read) }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    do {
+      while !overlapped, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      guard overlapped else { throw GitHubServiceError.timeout }
+      if failingRead == read { throw GitHubServiceError.malformedOutput }
+      if failingRead != nil { try await Task.sleep(for: .seconds(2)) }
+    } catch is CancellationError {
+      cancelled = read
+      throw CancellationError()
+    }
+  }
 }

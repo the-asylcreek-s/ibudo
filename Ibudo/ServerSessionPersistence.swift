@@ -12,7 +12,7 @@ import os
 final class ServerSessionPersistence {
   struct Retry {
     let prepare: () -> Void
-    let shouldPerform: () throws -> Bool
+    let shouldPerform: (ServerSessionSnapshot) throws -> Bool
     let perform: () throws -> SessionRowSnapshot
   }
 
@@ -88,11 +88,12 @@ final class ServerSessionPersistence {
   }
 
   func seedSharedBaseline(
-    _ snapshot: SessionRowSnapshot, paneStateFrom incoming: SessionRowSnapshot? = nil
+    _ snapshot: SessionRowSnapshot, layoutStateFrom incoming: SessionRowSnapshot? = nil
   ) {
     sharedBaseline = try? SessionViewStateRows.sharedContent(
       snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) },
-      paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) })
+      paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) },
+      workspaceTabTitles: incoming.map { SessionViewStateRows.workspaceTabTitles(in: $0) })
   }
 
   var savedTerminalDirectories: [PaneContentID: String] {
@@ -101,6 +102,10 @@ final class ServerSessionPersistence {
 
   var savedPaneTitles: [PaneContentID: String] {
     sharedBaseline.map { SessionViewStateRows.paneTitles(in: $0) } ?? [:]
+  }
+
+  var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
+    sharedBaseline.map { SessionViewStateRows.workspaceTabTitles(in: $0) } ?? [:]
   }
 
   func matchesSharedBaseline(_ snapshot: SessionRowSnapshot) -> Bool {
@@ -425,7 +430,7 @@ final class ServerSessionPersistence {
         results = try actions.map { action in
           guard let retry = action.retry else { return .failure(CancellationError()) }
           do {
-            guard try retry.shouldPerform() else { return .success(()) }
+            guard try retry.shouldPerform(read.snapshot) else { return .success(()) }
           } catch {
             return .failure(error)
           }

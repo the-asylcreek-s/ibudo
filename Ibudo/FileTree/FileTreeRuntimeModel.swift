@@ -96,13 +96,16 @@ final class FileTreeRuntimeModel {
   }
 
   private func updateSourceDisplayMetadata(from target: FileTreeRuntimeTarget) {
-    guard var rootContext = state.rootContext else {
+    guard let currentRootContext = state.rootContext else {
       return
     }
+    var rootContext = currentRootContext
     rootContext.sourcePaneTitle = target.sourcePaneTitle
     rootContext.sourcePaneIndex = target.sourcePaneIndex
     rootContext.sourcePaneHasNvimContext = target.sourcePaneHasNvimContext
-    state.rootContext = rootContext
+    if rootContext != currentRootContext {
+      state.rootContext = rootContext
+    }
   }
 
   func markUnavailable(

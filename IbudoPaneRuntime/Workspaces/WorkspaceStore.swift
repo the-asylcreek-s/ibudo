@@ -113,6 +113,7 @@ public final class WorkspaceStore {
     _ records: [RestoredWorkspaceRecord],
     savedTerminalDirectories: [PaneContentID: String] = [:],
     savedPaneTitles: [PaneContentID: String] = [:],
+    savedWorkspaceTabTitles: [WorkspaceTabID: String] = [:],
     now: Date = Date()
   ) {
     let shape = Self.normalizedRestoredShape(
@@ -140,7 +141,7 @@ public final class WorkspaceStore {
       workspace.updateDisplayIndex(record.displayIndex)
       workspace.tabStore.installRestoredTabs(
         record.tabs, savedTerminalDirectories: savedTerminalDirectories,
-        savedPaneTitles: savedPaneTitles)
+        savedPaneTitles: savedPaneTitles, savedWorkspaceTabTitles: savedWorkspaceTabTitles)
       return workspace
     }
   }

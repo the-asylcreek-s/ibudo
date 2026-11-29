@@ -5128,6 +5128,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "workspace_tab.clear_title"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "workspace_tab_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "workspace_tab.close"
                           }
                         ],
@@ -6165,6 +6194,10 @@
                         {
                           "const" : "workspace.select",
                           "description" : "Select Workspace"
+                        },
+                        {
+                          "const" : "workspace_tab.clear_title",
+                          "description" : "Clear Tab Title"
                         },
                         {
                           "const" : "workspace_tab.close",

@@ -42,6 +42,16 @@ extension BuiltInActions {
         handler: actions.rename
       ),
       descriptor(
+        id: "workspace_tab.clear_title",
+        title: "Clear Tab Title",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: workspaceTabIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in .available },
+        handler: actions.clearTitle
+      ),
+      descriptor(
         id: "workspace_tab.reorder",
         title: "Reorder Tab",
         category: .workspaceTab,

@@ -3,6 +3,11 @@ import IbudoCore
 
 /// An execution context lasts only as long as its workflow. Child reads share its snapshot.
 public enum GitHubEnvironmentScope {
+  public enum LeasePurpose: String, Sendable {
+    case workflow = "github.workflow"
+    case ownerRefresh = "github.owner_refresh"
+  }
+
   @TaskLocal public static var current: Snapshot?
 
   @TaskLocal public static var allowedFetchRepositories: [GitHubRepositoryID] = []
@@ -14,6 +19,7 @@ public enum GitHubEnvironmentScope {
 
   public static func withRepository<Value>(
     _ repository: GitRepositoryID, backend: GitHubRemoteBackend? = nil, fresh: Bool = false,
+    leasePurpose: LeasePurpose = .workflow,
     isolation: isolated (any Actor)? = #isolation, operation: () async throws -> Value
   ) async rethrows -> Value {
     if !fresh, contains(repository) { return try await operation() }
@@ -25,7 +31,8 @@ public enum GitHubEnvironmentScope {
       ServerGitOperationScope.current == nil
     {
       lease = ServerGitOperationScope(
-        service: server, binding: binding, operationID: UUID().uuidString)
+        service: server, binding: binding, operationID: UUID().uuidString,
+        purpose: leasePurpose.rawValue)
     } else {
       lease = nil
     }

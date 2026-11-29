@@ -17,7 +17,11 @@ import (
 
 func testServer(t *testing.T) *server {
 	t.Helper()
-	dir := t.TempDir()
+	return testServerInDir(t, t.TempDir())
+}
+
+func testServerInDir(t *testing.T, dir string) *server {
+	t.Helper()
 	for _, name := range []string{"scratch", "shell-home"} {
 		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
 			t.Fatal(err)

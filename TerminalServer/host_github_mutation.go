@@ -302,7 +302,28 @@ func (h *hostServices) executeGitHubMutation(ctx context.Context, method string,
 	return nil, "unsupported_method"
 }
 
-func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitHubMutator, scope githubMutationScope, input githubMutationInput) (any, string) {
+func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitHubMutator, scope githubMutationScope, input githubMutationInput) (_ any, replyCode string) {
+	var stepsMS map[string]int64
+	if h.trace != nil && input.Kind == "merge" && sshUUID(scope.OperationID) {
+		stepsMS = make(map[string]int64, 6)
+		defer func() {
+			status := "succeeded"
+			if replyCode != "" {
+				status = "failed"
+			}
+			h.trace.append(hostTraceRecord{Name: "github.merge.begin_timing", Operation: scope.OperationID,
+				Method: "github.mutation.begin", Status: status, Code: replyCode,
+				Metadata: map[string]any{"stepsMS": stepsMS}})
+		}()
+	}
+	startStep := func(name string) func() {
+		if stepsMS == nil {
+			return func() {}
+		}
+		start := time.Now()
+		return func() { stepsMS[name] += time.Since(start).Milliseconds() }
+	}
+
 	encoded, _ := json.Marshal(input)
 	request := githubMutationRequest{OperationID: scope.OperationID, CheckoutRoot: scope.Root,
 		Host: input.ExpectedHost, Repository: input.ExpectedRepository, Kind: input.Kind, RequestDigest: sha256.Sum256(encoded)}
@@ -312,7 +333,9 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 	fingerprint := request.fingerprint()
 	receipt := func() (any, string, bool) {
 		_, running := h.githubRunners.Load(scope.OperationID) // Before the row read; see complete.
+		done := startStep("receipt_read")
 		record, err := h.storage.gitHubMutationReceipt(ctx, scope.OperationID)
+		done()
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, "", false
@@ -327,13 +350,18 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		}
 	}
 	result, code, found := receipt()
-	if !service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root) {
+	done := startStep("validate_checkout_binding")
+	valid := service.ValidateCheckoutBinding(ctx, scope.Repository, scope.Root)
+	done()
+	if !valid {
 		return nil, "invalid_repository"
 	}
 	if found {
 		return result, code
 	}
+	done = startStep("acquire_workflow_lease")
 	release, ok := h.git.acquireGitHubWorkflowLease(scope.Root)
+	done()
 	if !ok {
 		if result, code, found := receipt(); found {
 			return result, code
@@ -346,14 +374,18 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 			release()
 		}
 	}()
+	done = startStep("open_mutation_checkout")
 	checkout, code := service.OpenGitHubMutationCheckout(ctx, scope.Repository, scope.Root)
+	done()
 	if code != "" {
 		return nil, code
 	}
 	if request.Host != checkout.Base.Host || request.Repository != checkout.Base.NameWithOwner {
 		return nil, "stale_context"
 	}
+	done = startStep("prepare_mutation")
 	intent, code := prepareGitHubMutation(ctx, checkout, input)
+	done()
 	if code != "" {
 		return nil, code
 	}
@@ -366,7 +398,9 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		}
 		return nil, "busy"
 	}
+	done = startStep("journal_begin")
 	record, admitted, err := h.storage.beginGitHubMutation(ctx, request)
+	done()
 	if !admitted {
 		h.githubRunners.Delete(scope.OperationID)
 		if err != nil {
@@ -375,6 +409,10 @@ func (h *hostServices) beginGitHubMutation(ctx context.Context, service hostGitH
 		return h.githubStatus(record), ""
 	}
 	started = true
+	if input.Kind == "merge" && sshUUID(record.OperationID) {
+		h.trace.append(hostTraceRecord{Name: "github.merge.journal_admitted", Operation: record.OperationID,
+			Method: "github.mutation.begin", Status: "succeeded"})
+	}
 	h.invalidate(hostDomainGitHub)
 	// Build the admission status while this call still holds the runner slot.
 	status := h.githubStatus(record)

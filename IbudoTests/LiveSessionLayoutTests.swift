@@ -807,7 +807,9 @@ final class LiveSessionLayoutTests: XCTestCase {
       forwarded: Bool, liveLayout: Bool = true, adapter: RecordingClosePolicyTerminalRuntimeAdapter? = nil,
       initialRows: SessionRowSnapshot? = nil,
       serverExitPolicy: TerminalLastPaneExitPolicy? = nil,
-      localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
+      localConfiguration: ConfigurationBootstrapResult? = nil,
+      localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+      forwardedAdapter: (@MainActor (ServerConnection) -> TerminalRuntimeAdapter)? = nil
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
       self.rows = rows
@@ -834,7 +836,7 @@ final class LiveSessionLayoutTests: XCTestCase {
           owner: .local(clientDatabase: nil), viewState: viewState)
       }
       let viewer = try RuntimeLaunchBootstrap.runtime(
-        localServer: localServer, filesServices: .localFixture, configuration: nil, database: database,
+        localServer: localServer, filesServices: .localFixture, configuration: localConfiguration, database: database,
         restorePlan: plan, serverSessionPersistence: localWriter,
         windowMetadataProvider: {
           SessionPersistenceWindowSnapshotContext(windowID: SessionRestoreFixture.windowID)
@@ -877,7 +879,7 @@ final class LiveSessionLayoutTests: XCTestCase {
         projection = nil
         runtime.configureWorkspaceLoading(
           viewStateRoot: root, configuration: nil, trace: viewer.runtimeTraceRecorder,
-          adapter: { _ in
+          adapter: forwardedAdapter ?? { _ in
             if let adapter { return adapter }
             return RecordingSessionRestoreTerminalAdapter()
           })

@@ -82,7 +82,8 @@ extension IbudoRuntime {
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,
           defaultTerminalCWD: defaultTerminalCWD, isGraphActive: remoteServers.activeGraph == nil,
           savedTerminalDirectories: sessionPersistenceCoordinator?.savedTerminalDirectories ?? [:],
-          savedPaneTitles: sessionPersistenceCoordinator?.savedPaneTitles ?? [:])
+          savedPaneTitles: sessionPersistenceCoordinator?.savedPaneTitles ?? [:],
+          savedWorkspaceTabTitles: sessionPersistenceCoordinator?.savedWorkspaceTabTitles ?? [:])
         for pane in installed.removedPanes {
           removeTerminalContextProviders(for: pane.content.id)
           releaseBrowserRuntime(for: pane.content.id)

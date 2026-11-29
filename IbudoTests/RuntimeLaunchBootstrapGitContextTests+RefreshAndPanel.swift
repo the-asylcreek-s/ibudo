@@ -194,6 +194,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_git_sidebar"))
     )
+    // Starting the initial refresh also requires installing the repository watch.
+    let initialRefreshStarted = await waitUntilGitContext(timeout: 10) {
+      traceLines.lines.contains { $0.contains("\"name\":\"git.refresh.started\"") }
+    }
+    guard initialRefreshStarted else {
+      return XCTFail("Timed out waiting for the initial Git refresh to start")
+    }
     let initialRefreshPublished = await waitUntilGitContext {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .repositoryModel?.branchRefresh.hasSuccessfulValue == true

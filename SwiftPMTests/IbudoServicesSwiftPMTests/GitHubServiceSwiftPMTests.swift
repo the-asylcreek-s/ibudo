@@ -166,6 +166,17 @@ struct GitHubServiceSwiftPMTests {
   }
 
   @Test
+  func checksFailureCancelsSummaryAndPreservesTheReadError() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
+    let pullRequest = try GitHubPullRequestID(repositoryID: repository, number: 7)
+    let executor = ChecksFailureExecutor()
+    await #expect(throws: GitHubServiceError.authenticationRequired(candidateHost: "github.com")) {
+      try await GitHubService(executor: executor).pullRequestDetail(pullRequest)
+    }
+    #expect(await executor.summaryCancelled)
+  }
+
+  @Test
   func mergeAuthorityIntersectsRepositoryMethodsWithExactBaseRules() async throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "o/r")
     let runner = ReadGitHubHTTPExecutor([
@@ -234,5 +245,22 @@ struct GitHubServiceSwiftPMTests {
     {"data":{"repository":{"ref":{"target":{"oid":"\(targetOID)"},
     "associatedPullRequests":{"nodes":[\(nodes.joined(separator: ","))]}}}}}
     """
+  }
+}
+
+private actor ChecksFailureExecutor: GitHubHTTPExecuting {
+  private(set) var summaryCancelled = false
+
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    if let body = request.body, String(decoding: body, as: UTF8.self).contains("statusCheckRollup") {
+      return .init(statusCode: 401)
+    }
+    do {
+      try await Task.sleep(for: .seconds(2))
+      return .init(failure: .timeout)
+    } catch {
+      summaryCancelled = true
+      return .init(failure: .cancelled)
+    }
   }
 }

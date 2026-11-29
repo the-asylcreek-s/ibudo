@@ -37,10 +37,32 @@ _ibudo_ghostty_report_pwd() {
     builtin print -nru $_ibudo_ghostty_fd $'\e]7;kitty-shell-cwd://'"$HOST$PWD"$'\a'
 }
 
+_ibudo_ghostty_mark_prompt() {
+    _ibudo_ghostty_clean_ps1=$PS1
+    _ibudo_ghostty_clean_ps2=$PS2
+    builtin local continuation=$'%{\e]133;P;k=s\a%}'
+    PS1=${PS1//$'\n'/$'\n'$continuation}
+    PS1=$'%{\e]133;A;cl=line;redraw=1\a%}'"$PS1"$'%{\e]133;B\a%}'
+    PS2=$continuation"$PS2"$'%{\e]133;B\a%}'
+    _ibudo_ghostty_marked_ps1=$PS1
+    _ibudo_ghostty_marked_ps2=$PS2
+}
+
 _ibudo_ghostty_repair_prompt_markers() {
     builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 
-    [[ $PS1 == *$'\e]133;A'* ]] || builtin print -nru $_ibudo_ghostty_fd $'\e]133;P;k=i\a\e]133;B\a'
+    if [[ $PS1 != *$'\e]133;A'* ]]; then
+        if [[ $CONTEXT == start && -o prompt_percent ]]; then
+            # Upstream Ghostty's hook reordering takes effect on the next precmd.
+            # Repair the current prompt after late hooks have finished setting PS1.
+            _ibudo_ghostty_restore_prompt
+            _ibudo_ghostty_mark_prompt
+            builtin zle .reset-prompt
+            builtin zle -R
+        else
+            builtin print -nru $_ibudo_ghostty_fd $'\e]133;P;k=i\a\e]133;B\a'
+        fi
+    fi
     # Themes such as powerlevel10k move their precmd last on every prompt;
     # line-init runs after all precmd hooks, so reclaim the end for the next one.
     [[ ${precmd_functions[-1]-} == _ibudo_ghostty_precmd ]] ||
@@ -72,14 +94,7 @@ _ibudo_ghostty_precmd() {
     _ibudo_ghostty_report_pwd
 
     if [[ -o prompt_percent ]]; then
-        _ibudo_ghostty_clean_ps1=$PS1
-        _ibudo_ghostty_clean_ps2=$PS2
-        builtin local continuation=$'%{\e]133;P;k=s\a%}'
-        PS1=${PS1//$'\n'/$'\n'$continuation}
-        PS1=$'%{\e]133;A;cl=line;redraw=1\a%}'"$PS1"$'%{\e]133;B\a%}'
-        PS2=$continuation"$PS2"$'%{\e]133;B\a%}'
-        _ibudo_ghostty_marked_ps1=$PS1
-        _ibudo_ghostty_marked_ps2=$PS2
+        _ibudo_ghostty_mark_prompt
     else
         builtin print -nru $_ibudo_ghostty_fd $'\e]133;A;cl=line;redraw=1\a'
     fi

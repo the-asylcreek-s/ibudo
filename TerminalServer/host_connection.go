@@ -10,6 +10,14 @@ import (
 
 const hostEnvelopeLimit = 2*1024*1024 + 4096
 const hostRequestLimit = 64 * 1024
+const hostUploadRequestLimit = 2 * 1024 * 1024
+
+func hostRequestSizeLimit(method string) int {
+	if method == "files.upload.append" {
+		return hostUploadRequestLimit
+	}
+	return hostRequestLimit
+}
 
 // Service replies bypass viewer queues. Only a fresh connection can enter here.
 func (s *server) serveHost(conn net.Conn, scan *bufio.Scanner, req *hostRequest, size int) {
@@ -21,7 +29,7 @@ func (s *server) serveHost(conn net.Conn, scan *bufio.Scanner, req *hostRequest,
 		cancel()
 	}()
 	var response hostResponse
-	if req == nil || size > hostRequestLimit {
+	if req == nil || size > hostRequestSizeLimit(req.Method) {
 		response = hostResponse{Version: hostProtocolVersion, Error: &hostServiceError{Code: "invalid_request", Message: "Invalid service envelope."}}
 	} else {
 		ctx = context.WithValue(ctx, hostPeerKey{}, authenticateHostPeer(conn))

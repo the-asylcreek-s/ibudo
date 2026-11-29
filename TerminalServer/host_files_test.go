@@ -330,146 +330,145 @@ func TestHostFilesWatchReplaysBetweenConnections(t *testing.T) {
 }
 
 func TestHostFilesWatchReportsChangedParentDirectories(t *testing.T) {
-	fixture := t.TempDir()
-	root := filepath.Join(fixture, "Root")
-	expanded := filepath.Join(root, "Expanded")
-	deep := filepath.Join(root, "Collapsed", "Deep")
-	for _, dir := range []string{expanded, deep} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	file := filepath.Join(expanded, "file")
-	if err := os.WriteFile(file, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
 	type change struct {
 		After                  uint64
 		Changed                bool
 		Directories            []string
 		InvalidatedDirectories []string
 	}
-	watch := func(after uint64, timeout time.Duration) (change, string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), timeout)
-		defer cancel()
-		payload, _ := json.Marshal(map[string]any{"root": root, "after": after})
-		result, code := (&hostServices{}).executeFiles(ctx, "files.watch", payload)
-		data, _ := json.Marshal(result)
-		var value change
-		if err := json.Unmarshal(data, &value); code == "" && (err != nil || value.After == 0) {
-			t.Fatalf("watch: %s %s (%v)", code, data, err)
-		}
-		return value, code
-	}
-	baseline, code := watch(0, 2*time.Second)
-	if code != "" {
-		t.Fatal(code)
-	}
-	// FSEvents may assign IDs to the fixture's creations after the baseline.
-	cursor := baseline.After
-	for {
-		next, code := watch(cursor, 500*time.Millisecond)
-		if code == "cancelled" {
-			break
-		}
-		if code != "" || next.After <= cursor {
-			t.Fatalf("drain: %+v %s", next, code)
-		}
-		cursor = next.After
+	check := func(name string, mutate func(t *testing.T, root string), wantDirectories, wantInvalidated []string) {
+		t.Run(name, func(t *testing.T) {
+			// FSEvents can report an operation again after the first watch returns.
+			// Give each operation its own root so earlier operations cannot satisfy its assertions.
+			fixture := t.TempDir()
+			setup := filepath.Join(fixture, "Setup")
+			root := filepath.Join(fixture, "Root")
+			expanded := filepath.Join(setup, "Expanded")
+			for _, dir := range []string{expanded, filepath.Join(setup, "Collapsed", "Deep")} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(expanded, "file"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			// FSEvents can carry a child's creation flag into a later metadata
+			// event. Create the children outside the watched path.
+			if err := os.Rename(setup, root); err != nil {
+				t.Fatal(err)
+			}
+
+			watch := func(after uint64, timeout time.Duration) (change, string) {
+				t.Helper()
+				ctx, cancel := context.WithTimeout(t.Context(), timeout)
+				defer cancel()
+				payload, _ := json.Marshal(map[string]any{"root": root, "after": after})
+				result, code := (&hostServices{}).executeFiles(ctx, "files.watch", payload)
+				data, _ := json.Marshal(result)
+				var value change
+				if err := json.Unmarshal(data, &value); code == "" && (err != nil || value.After == 0) {
+					t.Fatalf("watch: %s %s (%v)", code, data, err)
+				}
+				return value, code
+			}
+			baseline, code := watch(0, 2*time.Second)
+			if code != "" {
+				t.Fatal(code)
+			}
+			// FSEvents may assign IDs to the fixture's creations after the baseline.
+			cursor := baseline.After
+			for {
+				next, code := watch(cursor, 500*time.Millisecond)
+				if code == "cancelled" {
+					break
+				}
+				if code != "" || next.After <= cursor {
+					t.Fatalf("drain: %+v %s", next, code)
+				}
+				cursor = next.After
+			}
+
+			mutate(t, root)
+			directories := make(map[string]bool)
+			invalidated := make(map[string]bool)
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				next, code := watch(cursor, time.Until(deadline))
+				if code == "cancelled" {
+					break
+				}
+				if code != "" || !next.Changed || next.Directories == nil || next.After <= cursor {
+					t.Fatalf("watch: %+v %s", next, code)
+				}
+				cursor = next.After
+				for _, path := range next.Directories {
+					if !slices.Contains(wantDirectories, path) {
+						t.Fatalf("unexpected listing %q in %+v", path, next)
+					}
+					directories[path] = true
+				}
+				for _, path := range next.InvalidatedDirectories {
+					if !slices.Contains(wantInvalidated, path) {
+						t.Fatalf("unexpected invalidation %q in %+v", path, next)
+					}
+					invalidated[path] = true
+				}
+				if len(directories) == len(wantDirectories) && len(invalidated) == len(wantInvalidated) {
+					return
+				}
+			}
+			t.Fatalf("got listings %v and invalidations %v, want %v and %v",
+				directories, invalidated, wantDirectories, wantInvalidated)
+		})
 	}
 	for _, step := range []struct {
-		path, directory string
+		name, path, directory string
 	}{
-		{filepath.Join(deep, "log"), "Collapsed/Deep"},
-		{filepath.Join(root, "added"), "."},
-		{file, "Expanded"},
+		{"create deep file", "Collapsed/Deep/log", "Collapsed/Deep"},
+		{"create root file", "added", "."},
+		{"modify file", "Expanded/file", "Expanded"},
 	} {
-		if err := os.WriteFile(step.path, []byte("new size"), 0600); err != nil {
+		check(step.name, func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, step.path), []byte("new size"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{step.directory}, nil)
+	}
+	check("replace directory", func(t *testing.T, root string) {
+		fixture := filepath.Dir(root)
+		expanded := filepath.Join(root, "Expanded")
+		replacement := filepath.Join(fixture, "Replacement")
+		if err := os.MkdirAll(filepath.Join(replacement, "Nested"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		next, code := watch(cursor, 2*time.Second)
-		if code != "" || !next.Changed || len(next.Directories) != 1 || next.Directories[0] != step.directory {
-			t.Fatalf("directory for %q: got %+v %s, want %q", step.path, next, code, step.directory)
+		if err := os.Rename(expanded, filepath.Join(fixture, "Original")); err != nil {
+			t.Fatal(err)
 		}
-		cursor = next.After
-	}
-	replacement := filepath.Join(fixture, "Replacement")
-	if err := os.MkdirAll(filepath.Join(replacement, "Nested"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(expanded, filepath.Join(fixture, "Original")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(replacement, expanded); err != nil {
-		t.Fatal(err)
-	}
-	next, code := watch(cursor, 2*time.Second)
-	if code != "" || !next.Changed || !slices.Contains(next.Directories, ".") ||
-		!slices.Contains(next.Directories, "Expanded") || !slices.Contains(next.InvalidatedDirectories, "Expanded") {
-		t.Fatalf("replacement should report the containing listing and the replaced subtree: %+v %s", next, code)
-	}
-
-	cursor = next.After
-	newDirectory := filepath.Join(deep, "Temporary")
-	if err := os.Mkdir(newDirectory, 0700); err != nil {
-		t.Fatal(err)
-	}
-	next, code = watch(cursor, 2*time.Second)
-	if code != "" || !next.Changed || !slices.Contains(next.Directories, "Collapsed/Deep") ||
-		!slices.Contains(next.InvalidatedDirectories, "Collapsed/Deep/Temporary") {
-		t.Fatalf("deep mkdir should report precise paths: %+v %s", next, code)
-	}
-
-	cursor = next.After
-	if err := os.Chmod(expanded, 0500); err != nil {
-		t.Fatal(err)
-	}
-	var permissionDirectories []string
-	permissionDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(permissionDeadline) && !slices.Contains(permissionDirectories, "Expanded") {
-		next, code = watch(cursor, time.Until(permissionDeadline))
-		if code == "cancelled" {
-			break
+		if err := os.Rename(replacement, expanded); err != nil {
+			t.Fatal(err)
 		}
-		if code != "" || next.After <= cursor {
-			t.Fatalf("directory permission watch: %+v %s", next, code)
+	}, []string{".", "Expanded"}, []string{"Expanded"})
+	check("create deep directory", func(t *testing.T, root string) {
+		if err := os.Mkdir(filepath.Join(root, "Collapsed", "Deep", "Temporary"), 0700); err != nil {
+			t.Fatal(err)
 		}
-		cursor = next.After
-		permissionDirectories = append(permissionDirectories, next.Directories...)
-	}
-	if err := os.Chmod(expanded, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(permissionDirectories, "Expanded") {
-		t.Fatalf("directory permission change should report the directory: %v", permissionDirectories)
-	}
-
-	destination := filepath.Join(deep, "Renamed")
-	if err := os.Rename(expanded, destination); err != nil {
-		t.Fatal(err)
-	}
-	var directories []string
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		next, code = watch(cursor, time.Until(deadline))
-		if code == "cancelled" {
-			break
+	}, []string{"Collapsed/Deep", "Collapsed/Deep/Temporary"}, []string{"Collapsed/Deep/Temporary"})
+	check("change directory permissions", func(t *testing.T, root string) {
+		expanded := filepath.Join(root, "Expanded")
+		if err := os.Chmod(expanded, 0500); err != nil {
+			t.Fatal(err)
 		}
-		if code != "" || !next.Changed || next.Directories == nil || next.After <= cursor {
-			t.Fatalf("directory rename watch: %+v %s", next, code)
+		t.Cleanup(func() {
+			if err := os.Chmod(expanded, 0700); err != nil {
+				t.Error(err)
+			}
+		})
+	}, []string{"Expanded"}, nil)
+	check("rename directory", func(t *testing.T, root string) {
+		if err := os.Rename(filepath.Join(root, "Expanded"), filepath.Join(root, "Collapsed", "Deep", "Renamed")); err != nil {
+			t.Fatal(err)
 		}
-		t.Logf("directory rename reported directories %v and invalidated subtrees %v",
-			next.Directories, next.InvalidatedDirectories)
-		cursor = next.After
-		directories = append(directories, next.Directories...)
-		oldSide := slices.Contains(directories, ".") || slices.Contains(directories, "Expanded")
-		newSide := slices.Contains(directories, "Collapsed/Deep") || slices.Contains(directories, "Collapsed/Deep/Renamed")
-		if oldSide && newSide {
-			return
-		}
-	}
-	t.Fatalf("directory rename should cover both sides: %v", directories)
+	}, []string{".", "Expanded", "Collapsed/Deep", "Collapsed/Deep/Renamed"}, []string{"Expanded", "Collapsed/Deep/Renamed"})
 }
 
 func TestHostFilesPreviewWatchWithDifferentRootCase(t *testing.T) {

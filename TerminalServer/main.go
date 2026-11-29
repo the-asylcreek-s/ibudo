@@ -215,6 +215,7 @@ type terminal struct {
 	emu             *emulator
 	viewers         map[*viewer]bool
 	sizeOwner       *viewer
+	pendingResize   *pendingResize
 	exited          bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
@@ -223,6 +224,9 @@ type terminal struct {
 // release frees the emulator once the shell has exited and its pane is closed.
 // Requires t.mu.
 func (t *terminal) release() {
+	if t.exited || t.closed {
+		t.cancelResize()
+	}
 	if t.exited && t.closed && t.emu != nil {
 		t.emu.close()
 		t.emu = nil
@@ -600,6 +604,76 @@ func (t *terminal) resize(r request, cols, rows int) bool {
 	return changed
 }
 
+// A var so ordering tests can hold a resize pending without racing the timer.
+var resizeQuietPeriod = 50 * time.Millisecond
+
+type pendingResize struct {
+	viewer               *viewer
+	request              request
+	timer                *time.Timer
+	displacedOwnerResize *request
+}
+
+// Requires t.mu. A stopped timer may already be waiting for the lock, so its
+// callback also checks that it still owns the pending request.
+func (t *terminal) cancelResize() {
+	if pending := t.pendingResize; pending != nil {
+		pending.timer.Stop()
+		t.pendingResize = nil
+	}
+}
+
+// Requires t.mu. Keep one resize per burst so a shell redraw for an
+// intermediate grid cannot reach the parser after that grid was replaced.
+func (t *terminal) requestResize(v *viewer, r request) {
+	owner := t.sizeOwner
+	if t.pendingResize != nil {
+		owner = t.pendingResize.viewer
+	}
+	if t.exited || t.closed || (owner != v && !r.Claim) {
+		v.send(t.status(v))
+		return
+	}
+
+	pending := &pendingResize{
+		viewer:  v,
+		request: request{Cols: r.Cols, Rows: r.Rows, CellWidth: r.CellWidth, CellHeight: r.CellHeight},
+	}
+	if previous := t.pendingResize; previous != nil && v != t.sizeOwner {
+		// Keep the committed owner's request until a new owner takes over.
+		pending.displacedOwnerResize = previous.displacedOwnerResize
+		if previous.viewer == t.sizeOwner {
+			resize := previous.request
+			pending.displacedOwnerResize = &resize
+		}
+	}
+	t.cancelResize()
+	t.scheduleResize(pending)
+}
+
+// Requires t.mu and a fresh pending request, even when restoring a resize.
+func (t *terminal) scheduleResize(pending *pendingResize) {
+	v, r := pending.viewer, pending.request
+	cols, rows := dimensions(r.Cols, r.Rows)
+	t.pendingResize = pending
+	pending.timer = time.AfterFunc(resizeQuietPeriod, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.pendingResize != pending {
+			return
+		}
+		t.pendingResize = nil
+		previousOwner := t.sizeOwner
+		t.sizeOwner = v
+		changed := t.resize(r, cols, rows)
+		for peer := range t.viewers {
+			if peer == v || changed || peer == previousOwner {
+				peer.send(t.status(peer))
+			}
+		}
+	})
+}
+
 // A handler panic must not take every live shell down with the process.
 // Tests keep panics fatal so they are not hidden.
 var recoverHandlerPanics = !testing.Testing()
@@ -718,6 +792,16 @@ func (s *server) handle(conn net.Conn) {
 		if t != nil {
 			t.mu.Lock()
 			delete(t.viewers, v)
+			if pending := t.pendingResize; pending != nil {
+				if pending.viewer == v {
+					t.cancelResize()
+					if resize := pending.displacedOwnerResize; resize != nil {
+						t.scheduleResize(&pendingResize{viewer: t.sizeOwner, request: *resize})
+					}
+				} else if t.sizeOwner == v {
+					pending.displacedOwnerResize = nil
+				}
+			}
 			if t.sizeOwner == v {
 				t.sizeOwner = nil
 			}
@@ -897,20 +981,7 @@ func (s *server) handle(conn net.Conn) {
 				}
 			}
 		case "resize":
-			previousOwner := t.sizeOwner
-			if r.Claim {
-				t.sizeOwner = v
-			}
-			if t.sizeOwner == v {
-				cols, rows := dimensions(r.Cols, r.Rows)
-				changed := t.resize(r, cols, rows)
-				for peer := range t.viewers {
-					if peer != v && (changed || peer == previousOwner) {
-						peer.send(t.status(peer))
-					}
-				}
-			}
-			v.send(t.status(v))
+			t.requestResize(v, r)
 		case "status":
 			v.send(t.status(v))
 			t.sendResizeSnapshot(v, r)

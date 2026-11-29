@@ -875,7 +875,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       viewStateRoot: viewStateRoot ?? makeViewStateRoot(),
       configuration: nil, trace: trace, adapter: adapter,
       onWriteFailure: { XCTFail("Layout write failed: \($0)") },
-      onOffline: {}, onReconnect: {}, browserWebViewFactory: browserFactory,
+      onReconnect: {}, browserWebViewFactory: browserFactory,
       paneContentIDGenerator: ids)
   }
 

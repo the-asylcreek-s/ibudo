@@ -84,6 +84,40 @@ func uploadTestCall(t *testing.T, s *server, method string, args map[string]any,
 	return receipt
 }
 
+func TestHostUploadChunkLimit(t *testing.T) {
+	s := testServer(t)
+	h, err := newHostServices(s.dir, "upload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.host, h.owner = h, s
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limit = 1 << 20
+	data := bytes.Repeat([]byte{0xff}, limit+1)
+	begin := uploadTestCall(t, s, "beginHost", map[string]any{
+		"directory": dir, "name": "large.bin", "size": len(data), "collision": "keepBoth",
+	}, "")
+	appendChunk := func(offset int, chunk []byte, code string) uploadTestReceipt {
+		t.Helper()
+		return uploadTestCall(t, s, "append", map[string]any{"id": begin.ID, "offset": offset, "data": chunk}, code)
+	}
+	appendChunk(0, data, "invalid_request")
+	if receipt := appendChunk(0, data[:limit], ""); receipt.Received != limit {
+		t.Fatalf("append receipt: %+v", receipt)
+	}
+	appendChunk(limit, data[limit:], "")
+	result := uploadTestCall(t, s, "commit", map[string]any{
+		"id": begin.ID, "digest": fmt.Sprintf("%x", sha256.Sum256(data)),
+	}, "")
+	if got, err := os.ReadFile(result.Path); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("published bytes differ: %v", err)
+	}
+	uploadTestCall(t, s, "release", map[string]any{"id": begin.ID}, "")
+}
+
 func TestHostUploadDestination(t *testing.T) {
 	s, shell := uploadTestServer(t)
 	target := map[string]any{"terminalID": "upload"}

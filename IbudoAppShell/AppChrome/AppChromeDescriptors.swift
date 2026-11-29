@@ -304,6 +304,13 @@ public struct WorkspaceTabStripModel: Equatable, Sendable {
     )
   }
 
+  public static func renameTabRequest(_ id: WorkspaceTabID, title: String) -> ActionRequest {
+    ActionRequest(
+      id: "workspace_tab.rename",
+      payload: ["workspace_tab_id": .string(id.rawValue), "title": .string(title)]
+    )
+  }
+
   public func reorderTab(
     _ id: WorkspaceTabID,
     before destinationID: WorkspaceTabID?,

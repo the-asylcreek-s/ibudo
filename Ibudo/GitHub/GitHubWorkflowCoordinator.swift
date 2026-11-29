@@ -28,7 +28,7 @@ final class GitHubWorkflowCoordinator {
   private var ownerMutationsInFlight: Set<GitHubRepositoryID> = []
   var ownerUnfinished: [GitRepositoryID: [ServerGitHubMutationStatus]] = [:]
   var ownerOperationWatches: [GitRepositoryID: Task<Void, Never>] = [:]
-  private let activityRecorder: GitHubWorkflowActivityRecorder
+  let activityRecorder: GitHubWorkflowActivityRecorder
   private let browserHandoff: @MainActor () -> GitHubBrowserHandoff
   private let copyToPasteboard: @Sendable (String) -> Bool
   var targets: [String: Target] = [:]
@@ -446,30 +446,34 @@ final class GitHubWorkflowCoordinator {
       let authority = executorReference.executor.ownerRetryAuthority(formID: formID, targetID: targetID)
         ?? validatedAuthority(for: "github.merge_pull_request", target: target)
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
-    let authorization: WorkflowMutationAuthorization
-    switch confirmation {
-    case .none:
-      guard
-        let merge = try? await trackedRead({
-          await self.executorReference.executor.prepareMerge(
-            WorkflowMergePreparationInvocation(
-              targetID: targetID, formID: formID, authority: authority))
-        })
-      else { return .unavailable(Self.staleAuthorityReason()) }
-      authorization = .merge(merge)
-    case .confirmed:
-      guard let confirmed, confirmed.authority == authority,
-        case .merge = confirmed.authorization
-      else { return .unavailable(GitHubActionHandlers.missingConfirmation()) }
-      authorization = confirmed.authorization
+    let timing = GitHubMergeTiming(recorder: activityRecorder.traceRecorder)
+    defer { timing.finishWithoutBegin() }
+    return await GitHubMergeTiming.$current.withValue(timing) {
+      let authorization: WorkflowMutationAuthorization
+      switch confirmation {
+      case .none:
+        guard
+          let merge = try? await trackedRead({
+            await self.executorReference.executor.prepareMerge(
+              WorkflowMergePreparationInvocation(
+                targetID: targetID, formID: formID, authority: authority))
+          })
+        else { return .unavailable(Self.staleAuthorityReason()) }
+        authorization = .merge(merge)
+      case .confirmed:
+        guard let confirmed, confirmed.authority == authority,
+          case .merge = confirmed.authorization
+        else { return .unavailable(GitHubActionHandlers.missingConfirmation()) }
+        authorization = confirmed.authorization
+      }
+      let result = await runMutation(
+        actionID: "github.merge_pull_request", targetID: targetID, formID: formID,
+        confirmationID: nil, authorization: authorization,
+        authority: authority,
+        hook: { [executorReference] in await executorReference.executor.merge($0) })
+      await reprojectMatchingTargets(for: targetID)
+      return Self.dispatch("github.merge_pull_request", result.dispatchResult)
     }
-    let result = await runMutation(
-      actionID: "github.merge_pull_request", targetID: targetID, formID: formID,
-      confirmationID: nil, authorization: authorization,
-      authority: authority,
-      hook: { [executorReference] in await executorReference.executor.merge($0) })
-    await reprojectMatchingTargets(for: targetID)
-    return Self.dispatch("github.merge_pull_request", result.dispatchResult)
   }
 
   func reclassifyMutationActivity(
@@ -902,7 +906,9 @@ final class GitHubWorkflowCoordinator {
     }
     activeMutationCount += 1
     defer { finishActiveMutation() }
-    let operationID = beginActivity(actionID: actionID, targetID: targetID)
+    let mergeID = actionID == "github.merge_pull_request" ? GitHubMergeTiming.current?.operationID : nil
+    let operationID = beginActivity(
+      actionID: actionID, targetID: targetID, operationID: mergeID ?? UUID().uuidString)
     guard let target = targets[targetID],
       let authority = suppliedAuthority ?? validatedAuthority(for: actionID, target: target)
     else {
@@ -974,23 +980,5 @@ final class GitHubWorkflowCoordinator {
     }
     guard pending.targetID == targetID, pending.consequence == consequence else { return nil }
     return pending
-  }
-
-  func beginActivity(actionID: ActionID, targetID: String? = nil) -> String {
-    let target = targetID.flatMap { targets[$0] }
-    return activityRecorder.begin(actionID: actionID,
-      context: ActivityEventContext(workspaceTabID: target?.workspaceTabID,
-        repoPath: target.flatMap { $0.localRepositoryID.endpoint == .local ? $0.localRepositoryID.root : nil },
-        scopeType: .repo),
-      displayName: target?.pullRequest.map { "Pull request #\($0.id.number)" })
-  }
-
-  func finishActivity(
-    operationID: String, actionID: ActionID, outcome: GitHubMutationOutcome,
-    diagnosticCode: String? = nil
-  ) {
-    activityRecorder.finish(
-      operationID: operationID, actionID: actionID, outcome: outcome,
-      diagnosticCode: diagnosticCode)
   }
 }

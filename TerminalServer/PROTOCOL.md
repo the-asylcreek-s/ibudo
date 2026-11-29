@@ -48,9 +48,11 @@ detaches the viewer; it does not terminate the shell.
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
 - `resize`: `cols`, `rows`, optional `cellWidth`, `cellHeight`, and boolean `claim`.
-  The attached viewer can resize if it owns the size or sends `claim: true`,
-  which transfers ownership to it. Other requests to resize leave the grid,
-  PTY, and emulator untouched. Every resize replies with the current `status`.
+  The server accepts resizes from the size owner or a viewer sending
+  `claim: true`. While a claim is pending, its viewer can send further resizes
+  in place of the current owner. After 50 ms without another accepted resize,
+  the server applies the latest size and its ownership together and sends
+  `status`. Rejected requests get the current `status` immediately.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.
@@ -228,6 +230,12 @@ The server sends one newline-delimited reply, then closes the connection:
 `server.info` advertises `hostDefaults: true` when the server supports
 host-owned launches. Forwarded terminal clients require this capability before
 attaching. The terminal protocol version remains 3.
+
+`largeFileChunks: true` advertises 1 MiB host `files.read` chunks for base64
+reads and 1 MiB raw `files.upload.append` chunks. Clients use 64 KiB reads and
+32 KiB upload chunks when the flag is absent. Upload append request envelopes
+may be up to 2 MiB, excluding the newline. Other host requests retain their
+64 KiB limit. The response envelope limit remains 2 MiB plus 4 KiB.
 
 The installation ID is a random 128-bit lowercase hex value stored in
 `installation-id` in the state directory. It survives process replacement.
@@ -797,7 +805,7 @@ directly to the server filesystem. Managed SSH terminals use their own protocol.
   If the directory is missing or has a different identity, both methods return
   `stale_destination` before creating a partial. Omitting the identity allows
   each upload to open the current directory independently.
-- `append {id,offset,data}` accepts 1–32 KiB of base64-encoded raw bytes at the
+- `append {id,offset,data}` accepts up to 1 MiB of raw bytes encoded as base64 at the
   exact received offset, up to the declared size. After an interrupted response,
   use `status {id}` to recover that offset before deciding whether to resend.
 - `commit {id,digest}` takes the streamed SHA-256 as 64 hexadecimal digits.

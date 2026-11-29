@@ -108,6 +108,7 @@ final class SessionPersistenceCoordinator {
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
+  private let paneSurfaceForTab: PaneActionSurfaceLookup?
   private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
   private let scheduler: SessionPersistenceScheduling
   private let activityEventStore: (any ActivityEventSink)?
@@ -135,6 +136,7 @@ final class SessionPersistenceCoordinator {
     writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
+    paneSurfaceForTab: PaneActionSurfaceLookup? = nil,
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
     },
@@ -150,6 +152,7 @@ final class SessionPersistenceCoordinator {
     self.writeSnapshotProvider = writeSnapshotProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
+    self.paneSurfaceForTab = paneSurfaceForTab
     self.windowMetadataProvider = windowMetadataProvider
     self.scheduler = scheduler
     self.activityEventStore = activityEventStore
@@ -229,9 +232,9 @@ final class SessionPersistenceCoordinator {
     }
     let reason = request.id.rawValue
     var retry: ServerSessionPersistence.Retry?
-    if receipt.actionID == "pane.rename" || receipt.actionID == "pane.clear_title" {
-      // The install keeps unsaved titles on surviving panes. Capture them on the new layout.
-      retry = .init(prepare: {}, shouldPerform: { true }, perform: { [weak self] in
+    if SessionLayoutActionReplay.editsTitle(receipt.actionID) {
+      // Dispatches outside the layout recorder can still save surviving titles.
+      retry = .init(prepare: {}, shouldPerform: { _ in true }, perform: { [weak self] in
         guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
         return snapshot
       })
@@ -264,11 +267,14 @@ final class SessionPersistenceCoordinator {
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
+    let actionRegistry = actionRegistry
+    let surfaceForTab = paneSurfaceForTab
     let previousPanes = Set(workspaceStore?.workspaces.flatMap {
       $0.tabStore.tabs.flatMap { $0.paneContents.map(\.id) }
     } ?? [])
     let confirmed = SessionLayoutActionReplay.closeContents(request, context: context, store: workspaceStore)
     let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
+    let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
       guard let self else { return }
       guard case .succeeded = result,
@@ -286,12 +292,18 @@ final class SessionPersistenceCoordinator {
       let workspaceSelection = workspaceStore?.selectedWorkspaceID
       let tabSelection = tabStore?.selectedTabID
       var selectCreatedTab = true
-      var dispatchRequest = request
+      var dispatchRequest = targetedRequest
+      var dispatchContext: ActionContextSnapshot? = context
       let retry = ServerSessionPersistence.Retry(prepare: {
         guard let tabStore else { return }
         selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
           && tabStore.selectedTabID == tabSelection
-      }, shouldPerform: {
+      }, shouldPerform: { installedRows in
+        if SessionLayoutActionReplay.editsTitle(request.id) {
+          dispatchContext = try SessionLayoutActionReplay.titleReplayContext(
+            targetedRequest, context: context, store: workspaceStore, installedRows: installedRows)
+          return true
+        }
         if let confirmed, let current = SessionLayoutActionReplay.closeContents(
           request, context: context, store: workspaceStore)
         {
@@ -304,12 +316,21 @@ final class SessionPersistenceCoordinator {
         try SessionLayoutActionReplay.validateTarget(replayRequest, context: context, store: workspaceStore)
         dispatchRequest = try SessionLayoutActionReplay.resolvingDestination(
           in: request, through: destinationPanes, store: workspaceStore)
+        try SessionLayoutActionReplay.validatePaneSurface(
+          dispatchRequest, context: context, store: workspaceStore, actionRegistry: actionRegistry,
+          surfaceForTab: surfaceForTab, acknowledgedClose: acknowledgedClose)
         return true
       }, perform: { [weak self] in
         guard let self else { throw CancellationError() }
+        guard let dispatchContext else {
+          guard let snapshot = captureSnapshot(reason: request.id.rawValue) else { throw CancellationError() }
+          return snapshot
+        }
         let replay = Self.$replayRequest.withValue(replayRequest) {
           Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
-            withActionMediatedObservationSuppression(for: dispatchRequest) { perform(dispatchRequest, context) }
+            withActionMediatedObservationSuppression(for: dispatchRequest) {
+              perform(dispatchRequest, dispatchContext)
+            }
           }
         }
         switch replay {
@@ -442,6 +463,10 @@ final class SessionPersistenceCoordinator {
     serverSessionPersistence?.savedPaneTitles ?? [:]
   }
 
+  var savedWorkspaceTabTitles: [WorkspaceTabID: String] {
+    serverSessionPersistence?.savedWorkspaceTabTitles ?? [:]
+  }
+
   func finishSavingForAppTermination() async {
     serverSessionPersistence?.stopObservingLayout()
     flushForAppTermination()
@@ -489,7 +514,7 @@ final class SessionPersistenceCoordinator {
       try install(rows)
     }
     if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
-      writer.seedSharedBaseline(snapshot, paneStateFrom: rows)
+      writer.seedSharedBaseline(snapshot, layoutStateFrom: rows)
       writer.captureViewerState(snapshot)
       if !writer.matchesSharedBaseline(snapshot) { scheduleDebouncedWrite(reason: "observed_layout") }
     }

@@ -99,6 +99,12 @@ public struct ServerServiceClient: Sendable {
   public var pinnedLocalOwnerIdentity: ServerIdentity? { localOwner?.identity }
   public var hasPinnedLocalOwner: Bool { localOwner != nil }
 
+  public func supportsLargeFileChunks(for identity: ServerIdentity) async throws -> Bool {
+    let server = try await handshake(expectedServerID: identity.serverID)
+    guard server.cursor.identity == identity else { throw ServerServiceError.staleIdentity }
+    return server.info.largeFileChunks == true
+  }
+
   public func waitForChanges(
     after cursor: ServerChangeCursor, domains: [ServerChangeDomain]? = nil
   ) async throws -> ServerChangeCursor {
@@ -166,10 +172,17 @@ public struct ServerServiceClient: Sendable {
         version: Self.protocolVersion, id: id, identity: identity, method: method, payload: payload)
     )
     let encoder = JSONEncoder()
-    // A 32 KiB base64 chunk can otherwise exceed the frame cap when "/" is escaped.
+    // Escaping "/" can inflate base64 beyond the frame cap.
     encoder.outputFormatting = .withoutEscapingSlashes
     let encoded = try encoder.encode(request)
-    guard encoded.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
+    let limit = method == "files.upload.append"
+      ? UnixServerServiceTransport.uploadRequestLimit : 64 * 1024
+    guard encoded.count <= limit else { throw ServerServiceError.tooLarge }
+    if method == "github.mutation.begin", let begin = payload as? ServerGitHubBeginPayload,
+      case .merge = begin.intent, let operationID = begin.scope.operationID
+    {
+      GitHubMergeTiming.current?.beginSent(operationID: operationID, requestID: id)
+    }
     let data = try await transport.exchange(encoded, timeout: timeout)
     try Task.checkCancellation()
     guard data.count <= UnixServerServiceTransport.responseLimit else {
