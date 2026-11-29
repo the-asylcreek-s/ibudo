@@ -89,6 +89,9 @@ enum RuntimeLaunchComposition {
         RuntimeLaunchFileActionInputs(
           inputs: inputs, foundation: foundation,
           filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
+      runtime.localToolOpenService = inputs.persistence.serverSessionPersistence?.toolOpenService
+      runtime.openToolLocalPreview = actions.fileActions.previewActions
+      runtime.openToolSSHPreview = openRemotePreview
       let openGitFilePreview:
         (GitRepositoryID, PaneContentID, String, ActionContextSnapshot) -> String? = {
           [weak runtime] repository, sourcePaneID, path, context in

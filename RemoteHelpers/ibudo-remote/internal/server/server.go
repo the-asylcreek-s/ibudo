@@ -400,7 +400,8 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	bridge.remoteCWD = remotecwd.NewService(namespace, entry.Path, bridge.enqueueRemoteCWDEvent)
 	bridge.commentWaiters = map[string]chan protocol.Frame{}
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
-	bridge.remoteTools.SetCommentForwarder(bridge.forwardComment)
+	bridge.remoteTools.SetCommentForwarder(bridge.forwardEditorRequest)
+	bridge.remoteTools.SetOpenForwarder(bridge.forwardEditorRequest)
 	return bridge
 }
 

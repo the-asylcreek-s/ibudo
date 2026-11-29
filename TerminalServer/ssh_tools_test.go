@@ -46,7 +46,7 @@ func TestSSHToolCommentAcknowledgesOnlyAfterCommittedAppend(t *testing.T) {
 		}
 		frame := sshclient.Frame{Channel: sshclient.RemoteToolChannel, RequestID: "request", MessageKind: "request", Payload: payload}
 		replied := false
-		err = bridge.replyToComment(frame, func(request sshclient.ToolRequest) string {
+		err = bridge.replyToEditorRequest(frame, func(request sshclient.ToolRequest) string {
 			return s.appendSSHToolComment(connection, helper, request)
 		}, func(id, code string) error {
 			replied = true

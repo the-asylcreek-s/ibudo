@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func (bridge *ingressBridge) forwardComment(request remotetool.Request) (any, error) {
+func (bridge *ingressBridge) forwardEditorRequest(request remotetool.Request) (any, error) {
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
@@ -19,7 +19,7 @@ func (bridge *ingressBridge) forwardComment(request remotetool.Request) (any, er
 	if _, err = rand.Read(random); err != nil {
 		return nil, err
 	}
-	id := "tool-comment-" + hex.EncodeToString(random)
+	id := "tool-editor-" + hex.EncodeToString(random)
 	frame := protocol.Frame{ProtocolVersion: protocol.ProtocolVersion, Channel: protocol.RemoteToolChannel, RequestID: id, Sequence: 0, MessageKind: protocol.RequestKind, Payload: payload}
 	waiter := make(chan protocol.Frame, 1)
 	bridge.mu.Lock()
@@ -71,7 +71,10 @@ func (bridge *ingressBridge) forwardComment(request remotetool.Request) (any, er
 			}
 			return json.RawMessage(response.Payload), nil
 		case <-timer.C:
-			return nil, errors.New("comment_timeout")
+			if request.Method == remotetool.CommentMethod {
+				return nil, errors.New("comment_timeout")
+			}
+			return nil, errors.New("editor_request_timeout")
 		}
 	}
 }

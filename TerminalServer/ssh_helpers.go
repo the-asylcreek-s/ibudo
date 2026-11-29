@@ -399,7 +399,10 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 						s.host.invalidate(hostDomainSSHConnections)
 					}
 				case "request":
-					_ = tools.replyToComment(frame, func(request sshclient.ToolRequest) string {
+					_ = tools.replyToEditorRequest(frame, func(request sshclient.ToolRequest) string {
+						if request.Method == sshclient.ToolOpenInIbudoMethod {
+							return s.openSSHToolFile(c, h, request)
+						}
 						return s.appendSSHToolComment(c, h, request)
 					}, primary.ReplyTool)
 				}

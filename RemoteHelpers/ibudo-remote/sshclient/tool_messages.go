@@ -18,9 +18,12 @@ func DecodeToolSnapshot(frame Frame) (ToolSnapshot, error) {
 	}
 	return snapshot, nil
 }
-func DecodeToolComment(frame Frame) (ToolRequest, error) {
+
+const ToolOpenInIbudoMethod = remotetool.OpenInIbudoMethod
+
+func DecodeToolEditorRequest(frame Frame) (ToolRequest, error) {
 	var request ToolRequest
-	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.RequestKind || remotetool.DecodeForwardedComment(frame.Payload, &request) != nil || request.Method != remotetool.CommentMethod || request.Comment == nil {
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.RequestKind || remotetool.DecodeForwardedEditorRequest(frame.Payload, &request) != nil || !remotetool.IsEditorRequest(request.Method) || (request.Method == remotetool.CommentMethod && request.Comment == nil) || (request.Method == ToolOpenInIbudoMethod && request.AbsoluteRemotePath == "") {
 		return request, ErrProtocol
 	}
 	return request, nil

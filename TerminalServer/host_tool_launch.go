@@ -74,16 +74,22 @@ func (s *server) prepareHostTools(r request, cmd *exec.Cmd) *hosttools.Session {
 		log.Printf("owner tool integration installation unavailable: %v", err)
 		return nil
 	}
-	var forwardComment hosttools.CommentForwarder
+	var forwardEditorRequest hosttools.EditorRequestForwarder
 	if s.host != nil {
-		forwardComment = func(session *hosttools.Session, request hosttools.Request) (any, error) {
-			if code := s.appendHostToolComment(r.TerminalID, session, cmd.Dir, request); code != "" {
+		forwardEditorRequest = func(session *hosttools.Session, request hosttools.Request) (any, error) {
+			var code string
+			if request.Method == hosttools.OpenInIbudoMethod {
+				code = s.openHostToolFile(r.TerminalID, session, request)
+			} else {
+				code = s.appendHostToolComment(r.TerminalID, session, cmd.Dir, request)
+			}
+			if code != "" {
 				return nil, errors.New(code)
 			}
 			return map[string]string{"status": "ok"}, nil
 		}
 	}
-	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id, cmd.Dir, forwardComment)
+	tools, err := hosttools.Start(home, helper, debug, dual, r.TerminalID, s.id, cmd.Dir, forwardEditorRequest)
 	if err != nil {
 		log.Printf("owner tool ingress unavailable: %v", err)
 		return nil

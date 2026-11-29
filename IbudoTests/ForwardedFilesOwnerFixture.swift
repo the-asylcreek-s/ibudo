@@ -24,6 +24,20 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var watchCancelled = false
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
+  private var pendingToolOpen: [String: String]?
+  private var toolOpenDeadline: Int64?
+  private(set) var toolOpenReply: [String: String]?
+
+  func publishToolOpen(
+    tabID: String, paneID: String, path: String, root: String, deadline: Date = Date().addingTimeInterval(4)
+  ) {
+    toolOpenDeadline = Int64(deadline.timeIntervalSince1970 * 1_000)
+    pendingToolOpen = [
+      "id": "request", "workspaceTabID": tabID, "paneContentID": paneID,
+      "path": path, "rootPath": root,
+    ]
+  }
+
   private var toolReplyEpoch: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
   var toolRequests: [String] { requests.filter { $0.hasPrefix("tools.") } }
@@ -92,6 +106,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     requests.append(method)
+    if method.hasPrefix("tools.open.") {
+      return try await exchangeToolOpen(method, call: call)
+    }
     if method.hasPrefix("tools.") {
       return try exchangeTool(method, call: call)
     }
@@ -222,6 +239,36 @@ actor FilesOwnerFixture: ServerServiceTransport {
       "type": "service", "service": [
         "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": revision,
         "result": result, "identity": owner,
+      ],
+    ])
+  }
+
+  private func exchangeToolOpen(_ method: String, call: [String: Any]) async throws -> Data {
+    let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    XCTAssertEqual(
+      call["identity"] as? [String: String],
+      ["serverID": identity.serverID, "epoch": identity.epoch])
+    let result: [String: Any]
+    if method == "tools.open.claim" {
+      if let request = pendingToolOpen, let deadline = toolOpenDeadline {
+        XCTAssertEqual(
+          payload["workspaceTabIDs"] as? [String], request["workspaceTabID"].map { [$0] })
+        pendingToolOpen = nil
+        result = ["request": request, "claimToken": "claim", "expiresAtUnixMs": deadline]
+      } else {
+        try await Task.sleep(for: .seconds(20))
+        result = [:]
+      }
+    } else {
+      toolOpenReply = try XCTUnwrap(payload as? [String: String])
+      result = [:]
+    }
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": [
+        "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+        "result": result,
+        "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
       ],
     ])
   }

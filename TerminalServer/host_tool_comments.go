@@ -14,6 +14,17 @@ import (
 )
 
 func (s *server) appendHostToolComment(id string, session *hosttools.Session, root string, request hosttools.Request) string {
+	return s.withHostToolPane(id, session, func(pane committedToolPane) string {
+		location := composerLocation{Kind: "ownerFile", Path: request.Comment.Path}
+		if filepath.IsAbs(root) && commentPathWithinRoot(location.Path, filepath.Clean(root)) {
+			location.RootPath = filepath.Clean(root)
+		}
+		_, code := s.host.appendComposerCommentLocked(pane.tabID, toolComposerComment(request.Comment, location))
+		return code
+	})
+}
+
+func (s *server) withHostToolPane(id string, session *hosttools.Session, perform func(committedToolPane) string) string {
 	h := s.host
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -35,15 +46,36 @@ func (s *server) appendHostToolComment(id string, session *hosttools.Session, ro
 	if code != "" {
 		return code
 	}
-	location := composerLocation{Kind: "ownerFile", Path: request.Comment.Path}
-	if filepath.IsAbs(root) && commentPathWithinRoot(location.Path, filepath.Clean(root)) {
-		location.RootPath = filepath.Clean(root)
-	}
-	_, code = h.appendComposerCommentLocked(pane.tabID, toolComposerComment(request.Comment, location))
-	return code
+	return perform(pane)
 }
 
 func (s *server) appendSSHToolComment(connection *sshConnection, helper *sshHelperSession, request sshclient.ToolRequest) string {
+	return s.withSSHToolPane(connection, helper, request, func(pane committedToolPane, resource sshConnectionResource, sessionID string) string {
+		root := *request.CWD
+		session := composerJSONObject{
+			"paneContentID": pane.id, "connectionGeneration": resource.Generation,
+			"remoteCapabilitySessionID": sessionID,
+		}
+		address := composerJSONObject{
+			"paneContentID": pane.id, "connectionGeneration": resource.Generation,
+			"remoteCapabilitySessionID": sessionID, "toolKind": request.Address.ToolKind,
+			"toolInstanceID": request.Address.ToolInstanceID, "toolGeneration": request.Address.ToolGeneration,
+		}
+		location := composerLocation{
+			Kind: "ssh", Path: request.Comment.Path, RootPath: root, SourcePaneContentID: pane.id,
+			LaunchIdentity: pane.ssh.LaunchIdentity,
+			SourceTarget: &composerSourceTarget{
+				Locality: "remote", PaneContentID: pane.id, CWDSource: "nvim_plugin", Path: &root,
+				RemoteConnectionGeneration: resource.Generation, RemoteCapabilitySessionID: sessionID,
+				RemoteSession: session, RemoteTool: address, RegistrationGeneration: &request.RegistrationGeneration,
+			},
+		}
+		_, code := s.host.appendComposerCommentLocked(pane.tabID, toolComposerComment(request.Comment, location))
+		return code
+	})
+}
+
+func (s *server) withSSHToolPane(connection *sshConnection, helper *sshHelperSession, request sshclient.ToolRequest, perform func(committedToolPane, sshConnectionResource, string) string) string {
 	h := s.host
 	if h == nil {
 		return "tool_unavailable"
@@ -75,27 +107,7 @@ func (s *server) appendSSHToolComment(connection *sshConnection, helper *sshHelp
 	if pane.ssh.ServerResource == nil || *pane.ssh.ServerResource != resource || len(pane.ssh.LaunchIdentity) == 0 {
 		return "stale_tool_context"
 	}
-	root := *request.CWD
-	session := composerJSONObject{
-		"paneContentID": pane.id, "connectionGeneration": resource.Generation,
-		"remoteCapabilitySessionID": snapshot.Helper.SessionID,
-	}
-	address := composerJSONObject{
-		"paneContentID": pane.id, "connectionGeneration": resource.Generation,
-		"remoteCapabilitySessionID": snapshot.Helper.SessionID, "toolKind": request.Address.ToolKind,
-		"toolInstanceID": request.Address.ToolInstanceID, "toolGeneration": request.Address.ToolGeneration,
-	}
-	location := composerLocation{
-		Kind: "ssh", Path: request.Comment.Path, RootPath: root, SourcePaneContentID: pane.id,
-		LaunchIdentity: pane.ssh.LaunchIdentity,
-		SourceTarget: &composerSourceTarget{
-			Locality: "remote", PaneContentID: pane.id, CWDSource: "nvim_plugin", Path: &root,
-			RemoteConnectionGeneration: resource.Generation, RemoteCapabilitySessionID: snapshot.Helper.SessionID,
-			RemoteSession: session, RemoteTool: address, RegistrationGeneration: &request.RegistrationGeneration,
-		},
-	}
-	_, code = h.appendComposerCommentLocked(pane.tabID, toolComposerComment(request.Comment, location))
-	return code
+	return perform(pane, resource, snapshot.Helper.SessionID)
 }
 
 func toolComposerComment(comment *hosttools.Comment, location composerLocation) composerComment {
@@ -119,7 +131,7 @@ type committedToolPane struct {
 	}
 }
 
-// The caller holds sessionMu through lookup and append. Managed terminal IDs
+// The caller holds sessionMu through lookup and routing. Managed terminal IDs
 // live in the committed pane payload. A duplicate binding is ambiguous.
 func (h *hostServices) committedToolPane(ctx context.Context, kind, terminalID string) (committedToolPane, string) {
 	var pane committedToolPane

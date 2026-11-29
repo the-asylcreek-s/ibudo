@@ -73,7 +73,7 @@ func Send(home, channelValue string, request Request) (json.RawMessage, error) {
 	if request.Address.SessionAddress == (SessionAddress{}) {
 		request.Address.SessionAddress = server.Address
 	}
-	if request.Method == CommentMethod {
+	if IsEditorRequest(request.Method) {
 		_ = c.SetDeadline(time.Now().Add(7 * time.Second))
 	}
 	if json.NewEncoder(c).Encode(Submission{channel.ClientProof(challenge, server.ServerChallenge), request}) != nil {

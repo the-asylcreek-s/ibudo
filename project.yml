@@ -681,6 +681,7 @@ targets:
           - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
+          - ToolOpenRuntimeTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
           - ForwardedFilesOwnershipTests+Composer.swift
           - ForwardedPaletteActionsTests.swift
@@ -1075,6 +1076,7 @@ targets:
       - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
+      - IbudoTests/ToolOpenRuntimeTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift

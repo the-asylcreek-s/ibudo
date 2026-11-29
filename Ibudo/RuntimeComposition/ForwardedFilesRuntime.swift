@@ -82,7 +82,7 @@ final class ForwardedFilesRuntime {
             self?.presentationGeneration == generation && registry.isCurrentRemotePreviewSource(source)
           })
       },
-      restoredShellTarget: { _ in nil })
+      restoredShellTarget: { [weak self] location in self?.sshPreviewTarget(location) })
   }
 
   func supports(_ methods: Set<String>) -> Bool {
@@ -148,19 +148,63 @@ final class ForwardedFilesRuntime {
   func openPreview(
     _ location: LocalFileLocation, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
+    let root =
+      location.rootPath
+      ?? graph.flatMap { ForwardedFilesTree.rootTarget(graph: $0, context: context)?.rootPath }
+    guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
+    else { return .unavailable(Self.unavailable) }
+    return openPreview(.local(ownedLocation), context: context)
+  }
+
+  func openSSHPreview(
+    _ request: ServerToolOpenService.Request, source: PaneContentRecord,
+    resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
+  ) -> FilePreviewActionResult {
+    guard let graph, let identity = source.sshTerminalContext?.launchIdentity,
+      graph.terminalRuntimeRegistry.managedSSHResource(for: source.id) == resource,
+      let location = try? RemoteFileLocation(
+        sourcePaneContentID: source.id, launchIdentity: identity,
+        rootPath: request.rootPath, path: request.path),
+      let target = sshPreviewTarget(location), target.remoteCapabilitySessionID == sessionID,
+      let runtime = previews.remoteRuntime
+    else { return .unavailable(Self.unavailable) }
+    do {
+      try runtime.capture(location, target: target)
+      guard runtime.isCurrent(location) else { return .unavailable(Self.unavailable) }
+    } catch {
+      return .unavailable(Self.unavailable)
+    }
+    return openPreview(.remote(location), context: context)
+  }
+
+  private func sshPreviewTarget(_ location: RemoteFileLocation) -> TerminalContextTarget? {
+    guard let graph, graph.isDisplayed, graph.servicesAvailable,
+      let tab = graph.workspaceStore.selectedTabStore.selectedTab,
+      let pane = tab.paneContents.first(where: { $0.id == location.sourcePaneContentID }),
+      let ssh = pane.sshTerminalContext, ssh.launchIdentity == location.launchIdentity,
+      let resource = ssh.serverResource, resource.owner == graph.handshake.cursor.identity,
+      graph.terminalRuntimeRegistry.managedSSHResource(for: pane.id) == resource,
+      let capability = graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
+      capability.state == .ready
+    else { return nil }
+    return ResolvedTerminalContextSnapshot(
+      workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab.id,
+      paneContentID: pane.id, paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: capability.generation,
+      remoteCapabilitySessionID: capability.sessionID, cwdSource: .sshRemote
+    ).contextTarget
+  }
+
+  private func openPreview(
+    _ location: FilePreviewLocation, context: ActionContextSnapshot
+  ) -> FilePreviewActionResult {
     guard let graph, supports(Self.previewMethods),
       let tabID = context.workspaceTab?.id,
       let workspaceID = context.workspace?.id,
       workspaceID == graph.workspaceStore.selectedWorkspaceID,
       let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == tabID
     else { return .unavailable(Self.unavailable) }
-
-    let root =
-      location.rootPath ?? ForwardedFilesTree.rootTarget(graph: graph, context: context)?.rootPath
-    guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
-    else { return .unavailable(Self.unavailable) }
-
-    return openPreview(.local(ownedLocation), in: tab, graph: graph)
+    return openPreview(location, in: tab, graph: graph)
   }
 
   func liveCommentTarget(

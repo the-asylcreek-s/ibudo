@@ -14,6 +14,11 @@ import (
 const MaximumBytes = 32768
 const MaximumCommentBytes = 512 * 1024
 const CommentMethod = "tool.nvim.comment"
+const OpenInIbudoMethod = "tool.nvim.open_in_ibudo"
+
+func IsEditorRequest(method string) bool {
+	return method == CommentMethod || method == OpenInIbudoMethod
+}
 
 type SessionAddress struct {
 	RemoteCapabilitySessionID string `json:"remoteCapabilitySessionID"`
@@ -100,9 +105,8 @@ func Decode(data []byte, value any) error {
 	return decode(data, value, false)
 }
 
-// DecodeForwardedComment accepts cwd metadata captured by the helper, which
-// the editor cannot supply in an ingress comment.
-func DecodeForwardedComment(data []byte, request *Request) error {
+// DecodeForwardedEditorRequest accepts cwd metadata captured by the helper.
+func DecodeForwardedEditorRequest(data []byte, request *Request) error {
 	return decode(data, request, true)
 }
 
@@ -149,8 +153,13 @@ func validateKeys(data []byte, method string, forwarded bool) error {
 		}
 	}
 	switch method {
-	case CommentMethod:
-		add("registrationID", "registrationGeneration", "capabilityID", "sequence", "comment")
+	case CommentMethod, OpenInIbudoMethod:
+		add("registrationID", "registrationGeneration", "capabilityID", "sequence")
+		if method == CommentMethod {
+			add("comment")
+		} else {
+			add("absoluteRemotePath")
+		}
 		if forwarded {
 			add("cwd")
 		}

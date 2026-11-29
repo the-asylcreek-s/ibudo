@@ -254,9 +254,10 @@ final class SessionPersistenceCoordinator {
 
   func dispatchLayoutAction(
     _ request: ActionRequest, context: ActionContextSnapshot,
+    onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
     perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> ActionDispatchResult {
-    let record = layoutActionRecorder(request, context: context, replay: perform)
+    let record = layoutActionRecorder(request, context: context, onComplete: onComplete, replay: perform)
     let result = withActionMediatedObservationSuppression(for: request) { perform(request, context) }
     record(result)
     return result
@@ -264,6 +265,7 @@ final class SessionPersistenceCoordinator {
 
   func layoutActionRecorder(
     _ request: ActionRequest, context: ActionContextSnapshot, acknowledgedClose: Bool = false,
+    onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
@@ -276,10 +278,12 @@ final class SessionPersistenceCoordinator {
     let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
     let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
-      guard let self else { return }
-      guard case .succeeded = result,
+      guard let self, case .succeeded = result,
         let snapshot = captureSnapshot(reason: request.id.rawValue)
-      else { return }
+      else {
+        onComplete?(result, false)
+        return
+      }
       var replayRequest = SessionLayoutActionReplay.addCreationIDs(
         to: request, previousPanes: previousPanes, store: workspaceStore)
       if acknowledgedClose, confirmed != nil {
@@ -347,8 +351,12 @@ final class SessionPersistenceCoordinator {
             code: "session_retry_refused", message: "The layout changed. Confirm the edit again.")
         }
       })
-      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] result in
-        guard case .failure(ServerServiceError.remote(let code, let message)) = result,
+      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] writeResult in
+        switch writeResult {
+        case .success: onComplete?(result, true)
+        case .failure: onComplete?(result, false)
+        }
+        guard case .failure(ServerServiceError.remote(let code, let message)) = writeResult,
           ["session_conflict", "session_retry_refused"].contains(code)
         else { return }
         self?.onLayoutRetryRefused?(message)
@@ -356,9 +364,11 @@ final class SessionPersistenceCoordinator {
         Task { await ImagePasteNotificationService.shared.notifyCloseFailure(message: message) }
       })
       if saved {
-        suppressNextSessionMutationWrite(actionID: request.id)
+        // Direct callers awaiting completion do not report the dispatch again.
+        if onComplete == nil { suppressNextSessionMutationWrite(actionID: request.id) }
         cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
       }
+      if serverSessionPersistence == nil { onComplete?(result, saved) }
     }
   }
 

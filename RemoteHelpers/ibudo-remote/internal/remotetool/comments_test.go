@@ -79,7 +79,7 @@ func TestCommentCWDIsAcceptedOnlyOnHelperForward(t *testing.T) {
 	if err := Decode(data, &decoded); err == nil {
 		t.Fatal("editor supplied a working directory in a comment")
 	}
-	if err := DecodeForwardedComment(data, &decoded); err != nil || decoded.CWD == nil || *decoded.CWD != cwd {
+	if err := DecodeForwardedEditorRequest(data, &decoded); err != nil || decoded.CWD == nil || *decoded.CWD != cwd {
 		t.Fatalf("failed to read helper-authored working directory: %v", err)
 	}
 }

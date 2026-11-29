@@ -5,6 +5,7 @@ local recovery_module = require("ibudo.recovery")
 local remote_module = require("ibudo.remote")
 local comments = require("ibudo.comments")
 local helper_only = false
+local helper_open = false
 local state = {
   loaded = false,
   socket_path = nil,
@@ -563,8 +564,14 @@ local function open_in_ibudo(path, source_label, command_invoked, retried)
   local resolved = resolve_candidate(path)
   if not resolved then
     if command_invoked then
-      vim.api.nvim_err_writeln("Ibudo: no local file path to open.")
+      vim.api.nvim_err_writeln("Ibudo: no file path to open.")
     end
+    return
+  end
+  if helper_open then
+    remote_module.open(resolved, function(ok, message)
+      if not ok then report_ibudo_error(command_invoked, message) end
+    end)
     return
   end
   if not state.context_generation then
@@ -883,11 +890,22 @@ function M.comment_line()
   return comments.comment_line()
 end
 
+local function register_open_commands()
+  vim.api.nvim_create_user_command("IbudoOpenCurrent", M.open_current, {})
+  vim.api.nvim_create_user_command("IbudoOpenPath", function(command)
+    M.open_path(command.args)
+  end, { nargs = 1, complete = "file" })
+  vim.api.nvim_create_user_command("IbudoOpenUnderCursor", M.open_under_cursor, {})
+  vim.api.nvim_create_user_command("IbudoOpenSelection", M.open_selection, { range = true })
+end
+
 function M.setup()
   if state.loaded then
     return
   end
-  local remote_helper, dual, helper_comments = remote_module.helper()
+  local remote_helper, dual, helper_comments, supports_open = remote_module.helper()
+  helper_open = remote_helper ~= nil and (not dual or supports_open == true)
+  register_open_commands()
   if remote_helper and not dual then
     remote_module.setup(remote_helper)
     comments.setup({ capture = remote_module.capture_comment_transport })
@@ -926,12 +944,7 @@ function M.setup()
     register()
   end, {})
   vim.api.nvim_create_user_command("IbudoUnregister", M.unload, {})
-  vim.api.nvim_create_user_command("IbudoOpenCurrent", M.open_current, {})
-  vim.api.nvim_create_user_command("IbudoOpenPath", function(command)
-    M.open_path(command.args)
-  end, { nargs = 1, complete = "file" })
-  vim.api.nvim_create_user_command("IbudoOpenUnderCursor", M.open_under_cursor, {})
-  vim.api.nvim_create_user_command("IbudoOpenSelection", M.open_selection, { range = true })
+
 
   comments.setup({ capture = helper_comments and remote_module.capture_comment_transport or capture_comment_transport })
   begin_initial_registration()
@@ -941,6 +954,7 @@ function M.setup()
 end
 
 function M.unload()
+  helper_open = false
   comments.unload()
   remote_module.unload()
   if helper_only then
