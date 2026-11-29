@@ -607,8 +607,10 @@ func (t *terminal) resize(r request, cols, rows int) bool {
 const resizeQuietPeriod = 50 * time.Millisecond
 
 type pendingResize struct {
-	viewer *viewer
-	timer  *time.Timer
+	viewer               *viewer
+	request              request
+	timer                *time.Timer
+	displacedOwnerResize *request
 }
 
 // Requires t.mu. A stopped timer may already be waiting for the lock, so its
@@ -632,10 +634,26 @@ func (t *terminal) requestResize(v *viewer, r request) {
 		return
 	}
 
+	pending := &pendingResize{
+		viewer:  v,
+		request: request{Cols: r.Cols, Rows: r.Rows, CellWidth: r.CellWidth, CellHeight: r.CellHeight},
+	}
+	if previous := t.pendingResize; previous != nil && v != t.sizeOwner {
+		// Keep the committed owner's request until a new owner takes over.
+		pending.displacedOwnerResize = previous.displacedOwnerResize
+		if previous.viewer == t.sizeOwner {
+			resize := previous.request
+			pending.displacedOwnerResize = &resize
+		}
+	}
 	t.cancelResize()
+	t.scheduleResize(pending)
+}
+
+// Requires t.mu and a fresh pending request, even when restoring a resize.
+func (t *terminal) scheduleResize(pending *pendingResize) {
+	v, r := pending.viewer, pending.request
 	cols, rows := dimensions(r.Cols, r.Rows)
-	cells := request{CellWidth: r.CellWidth, CellHeight: r.CellHeight}
-	pending := &pendingResize{viewer: v}
 	t.pendingResize = pending
 	pending.timer = time.AfterFunc(resizeQuietPeriod, func() {
 		t.mu.Lock()
@@ -646,7 +664,7 @@ func (t *terminal) requestResize(v *viewer, r request) {
 		t.pendingResize = nil
 		previousOwner := t.sizeOwner
 		t.sizeOwner = v
-		changed := t.resize(cells, cols, rows)
+		changed := t.resize(r, cols, rows)
 		for peer := range t.viewers {
 			if peer == v || changed || peer == previousOwner {
 				peer.send(t.status(peer))
@@ -773,8 +791,15 @@ func (s *server) handle(conn net.Conn) {
 		if t != nil {
 			t.mu.Lock()
 			delete(t.viewers, v)
-			if t.pendingResize != nil && t.pendingResize.viewer == v {
-				t.cancelResize()
+			if pending := t.pendingResize; pending != nil {
+				if pending.viewer == v {
+					t.cancelResize()
+					if resize := pending.displacedOwnerResize; resize != nil {
+						t.scheduleResize(&pendingResize{viewer: t.sizeOwner, request: *resize})
+					}
+				} else if t.sizeOwner == v {
+					pending.displacedOwnerResize = nil
+				}
 			}
 			if t.sizeOwner == v {
 				t.sizeOwner = nil
