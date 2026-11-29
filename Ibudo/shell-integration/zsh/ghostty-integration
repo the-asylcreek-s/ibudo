@@ -51,8 +51,8 @@ _ibudo_ghostty_mark_prompt() {
 _ibudo_ghostty_repair_prompt_markers() {
     builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 
-    if [[ $CONTEXT == start && $PS1 != *$'\e]133;A'* ]]; then
-        if [[ -o prompt_percent ]]; then
+    if [[ $PS1 != *$'\e]133;A'* ]]; then
+        if [[ $CONTEXT == start && -o prompt_percent ]]; then
             # Upstream Ghostty's hook reordering takes effect on the next precmd.
             # Repair the current prompt after late hooks have finished setting PS1.
             _ibudo_ghostty_restore_prompt
