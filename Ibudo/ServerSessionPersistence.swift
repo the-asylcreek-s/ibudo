@@ -12,7 +12,7 @@ import os
 final class ServerSessionPersistence {
   struct Retry {
     let prepare: () -> Void
-    let shouldPerform: () throws -> Bool
+    let shouldPerform: (ServerSessionSnapshot) throws -> Bool
     let perform: () throws -> SessionRowSnapshot
   }
 
@@ -430,7 +430,7 @@ final class ServerSessionPersistence {
         results = try actions.map { action in
           guard let retry = action.retry else { return .failure(CancellationError()) }
           do {
-            guard try retry.shouldPerform() else { return .success(()) }
+            guard try retry.shouldPerform(read.snapshot) else { return .success(()) }
           } catch {
             return .failure(error)
           }
