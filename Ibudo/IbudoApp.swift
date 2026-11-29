@@ -8,9 +8,32 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import OSLog
 import SwiftUI
 
 @main
+enum IbudoMain {
+  @MainActor
+  static func main() {
+    // The delegate adaptor can initialize before the body of IbudoApp.init().
+    if !LocalTerminalServer.isRunningUnderXCTest, let bundleID = Bundle.main.bundleIdentifier {
+      let currentPID = ProcessInfo.processInfo.processIdentifier
+      let otherApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        .first { app in
+          DuplicateAppLaunch.isOtherRunningInstance(
+            processIdentifier: app.processIdentifier, isTerminated: app.isTerminated,
+            currentProcessIdentifier: currentPID)
+        }
+      if let otherApp {
+        _ = otherApp.activate()
+        Logger(subsystem: bundleID, category: "lifecycle").notice("Duplicate app launch exited")
+        exit(EXIT_SUCCESS)
+      }
+    }
+    IbudoApp.main()
+  }
+}
+
 struct IbudoApp: App {
   @MainActor static var sshCredentialProductionComposition:
     SSHCredentialProductionCompositionInstallation?
