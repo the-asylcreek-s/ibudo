@@ -174,7 +174,9 @@ final class ForwardedFilesRuntime {
     } catch {
       return .unavailable(Self.unavailable)
     }
-    return openPreview(.remote(location), context: context)
+    let result = openPreview(.remote(location), context: context)
+    if case .succeeded = result { refreshSelectedPreviewIfFailed() }
+    return result
   }
 
   private func sshPreviewTarget(_ location: RemoteFileLocation) -> TerminalContextTarget? {
@@ -232,15 +234,22 @@ final class ForwardedFilesRuntime {
     if case .succeeded = result {
       graph.sessionPersistenceCoordinator.writeNow(reason: "composer.comment.open")
       reconcile()
-      if let paneID = graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
-        let model = previews.model(for: paneID), case .failed = model.state {
-        Task { [weak self, weak model] in
-          guard let self, let model, previews.model(for: paneID) === model else { return }
-          _ = await previews.refresh(paneID: paneID)
-        }
-      }
+      refreshSelectedPreviewIfFailed()
     }
     return result
+  }
+
+  /// Reopening an unchanged pane skips reconciliation, so a preview that failed before
+  /// its SSH helper was ready keeps its error until it is refreshed.
+  private func refreshSelectedPreviewIfFailed() {
+    guard
+      let paneID = graph?.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
+      let model = previews.model(for: paneID), case .failed = model.state
+    else { return }
+    Task { [weak self, weak model] in
+      guard let self, let model, previews.model(for: paneID) === model else { return }
+      _ = await previews.refresh(paneID: paneID)
+    }
   }
 
   private func openPreview(
