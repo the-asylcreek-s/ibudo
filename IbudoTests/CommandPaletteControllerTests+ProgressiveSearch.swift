@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 extension CommandPaletteControllerTests {
-  func testNonemptyQueryKeepsResultsHeaderUntilAllSourcesFinishEmpty() async {
+  func testNonemptyQueryShowsSearchingUntilAllSourcesFinishEmpty() async {
     let search = ProgressivePaletteTestSearch()
     let controller = CommandPaletteController(
       searchRows: { _ in [] }, searchRowsAsync: search.run,
@@ -14,10 +14,12 @@ extension CommandPaletteControllerTests {
     controller.open(context: ActionContextSnapshot())
     XCTAssertTrue(controller.results.sections.isEmpty)
     controller.updateQuery("unmatched")
+    XCTAssertEqual(controller.renderModel.emptyResultsMessage, "Searching…")
     XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
     let started = await search.waitForRequests(1)
     XCTAssertTrue(started)
     XCTAssertTrue(search.requests[0].publish([], "files"))
+    XCTAssertEqual(controller.renderModel.emptyResultsMessage, "Searching…")
     XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
     XCTAssertTrue(controller.flatRows.isEmpty)
     controller.updateQuery("still unmatched")
@@ -28,9 +30,11 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
     XCTAssertFalse(search.requests[0].publish([], "git"))
     XCTAssertTrue(search.requests[1].publish([], "git"))
+    XCTAssertEqual(controller.renderModel.emptyResultsMessage, "Searching…")
     XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
     search.finishAll()
     await controller.waitForPendingSearchForTesting()
+    XCTAssertEqual(controller.renderModel.emptyResultsMessage, "No results")
     XCTAssertTrue(controller.results.sections.isEmpty)
     XCTAssertFalse(controller.hasPendingSearch)
   }

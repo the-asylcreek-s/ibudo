@@ -180,6 +180,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     isSSHFileSearchContext(context) ? nil : context.workspaceTab?.id
   }
 
+  func hasPendingFileIndex() -> Bool {
+    guard inputs.runtimeReference.runtime?.workspaceServices.isLocal != false,
+      let context = inputs.controllerReference.controller?.openedContext,
+      let tabID = paletteFileSearchTabID(context)
+    else { return false }
+    return inputs.fileSearchRuntimeStore.model(for: tabID)?.status.isAwaitingIndex == true
+  }
+
   private func addingFileSearchNote(
     to sections: [RootSearchSection], query: RootSearchQuery, context: ActionContextSnapshot,
     status: FileSearchIndexStatus? = nil, rootPath: String? = nil

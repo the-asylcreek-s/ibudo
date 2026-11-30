@@ -174,4 +174,47 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(releasedStore)
     XCTAssertNil(releasedController)
   }
+
+  func testEmptyPaletteWaitsForLocalFileIndexToFinish() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in })
+    let context = runtime.currentActionContext()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let root = try FileTreeRootContext(
+      workspaceID: XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
+      rootPath: rootURL.path,
+      sourcePaneContentID: XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id))
+    let store = runtime.fileSearchRuntimeStore
+    await store.reconcileSelectedTab(
+      context: context, fileTreePanelState: FileTreePanelState(rootContext: root),
+      liveTabIDs: [tabID])
+    let model = try XCTUnwrap(store.model(for: tabID))
+    for _ in 0..<100 {
+      if case .ready = model.status { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    guard case .ready = model.status else { return XCTFail("Fixture index did not settle") }
+    let identity = try XCTUnwrap(model.rootIdentity)
+    model.publishStored(root: identity, status: .indexing(.init()), records: [])
+
+    let palette = runtime.commandPaletteController
+    palette.open(context: context)
+    palette.updateQuery("zzzz-nonexistent-file")
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+
+    model.publishStored(root: identity, status: .ready(.init()), records: [])
+    for _ in 0..<100 {
+      if palette.renderModel.emptyResultsMessage == "No results" { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No results")
+  }
 }

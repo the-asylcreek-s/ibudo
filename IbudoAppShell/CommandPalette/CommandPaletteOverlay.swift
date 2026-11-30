@@ -24,18 +24,21 @@ public struct CommandPaletteRenderModel: Equatable {
   public let selectedIndex: Int
   public let feedback: String?
   public let selectionScrollMotion: CommandPaletteSelectionScrollMotion
+  public let isSearching: Bool
 
   public init(
     sections: [RootSearchSection],
     selectedIndex: Int,
     feedback: String?,
-    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init()
+    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init(),
+    isSearching: Bool = false
   ) {
     self.init(
       indexedResults: CommandPaletteIndexedResults(sections: sections),
       selectedIndex: selectedIndex,
       feedback: feedback,
-      selectionScrollMotion: selectionScrollMotion
+      selectionScrollMotion: selectionScrollMotion,
+      isSearching: isSearching
     )
   }
 
@@ -43,7 +46,8 @@ public struct CommandPaletteRenderModel: Equatable {
     indexedResults: CommandPaletteIndexedResults,
     selectedIndex: Int,
     feedback: String?,
-    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init()
+    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init(),
+    isSearching: Bool = false
   ) {
     sections = indexedResults.sections
     indexedSections = indexedResults.indexedSections
@@ -56,6 +60,7 @@ public struct CommandPaletteRenderModel: Equatable {
       self.feedback = feedback
     }
     self.selectionScrollMotion = selectionScrollMotion
+    self.isSearching = isSearching
   }
 
   public func selecting(_ selectedIndex: Int, feedback: String?) -> CommandPaletteRenderModel {
@@ -68,7 +73,8 @@ public struct CommandPaletteRenderModel: Equatable {
       ),
       selectedIndex: selectedIndex,
       feedback: feedback,
-      selectionScrollMotion: selectionScrollMotion
+      selectionScrollMotion: selectionScrollMotion,
+      isSearching: isSearching
     )
   }
 
@@ -78,6 +84,11 @@ public struct CommandPaletteRenderModel: Equatable {
 
   public var selectedRowID: String? {
     selectedRow?.id
+  }
+
+  var emptyResultsMessage: String? {
+    guard flatRows.isEmpty else { return nil }
+    return isSearching ? "Searching…" : "No results"
   }
 
   var selectionScrollRequest: CommandPaletteSelectionScrollRequest {
@@ -495,8 +506,8 @@ private struct CommandPaletteRows: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          if model.flatRows.isEmpty {
-            Text("No results")
+          if let message = model.emptyResultsMessage {
+            Text(message)
               .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
               .foregroundStyle(AppChromeStyle.secondaryText)
               .frame(maxWidth: .infinity)
