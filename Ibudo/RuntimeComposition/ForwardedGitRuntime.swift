@@ -64,7 +64,15 @@ final class ForwardedGitRuntime {
         repoRoot: root, selector: selector, requestID: requestID)
     })
 
+  private var diffCreated = false
+
+  /// Reading `diff` would create the coordinator just to cancel nothing.
+  func cancelPendingDiffFocus() {
+    if diffCreated { diff.cancelPendingFocus() }
+  }
+
   lazy var diff: DiffRuntimeCoordinator = {
+    diffCreated = true
     let sessions = NativeChangesPaneSessionFactory(
       intentConsumer: IntentConsumer(runtime: self),
       supportProvider: { [weak self] identity in

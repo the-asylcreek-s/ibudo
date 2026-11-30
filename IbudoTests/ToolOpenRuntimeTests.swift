@@ -125,6 +125,7 @@ extension ForwardedFilesOwnershipTests {
     let (_, graph) = try await makeRuntime(
       owner: owner, methods: Self.fileMethods.union(ServerToolOpenService.methods), liveLayout: true)
     _ = try XCTUnwrap(graph.selectedSurface())
+    let initialFocusRevision = graph.focusRevision
     await owner.publishToolOpen(tabID: "files-tab", paneID: "files-terminal", path: path, root: "/repo")
     await owner.session.pauseNextSubmit(for: "replace")
     let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
@@ -136,13 +137,17 @@ extension ForwardedFilesOwnershipTests {
     }
     let earlyReply = await owner.toolOpenReply
     XCTAssertNil(earlyReply)
+    XCTAssertEqual(graph.focusRevision, initialFocusRevision)
     await owner.session.resumeFirstSubmit()
 
     let reply = try await openReply(from: owner)
     XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
     let panes = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab).paneContents
     XCTAssertTrue(panes.contains { $0.id == "other-terminal" })
-    XCTAssertEqual(panes.compactMap { $0.filePreviewContext?.location.path }, [path])
+    let preview = try XCTUnwrap(panes.first { $0.kind == .filePreview })
+    XCTAssertEqual(preview.filePreviewContext?.location.path, path)
+    XCTAssertEqual(graph.actionContext().keyboardOwnerPane?.id, preview.id)
+    XCTAssertEqual(graph.focusRevision, initialFocusRevision + 1)
     let writes = await owner.session.submissions.filter { $0.method == "replace" }
     XCTAssertEqual(writes.map(\.revision), ["initial", "peer"])
     let committed = try XCTUnwrap(writes.last?.snapshot)

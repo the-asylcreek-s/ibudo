@@ -24,6 +24,7 @@ struct GitPanelPullRequests: View {
                 ActionRequest(
                   id: "github.cancel_checkout", payload: ["target_id": .string(targetID)]))
             }
+            .font(AppChromeStyle.bodyFont(size: 11))
             .accessibilityIdentifier("github-cancel-checkout")
           }
         }
@@ -103,7 +104,7 @@ struct GitPanelPullRequests: View {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 6) {
           Text(row.numberTitle)
-            .font(.system(size: 10, design: .monospaced))
+            .font(AppChromeStyle.bodyFont(size: 10))
             .foregroundStyle(AppChromeStyle.tertiaryText)
           Text(row.title)
             .font(AppChromeStyle.bodyFont(size: 11))

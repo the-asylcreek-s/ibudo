@@ -10,6 +10,7 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
+import os
 
 /// Owns the workspace, layout writer and pane runtimes for one forwarded installation.
 @MainActor
@@ -62,6 +63,7 @@ final class ForwardedWorkspaceGraph {
   private let browserWebViewFactory: any BrowserWebViewFactory
   private let browserSearchEngine: BrowserSearchEngine
   private let focus = PaneKeyboardFocusState()
+  private(set) var focusRevision: UInt64 = 0
   private let trace: RuntimeTraceRecorder
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
@@ -72,6 +74,9 @@ final class ForwardedWorkspaceGraph {
   private var isRoutedPaneClose = false
   private var managedSSHWorkspaceID: WorkspaceID?
   private var managedSSHResumeTask: Task<Void, Never>?
+  // A tab whose surface does not exist yet realizes preview focus once the surface is made.
+  private var pendingPreviewFocus: (paneID: PaneContentID, tabID: WorkspaceTabID)?
+  private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
 
   private(set) lazy var browser = BrowserRuntimeComposition.makeAssembly(
     inputs: .init(
@@ -156,7 +161,7 @@ final class ForwardedWorkspaceGraph {
     },
     focusPane: { [weak self] paneID, tabID in _ = self?.claimFocus(paneID, in: tabID) })
 
-  private lazy var workspaceActions = WorkspacePaneRuntimeCoordinator(
+  private(set) lazy var workspaceActions = WorkspacePaneRuntimeCoordinator(
     workspaceStore: workspaceStore, workspaceRuntimeAccess: runtimeAccess,
     terminalRuntimeRegistry: terminalRuntimeRegistry, terminalRuntimeBootstrap: terminalBootstrap,
     terminalExitRouter: terminalExitRouter, bonsplitWorkspaceTabSurfaceRegistry: surfaceRegistry,
@@ -512,6 +517,8 @@ final class ForwardedWorkspaceGraph {
         invalidateGit()
         browser.pendingWebViewFocusRequests.cancelAll()
         browser.addressFocusRegistry.cancelPendingFocus()
+        pendingPreviewFocus = nil
+        surfaceRegistry.cancelPendingInteractionFocus()
         surfaceRegistry.surface(for: workspaceStore.selectedTabStore.selectedTabID)?.setActive(
           false)
       }
@@ -560,79 +567,17 @@ final class ForwardedWorkspaceGraph {
     }
   }
 
-  func performWorkspaceAction(
-    _ request: ActionRequest, context: ActionContextSnapshot,
-    confirmation: ActionDispatchConfirmation
-  ) -> ActionDispatchResult {
-    let success = ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: request.id))
-    let missing = ActionDispatchResult.unavailable(
-      ActionUnavailable(
-        reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
-    let workspaceID: WorkspaceID? =
-      if case .string(let id)? = request.payload["workspace_id"] {
-        WorkspaceID(id)
-      } else { context.workspace?.id }
-    let name: String? = if case .string(let name)? = request.payload["name"] { name } else { nil }
-    switch request.id {
-    case "workspace.create":
-      _ = workspaceActions.createWorkspace(name: name, didActivateSelectedWorkspace: {})
-    case "workspace.select":
-      guard let workspaceID else { return missing }
-      if workspaceStore.selectedWorkspaceID != workspaceID,
-        case .notFound = workspaceStore.selectWorkspace(workspaceID)
-      {
-        return missing
-      }
-    case "workspace.next", "workspace.previous":
-      switch WorkspaceActionHandlers.adjacentWorkspaceID(
-        in: workspaceStore, from: workspaceID ?? workspaceStore.selectedWorkspaceID,
-        offset: request.id == "workspace.next" ? 1 : -1
-      ) {
-      case .success(let id): workspaceStore.selectWorkspace(id)
-      case .failure(let unavailable): return .unavailable(unavailable)
-      }
-    case "workspace.rename":
-      guard let workspaceID, let name,
-        case .renamed = workspaceActions.renameWorkspace(workspaceID, name: name)
-      else { return missing }
-    case "workspace.delete":
-      guard let workspaceID else { return missing }
-      switch workspaceActions.deleteWorkspace(
-        workspaceID, confirmation: confirmation, removeTerminalContextProviders: { _ in },
-        didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}
-      ) {
-      case .deleted: break
-      case .requiresConfirmation(let prompt): return .requiresConfirmation(prompt)
-      case .protectedDefault:
-        return .unavailable(
-          ActionUnavailable(
-            reason: "The default workspace cannot be deleted.",
-            diagnosticCode: "protected_workspace"))
-      default: return missing
-      }
-    default: return .unavailable(Self.unsupportedAction)
-    }
-    return success
-  }
-
-  func workspaceRequiresAcknowledgedDeletion(_ workspaceID: WorkspaceID) -> Bool {
-    !workspaceActions.managedSSHPaneIDs(in: workspaceID).isEmpty
-  }
-
-  func performWorkspaceDeletionAcknowledged(
-    _ request: ActionRequest, context: ActionContextSnapshot, confirmation: ActionDispatchConfirmation
-  ) async -> ActionDispatchResult {
-    let id: WorkspaceID? =
-      if case .string(let rawID)? = request.payload["workspace_id"] { WorkspaceID(rawID) }
-      else { context.workspace?.id }
-    guard let id else {
-      return .unavailable(ActionUnavailable(
-        reason: "The workspace is no longer available.", diagnosticCode: "workspace_not_found"))
-    }
-    let result = await workspaceActions.deleteWorkspaceAcknowledged(
-      id, confirmation: confirmation, removeTerminalContextProviders: { _ in },
-      didActivateSelectedWorkspace: {}, didDeleteWorkspace: {}, canCommit: { servicesAvailable })
-    return WorkspaceActionHandlers.deletionDispatchResult(result)
+  func claimComposerFocus(in tabID: WorkspaceTabID) {
+    guard observesComposerTab(tabID),
+      let paneID = workspaceStore.selectedTabStore.selectedTab?
+        .focusState.selectedPaneContentID
+    else { return }
+    focusRevision &+= 1
+    composerFocus = (tabID, paneID)
+    if pendingPreviewFocus?.tabID == tabID { pendingPreviewFocus = nil }
+    let surface = surfaceRegistry.surface(for: tabID)
+    surface?.cancelPendingInteractionFocus()
+    surface?.setKeyboardFocusedPaneContentID(nil)
   }
 
   func claimFocus(
@@ -651,18 +596,38 @@ final class ForwardedWorkspaceGraph {
       surface?.installRestoredTab(updatedTab)
     }
     if composerFocus?.tabID == tabID { composerFocus = nil }
+    focusRevision &+= 1
     focus.claim(paneID: paneID, tabID: tabID)
     tools.reconcile()
     surface?.setKeyboardFocusedPaneContentID(paneID)
-    if realizeFocus, isDisplayed, pane.kind.isTerminalLike,
-      sessionPersistenceCoordinator.acceptsStructuralActions
-    {
-      terminalRuntimeRegistry.focus(paneID)
+    // A focus request still pending for another pane would take the keyboard back on attach.
+    pendingPreviewFocus = nil
+    surfaceRegistry.cancelPendingInteractionFocus()
+    if !pane.kind.isTerminalLike { terminalRuntimeRegistry.cancelPendingFocus() }
+    // An observed click inside a Changes pane keeps its focus for when the view reattaches.
+    if pane.kind != .changes || realizeFocus { git?.cancelPendingDiffFocus() }
+    if realizeFocus, pane.kind.isTerminalLike {
+      if isDisplayed, sessionPersistenceCoordinator.acceptsStructuralActions {
+        terminalRuntimeRegistry.focus(paneID)
+      } else {
+        Self.focusLogger.notice(
+          "remote.focus_skipped pane=\(paneID.rawValue.prefix(8), privacy: .public) displayed=\(self.isDisplayed) acceptsLayout=\(self.sessionPersistenceCoordinator.acceptsStructuralActions)")
+      }
     }
     if realizeFocus, isDisplayed, pane.kind == .browser, servicesAvailable,
       let store = runtimeAccess.tabStore(containing: tabID)
     {
       browser.focusRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+    }
+    if realizeFocus, isDisplayed, pane.kind == .filePreview {
+      if let surface {
+        _ = surface.realizeInteractionFocus(paneContentID: paneID)
+      } else {
+        pendingPreviewFocus = (paneID, tabID)
+      }
+    }
+    if realizeFocus, isDisplayed, pane.kind == .changes {
+      _ = git?.diff.realizeFocus(for: paneID, intendedWindowID: nil)
     }
     return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
   }
@@ -688,7 +653,10 @@ final class ForwardedWorkspaceGraph {
     }
 
     let placeholder: (PaneContentRenderRequest) -> AnyView = { _ in
-      AnyView(Text(Self.unsupportedAction.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
+      AnyView(
+        Text(Self.unsupportedAction.reason)
+          .font(IbudoTheme.swiftUIFont(size: 12))
+          .frame(maxWidth: .infinity, maxHeight: .infinity))
     }
     let renderChanges: (PaneContentRenderRequest) -> AnyView = { [weak self] request in
       guard let self else { return AnyView(EmptyView()) }
@@ -696,7 +664,10 @@ final class ForwardedWorkspaceGraph {
         writer: sessionWriter,
         content: { [weak self] in
           self?.git?.renderChanges(request)
-            ?? AnyView(Text(Self.gitUnavailable.reason).frame(maxWidth: .infinity, maxHeight: .infinity))
+            ?? AnyView(
+              Text(Self.gitUnavailable.reason)
+                .font(IbudoTheme.swiftUIFont(size: 12))
+                .frame(maxWidth: .infinity, maxHeight: .infinity))
         },
         reconnect: onReconnect, offlineReason: Self.gitUnavailable.reason))
     }
@@ -804,6 +775,10 @@ final class ForwardedWorkspaceGraph {
     surface.setActive(true)
     surface.setKeyboardFocusedPaneContentID(
       composerFocus?.tabID == tabID ? nil : focus.paneID(in: tabID))
+    if let pending = pendingPreviewFocus, pending.tabID == tabID {
+      pendingPreviewFocus = nil
+      _ = surface.realizeInteractionFocus(paneContentID: pending.paneID)
+    }
     return surface
   }
 
@@ -991,6 +966,7 @@ private struct ForwardedPane: View {
         Text(offlineReason)
         Button("Reconnect", action: reconnect)
       }
+      .font(IbudoTheme.swiftUIFont(size: 12))
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }

@@ -91,10 +91,7 @@ final class WorkspaceTabDragScrollView: NSScrollView, NSDraggingSource {
   }
 
   private var tabWidths: [CGFloat] {
-    model.tabs.map {
-      AppChromeStyle.workspaceTabButtonWidth(
-        title: $0.title, reservesCloseSlot: model.tabs.count > 1)
-    }
+    model.tabs.map { AppChromeStyle.workspaceTabButtonWidth(index: $0.index, title: $0.title) }
   }
 
   private func resizeDocument() {
@@ -287,9 +284,8 @@ private struct WorkspaceTabDragContent: View {
     HStack(spacing: 0) {
       ForEach(model.tabs) { tab in
         WorkspaceTabButton(
-          tab: tab, isOnlyTab: model.tabs.count == 1,
-          selectTab: { _ = model.selectTab(tab.id, dispatch: dispatch) },
-          closeTab: { _ = model.closeTab(tab.id, dispatch: dispatch) }, dragOwner: owner
+          tab: tab, selectTab: { _ = model.selectTab(tab.id, dispatch: dispatch) },
+          dragOwner: owner
         )
         .contextMenu {
           Button("Rename Tab...") {
@@ -297,6 +293,8 @@ private struct WorkspaceTabDragContent: View {
             else { return }
             _ = dispatch(WorkspaceTabStripModel.renameTabRequest(tab.id, title: title))
           }
+          Button("Close Tab") { _ = model.closeTab(tab.id, dispatch: dispatch) }
+            .disabled(model.tabs.count == 1)
           Divider()
           Button("Move Tab Left") { move(tab.id, offset: -1) }
             .disabled(model.tabs.first?.id == tab.id)

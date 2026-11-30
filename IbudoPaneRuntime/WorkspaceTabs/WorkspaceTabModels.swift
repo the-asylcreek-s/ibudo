@@ -19,6 +19,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
     userTitleOverride ?? fallbackTitle
   }
 
+  /// The window's name: the user's rename, else whatever its focused pane shows.
   public var actionContextTitle: String {
     userTitleOverride
       ?? paneContents.first { $0.id == focusState.selectedPaneContentID }?.effectiveTitle
@@ -76,8 +77,8 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     }
 
     return titleOverride
-      ?? terminalContext?.titleMetadata.programTitle
-      ?? sshTerminalContext?.titleMetadata.programTitle
+      ?? (terminalContext?.titleMetadata.programTitle).map(ShellTitleFormatter.displayTitle)
+      ?? (sshTerminalContext?.titleMetadata.programTitle).map(ShellTitleFormatter.displayTitle)
       ?? filePreviewDefaultTitle
       ?? changesDefaultTitle
       ?? fallbackTitle
@@ -364,5 +365,21 @@ public struct WorkspaceTabIDGenerator: Sendable {
 
   public mutating func advance(toNextIndex minimumNextIndex: Int) {
     nextIndex = max(nextIndex, minimumNextIndex)
+  }
+}
+
+/// Shells often title themselves `user@host:path` (oh-my-zsh, Debian bash).
+/// The user and host add nothing inside a pane, so only the folder is shown.
+enum ShellTitleFormatter {
+  static func displayTitle(_ title: String) -> String {
+    guard let at = title.firstIndex(of: "@"), at != title.startIndex,
+      let colon = title[at...].firstIndex(of: ":"),
+      !title[..<colon].contains(where: \.isWhitespace)
+    else { return title }
+    let path = title[title.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+    guard path.hasPrefix("~") || path.hasPrefix("/") else { return title }
+    guard path != "~", path != "/" else { return path }
+    let folder = (path as NSString).lastPathComponent
+    return folder.isEmpty ? title : folder
   }
 }

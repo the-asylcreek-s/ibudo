@@ -36,15 +36,6 @@ extension ForwardedWorkspaceGraph {
     composerCommentObserver?.observe(observesComposerTab(tabID) ? [tabID] : [])
   }
 
-  func claimComposerFocus(in tabID: WorkspaceTabID) {
-    guard observesComposerTab(tabID),
-      let paneID = workspaceStore.selectedTabStore.selectedTab?
-        .focusState.selectedPaneContentID
-    else { return }
-    composerFocus = (tabID, paneID)
-    surfaceRegistry.surface(for: tabID)?.setKeyboardFocusedPaneContentID(nil)
-  }
-
   func restoreComposerFocus(in tabID: WorkspaceTabID) {
     guard observesComposerTab(tabID), let captured = composerFocus, captured.tabID == tabID
     else { return }

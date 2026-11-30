@@ -42,6 +42,7 @@ struct NativeChangesPaneView: View {
       if !visible { revertSelection = nil; actionFailure = nil }
     }
     .onDisappear { revertSelection = nil; actionFailure = nil }
+    .font(AppChromeStyle.bodyFont(size: 11))
     .foregroundStyle(AppChromeStyle.primaryText)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("changes.native.content")

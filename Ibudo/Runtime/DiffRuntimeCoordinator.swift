@@ -719,6 +719,7 @@ private struct DiffRuntimePaneBridge: View {
       switch model.state {
       case .loading:
         ProgressView("Preparing Changes…")
+          .font(IbudoTheme.swiftUIFont(size: 12))
       case .unavailable:
         DiffRendererUnavailableView()
       case .degraded:
@@ -726,6 +727,7 @@ private struct DiffRuntimePaneBridge: View {
           Text("Changes renderer is unavailable.")
           Button("Retry") { model.retry() }
         }
+        .font(IbudoTheme.swiftUIFont(size: 12))
       case .ready, .recovering:
         DiffRendererNativeHost(
           runtimeView: model.hostView,
@@ -776,11 +778,13 @@ private struct ChangesRuntimePaneBridge: View {
       switch ChangesPaneRuntimeSurface(presentationState: model.presentationState) {
       case .loading:
         ProgressView("Preparing Changes…")
+          .font(IbudoTheme.swiftUIFont(size: 12))
       case .degraded:
         VStack(spacing: 8) {
           Text("Changes renderer is unavailable.")
           Button("Retry", action: model.retry)
         }
+        .font(IbudoTheme.swiftUIFont(size: 12))
       case .renderer:
         DiffRendererNativeHost(
           runtimeView: model.hostView,
@@ -811,6 +815,7 @@ private struct DiffRendererUnavailableView: View {
       systemImage: "arrow.left.arrow.right",
       description: Text("Repository diff content will be provided by the next Git workflow.")
     )
+    .font(IbudoTheme.swiftUIFont(size: 12))
   }
 }
 

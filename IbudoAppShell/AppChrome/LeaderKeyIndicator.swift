@@ -1,0 +1,130 @@
+import SwiftUI
+
+/// What the leader key UI shows for one window.
+public struct LeaderKeyPresentation: Equatable {
+  public struct Hint: Equatable {
+    public let key: String
+    public let title: String
+    /// SF Symbol name.
+    public let icon: String?
+    public let isGroup: Bool
+
+    public init(key: String, title: String, icon: String?, isGroup: Bool) {
+      self.key = key
+      self.title = title
+      self.icon = icon
+      self.isGroup = isGroup
+    }
+  }
+
+  /// The leader itself followed by the keys typed so far, e.g. `["⌃.", "m"]`.
+  public let keys: [String]
+  /// Empty until the user pauses long enough to need help.
+  public let hints: [Hint]
+  /// The last key matched nothing; shown briefly before the keys clear.
+  public let isRejected: Bool
+  /// Backspace removes the last key, unless the keymap binds it here or nothing was typed.
+  public let canGoUp: Bool
+
+  public init(keys: [String], hints: [Hint] = [], isRejected: Bool = false, canGoUp: Bool = false) {
+    self.keys = keys
+    self.hints = hints
+    self.isRejected = isRejected
+    self.canGoUp = canGoUp
+  }
+}
+
+/// The typed keys stay pinned at the bottom centre of the content; when hints appear the
+/// panel grows upward behind them, so the keys sit on its bottom edge like a which-key title.
+struct LeaderKeyOverlay: View {
+  let presentation: LeaderKeyPresentation
+  private let columnWidth: CGFloat = 280
+  private let rowHeight: CGFloat = 20
+  private let maxColumns = 4
+  private let titleHeight: CGFloat = 22
+
+  private var hints: [LeaderKeyPresentation.Hint] { presentation.hints }
+  private var tint: Color { presentation.isRejected ? .red : IbudoTheme.accent }
+
+  var body: some View {
+    GeometryReader { proxy in
+      let columnCount = max(1, min(hints.count, maxColumns, Int((proxy.size.width - 48) / columnWidth)))
+      let rowCount = Int((Double(hints.count) / Double(max(columnCount, 1))).rounded(.up))
+      ZStack(alignment: .bottom) {
+        if !hints.isEmpty {
+          panel(columnCount: columnCount, rowCount: rowCount)
+            .padding(.bottom, titleHeight / 2)
+        }
+        title
+      }
+      .padding(.horizontal, 12)
+      .padding(.bottom, 8)
+      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+    }
+    .allowsHitTesting(false)
+  }
+
+  private var title: some View {
+    Text(presentation.keys.joined(separator: " "))
+      .font(AppChromeStyle.labelFont(size: 12))
+      .foregroundStyle(tint)
+      .padding(.horizontal, 10)
+      .frame(height: titleHeight)
+      .background(
+        Capsule().fill(IbudoTheme.backgroundSurface)
+          .shadow(color: .black.opacity(hints.isEmpty ? 0.35 : 0), radius: 8, y: 2))
+      .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+      .accessibilityLabel("Leader keys: \(presentation.keys.joined(separator: " "))")
+      .accessibilityIdentifier("leader-key-sequence")
+  }
+
+  private func panel(columnCount: Int, rowCount: Int) -> some View {
+    VStack(spacing: 10) {
+      HStack(alignment: .top, spacing: 0) {
+        ForEach(0..<columnCount, id: \.self) { column in
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(hints.dropFirst(column * rowCount).prefix(rowCount)), id: \.key) {
+              row($0)
+            }
+          }
+          .frame(width: columnWidth, alignment: .leading)
+        }
+      }
+      HStack(spacing: 6) {
+        Text("esc").foregroundStyle(IbudoTheme.accent)
+        Text("close").foregroundStyle(AppChromeStyle.tertiaryText)
+        if presentation.canGoUp {
+          Text("⌫").foregroundStyle(IbudoTheme.accent).padding(.leading, 8)
+          Text("go up a level").foregroundStyle(AppChromeStyle.tertiaryText)
+        }
+      }
+    }
+    .font(AppChromeStyle.labelFont(size: 12))
+    .padding(.top, 12)
+    .padding(.bottom, titleHeight / 2 + 10)
+    .frame(maxWidth: .infinity)
+    .background(
+      RoundedRectangle(cornerRadius: 8).fill(IbudoTheme.backgroundSurface)
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 4))
+    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(IbudoTheme.accent.opacity(0.35)))
+    .accessibilityIdentifier("leader-hint-panel")
+  }
+
+  private func row(_ hint: LeaderKeyPresentation.Hint) -> some View {
+    HStack(spacing: 8) {
+      Text(hint.key)
+        .foregroundStyle(AppChromeStyle.selectedText)
+        .frame(minWidth: 14, alignment: .trailing)
+      Text("→").foregroundStyle(AppChromeStyle.tertiaryText)
+      Image(systemName: hint.icon ?? "circle")
+        .font(.system(size: 11))
+        .foregroundStyle(hint.isGroup ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+        .frame(width: 16)
+      Text(hint.title)
+        .foregroundStyle(hint.isGroup ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+    .frame(height: rowHeight)
+  }
+}

@@ -53,7 +53,6 @@ final class IbudoRuntime {
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
   let localGraphID = UUID()
   var composerCommentObserver: ComposerCommentObserver?
-  var nativeComposerTabs: [String: WorkspaceTabID] = [:]
 
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
   var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
@@ -104,10 +103,29 @@ final class IbudoRuntime {
         graph.browserCoordinator.bindMainWindow(window)
       }
       graph.focusSelectedPane()
+      logSettledFocus(in: window, graph: graph)
     } else {
       focusSelectedLocalWorkspacePane()
     }
   }
+
+  // Shows what holds the keyboard once a remote workspace's attach work has settled.
+  private func logSettledFocus(in window: NSWindow?, graph: ForwardedWorkspaceGraph) {
+    let tab = graph.workspaceStore.selectedTabStore.selectedTab
+    let paneID = tab?.focusState.selectedPaneContentID
+    let kind = tab?.paneContents.first { $0.id == paneID }?.kind
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak window, weak graph] in
+      // A later switch makes this sample describe a pane the user already left.
+      guard let self, let graph, remoteServers.activeGraph === graph,
+        graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID
+      else { return }
+      let responder = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+      Self.focusLogger.notice(
+        "remote.settled pane=\(paneID?.rawValue.prefix(8) ?? "nil", privacy: .public) kind=\(kind.map { String(describing: $0) } ?? "nil", privacy: .public) responder=\(responder, privacy: .public) key=\(window?.isKeyWindow == true)")
+    }
+  }
+
+  private static let focusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
 
   private func focusSelectedLocalWorkspacePane() {
     guard workspaceServices.isLocal,

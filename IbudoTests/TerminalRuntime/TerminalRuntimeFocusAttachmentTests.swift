@@ -129,6 +129,48 @@ final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
     XCTAssertEqual(registry.focusedPaneID, paneID)
   }
 
+  func testFocusedHostReclaimsKeyboardAfterTransientCopyUnmounts() {
+    let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-1")
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-focus-attachment"
+      )
+    )
+    let host = registry.hostView(for: paneID)
+    let window = NSWindow()
+    let root = NSView()
+    window.contentView = root
+    let container = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: true
+    )
+    root.addSubview(container)
+    XCTAssertTrue(registry.focus(paneID))
+    XCTAssertIdentical(window.firstResponder, host)
+
+    // SwiftUI mounts a copy of the host mid-update, which takes the terminal, then unmounts it.
+    let copy = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: true
+    )
+    root.addSubview(copy)
+    XCTAssertIdentical(host.superview, copy)
+    copy.removeFromSuperview()
+    XCTAssertIdentical(window.firstResponder, window)
+
+    container.repairHost()
+
+    XCTAssertIdentical(host.superview, container)
+    XCTAssertIdentical(window.firstResponder, host)
+  }
+
   func testRepairPreservesRealizedFocusWithoutRestoringExplicitlyBlurredFocus() {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)

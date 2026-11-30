@@ -1,5 +1,7 @@
 public struct IbudoKeymap: Equatable, Sendable {
   private var storedBindingEntries: [KeymapBindingEntry]
+  /// Names shown for leader prefixes in the next-key hints.
+  public var leaderGroups: [LeaderKeymapGroup] = []
 
   public var bindings: [KeymapBinding] {
     get { storedBindingEntries.compactMap(\.regularBinding) }
@@ -75,6 +77,18 @@ public struct LeaderKeymapBinding: Equatable, Sendable {
     self.context = context
     self.sequence = sequence
     self.value = value
+  }
+}
+
+public struct LeaderKeymapGroup: Equatable, Sendable {
+  public let context: KeymapContext
+  public let sequence: LeaderSequence
+  public let name: String
+
+  public init(context: KeymapContext, sequence: LeaderSequence, name: String) {
+    self.context = context
+    self.sequence = sequence
+    self.name = name
   }
 }
 

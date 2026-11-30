@@ -38,6 +38,7 @@ public enum KeymapJSONSchema {
           "bindings": [
             "type": "object",
             "description": "Map a shortcut to an action, [action, payload], or null to disable it. "
+              + "Name a leader prefix with {\"group\": \"name\"}. "
               + "Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by Ibudo.",
             "propertyNames": ["minLength": 1],
             "additionalProperties": [
@@ -45,6 +46,14 @@ public enum KeymapJSONSchema {
                 actionChoices(simpleActions),
                 tuple,
                 ["type": "null", "description": "Disable this shortcut in this context."],
+                [
+                  "type": "object",
+                  "description": "Name a leader prefix in the next-key hints, "
+                    + "e.g. \"<leader> p\": {\"group\": \"New Pane\"}.",
+                  "required": ["group"],
+                  "properties": ["group": ["type": "string", "minLength": 1]],
+                  "additionalProperties": false,
+                ],
               ]
             ],
           ],

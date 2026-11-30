@@ -480,36 +480,6 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(otherRemovals.isEmpty)
   }
 
-  func testDetachedComposerShortcutsAndPaletteStayOnTheLocalOwner() async throws {
-    let (viewer, graph) = try await makeRuntime(methods: ServerComposerService.methods)
-    let store = viewer.selectedWorkspaceTabStore
-    let tabID = store.selectedTabID
-    let remoteTabID = graph.workspaceStore.selectedTabStore.selectedTabID
-    let windowID = "detached-composer"
-    let context = try XCTUnwrap(viewer.actionContext(tabID: tabID, focusedWindowID: windowID))
-    viewer.nativeComposerTabs[windowID] = tabID
-    let request = ActionRequest(id: "composer.set_draft", payload: ["text": .string("detached")])
-    XCTAssertEqual(
-      viewer.actionDispatcher.dispatch(request, context: context),
-      .succeeded(.init(actionID: request.id)))
-    XCTAssertEqual(store.selectedTabComposerState?.composerDraft.bodyText, "detached")
-    XCTAssertEqual(graph.composerProjection(for: remoteTabID)?.composerDraft.bodyText, "")
-
-    let comment = try composerComment(id: "detached", text: "Detached note")
-    store.addComposerSourceComment(comment, for: tabID)
-    XCTAssertEqual(
-      viewer.actionDispatcher.dispatch(.init(id: "command_palette.open"), context: context),
-      .succeeded(.init(actionID: "command_palette.open")))
-    let palette = viewer.commandPaletteController
-    palette.updateQuery("Detached note")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(palette.selectedRow?.title, "Detached note")
-    palette.openActionList()
-    palette.updateActionListQuery("Delete Comment")
-    palette.runActionListSelected()
-    XCTAssertEqual(store.selectedTabComposerState?.composerDraft, .init(bodyText: "detached"))
-  }
-
   private func composerStore(_ rows: SessionRowSnapshot) throws -> WorkspaceStore {
     let plan = try SessionRestorePlanner(defaultTerminalCWD: "/remote-home")
       .plan(from: rows, restoreOnStartup: .lastSession)

@@ -35,6 +35,7 @@ public struct SSHCredentialProfileEditorView: View {
         }
       }
     }
+    .font(AppChromeStyle.bodyFont(size: 12))
   }
 
   private func credentialField(

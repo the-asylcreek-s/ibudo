@@ -49,18 +49,18 @@ Routing model:
 - Pending leader state is owned by the command-routing layer, not by views.
 - The matcher uses bounded longest-match behavior.
 - If the current leader sequence is an unambiguous complete match, dispatch immediately.
-- If the current leader sequence is a complete match and also a prefix of a longer active sequence, wait for the next key or timeout.
-- If timeout expires with a complete match, dispatch that match.
-- If timeout expires with no complete match, cancel.
+- If the current leader sequence is a complete match and also a prefix of a longer active sequence, wait for the next key. `return` dispatches the complete match.
+- The timeout (`leader_timeout_ms`) does not end the sequence. It reveals next-key hints, and the sequence keeps waiting for a key.
 - If the next key cannot match any active leader sequence, cancel and swallow the pending leader sequence.
-- `escape` cancels pending leader state.
-- Focus changes, modal state, command-palette takeover, native input takeover, or active context changes cancel pending leader state.
+- `escape` cancels pending leader state. `backspace` removes the last entered key, or cancels at the leader.
+- A binding on `return` or `backspace` at the current position takes precedence over these editing keys.
+- Focus changes (including a mouse click anywhere in the app), modal state, command-palette takeover, native input takeover, or active context changes cancel pending leader state.
 - Palette takeover is evaluated in the actual presenting window, even before its editor acquires focus. Pending timeout callbacks refresh that window's routing context and retain generation-based cancellation; they cannot dispatch a background action after takeover. The palette permits native quit, hide, hide others, and minimize but does not permit settings or new leader sequences.
 
 Ambiguity rules:
 
 - `<leader> w` and `<leader> w c` may coexist in the same context.
-- When both can match, `<leader> w` waits until either `c` arrives or the sequence timeout expires.
+- When both can match, `<leader> w` stays pending until the next key: `c` dispatches `<leader> w c`, `return` dispatches `<leader> w`. The timeout only reveals hints.
 - Same leader sequence in non-overlapping contexts is valid.
 - Exact duplicate leader sequence in the same context follows existing duplicate shortcut behavior: later binding wins and reports a warning.
 - Context-overlapping conflicts use the same context graph principle as regular shortcuts, but compare normalized leader sequences instead of one physical shortcut.

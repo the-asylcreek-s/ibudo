@@ -149,12 +149,16 @@ final class IbudoAppLaunch {
         afterCleaningUp: service, on: localServer)
       let viewState = SessionViewStateStore(root: storageRoot, serverID: service.serverID)
       let committedRows = loaded.value.snapshot.storageRows
+      let sessionPersistence = ServerSessionPersistence(
+        service: service, revision: loaded.value.sessionRevision,
+        owner: .local(clientDatabase: clientDatabase), viewState: viewState,
+        committedRows: committedRows)
+      sessionPersistence.onLocalFailure = {
+        Task { await ImagePasteNotificationService.shared.notifySessionLayoutUnsaved() }
+      }
       try compose(
         rows: viewState.load(committedRows),
-        serverSessionPersistence: ServerSessionPersistence(
-          service: service, revision: loaded.value.sessionRevision,
-          owner: .local(clientDatabase: clientDatabase), viewState: viewState,
-          committedRows: committedRows),
+        serverSessionPersistence: sessionPersistence,
         activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
@@ -275,13 +279,7 @@ final class IbudoAppLaunch {
     )
     var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
     let observeWorkspaceTabDispatch = makeWorkspaceTabDispatchObserver(
-      projectionProvider: { workspaceTabActionContextProjection },
-      onProjectionRefresh: {
-        windowAppearanceController.refreshAppManagedTitlebarAccessory(
-          for: NSApp.keyWindow ?? NSApp.mainWindow
-        )
-      }
-    )
+      projectionProvider: { workspaceTabActionContextProjection })
     let observeWorkspaceTabMutation = makeWorkspaceTabStoreMutationObserver(
       projectionProvider: { workspaceTabActionContextProjection }
     )
@@ -476,7 +474,19 @@ final class IbudoAppLaunch {
       initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
     }
     workspaceTabActionContextProjection?.refresh()
-    initializedRuntime.installImagePaste { workspaceTabActionContextProjection?.refresh() }
+    initializedRuntime.installImagePaste(
+      refreshSelection: { workspaceTabActionContextProjection?.refresh() },
+      setPaneLoading: { target, isLoading in
+        guard let tabID = target.workspaceTabID else { return }
+        workspaceTabActionContextProjection?.loadedBonsplitSurface(for: tabID)?
+          .setPaneContentLoading(target.paneContentID, isLoading: isLoading)
+      })
+    workspaceTabActionContextProjection?.onSurfaceCreated = { surface, tabID in
+      for target in initializedRuntime.imagePasteOwner?.pasteTargets ?? []
+      where target.workspaceTabID == tabID {
+        surface.setPaneContentLoading(target.paneContentID, isLoading: true)
+      }
+    }
     runtime = initializedRuntime
     if let ownerService {
       initializedRuntime.terminalMetadataCoordinator.observeNotifications(

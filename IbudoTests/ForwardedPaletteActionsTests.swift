@@ -30,47 +30,6 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.selectedRow?.shortcutLabel, "cmd-w")
   }
 
-  func testDetachedLocalPaletteClosesLocalPaneWhileMainWindowShowsForwardedWorkspace() async throws {
-    let rows = try Self.workspaceRows(secondPane: true)
-    let owner = FilesOwnerFixture(replies: [.layout("remote", .init(rows: rows))])
-    let (viewer, graph) = try await makeRuntime(owner: owner)
-    let store = viewer.selectedWorkspaceTabStore
-    let mainLocalTabID = store.selectedTabID
-    guard case .created(let tabID) = store.createTab(tabID: "files-tab", paneID: "files-terminal"),
-      case .created(let paneID) = store.createLocalTerminalPane(paneID: "other-terminal")
-    else { return XCTFail("Could not create the detached tab and its second pane") }
-    _ = store.selectPaneContent(paneID, in: tabID)
-    _ = try TerminalRuntimeClosePolicyTests.selectedSurface(viewer)
-    _ = store.selectTab(mainLocalTabID)
-    let windowID = "detached-local"
-    viewer.nativeComposerTabs[windowID] = tabID
-    var context = try XCTUnwrap(viewer.actionContext(tabID: tabID, focusedWindowID: windowID))
-    XCTAssertEqual(context.selectedPane?.id, paneID)
-    context.keyboardOwnerPane = context.selectedPane
-    XCTAssertEqual(
-      viewer.actionDispatcher.dispatch(.init(id: "command_palette.open"), context: context),
-      .succeeded(.init(actionID: "command_palette.open")))
-
-    let palette = viewer.commandPaletteController
-    let mainLocalContext = viewer.currentActionContextSnapshot(focusedWindowID: windowID)
-    XCTAssertEqual(mainLocalContext.workspaceTab?.id, mainLocalTabID)
-    palette.refreshResultsIfOpen(replacingContext: mainLocalContext)
-    XCTAssertEqual(palette.openedContext?.workspaceTab?.id, tabID)
-    palette.updateQuery("Close Pane")
-    await palette.waitForPendingSearchForTesting()
-    XCTAssertEqual(palette.selectedRow?.actionID, "pane.close")
-    palette.runSelected()
-    await palette.waitForPendingDispatchForTesting()
-
-    XCTAssertNil(palette.feedback)
-    XCTAssertFalse(palette.isOpen)
-    let detachedTab = try XCTUnwrap(store.tabs.first { $0.id == tabID })
-    XCTAssertEqual(detachedTab.paneContents.map(\.id), ["files-terminal"])
-    XCTAssertEqual(store.selectedTabID, mainLocalTabID)
-    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.count, 2)
-    XCTAssertTrue(viewer.remoteServers.activeGraph === graph)
-  }
-
   func testRemoteTerminalShortcutsFocusAndCloseOwnerPane() async throws {
     let owner = FilesOwnerFixture(replies: [
       .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true))),

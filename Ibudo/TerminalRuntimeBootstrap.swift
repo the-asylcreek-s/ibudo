@@ -532,12 +532,14 @@ public final class TerminalRuntimeBootstrap {
     renderBrowser: @escaping (PaneContentRenderRequest) -> AnyView = { request in
       AnyView(
         Text("\(request.title) is unavailable.")
+          .font(IbudoTheme.swiftUIFont(size: 12))
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       )
     },
     renderChanges: @escaping (PaneContentRenderRequest) -> AnyView = { request in
       AnyView(
         Text("\(request.title) is unavailable.")
+          .font(IbudoTheme.swiftUIFont(size: 12))
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       )
     },

@@ -56,6 +56,8 @@ final class ServerSessionPersistence {
   private var resetting = false
   private var finishing = false
   private(set) var failed = false
+  /// Runs once, when a local layout save first fails.
+  var onLocalFailure: (@MainActor () -> Void)?
   private var suspended = false
 
   init(
@@ -293,8 +295,10 @@ final class ServerSessionPersistence {
     switch owner {
     case .local:
       updateFileSearchMembership(nil)
+      let isFirstFailure = !failed
       failed = true
       discardPending(error)
+      if isFirstFailure { onLocalFailure?() }
     case .forwarded(let onWriteFailure):
       guard !suspended else { return }
       suspend(error)

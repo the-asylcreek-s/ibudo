@@ -272,8 +272,8 @@ public final class CommandPaletteController {
       )
     }
     paletteSessionGeneration += 1
+    searchState.openedWorkspaceIdentity = searchState.workspaceIdentity()
     openedContext = context
-    searchState.captureWorkspace(for: context)
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
       window: currentFocusWindow(),

@@ -200,9 +200,11 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
     }
   }
 
-  func testClosedButtonKeepsFixedWidthAcrossWorkspaceAndServerNames() {
+  func testClosedButtonCapsLongWorkspaceNames() {
     let offline = section("minis-office-mac", status: .offline)
-    for name in ["base", String(repeating: "long workspace name ", count: 16)] {
+    var widths: [CGFloat] = []
+    for name in ["base", String(repeating: "long workspace name ", count: 8),
+      String(repeating: "long workspace name ", count: 16)] {
       let remote = model(
         remotes: [offline],
         selected: WorkspaceSwitcherItem(
@@ -212,15 +214,14 @@ final class WorkspaceSwitcherSectionsTests: XCTestCase {
       )
       XCTAssertEqual(remote.closedButtonTitle, "1 \(name)")
       XCTAssertEqual(remote.closedButtonAccessibilityTitle, "1 \(name), minis-office-mac, Offline")
-      for candidate in [WorkspaceSwitcherModel.placeholder, remote] {
-        let view = NSHostingView(
-          rootView: WorkspaceSwitcherView(model: candidate) { _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: "test"))
-          })
-        XCTAssertEqual(
-          view.fittingSize.width, AppChromeStyle.workspaceSwitcherWidth, accuracy: 0.5)
-      }
+      let view = NSHostingView(
+        rootView: WorkspaceSwitcherView(model: remote) { _, _ in
+          .succeeded(ActionDispatchReceipt(actionID: "test"))
+        })
+      widths.append(view.fittingSize.width)
     }
+    XCTAssertLessThan(widths[0], widths[1])
+    XCTAssertEqual(widths[1], widths[2], accuracy: 0.5)
   }
 
   func testOffServerShowsOffStatusWithNoWorkspaceRowsOrHeaderAction() {

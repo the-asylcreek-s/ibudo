@@ -40,7 +40,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     adapter.emitMetadata("pane-1", .title("vim"))
     scheduler.run()
 
-    XCTAssertEqual(projection?.model.tabs.first?.title, "Tab 1")
+    XCTAssertEqual(projection?.model.tabs.first?.title, "vim", "The window follows its focused pane")
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
     XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
   }
@@ -293,7 +293,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
 
   func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() throws {
     var projection: WorkspaceTabActionContextProjection?
-    var titlebarRefreshCount = 0
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: try StorageTestFixture.migratedDatabase(),
@@ -307,12 +306,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
         runtime.workspaceStore.selectedWorkspaceActionContext()
       }
     )
-    let observer = makeWorkspaceTabDispatchObserver(
-      projectionProvider: { projection },
-      onProjectionRefresh: {
-        titlebarRefreshCount += 1
-      }
-    )
+    let observer = makeWorkspaceTabDispatchObserver(projectionProvider: { projection })
     let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
     let result = runtime.actionDispatcher.dispatch(
       request,
@@ -324,28 +318,6 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
-    XCTAssertEqual(titlebarRefreshCount, 1)
-  }
-
-  func testPostDispatchObserverRefreshesTitlebarAfterWorkspaceTabClose() throws {
-    var titlebarRefreshCount = 0
-    let observer = makeWorkspaceTabDispatchObserver(
-      projectionProvider: { nil },
-      onProjectionRefresh: {
-        titlebarRefreshCount += 1
-      }
-    )
-
-    observer(
-      ActionRequest(id: "workspace_tab.close"),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
-    )
-    observer(
-      ActionRequest(id: "pane.close"),
-      .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
-    )
-
-    XCTAssertEqual(titlebarRefreshCount, 1)
   }
 
   func testBonsplitAppliedLayoutSnapshotInvokesSessionLayoutCallback() throws {

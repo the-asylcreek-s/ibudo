@@ -19,6 +19,44 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertEqual(surface.controller.selectedTab(inPane: focusedPaneID)?.kind, "terminal")
   }
 
+  func testPasteLoadingSurvivesTopologyRebuild() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    surface.setPaneContentLoading("pane-1", isLoading: true)
+    let now = Date(timeIntervalSince1970: 1)
+    let split = WorkspaceTabLayoutState(
+      root: .split(
+        SerializedSplitLayoutBranch(
+          id: "split-1", axis: .horizontal, ratio: 0.5,
+          first: .leaf(slotID: "slot-1"), second: .leaf(slotID: "slot-2"))),
+      selectedSlotID: "slot-1",
+      slotRecords: [
+        PaneSlotRecord(
+          id: "slot-1", contentIDs: ["pane-1"], selectedContentID: "pane-1", createdAt: now,
+          updatedAt: now),
+        PaneSlotRecord(
+          id: "slot-2", contentIDs: ["pane-2"], selectedContentID: "pane-2", createdAt: now,
+          updatedAt: now),
+      ])
+
+    surface.installRestoredTab(
+      WorkspaceTabRecord(
+        id: "tab-1", displayIndex: 1, fallbackTitle: "Terminal 1", layoutState: split,
+        paneContents: ["pane-1", "pane-2"].enumerated().map { index, id in
+          PaneContentRecord(
+            id: PaneContentID(id), displayIndex: index + 1, kind: .terminal,
+            fallbackTitle: "Terminal \(index + 1)")
+        },
+        focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1"),
+        createdAt: now, updatedAt: now))
+
+    XCTAssertEqual(surface.ibudoPaneCount, 2)
+    let loadingTab = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let otherTab = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    XCTAssertEqual(surface.controller.tab(loadingTab)?.isLoading, true)
+    XCTAssertEqual(surface.controller.tab(otherTab)?.isLoading, false)
+  }
+
   func testRenderRequestsExposeOnlyTheSelectedKeptAliveTabAsVisible() throws {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()

@@ -1,5 +1,13 @@
 import AppKit
 import IbudoCore
+import os
+
+// Explains why a requested terminal focus did or did not become the first responder.
+private let terminalFocusLogger = Logger(subsystem: "com.ibudo.app", category: "TerminalFocus")
+
+private func describe(_ responder: NSResponder?) -> String {
+  responder.map { String(describing: type(of: $0)) } ?? "nil"
+}
 
 struct PendingFocusIntent {
   let paneContentID: PaneContentID
@@ -552,7 +560,11 @@ public final class TerminalRuntimeRegistry {
     intendedWindowID: String? = nil,
     recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
+    let pane = paneContentID.rawValue.prefix(8)
     guard isLive(paneContentID) else {
+      let keepsIntent = entries[paneContentID] == nil && adapter is TerminalFocusRealizingAdapter
+      terminalFocusLogger.notice(
+        "focus.not_live pane=\(pane, privacy: .public) prepared=\(self.entries[paneContentID] != nil) pending=\(keepsIntent)")
       // Managed SSH panes are focused before their asynchronous preparation records an entry.
       // Keep the intent so hostDidAttach can realize it once the terminal host is installed.
       if entries[paneContentID] == nil, adapter is TerminalFocusRealizingAdapter {
@@ -585,6 +597,7 @@ public final class TerminalRuntimeRegistry {
 
     let target = hostView(for: paneContentID)
     guard let window = target.window else {
+      terminalFocusLogger.notice("focus.pending_window pane=\(pane, privacy: .public)")
       if focusedPaneContentID == paneContentID {
         focusedPaneContentID = nil
       }
@@ -595,6 +608,8 @@ public final class TerminalRuntimeRegistry {
       return false
     }
     guard matches(window, intendedWindowID: intendedWindowID) else {
+      terminalFocusLogger.notice(
+        "focus.window_mismatch pane=\(pane, privacy: .public) intended=\(intendedWindowID ?? "nil", privacy: .public)")
       pendingFocusIntent = nil
       return false
     }
@@ -613,12 +628,16 @@ public final class TerminalRuntimeRegistry {
       target.window === window,
       Self.firstResponder(window.firstResponder, represents: target)
     else {
+      terminalFocusLogger.notice(
+        "focus.rejected pane=\(pane, privacy: .public) responder=\(describe(window.firstResponder), privacy: .public) key=\(window.isKeyWindow)")
       if focusedPaneContentID == paneContentID {
         focusedPaneContentID = nil
       }
       pendingFocusIntent = nil
       return false
     }
+    terminalFocusLogger.notice(
+      "focus.realized pane=\(pane, privacy: .public) key=\(window.isKeyWindow)")
     pendingFocusIntent = nil
     focusedPaneContentID = paneContentID
     if recordsLifecycleDiagnostics {
@@ -639,6 +658,8 @@ public final class TerminalRuntimeRegistry {
     }
     // A text field the user moved to while the connection prepared keeps the keyboard.
     if intent.yieldsToTextInput, window.firstResponder is NSText {
+      terminalFocusLogger.notice(
+        "focus.pending_yielded pane=\(paneContentID.rawValue.prefix(8), privacy: .public)")
       pendingFocusIntent = nil
       return
     }
@@ -649,6 +670,10 @@ public final class TerminalRuntimeRegistry {
   }
 
   public func cancelPendingFocus() {
+    if let pending = pendingFocusIntent {
+      terminalFocusLogger.notice(
+        "focus.pending_cancelled pane=\(pending.paneContentID.rawValue.prefix(8), privacy: .public)")
+    }
     pendingFocusIntent = nil
   }
 
@@ -687,122 +712,6 @@ public final class TerminalRuntimeRegistry {
 
     adapter.resize(paneContentID, to: size, scale: scale)
     record("terminal.lifecycle.resize", paneContentID: paneContentID)
-  }
-
-  public func pasteText(
-    _ text: String,
-    to paneContentID: PaneContentID
-  ) -> TerminalPasteDeliveryResult {
-    pasteText(text, to: paneContentID, binding: { $0.pasteFromClipboard(to: paneContentID) })
-  }
-
-  /// A timeout can warn while delivery is still pending on the current stream.
-  public func pasteText(
-    _ text: String, to paneContentID: PaneContentID,
-    onTimeout: @escaping @MainActor () -> Void = {},
-    acknowledge: @escaping @MainActor (TerminalPasteDeliveryResult) -> Void
-  ) -> TerminalPasteDeliveryResult? {
-    guard entries[paneContentID]?.state == .running,
-      let adapter = adapter as? TerminalAcknowledgedClipboardPasteDeliveringAdapter
-    else {
-      return pasteText(text, to: paneContentID)
-    }
-    guard adapter.canAcknowledgeClipboardPaste(to: paneContentID) else {
-      return .unavailable(paneContentID, reason: "Terminal cannot acknowledge the paste right now.",
-        diagnosticCode: "terminal_paste_ack_unavailable")
-    }
-
-    let result = pasteText(text, to: paneContentID) { _ in
-      adapter.pasteFromClipboard(to: paneContentID, onTimeout: onTimeout) { result in
-        let code: ComposerSendDiagnosticCode
-        switch result {
-        case .delivered:
-          acknowledge(.delivered(paneContentID))
-          return
-        case .outcomeUnknown: code = .terminalPasteOutcomeUnknown
-        case .tooLarge: code = .terminalPasteTooLarge
-        }
-        acknowledge(.failed(
-          paneContentID, message: code.pasteFailureMessage, diagnosticCode: code.rawValue))
-      }
-    }
-    return result.didDeliver ? nil : result
-  }
-
-  private func pasteText(
-    _ text: String, to paneContentID: PaneContentID, binding: (TerminalClipboardPasteDeliveringAdapter) -> Bool
-  ) -> TerminalPasteDeliveryResult {
-    guard entries[paneContentID]?.state == .running else {
-      return .unavailable(
-        paneContentID,
-        reason: "Terminal is not running.",
-        diagnosticCode: "terminal_paste_not_running"
-      )
-    }
-
-    guard let adapter = adapter as? TerminalClipboardPasteDeliveringAdapter else {
-      return .unavailable(
-        paneContentID,
-        reason: "Terminal runtime does not support clipboard paste.",
-        diagnosticCode: "terminal_paste_unsupported"
-      )
-    }
-
-    guard let snapshot = pasteboard.snapshot() else {
-      return .failed(
-        paneContentID,
-        message: "Could not snapshot the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_snapshot_failed"
-      )
-    }
-
-    guard pasteboard.canRestore(snapshot) else {
-      return .failed(
-        paneContentID,
-        message: "Could not restore the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_restore_failed"
-      )
-    }
-
-    guard pasteboard.writeString(text) else {
-      guard pasteboard.restore(snapshot) else {
-        return .failed(
-          paneContentID,
-          message: "Could not restore the pasteboard.",
-          diagnosticCode: "terminal_pasteboard_restore_failed"
-        )
-      }
-      return .failed(
-        paneContentID,
-        message: "Could not write text to the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_write_failed"
-      )
-    }
-
-    let didPaste = binding(adapter)
-    let didRestore = pasteboard.restore(snapshot)
-
-    guard didRestore else {
-      let message = "Could not restore the pasteboard."
-      let code = "terminal_pasteboard_restore_failed"
-      if didPaste {
-        record(
-          "terminal.paste.restore_failed", paneContentID: paneContentID, state: .running,
-          metadataAttributes: ["diagnostic.code": code])
-        return .deliveredWithPasteboardRestoreFailure(paneContentID, message: message, diagnosticCode: code)
-      }
-      return .failed(paneContentID, message: message, diagnosticCode: code)
-    }
-
-    guard didPaste else {
-      return .failed(
-        paneContentID,
-        message: "Terminal paste binding failed.",
-        diagnosticCode: "terminal_paste_binding_failed"
-      )
-    }
-
-    return .delivered(paneContentID)
   }
 
   public func sendKey(

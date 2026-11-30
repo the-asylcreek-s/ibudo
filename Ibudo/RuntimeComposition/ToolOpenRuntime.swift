@@ -7,6 +7,8 @@ import SwiftUI
 
 @MainActor
 enum ToolOpenRuntime {
+  @TaskLocal static var defersForwardedPreviewFocus = false
+
   struct Display: Hashable {
     let graphID: UUID
     let tabID: WorkspaceTabID
@@ -180,30 +182,44 @@ extension ForwardedWorkspaceGraph {
   private func openToolPreview(
     _ request: ServerToolOpenService.Request, deadline: ContinuousClock.Instant
   ) async -> String? {
-    await ToolOpenRuntime.openAndSave(
+    let tabID = WorkspaceTabID(request.workspaceTabID)
+    let workspaceID = workspaceStore.selectedWorkspaceID
+    let focusRevision = self.focusRevision
+    var previewID: PaneContentID?
+    let failure = await ToolOpenRuntime.openAndSave(
       request, deadline: deadline, persistence: sessionPersistenceCoordinator, context: actionContext()
     ) { action, context in
       guard self.isDisplayed, self.servicesAvailable,
         self.workspaceStore.selectedTabStore.selectedTab?.id.rawValue == request.workspaceTabID,
         let source = ToolOpenRuntime.source(request, in: self.workspaceStore)
       else { return ToolOpenRuntime.refusal("the Neovim source pane is no longer available") }
-      let result: ActionDispatchResult
-      if let resource = request.sshResource {
-        guard let sessionID = request.sshSessionID,
-          self.files.openSSHPreview(
-            request, source: source, resource: resource, sessionID: sessionID, context: context
-          ) == .succeeded
-        else { return ToolOpenRuntime.refusal("Ibudo could not open the file preview") }
-        result = .succeeded(ActionDispatchReceipt(actionID: action.id))
-      } else {
-        result = ActionDispatcher(registry: self.actionRegistry).dispatch(action, context: context)
+      let result: ActionDispatchResult = ToolOpenRuntime.$defersForwardedPreviewFocus.withValue(true) {
+        if let resource = request.sshResource {
+          guard let sessionID = request.sshSessionID,
+            self.files.openSSHPreview(
+              request, source: source, resource: resource, sessionID: sessionID, context: context
+            ) == .succeeded
+          else { return ToolOpenRuntime.refusal("Ibudo could not open the file preview") }
+          return .succeeded(ActionDispatchReceipt(actionID: action.id))
+        }
+        return ActionDispatcher(registry: self.actionRegistry).dispatch(action, context: context)
       }
       if case .succeeded = result {
+        previewID = self.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID
         self.refreshProjection()
         self.files.reconcile()
       }
       return result
     }
+    // Layout retries can run the open more than once. Request keyboard focus after the save.
+    if failure == nil, !Task.isCancelled, isDisplayed, servicesAvailable,
+      workspaceStore.selectedWorkspaceID == workspaceID, self.focusRevision == focusRevision,
+      let tab = workspaceStore.selectedTabStore.selectedTab, tab.id == tabID,
+      let previewID, tab.focusState.selectedPaneContentID == previewID
+    {
+      _ = claimFocus(previewID, in: tabID)
+    }
+    return failure
   }
 }
 

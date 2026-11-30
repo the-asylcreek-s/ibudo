@@ -3,7 +3,7 @@ import IbudoCore
 import SwiftUI
 
 enum AppChromeStyle {
-  static let tabStripHeight: CGFloat = 32
+  static let tabStripHeight: CGFloat = statusBarHeight
   static let composerHeight: CGFloat = 132
   static let composerCompactHeight: CGFloat = composerHeight
   static let composerExpandedHeight: CGFloat = 240
@@ -22,11 +22,9 @@ enum AppChromeStyle {
   static let windowControlsReservedWidth: CGFloat = 78
   static let workspaceTabStripHorizontalPadding: CGFloat = 0
   static let workspaceTabStripVerticalPadding: CGFloat = 0
-  static let workspaceTabMinimumWidth: CGFloat = 100
-  static let workspaceTabAddButtonWidth: CGFloat = 52
-  static let workspaceTabTitleFontSize: CGFloat = 13
+  static let workspaceTabAddButtonWidth: CGFloat = 28
+  static let workspaceTabTitleFontSize: CGFloat = 11
   static let workspaceSwitcherIndexWidth: CGFloat = 18
-  static let workspaceSwitcherChevronWidth: CGFloat = 12
   static let workspaceSwitcherItemSpacing: CGFloat = 7
   static let workspaceSwitcherHorizontalPadding: CGFloat = 8
   static let workspaceSwitcherPopoverWidth: CGFloat = 240
@@ -89,48 +87,27 @@ enum AppChromeStyle {
     return max(rightSidebarMinimumWidth, maximumBudget)
   }
 
-  // Fits a default two-digit name like "Workspace 10"; longer names end in "…".
-  static let workspaceSwitcherWidth: CGFloat = {
-    let nameWidth = ("Workspace 10" as NSString).size(
-      withAttributes: [.font: IbudoTheme.uiFont(size: 12, weight: .medium)]
-    ).width
-    return ceil(
-      workspaceSwitcherHorizontalPadding * 2 + workspaceSwitcherIndexWidth + nameWidth
-        + workspaceSwitcherItemSpacing * 2 + workspaceSwitcherChevronWidth)
-  }()
-
-  static func workspaceTabButtonWidth(title: String, reservesCloseSlot: Bool) -> CGFloat {
-    let titleWidth = (title as NSString).size(
-      withAttributes: [
-        .font: IbudoTheme.uiFont(
-          size: workspaceTabTitleFontSize,
-          weight: .medium
-        )
-      ]
-    ).width
-    let horizontalPadding: CGFloat = reservesCloseSlot ? 52 : 16
-
-    return max(workspaceTabMinimumWidth, ceil(titleWidth + horizontalPadding))
+  /// Status-bar names fit their text up to a cap; longer names end in "…".
+  static func statusBarTitleWidth(_ title: String) -> CGFloat {
+    let font = IbudoTheme.uiFont(size: workspaceTabTitleFontSize, weight: .medium)
+    return ceil(min((title as NSString).size(withAttributes: [.font: font]).width,
+      workspaceTabTitleMaxWidth))
   }
 
-  static func titlebarAccessoryWidth(
-    workspaceTabStripModel: WorkspaceTabStripModel,
-    maximumWidth: CGFloat
-  ) -> CGFloat {
-    let reservesCloseSlot = workspaceTabStripModel.tabs.count > 1
-    let tabWidth = workspaceTabStripModel.tabs.reduce(CGFloat(0)) { width, tab in
-      width
-        + workspaceTabButtonWidth(
-          title: tab.title,
-          reservesCloseSlot: reservesCloseSlot
-        )
-    }
-    let contentWidth =
-      workspaceSwitcherWidth
-      + tabWidth
-      + workspaceTabAddButtonWidth
+  /// A status-bar window item, `<index> <title>`.
+  static func workspaceTabButtonWidth(index: Int, title: String) -> CGFloat {
+    let font = IbudoTheme.uiFont(size: workspaceTabTitleFontSize, weight: .medium)
+    let textWidth = ("\(index)" as NSString).size(withAttributes: [.font: font]).width
+      + statusBarTitleWidth(title)
+    return ceil(textWidth + workspaceTabItemSpacing + workspaceTabItemPadding * 2)
+  }
 
-    return min(contentWidth, maximumWidth)
+  static let workspaceTabTitleMaxWidth: CGFloat = 140
+  static let workspaceTabItemSpacing: CGFloat = 5
+  static let workspaceTabItemPadding: CGFloat = 10
+
+  static func workspaceTabStripWidth(_ model: WorkspaceTabStripModel) -> CGFloat {
+    model.tabs.reduce(0) { $0 + workspaceTabButtonWidth(index: $1.index, title: $1.title) }
   }
 
   @MainActor

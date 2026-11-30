@@ -275,7 +275,16 @@ final class ForwardedFilesRuntime {
       else { return .unavailable(Self.unavailable) }
       paneID = id
     }
-    _ = graph.claimFocus(paneID, in: tabID)
+    if ToolOpenRuntime.defersForwardedPreviewFocus {
+      if store.selectedTab?.focusState.selectedPaneContentID != paneID {
+        _ = store.selectPaneContent(paneID, in: tabID)
+        if let updated = store.selectedTab {
+          graph.surfaceRegistry.surface(for: tabID)?.installRestoredTab(updated)
+        }
+      }
+    } else {
+      _ = graph.claimFocus(paneID, in: tabID)
+    }
     return .succeeded
   }
 
@@ -323,6 +332,7 @@ private struct ForwardedFilePreviewPane: View {
         dispatch: { graph.dispatch($0) })
     } else {
       ContentUnavailableView("Preview unavailable", systemImage: "doc")
+        .font(IbudoTheme.swiftUIFont(size: 12))
     }
   }
 }

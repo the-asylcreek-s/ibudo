@@ -86,7 +86,7 @@ extension LocalControlEndpointTests {
       ])
     let connected = try XCTUnwrap(panes[LocalControlHandle.pane(connectedID.rawValue).rawValue])
     XCTAssertEqual(connected["kind"], .string("sshTerminal"))
-    XCTAssertEqual(connected["title"], .string("user@prod: ~"))
+    XCTAssertEqual(connected["title"], .string("~"), "Shell user@host prefixes are dropped")
     XCTAssertEqual(connected["ssh_label"], .string("Prod"))
     XCTAssertEqual(connected["terminal_id"], .string("ssh-conn-1"))
     XCTAssertEqual(connected["connection_id"], .string("conn-1"))

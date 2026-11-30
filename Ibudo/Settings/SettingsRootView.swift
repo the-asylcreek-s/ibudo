@@ -1,4 +1,5 @@
 import AppKit
+import IbudoAppShell
 import IbudoStorage
 import Observation
 import SwiftUI
@@ -40,6 +41,7 @@ struct SettingsRootView: View {
         }
       }
       .formStyle(.grouped)
+      .font(IbudoTheme.swiftUIFont(size: 13))
       .sheet(isPresented: $navigation.showsAddServer) {
         if let remoteServers { AddRemoteServerSheet(runtime: remoteServers) }
       }
@@ -66,7 +68,8 @@ struct SettingsRootView: View {
               } label: {
                 VStack(alignment: .leading, spacing: 3) {
                   Text(setting.label)
-                  Text(setting.rawValue).font(.caption).foregroundStyle(.secondary)
+                  Text(setting.rawValue).font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(
+                    .secondary)
                 }
               }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -154,13 +157,15 @@ private struct SettingsFilesView: View {
           _, diagnostic in
           VStack(alignment: .leading, spacing: 3) {
             Text("\(diagnostic.domain.rawValue) · \(diagnostic.severity.rawValue)").font(
-              .caption.bold())
+              IbudoTheme.swiftUIFont(size: 11, weight: .bold))
             Text(String(diagnostic.summary.prefix(2000)))
-            if let location = diagnostic.location { Text(location).font(.caption) }
+            if let location = diagnostic.location {
+              Text(location).font(IbudoTheme.swiftUIFont(size: 11))
+            }
             Text(
               "Recovery: \(diagnostic.recovery.rawValue). Open the source, correct it, then Reload Files."
             )
-            .font(.caption).foregroundStyle(.secondary)
+            .font(IbudoTheme.swiftUIFont(size: 11)).foregroundStyle(.secondary)
           }.textSelection(.enabled)
         }
       }
@@ -204,7 +209,7 @@ struct SettingsSourceFileView: View {
         }
         .fixedSize()
       } label: {
-        Text(url.path).font(.callout.monospaced()).textSelection(.enabled)
+        Text(url.path).font(IbudoTheme.swiftUIFont(size: 12)).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
       }
       LabeledContent("Default template") {

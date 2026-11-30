@@ -163,10 +163,10 @@ struct BrowserRuntimePaneBridge: View {
     } else {
       VStack(alignment: .leading, spacing: 6) {
         Text("Browser unavailable")
-          .font(.system(size: 13, weight: .medium))
+          .font(BrowserPaneChrome.font(size: 13, weight: .medium))
           .foregroundStyle(.primary)
         Text("The browser runtime is not available for this pane.")
-          .font(.system(size: 12))
+          .font(BrowserPaneChrome.font(size: 12))
           .foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -525,15 +525,11 @@ enum BrowserPaneChrome {
   static let nsTertiaryText = NSColor(red: 0.922, green: 0.859, blue: 0.698, alpha: 0.40)
 
   static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-    if NSFont(name: "Maple Mono", size: size) != nil {
-      return .custom("Maple Mono", size: size).weight(weight)
-    }
-    return .system(size: size, weight: weight, design: .monospaced)
+    IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
   static func nsFont(size: CGFloat) -> NSFont {
-    NSFont(name: "Maple Mono", size: size)
-      ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    IbudoTheme.uiFont(size: size)
   }
 }
 

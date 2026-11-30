@@ -513,6 +513,8 @@ enum CommandRoutingLaunchBootstrap {
         )
       case .cancelLeaderTimeout:
         runtime.leaderRoutingState.cancelTimeout()
+      case .rejectLeaderKey:
+        break
       }
     }
   }
@@ -555,72 +557,9 @@ enum CommandRoutingLaunchBootstrap {
         )
         return
       }
-      dispatchLeaderTimeout(
-        runtime: runtime,
-        actionContext: actionContext,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        recorder: recorder,
-        recordActivity: recordActivity,
-        appendActivity: appendActivity,
-        confirmAction: confirmAction,
-        postDispatchObserver: postDispatchObserver
-      )
+      // The sequence stays pending; pausing only reveals what can come next.
+      runtime.leaderRoutingState.showHints()
     }
-  }
-
-  private static func dispatchLeaderTimeout(
-    runtime: CommandRoutingRuntime,
-    actionContext: ActionContextSnapshot,
-    runtimeTraceRecorder: RuntimeTraceRecorder?,
-    recorder: AppLifecycleRecording,
-    recordActivity: @escaping CommandRoutingActivityRecorder,
-    appendActivity: @escaping CommandRoutingActivityAppender,
-    confirmAction: @escaping CommandRoutingConfirmationRequester,
-    postDispatchObserver: ActionPostDispatchObserver?
-  ) {
-    let result = runtime.leaderRoutingState.timeout(
-      router: runtime.router,
-      actionContext: actionContext
-    )
-    applyLeaderRouteEffects(
-      result.effects,
-      runtime: runtime,
-      actionContext: actionContext,
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      recorder: recorder,
-      recordActivity: recordActivity,
-      appendActivity: appendActivity,
-      confirmAction: confirmAction,
-      postDispatchObserver: postDispatchObserver
-    )
-
-    guard case .dispatch(let request, let context) = result.decision else {
-      return
-    }
-
-    dispatchRoutedAction(
-      request,
-      context: context,
-      runtime: runtime,
-      source: "shortcut",
-      tracing: ActionDispatchTraceContext(
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        recorder: recorder,
-        appendActivity: { result, request, context, traceContext in
-          recordDispatchResult(
-            result,
-            request: request,
-            context: context,
-            traceContext: traceContext,
-            recorder: recorder,
-            recordActivity: recordActivity
-          )
-          return appendActivity(result, request, context, traceContext)
-        }
-      ),
-      confirmAction: confirmAction,
-      postDispatchObserver: postDispatchObserver
-    )
   }
 
   private static func dispatchRoutedAction(
@@ -819,11 +758,6 @@ extension CommandRoutingLaunchBootstrap {
             id: registry.canonicalID(for: request.id), payload: request.payload)
           guard let runtime = runtimeReference.runtime else { return nil }
           let servers = runtime.remoteServers
-          if RemoteServersRuntime.actionTarget == nil, runtime.isNativeComposerWindow(context),
-            canonical.id.rawValue.hasPrefix("composer.") || canonical.id == "command_palette.open"
-          {
-            return nil
-          }
           if canonical.id == "command_palette.open", !servers.routedActionTarget.isLocal {
             // The palette's local focus coordinator must never capture a forwarded pane ID.
             let appContext = ActionContextSnapshot(focusedWindowID: context.focusedWindowID)

@@ -282,9 +282,6 @@ extension CommandRoutingLaunchBootstrap {
         searchRows: { query in
           let runtime = inputs.runtimeReference.runtime
           let snapshot: ActionContextSnapshot
-          if isNativeComposerPalette {
-            return RemoteServersRuntime.$actionTarget.withValue(.local) { readySections(query) }
-          }
           switch runtime?.workspaceServices ?? .local {
           case .local: return readySections(query)
           case .forwarded(let graph): return forwardedReadySections(query, graph: graph)
@@ -301,12 +298,6 @@ extension CommandRoutingLaunchBootstrap {
           ).sections
         },
         searchRowsAsync: { query, trigger, publish in
-          if isNativeComposerPalette {
-            await RemoteServersRuntime.$actionTarget.withValue(.local) {
-              await searchRowsAsync(query, trigger: trigger, publish: publish)
-            }
-            return
-          }
           switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
           case .local: await searchRowsAsync(query, trigger: trigger, publish: publish)
           case .forwarded(let graph): await forwardedSearch(query, graph: graph, publish: publish)
@@ -314,9 +305,7 @@ extension CommandRoutingLaunchBootstrap {
           }
         },
         searchSourceIdentity: {
-          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal,
-            !isNativeComposerPalette
-          {
+          if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
             // A queued Enter must not carry over to results from another directory.
             return AnyHashable([
               runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
@@ -412,31 +401,15 @@ extension CommandRoutingLaunchBootstrap {
         recordUsage: { actionID in
           if !inputs.registry.contains(id: actionID) {
             guard let runtime = inputs.runtimeReference.runtime,
-              isNativeComposerPalette
-                || inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
+              inputs.controllerReference.controller?.capturedWorkspaceIdentity == AnyHashable(runtime.localGraphID)
             else { return }
           }
           inputs.usageScoreCache.record(actionID)
         }
       )
-      controller.trackWorkspaceIdentity { context in
-        guard let runtime = inputs.runtimeReference.runtime else { return nil }
-        if runtime.isNativeComposerWindow(context) {
-          return AnyHashable([AnyHashable(runtime.localGraphID), AnyHashable(context.focusedWindowID)])
-        }
-        return runtime.paletteWorkspaceIdentity
-      }
+      controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
       controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
       return controller
-    }
-
-    private var capturedPaletteContext: ActionContextSnapshot? {
-      inputs.controllerReference.controller?.capturedWorkspaceContext
-    }
-
-    private var isNativeComposerPalette: Bool {
-      guard let context = capturedPaletteContext else { return false }
-      return inputs.runtimeReference.runtime?.isNativeComposerWindow(context) == true
     }
 
     private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
@@ -519,8 +492,7 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     private func dispatchTarget() -> RemoteServersRuntime.ActionTarget? {
-      if isNativeComposerPalette { return .local }
-      return trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      trace.commandRoutingRuntime.captureWorkspaceActionTarget()
     }
 
     private func requiresAsyncDispatch(
@@ -560,15 +532,7 @@ extension CommandRoutingLaunchBootstrap {
           appendActivity: recordDispatchActivity)
       let isAppWide = RemoteServersRuntime.appWideActionIDs.contains(
         inputs.registry.canonicalID(for: request.id))
-      let nativeContext = isNativeComposerPalette ? capturedPaletteContext : nil
-      let ownerIdentity: @MainActor () -> AnyHashable? = {
-        guard let runtime = inputs.runtimeReference.runtime else { return nil }
-        if let nativeContext {
-          return runtime.isNativeComposerWindow(nativeContext) ? AnyHashable(runtime.localGraphID) : nil
-        }
-        return runtime.workspaceServicesIdentity
-      }
-      let owner = ownerIdentity()
+      let owner = inputs.runtimeReference.runtime?.workspaceServicesIdentity
       return try await RemoteServersRuntime.$actionTarget.withValue(target) {
         do {
           let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -579,7 +543,7 @@ extension CommandRoutingLaunchBootstrap {
             confirmation: confirmation,
             tracing: traceContext
           )
-          guard isAppWide || ownerIdentity() == owner else {
+          guard isAppWide || inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner else {
             throw CancellationError()
           }
           if !isSecretInsertion {

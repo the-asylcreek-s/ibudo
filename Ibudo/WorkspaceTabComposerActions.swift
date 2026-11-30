@@ -190,16 +190,7 @@ func openComposerDiffComment(
 @MainActor
 extension IbudoRuntime {
   func observeOwnerComposerTabs() {
-    var tabs = Set(nativeComposerTabs.values)
-    if workspaceServices.isLocal { tabs.insert(selectedWorkspaceTabStore.selectedTabID) }
-    composerCommentObserver?.observe(tabs)
-  }
-
-  func isNativeComposerWindow(_ context: ActionContextSnapshot) -> Bool {
-    guard let windowID = context.focusedWindowID, let tabID = context.workspaceTab?.id else {
-      return false
-    }
-    return nativeComposerTabs[windowID] == tabID
+    composerCommentObserver?.observe(workspaceServices.isLocal ? [selectedWorkspaceTabStore.selectedTabID] : [])
   }
 
   func removeComposerComments(

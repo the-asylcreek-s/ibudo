@@ -580,10 +580,11 @@ public struct FilePreviewPaneView: View {
           .foregroundStyle(AppChromeStyle.secondaryText)
       }
       Text(path)
-        .font(.system(size: 11, design: .monospaced))
+        .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(AppChromeStyle.secondaryText)
       if offersRetry {
         Button("Retry") { dispatch(.refresh) }
+          .font(AppChromeStyle.bodyFont(size: 12))
           .buttonStyle(.bordered)
           .accessibilityIdentifier("file-preview-remote-retry")
       }

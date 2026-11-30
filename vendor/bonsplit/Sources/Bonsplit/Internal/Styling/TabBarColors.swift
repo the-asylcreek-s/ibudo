@@ -54,6 +54,10 @@ enum TabBarColors {
         return NSColor.white.withAlphaComponent(alpha)
     }
 
+    static func accent(for appearance: BonsplitConfiguration.Appearance) -> Color {
+        chromeColor(appearance.chromeColors.accentHex).map { Color(nsColor: $0) } ?? .accentColor
+    }
+
     static func paneBackground(for appearance: BonsplitConfiguration.Appearance) -> Color {
         Color(nsColor: nsColorPaneBackground(for: appearance))
     }

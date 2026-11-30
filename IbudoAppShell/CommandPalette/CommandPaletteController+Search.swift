@@ -32,14 +32,9 @@ private struct CommandPaletteSearchIdentity: Equatable {
 final class CommandPaletteSearchState {
   let searchRowsAsync: CommandPaletteAsyncSearch?
   let sourceIdentity: @MainActor () -> AnyHashable?
-  var workspaceIdentity: @MainActor (ActionContextSnapshot) -> AnyHashable? = { _ in nil }
-  // Async dispatch still needs the opening window after the palette closes.
-  private(set) var openedWorkspaceContext: ActionContextSnapshot?
-  private(set) var openedWorkspaceIdentity: AnyHashable?
-  var workspaceIsCurrent: Bool {
-    guard let openedWorkspaceContext else { return false }
-    return workspaceIdentity(openedWorkspaceContext) == openedWorkspaceIdentity
-  }
+  var workspaceIdentity: @MainActor () -> AnyHashable? = { nil }
+  var openedWorkspaceIdentity: AnyHashable?
+  var workspaceIsCurrent: Bool { workspaceIdentity() == openedWorkspaceIdentity }
   let trace: CommandPaletteSearchTrace
   var task: Task<Void, Never>?
   var generation = 0
@@ -58,21 +53,13 @@ final class CommandPaletteSearchState {
   }
 
   deinit { task?.cancel() }
-
-  func captureWorkspace(for context: ActionContextSnapshot) {
-    openedWorkspaceContext = context
-    openedWorkspaceIdentity = workspaceIdentity(context)
-  }
 }
 
 extension CommandPaletteController {
-  public var capturedWorkspaceContext: ActionContextSnapshot? { searchState.openedWorkspaceContext }
   public var capturedWorkspaceIdentity: AnyHashable? { searchState.openedWorkspaceIdentity }
   public var searchSessionID: Int { paletteSessionGeneration }
 
-  public func trackWorkspaceIdentity(
-    _ identity: @escaping @MainActor (ActionContextSnapshot) -> AnyHashable?
-  ) {
+  public func trackWorkspaceIdentity(_ identity: @escaping @MainActor () -> AnyHashable?) {
     searchState.workspaceIdentity = identity
   }
 
@@ -82,7 +69,7 @@ extension CommandPaletteController {
   }
 
   public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
-    guard isOpen, searchState.workspaceIdentity(context) == searchState.openedWorkspaceIdentity else {
+    guard isOpen else {
       return
     }
     if openedContext != context {
