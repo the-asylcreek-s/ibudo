@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -64,6 +65,8 @@ final class ForwardedToolsRuntime {
   private var managedSnapshot: RemoteToolProviderSnapshot?
   private var readTask: Task<Void, Never>?
   private var actions: [UUID: Task<Void, Error>] = [:]
+  private var lastPayloadMiss: String?
+  private static let logger = Logger(subsystem: "com.ibudo.app", category: "ForwardedTools")
   var onChange: (@MainActor () -> Void)?
 
   init(graph: ForwardedWorkspaceGraph) { self.graph = graph }
@@ -88,7 +91,7 @@ final class ForwardedToolsRuntime {
   }
 
   func rows(context: RootSearchContext) -> [RootSearchRow] {
-    guard let graph, let (binding, snapshot) = boundSnapshot(in: context.capturedActionContext)
+    guard let graph, let (binding, snapshot) = boundSnapshot(in: context.capturedActionContext).value
     else { return [] }
     let endpoint = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
       .first { $0.id == binding.target.paneID }?.sshTerminalContext?.launchIdentity
@@ -99,26 +102,43 @@ final class ForwardedToolsRuntime {
   }
 
   func nvimFilePayload(in context: ActionContextSnapshot) -> [String: ActionPayload]? {
-    guard let (binding, snapshot) = boundSnapshot(in: context), binding.target.kind == .terminal,
+    let bound = boundSnapshot(in: context)
+    guard let (binding, snapshot) = bound.value, binding.target.kind == .terminal,
       let nvim = snapshot.registrations.first(where: {
         $0.address.toolKind == .nvim && $0.capabilities.contains("nvim.open")
       })
-    else { return nil }
+    else {
+      notePayloadMiss(bound.value == nil ? bound.miss : "no_nvim_registration")
+      return nil
+    }
+    notePayloadMiss(nil)
     var payload = scope(binding, address: snapshot.address)
     payload["registration_id"] = .string(nvim.registrationID)
     return payload
   }
 
+  /// IBD-328: logs which check hid the forwarded Neovim actions, once per change.
+  private func notePayloadMiss(_ reason: String?) {
+    guard reason != lastPayloadMiss else { return }
+    lastPayloadMiss = reason
+    Self.logger.info(
+      "forwarded nvim payload \(reason ?? "available", privacy: .public) binding=\(self.binding?.target.paneID.rawValue ?? "nil", privacy: .public) observation=\(self.observation == nil ? "nil" : "set", privacy: .public)"
+    )
+  }
+
   private func boundSnapshot(in context: ActionContextSnapshot)
-    -> (Binding, RemoteToolProviderSnapshot)?
+    -> (value: (Binding, RemoteToolProviderSnapshot)?, miss: String)
   {
-    guard let binding, target(in: context) == binding.target,
-      let snapshot = RemoteToolActions.snapshot(in: context, paneKind: binding.target.kind),
-      snapshot.address.paneContentID == binding.target.paneID.rawValue,
-      snapshot.address == (binding.target.kind == .terminal
+    guard let binding else { return (nil, "no_binding") }
+    guard target(in: context) == binding.target else { return (nil, "target_mismatch") }
+    guard let snapshot = RemoteToolActions.snapshot(in: context, paneKind: binding.target.kind)
+    else { return (nil, "no_context_snapshot") }
+    guard snapshot.address.paneContentID == binding.target.paneID.rawValue
+    else { return (nil, "pane_mismatch") }
+    guard snapshot.address == (binding.target.kind == .terminal
         ? observation?.snapshot?.address : managedSnapshot?.address)
-    else { return nil }
-    return (binding, snapshot)
+    else { return (nil, observation == nil ? "no_observation" : "address_mismatch") }
+    return ((binding, snapshot), "")
   }
 
   func managedSnapshotChanged(_ pane: PaneContentID, snapshot: RemoteToolProviderSnapshot?) {
