@@ -11,6 +11,8 @@ final class LocalServerConnection: @unchecked Sendable {
   }
 
   private static let maxQueuedBytes = 4 * 1024 * 1024
+  // Tracked pastes leave headroom so status, resize and keystroke frames queued around them fit.
+  private static let maxTrackedFrameBytes = maxQueuedBytes - 1024 * 1024
   private let descriptor: Int32
   private let writer = DispatchQueue(label: "ibudo.local-server.writer")
   private let lock = NSLock()
@@ -142,8 +144,12 @@ final class LocalServerConnection: @unchecked Sendable {
     }
     data.append(10)
     // The queue limit also matches the owner's input frame limit, including the delimiter.
-    if rejectOversizedFrame, data.count > Self.maxQueuedBytes { return .tooLarge }
+    if rejectOversizedFrame, data.count > Self.maxTrackedFrameBytes { return .tooLarge }
     lock.lock()
+    if rejectOversizedFrame, !stopped, queuedBytes + data.count > Self.maxQueuedBytes {
+      lock.unlock()
+      return .tooLarge
+    }
     guard !stopped, queuedBytes + data.count <= Self.maxQueuedBytes else {
       lock.unlock()
       stop()
