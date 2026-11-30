@@ -335,8 +335,13 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		return existing, err
 	}
-	delete(s.lost, id)
 	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil, tools)
+	if err == nil && s.lost[id] {
+		delete(s.lost, id)
+		if err := s.saveLedger(); err != nil {
+			log.Printf("terminal ledger write failed: %v", err)
+		}
+	}
 	s.mu.Unlock()
 	if err != nil {
 		if tools != nil {
