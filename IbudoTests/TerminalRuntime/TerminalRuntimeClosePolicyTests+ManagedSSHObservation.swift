@@ -31,12 +31,19 @@ extension TerminalRuntimeClosePolicyTests {
     let submitted = expectation(description: "Owner accepted connect before recording it")
     let transport = ManagedSSHPreparationTransport(operation: operation, resource: resource, submitted: submitted)
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    let initialRegistry = runtime.terminalRuntimeRegistry
+    initialRegistry.bindSSHStartupProgressHandler { paneID, progress in
+      store.updateSSHStartupProgress(progress, for: paneID)
+    }
     let initial = ManagedSSHConnectionRuntime(
-      service: service, registry: runtime.terminalRuntimeRegistry,
+      service: service, registry: initialRegistry,
       workspaceStore: { runtime.workspaceStore }, persist: { true }, didUpdate: { _, _ in })
     initial.prepare(original, in: "tab-1", isRestored: false, configuration: nil)
     defer { initial.cancelPreparations() }
     await fulfillment(of: [submitted], timeout: 2)
+    XCTAssertEqual(
+      store.selectedTab?.paneContents.first?.sshTerminalContext?.startupProgress?.phase,
+      .running(.connecting))
     initial.cancelPreparations()
 
     let saved = try XCTUnwrap(store.selectedTab?.paneContents.first)

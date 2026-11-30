@@ -28,6 +28,12 @@ extension TerminalRuntimeRegistry {
     sshRemoteCWDBindings[paneContentID]?.managedResource
   }
 
+  public func beginManagedSSHPreparation(for paneContentID: PaneContentID) {
+    publishSSHStartupProgress(
+      SSHStartupProgress(paneContentID: paneContentID, processGeneration: SSHProcessGeneration()),
+      reason: .started)
+  }
+
   public func prepareManagedSSHTerminal(
     _ request: ManagedSSHTerminalPreparationRequest
   ) -> TerminalPrepareResult {
@@ -45,7 +51,11 @@ extension TerminalRuntimeRegistry {
     sshRemoteCWDBindings[request.paneContentID] = binding
     let capability = SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[request.paneContentID] = capability
-    beginSSHStartupProgress(for: request.paneContentID, binding: binding)
+    let preparation = sshStartupProgressSnapshots[request.paneContentID]
+    beginSSHStartupProgress(
+      for: request.paneContentID, binding: binding,
+      startedAt: preparation?.capabilityGeneration == nil && preparation?.isRunning == true
+        ? preparation?.startedAt : nil)
     attachSSHStartupCapability(for: request.paneContentID, generation: capability)
     let adapterResult = (adapter as? ManagedSSHTerminalRuntimeAdapter)?.prepareManagedSSH(
       request, generation: process.generation)
@@ -76,9 +86,10 @@ extension TerminalRuntimeRegistry {
     if sshStartupProgressSnapshots[paneContentID] == nil {
       sshStartupProgressSnapshots[paneContentID] = SSHStartupProgress(
         paneContentID: paneContentID, processGeneration: SSHProcessGeneration())
-      applySSHStartupEvent(.stopped(.connectionFailed), for: paneContentID)
     }
-    clearManagedSSHProjection(for: paneContentID)
+    let reason: SSHStartupFailure = sshRemoteCWDBindings[paneContentID]?.managedResource == nil
+      ? .connectionFailed : .remoteServicesUnavailable(nil)
+    clearManagedSSHProjection(for: paneContentID, reason: reason)
   }
 
   public func clearManagedSSHProjection(
@@ -106,6 +117,8 @@ extension TerminalRuntimeRegistry {
     else { return }
     switch snapshot.state {
     case .authenticating, .connected:
+      applySSHStartupEvent(
+        snapshot.state == .authenticating ? .authenticating : .connected, for: paneContentID)
       if process.state == .launching {
         sshProcessLifecycleStore.apply(
           .execSucceeded, paneContentID: paneContentID, generation: process.generation)
@@ -130,10 +143,15 @@ extension TerminalRuntimeRegistry {
     case .disconnecting:
       clearManagedSSHProjection(for: paneContentID, reason: .connectionCancelled)
       return
-    case .accepted, .starting: break
+    case .starting:
+      applySSHStartupEvent(.startingSSH, for: paneContentID)
+    case .accepted: break
     }
     let capability = SSHRemoteCapabilitySnapshot(
       ownerHelper: snapshot.helper, paneContentID: paneContentID, generation: generation)
+    if capability.state == .bootstrapping {
+      applySSHStartupEvent(.startingServices, for: paneContentID)
+    }
     if sshRemoteCapabilitySnapshots[paneContentID] != capability {
       applySSHRemoteCapabilitySnapshot(capability)
     }
