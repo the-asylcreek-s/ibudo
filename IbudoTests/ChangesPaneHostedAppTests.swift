@@ -65,8 +65,12 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       for (index, source) in sources.enumerated() {
         let capturedID = PaneContentID("captured-\(index)")
         _ = render(Self.request(paneID: capturedID, repoRoot: repo.root.path, selectedFile: "Value.swift", capturedSource: source))
-        try await waitUntil("captured") { coordinator.changesPresentationState(for: capturedID) == .ready }
-        XCTAssertEqual(sessions.latest(capturedID)?.state.document?.files.count, 1)
+        // `.ready` is set before the captured document finishes rendering into the session.
+        let state: @MainActor () -> ChangesPanePresentationState? = { coordinator.changesPresentationState(for: capturedID) }
+        let files: @MainActor () -> Int? = { sessions.latest(capturedID)?.state.document?.files.count }
+        try await waitUntil(
+          "captured \(index)", details: { "state=\(String(describing: state())) files=\(String(describing: files()))" },
+          { state() == .ready && files() == 1 })
         XCTAssertNotEqual(coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: capturedID), .succeeded)
         let capturedMode = coordinator.changesContext(for: capturedID)?.diffMode
         coordinator.selectChangesPaneMode(.staged, for: capturedID)
