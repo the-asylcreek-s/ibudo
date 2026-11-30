@@ -129,9 +129,10 @@ extension WorkspaceTabStore {
     }
 
     var snapshot = tab.layoutState
-    if let sourcePaneID {
-      guard let slot = snapshot.slotRecords.first(where: { $0.contentIDs.contains(sourcePaneID) })
-      else { return .layoutRejected("pane_not_found") }
+    // The requesting pane may have closed since; then fall back to the selected slot.
+    if let sourcePaneID,
+      let slot = snapshot.slotRecords.first(where: { $0.contentIDs.contains(sourcePaneID) })
+    {
       snapshot.selectedSlotID = slot.id
     }
     let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)

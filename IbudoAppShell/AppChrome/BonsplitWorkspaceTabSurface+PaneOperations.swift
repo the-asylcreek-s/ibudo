@@ -179,7 +179,7 @@ extension BonsplitWorkspaceTabSurface {
   public func performAppendPaneContent(
     _ paneContent: PaneContentRecord, inSplitContaining sourcePaneID: PaneContentID? = nil
   ) -> PaneSurfaceOperationResult {
-    let target = sourcePaneID.map { paneID(for: $0) } ?? controller.focusedPaneId
+    let target = sourcePaneID.flatMap { paneID(for: $0) } ?? controller.focusedPaneId
     guard let targetPaneID = target else {
       return .unavailable("pane_not_found")
     }
