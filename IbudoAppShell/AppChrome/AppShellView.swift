@@ -19,10 +19,9 @@ struct AppShellView: View {
   private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
-  private let imagePasteProgress: () -> ImagePasteProgress
   private let consumeImagePasteActivityEvent: (ImagePasteActivityRequest) -> Void
   private let imagePasteActivityEvent: () -> ImagePasteActivityRequest?
-  private let sessionLayoutUnsaved: () -> Bool
+  private let workspaceNavigation: () -> StatusBarWorkspaceNavigationView?
   private let leaderKeyIsPending: () -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -108,10 +107,9 @@ struct AppShellView: View {
     self.recordComposerFocusTrace = { _, _ in }
     self.sidebarActionContext = { ActionContextSnapshot() }
     self.currentActionContext = { ActionContextSnapshot() }
-    self.imagePasteProgress = { ImagePasteProgress() }
     self.imagePasteActivityEvent = { nil }
     self.consumeImagePasteActivityEvent = { _ in }
-    self.sessionLayoutUnsaved = { false }
+    self.workspaceNavigation = { nil }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
     self.workspaceGraphID = nil
@@ -214,10 +212,9 @@ struct AppShellView: View {
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
-    imagePasteProgress: @escaping () -> ImagePasteProgress = { ImagePasteProgress() },
     imagePasteActivityEvent: @escaping () -> ImagePasteActivityRequest? = { nil },
     consumeImagePasteActivityEvent: @escaping (ImagePasteActivityRequest) -> Void = { _ in },
-    sessionLayoutUnsaved: @escaping () -> Bool = { false },
+    workspaceNavigation: @escaping () -> StatusBarWorkspaceNavigationView? = { nil },
     leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -368,10 +365,9 @@ struct AppShellView: View {
   ) {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
-    self.imagePasteProgress = imagePasteProgress
     self.imagePasteActivityEvent = imagePasteActivityEvent
     self.consumeImagePasteActivityEvent = consumeImagePasteActivityEvent
-    self.sessionLayoutUnsaved = sessionLayoutUnsaved
+    self.workspaceNavigation = workspaceNavigation
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -582,14 +578,15 @@ struct AppShellView: View {
       .id(workspaceGraphID)
 
       StatusBarView(
+        workspaceNavigation: workspaceNavigation(),
         modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
         leaderKeyIsPending: leaderKeyIsPending,
-        sessionLayoutUnsaved: sessionLayoutUnsaved,
-        imagePasteProgress: imagePasteProgress,
         isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
-        sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0
+        sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0,
+        toggleComposer: composerProjection() == nil
+          ? nil : { _ = dispatchComposerAction(ActionRequest(id: "composer.toggle")) }
       )
       .frame(height: AppChromeStyle.statusBarHeight)
       .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in

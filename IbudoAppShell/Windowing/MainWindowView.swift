@@ -16,7 +16,6 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let imagePastePresentation: ImagePastePresentation?
-  private let sessionLayoutUnsaved: () -> Bool
   private let leaderKeyIsPending: (String?) -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -29,6 +28,7 @@ public struct MainWindowView: View {
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceGraphID: UUID?
+  private let workspaceNavigation: WorkspaceNavigationInputs?
   private let workspaceActionsAvailable: Bool
   private let workspacePanelOwner: AnyHashable?
   private let unavailableWorkspacePanels: Set<PanelModeID>
@@ -100,12 +100,12 @@ public struct MainWindowView: View {
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     imagePastePresentation: ImagePastePresentation? = nil,
     workspaceGraphID: UUID? = nil,
+    workspaceNavigation: WorkspaceNavigationInputs? = nil,
     workspaceActionsAvailable: Bool = true,
     workspacePanelOwner: AnyHashable? = nil,
     unavailableWorkspacePanels: Set<PanelModeID> = [],
     unavailableWorkspacePanelActions: Set<ActionID> = [],
     workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
-    sessionLayoutUnsaved: @escaping () -> Bool = { false },
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -252,7 +252,6 @@ public struct MainWindowView: View {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.imagePastePresentation = imagePastePresentation
-    self.sessionLayoutUnsaved = sessionLayoutUnsaved
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -263,6 +262,7 @@ public struct MainWindowView: View {
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceGraphID = workspaceGraphID
+    self.workspaceNavigation = workspaceNavigation
     self.workspaceActionsAvailable = workspaceActionsAvailable
     self.workspacePanelOwner = workspacePanelOwner
     self.unavailableWorkspacePanels = unavailableWorkspacePanels
@@ -324,14 +324,22 @@ public struct MainWindowView: View {
         AppShellView(
           currentActionContext: currentActionContext,
           sidebarActionContext: sidebarActionContext,
-          imagePasteProgress: {
-            imagePastePresentation?.progress[imagePasteWindowID] ?? ImagePasteProgress()
-          },
           imagePasteActivityEvent: { imagePastePresentation?.activityEvent[imagePasteWindowID] },
           consumeImagePasteActivityEvent: {
             imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
           },
-          sessionLayoutUnsaved: sessionLayoutUnsaved,
+          workspaceNavigation: {
+            workspaceNavigation.map {
+              StatusBarWorkspaceNavigationView(
+                workspaceSwitcherModel: $0.switcherModel(),
+                workspaceTabStripModel: workspaceTabStripModel(),
+                dispatchWorkspaceAction: $0.dispatchWorkspaceAction,
+                dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+                workspaceGraphID: workspaceGraphID,
+                dispatchRemoteWorkspaceAction: $0.dispatchRemoteWorkspaceAction,
+                onDragCancelled: $0.onTabDragCancelled)
+            }
+          },
           leaderKeyIsPending: {
             leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
           },

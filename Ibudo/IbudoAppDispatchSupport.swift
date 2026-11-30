@@ -77,8 +77,7 @@ func recordUserDispatchOutcome(
 
 @MainActor
 func makeWorkspaceTabDispatchObserver(
-  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
-  onProjectionRefresh: @escaping @MainActor () -> Void = {}
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?
 ) -> ActionPostDispatchObserver {
   { request, result in
     #if !IBUDO_COMPONENT_TESTS
@@ -102,7 +101,6 @@ func makeWorkspaceTabDispatchObserver(
     }
 
     projectionProvider()?.refresh()
-    onProjectionRefresh()
   }
 }
 

@@ -32,22 +32,21 @@ struct WorkspaceSwitcherView: View {
         if model.selectedItem != nil || model.selectedSection.id != model.local.id {
           WorkspaceSwitcherChip(index: model.selectedItem?.index, style: model.chipStyle)
         }
-        Text(model.selectedItem?.name ?? "Workspace")
+        let name = model.selectedItem?.name ?? "Workspace"
+        Text(name)
           .lineLimit(1)
           .truncationMode(.tail)
-          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(width: AppChromeStyle.statusBarTitleWidth(name), alignment: .leading)
 
         Image(systemName: "chevron.down")
-          .font(.system(size: 9, weight: .semibold))
-          .frame(width: AppChromeStyle.workspaceSwitcherChevronWidth)
+          .font(.system(size: 8, weight: .semibold))
+          .foregroundStyle(AppChromeStyle.tertiaryText)
       }
-      .font(AppChromeStyle.labelFont(size: 12))
-      .foregroundStyle(AppChromeStyle.primaryText)
+      .font(AppChromeStyle.labelFont(size: AppChromeStyle.workspaceTabTitleFontSize))
+      .foregroundStyle(AppChromeStyle.secondaryText)
       .padding(.horizontal, AppChromeStyle.workspaceSwitcherHorizontalPadding)
-      .frame(
-        width: AppChromeStyle.workspaceSwitcherWidth,
-        height: AppChromeStyle.tabStripHeight
-      )
+      .frame(height: AppChromeStyle.tabStripHeight)
+      .fixedSize()
       .contentShape(Rectangle())
     }
     .accessibilityLabel(model.closedButtonAccessibilityTitle)
@@ -55,7 +54,7 @@ struct WorkspaceSwitcherView: View {
     .background(isHovered ? AppChromeStyle.selectedTabFill : Color.clear)
     .onHover { isHovered = $0 }
     .pointingHandCursor()
-    .popover(isPresented: $state.isPopoverPresented, arrowEdge: .bottom) {
+    .popover(isPresented: $state.isPopoverPresented, arrowEdge: .top) {
       WorkspaceSwitcherMenu(
         model: model,
         activate: activate,

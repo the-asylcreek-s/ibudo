@@ -10,82 +10,43 @@ let nativeTitlebarTitleItemIdentifier = NSToolbarItem.Identifier(
   "com.ibudo.native.titlebar.title"
 )
 private let nativeTabStripTopPadding: CGFloat = 5
-private let nativeTitlebarSideTabStripWidthRatio: CGFloat = 0.95
 
-private struct AppManagedTitlebarAccessoryRenderConfiguration {
-  let workspaceSwitcherModel: @MainActor () -> WorkspaceSwitcherModel
-  let workspaceTabStripModel: @MainActor () -> WorkspaceTabStripModel
-  let workspaceGraphID: @MainActor () -> UUID?
-  let dispatchRemoteWorkspaceAction:
-    (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
-  let dispatchWorkspaceAction:
-    @MainActor (
-      ActionRequest,
-      ActionDispatchConfirmation
-    ) -> ActionDispatchResult
-  let dispatchWorkspaceTabAction: @MainActor (ActionRequest) -> ActionDispatchResult
-  let onDragCancelled: @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void
-}
-
+/// Pane tab bars fill the titlebar row, so the window only needs a transparent, full-height titlebar.
+/// Window tabs and the workspace switcher live in the status bar.
 @MainActor
-final class AppManagedTitlebarAccessoryTabChromeCoordinator {
+final class AppManagedTitlebarChromeCoordinator {
   private weak var window: NSWindow?
   private let recorder: AppLifecycleRecording
-  private let accessoryController = NSTitlebarAccessoryViewController()
-  private var hostingView: NSHostingView<TitlebarWorkspaceNavigationView>?
-  private var renderedRootView: TitlebarWorkspaceNavigationView?
-  private var renderConfiguration: AppManagedTitlebarAccessoryRenderConfiguration?
-  private var notificationObservers: [NSObjectProtocol] = []
+  private var closeObserver: NSObjectProtocol?
   private let windowIdentifier: ObjectIdentifier
   private var isInvalidated = false
-  private var isInstalled = false
 
   init(window: NSWindow, recorder: AppLifecycleRecording) {
     self.window = window
     self.recorder = recorder
     self.windowIdentifier = ObjectIdentifier(window)
-    installWindowObservers(for: window)
+    closeObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification, object: window, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { [weak self] in
+        guard let self else { return }
+        WindowAppearanceController.removeAppManagedTitlebarCoordinator(
+          forWindowID: self.windowIdentifier)
+      }
+    }
   }
 
-  func apply(
-    title: String,
-    backgroundColor: NSColor,
-    workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel,
-    workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel,
-    workspaceGraphID: @escaping @MainActor () -> UUID? = { nil },
-    dispatchRemoteWorkspaceAction:
-      (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)? =
-      nil,
-    dispatchWorkspaceAction:
-      @escaping @MainActor (
-        ActionRequest,
-        ActionDispatchConfirmation
-      ) -> ActionDispatchResult,
-    dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,
-    onDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = {
-      _, _ in
-    }
-  ) {
+  func apply(title: String, backgroundColor: NSColor) {
     guard !isInvalidated else { return }
     guard let window else {
       recorder.record(.warning("window_appearance_missing_window"))
       return
     }
 
-    renderConfiguration = AppManagedTitlebarAccessoryRenderConfiguration(
-      workspaceSwitcherModel: workspaceSwitcherModel,
-      workspaceTabStripModel: workspaceTabStripModel,
-      workspaceGraphID: workspaceGraphID,
-      dispatchRemoteWorkspaceAction: dispatchRemoteWorkspaceAction,
-      dispatchWorkspaceAction: dispatchWorkspaceAction,
-      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-      onDragCancelled: onDragCancelled
-    )
-
     window.title = title
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.styleMask.remove(.fullSizeContentView)
+    window.styleMask.insert(.fullSizeContentView)
     window.titlebarSeparatorStyle = .none
     window.tabbingMode = .disallowed
 
@@ -98,154 +59,28 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       to: window,
       backgroundColor: backgroundColor
     )
-
-    refreshHostedRoot(in: window)
-  }
-
-  func refresh() {
-    guard !isInvalidated else { return }
-    guard let window else {
-      recorder.record(.warning("window_appearance_missing_window"))
-      return
-    }
-    refreshHostedRoot(in: window)
+    WindowAppearanceController.hideTitlebarDecoration(in: window)
+    WindowAppearanceController.neutralizeTitlebarSafeArea(in: window)
   }
 
   func refreshAppearance() {
     guard !isInvalidated, let window else { return }
     _ = WindowAppearanceController.applyNativeTitlebarDecorations(
       to: window, backgroundColor: IbudoTheme.nsBackgroundSurface)
-    refreshHostedRoot(in: window)
-  }
-
-  private func refreshHostedRoot(in window: NSWindow) {
-    guard let renderConfiguration else { return }
-
-    let rootView = TitlebarWorkspaceNavigationView(
-      workspaceSwitcherModel: renderConfiguration.workspaceSwitcherModel(),
-      workspaceTabStripModel: renderConfiguration.workspaceTabStripModel(),
-      dispatchWorkspaceAction: renderConfiguration.dispatchWorkspaceAction,
-      dispatchWorkspaceTabAction: renderConfiguration.dispatchWorkspaceTabAction,
-      workspaceGraphID: renderConfiguration.workspaceGraphID(),
-      dispatchRemoteWorkspaceAction: renderConfiguration.dispatchRemoteWorkspaceAction,
-      onDragCancelled: renderConfiguration.onDragCancelled
-    )
-
-    if let hostingView {
-      hostingView.rootView = rootView
-    } else {
-      let hostingView = NSHostingView(rootView: rootView)
-      self.hostingView = hostingView
-      accessoryController.layoutAttribute = .left
-      accessoryController.view = hostingView
-    }
-    updateTitlebarSideTabStripSize(
-      for: window,
-      workspaceTabStripModel: rootView.workspaceTabStripModel
-    )
-    renderedRootView = rootView
-
-    if !isInstalled {
-      window.addTitlebarAccessoryViewController(accessoryController)
-      isInstalled = true
-    }
+    // Pane tab bars sit under the titlebar, so it must stay clear after a theme change.
+    WindowAppearanceController.hideTitlebarDecoration(in: window)
+    WindowAppearanceController.neutralizeTitlebarSafeArea(in: window)
   }
 
   func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
-    notificationObservers.forEach(NotificationCenter.default.removeObserver)
-    notificationObservers.removeAll()
-
-    guard isInstalled, let window else { return }
-    if let index = window.titlebarAccessoryViewControllers.firstIndex(of: accessoryController) {
-      window.removeTitlebarAccessoryViewController(at: index)
-    }
-    hostingView = nil
-    renderedRootView = nil
-    renderConfiguration = nil
-    isInstalled = false
+    if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+    closeObserver = nil
   }
 
   func isAttached(to window: NSWindow) -> Bool {
     self.window === window
-  }
-
-  private func installWindowObservers(for window: NSWindow) {
-    notificationObservers = [
-      NotificationCenter.default.addObserver(
-        forName: NSWindow.willCloseNotification,
-        object: window,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { [weak self] in
-          guard let self else { return }
-          WindowAppearanceController.removeAppManagedTitlebarAccessoryCoordinator(
-            forWindowID: self.windowIdentifier
-          )
-        }
-      },
-      NotificationCenter.default.addObserver(
-        forName: NSWindow.didResizeNotification,
-        object: window,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { [weak self] in
-          guard let self, let window = self.window else { return }
-          guard let rootView = self.renderedRootView else { return }
-          self.updateTitlebarSideTabStripSize(
-            for: window,
-            workspaceTabStripModel: rootView.workspaceTabStripModel
-          )
-        }
-      },
-      NotificationCenter.default.addObserver(
-        forName: NSWindow.didEndLiveResizeNotification,
-        object: window,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { [weak self] in
-          guard let self, let window = self.window else { return }
-          guard let rootView = self.renderedRootView else { return }
-          self.updateTitlebarSideTabStripSize(
-            for: window,
-            workspaceTabStripModel: rootView.workspaceTabStripModel
-          )
-        }
-      },
-    ]
-  }
-
-  private func updateTitlebarSideTabStripSize(
-    for window: NSWindow,
-    workspaceTabStripModel: WorkspaceTabStripModel
-  ) {
-    let size = Self.titlebarSideTabStripSize(
-      for: window,
-      workspaceTabStripModel: workspaceTabStripModel
-    )
-    hostingView?.frame.size = size
-    accessoryController.preferredContentSize = size
-  }
-
-  private static func titlebarSideTabStripSize(
-    for window: NSWindow,
-    workspaceTabStripModel: WorkspaceTabStripModel
-  ) -> NSSize {
-    let windowWidth = window.frame.width
-    // AppKit places a left accessory after the window controls.
-    let availableWidth = windowWidth - AppChromeStyle.workspaceTabLeadingInset(for: window)
-    let maximumWidth = floor(
-      min(windowWidth * nativeTitlebarSideTabStripWidthRatio, availableWidth))
-    let contentWidth = AppChromeStyle.titlebarAccessoryWidth(
-      workspaceTabStripModel: workspaceTabStripModel,
-      maximumWidth: maximumWidth
-    )
-
-    return NSSize(
-      width: contentWidth,
-      height: AppChromeStyle.tabStripHeight
-    )
   }
 }
 

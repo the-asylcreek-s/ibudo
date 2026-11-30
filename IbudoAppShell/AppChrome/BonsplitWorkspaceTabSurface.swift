@@ -477,6 +477,11 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     return true
   }
 
+  public func setPaneContentLoading(_ paneContentID: PaneContentID, isLoading: Bool) {
+    guard let tabID = tabID(for: paneContentID) else { return }
+    controller.updateTab(tabID, isLoading: isLoading)
+  }
+
   private func updateControllerTabTitle(for paneContentID: PaneContentID) {
     guard let tabID = tabID(for: paneContentID),
       let paneContent = contentByID[paneContentID]

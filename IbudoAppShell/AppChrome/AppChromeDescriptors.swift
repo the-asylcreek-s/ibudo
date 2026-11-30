@@ -210,45 +210,6 @@ struct AppShellComposerModel: Equatable {
   }
 }
 
-struct WorkspaceTabChromeDescriptor: Equatable {
-  let hasBackground: Bool
-  let hasBorder: Bool
-  let hasActiveHairline: Bool
-
-  static let newTabButtonHasBorder = false
-
-  init(isSelected: Bool) {
-    self.init(
-      hasBackground: false,
-      hasBorder: false,
-      hasActiveHairline: isSelected
-    )
-  }
-
-  init(hasBackground: Bool, hasBorder: Bool, hasActiveHairline: Bool = false) {
-    self.hasBackground = hasBackground
-    self.hasBorder = hasBorder
-    self.hasActiveHairline = hasActiveHairline
-  }
-}
-
-struct WorkspaceTabCloseChromeDescriptor: Equatable {
-  let reservesSlot: Bool
-  let showsSymbol: Bool
-
-  init(isHovered: Bool, isOnlyTab: Bool) {
-    self.init(
-      reservesSlot: !isOnlyTab,
-      showsSymbol: isHovered && !isOnlyTab
-    )
-  }
-
-  init(reservesSlot: Bool, showsSymbol: Bool) {
-    self.reservesSlot = reservesSlot
-    self.showsSymbol = showsSymbol
-  }
-}
-
 public struct WorkspaceTabStripItem: Equatable, Identifiable, Sendable {
   public let id: WorkspaceTabID
   public let index: Int

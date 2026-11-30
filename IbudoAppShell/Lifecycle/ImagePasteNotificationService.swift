@@ -56,7 +56,21 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   public init(client: ImagePasteNotificationClient) { self.client = client }
 
-  public func install() { UNUserNotificationCenter.current().delegate = self }
+  public func install() {
+    UNUserNotificationCenter.current().delegate = self
+    Task { await Self.removeStaleSessionLayoutNotifications() }
+  }
+
+  /// A new launch resumes saving, so an earlier "not saved" notice no longer applies.
+  private static func removeStaleSessionLayoutNotifications() async {
+    let center = UNUserNotificationCenter.current()
+    let stale = await center.deliveredNotifications()
+      .filter { $0.request.content.categoryIdentifier == sessionLayoutUnsavedCategory }
+      .map(\.request.identifier)
+    center.removeDeliveredNotifications(withIdentifiers: stale)
+  }
+
+  nonisolated static let sessionLayoutUnsavedCategory = "session-layout-unsaved"
 
   public func preparePermission(eventID: String? = nil) {
     preparePermission(eventID: eventID, record: recordOutcome)
@@ -125,6 +139,18 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     await notifyWorkspaceActionFailure(
       title: "Could not close", category: "close-action-failure", message: message,
       isStillShown: isStillShown, fallback: fallback)
+  }
+
+  /// Falls back to an alert when banners are off, so the warning is never silently dropped.
+  public func notifySessionLayoutUnsaved() async {
+    preparePermission(eventID: nil, record: { _, _ in })
+    _ = await permission?.value
+    await notifyWorkspaceActionFailure(
+      title: "Workspace layout isn't being saved",
+      category: Self.sessionLayoutUnsavedCategory,
+      message: "Tab and split changes from now on will be lost when Ibudo quits. "
+        + "Relaunch Ibudo to resume saving.",
+      isStillShown: { true })
   }
 
   public func notifyRemoteActionUnavailable(
@@ -201,8 +227,11 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
     let isCloseFailure = notification.request.content.categoryIdentifier == "close-action-failure"
     let isRemoteRefusal = notification.request.content.categoryIdentifier == "remote-action-unavailable"
+    let isLayoutUnsaved =
+      notification.request.content.categoryIdentifier == Self.sessionLayoutUnsavedCategory
     completionHandler(
       isImagePaste || isUpload || isComposerFailure || isCloseFailure || isRemoteRefusal
+        || isLayoutUnsaved
         ? [.banner, .list] : [])
   }
 

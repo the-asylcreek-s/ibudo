@@ -55,14 +55,14 @@ struct WorkspaceTabStripView: View {
       WorkspaceTabDragStrip(
         model: model, dispatchAction: dispatchAction, onDragCancelled: onDragCancelled
       )
-      .frame(maxWidth: .infinity)
+      .frame(minWidth: 0, maxWidth: AppChromeStyle.workspaceTabStripWidth(model))
 
       Button {
         _ = model.createTab(dispatch: dispatchAction)
       } label: {
         Image(systemName: "plus")
-          .font(.system(size: 16))
-          .foregroundStyle(IbudoTheme.accent)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(AppChromeStyle.tertiaryText)
           .frame(
             width: AppChromeStyle.workspaceTabAddButtonWidth,
             height: AppChromeStyle.tabStripHeight
@@ -74,13 +74,34 @@ struct WorkspaceTabStripView: View {
       .pointingHandCursor()
     }
     .frame(height: AppChromeStyle.tabStripHeight)
-    .overlay(alignment: .top) {
-      SeparatorLine(axis: .horizontal)
-    }
   }
 }
 
-struct TitlebarWorkspaceNavigationView: View {
+/// What the status bar needs, beyond the window tab strip, to switch workspaces.
+public struct WorkspaceNavigationInputs {
+  let switcherModel: @MainActor () -> WorkspaceSwitcherModel
+  let dispatchWorkspaceAction:
+    @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  let dispatchRemoteWorkspaceAction:
+    (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation) -> ActionDispatchResult)?
+  let onTabDragCancelled: @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void
+
+  public init(
+    switcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel,
+    dispatchWorkspaceAction: @escaping @MainActor (ActionRequest, ActionDispatchConfirmation)
+      -> ActionDispatchResult,
+    dispatchRemoteWorkspaceAction: (@MainActor (WorkspaceSwitcherAction, ActionDispatchConfirmation)
+      -> ActionDispatchResult)? = nil,
+    onTabDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void
+  ) {
+    self.switcherModel = switcherModel
+    self.dispatchWorkspaceAction = dispatchWorkspaceAction
+    self.dispatchRemoteWorkspaceAction = dispatchRemoteWorkspaceAction
+    self.onTabDragCancelled = onTabDragCancelled
+  }
+}
+
+struct StatusBarWorkspaceNavigationView: View {
   let workspaceSwitcherModel: WorkspaceSwitcherModel
   let workspaceTabStripModel: WorkspaceTabStripModel
   let dispatchWorkspaceAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
@@ -92,7 +113,7 @@ struct TitlebarWorkspaceNavigationView: View {
   var onDragCancelled: (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
 
   var body: some View {
-    HStack(spacing: 0) {
+    HStack(spacing: 4) {
       WorkspaceSwitcherView(
         model: workspaceSwitcherModel,
         dispatchRemoteAction: dispatchRemoteWorkspaceAction,
@@ -106,6 +127,9 @@ struct TitlebarWorkspaceNavigationView: View {
         onDragCancelled: { onDragCancelled(workspaceSwitcherModel.selectedWorkspaceID, $0) }
       )
       .id(workspaceGraphID)
+      .overlay(alignment: .leading) {
+        SeparatorLine(axis: .vertical).padding(.vertical, 7)
+      }
     }
     .frame(height: AppChromeStyle.tabStripHeight)
   }
@@ -113,84 +137,44 @@ struct TitlebarWorkspaceNavigationView: View {
 
 struct WorkspaceTabButton: View {
   let tab: WorkspaceTabStripItem
-  let isOnlyTab: Bool
   let selectTab: () -> Void
-  let closeTab: () -> Void
   weak var dragOwner: WorkspaceTabDragScrollView?
   @State private var isHovered = false
 
   var body: some View {
-    let chrome = WorkspaceTabChromeDescriptor(isSelected: tab.isSelected)
-    let closeChrome = WorkspaceTabCloseChromeDescriptor(
-      isHovered: isHovered,
-      isOnlyTab: isOnlyTab
-    )
-    let width = AppChromeStyle.workspaceTabButtonWidth(
-      title: tab.title,
-      reservesCloseSlot: closeChrome.reservesSlot
-    )
-
-    ZStack(alignment: .leading) {
-      Button(action: selectTab) {
+    Button(action: selectTab) {
+      HStack(spacing: AppChromeStyle.workspaceTabItemSpacing) {
+        Text("\(tab.index)")
+          .foregroundStyle(AppChromeStyle.tertiaryText)
         Text(tab.title)
-          .font(
-            AppChromeStyle.labelFont(
-              size: AppChromeStyle.workspaceTabTitleFontSize
-            )
-          )
           .foregroundStyle(
-            tab.isSelected
-              ? AppChromeStyle.selectedText
-              : AppChromeStyle.secondaryText
-          )
-          .lineLimit(1)
-          .padding(.horizontal, closeChrome.reservesSlot ? 26 : 8)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            tab.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText)
+          .truncationMode(.tail)
+          .frame(width: AppChromeStyle.statusBarTitleWidth(tab.title), alignment: .leading)
       }
-      .buttonStyle(.plain)
-      .contentShape(Rectangle())
-      .overlay {
-        if let dragOwner {
-          WorkspaceTabDragHandle(tab: tab, owner: dragOwner, select: selectTab)
-            .accessibilityHidden(true)
-        }
-      }
-
-      if closeChrome.reservesSlot {
-        if closeChrome.showsSymbol {
-          Button(action: closeTab) {
-            Image(systemName: "xmark")
-              .font(.system(size: 9, weight: .semibold))
-              .foregroundStyle(AppChromeStyle.secondaryText)
-              .frame(width: 14, height: 14)
-              .contentShape(Rectangle())
-              .padding(.horizontal, 8)
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Close \(tab.title)")
-        } else {
-          Color.clear
-            .frame(width: 14, height: 14)
-        }
+      .font(AppChromeStyle.labelFont(size: AppChromeStyle.workspaceTabTitleFontSize))
+      .lineLimit(1)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .buttonStyle(.plain)
+    .contentShape(Rectangle())
+    .overlay {
+      if let dragOwner {
+        WorkspaceTabDragHandle(tab: tab, owner: dragOwner, select: selectTab)
+          .accessibilityHidden(true)
       }
     }
-    .frame(
-      width: width
-    )
+    .frame(width: AppChromeStyle.workspaceTabButtonWidth(index: tab.index, title: tab.title))
     .frame(height: AppChromeStyle.tabStripHeight)
-    .background(
-      chrome.hasBackground
-        ? AppChromeStyle.selectedTabFill
-        : Color.clear
-    )
-    .overlay(alignment: .top) {
-      if chrome.hasActiveHairline {
+    .background(isHovered ? AppChromeStyle.selectedTabFill : Color.clear)
+    .overlay(alignment: .bottom) {
+      if tab.isSelected {
         Rectangle()
           .fill(AppChromeStyle.selectedText)
           .frame(height: AppChromeStyle.workspaceTabActiveHairlineHeight)
       }
     }
-    .contentShape(Rectangle())
+    .accessibilityLabel(tab.title)
     .onHover { isHovered = $0 }
     .pointingHandCursor()
   }
@@ -377,41 +361,22 @@ struct RightSidebarView: View {
 }
 
 struct StatusBarView: View {
+  var workspaceNavigation: StatusBarWorkspaceNavigationView?
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
-  var sessionLayoutUnsaved: () -> Bool = { false }
-  var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
   var isComposerVisible = false
   var sourceCommentCount = 0
+  var toggleComposer: (() -> Void)?
 
   var body: some View {
     HStack(spacing: 10) {
-      if !isComposerVisible && sourceCommentCount > 0 {
-        Label(
-          sourceCommentCount == 1 ? "1 comment" : "\(sourceCommentCount) comments",
-          systemImage: "text.bubble"
-        )
-        .monospacedDigit()
-        .fixedSize()
-        .help("Source comments saved in the selected tab")
-        .accessibilityIdentifier("status-source-comments-count")
+      if let workspaceNavigation {
+        workspaceNavigation
+          .padding(.leading, -AppChromeStyle.innerPadding)
       }
 
-      if sessionLayoutUnsaved() {
-        Label("Workspace layout not saved", systemImage: "exclamationmark.triangle")
-          .foregroundStyle(IbudoTheme.accent)
-          .help("Relaunch Ibudo to resume saving workspace layout.")
-          .accessibilityIdentifier("status-session-layout-unsaved")
-      }
-
-      let progress = imagePasteProgress()
-      if progress.isActive {
-        ProgressView().controlSize(.mini)
-        Text("Pastes: \(progress.running) running, \(progress.queued) queued")
-          .accessibilityIdentifier("status-image-paste-progress")
-      }
       if leaderKeyIsPending() {
         Image(systemName: "keyboard.badge.ellipsis")
           .foregroundStyle(IbudoTheme.accent)
@@ -421,6 +386,29 @@ struct StatusBarView: View {
       }
 
       Spacer(minLength: 0)
+
+      if let toggleComposer {
+        Button(action: toggleComposer) {
+          HStack(spacing: 3) {
+            Image(systemName: "pencil.and.scribble")
+              .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+            if sourceCommentCount > 0 {
+              Text("\(sourceCommentCount)")
+                .monospacedDigit()
+                .accessibilityIdentifier("status-source-comments-count")
+            }
+          }
+          .foregroundStyle(isComposerVisible ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+          .frame(minWidth: 22, minHeight: AppChromeStyle.smallControlHeight)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(composerHelp)
+        .accessibilityLabel(composerHelp)
+        .accessibilityIdentifier("status-composer-toggle")
+        .layoutPriority(1)
+        .pointingHandCursor()
+      }
 
       ForEach(modes) { mode in
         Button {
@@ -450,6 +438,15 @@ struct StatusBarView: View {
       SeparatorLine(axis: .horizontal)
     }
     .accessibilityElement(children: .contain)
+  }
+
+  private var composerHelp: String {
+    let action = isComposerVisible ? "Hide composer" : "Show composer"
+    switch sourceCommentCount {
+    case 0: return action
+    case 1: return "\(action) · 1 comment"
+    default: return "\(action) · \(sourceCommentCount) comments"
+    }
   }
 
   private func isActive(_ mode: RightSidebarModeDescriptor) -> Bool {

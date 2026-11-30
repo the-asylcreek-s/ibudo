@@ -678,22 +678,14 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       makeDiagnosticsController: { request.runtime.makeActivityDiagnosticsPanelController() },
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)
-        request.windowAppearanceController.apply(
-          to: window,
-          workspaceTabStripModel: workspaceTabStripModel,
-          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
-        )
+        request.windowAppearanceController.apply(to: window)
         (NSApp.delegate as? AppDelegate)?.observeMainWindow(window)
       }
     )
     .environment(\.gitAuthorAvatarProvider, request.runtime.gitAuthorAvatarProvider)
   )
 
-  request.windowAppearanceController.apply(
-    to: child,
-    workspaceTabStripModel: workspaceTabStripModel,
-    dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
-  )
+  request.windowAppearanceController.apply(to: child)
   request.parentWindow.addTabbedWindow(child, ordered: .above)
   if let model = request.workspaceTabActionContextProjection?.model {
     request.nativeWindowCoordinator.syncTitles(

@@ -212,7 +212,7 @@ extension WorkspaceTabStore {
         WorkspaceTabStripItem(
           id: $0.id,
           index: $0.displayIndex,
-          title: $0.effectiveTitle,
+          title: $0.actionContextTitle,
           isSelected: $0.id == selectedTabID
         )
       },
@@ -328,6 +328,8 @@ public final class WorkspaceTabActionContextProjection {
   public private(set) var selectedComposerProjection: WorkspaceTabComposerProjection?
   public private(set) var viewMenuAvailabilityRevision = 0
   private var composerProjectionRevision = 0
+  /// Lets transient pane state (such as a paste spinner) survive a surface being rebuilt.
+  var onSurfaceCreated: @MainActor (BonsplitWorkspaceTabSurface, WorkspaceTabID) -> Void = { _, _ in }
   var composerCommentSourceIsAvailable: @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool = {
     comment, _ in comment.location.remote == nil
   }
@@ -549,6 +551,11 @@ public final class WorkspaceTabActionContextProjection {
     bonsplitSurface(for: selectedTabStore().selectedTabID)
   }
 
+  /// An already-built surface, without activating or creating one.
+  func loadedBonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
+    bonsplitSurfaceRegistry.surface(for: tabID)
+  }
+
   public func bonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
     if let surface = bonsplitSurfaceRegistry.surface(for: tabID) {
       surface.setActive(tabID == selectedTabStore().selectedTabID)
@@ -654,6 +661,7 @@ public final class WorkspaceTabActionContextProjection {
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
     replayPaneKeyboardOwner(on: surface, for: tabID)
+    onSurfaceCreated(surface, tabID)
     return surface
   }
 
