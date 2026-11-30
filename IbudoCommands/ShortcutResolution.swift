@@ -10,6 +10,7 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   // Menus look up every item's shortcut on each rebuild; sorting per lookup showed up on tab switches.
   private let sortedBindings: [ResolvedShortcut]
   private let sortedLeaderBindings: [ResolvedLeaderShortcut]
+  private let leaderGroupNames: [KeymapContext: [LeaderSequence: String]]
 
   public init(
     bindings: [ResolvedShortcut] = [],
@@ -101,7 +102,10 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       map: EffectiveShortcutMap(
         entriesByContext: entriesByContext,
         leaderEntriesByContext: leaderEntriesByContext,
-        configuredLeader: configuredLeader
+        configuredLeader: configuredLeader,
+        leaderGroupNames: keymap.leaderGroups.reduce(into: [:]) {
+          $0[$1.context, default: [:]][$1.sequence] = $1.name
+        }
       ),
       diagnostics: diagnostics,
       conflictDiagnostics: regularConflicts.map(\.diagnostic) + leaderConflicts.map(\.diagnostic)
@@ -242,6 +246,11 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     sortedLeaderBindings
   }
 
+  /// The keymap's name for a leader prefix, from the first context that names it.
+  public func leaderGroupName(for sequence: LeaderSequence, in contexts: [KeymapContext]) -> String? {
+    contexts.lazy.compactMap { leaderGroupNames[$0]?[sequence] }.first
+  }
+
   private static func sortedBindings(
     in entriesByContext: [KeymapContext: [Shortcut: EffectiveShortcutEntry]]
   ) -> [ResolvedShortcut] {
@@ -366,9 +375,11 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   private init(
     entriesByContext: [KeymapContext: [Shortcut: EffectiveShortcutEntry]],
     leaderEntriesByContext: [KeymapContext: [LeaderSequence: EffectiveLeaderShortcutEntry]],
-    configuredLeader: ConfiguredLeaderShortcut?
+    configuredLeader: ConfiguredLeaderShortcut?,
+    leaderGroupNames: [KeymapContext: [LeaderSequence: String]] = [:]
   ) {
     self.configuredLeader = configuredLeader
+    self.leaderGroupNames = leaderGroupNames
     self.entriesByContext = Self.nonEmptyEntriesByContext(from: entriesByContext)
     self.leaderEntriesByContext = Self.nonEmptyLeaderEntriesByContext(
       from: leaderEntriesByContext)

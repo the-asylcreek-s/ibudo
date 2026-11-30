@@ -40,35 +40,6 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-3"])
   }
 
-  func testEveryTabHandleReceivesPointerHitTestingThroughTitlebar() throws {
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    let controller = WindowAppearanceController(recorder: InMemoryLifecycleRecorder())
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
-    for _ in 0..<3 { _ = store.createTab() }
-    controller.apply(
-      .default, to: window,
-      workspaceTabStripModel: {
-        store.workspaceTabStripModel()
-      })
-    let frameView = try XCTUnwrap(window.contentView?.superview)
-    frameView.layoutSubtreeIfNeeded()
-    func handles(in view: NSView) -> [WorkspaceTabDragHandle.HandleView] {
-      if let handle = view as? WorkspaceTabDragHandle.HandleView { return [handle] }
-      return view.subviews.flatMap { handles(in: $0) }
-    }
-    let tabHandles = handles(in: frameView)
-    XCTAssertEqual(tabHandles.count, 4)
-    for handle in tabHandles {
-      let center = NSPoint(x: handle.bounds.midX, y: handle.bounds.midY)
-      let point = frameView.convert(center, from: handle)
-      XCTAssertTrue(
-        frameView.hitTest(point) === handle,
-        "Titlebar must deliver pointer events to \(String(describing: handle.tab?.id)) at \(point)")
-    }
-  }
-
   func testTabDragStripReleasesItsHostedViews() {
     weak var releasedStrip: WorkspaceTabDragScrollView?
     autoreleasepool {
@@ -92,7 +63,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     }
   }
 
-  func testWorkspaceTabStripModelProjectionRendersTabTitlesAndSelection() {
+  func testWorkspaceTabStripNamesWindowsByFocusedPaneUnlessRenamed() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
     _ = store.createTab()
@@ -100,7 +71,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
 
     let model = store.workspaceTabStripModel()
 
-    XCTAssertEqual(model.tabs.map(\.title), ["Tab 1", "API"])
+    XCTAssertEqual(model.tabs.map(\.title), ["Terminal 1", "API"])
     XCTAssertEqual(model.selectedTabID, "tab-2")
   }
 

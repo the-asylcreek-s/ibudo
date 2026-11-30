@@ -24,7 +24,13 @@ final class SSHImagePasteOwner {
     var previousAt: Date
     var metadata: [String: ActivityMetadataValue]
   }
+  struct PasteTarget: Hashable {
+    let workspaceTabID: WorkspaceTabID?
+    let paneContentID: PaneContentID
+  }
   let presentation = ImagePastePresentation()
+  private(set) var pasteTargets: Set<PasteTarget> = []
+  private let setPaneLoading: (PasteTarget, Bool) -> Void
   private let store: any ActivityEventSink
   private let trace: RuntimeTraceRecorder
   private let notifications: ImagePasteNotificationService
@@ -39,8 +45,10 @@ final class SSHImagePasteOwner {
        notifications: ImagePasteNotificationService,
        capture: @escaping (SSHImagePasteOrigin) -> Origin,
        isOriginSelected: @escaping (Origin) -> Bool,
-       navigate: @escaping (Origin?, String, Bool) -> Bool) {
+       navigate: @escaping (Origin?, String, Bool) -> Bool,
+       setPaneLoading: @escaping (PasteTarget, Bool) -> Void = { _, _ in }) {
     self.store = store
+    self.setPaneLoading = setPaneLoading
     self.trace = trace
     self.notifications = notifications
     self.capture = capture
@@ -132,7 +140,7 @@ final class SSHImagePasteOwner {
     operation.phase = event.phase
     operation.previousAt = event.occurredAt
     operations[id] = finished ? nil : operation
-    updateProgress()
+    updatePasteTargets()
     guard finished else { return }
     if event.phase == .cancelled { operation.span.cancel() }
     else { operation.span.finish(status: failed ? .failed : .succeeded) }
@@ -155,16 +163,15 @@ final class SSHImagePasteOwner {
     }
   }
 
-  private func updateProgress() {
-    var progress: [String: ImagePasteProgress] = [:]
-    for operation in operations.values {
-      guard let window = operation.origin.eventOrigin.windowID else { continue }
-      var count = progress[window, default: ImagePasteProgress()]
-      if operation.phase == .captured || operation.phase == .queued { count.queued += 1 }
-      else { count.running += 1 }
-      progress[window] = count
-    }
-    presentation.progress = progress
+  /// Shows a spinner on each pane tab that has a paste in flight.
+  private func updatePasteTargets() {
+    let current = Set(operations.values.map {
+      PasteTarget(workspaceTabID: $0.origin.eventOrigin.workspaceTabID,
+        paneContentID: $0.origin.eventOrigin.paneContentID)
+    })
+    for target in current.subtracting(pasteTargets) { setPaneLoading(target, true) }
+    for target in pasteTargets.subtracting(current) { setPaneLoading(target, false) }
+    pasteTargets = current
   }
 
   private func attributes(_ event: SSHImagePasteEvent) -> [String: RuntimeTraceAttributeValue] {

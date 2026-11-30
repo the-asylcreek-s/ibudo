@@ -57,6 +57,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   var installedGeometryRoot: SerializedSplitLayoutNode?
   var paneIDMap: [PaneID: PaneSlotID] = [:]
   var tabIDMap: [TabID: PaneContentID] = [:]
+  /// Survives tab rebuilds, which recreate Bonsplit tabs with loading off.
+  var loadingPaneContentIDs: Set<PaneContentID> = []
   var contentByID: [PaneContentID: PaneContentRecord] = [:]
   var knownSlotRecordsByID: [PaneSlotID: PaneSlotRecord] = [:]
   var isApplyingProgrammaticSplit = false
@@ -475,6 +477,16 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     contentByID[paneContent.id] = paneContent
     updateControllerTabTitle(for: paneContent.id)
     return true
+  }
+
+  public func setPaneContentLoading(_ paneContentID: PaneContentID, isLoading: Bool) {
+    if isLoading {
+      loadingPaneContentIDs.insert(paneContentID)
+    } else {
+      loadingPaneContentIDs.remove(paneContentID)
+    }
+    guard let tabID = tabID(for: paneContentID) else { return }
+    controller.updateTab(tabID, isLoading: isLoading)
   }
 
   private func updateControllerTabTitle(for paneContentID: PaneContentID) {

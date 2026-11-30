@@ -99,22 +99,24 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     }
   }
 
-  func testProgressAggregatesAcrossTabsAndClearsTerminalOutcomes() throws {
-    let fake = NotificationFake()
-    let store = try makeStore()
-    let owner = makeOwner(store: store, fake: fake)
+  func testPaneSpinnerStaysUntilItsLastPasteEnds() throws {
+    var calls: [(String?, Bool)] = []
+    let owner = makeOwner(store: try makeStore(), fake: NotificationFake(),
+      setPaneLoading: { calls.append(($0.workspaceTabID?.rawValue, $1)) })
     let first = UUID(), second = UUID(), other = UUID()
     owner.receive(event(first, .captured))
     owner.receive(event(first, .uploading))
-    owner.receive(event(second, .captured, tab: "tab-b"))
-    owner.receive(event(second, .queued, tab: "tab-b"))
-    owner.receive(event(other, .captured, window: "2"))
-    XCTAssertEqual(owner.presentation.progress["1"], ImagePasteProgress(running: 1, queued: 1))
-    XCTAssertEqual(owner.presentation.progress["2"], ImagePasteProgress(queued: 1))
+    owner.receive(event(second, .captured))
+    owner.receive(event(other, .captured, tab: "tab-b"))
+    XCTAssertEqual(calls.map(\.0), ["tab-a", "tab-b"])
+    XCTAssertEqual(calls.map(\.1), [true, true])
     owner.receive(event(first, .succeeded))
-    owner.receive(event(second, .cancelled, tab: "tab-b"))
-    owner.receive(event(other, .failed, window: "2"))
-    XCTAssertTrue(owner.presentation.progress.isEmpty)
+    XCTAssertEqual(calls.count, 2, "A second paste into the same pane keeps the spinner")
+    owner.receive(event(second, .cancelled))
+    owner.receive(event(other, .failed, tab: "tab-b"))
+    XCTAssertEqual(calls.dropFirst(2).map(\.0), ["tab-a", "tab-b"])
+    XCTAssertEqual(calls.dropFirst(2).map(\.1), [false, false])
+    XCTAssertTrue(owner.pasteTargets.isEmpty)
   }
 
   func testActivityKeepsOneRowWithTimingsCorrelationAndRetainedPathOnlyOnFailure() throws {
@@ -159,7 +161,7 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     let id = UUID()
     owner.receive(event(id, .captured))
     owner.receive(event(id, .failed))
-    XCTAssertTrue(owner.presentation.progress.isEmpty)
+    XCTAssertTrue(owner.pasteTargets.isEmpty)
     XCTAssertEqual(try store.recent(limit: 1).first?.draft.status, .failed)
     await fake.service.notify(eventID: id.uuidString, failed: true, uploaded: false)
     XCTAssertEqual(fake.permissionRequests, 1)
@@ -325,12 +327,13 @@ final class SSHImagePasteOwnerTests: XCTestCase {
   }
   private func makeOwner(store: ActivityEventStore, fake: NotificationFake,
                         trace: RuntimeTraceRecorder = RuntimeTraceRecorder(lineSink: { _ in }),
-                        navigate: @escaping (SSHImagePasteOwner.Origin?, String, Bool) -> Bool = { _, _, _ in true })
+                        navigate: @escaping (SSHImagePasteOwner.Origin?, String, Bool) -> Bool = { _, _, _ in true },
+                        setPaneLoading: @escaping (SSHImagePasteOwner.PasteTarget, Bool) -> Void = { _, _ in })
     -> SSHImagePasteOwner {
     SSHImagePasteOwner(store: store, trace: trace,
       notifications: fake.service,
       capture: { SSHImagePasteOwner.Origin(window: nil,
         workspaceID: WorkspaceID(rawValue: "workspace-a"), eventOrigin: $0) },
-      isOriginSelected: { _ in true }, navigate: navigate)
+      isOriginSelected: { _ in true }, navigate: navigate, setPaneLoading: setPaneLoading)
   }
 }

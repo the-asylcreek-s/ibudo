@@ -1,0 +1,39 @@
+import Foundation
+import IbudoCore
+import Testing
+
+@testable import IbudoPaneRuntime
+
+struct PaneTitleSwiftPMTests {
+  @Test(arguments: [
+    ("asyl@asyl:~/Documents/ibudo", "ibudo"),
+    ("asyl@asyl: ~/Documents/ibudo", "ibudo"),
+    ("root@mini:/srv/app/", "app"),
+    ("asyl@asyl:~", "~"),
+    ("asyl@asyl:/", "/"),
+    ("nvim AppChromeStyle.swift", "nvim AppChromeStyle.swift"),
+    ("git push origin main@{u}:x", "git push origin main@{u}:x"),
+    ("user@example.com: hi", "user@example.com: hi"),
+  ])
+  func shellTitlesShowOnlyTheFolder(raw: String, shown: String) {
+    #expect(ShellTitleFormatter.displayTitle(raw) == shown)
+  }
+
+  @Test func windowNameFollowsFocusedPaneUntilRenamed() {
+    let pane = PaneContentRecord(
+      id: "pane-1", displayIndex: 1, kind: .terminal,
+      terminalContext: TerminalPaneContext(
+        requestedCWD: "/tmp",
+        titleMetadata: TerminalTitleMetadata(programTitle: "asyl@asyl:~/Documents/ibudo")),
+      fallbackTitle: "Terminal 1")
+    var tab = WorkspaceTabRecord(
+      id: "tab-1", displayIndex: 1, fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: Date()),
+      paneContents: [pane],
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1"),
+      createdAt: Date(), updatedAt: Date())
+    #expect(tab.actionContextTitle == "ibudo")
+    tab.userTitleOverride = "server"
+    #expect(tab.actionContextTitle == "server")
+  }
+}

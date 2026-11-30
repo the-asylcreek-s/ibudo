@@ -72,6 +72,28 @@ public enum ShortcutRouteDecision: Equatable, Sendable {
 public enum ShortcutRouteEffect: Equatable, Sendable {
   case scheduleLeaderTimeout
   case cancelLeaderTimeout
+  /// The key ended the sequence without matching any binding.
+  case rejectLeaderKey
+}
+
+/// A key that can follow the keys entered so far.
+public struct LeaderContinuation: Equatable, Sendable {
+  public let key: String
+  /// Set when this key completes a binding.
+  public let actionID: ActionID?
+  /// Actions reached by pressing more keys after this one.
+  public let followUpActionIDs: [ActionID]
+  /// The keymap's name for the prefix this key opens, if it names one.
+  public let groupName: String?
+
+  public init(
+    key: String, actionID: ActionID?, followUpActionIDs: [ActionID], groupName: String? = nil
+  ) {
+    self.key = key
+    self.actionID = actionID
+    self.followUpActionIDs = followUpActionIDs
+    self.groupName = groupName
+  }
 }
 
 public struct LeaderPendingState: Equatable, Sendable {
@@ -175,31 +197,6 @@ public struct ShortcutRouter: Sendable {
       decision: .handled(.leader),
       effects: [.scheduleLeaderTimeout],
       pendingState: pendingState
-    )
-  }
-
-  public func timeout(
-    session: inout LeaderRoutingSession,
-    actionContext: ActionContextSnapshot
-  ) -> ShortcutRouteResult {
-    guard let pendingState = session.pendingState else {
-      return ShortcutRouteResult(decision: .appKitPassthrough)
-    }
-
-    session.clearPending()
-    if let binding = map.leaderBinding(
-      for: LeaderSequence(keys: pendingState.enteredStrokes),
-      in: pendingState.activeContexts
-    ) {
-      return ShortcutRouteResult(
-        decision: .dispatch(binding.request, actionContext),
-        effects: [.cancelLeaderTimeout]
-      )
-    }
-
-    return ShortcutRouteResult(
-      decision: .handled(.leader),
-      effects: [.cancelLeaderTimeout]
     )
   }
 
@@ -342,6 +339,35 @@ public struct ShortcutRouter: Sendable {
       )
     }
 
+    // A key the keymap binds next wins over its editing meaning below.
+    let boundNext = activeLeaderSequences(in: pendingState.activeContexts).contains {
+      $0.keys.starts(with: pendingState.enteredStrokes + [event.shortcut.normalized])
+    }
+
+    if event.shortcut == Shortcut(ShortcutKeyName.backspace), !boundNext {
+      guard !pendingState.enteredStrokes.isEmpty else {
+        session.clearPending()
+        return ShortcutRouteResult(decision: .handled(.leader), effects: [.cancelLeaderTimeout])
+      }
+      let previous = LeaderPendingState(
+        activeContexts: pendingState.activeContexts,
+        enteredStrokes: Array(pendingState.enteredStrokes.dropLast()))
+      session.setPending(previous)
+      return ShortcutRouteResult(
+        decision: .handled(.leader), effects: [.scheduleLeaderTimeout], pendingState: previous)
+    }
+
+    // Enter picks a binding that is also the prefix of a longer one.
+    if event.shortcut == Shortcut(ShortcutKeyName.returnKey), !boundNext,
+      let binding = map.leaderBinding(
+        for: LeaderSequence(keys: pendingState.enteredStrokes), in: pendingState.activeContexts)
+    {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: .dispatch(binding.request, context.actionContext),
+        effects: [.cancelLeaderTimeout])
+    }
+
     let strokes = pendingState.enteredStrokes + [event.shortcut.normalized]
     let sequence = LeaderSequence(keys: strokes)
     let exactBinding = map.leaderBinding(for: sequence, in: pendingState.activeContexts)
@@ -362,7 +388,7 @@ public struct ShortcutRouter: Sendable {
       session.clearPending()
       return ShortcutRouteResult(
         decision: .handled(.leader),
-        effects: [.cancelLeaderTimeout]
+        effects: [.cancelLeaderTimeout, .rejectLeaderKey]
       )
     }
 
@@ -426,6 +452,28 @@ public struct ShortcutRouter: Sendable {
       return context.activeContexts
     }
     return context.activeContexts.filter { !Self.paneKeymapContexts.contains($0) }
+  }
+
+  public func leaderContinuations(for pendingState: LeaderPendingState) -> [LeaderContinuation] {
+    let entered = pendingState.enteredStrokes
+    let longer = activeLeaderSequences(in: pendingState.activeContexts)
+      .filter { $0.keys.count > entered.count && $0.keys.starts(with: entered) }
+    var keys: [String] = []
+    for sequence in longer where !keys.contains(sequence.keys[entered.count]) {
+      keys.append(sequence.keys[entered.count])
+    }
+    return keys.map { key in
+      let next = entered + [key]
+      return LeaderContinuation(
+        key: key,
+        actionID: map.leaderBinding(
+          for: LeaderSequence(keys: next), in: pendingState.activeContexts)?.request.id,
+        followUpActionIDs: longer
+          .filter { $0.keys.count > next.count && $0.keys.starts(with: next) }
+          .compactMap { map.leaderBinding(for: $0, in: pendingState.activeContexts)?.request.id },
+        groupName: map.leaderGroupName(
+          for: LeaderSequence(keys: next), in: pendingState.activeContexts))
+    }
   }
 
   private func activeLeaderSequences(in contexts: [KeymapContext]) -> [LeaderSequence] {

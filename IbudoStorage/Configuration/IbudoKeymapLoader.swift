@@ -55,6 +55,7 @@ public struct IbudoKeymapLoader {
     var bindingsByKey: [BindingKey: KeymapBindingEntry] = [:]
     var orderedKeys: [BindingKey] = []
     var diagnostics: [ConfigurationDiagnostic] = []
+    var leaderGroups: [LeaderKeymapGroup] = []
 
     for (groupIndex, group) in groups.enumerated() {
       guard let rawContext = group["context"] as? String,
@@ -76,6 +77,18 @@ public struct IbudoKeymapLoader {
       for orderedBinding in orderedBindings {
         let rawShortcut = orderedBinding.shortcut
         let rawValue = orderedBinding.value
+        if let object = rawValue as? [String: Any] {
+          if let trigger = try? parseBindingTrigger(rawShortcut),
+            let group = leaderGroup(object, trigger: trigger, context: context)
+          {
+            leaderGroups.removeAll { $0.context == context && $0.sequence == group.sequence }
+            leaderGroups.append(group)
+          } else {
+            diagnostics.append(
+              warning(sourcePath: sourcePath, location: rawShortcut, summary: "Invalid leader group"))
+          }
+          continue
+        }
         let trigger = try parseBindingTrigger(rawShortcut)
         let value = try parseBindingValue(rawValue, shortcut: rawShortcut)
         let key = BindingKey(context: context, trigger: trigger)
@@ -101,8 +114,39 @@ public struct IbudoKeymapLoader {
     }
 
     let ordered = orderedKeys.compactMap { bindingsByKey[$0] }
+    let leaderSequences = ordered.compactMap(\.leaderBinding?.sequence.keys)
+    var keymap = IbudoKeymap(bindingEntries: ordered)
+    keymap.leaderGroups = leaderGroups.filter { group in
+      let isPrefix = leaderSequences.contains {
+        $0.count > group.sequence.keys.count && $0.starts(with: group.sequence.keys)
+      }
+      if !isPrefix {
+        diagnostics.append(
+          warning(
+            sourcePath: sourcePath, location: "<leader> " + group.sequence.keys.joined(separator: " "),
+            summary: "Leader group has no bindings under it"))
+      }
+      return isPrefix
+    }
+    return (keymap, diagnostics)
+  }
 
-    return (IbudoKeymap(bindingEntries: ordered), diagnostics)
+  /// `"<leader> p": { "group": "New Pane" }` names the `p` prefix in next-key hints.
+  private func leaderGroup(
+    _ object: [String: Any], trigger: KeymapBindingTrigger, context: KeymapContext
+  ) -> LeaderKeymapGroup? {
+    guard case .leaderSequence(let sequence) = trigger, object.count == 1,
+      let name = (object["group"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty
+    else { return nil }
+    return LeaderKeymapGroup(context: context, sequence: sequence, name: name)
+  }
+
+  private func warning(sourcePath: String, location: String, summary: String)
+    -> ConfigurationDiagnostic
+  {
+    ConfigurationDiagnostic(
+      domain: .keymap, severity: .warning, recovery: .autoRecovered, sourcePath: sourcePath,
+      location: location, summary: summary)
   }
 
   private func bindingEntry(

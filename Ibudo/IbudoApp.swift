@@ -443,40 +443,7 @@ struct IbudoApp: App {
           }
         #endif
         window.title = WindowAppearancePlan.default.title
-        windowAppearanceController.apply(
-          to: window,
-          workspaceSwitcherModel: workspaceSwitcherModel,
-          workspaceTabStripModel: workspaceTabStripModel,
-          workspaceGraphID: { runtime?.activeGraphID },
-          dispatchRemoteWorkspaceAction: { action, confirmation in
-            guard let runtime else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
-            if runtime.workspaceServices.isLocal {
-              switch action {
-              case .select, .create:
-                if runtime.commandPaletteController.isOpen {
-                  runtime.commandPaletteController.close()
-                }
-              default: break
-              }
-            }
-            let result = runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
-            if case .delete = action, result == .unavailable(ForwardedWorkspaceGraph.offlineAction) {
-              Task {
-                await ImagePasteNotificationService.shared.notifyCloseFailure(
-                  message: ForwardedWorkspaceGraph.offlineAction.reason)
-              }
-            }
-            return result
-          },
-          onWorkspaceTabDragCancelled: { workspaceID, event in
-            guard let runtime else { return }
-            WorkspaceTabReorderReporter(
-              traceRecorder: runtime.runtimeTraceRecorder, activityStore: runtime.activityEventStore
-            ).recordCancellation(event, workspaceID: workspaceID)
-          },
-          dispatchWorkspaceAction: dispatchWorkspaceAction,
-          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
-        )
+        windowAppearanceController.apply(to: window)
         appDelegate.observeMainWindow(window)
         runtime?.registerImagePasteWindow(window)
         let commandPaletteController = runtime?.commandPaletteController
@@ -577,6 +544,35 @@ struct IbudoApp: App {
           imagePastePresentation: runtime?.workspaceServices.isLocal != false
             ? runtime?.imagePasteOwner?.presentation : nil,
           workspaceGraphID: runtime?.activeGraphID,
+          workspaceNavigation: WorkspaceNavigationInputs(
+            switcherModel: workspaceSwitcherModel,
+            dispatchWorkspaceAction: dispatchWorkspaceAction,
+            dispatchRemoteWorkspaceAction: { action, confirmation in
+              guard let runtime else { return .unavailable(ForwardedWorkspaceGraph.offlineAction) }
+              if runtime.workspaceServices.isLocal {
+                switch action {
+                case .select, .create:
+                  if runtime.commandPaletteController.isOpen {
+                    runtime.commandPaletteController.close()
+                  }
+                default: break
+                }
+              }
+              let result = runtime.remoteServers.dispatchSwitcherAction(action, confirmation: confirmation)
+              if case .delete = action, result == .unavailable(ForwardedWorkspaceGraph.offlineAction) {
+                Task {
+                  await ImagePasteNotificationService.shared.notifyCloseFailure(
+                    message: ForwardedWorkspaceGraph.offlineAction.reason)
+                }
+              }
+              return result
+            },
+            onTabDragCancelled: { workspaceID, event in
+              guard let runtime else { return }
+              WorkspaceTabReorderReporter(
+                traceRecorder: runtime.runtimeTraceRecorder, activityStore: runtime.activityEventStore
+              ).recordCancellation(event, workspaceID: workspaceID)
+            }),
           workspaceActionsAvailable: usesLocalPanels,
           workspacePanelOwner: panelOwner.map {
             AnyHashable([$0, AnyHashable(panelGeneration), AnyHashable(panelWorkspace)])
@@ -592,16 +588,7 @@ struct IbudoApp: App {
               && runtime?.remoteServers.activeGraph?.actionRefusal("ssh.connect_profile") != nil
               ? ["ssh.connect_profile"] : []),
           workspaceActivityController: forwardedPanels?.activity,
-          sessionLayoutUnsaved: {
-            if let graph = runtime?.remoteServers.activeGraph {
-              return graph.sessionPersistenceCoordinator.layoutUnsaved
-            }
-            return runtime?.workspaceServices.isLocal == true
-              && runtime?.sessionPersistenceCoordinator?.layoutUnsaved == true
-          },
-          leaderKeyIsPending: {
-            runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
-          },
+          leaderKey: { runtime?.commandRoutingRuntime.leaderKeyPresentation(in: $0) },
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: { tabID, commentID in
@@ -832,16 +819,8 @@ struct IbudoApp: App {
           refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
           onWindowResolved: onWindowResolved
         )
-        .onChange(of: workspaceSwitcherModel()) {
-          windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
-        }
-        .onChange(of: workspaceTabStripModel()) {
-          windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
-        }
         .onChange(of: runtime?.activeGraphID) {
-          guard let runtime else { return }
-          runtime.focusActiveWorkspace(in: launch.workspaceWindow)
-          windowAppearanceController.refreshAppManagedTitlebarAccessory(for: launch.workspaceWindow)
+          runtime?.focusActiveWorkspace(in: launch.workspaceWindow)
         }
         .onChange(of: runtime?.workspaceServicesIdentity) {
           if !usesLocalPanels {

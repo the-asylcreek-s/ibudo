@@ -404,6 +404,40 @@ struct IbudoKeymapLoaderSwiftPMTests {
     }
   }
 
+  @Test
+  func leaderGroupNamesLoadWithoutBecomingBindingsAndBadOnesOnlyWarn() throws {
+    let source = """
+      [
+        { "context": "Workspace", "bindings": {
+          "<leader> p": { "group": "Old Name" },
+          "<leader> p": { "group": " New Pane " },
+          "<leader> p c": "workspace_tab.create",
+          "<leader> x": { "group": "Nothing Under It" },
+          "<leader> q": { "group": "" },
+          "<leader> escape": { "group": "Bad Key" },
+          "cmd-p": { "group": "Not A Leader" }
+        } }
+      ]
+      """
+    let result = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(source))
+
+    #expect(result.state == .loaded)
+    #expect(
+      result.keymap.leaderGroups == [
+        LeaderKeymapGroup(context: .workspace, sequence: LeaderSequence(keys: ["p"]), name: "New Pane")
+      ])
+    #expect(result.keymap.leaderBindings.map(\.sequence.keys) == [["p", "c"]])
+    #expect(result.keymap.bindings.isEmpty)
+    #expect(
+      result.diagnostics.map { "\($0.location ?? ""): \($0.summary)" } == [
+        "<leader> q: Invalid leader group",
+        "<leader> escape: Invalid leader group",
+        "cmd-p: Invalid leader group",
+        "<leader> x: Leader group has no bindings under it",
+      ])
+    #expect(result.diagnostics.allSatisfy { $0.severity == .warning })
+  }
+
   private func writeKeymap(_ source: String) throws -> URL {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-keymap-loader-tests-\(UUID().uuidString)", isDirectory: true)

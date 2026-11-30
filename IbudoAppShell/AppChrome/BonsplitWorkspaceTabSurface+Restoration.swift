@@ -160,6 +160,11 @@ extension BonsplitWorkspaceTabSurface {
       paneContentsByID: contentByID
     )
     knownSlotRecordsByID = slotRecordsByID
+    for paneContentID in loadingPaneContentIDs {
+      if let loadingTab = self.tabID(for: paneContentID) {
+        controller.updateTab(loadingTab, isLoading: true)
+      }
+    }
     if let selectedSlotID = layoutState.selectedSlotID,
       let selectedPaneID = paneIDMap.first(where: { $0.value == selectedSlotID })?.key
     {

@@ -43,8 +43,8 @@ public struct WindowAppearancePlan: Equatable {
 public final class WindowAppearanceController {
   private let recorder: AppLifecycleRecording
   private let onNativeTabCreateRequested: (@MainActor () -> Void)?
-  private static var appManagedTitlebarAccessoryCoordinators:
-    [ObjectIdentifier: AppManagedTitlebarAccessoryTabChromeCoordinator] = [:]
+  private static var appManagedTitlebarCoordinators:
+    [ObjectIdentifier: AppManagedTitlebarChromeCoordinator] = [:]
   private static var nativeTitlebarCoordinators:
     [ObjectIdentifier: NativeTitlebarTabChromeCoordinator] = [:]
   private static var nativeTabCreateResponders: [ObjectIdentifier: NativeTabCreateResponder] = [:]
@@ -70,38 +70,7 @@ public final class WindowAppearanceController {
   @MainActor
   public func apply(
     _ plan: WindowAppearancePlan = .default,
-    to window: NSWindow?,
-    workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel = { .placeholder },
-    workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel = { .placeholder },
-    workspaceGraphID: @escaping @MainActor () -> UUID? = { nil },
-    dispatchRemoteWorkspaceAction: (
-      @MainActor (
-        WorkspaceSwitcherAction, ActionDispatchConfirmation
-      ) -> ActionDispatchResult
-    )? = nil,
-    onWorkspaceTabDragCancelled:
-      @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in },
-    dispatchWorkspaceAction:
-      @escaping @MainActor (
-        ActionRequest,
-        ActionDispatchConfirmation
-      ) -> ActionDispatchResult = { _, _ in
-        .unavailable(
-          ActionUnavailable(
-            reason: "Workspace dispatch unavailable",
-            diagnosticCode: "workspace_dispatch_unavailable"
-          )
-        )
-      },
-    dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = {
-      _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab dispatch unavailable",
-          diagnosticCode: "workspace_tab_dispatch_unavailable"
-        )
-      )
-    }
+    to window: NSWindow?
   ) {
     guard let window else {
       recorder.record(.warning("window_appearance_missing_window"))
@@ -129,15 +98,7 @@ public final class WindowAppearanceController {
       let coordinator = Self.appManagedCoordinator(for: window, recorder: recorder)
       coordinator.apply(
         title: title,
-        backgroundColor: Self.resolvedTitlebarBackground(for: plan.backgroundColor),
-        workspaceSwitcherModel: workspaceSwitcherModel,
-        workspaceTabStripModel: workspaceTabStripModel,
-        workspaceGraphID: workspaceGraphID,
-        dispatchRemoteWorkspaceAction: dispatchRemoteWorkspaceAction,
-        dispatchWorkspaceAction: dispatchWorkspaceAction,
-        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-        onDragCancelled: onWorkspaceTabDragCancelled
-      )
+        backgroundColor: Self.resolvedTitlebarBackground(for: plan.backgroundColor))
     case .native:
       guard window.styleMask.contains(.titled) else {
         recorder.record(.warning("window_appearance_tab_chrome_unavailable"))
@@ -146,7 +107,7 @@ public final class WindowAppearanceController {
         return
       }
 
-      Self.removeAppManagedTitlebarAccessoryCoordinator(for: window)
+      Self.removeAppManagedTitlebarCoordinator(for: window)
       let coordinator = Self.coordinator(
         for: window,
         recorder: recorder,
@@ -166,14 +127,8 @@ public final class WindowAppearanceController {
     }
   }
 
-  @MainActor
-  public func refreshAppManagedTitlebarAccessory(for window: NSWindow?) {
-    guard let window = window?.sheetParent ?? window else { return }
-    Self.appManagedTitlebarAccessoryCoordinators[ObjectIdentifier(window)]?.refresh()
-  }
-
   static func refreshEffectiveAppearance() {
-    for coordinator in appManagedTitlebarAccessoryCoordinators.values {
+    for coordinator in appManagedTitlebarCoordinators.values {
       coordinator.refreshAppearance()
     }
     for coordinator in nativeTitlebarCoordinators.values {
@@ -186,7 +141,7 @@ public final class WindowAppearanceController {
     guard let window, window.styleMask.contains(.titled) else { return }
     let windowIdentifier = ObjectIdentifier(window)
     guard
-      Self.appManagedTitlebarAccessoryCoordinators[windowIdentifier] != nil
+      Self.appManagedTitlebarCoordinators[windowIdentifier] != nil
         || Self.nativeTitlebarCoordinators[windowIdentifier] != nil
         || window.toolbar?.identifier == nativeTitlebarToolbarIdentifier
     else { return }
@@ -195,7 +150,7 @@ public final class WindowAppearanceController {
 
   @MainActor
   private static func applyCurrentChrome(_ plan: WindowAppearancePlan, to window: NSWindow) {
-    WindowAppearanceController.removeAppManagedTitlebarAccessoryCoordinator(for: window)
+    WindowAppearanceController.removeAppManagedTitlebarCoordinator(for: window)
     WindowAppearanceController.removeNativeTitlebarCoordinator(for: window)
     WindowAppearanceController.removeNativeTabCreateResponder(for: window)
     if window.toolbar?.identifier == nativeTitlebarToolbarIdentifier {
@@ -215,22 +170,22 @@ public final class WindowAppearanceController {
   private static func appManagedCoordinator(
     for window: NSWindow,
     recorder: AppLifecycleRecording
-  ) -> AppManagedTitlebarAccessoryTabChromeCoordinator {
+  ) -> AppManagedTitlebarChromeCoordinator {
     let key = ObjectIdentifier(window)
 
-    if let existing = appManagedTitlebarAccessoryCoordinators[key] {
+    if let existing = appManagedTitlebarCoordinators[key] {
       if !existing.isAttached(to: window) {
-        removeAppManagedTitlebarAccessoryCoordinator(forWindowID: key)
+        removeAppManagedTitlebarCoordinator(forWindowID: key)
         return appManagedCoordinator(for: window, recorder: recorder)
       }
       return existing
     }
 
-    let coordinator = AppManagedTitlebarAccessoryTabChromeCoordinator(
+    let coordinator = AppManagedTitlebarChromeCoordinator(
       window: window,
       recorder: recorder
     )
-    appManagedTitlebarAccessoryCoordinators[key] = coordinator
+    appManagedTitlebarCoordinators[key] = coordinator
     return coordinator
   }
 
@@ -265,15 +220,15 @@ public final class WindowAppearanceController {
   }
 
   @MainActor
-  static func removeAppManagedTitlebarAccessoryCoordinator(for window: NSWindow) {
-    removeAppManagedTitlebarAccessoryCoordinator(forWindowID: ObjectIdentifier(window))
+  static func removeAppManagedTitlebarCoordinator(for window: NSWindow) {
+    removeAppManagedTitlebarCoordinator(forWindowID: ObjectIdentifier(window))
   }
 
   @MainActor
-  static func removeAppManagedTitlebarAccessoryCoordinator(
+  static func removeAppManagedTitlebarCoordinator(
     forWindowID windowIdentifier: ObjectIdentifier
   ) {
-    appManagedTitlebarAccessoryCoordinators.removeValue(forKey: windowIdentifier)?.invalidate()
+    appManagedTitlebarCoordinators.removeValue(forKey: windowIdentifier)?.invalidate()
   }
 
   @MainActor

@@ -131,19 +131,23 @@ extension BonsplitConfiguration {
       public var splitButtonBackdropHex: String?
       public var paneBackgroundHex: String?
       public var borderHex: String?
+      /// Accent for selection marks. Falls back to the system accent.
+      public var accentHex: String?
 
       public init(
         backgroundHex: String? = nil,
         tabBarBackgroundHex: String? = nil,
         splitButtonBackdropHex: String? = nil,
         paneBackgroundHex: String? = nil,
-        borderHex: String? = nil
+        borderHex: String? = nil,
+        accentHex: String? = nil
       ) {
         self.backgroundHex = backgroundHex
         self.tabBarBackgroundHex = tabBarBackgroundHex
         self.splitButtonBackdropHex = splitButtonBackdropHex
         self.paneBackgroundHex = paneBackgroundHex
         self.borderHex = borderHex
+        self.accentHex = accentHex
       }
     }
 

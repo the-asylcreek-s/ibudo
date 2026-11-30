@@ -18,7 +18,10 @@ extension IbudoRuntime {
     uploadActivityOwner?.retryPendingResponses()
   }
 
-  func installImagePaste(refreshSelection: @escaping () -> Void) {
+  func installImagePaste(
+    refreshSelection: @escaping () -> Void,
+    setPaneLoading: @escaping (SSHImagePasteOwner.PasteTarget, Bool) -> Void
+  ) {
     let owner = SSHImagePasteOwner(store: activityEventStore, trace: runtimeTraceRecorder,
       notifications: .shared,
       capture: { [weak self] origin in
@@ -39,7 +42,8 @@ extension IbudoRuntime {
         guard let self else { return false }
         return self.revealImagePaste(origin: origin, eventID: eventID, failed: failed,
           refreshSelection: refreshSelection)
-      })
+      },
+      setPaneLoading: setPaneLoading)
     imagePasteOwner = owner
     owner.bindNotifications()
     installUploadActivity()

@@ -254,7 +254,7 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(events.contains { $0["name"] as? String == "activity_event.append.failed" })
   }
 
-  func testLeaderTimeoutDispatchRecordsShortcutTraceAndActivityLinkage() throws {
+  func testLeaderReturnDispatchRecordsShortcutTraceAndActivityLinkage() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let scheduler = ManualLeaderTimeoutScheduler()
     let keymap = IbudoKeymap(
@@ -297,42 +297,31 @@ extension CommandRoutingLaunchBootstrapTests {
       actionContext: defaultShellActionContext()
     )
 
-    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
-      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 100),
-      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
-      runtime: runtime,
-      routeContext: context,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      recorder: InMemoryLifecycleRecorder(),
-      appendActivity: { result, request, context, traceContext in
-        ActivityLaunchRecorder.record(
-          result,
-          request: request,
-          context: context,
-          store: activityStore,
-          traceContext: traceContext
-        )
-      }
-    )
-    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
-      event: keyEvent(characters: "w", modifierFlags: [], keyCode: 13, timestamp: 101),
-      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
-      runtime: runtime,
-      routeContext: context,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
-      recorder: InMemoryLifecycleRecorder(),
-      appendActivity: { result, request, context, traceContext in
-        ActivityLaunchRecorder.record(
-          result,
-          request: request,
-          context: context,
-          store: activityStore,
-          traceContext: traceContext
-        )
-      }
-    )
+    func press(_ shortcut: String, _ characters: String, _ flags: NSEvent.ModifierFlags, _ keyCode: UInt16, at time: TimeInterval) {
+      _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: characters, modifierFlags: flags, keyCode: keyCode, timestamp: time),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: shortcut.count == 1),
+        runtime: runtime,
+        routeContext: context,
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+        recorder: InMemoryLifecycleRecorder(),
+        appendActivity: { result, request, context, traceContext in
+          ActivityLaunchRecorder.record(
+            result,
+            request: request,
+            context: context,
+            store: activityStore,
+            traceContext: traceContext
+          )
+        }
+      )
+    }
 
+    press("ctrl-,", ",", [.control], 43, at: 100)
+    press("w", "w", [], 13, at: 101)
+    // Pausing only shows hints; Return picks the binding that also prefixes `w c`.
     scheduler.fireTimeout(at: 1)
+    press("return", "\r", [], 36, at: 102)
 
     let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
     let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])

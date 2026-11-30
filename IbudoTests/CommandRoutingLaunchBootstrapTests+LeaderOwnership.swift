@@ -48,19 +48,17 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(changes.count, 2)
   }
 
-  func testLeaderPresentationClearsForEscapeUnmatchedTimeoutAndChangedContext() throws {
+  func testLeaderPresentationClearsForEscapeUnmatchedAndChangedContext() throws {
     let runtime = try leaderPresentationRuntime()
     let state = runtime.leaderRoutingState
     let context = ShortcutRouteContext(
       activeContexts: [.workspace], actionContext: ActionContextSnapshot(focusedWindowID: "window-1"))
-    for ending in ["escape", "z", "timeout", "context"] {
+    for ending in ["escape", "z", "context"] {
       _ = state.route(
         router: runtime.router,
         event: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false), context: context)
       XCTAssertTrue(state.isPending(in: "window-1"))
       switch ending {
-      case "timeout":
-        _ = state.timeout(router: runtime.router, actionContext: context.actionContext)
       case "context":
         _ = state.cancelPendingIfContextChanged(
           router: runtime.router,
@@ -75,6 +73,7 @@ extension CommandRoutingLaunchBootstrapTests {
       }
       XCTAssertFalse(state.isPending(in: "window-1"), ending)
       XCTAssertFalse(state.isPending(in: "window-2"), ending)
+      XCTAssertEqual(state.rejectedKeys(in: "window-1"), ending == "z" ? ["z"] : nil, ending)
     }
   }
 

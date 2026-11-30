@@ -125,32 +125,4 @@ final class AppChromeDescriptorTests: XCTestCase {
       XCTFail("Expected close request")
     }
   }
-
-  func testWorkspaceTabCloseChromeShowsOnlyWhenHoveredAndClosable() {
-    XCTAssertEqual(
-      WorkspaceTabCloseChromeDescriptor(isHovered: false, isOnlyTab: false),
-      WorkspaceTabCloseChromeDescriptor(
-        reservesSlot: true,
-        showsSymbol: false
-      )
-    )
-
-    XCTAssertEqual(
-      WorkspaceTabCloseChromeDescriptor(isHovered: true, isOnlyTab: false),
-      WorkspaceTabCloseChromeDescriptor(
-        reservesSlot: true,
-        showsSymbol: true
-      )
-    )
-  }
-
-  func testWorkspaceTabCloseChromeDisablesLastTabClose() {
-    XCTAssertEqual(
-      WorkspaceTabCloseChromeDescriptor(isHovered: true, isOnlyTab: true),
-      WorkspaceTabCloseChromeDescriptor(
-        reservesSlot: false,
-        showsSymbol: false
-      )
-    )
-  }
 }

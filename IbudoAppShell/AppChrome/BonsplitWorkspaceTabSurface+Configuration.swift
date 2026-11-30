@@ -26,12 +26,15 @@ extension BonsplitWorkspaceTabSurface {
         tabBarBackgroundHex: "#00000000",
         splitButtonBackdropHex: "#00000000",
         paneBackgroundHex: "#00000000",
-        borderHex: IbudoTheme.nsForeground.withAlphaComponent(0.10).hexString(includeAlpha: true)
+        borderHex: IbudoTheme.nsForeground.withAlphaComponent(0.10).hexString(includeAlpha: true),
+        accentHex: IbudoTheme.selectedTextHex
       ),
       usesSharedBackdrop: true
     )
     appearance.showSplitButtons = false
     appearance.showContextMenus = false
+    // The top-left pane's tab bar shares the titlebar row with the window controls.
+    appearance.tabBarLeadingInset = AppChromeStyle.windowControlsReservedWidth
     return appearance
   }()
 }
