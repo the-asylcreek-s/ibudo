@@ -12,12 +12,13 @@ import os
 final class ServerSessionPersistence {
   struct Retry {
     let prepare: () -> Void
-    let shouldPerform: (ServerSessionSnapshot) throws -> Bool
+    let shouldPerform: (_ current: ServerSessionSnapshot, _ installed: ServerSessionSnapshot) throws -> Bool
     let perform: () throws -> SessionRowSnapshot
     let retriesConflicts: Bool
 
     init(
-      prepare: @escaping () -> Void, shouldPerform: @escaping (ServerSessionSnapshot) throws -> Bool,
+      prepare: @escaping () -> Void,
+      shouldPerform: @escaping (_ current: ServerSessionSnapshot, _ installed: ServerSessionSnapshot) throws -> Bool,
       perform: @escaping () throws -> SessionRowSnapshot, retriesConflicts: Bool = false
     ) {
       self.prepare = prepare
@@ -471,7 +472,8 @@ final class ServerSessionPersistence {
         results = try actions.map { action in
           guard let retry = action.retry else { return .failure(CancellationError()) }
           do {
-            guard try retry.shouldPerform(read.snapshot) else { return .success(()) }
+            let current = replayedSnapshot.map { ServerSessionSnapshot(rows: $0) } ?? read.snapshot
+            guard try retry.shouldPerform(current, read.snapshot) else { return .success(()) }
           } catch {
             return .failure(error)
           }

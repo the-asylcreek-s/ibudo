@@ -9,6 +9,71 @@ import IbudoTerminalRuntime
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testQueuedReplacementExitReplaysAfterEarlierExit() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(
+      forwarded: false, adapter: adapter, initialRows: SessionRestoreFixture.validTwoTabRows())
+    var cleaned: [String] = []
+    fixture.writer.terminateUncommittedTerminal = { cleaned.append($0) }
+    let peer = try fixture.peerStore()
+    _ = peer.selectedTabStore.renameTab("tab-a", title: "Peer rename")
+    await fixture.transport.pauseNextSubmit(for: "replace")
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("committed"))
+
+    func replacement() throws -> PaneContentID {
+      try XCTUnwrap(fixture.store.selectedTabStore.tabs.first { $0.id == "tab-b" }?.paneContents.first?.id)
+    }
+    adapter.emitProcessExit("pane-c", status: .exited(code: 0))
+    await fixture.transport.waitForFirstSubmit()
+    let first = try replacement()
+    adapter.emitProcessExit(first, status: .exited(code: 0))
+    let final = try replacement()
+    XCTAssertNotEqual(first, final)
+    await fixture.transport.resumeFirstSubmit()
+    try await eventually { fixture.writer.revision == "committed" }
+    try await fixture.stop()
+
+    XCTAssertEqual(try replacement(), final)
+    XCTAssertTrue(fixture.viewer.terminalRuntimeRegistry.isLive(final))
+    XCTAssertEqual(cleaned, [first.rawValue])
+    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
+    XCTAssertEqual(writes.last?.snapshot?.paneTabs.filter { $0.workspaceTabID == "tab-b" }.map(\.id), [final.rawValue])
+  }
+
+  func testExitActivityRecordsOnlyTheCommittedOutcome() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(
+      forwarded: false, adapter: adapter, initialRows: SessionRestoreFixture.validTwoTabRows())
+    let peer = try fixture.peerStore()
+    let context = BrowserPaneContext(currentURL: URL(string: "about:blank"), profileID: .default)
+    guard case .created = peer.selectedTabStore.createBrowserPane(context: context, in: "tab-b") else {
+      return XCTFail("Could not create the peer browser pane")
+    }
+    await fixture.transport.pauseNextSubmit(for: "replace")
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("committed"))
+
+    func outcomes() throws -> [String] {
+      try fixture.viewer.activityEventStore.recent(limit: 30).map(\.draft.eventType)
+        .filter { $0.hasPrefix("terminal.process_exit.") }
+    }
+    adapter.emitProcessExit("pane-c", status: .exited(code: 0))
+    await fixture.transport.waitForFirstSubmit()
+    XCTAssertEqual(try outcomes(), [])
+    await fixture.transport.pauseNextSubmit(for: "replace")
+    await fixture.transport.resumeFirstSubmit()
+    await fixture.transport.waitForFirstSubmit()
+    XCTAssertEqual(try outcomes(), [])
+    await fixture.transport.resumeFirstSubmit()
+    try await eventually { fixture.writer.revision == "committed" }
+    try await fixture.stop()
+    XCTAssertEqual(try outcomes(), ["terminal.process_exit.closed_pane"])
+  }
+
   func testOrdinaryExitReplaysOverPeerLayoutEdit() async throws {
     for forwarded in [false, true] {
       let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
