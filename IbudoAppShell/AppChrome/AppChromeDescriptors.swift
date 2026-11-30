@@ -138,8 +138,13 @@ struct AppShellComposerModel: Equatable {
     switch projection.targetAvailability {
     case .available(let target):
       self.targetLabel = target.displayName
-      self.targetDetail = projection.commentsReady ? "Ready" : "Loading comments…"
-      self.canSend = projection.commentsReady && projection.composerDraft.hasAuthorContent
+      if projection.presentation.sendPending {
+        self.targetDetail = "Sending…"
+        self.canSend = false
+      } else {
+        self.targetDetail = projection.commentsReady ? "Ready" : "Loading comments…"
+        self.canSend = projection.commentsReady && projection.composerDraft.hasAuthorContent
+      }
     case .unavailable(let reason):
       self.targetLabel = Self.unavailableTargetLabel(for: reason)
       self.targetDetail = Self.unavailableTargetDetail(for: reason)
@@ -206,6 +211,8 @@ struct AppShellComposerModel: Equatable {
       return "Composer comment removal is still in progress."
     case .deliveryUnavailable:
       return "Paste target is not ready."
+    case .deliveryFailed(.terminalPasteOutcomeUnknown):
+      return ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage
     case .deliveryFailed:
       return "Paste failed."
     }

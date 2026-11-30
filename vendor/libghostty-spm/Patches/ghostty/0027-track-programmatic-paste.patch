@@ -1,0 +1,113 @@
+diff --git a/include/ghostty.h b/include/ghostty.h
+--- a/include/ghostty.h
++++ b/include/ghostty.h
+@@ -1302,4 +1302,6 @@
+                                                  uint16_t);
+ GHOSTTY_API void ghostty_surface_split_equalize(ghostty_surface_t);
++typedef void (*ghostty_surface_tracked_paste_cb)(void*, uint64_t, const uint8_t*, uintptr_t);
++GHOSTTY_API void ghostty_surface_set_tracked_paste(ghostty_surface_t, ghostty_surface_tracked_paste_cb GHOSTTY_NULLABLE, void* GHOSTTY_NULLABLE, uint64_t);
+ GHOSTTY_API bool ghostty_surface_binding_action(ghostty_surface_t, const char*, uintptr_t);
+ GHOSTTY_API void ghostty_surface_complete_clipboard_request(
+diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
+--- a/src/apprt/embedded.zig
++++ b/src/apprt/embedded.zig
+@@ -2509,4 +2509,17 @@
+
+     /// Invoke an action on the surface.
++    export fn ghostty_surface_set_tracked_paste(
++        surface: *Surface,
++        callback: ?termio.Message.TrackedPaste.Callback,
++        userdata: ?*anyopaque,
++        id: u64,
++    ) void {
++        surface.core_surface.tracked_paste = if (callback) |cb| .{
++            .callback = cb,
++            .userdata = userdata,
++            .id = id,
++        } else null;
++    }
++
+     export fn ghostty_surface_binding_action(
+         ptr: *Surface,
+diff --git a/src/Surface.zig b/src/Surface.zig
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -81,4 +81,7 @@
+ /// The shell may be on a different machine from exported files.
+ suppress_file_export_paste: bool = false,
++
++/// Scoped to a host clipboard invocation or its synchronous confirmation.
++tracked_paste: ?termio.Message.TrackedPaste.Delivery = null,
+
+ /// The font structures
+@@ -925,4 +928,5 @@
+             .write_stable,
+             .write_alloc,
++            .tracked_paste,
+             => {
+                 msg.deinit();
+@@ -6373,5 +6377,5 @@
+             self.renderer_state.mutex.unlock(global.io());
+
+-            break :effective if (event)
++            break :effective if (event and self.tracked_paste == null)
+                 .{ .list = clipboard }
+             else
+@@ -6474,4 +6478,14 @@
+         self.alloc.free(v);
+     };
++
++    if (self.tracked_paste) |delivery| {
++        const bytes = try std.mem.concat(self.alloc, u8, &vecs);
++        self.queueIo(.{ .tracked_paste = .{
++            .alloc = self.alloc,
++            .data = bytes,
++            .delivery = delivery,
++        } }, .unlocked);
++        return;
++    }
+
+     for (vecs) |vec| if (vec.len > 0) {
+diff --git a/src/termio/message.zig b/src/termio/message.zig
+--- a/src/termio/message.zig
++++ b/src/termio/message.zig
+@@ -98,4 +98,20 @@
+     write_alloc: WriteReq.Alloc,
+
++    /// Deliver the complete encoded paste to the host in IO mailbox order.
++    tracked_paste: TrackedPaste,
++
++    pub const TrackedPaste = struct {
++        alloc: Allocator,
++        data: []const u8,
++        delivery: Delivery,
++
++        pub const Callback = *const fn (?*anyopaque, u64, [*]const u8, usize) callconv(.c) void;
++        pub const Delivery = struct {
++            callback: Callback,
++            userdata: ?*anyopaque,
++            id: u64,
++        };
++    };
++
+     /// The payload of the kitty_clipboard_grant_* messages. The
+     /// password is allocated and must be freed.
+@@ -146,4 +162,5 @@
+             },
+             .write_alloc => |v| v.alloc.free(v.data),
++            .tracked_paste => |v| v.alloc.free(v.data),
+             .kitty_clipboard_grant_read,
+             .kitty_clipboard_grant_write,
+diff --git a/src/termio/Thread.zig b/src/termio/Thread.zig
+--- a/src/termio/Thread.zig
++++ b/src/termio/Thread.zig
+@@ -357,4 +357,9 @@
+                 self.flags.linefeed_mode,
+             ),
++            .tracked_paste => |v| {
++                defer v.alloc.free(v.data);
++                const delivery = v.delivery;
++                delivery.callback(delivery.userdata, delivery.id, v.data.ptr, v.data.len);
++            },
+             .write_alloc => |v| {
+                 defer v.alloc.free(v.data);

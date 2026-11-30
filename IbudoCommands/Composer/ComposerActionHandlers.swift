@@ -52,6 +52,10 @@ public enum ComposerSendDeliveryResult: Equatable, Sendable {
   case failed(ComposerSendDiagnosticCode)
 }
 
+public typealias ComposerSendDelivery = @Sendable (
+  ComposerSendSubmission, @escaping @Sendable (ComposerSendDeliveryResult) -> Void
+) -> ComposerSendDeliveryResult?
+
 public struct ComposerActionHandlers: Sendable {
   public var comments: ComposerCommentActionHandlers = .unavailable
   public let toggleAvailability: ActionAvailabilityEvaluator
@@ -62,6 +66,7 @@ public struct ComposerActionHandlers: Sendable {
   public let compact: ActionHandler
   public let sendAvailability: ActionAvailabilityEvaluator
   public let send: ActionHandler
+  public let sendAsync: AsyncActionHandler?
   public let copyAvailability: ActionAvailabilityEvaluator
   public let copy: ActionHandler
   public let clearAvailability: ActionAvailabilityEvaluator
@@ -115,7 +120,10 @@ public struct ComposerActionHandlers: Sendable {
     clearSubmittedDraft:
       @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
       ComposerActionUpdateResult,
-    deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
+    deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult = {
+      _ in .unavailable(.missingRuntime)
+    },
+    startDelivery: ComposerSendDelivery? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false },
     onSendFailure: @escaping @Sendable (ActionContextSnapshot, ActionDispatchResult) -> Void = { _, _ in },
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
@@ -221,11 +229,65 @@ public struct ComposerActionHandlers: Sendable {
 
     sendAvailability = { _, context in Self.sendAvailability(for: selectedStateForContext(context))
     }
-    let sendHandler: ActionHandler = { request, context, _ in
+    let finishDelivery: @Sendable (
+      ComposerSendDeliveryResult, ComposerSendSubmission, ActionRequest, ActionContextSnapshot
+    ) -> ActionDispatchResult = { delivery, submission, request, context in
+      let tabID = submission.workspaceTabID
+      switch delivery {
+      case .delivered:
+        let update = clearSubmittedDraft(tabID, submission.submittedDraft)
+        guard case .updated = update else {
+          if let state = stateForWorkspaceTabID?(tabID), state.presentation.sendPending {
+            var presentation = state.presentation
+            presentation.sendPending = false
+            _ = updatePresentation(tabID, presentation)
+          }
+          return Self.dispatchResult(update, actionID: request.id)
+        }
+      default:
+        break
+      }
+
+      guard let currentState = Self.currentState(
+        for: tabID, context: context, stateForWorkspaceTabID: stateForWorkspaceTabID,
+        selectedStateForContext: selectedStateForContext
+      ) else { return .unavailable(Self.noWorkspaceTab()) }
+      var presentation = currentState.presentation
+      presentation.sendPending = false
+      let result: ActionDispatchResult
+      switch delivery {
+      case .delivered:
+        presentation.sendError = nil
+        result = .succeeded(ActionDispatchReceipt(actionID: request.id))
+      case .unavailable(let code):
+        presentation.sendError = .deliveryUnavailable(diagnosticCode: code)
+        result = .unavailable(Self.deliveryUnavailable(code))
+      case .failed(let code):
+        presentation.sendError = .deliveryFailed(diagnosticCode: code)
+        let message = code == .terminalPasteOutcomeUnknown
+          ? ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage : "Composer delivery failed."
+        result = .failed(Self.failure(request.id, message, code.rawValue))
+      }
+      let update = updatePresentation(tabID, presentation)
+      guard case .updated = update else { return Self.dispatchResult(update, actionID: request.id) }
+      return result
+    }
+    let reportFailure: @Sendable (ActionContextSnapshot, ActionDispatchResult) -> ActionDispatchResult = {
+      context, result in
+      switch result {
+      case .failed, .unavailable: onSendFailure(context, result)
+      default: break
+      }
+      return result
+    }
+    let sendHandler: @Sendable (
+      ActionRequest, ActionContextSnapshot, @escaping @Sendable (ActionDispatchResult) -> Void
+    ) -> ActionDispatchResult? = { request, context, completion in
       guard let state = selectedStateForContext(context) else {
         return .unavailable(Self.noWorkspaceTab())
       }
 
+      guard !state.presentation.sendPending else { return .unavailable(Self.sendPending) }
       guard state.commentsReady else { return .unavailable(Self.commentsLoading) }
       guard state.draft.hasAuthorContent else {
         return .unavailable(Self.emptyDraft())
@@ -255,94 +317,35 @@ public struct ComposerActionHandlers: Sendable {
         target: target
       )
 
-      switch deliver(submission) {
-      case .delivered:
-        switch clearSubmittedDraft(state.workspaceTabID, submission.submittedDraft) {
-        case .updated:
-          break
-        case .unavailable(let unavailable):
-          return .unavailable(unavailable)
-        case .failed(let failure):
-          return .failed(failure)
-        }
-        guard
-          let currentState = Self.currentState(
-            for: state.workspaceTabID,
-            context: context,
-            stateForWorkspaceTabID: stateForWorkspaceTabID,
-            selectedStateForContext: selectedStateForContext
-          )
-        else {
-          return .unavailable(Self.noWorkspaceTab())
-        }
-        var presentation = currentState.presentation
-        presentation.sendError = nil
-        switch updatePresentation(state.workspaceTabID, presentation) {
-        case .updated:
-          return .succeeded(ActionDispatchReceipt(actionID: request.id))
-        case .unavailable(let unavailable):
-          return .unavailable(unavailable)
-        case .failed(let failure):
-          return .failed(failure)
-        }
-      case .unavailable(let diagnosticCode):
-        guard
-          let currentState = Self.currentState(
-            for: state.workspaceTabID,
-            context: context,
-            stateForWorkspaceTabID: stateForWorkspaceTabID,
-            selectedStateForContext: selectedStateForContext
-          )
-        else {
-          return .unavailable(Self.noWorkspaceTab())
-        }
-        var presentation = currentState.presentation
-        presentation.sendError = .deliveryUnavailable(diagnosticCode: diagnosticCode)
-        switch updatePresentation(state.workspaceTabID, presentation) {
-        case .updated:
-          break
-        case .unavailable(let unavailable):
-          return .unavailable(unavailable)
-        case .failed(let failure):
-          return .failed(failure)
-        }
-        return .unavailable(Self.deliveryUnavailable(diagnosticCode))
-      case .failed(let diagnosticCode):
-        guard
-          let currentState = Self.currentState(
-            for: state.workspaceTabID,
-            context: context,
-            stateForWorkspaceTabID: stateForWorkspaceTabID,
-            selectedStateForContext: selectedStateForContext
-          )
-        else {
-          return .unavailable(Self.noWorkspaceTab())
-        }
-        var presentation = currentState.presentation
-        presentation.sendError = .deliveryFailed(diagnosticCode: diagnosticCode)
-        switch updatePresentation(state.workspaceTabID, presentation) {
-        case .updated:
-          break
-        case .unavailable(let unavailable):
-          return .unavailable(unavailable)
-        case .failed(let failure):
-          return .failed(failure)
-        }
-        return .failed(
-          Self.failure(
-            request.id,
-            "Composer delivery failed.",
-            diagnosticCode.rawValue
-          ))
+      if let startDelivery {
+        var presentation = state.presentation
+        presentation.sendPending = true
+        let update = updatePresentation(state.workspaceTabID, presentation)
+        guard case .updated = update else { return Self.dispatchResult(update, actionID: request.id) }
+        guard let immediate = startDelivery(submission, { delivery in
+          let result = finishDelivery(delivery, submission, request, context)
+          completion(reportFailure(context, result))
+        }) else { return nil }
+        return finishDelivery(immediate, submission, request, context)
       }
+      return finishDelivery(deliver(submission), submission, request, context)
     }
-    send = { request, context, confirmation in
-      let result = sendHandler(request, context, confirmation)
-      switch result {
-      case .failed, .unavailable: onSendFailure(context, result)
-      default: break
+    send = { request, context, _ in
+      if let result = sendHandler(request, context, { _ in }) {
+        return reportFailure(context, result)
       }
-      return result
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
+    if startDelivery != nil {
+      sendAsync = { request, context, _, _ in
+        await withCheckedContinuation { continuation in
+          if let result = sendHandler(request, context, { continuation.resume(returning: $0) }) {
+            continuation.resume(returning: reportFailure(context, result))
+          }
+        }
+      }
+    } else {
+      sendAsync = nil
     }
   }
 
@@ -383,6 +386,7 @@ public struct ComposerActionHandlers: Sendable {
     self.compact = compact
     self.sendAvailability = sendAvailability
     self.send = send
+    self.sendAsync = nil
     self.copyAvailability = copyAvailability
     self.copy = copy
     self.clearAvailability = clearAvailability
@@ -404,11 +408,17 @@ public struct ComposerActionHandlers: Sendable {
     state == nil ? .unavailable(noWorkspaceTab()) : .available
   }
 
+  private static let sendPending = ActionUnavailable(
+    reason: "Composer send is already in progress.",
+    diagnosticCode: ComposerSendDiagnosticCode.sendPending.rawValue
+  )
+
   private static func sendAvailability(for state: ComposerActionState?) -> ActionAvailability {
     guard let state else {
       return .unavailable(noWorkspaceTab())
     }
 
+    guard !state.presentation.sendPending else { return .unavailable(sendPending) }
     guard state.commentsReady else { return .unavailable(commentsLoading) }
     guard state.draft.hasAuthorContent else {
       return .unavailable(emptyDraft())

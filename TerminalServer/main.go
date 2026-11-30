@@ -57,6 +57,8 @@ type request struct {
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
+
+	InputID string `json:"inputID,omitempty"`
 }
 type event struct {
 	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
@@ -83,7 +85,9 @@ type event struct {
 	Context            *terminalContext `json:"context,omitempty"`
 	snapshotCause      string
 
-	ResizeSnapshotID string `json:"resizeSnapshotID,omitempty"`
+	ResizeSnapshotID      string `json:"resizeSnapshotID,omitempty"`
+	InputID               string `json:"inputID,omitempty"`
+	InputAcknowledgements bool   `json:"inputAcknowledgements,omitempty"`
 }
 
 const (
@@ -951,12 +955,22 @@ func (s *server) handle(conn net.Conn) {
 		// PTY writes may block until the child drains input. Keep the state lock
 		// available so the output reader can keep draining the child's output.
 		if r.Op == "input" {
+			// Tagged input is acknowledged only after this entire write completes.
+			// The scanner processes input serially, so earlier frames cannot be overtaken.
+			if len(r.InputID) > 64 {
+				v.send(event{Type: "error", Message: "invalid inputID"})
+				continue
+			}
 			var err error
-			if t.master != nil {
+			if r.InputID != "" && (t.master == nil || len(r.Data) == 0) {
+				err = io.ErrShortWrite
+			} else if t.master != nil {
 				err = s.writeSSHOrdinaryInput(t, r.Data)
 			}
 			if err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
+				v.send(event{Type: "error", InputID: r.InputID, Message: err.Error()})
+			} else if r.InputID != "" {
+				v.send(event{Type: "inputAck", InputID: r.InputID})
 			}
 			continue
 		}

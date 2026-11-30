@@ -69,6 +69,7 @@ public struct ComposerPresentationState: Equatable, Sendable {
   public var isVisible: Bool
   public var drawerState: ComposerDrawerState
   public var sendError: ComposerSendErrorState?
+  public var sendPending = false
   public var focusRequestNonce: Int
 
   public init(
@@ -105,6 +106,7 @@ public enum ComposerSendErrorState: Equatable, Sendable {
 }
 
 public enum ComposerSendDiagnosticCode: String, CaseIterable, Equatable, Sendable {
+  case sendPending = "composer_send_pending"
   case commentsLoading = "composer_comments_loading"
   case commentRemovalPending = "composer_comment_removal_pending"
   case emptyDraft = "composer_empty_draft"
@@ -115,6 +117,10 @@ public enum ComposerSendDiagnosticCode: String, CaseIterable, Equatable, Sendabl
   case terminalPasteboardWriteFailed = "terminal_pasteboard_write_failed"
   case terminalPasteboardRestoreFailed = "terminal_pasteboard_restore_failed"
   case terminalPasteBindingFailed = "terminal_paste_binding_failed"
+  case terminalPasteAcknowledgementUnavailable = "terminal_paste_ack_unavailable"
+  case terminalPasteOutcomeUnknown = "terminal_paste_outcome_unknown"
+
+  public static let pasteOutcomeUnknownMessage = "Paste outcome unknown. Check the terminal before resending."
 }
 
 public enum ComposerTargetUnavailableReason: String, CaseIterable, Equatable, Sendable {

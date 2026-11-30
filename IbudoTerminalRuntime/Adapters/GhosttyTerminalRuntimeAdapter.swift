@@ -20,7 +20,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalMetadataReportingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
-  TerminalClipboardPasteDeliveringAdapter,
+  TerminalAcknowledgedClipboardPasteDeliveringAdapter,
   TerminalKeyInputDeliveringAdapter,
   TerminalRenderingVisibilityAdapter
 {
@@ -563,7 +563,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
   }
 
+  public func canAcknowledgeClipboardPaste(to paneContentID: PaneContentID) -> Bool {
+    handles[paneContentID]?.localServerSession?.canTrackPaste == true
+  }
+
+  public func pasteFromClipboard(
+    to paneContentID: PaneContentID, acknowledge: @escaping (Bool) -> Void
+  ) -> Bool {
+    guard let session = handles[paneContentID]?.localServerSession else { return false }
+    return session.trackPaste(start: { id in
+      pasteFromClipboard(to: paneContentID, trackedBy: (session.memory, id))
+    }, finish: acknowledge)
+  }
+
   public func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
+    pasteFromClipboard(to: paneContentID, trackedBy: nil)
+  }
+
+  private func pasteFromClipboard(
+    to paneContentID: PaneContentID, trackedBy tracking: (memory: InMemoryTerminalSession, id: UInt64)?
+  ) -> Bool {
     guard let handle = handles[paneContentID], handle.state == .running,
       serverConnection.isLocal || handle.localServerSession?.acceptsInput == true
     else {
@@ -575,15 +594,25 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     delegate.capturePasteConfirmation = { confirmation = $0 }
     defer { delegate.capturePasteConfirmation = nil }
     handle.localServerSession?.claimSizeForUserInput()
-    let started = Self.deliverClipboardPaste(
-      to: paneContentID,
-      invokeBinding: handle.view.performBindingAction
-    )
+    let invoke = {
+      Self.deliverClipboardPaste(to: paneContentID, invokeBinding: handle.view.performBindingAction)
+    }
+    let started = if let tracking {
+      tracking.memory.withTrackedPaste(id: tracking.id, perform: invoke) ?? false
+    } else {
+      invoke()
+    }
     guard let confirmation else { return started }
     // A started clipboard request may still be waiting for approval. Prompt after the binding returns.
     let allowed = started && confirmProgrammaticPaste(confirmation.contents)
       && handles[paneContentID] === handle && handle.state == .running
       && (serverConnection.isLocal || handle.localServerSession?.acceptsInput == true)
+    if allowed, let tracking {
+      return tracking.memory.withTrackedPaste(id: tracking.id) {
+        confirmation.respond(allow: true)
+        return true
+      } ?? false
+    }
     confirmation.respond(allow: allowed)
     return allowed
   }

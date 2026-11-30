@@ -18,16 +18,20 @@ public enum ServerConnection: Sendable {
     return false
   }
 
-  func openTerminalStream() async throws -> LocalServerConnection {
+  func openTerminalStream() async throws -> (
+    stream: LocalServerConnection, supportsInputAcknowledgements: Bool
+  ) {
     switch self {
-    case .local(let server): return try LocalServerConnection(path: server.socketPath)
+    case .local(let server):
+      // For the local stream, check capability on the attach snapshot.
+      return (try LocalServerConnection(path: server.socketPath), true)
     case .forwarded(let endpoint):
       let verified = try await endpoint.openVerifiedStream()
       guard verified.handshake.info.hostDefaults == true else {
         verified.stream.stop()
         throw ForwardedTerminalError.updateRequired
       }
-      return verified.stream
+      return (verified.stream, verified.handshake.info.inputAcknowledgements == true)
     }
   }
 

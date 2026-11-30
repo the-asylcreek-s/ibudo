@@ -18,6 +18,7 @@ func (t *terminal) snapshotEvent(cause string, sizeOwner bool, resizeSnapshotID 
 	e.SizeOwner = &sizeOwner
 	e.snapshotCause = cause
 	e.ResizeSnapshotID = resizeSnapshotID
+	e.InputAcknowledgements = cause == "attach"
 	metadata, err := json.Marshal(e)
 	if err != nil {
 		return event{}, err

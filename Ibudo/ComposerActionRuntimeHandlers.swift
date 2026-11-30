@@ -128,33 +128,32 @@ extension ComposerActionHandlers {
           return result
         }
       },
-      deliver: { submission in
+      startDelivery: { submission, completion in
         mainActorResult(fallback: .unavailable(.missingRuntime)) {
           guard commentObserver()?.isRemoving(from: submission.workspaceTabID) != true else {
             return .unavailable(.commentRemovalPending)
           }
-          let result = terminalRuntimeRegistry.pasteText(
-            submission.renderedText,
-            to: submission.target.paneContentID
-          )
-          let delivery = composerDeliveryResult(from: result)
-          recordComposerSendTrace(
-            delivery,
-            submission: submission,
-            runtimeTraceRecorder: runtimeTraceRecorder
-          )
-          if case .delivered = delivery,
-            let store = storeProviderForTabID(submission.workspaceTabID)
-          {
-            restoreFocusIfRunning(
-              submission.target.paneContentID,
-              in: submission.workspaceTabID,
-              store: store,
-              terminalRuntimeRegistry: terminalRuntimeRegistry,
-              focusPaneKeyboardOwner: focusPaneKeyboardOwner
-            )
+          @MainActor func resolve(_ result: TerminalPasteDeliveryResult) -> ComposerSendDeliveryResult {
+            let delivery = composerDeliveryResult(from: result)
+            recordComposerSendTrace(
+              delivery, submission: submission, runtimeTraceRecorder: runtimeTraceRecorder)
+            if case .delivered = delivery,
+              let store = storeProviderForTabID(submission.workspaceTabID),
+              store.selectedTabID == submission.workspaceTabID,
+              store.composerTargetAvailability(for: submission.workspaceTabID).target?.paneContentID
+                == submission.target.paneContentID
+            {
+              restoreFocusIfRunning(
+                submission.target.paneContentID, in: submission.workspaceTabID, store: store,
+                terminalRuntimeRegistry: terminalRuntimeRegistry, focusPaneKeyboardOwner: focusPaneKeyboardOwner)
+            }
+            return delivery
           }
-          return delivery
+          let immediate = terminalRuntimeRegistry.pasteText(
+            submission.renderedText, to: submission.target.paneContentID,
+            acknowledge: { completion(resolve($0)) })
+          guard let immediate else { return nil }
+          return resolve(immediate)
         }
       },
       copyToPasteboard: { text in
@@ -279,8 +278,13 @@ extension ComposerActionHandlers {
       message = "Composer comment removal is still in progress."
     case ComposerSendDiagnosticCode.commentsLoading.rawValue:
       message = "Composer comments are still loading."
-    case "terminal_paste_not_running", "missing_composer_runtime", "terminal_paste_unsupported":
+    case ComposerSendDiagnosticCode.sendPending.rawValue:
+      return
+    case "terminal_paste_not_running", "missing_composer_runtime", "terminal_paste_unsupported",
+      ComposerSendDiagnosticCode.terminalPasteAcknowledgementUnavailable.rawValue:
       message = "The paste target is not ready. Your draft has been kept."
+    case ComposerSendDiagnosticCode.terminalPasteOutcomeUnknown.rawValue:
+      message = ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage
     default: message = "Paste could not be completed. Your draft has been kept. Check the terminal before retrying."
     }
     notify(message)
@@ -419,7 +423,7 @@ extension ComposerActionHandlers {
       return .targetUnavailable(reason)
     }
     guard let diagnosticCode = ComposerSendDiagnosticCode(rawValue: unavailable.diagnosticCode),
-      diagnosticCode != .commentsLoading
+      diagnosticCode != .commentsLoading, diagnosticCode != .sendPending
     else {
       return nil
     }

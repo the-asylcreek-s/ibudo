@@ -17,6 +17,7 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
     private var cellWidthPixels: UInt32 = 0
     private var cellHeightPixels: UInt32 = 0
     private let writeHandler: @Sendable (Data) -> Void
+    private let trackedPasteHandler: @Sendable (UInt64, Data) -> Void
     private let resizeHandler: @Sendable (InMemoryTerminalViewport) -> Void
     /// Skip resize dispatches whose grid is unchanged and only the pixel
     /// metrics moved.
@@ -36,8 +37,10 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
         write: @escaping @Sendable (Data) -> Void,
         resize: @escaping @Sendable (InMemoryTerminalViewport) -> Void,
         suppressesPixelOnlyResizes: Bool = false,
+        trackedPaste: @escaping @Sendable (UInt64, Data) -> Void = { _, _ in },
     ) {
         writeHandler = write
+        trackedPasteHandler = trackedPaste
         resizeHandler = resize
         self.suppressesPixelOnlyResizes = suppressesPixelOnlyResizes
         surfaceAccess = InMemoryTerminalSurfaceAccess(
@@ -62,6 +65,7 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
         tick: @escaping InMemoryTerminalSurfaceAccess.Tick = { _ in },
     ) {
         writeHandler = write
+        trackedPasteHandler = { _, _ in }
         resizeHandler = resize
         self.suppressesPixelOnlyResizes = suppressesPixelOnlyResizes
         surfaceAccess = InMemoryTerminalSurfaceAccess(
@@ -311,7 +315,29 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
         )
     }
 
+    /// Scope a tracked paste to an invocation or a synchronous confirmation response.
+    @MainActor
+    public func withTrackedPaste<Result>(id: UInt64, perform: () -> Result) -> Result? {
+        #if GHOSTTY_HOST_CONFIGURATION
+            guard let surface = currentSurface else { return nil }
+            ghostty_surface_set_tracked_paste(
+                surface, Self.trackedPasteCallback, Unmanaged.passUnretained(self).toOpaque(), id,
+            )
+            defer { ghostty_surface_set_tracked_paste(surface, nil, nil, 0) }
+            return perform()
+        #else
+            return nil
+        #endif
+    }
+
     // MARK: - C Callbacks
+
+    #if GHOSTTY_HOST_CONFIGURATION
+    private static let trackedPasteCallback: ghostty_surface_tracked_paste_cb = { userdata, id, ptr, len in
+        let session = Unmanaged<InMemoryTerminalSession>.fromOpaque(userdata).takeUnretainedValue()
+        session.trackedPasteHandler(id, Data(bytes: ptr, count: Int(len)))
+    }
+    #endif
 
     static let receiveBufferCallback: ghostty_surface_receive_buffer_cb = { userdata, ptr, len in
         let bufferPointer: UnsafePointer<UInt8>? = ptr
