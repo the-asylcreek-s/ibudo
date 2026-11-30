@@ -718,12 +718,21 @@ public protocol TerminalClipboardPasteDeliveringAdapter: AnyObject {
   func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool
 }
 
+public enum TerminalPasteAcknowledgement: Sendable {
+  case delivered
+  case outcomeUnknown
+  case tooLarge
+}
+
 @MainActor
 public protocol TerminalAcknowledgedClipboardPasteDeliveringAdapter:
   TerminalClipboardPasteDeliveringAdapter
 {
   func canAcknowledgeClipboardPaste(to paneContentID: PaneContentID) -> Bool
-  func pasteFromClipboard(to paneContentID: PaneContentID, acknowledge: @escaping (Bool) -> Void) -> Bool
+  func pasteFromClipboard(
+    to paneContentID: PaneContentID, onTimeout: @escaping () -> Void,
+    acknowledge: @escaping (TerminalPasteAcknowledgement) -> Void
+  ) -> Bool
 }
 
 @MainActor

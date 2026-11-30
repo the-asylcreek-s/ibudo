@@ -57,6 +57,27 @@ extension ComposerActionHandlers {
       ) -> ActionDispatchResult
   ) -> ComposerActionHandlers {
     let focusRestorations = ComposerFocusRestorations()
+    let clearDeliveredDraft: @Sendable (WorkspaceTabID, ComposerDraft, Bool) -> ComposerActionUpdateResult = {
+      tabID, submittedDraft, acknowledged in
+      mainActorResult(fallback: offMainMutationResult()) {
+        let store = storeProviderForTabID(tabID)
+        let result: ComposerActionUpdateResult
+        if let observer = commentObserver() {
+          result = clearSharedDraft(
+            submittedDraft, tabID: tabID, store: store, observer: observer, afterPaste: true)
+        } else if acknowledged, let store, let current = state(for: tabID, in: store)?.draft {
+          result = mutationResult(store.clearComposerDraftBody(
+            matchingSubmittedBody: submittedDraft.bodyText, forSubmittedTabID: tabID))
+          store.projectComposerSourceComments(
+            current.sourceComments.filter { !submittedDraft.sourceComments.contains($0) }, for: tabID)
+        } else {
+          result = mutationResult(
+            store?.clearComposerDraft(matchingSubmittedDraft: submittedDraft, forSubmittedTabID: tabID))
+        }
+        refreshIfUpdated(result, refreshActionProjection)
+        return result
+      }
+    }
     return ComposerActionHandlers(
       selectedStateForContext: { context in
         mainActorResult(fallback: nil) {
@@ -113,21 +134,8 @@ extension ComposerActionHandlers {
           return result
         }
       },
-      clearSubmittedDraft: { tabID, submittedDraft in
-        mainActorResult(fallback: offMainMutationResult()) {
-          let store = storeProviderForTabID(tabID)
-          let result: ComposerActionUpdateResult
-          if let observer = commentObserver() {
-            result = clearSharedDraft(
-              submittedDraft, tabID: tabID, store: store, observer: observer, afterPaste: true)
-          } else {
-            result = mutationResult(
-              store?.clearComposerDraft(matchingSubmittedDraft: submittedDraft, forSubmittedTabID: tabID))
-          }
-          refreshIfUpdated(result, refreshActionProjection)
-          return result
-        }
-      },
+      clearSubmittedDraft: { clearDeliveredDraft($0, $1, false) },
+      clearAcknowledgedDraft: { clearDeliveredDraft($0, $1, true) },
       startDelivery: { submission, completion in
         mainActorResult(fallback: .unavailable(.missingRuntime)) {
           guard commentObserver()?.isRemoving(from: submission.workspaceTabID) != true else {
@@ -151,6 +159,17 @@ extension ComposerActionHandlers {
           }
           let immediate = terminalRuntimeRegistry.pasteText(
             submission.renderedText, to: submission.target.paneContentID,
+            onTimeout: {
+              let tabID = submission.workspaceTabID
+              guard let store = storeProviderForTabID(tabID),
+                var presentation = state(for: tabID, in: store)?.presentation,
+                presentation.sendPending
+              else { return }
+              presentation.sendError = .deliveryFailed(diagnosticCode: .terminalPasteOutcomeUnknown)
+              refreshIfUpdated(
+                mutationResult(store.updateComposerPresentation(presentation, for: tabID)),
+                refreshActionProjection)
+            },
             acknowledge: { completion(resolve($0)) })
           guard let immediate else { return nil }
           return resolve(immediate)
@@ -283,8 +302,9 @@ extension ComposerActionHandlers {
     case "terminal_paste_not_running", "missing_composer_runtime", "terminal_paste_unsupported",
       ComposerSendDiagnosticCode.terminalPasteAcknowledgementUnavailable.rawValue:
       message = "The paste target is not ready. Your draft has been kept."
-    case ComposerSendDiagnosticCode.terminalPasteOutcomeUnknown.rawValue:
-      message = ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage
+    case ComposerSendDiagnosticCode.terminalPasteOutcomeUnknown.rawValue,
+      ComposerSendDiagnosticCode.terminalPasteTooLarge.rawValue:
+      message = composerDiagnosticCode(code).pasteFailureMessage
     default: message = "Paste could not be completed. Your draft has been kept. Check the terminal before retrying."
     }
     notify(message)

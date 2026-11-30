@@ -120,6 +120,8 @@ public struct ComposerActionHandlers: Sendable {
     clearSubmittedDraft:
       @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
       ComposerActionUpdateResult,
+    clearAcknowledgedDraft:
+      (@Sendable (WorkspaceTabID, ComposerDraft) -> ComposerActionUpdateResult)? = nil,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult = {
       _ in .unavailable(.missingRuntime)
     },
@@ -230,12 +232,13 @@ public struct ComposerActionHandlers: Sendable {
     sendAvailability = { _, context in Self.sendAvailability(for: selectedStateForContext(context))
     }
     let finishDelivery: @Sendable (
-      ComposerSendDeliveryResult, ComposerSendSubmission, ActionRequest, ActionContextSnapshot
-    ) -> ActionDispatchResult = { delivery, submission, request, context in
+      ComposerSendDeliveryResult, ComposerSendSubmission, ActionRequest, ActionContextSnapshot,
+      @Sendable (WorkspaceTabID, ComposerDraft) -> ComposerActionUpdateResult
+    ) -> ActionDispatchResult = { delivery, submission, request, context, clearDraft in
       let tabID = submission.workspaceTabID
       switch delivery {
       case .delivered:
-        let update = clearSubmittedDraft(tabID, submission.submittedDraft)
+        let update = clearDraft(tabID, submission.submittedDraft)
         guard case .updated = update else {
           if let state = stateForWorkspaceTabID?(tabID), state.presentation.sendPending {
             var presentation = state.presentation
@@ -264,8 +267,10 @@ public struct ComposerActionHandlers: Sendable {
         result = .unavailable(Self.deliveryUnavailable(code))
       case .failed(let code):
         presentation.sendError = .deliveryFailed(diagnosticCode: code)
-        let message = code == .terminalPasteOutcomeUnknown
-          ? ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage : "Composer delivery failed."
+        let message = switch code {
+        case .terminalPasteOutcomeUnknown, .terminalPasteTooLarge: code.pasteFailureMessage
+        default: "Composer delivery failed."
+        }
         result = .failed(Self.failure(request.id, message, code.rawValue))
       }
       let update = updatePresentation(tabID, presentation)
@@ -323,12 +328,13 @@ public struct ComposerActionHandlers: Sendable {
         let update = updatePresentation(state.workspaceTabID, presentation)
         guard case .updated = update else { return Self.dispatchResult(update, actionID: request.id) }
         guard let immediate = startDelivery(submission, { delivery in
-          let result = finishDelivery(delivery, submission, request, context)
+          let result = finishDelivery(
+            delivery, submission, request, context, clearAcknowledgedDraft ?? clearSubmittedDraft)
           completion(reportFailure(context, result))
         }) else { return nil }
-        return finishDelivery(immediate, submission, request, context)
+        return finishDelivery(immediate, submission, request, context, clearSubmittedDraft)
       }
-      return finishDelivery(deliver(submission), submission, request, context)
+      return finishDelivery(deliver(submission), submission, request, context, clearSubmittedDraft)
     }
     send = { request, context, _ in
       if let result = sendHandler(request, context, { _ in }) {
