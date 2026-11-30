@@ -354,10 +354,17 @@ final class ForwardedWorkspaceGraph {
   func liveSSHContext(paneID: PaneContentID, tabID: WorkspaceTabID) -> ResolvedTerminalContextSnapshot? {
     guard isDisplayed, servicesAvailable, workspaceStore.selectedTabStore.selectedTabID == tabID,
       let tab = workspaceStore.selectedTabStore.selectedTab,
-      let pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .sshTerminal }),
+      var pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .sshTerminal }),
+      let resource = pane.sshTerminalContext?.serverResource, resource.owner == handshake.cursor.identity,
+      terminalRuntimeRegistry.managedSSHResource(for: paneID) == resource,
       let capability = terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID),
-      capability.state == .ready, capability.sessionID == pane.sshTerminalContext?.remoteCapabilitySessionID
+      capability.state == .ready
     else { return nil }
+    pane.sshTerminalContext?.remoteConnectionGeneration = capability.generation
+    pane.sshTerminalContext?.remoteCapabilityState = capability.state
+    pane.sshTerminalContext?.updateRemoteCapabilitySessionID(capability.sessionID)
+    pane.sshTerminalContext?.reportedRemoteCWD =
+      terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: paneID)?.location
     var providers = TerminalContextProviderStore()
     providers.recordRemoteToolProvider(terminalRuntimeRegistry.remoteToolSnapshot(for: paneID), for: paneID)
     return TerminalContextResolver.resolve(

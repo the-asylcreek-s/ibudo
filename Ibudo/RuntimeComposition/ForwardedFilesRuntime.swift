@@ -68,9 +68,10 @@ final class ForwardedFilesRuntime {
                 graph.workspaceStore.selectedWorkspaceID == request.identity.workspaceID,
                 let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == request.identity.tabID,
                 tab.focusState.selectedPaneContentID == paneID,
-                self.previews.model(for: paneID)?.accepts(request) == true
+                tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location),
+                rpc.method == .list || self.previews.model(for: paneID)?.accepts(request) == true
               else { return nil }
-              return 0
+              return graph.focusRevision
             }
             guard let revision = current(request.identity.paneID)
             else { throw SSHRemoteFilesError.staleContext }
@@ -151,7 +152,9 @@ final class ForwardedFilesRuntime {
   ) -> FilePreviewActionResult {
     let root =
       location.rootPath
-      ?? graph.flatMap { ForwardedFilesTree.rootTarget(graph: $0, context: context)?.rootPath }
+      ?? graph.flatMap { graph in
+        ForwardedFilesTree.rootTarget(graph: graph, context: context, includeSSH: false)?.rootPath
+      }
     guard let root, let ownedLocation = try? LocalFileLocation(path: location.path, rootPath: root)
     else { return .unavailable(Self.unavailable) }
     return openPreview(.local(ownedLocation), context: context)
@@ -207,6 +210,65 @@ final class ForwardedFilesRuntime {
           sourceIdentity: source, selectionRevision: graph.focusRevision,
           currentSelectionRevision: currentSelectionRevision))
     }
+  }
+
+  func readSSHTree(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest
+  ) async throws -> SSHRemoteFilesResponse {
+    guard let graph, let tab = graph.workspaceStore.selectedTabStore.selectedTab else {
+      throw SSHRemoteFilesError.staleContext
+    }
+    let context = graph.actionContext()
+    guard let root = ForwardedFilesTree.rootTarget(graph: graph, context: context),
+      root.remoteContext == target, SSHRemoteFilesRequest.pathsEqual(root.rootPath, request.root)
+    else { throw SSHRemoteFilesError.staleContext }
+    if let preview = tab.paneContents.first(where: { $0.id == context.selectedPane?.id }),
+      let location = preview.filePreviewContext?.location.remote, let runtime = previews.remoteRuntime
+    {
+      return try await runtime.readForTree(
+        target: target, request: request,
+        previewRequest: FilePreviewRuntimeLoadRequest(
+          requestID: UUID().uuidString,
+          identity: FilePreviewRequestIdentity(
+            workspaceID: root.workspaceID, tabID: tab.id, paneID: preview.id,
+            location: .remote(location), generation: .initial)))
+    }
+
+    let registry = graph.terminalRuntimeRegistry
+    let generation = presentationGeneration
+    let currentRevision: @MainActor @Sendable () -> UInt64? = { [weak self, weak graph] in
+      guard let self, let graph, self.presentationGeneration == generation else { return nil }
+      let context = graph.actionContext()
+      guard context.selectedPane?.id == target.paneContentID,
+        let current = ForwardedFilesTree.rootTarget(graph: graph, context: context),
+        current.hasSameRetargetIdentity(as: root)
+      else { return nil }
+      return graph.focusRevision
+    }
+    return try await registry.readSelectedRemoteFiles(
+      target: target, request: request,
+      authorization: SSHSelectedRemoteFilesAuthorization(
+        sourceIdentity: try registry.captureRemotePreviewSource(target: target),
+        selectionRevision: graph.focusRevision, currentSelectionRevision: currentRevision))
+  }
+
+  func openSSHTreePreview(
+    _ location: RemoteFileLocation, context: ActionContextSnapshot
+  ) -> FilePreviewActionResult {
+    guard let graph, let tabID = context.workspaceTab?.id,
+      let source = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first(where: {
+        $0.id == location.sourcePaneContentID
+      }),
+      let resource = source.sshTerminalContext?.serverResource,
+      let sessionID = graph.liveSSHContext(paneID: source.id, tabID: tabID)?.remoteCapabilitySessionID
+    else { return .unavailable(Self.unavailable) }
+    let result = openSSHPreview(
+      path: location.path, root: location.rootPath, source: source, resource: resource,
+      sessionID: sessionID, context: context)
+    if case .succeeded = result {
+      graph.sessionPersistenceCoordinator.writeNow(reason: "file_preview.open")
+    }
+    return result
   }
 
   func openSSHSearchPreview(_ request: ActionRequest, focusedWindowID: String?)
@@ -352,13 +414,14 @@ final class ForwardedFilesRuntime {
       paneID = existing.id
     } else if let surface = graph.surfaceRegistry.surface(for: tabID) {
       guard let pane = store.reserveLocalFilePreviewPaneContent(context: previewContext, in: tabID),
-        case .succeeded = surface.performAppendPaneContent(pane)
+        case .succeeded = surface.performAppendPaneContent(
+          pane, inSplitContaining: ToolOpenRuntime.sourcePaneID)
       else { return .unavailable(Self.unavailable) }
       paneID = pane.id
     } else {
       guard
         case .created(let id) = store.createOrFocusLocalFilePreviewPane(
-          context: previewContext, in: tabID)
+          context: previewContext, in: tabID, inSplitContaining: ToolOpenRuntime.sourcePaneID)
       else { return .unavailable(Self.unavailable) }
       paneID = id
     }

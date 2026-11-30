@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 extension ForwardedFilesOwnershipTests {
   func testToolOpenClaimWritesPreviewToForwardedTab() async throws {
-    let rows = try Self.workspaceRows()
+    let rows = try Self.workspaceRows(secondPane: true)
     let path = "/repo/tool-open.txt"
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows)), .mutation("preview")],
@@ -18,11 +18,16 @@ extension ForwardedFilesOwnershipTests {
       viewer: viewer, owner: owner, methods: Self.fileMethods.union(ServerToolOpenService.methods))
     _ = try XCTUnwrap(graph.selectedSurface())
     await owner.publishToolOpen(
-      tabID: "files-tab", paneID: "files-terminal", path: path, root: "/repo")
+      tabID: "files-tab", paneID: "other-terminal", path: path, root: "/repo")
     let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
     defer { observer.cancel() }
     let reply = try await openReply(from: owner)
     XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(
+      tab.layoutState.slotRecords.first { $0.contentIDs.contains("other-terminal") }?.contentIDs,
+      ["other-terminal", preview.id])
     XCTAssertEqual(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.compactMap {
         $0.filePreviewContext?.location.path
@@ -79,7 +84,7 @@ extension ForwardedFilesOwnershipTests {
   }
 
   func testToolOpenClaimWritesPreviewToLocalTab() async throws {
-    let rows = try Self.workspaceRows()
+    let rows = try Self.workspaceRows(secondPane: true)
     let path = "/repo/local-tool-open.txt"
     // Preview loading can persist metadata after the acknowledged layout edit.
     let owner = FilesOwnerFixture(replies: [.mutation("preview"), .mutation("preview-metadata")])
@@ -94,7 +99,7 @@ extension ForwardedFilesOwnershipTests {
       restorePlan: plan, serverSessionPersistence: writer,
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     await owner.publishToolOpen(
-      tabID: "files-tab", paneID: "files-terminal", path: path, root: "/repo")
+      tabID: "files-tab", paneID: "other-terminal", path: path, root: "/repo")
     let observer = Task {
       await runtime.observeToolOpens(
         in: .init(graphID: runtime.localGraphID, tabID: "files-tab"), isShowing: { true })
@@ -102,6 +107,11 @@ extension ForwardedFilesOwnershipTests {
     defer { observer.cancel() }
     let reply = try await openReply(from: owner)
     XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    let tab = try XCTUnwrap(runtime.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(
+      tab.layoutState.slotRecords.first { $0.contentIDs.contains("other-terminal") }?.contentIDs,
+      ["other-terminal", preview.id])
     XCTAssertEqual(
       runtime.workspaceStore.selectedTabStore.selectedTab?.paneContents.compactMap {
         $0.filePreviewContext?.location.path
@@ -155,7 +165,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(committed.paneTabs.filter { $0.kind == "filePreview" }.count, 1)
   }
 
-  private func openReply(from owner: FilesOwnerFixture) async throws -> [String: String] {
+  func openReply(from owner: FilesOwnerFixture) async throws -> [String: String] {
     for _ in 0..<200 {
       if let result = await owner.toolOpenReply { return result }
       try await Task.sleep(for: .milliseconds(10))

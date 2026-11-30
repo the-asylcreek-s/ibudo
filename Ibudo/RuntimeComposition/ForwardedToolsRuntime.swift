@@ -189,21 +189,9 @@ final class ForwardedToolsRuntime {
       })
     else { return context }
     if target.kind == .sshTerminal {
-      guard binding?.target == target,
-        let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: pane.id),
-        let capability = graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
-        capability.state == .ready,
-        let snapshot = graph.terminalRuntimeRegistry.remoteToolSnapshot(for: pane.id),
-        snapshot.address.remoteCapabilitySessionID == capability.sessionID,
-        snapshot.address.connectionGeneration == resource.generation,
-        snapshot.isFresh(at: Date())
-      else { return context }
-      let delivery = context.commandDeliveryTargetPane
-      let lastTerminal = context.lastTerminalLikePane
-      guard var resolved = (delivery?.id == pane.id ? delivery?.resolvedTerminalContext : nil)
-        ?? (lastTerminal?.id == pane.id ? lastTerminal?.resolvedTerminalContext : nil)
-      else { return context }
-      resolved.remoteTools = snapshot
+      guard let resolved = graph.liveSSHContext(paneID: pane.id, tabID: target.tabID) else {
+        return context
+      }
       return applying(resolved, to: context, pane: pane)
     }
     guard let directory = graph.ownerDirectory(for: pane) else { return context }

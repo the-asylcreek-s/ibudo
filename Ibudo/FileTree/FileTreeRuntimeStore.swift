@@ -715,22 +715,13 @@ final class FileTreeRuntimeStore {
       return nil
     }
     if resolved.paneKind == .sshTerminal {
-      let remote = resolved.contextTarget
       let preview = context.selectedPane.flatMap { remotePreviewLocation($0.id) }
-      guard let root = preview?.rootPath ?? remote.path, SSHRemoteFilesRequest.isValidPath(root),
-        remote.remoteCapabilitySessionID != nil, remote.remoteConnectionGeneration != nil,
-        remote.remoteTool != nil || resolved.remoteCWD?.trust == .reported,
-        let launch = remoteLaunchIdentity(pane.id)
-      else { return nil }
-      guard
+      guard let launch = remoteLaunchIdentity(pane.id),
         context.selectedPane?.id == pane.id
           || (preview?.sourcePaneContentID == pane.id && preview?.launchIdentity == launch)
       else { return nil }
-      return FileTreeRuntimeTarget(
-        workspaceID: workspaceID, workspaceTabID: workspaceTabID,
-        sourcePaneContentID: pane.id, sourcePaneTitle: "SSH", sourcePaneIndex: pane.sourcePaneIndex,
-        rootPath: root, providerGeneration: preview == nil ? resolved.resourceGeneration : nil,
-        remoteContext: remote, launchIdentity: launch)
+      return FileTreeRuntimeTarget.ssh(
+        resolved, launchIdentity: launch, sourcePaneIndex: pane.sourcePaneIndex, preview: preview)
     }
     guard resolved.remoteCWD == nil else { return nil }
     guard let localCWD = resolved.localCWD else {

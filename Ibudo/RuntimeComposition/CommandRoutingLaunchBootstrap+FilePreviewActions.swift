@@ -220,7 +220,9 @@ extension CommandRoutingLaunchBootstrap {
           context: previewContext,
           in: targetTabID
         ) {
-          switch surface.performAppendPaneContent(paneContent) {
+          switch surface.performAppendPaneContent(
+            paneContent, inSplitContaining: ToolOpenRuntime.sourcePaneID)
+          {
           case .succeeded:
             result = .created(paneContent.id)
           case .unavailable(let reason), .rejected(let reason):
@@ -232,7 +234,8 @@ extension CommandRoutingLaunchBootstrap {
       } else {
         result = store.createOrFocusLocalFilePreviewPane(
           context: previewContext,
-          in: targetTabID
+          in: targetTabID,
+          inSplitContaining: ToolOpenRuntime.sourcePaneID
         )
       }
       switch result {

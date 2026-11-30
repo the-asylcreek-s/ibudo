@@ -445,8 +445,8 @@ actor OwnerPaneService: ServerServiceTransport {
       let query = try XCTUnwrap(request["query"] as? String)
       response = ["paths": [path + "/" + query + ".txt"], "limited": false]
     } else if method == SSHRemoteFilesMethod.list.rawValue {
-      let entries: [[String: Any]] = copyBytes == nil ? []
-        : [["name": "from-book.txt", "kind": "file", "size": bytes.count]]
+      let name = copyBytes != nil ? "from-book.txt" : reportsCWD ? "notes.txt" : nil
+      let entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
       response = ["entries": entries]
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)

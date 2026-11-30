@@ -234,7 +234,9 @@ extension TerminalToolRuntimeCoordinator {
       id: "file_preview.open",
       payload: ["path": .string(location.path)]
     )
-    let result = dispatchObservedAction(previewRequest, context: context)
+    let result = ToolOpenRuntime.$sourcePaneID.withValue(target.paneID) {
+      dispatchObservedAction(previewRequest, context: context)
+    }
     switch result {
     case .succeeded:
       return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo"))
