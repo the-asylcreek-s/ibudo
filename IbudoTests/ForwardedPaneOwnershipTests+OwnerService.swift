@@ -41,11 +41,14 @@ actor OwnerPaneService: ServerServiceTransport {
   private let reportsCWD: Bool
   private var heldFileSearchRoot: String?
   private var fileSearchCWD = "/srv/app"
+  private var capturedFileRoot: String?
   private var fileSearchCWDSequence: UInt64 = 0
   private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
   var isFileSearchPaused: Bool { !pausedFileSearches.isEmpty }
 
   func holdFileSearch(root: String) { heldFileSearchRoot = root }
+
+  func allowCapturedFileReads(root: String) { capturedFileRoot = root }
 
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
@@ -451,7 +454,7 @@ actor OwnerPaneService: ServerServiceTransport {
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
       if reportsCWD {
-        let searchRoot = nvimCWD ?? fileSearchCWD
+        let searchRoot = capturedFileRoot ?? nvimCWD ?? fileSearchCWD
         XCTAssertEqual(request["root"] as? String, searchRoot)
         XCTAssertTrue(path.hasPrefix(searchRoot + "/"))
       } else {

@@ -7,6 +7,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   let identity: ServerIdentity
   let session: SessionPersistenceTransport
   private let sshOwner: OwnerPaneService?
+  private let sshGit: GitOwnerFixture?
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
@@ -60,12 +61,13 @@ actor FilesOwnerFixture: ServerServiceTransport {
     replies: [SessionPersistenceTransport.Reply],
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
     files: [String: String] = [:], paused: Set<String> = [], failFirstSearch: Bool = false,
-    snippetTitle: String? = nil, sshOwner: OwnerPaneService? = nil
+    snippetTitle: String? = nil, sshOwner: OwnerPaneService? = nil, sshGit: GitOwnerFixture? = nil
   ) {
     self.identity = identity
     self.session = SessionPersistenceTransport(
       replies: replies, identity: identity, snippetTitle: snippetTitle)
     self.sshOwner = sshOwner
+    self.sshGit = sshGit
     self.files = files
     self.paused = paused
     self.failFirstSearch = failFirstSearch
@@ -117,6 +119,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
     requests.append(method)
     if method.hasPrefix("tools.open.") {
       return try await exchangeToolOpen(method, call: call)
+    }
+    if let sshGit, method == "server.info" || method.hasPrefix("ssh.git.") {
+      return try await sshGit.exchange(request, timeout: timeout)
     }
     if let sshOwner, method == "server.info" || method.hasPrefix("ssh.") {
       return try await sshOwner.exchange(request, timeout: timeout)

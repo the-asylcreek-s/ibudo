@@ -455,7 +455,9 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(fileRequests.contains("files.search"))
   }
 
-  private func nestedToolOwner(reportsCWD: Bool = false, otherSplit: Bool = false) throws -> (
+  func nestedToolOwner(
+    reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil
+  ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
@@ -484,7 +486,8 @@ extension ForwardedFilesOwnershipTests {
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows))]
         + (reportsCWD ? [.mutation("preview")] : []),
-      identity: identity, files: ["/repo/other.txt": "owner"], sshOwner: ssh)
+      identity: identity, files: ["/repo/other.txt": "owner"],
+      snippetTitle: git == nil ? nil : "SSH fixture", sshOwner: ssh, sshGit: git)
     return (owner, ssh, resource)
   }
 

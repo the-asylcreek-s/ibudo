@@ -362,11 +362,9 @@ final class ForwardedFilesRuntime {
     _ comment: ComposerSourceComment, location: RemoteFileLocation, tabID: WorkspaceTabID
   ) -> TerminalContextTarget? {
     guard let graph, supports(Self.previewMethods),
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains(where: {
-        $0.id == location.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == location.launchIdentity
-      }) == true,
-      let target = graph.liveSSHContext(paneID: location.sourcePaneContentID, tabID: tabID)?.contextTarget,
-      comment.matchesLiveRemoteTarget(target),
+      graph.workspaceStore.selectedTabStore.selectedTabID == tabID,
+      let live = sshPreviewTarget(location),
+      let target = comment.remoteTarget?.rebindingManagedSSHConnection(to: live),
       (try? graph.terminalRuntimeRegistry.captureRemoteResourceSource(target: target, root: location.rootPath)) != nil
     else { return nil }
     return target

@@ -3,6 +3,7 @@ import Foundation
 public enum GitFocusedRepoUnavailableReason: String, Sendable, Codable, Equatable, CaseIterable {
   case noTerminalContext = "no_terminal_context"
   case noLocalCWD = "no_local_cwd"
+  case noRemoteCWD = "no_remote_cwd"
   case remoteGitUnavailable = "remote_git_unavailable"
   case workspaceServerUnavailable = "workspace_server_unavailable"
   case pathMissing = "path_missing"

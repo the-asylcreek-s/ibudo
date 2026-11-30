@@ -16,6 +16,19 @@ public struct TerminalContextTarget: Codable, Sendable, Equatable {
   public let remoteTool: RemoteToolContextAddress?
   public let registrationGeneration: UInt64?
   public let localToolInstanceID: String?
+
+  public func rebindingManagedSSHConnection(to live: Self) -> Self? {
+    guard locality == .remote, live.locality == .remote, paneContentID == live.paneContentID,
+      let sessionID = remoteCapabilitySessionID, !sessionID.isEmpty,
+      sessionID == live.remoteCapabilitySessionID, let generation = live.remoteConnectionGeneration
+    else { return nil }
+    // A captured file keeps its root and tool provenance while viewers track their own generation.
+    return Self(
+      locality: locality, paneContentID: paneContentID, cwdSource: cwdSource, path: path,
+      remoteConnectionGeneration: generation, remoteCapabilitySessionID: sessionID,
+      remoteSession: remoteSession, remoteTool: remoteTool, registrationGeneration: registrationGeneration,
+      localToolInstanceID: localToolInstanceID)
+  }
 }
 
 extension ResolvedTerminalContextSnapshot {
