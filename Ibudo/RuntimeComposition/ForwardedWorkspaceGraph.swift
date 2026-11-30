@@ -314,7 +314,7 @@ final class ForwardedWorkspaceGraph {
         savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
         savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
       for pane in installed.insertedPanes {
-        terminalBootstrap.prepare(pane.content, in: pane.tabID)
+        terminalBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
       }
       observeComposerSelection()
       retryPendingTerminalNotifications()
@@ -901,7 +901,6 @@ final class ForwardedWorkspaceGraph {
     managedSSHWorkspaceID = next
     guard let next else { return }
     managedSSHResumeTask = Task { [weak self] in
-      await managed.waitForCancelledPreparations()
       guard !Task.isCancelled, let self, managedSSHWorkspaceID == next, servicesAvailable else {
         return
       }

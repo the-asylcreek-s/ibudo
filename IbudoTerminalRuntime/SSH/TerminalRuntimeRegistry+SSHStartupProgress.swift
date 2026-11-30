@@ -34,7 +34,7 @@ extension TerminalRuntimeRegistry {
   internal func attachSSHStartupCapability(
     for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration
   ) {
-    guard var progress = sshStartupProgressSnapshots[paneContentID] else { return }
+    guard var progress = sshStartupProgressSnapshots[paneContentID], !progress.isManaged else { return }
     sshStartupDeadlineTasks.removeValue(forKey: paneContentID)?.cancel()
     progress.attachCapabilityGeneration(generation)
     publishSSHStartupProgress(progress, reason: .capabilityRestarted)
@@ -98,7 +98,7 @@ extension TerminalRuntimeRegistry {
   internal func applySSHStartupEvent(
     _ event: SSHStartupEvent, for paneContentID: PaneContentID, at now: Date = Date()
   ) {
-    guard var progress = sshStartupProgressSnapshots[paneContentID] else { return }
+    guard var progress = sshStartupProgressSnapshots[paneContentID], !progress.isManaged else { return }
     let previous = progress
     progress.apply(
       event, processGeneration: progress.processGeneration,

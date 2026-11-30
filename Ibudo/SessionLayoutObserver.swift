@@ -90,7 +90,7 @@ extension IbudoRuntime {
           releaseDiffRuntime(for: pane.content.id)
         }
         for pane in installed.insertedPanes {
-          terminalRuntimeBootstrap.prepare(pane.content, in: pane.tabID)
+          terminalRuntimeBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
         }
         observeOwnerComposerTabs()
         terminalMetadataCoordinator.retryPendingNotifications()

@@ -146,13 +146,14 @@ extension CommandRoutingLaunchBootstrap {
             terminal: terminal,
             workspaceTabStore: workspaceTabStore
           )
-          if case .succeeded = result,
+          if terminal.bootstrap.managedSSHRuntime == nil, case .created = result,
             case .profile(let profileID, _, _) = identity
           {
             recordProfileLaunchAttempt(
               profileID: profileID,
               inputs: inputs.ssh
             )
+            return .succeeded
           }
           return result
         }
@@ -284,13 +285,15 @@ extension CommandRoutingLaunchBootstrap {
     switch surface.performAppendPaneContent(pane) {
     case .succeeded:
       creation.terminal.bootstrap.prepare(pane, in: creation.targetTabID)
+      creation.foundation.persistenceSchedulingReference.coordinator?
+        .connectCreatedSSHPane(pane, tabID: creation.targetTabID)
       _ = creation.foundation.runtimeReference.runtime?.focusPaneKeyboardOwner(
         pane.id,
         tabID: creation.targetTabID,
         context: creation.actionContext,
         reason: .paneFocusAction
       )
-      return .succeeded
+      return .created(pane.id)
     case .unavailable(let reason):
       return .unavailable(
         ActionUnavailable(reason: "SSH pane is unavailable.", diagnosticCode: reason))
@@ -311,6 +314,8 @@ extension CommandRoutingLaunchBootstrap {
         let pane = tab.paneContents.first(where: { $0.id == paneContentID })
       {
         creation.terminal.bootstrap.prepare(pane, in: tab.id)
+        creation.foundation.persistenceSchedulingReference.coordinator?
+          .connectCreatedSSHPane(pane, tabID: tab.id)
         _ = creation.foundation.runtimeReference.runtime?.focusPaneKeyboardOwner(
           paneContentID,
           tabID: creation.targetTabID,
@@ -318,7 +323,7 @@ extension CommandRoutingLaunchBootstrap {
           reason: .paneFocusAction
         )
       }
-      return .succeeded
+      return .created(paneContentID)
     case .tabNotFound:
       return .unavailable(
         ActionUnavailable(

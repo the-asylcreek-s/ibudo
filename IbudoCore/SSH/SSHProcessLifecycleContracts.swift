@@ -10,10 +10,14 @@ public enum SSHProcessState: String, Sendable, Codable, Equatable, CaseIterable 
 }
 
 public struct SSHProcessGeneration: Sendable, Equatable, Hashable {
-  private let value: UUID
+  private let value: String
 
   public init() {
-    self.value = UUID()
+    self.value = UUID().uuidString
+  }
+
+  public init(managed resource: ServerSSHConnectionResource) {
+    self.value = "\(resource.connectionID)/\(resource.generation)"
   }
 }
 
@@ -46,6 +50,13 @@ public struct SSHProcessLifecycleSnapshot: Sendable, Equatable {
 
   public init(generation: SSHProcessGeneration) {
     self.init(generation: generation, state: .notStarted)
+  }
+
+  public init(managed snapshot: ServerSSHConnectionSnapshot) {
+    self.init(
+      generation: SSHProcessGeneration(managed: snapshot.resource),
+      state: snapshot.processState,
+      exitDisposition: snapshot.exitCode.map { .exitStatus(Int32(clamping: $0)) })
   }
 
   fileprivate init(

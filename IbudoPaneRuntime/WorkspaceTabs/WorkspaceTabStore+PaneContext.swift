@@ -223,6 +223,7 @@ extension PaneContentRecord {
     if let live = previous.sshTerminalContext, var restored = sshTerminalContext {
       // SSH reports are viewer-local and never enter session rows.
       restored.reportedRemoteCWD = live.reportedRemoteCWD
+      restored.serverResource = live.serverResource
       restored.processState = live.processState
       restored.startupProgress = live.startupProgress
       restored.remoteConnectionGeneration = live.remoteConnectionGeneration

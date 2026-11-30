@@ -20,26 +20,23 @@ extension TerminalRuntimeClosePolicyTests {
     let localLaunches = adapter.prepareRequests.count
     let directSSHLaunches = adapter.sshPrepareRequests.count
     let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
-    let transport = ManagedSSHCloseUnavailableTransport()
-    let finished = expectation(description: "Restored connection failure published")
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: UUID().uuidString,
+      generation: UUID().uuidString, terminalID: "ssh-terminal", profileID: UUID().uuidString,
+      profileRevision: 1)
+    let transport = ManagedSSHObservationTransport(resource: resource, state: nil)
+    let finished = expectation(description: "Owner confirmed no binding")
     let managed = ManagedSSHConnectionRuntime(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
       registry: registry, workspaceStore: { runtime.workspaceStore },
-      persist: {
-        XCTFail("Restoration must not launch a replacement")
-        return false
-      },
       didUpdate: { pane, _ in
-        guard pane.sshTerminalContext?.processState == .launchFailed else { return }
-        finished.fulfill()
+        if pane.sshTerminalContext?.processState == .launchFailed { finished.fulfill() }
       })
-    managed.prepare(pane, in: "tab-1", isRestored: true, configuration: nil)
+    defer { managed.cancelPreparations() }
+    managed.prepare(pane, configuration: nil)
     await fulfillment(of: [finished], timeout: 2)
-    XCTAssertEqual(
-      registry.sshStartupProgress(for: "pane-1")?.phase,
-      .stopped(.connectionFailed))
-    let calls = await transport.calls
-    XCTAssertEqual(calls, 0)
+    let methods = await transport.methods
+    XCTAssertEqual(methods.filter { $0 != "changes.wait" }, ["server.info", "ssh.connections.list"])
     XCTAssertNil(registry.managedSSHResource(for: "pane-1"))
 
     XCTAssertEqual(adapter.prepareRequests.count, localLaunches)
@@ -385,7 +382,7 @@ extension TerminalRuntimeClosePolicyTests {
     runtime.terminalRuntimeBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
       registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      persist: { true }, didUpdate: { _, _ in })
+      didUpdate: { _, _ in }, supportsClose: false)
     let workspaceID = runtime.workspaceStore.selectedWorkspaceID
     let before = store.tabs
     let destroyedBefore = adapter.destroyedPaneContentIDs
@@ -393,12 +390,12 @@ extension TerminalRuntimeClosePolicyTests {
     guard case .failed = result else { return XCTFail("Expected unconfirmed close") }
     XCTAssertEqual(store.tabs.map(\.id), before.map(\.id))
     XCTAssertEqual(store.tabs.first?.layoutState, before.first?.layoutState)
-    XCTAssertEqual(store.tabs.first?.paneContents.first?.sshTerminalContext?.closePending, true)
+    XCTAssertEqual(store.tabs.first?.paneContents.first?.sshTerminalContext?.closePending, false)
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBefore)
     XCTAssertTrue(runtime.workspaceStore.workspaces.contains { $0.id == workspaceID })
     let afterFailedClose = store.tabs
     let callsBeforeQuit = await transport.calls
-    XCTAssertGreaterThan(callsBeforeQuit, 0)
+    XCTAssertEqual(callsBeforeQuit, 0)
     let quitAccepted = await runtime.applicationWillTerminate(confirmQuit: { true }).value
     XCTAssertTrue(quitAccepted)
     let callsAfterQuit = await transport.calls
@@ -407,7 +404,7 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(store.tabs, afterFailedClose)
   }
 
-  func testManagedSSHClosePersistsIntentBeforeOwnerContactAndKeepsOriginalReference() async throws {
+  func testManagedSSHCloseDoesNotCallOwnerBeforeLayoutCommit() async throws {
     for hasResource in [false, true] {
       let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
       try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
@@ -416,217 +413,46 @@ extension TerminalRuntimeClosePolicyTests {
       let resource = ServerSSHConnectionResource(
         owner: operation.owner, connectionID: UUID().uuidString, generation: UUID().uuidString,
         terminalID: "terminal", profileID: UUID().uuidString, profileRevision: 1)
-      XCTAssertTrue(
-        runtime.workspaceTabStore.updateSSHServerConnection(
-          resource: hasResource ? resource : nil, pending: hasResource ? nil : operation,
-          for: "pane-1"))
+      let store = runtime.workspaceTabStore
+      XCTAssertTrue(store.updateSSHServerConnection(
+        resource: hasResource ? resource : nil, pending: hasResource ? nil : operation, for: "pane-1"))
+      let before = store.tabs
       let transport = ManagedSSHCloseUnavailableTransport()
-      var persistedContext: SSHTerminalPaneContext?
       let managed = ManagedSSHConnectionRuntime(
         service: ServerSSHService(client: ServerServiceClient(transport: transport)),
         registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-        persist: {
-          persistedContext =
-            runtime.workspaceTabStore.selectedTab?.paneContents.first?
-            .sshTerminalContext
-          return true
-        }, didUpdate: { _, _ in })
-      do {
-        try await managed.close(paneIDs: ["pane-1"])
-        XCTFail("Expected unavailable owner")
-      } catch {}
+        didUpdate: { _, _ in XCTFail("Server state must not change before commit") })
+      try await managed.close(paneIDs: ["pane-1"])
       let calls = await transport.calls
-      XCTAssertGreaterThan(calls, 0)
-      XCTAssertEqual(persistedContext?.closePending, true)
-      XCTAssertEqual(persistedContext?.serverResource, hasResource ? resource : nil)
-      XCTAssertEqual(persistedContext?.pendingServerConnection, hasResource ? nil : operation)
-      XCTAssertEqual(
-        runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext,
-        persistedContext)
+      XCTAssertEqual(calls, 0)
+      XCTAssertEqual(store.tabs, before)
     }
   }
 
-  func testManagedSSHClosePersistenceFailureDoesNotContactOwner() async throws {
-    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let operation = ServerSSHPendingConnection(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
-    XCTAssertTrue(
-      runtime.workspaceTabStore.updateSSHServerConnection(
-        resource: nil, pending: operation, for: "pane-1"))
-    let before = runtime.workspaceTabStore.tabs
-    let transport = ManagedSSHCloseUnavailableTransport()
-    let managed = ManagedSSHConnectionRuntime(
-      service: ServerSSHService(client: ServerServiceClient(transport: transport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      persist: { false }, didUpdate: { _, _ in XCTFail("Unpersisted intent was published") })
-    do {
-      try await managed.close(paneIDs: ["pane-1"])
-      XCTFail("Expected persistence failure")
-    } catch {}
-    let calls = await transport.calls
-    XCTAssertEqual(calls, 0)
-    XCTAssertEqual(runtime.workspaceTabStore.tabs, before)
-  }
-
-  func testManagedSSHCloseWaitsForLayoutRejectionBeforeReturningFailure() async throws {
-    let sessionTransport = SessionPersistenceTransport(replies: [.conflict], pauseFirstSubmit: true)
+  func testRejectedManagedSSHRemovalLeavesOwnerUntouched() async throws {
+    let transport = SessionPersistenceTransport(replies: [.conflict], pauseFirstSubmit: true)
     let database = try StorageTestFixture.migratedDatabase()
     let writer = ServerSessionPersistence(
       service: ServerSessionService(
-        client: ServerServiceClient(transport: sessionTransport), identity: sessionTransport.identity),
+        client: ServerServiceClient(transport: transport), identity: transport.identity),
       revision: "first", owner: .local(clientDatabase: database))
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let ssh = ManagedSSHCloseUnavailableTransport()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/nonexistent/close-policy-ibudo-test.sock"),
-      configuration: nil, database: database, serverSessionPersistence: writer,
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter })
+      configuration: nil, database: database, sshService: ServerSSHService(client: .init(transport: ssh)),
+      serverSessionPersistence: writer,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let operation = ServerSSHPendingConnection(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
-    let store = runtime.workspaceTabStore
-    XCTAssertTrue(store.updateSSHServerConnection(resource: nil, pending: operation, for: "pane-1"))
-
-    let sshTransport = ManagedSSHCloseUnavailableTransport()
-    let managed = ManagedSSHConnectionRuntime(
-      service: ServerSSHService(client: ServerServiceClient(transport: sshTransport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      persist: {
-        await runtime.sessionPersistenceCoordinator?.writeNowAndWait(reason: "ssh.connection") == true
-      },
-      didUpdate: { _, _ in XCTFail("Unpersisted intent was published") })
-
-    let close = Task { try await managed.close(paneIDs: ["pane-1"]) }
-    await sessionTransport.waitForFirstSubmit()
-    let before = await sshTransport.calls
-    XCTAssertEqual(before, 0)
-    await sessionTransport.resumeFirstSubmit()
-    do {
-      try await close.value
-      XCTFail("Expected the rejected save to prevent close")
-    } catch ManagedSSHConnectionRuntime.CloseFailure.persistenceUnavailable {}
-    let after = await sshTransport.calls
-    XCTAssertEqual(after, 0)
+    let coordinator = try XCTUnwrap(runtime.sessionPersistenceCoordinator)
+    let save = Task { await coordinator.writeNowAndWait(reason: "pane.close") }
+    await transport.waitForFirstSubmit()
+    let before = await ssh.calls
+    await transport.resumeFirstSubmit()
+    let saved = await save.value
+    let after = await ssh.calls
+    XCTAssertFalse(saved)
+    XCTAssertEqual(after, before)
     XCTAssertTrue(writer.failed)
-    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending, false)
-    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.pendingServerConnection, operation)
-  }
-
-  func testRestoredPendingManagedSSHCloseResumesReleaseWithoutAttaching() async throws {
-    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let operation = ServerSSHPendingConnection(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
-    let store = runtime.workspaceTabStore
-    XCTAssertTrue(store.updateSSHServerConnection(resource: nil, pending: operation, for: "pane-1"))
-    XCTAssertTrue(store.updateSSHClosePending(true, for: "pane-1"))
-    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    let transport = ManagedSSHPendingCloseRestoreTransport(operation: operation)
-    let finished = expectation(description: "Restored close acknowledged")
-    let managed = ManagedSSHConnectionRuntime(
-      service: ServerSSHService(client: ServerServiceClient(transport: transport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      persist: {
-        XCTFail("Restoration must use the persisted operation")
-        return false
-      },
-      didUpdate: { pane, _ in
-        XCTAssertEqual(pane.sshTerminalContext?.processState, .exited)
-        finished.fulfill()
-      })
-    managed.prepare(pane, in: "tab-1", isRestored: true, configuration: nil)
-    await fulfillment(of: [finished], timeout: 2)
-    let methods = await transport.methods
-    XCTAssertEqual(methods.filter { $0 == "ssh.connections.operation" }.count, 1)
-    XCTAssertEqual(methods.filter { $0 == "ssh.exchange.release" }.count, 1)
-    XCTAssertFalse(methods.contains("ssh.connections.read"))
-    XCTAssertFalse(methods.contains("ssh.exchange.begin"))
-    XCTAssertNil(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"))
-    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending, true)
-  }
-
-  func testRestoredManagedSSHResourceCloseDoesNotReadOrAttachAfterUncertainClose() async throws {
-    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let resource = ServerSSHConnectionResource(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: UUID().uuidString,
-      generation: UUID().uuidString, terminalID: "terminal", profileID: UUID().uuidString,
-      profileRevision: 1)
-    let store = runtime.workspaceTabStore
-    XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: "pane-1"))
-    XCTAssertTrue(store.updateSSHClosePending(true, for: "pane-1"))
-    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    let transport = ManagedSSHPendingCloseRestoreTransport(operation: nil)
-    let finished = expectation(description: "Uncertain restored close remains visible")
-    let managed = ManagedSSHConnectionRuntime(
-      service: ServerSSHService(client: ServerServiceClient(transport: transport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      persist: {
-        XCTFail("Restoration must use the persisted resource")
-        return false
-      },
-      didUpdate: { pane, _ in
-        XCTAssertEqual(pane.sshTerminalContext?.processState, .launchFailed)
-        finished.fulfill()
-      })
-    managed.prepare(pane, in: "tab-1", isRestored: true, configuration: nil)
-    await fulfillment(of: [finished], timeout: 2)
-    let methods = await transport.methods
-    XCTAssertTrue(methods.contains("ssh.exchange.begin"))
-    XCTAssertFalse(methods.contains("ssh.connections.read"))
-    XCTAssertNil(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"))
-    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending, true)
-    XCTAssertEqual(
-      store.selectedTab?.paneContents.first?.sshTerminalContext?.serverResource, resource)
-  }
-
-  func testManagedSSHCloseDuringReceiptReleaseCannotAttachLate() async throws {
-    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
-    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    runtime.terminalRuntimeRegistry.destroy("pane-1")
-    let store = runtime.workspaceTabStore
-    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    guard case .profile(let profileID, let revision, _) = pane.sshTerminalContext?.launchIdentity
-    else { return XCTFail("Expected profile identity") }
-    let operation = ServerSSHPendingConnection(
-      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
-    let connectionID = UUID().uuidString
-    let resource = ServerSSHConnectionResource(
-      owner: operation.owner, connectionID: connectionID, generation: UUID().uuidString,
-      terminalID: "ssh-\(connectionID)", profileID: profileID.uuidString,
-      profileRevision: revision.rawValue, operationID: operation.operationID)
-    XCTAssertTrue(store.updateSSHServerConnection(resource: nil, pending: operation, for: "pane-1"))
-    let restoredPane = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    let transport = ManagedSSHBlockedReceiptReleaseTransport(
-      resource: resource, operation: operation)
-    let intentPersisted = expectation(description: "Close intent persisted during release")
-    let managed = ManagedSSHConnectionRuntime(
-      service: ServerSSHService(client: ServerServiceClient(transport: transport)),
-      registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      persist: {
-        if store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending == true {
-          intentPersisted.fulfill()
-        }
-        return true
-      }, didUpdate: { _, _ in })
-    managed.prepare(restoredPane, in: "tab-1", isRestored: true, configuration: nil)
-    await transport.waitForRelease()
-    let close = Task { try await managed.close(paneIDs: ["pane-1"]) }
-    await fulfillment(of: [intentPersisted], timeout: 2)
-    await transport.finishRelease()
-    do {
-      try await close.value
-      XCTFail("Expected unavailable owner close")
-    } catch {}
-    XCTAssertNotEqual(
-      runtime.terminalRuntimeRegistry.sshStartupProgress(for: "pane-1")?.phase,
-      .stopped(.remoteServicesUnavailable(nil)))
-    XCTAssertNotEqual(
-      store.selectedTab?.paneContents.first?.sshTerminalContext?.processState, .launchFailed)
-    XCTAssertNil(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"))
-    XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending, true)
-    XCTAssertEqual(
-      store.selectedTab?.paneContents.first?.sshTerminalContext?.serverResource, resource)
   }
 }
 
@@ -636,97 +462,5 @@ private actor ManagedSSHCloseUnavailableTransport: ServerServiceTransport {
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     calls += 1
     throw URLError(.networkConnectionLost)
-  }
-}
-
-private actor ManagedSSHPendingCloseRestoreTransport: ServerServiceTransport {
-  let operation: ServerSSHPendingConnection?
-  var methods: [String] = []
-
-  init(operation: ServerSSHPendingConnection?) { self.operation = operation }
-
-  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
-    let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
-    let call = try XCTUnwrap(envelope["service"] as? [String: Any])
-    let method = try XCTUnwrap(call["method"] as? String)
-    methods.append(method)
-    var reply: [String: Any] = [
-      "version": 1, "id": try XCTUnwrap(call["id"] as? String),
-      "identity": ["serverID": "owner", "epoch": "epoch"], "revision": 0,
-    ]
-    if method == "server.info" {
-      reply["result"] = ["hostname": "owner", "home": "/owner", "os": "darwin", "methods": []]
-    } else if method == "ssh.connections.operation" {
-      reply["error"] = ["code": "missing_connection", "message": "Missing"]
-    } else if let operation {
-      XCTAssertTrue(["ssh.exchange.status", "ssh.exchange.release"].contains(method))
-      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
-      XCTAssertEqual(payload["id"] as? String, operation.operationID)
-      reply["result"] = [
-        "id": operation.operationID, "state": "staging", "received": 2, "size": 2, "revision": 0,
-      ]
-    } else {
-      XCTAssertEqual(method, "ssh.exchange.begin")
-      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
-      XCTAssertEqual(payload["method"] as? String, "ssh.close")
-      throw URLError(.networkConnectionLost)
-    }
-    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
-  }
-}
-
-private actor ManagedSSHBlockedReceiptReleaseTransport: ServerServiceTransport {
-  let resource: ServerSSHConnectionResource
-  let operation: ServerSSHPendingConnection
-  private var releaseStarted = false
-  private var releaseObserver: CheckedContinuation<Void, Never>?
-  private var releaseContinuation: CheckedContinuation<Void, Never>?
-
-  init(resource: ServerSSHConnectionResource, operation: ServerSSHPendingConnection) {
-    self.resource = resource
-    self.operation = operation
-  }
-
-  func waitForRelease() async {
-    if releaseStarted { return }
-    await withCheckedContinuation { releaseObserver = $0 }
-  }
-
-  func finishRelease() {
-    releaseContinuation?.resume()
-    releaseContinuation = nil
-  }
-
-  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
-    let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
-    let call = try XCTUnwrap(envelope["service"] as? [String: Any])
-    let method = try XCTUnwrap(call["method"] as? String)
-    let result: [String: Any]
-    switch method {
-    case "server.info":
-      result = ["hostname": "owner", "home": "/owner", "os": "darwin", "methods": []]
-    case "ssh.connections.operation":
-      let encodedResource = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
-      result = ["resource": encodedResource, "state": "connected", "closed": false]
-    case "ssh.exchange.release":
-      releaseStarted = true
-      releaseObserver?.resume()
-      releaseObserver = nil
-      await withCheckedContinuation { releaseContinuation = $0 }
-      result = [
-        "id": operation.operationID, "state": "completed", "received": 2, "size": 2,
-        "revision": 0,
-      ]
-    default:
-      XCTAssertEqual(method, "ssh.exchange.begin")
-      throw URLError(.networkConnectionLost)
-    }
-    return try JSONSerialization.data(withJSONObject: [
-      "type": "service",
-      "service": [
-        "version": 1, "id": try XCTUnwrap(call["id"] as? String),
-        "identity": ["serverID": "owner", "epoch": "epoch"], "revision": 0, "result": result,
-      ],
-    ])
   }
 }

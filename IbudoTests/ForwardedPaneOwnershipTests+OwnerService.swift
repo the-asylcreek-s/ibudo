@@ -35,6 +35,21 @@ actor OwnerPaneService: ServerServiceTransport {
   private var connections: [String: ServerSSHConnectionResource] = [:]
   private(set) var closedConnectionIDs: Set<String> = []
   private var simulatedClose = false
+  private var sshRevision: UInt64 = 1
+  private var paneBindings: [String: ServerSSHConnectionResource] = [:]
+  private var connectionState = "connected"
+  private var helperState = "ready"
+  private var milestones: [String] = []
+  private var holdReconnectProgress = false
+
+  func driveReconnectProgress() { holdReconnectProgress = true }
+
+  func publishSSH(state: String, helper: String = "ready", milestones: [String]) {
+    connectionState = state
+    helperState = helper
+    self.milestones = milestones
+    sshRevision += 1
+  }
   /// Set by `ssh.connect`, as the owner records the profile's launch.
   private var lastLaunchAttemptAt: Date?
   private let readyHelper: Bool
@@ -58,6 +73,7 @@ actor OwnerPaneService: ServerServiceTransport {
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
     fileSearchCWDSequence += 1
+    sshRevision += 1
   }
 
   func resumeFileSearch() {
@@ -75,7 +91,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var uploads: [String] = []
   private(set) var completedUploads: [Data] = []
   private let uploadID = "ffe71f9d-f67f-468a-8d99-4d577aacf454"
-  static let helperID = "owner-copy-helper"
+  static let helperID = "89113c31-b83b-4448-bd93-2cc652b6d084"
   private var helperID = OwnerPaneService.helperID
   private var toolSnapshot: RemoteToolSnapshotEvent?
   private(set) var toolActions: [RemoteToolActionRequest] = []
@@ -83,6 +99,7 @@ actor OwnerPaneService: ServerServiceTransport {
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
     helperID = snapshot.address.remoteCapabilitySessionID
     toolSnapshot = snapshot
+    sshRevision += 1
   }
   private let pauseCloseReply: Bool
   private let liveLayout: Bool
@@ -107,6 +124,9 @@ actor OwnerPaneService: ServerServiceTransport {
       let persisted = Self.persistedResource(owner: identity)
       connection = persisted
       connections[persisted.connectionID] = persisted
+      if let pane = rows.paneTabs.first(where: { $0.kind == "sshTerminal" }) {
+        paneBindings[pane.id] = persisted
+      }
     }
     self.omittedMethods = omittedMethods
     self.pauseCloseReply = pauseCloseReply
@@ -131,6 +151,7 @@ actor OwnerPaneService: ServerServiceTransport {
   func simulateClosedConnection() {
     closed += 1
     simulatedClose = true
+    sshRevision += 1
   }
 
   func resumeCloseReply() {
@@ -144,10 +165,10 @@ actor OwnerPaneService: ServerServiceTransport {
       "sessionLayoutCleanup": liveLayout,
       "methods": Array(
         ServerSessionService.methods.union([
-          "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation",
+          "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.connections.list",
           "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit",
           "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-          "ssh.tools.read", "ssh.connect", "ssh.close",
+          "ssh.tools.read", "ssh.connect", "ssh.reconnect", "ssh.close", "changes.wait",
         ])),
     ]
   }
@@ -195,6 +216,17 @@ actor OwnerPaneService: ServerServiceTransport {
       while activityRevision == after { try await Task.sleep(for: .milliseconds(10)) }
       return try serviceResponse(call, owner: identity, result: [:], revision: activityRevision)
     }
+    if method == "changes.wait", payload["domains"] as? [String] == ["sshConnections"] {
+      let after = try XCTUnwrap(payload["after"] as? UInt64)
+      while sshRevision == after { try await Task.sleep(for: .milliseconds(10)) }
+      return try serviceResponse(call, owner: identity, result: [:], revision: sshRevision)
+    }
+    if method == "ssh.connections.list" {
+      connectionReads += 1
+      return try serviceResponse(call, owner: identity, result: [
+        "connections": paneBindings.values.map { try snapshot(of: $0) },
+      ], revision: sshRevision)
+    }
     if method.hasPrefix("session.") || method == "changes.wait" {
       return try await layout.exchange(request, timeout: timeout)
     }
@@ -222,6 +254,16 @@ actor OwnerPaneService: ServerServiceTransport {
         call["identity"] as? [String: String],
         ["serverID": identity.serverID, "epoch": identity.epoch])
       switch method {
+      case "ssh.reconnect":
+        let paneID = try XCTUnwrap(payload["paneID"] as? String)
+        let old = try XCTUnwrap(paneBindings[paneID])
+        XCTAssertEqual(payload["expectedGeneration"] as? String, old.generation)
+        XCTAssertTrue(simulatedClose || ["failed", "lost", "disconnected"].contains(connectionState))
+        closedConnectionIDs.insert(old.connectionID)
+        simulatedClose = false
+        connectionState = holdReconnectProgress ? "accepted" : "connected"
+        milestones = ["connecting"]
+        result = try createSSHConnection(paneID: paneID, operationID: nil)
       case "ssh.connections.read":
         connectionReads += 1
         result = try snapshot(of: knownConnection(payload))
@@ -243,6 +285,7 @@ actor OwnerPaneService: ServerServiceTransport {
         operations[id] = operation
         result = receipt(id, operation)
       default:
+        guard method.hasPrefix("ssh.exchange.") else { throw ServerServiceError.unsupported }
         let id = try XCTUnwrap(payload["id"] as? String)
         var operation = try XCTUnwrap(operations[id])
         switch method {
@@ -254,11 +297,10 @@ actor OwnerPaneService: ServerServiceTransport {
           result = receipt(id, operation)
         case "ssh.exchange.submit":
           if operation.method == "ssh.connect" {
-            let saved = await layout.submissions.last?.snapshot?.paneTabs
-            XCTAssertTrue(
-              saved?.contains {
-                $0.payload.contains("pendingServerConnection") && $0.payload.contains(id)
-              } == true)
+            let input = try jsonObject(operation.input)
+            let paneID = try XCTUnwrap(input["paneID"] as? String)
+            let saved = await layout.submissions.last(where: { $0.snapshot != nil })?.snapshot?.paneTabs
+            XCTAssertTrue(saved?.contains { $0.id == paneID && !$0.payload.contains("serverResource") } == true)
           }
           operation.output = try submit(id, operation)
           operations[id] = operation
@@ -338,19 +380,8 @@ actor OwnerPaneService: ServerServiceTransport {
       XCTAssertEqual(input["expectedRevision"] as? Int, 1)
       XCTAssertNil(input["environment"])
       XCTAssertNil(input["executable"])
-      connected += 1
-      lastLaunchAttemptAt = Date()
-      // The first connection keeps the fixed IDs other tests assert; later ones are distinct.
-      let connectionID = connected == 1 ? Self.connectionID : UUID().uuidString
-      let created = ServerSSHConnectionResource(
-        owner: identity, connectionID: connectionID,
-        generation: connected == 1 ? Self.generation : UUID().uuidString,
-        terminalID: "ssh-\(connectionID)", profileID: Self.profileID.uuidString,
-        profileRevision: 1,
-        operationID: id)
-      connection = created
-      connections[connectionID] = created
-      return try JSONSerialization.data(withJSONObject: snapshot(of: created))
+      let paneID = try XCTUnwrap(input["paneID"] as? String)
+      return try JSONSerialization.data(withJSONObject: createSSHConnection(paneID: paneID, operationID: id))
     case "ssh.close":
       let target = try knownConnection(input)
       closed += 1
@@ -359,6 +390,22 @@ actor OwnerPaneService: ServerServiceTransport {
     default:
       throw ServerServiceError.unsupported
     }
+  }
+
+  private func createSSHConnection(paneID: String, operationID: String?) throws -> [String: Any] {
+    connected += 1
+    sshRevision += 1
+    lastLaunchAttemptAt = Date()
+    let connectionID = connected == 1 ? Self.connectionID : UUID().uuidString
+    let created = ServerSSHConnectionResource(
+      owner: identity, connectionID: connectionID,
+      generation: connected == 1 ? Self.generation : UUID().uuidString,
+      terminalID: "ssh-\(connectionID)", profileID: Self.profileID.uuidString,
+      profileRevision: 1, operationID: operationID)
+    connection = created
+    connections[connectionID] = created
+    paneBindings[paneID] = created
+    return try snapshot(of: created)
   }
 
   private func knownConnection(_ payload: [String: Any]) throws -> ServerSSHConnectionResource {
@@ -371,11 +418,17 @@ actor OwnerPaneService: ServerServiceTransport {
     let isClosed = simulatedClose || closedConnectionIDs.contains(resource.connectionID)
     var value: [String: Any] = [
       "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource)),
-      "state": isClosed ? "disconnected" : "connected", "closed": isClosed,
+      "state": isClosed ? "disconnected" : connectionState,
+      "closed": closedConnectionIDs.contains(resource.connectionID),
+      "startupMilestones": milestones,
     ]
-    if readyHelper || reportsCWD {
+    if let paneID = paneBindings.first(where: { $0.value == resource })?.key {
+      value["paneID"] = paneID
+    }
+    if connectionState == "failed" { value["error"] = "process_exited" }
+    if connectionState == "connected", readyHelper || reportsCWD {
       var helper: [String: Any] = [
-        "generation": "helper-generation", "sessionID": helperID, "state": "ready",
+        "generation": "helper-generation", "sessionID": helperID, "state": helperState,
         "capabilities": ["control", "filesystem.transport"],
       ]
       if reportsCWD {

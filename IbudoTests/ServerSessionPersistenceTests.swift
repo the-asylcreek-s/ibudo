@@ -567,6 +567,11 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var sessionBeginFailures: [String: ServerServiceError] = [:]
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
+  private var sharedLayout: (String, ServerSessionSnapshot)?
+
+  func shareLayout(_ snapshot: ServerSessionSnapshot, revision: String) {
+    sharedLayout = (revision, snapshot)
+  }
   private var loseReplaceReply = false
   private(set) var committedTerminalRemovals: [String] = []
   private(set) var recoveredReplaces = 0
@@ -781,8 +786,27 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           waitingForSubmit = nil
         }
       }
-      let reply = try XCTUnwrap(replies.first)
-      replies.removeFirst()
+      let reply: Reply
+      if let (base, current) = sharedLayout {
+        if exchange.method == "read" {
+          reply = .layout(base, current, resetCounter: 0)
+        } else if let snapshot {
+          if body["expectedSessionRevision"] as? String == base {
+            let committed = "shared-\(revision + 1)"
+            sharedLayout = (committed, snapshot)
+            revision += 1
+            finishWait()
+            reply = .mutation(committed)
+          } else {
+            reply = .conflict
+          }
+        } else {
+          throw ServerServiceError.unsupported
+        }
+      } else {
+        reply = try XCTUnwrap(replies.first)
+        replies.removeFirst()
+      }
       if publishOwnWrite, case .mutation(let committed, _) = reply, let snapshot {
         publishOwnWrite = false
         publishLayout(.layout(committed, snapshot, resetCounter: 0))

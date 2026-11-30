@@ -4,8 +4,8 @@ public struct SSHCapabilityConnectionGeneration: Codable, Sendable, Equatable, H
   private let value: UUID
   private let lifecycle: Lifecycle
 
-  public init() {
-    self.value = UUID()
+  public init(id: UUID = UUID()) {
+    self.value = id
     lifecycle = Lifecycle()
   }
 

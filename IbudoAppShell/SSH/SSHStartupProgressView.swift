@@ -30,7 +30,7 @@ public struct SSHStartupProgressView: View {
         }
         Text(title).lineLimit(1).help(title)
         Spacer(minLength: 4)
-        if let progress, !openingConnection {
+        if let progress, !progress.isManaged, !openingConnection {
           if progress.settledAt == nil {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
               elapsed(progress, at: timeline.date)
@@ -52,7 +52,10 @@ public struct SSHStartupProgressView: View {
             Label(status.title, systemImage: status.symbol).foregroundStyle(.secondary)
           }
           Text(guidance).fixedSize(horizontal: false, vertical: true)
-          if !connectionIsOver {
+          if let error = progress?.serverError {
+            Text(error).foregroundStyle(.secondary)
+          }
+          if progress?.isManaged != true, !connectionIsOver {
             HStack(spacing: 8) {
               reconnectButton
               Text("Replaces this terminal with a fresh connection.")
@@ -78,7 +81,8 @@ public struct SSHStartupProgressView: View {
 
   /// The SSH process itself is gone, so Reconnect is the next step rather than a detail.
   private var connectionIsOver: Bool {
-    switch progress?.phase {
+    if let progress, progress.isManaged { return progress.canReconnect }
+    return switch progress?.phase {
     case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionCancelled): true
     default: false
     }
@@ -94,16 +98,16 @@ public struct SSHStartupProgressView: View {
       }
     }
     .disabled(openingConnection)
-    .help("Close this terminal and open a fresh connection to this saved profile.")
+    .help("Reconnect this SSH pane to its saved profile.")
   }
 
   private var title: String {
-    if openingConnection { return "Connecting to \(profileLabel)…" }
+    if openingConnection && progress?.isManaged != true { return "Connecting to \(profileLabel)…" }
     guard let progress else { return "Connection not started" }
     switch progress.phase {
     case .running(.connecting): return "Connecting to \(profileLabel)…"
     case .running(let stage): return stage.title
-    case .ready: return "Ready"
+    case .ready: return progress.isManaged ? "Connected" : "Ready"
     case .directoryTrackingInactive:
       return progress.hasReportedDirectory
         ? "Directory tracking is unavailable" : "Directory tracking hasn’t started"
@@ -149,6 +153,7 @@ extension SSHStartupStage {
     case .checkingEnvironment: "Checking remote environment…"
     case .installingIntegration: "Installing/updating Ibudo integration…"
     case .startingServices: "Starting remote services…"
+    case .helperReady: "Remote helper ready"
     case .enablingDirectoryTracking: "Enabling directory tracking…"
     }
   }
@@ -162,6 +167,7 @@ extension SSHStartupStage {
     case .checkingEnvironment: "Remote environment checked"
     case .installingIntegration: "Shell integration ready"
     case .startingServices: "Remote services started"
+    case .helperReady: "Remote helper ready"
     case .enablingDirectoryTracking: "Directory tracking enabled"
     }
   }

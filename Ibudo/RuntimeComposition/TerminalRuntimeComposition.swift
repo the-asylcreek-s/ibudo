@@ -100,11 +100,6 @@ extension TerminalRuntimeBootstrap {
       launchAssembly.bootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
         service: service, registry: launchAssembly.registryAssembly.registry,
         workspaceStore: { workspaceStoreReference.resolved() },
-        persist: {
-          await foundation.persistenceSchedulingReference.coordinator?
-            .writeNowAndWait(reason: "ssh.connection")
-            == true
-        },
         didUpdate: { pane, tabID in
           inputs.ssh.refreshProfiles()
           foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)

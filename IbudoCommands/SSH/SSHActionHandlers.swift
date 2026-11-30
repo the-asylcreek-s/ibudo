@@ -3,6 +3,7 @@ import IbudoCore
 
 public enum SSHPaneCreationResult: Equatable, Sendable {
   case succeeded
+  case created(PaneContentID)
   case unavailable(ActionUnavailable)
   case failed(ActionDispatchFailure)
 }
@@ -179,6 +180,9 @@ public struct SSHActionHandlers: Sendable {
       switch MainActor.assumeIsolated({ createPaneIdentity(identity, context) }) {
       case .succeeded:
         return Self.succeeded(request.id)
+      case .created(let paneID):
+        return .succeeded(ActionDispatchReceipt(
+          actionID: request.id, details: ["pane_id": .string(paneID.rawValue)]))
       case .unavailable(let unavailable):
         return .unavailable(unavailable)
       case .failed(let failure):

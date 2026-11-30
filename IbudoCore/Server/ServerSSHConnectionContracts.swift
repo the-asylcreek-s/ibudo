@@ -29,6 +29,12 @@ public struct ServerSSHConnectionSnapshot: Decodable, Sendable {
     case accepted, starting, authenticating, connected, disconnecting, disconnected, failed, lost
   }
 
+  public enum StartupMilestone: String, Decodable, Sendable {
+    case connecting, authenticating, helperStarting, helperReady, connected
+  }
+
+  public let paneID: String?
+  public let startupMilestones: [StartupMilestone]?
   public let resource: ServerSSHConnectionResource
   public let state: State
   public let closed: Bool
@@ -37,6 +43,20 @@ public struct ServerSSHConnectionSnapshot: Decodable, Sendable {
   public let exitCode: Int?
   public let startedAt: Int64?
   public let endedAt: Int64?
+
+  public var processState: SSHProcessState {
+    switch state {
+    case .accepted, .starting, .authenticating: .launching
+    case .connected: .running
+    case .disconnecting: .cancelled
+    case .disconnected, .lost: .exited
+    case .failed: .launchFailed
+    }
+  }
+
+  public var isDown: Bool {
+    state == .failed || state == .lost || state == .disconnected
+  }
 }
 
 public struct ServerSSHHelperSnapshot: Decodable, Sendable {

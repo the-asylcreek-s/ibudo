@@ -301,7 +301,7 @@ final class LocalServerTerminalSession {
   }
 
   func terminate() {
-    // Managed connection teardown is an explicit service operation owned by its coordinator.
+    // A committed layout removal retires the managed connection on the server.
     guard managedResource == nil else {
       retire()
       return

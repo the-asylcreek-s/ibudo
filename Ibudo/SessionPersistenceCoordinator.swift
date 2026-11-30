@@ -247,6 +247,8 @@ final class SessionPersistenceCoordinator {
     }
   }
 
+  var didCommitSSHPaneCreation: ((PaneContentRecord, WorkspaceTabID) -> Void)?
+
   func replaysLayoutAction(_ id: ActionID) -> Bool {
     serverSessionPersistence?.canReplayActions == true
       && SessionLayoutActionReplay.supports(id)
@@ -278,14 +280,15 @@ final class SessionPersistenceCoordinator {
     let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
     let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
-      guard let self, case .succeeded = result,
+      guard let self, case .succeeded(let receipt) = result,
         let snapshot = captureSnapshot(reason: request.id.rawValue)
       else {
         onComplete?(result, false)
         return
       }
       var replayRequest = SessionLayoutActionReplay.addCreationIDs(
-        to: request, previousPanes: previousPanes, store: workspaceStore)
+        to: request, receipt: receipt, previousPanes: previousPanes, store: workspaceStore)
+      let sshCreation = SessionLayoutActionReplay.createdSSHPane(replayRequest, store: workspaceStore)
       if acknowledgedClose, confirmed != nil {
         var payload = replayRequest.payload
         payload["managed_close_acknowledged"] = .bool(true)
@@ -333,7 +336,11 @@ final class SessionPersistenceCoordinator {
         let replay = Self.$replayRequest.withValue(replayRequest) {
           Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
             withActionMediatedObservationSuppression(for: dispatchRequest) {
-              perform(dispatchRequest, dispatchContext)
+              if let (pane, tabID) = sshCreation {
+                return SessionLayoutActionReplay.replaySSHCreation(
+                  pane, tabID: tabID, store: workspaceStore, surfaceForTab: surfaceForTab)
+              }
+              return perform(dispatchRequest, dispatchContext)
             }
           }
         }
@@ -353,7 +360,9 @@ final class SessionPersistenceCoordinator {
       })
       let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] writeResult in
         switch writeResult {
-        case .success: onComplete?(result, true)
+        case .success:
+          if let (pane, tabID) = sshCreation { self?.didCommitSSHPaneCreation?(pane, tabID) }
+          onComplete?(result, true)
         case .failure: onComplete?(result, false)
         }
         guard case .failure(ServerServiceError.remote(let code, let message)) = writeResult,

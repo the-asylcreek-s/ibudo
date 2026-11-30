@@ -9,6 +9,7 @@ public enum SSHStartupDiagnosticPhase: String, CaseIterable, Sendable {
   case checkingEnvironment = "checking_environment"
   case installingIntegration = "installing_integration"
   case startingServices = "starting_services"
+  case helperReady = "helper_ready"
   case enablingDirectoryTracking = "enabling_directory_tracking"
   case ready
   case directoryTrackingInactive = "directory_tracking_inactive"
@@ -23,6 +24,7 @@ public enum SSHStartupDiagnosticPhase: String, CaseIterable, Sendable {
     case .running(.checkingEnvironment): self = .checkingEnvironment
     case .running(.installingIntegration): self = .installingIntegration
     case .running(.startingServices): self = .startingServices
+    case .running(.helperReady): self = .helperReady
     case .running(.enablingDirectoryTracking): self = .enablingDirectoryTracking
     case .ready: self = .ready
     case .directoryTrackingInactive: self = .directoryTrackingInactive
@@ -83,22 +85,26 @@ public struct SSHStartupDiagnostic: Equatable, Sendable {
   public static let maximumElapsedMilliseconds = 300_000
   public let phase: SSHStartupDiagnosticPhase
   public let reason: SSHStartupDiagnosticReason
-  public let elapsedMilliseconds: Int
+  public let elapsedMilliseconds: Int?
 
   init(progress: SSHStartupProgress, reason: SSHStartupDiagnosticReason, at now: Date) {
     phase = SSHStartupDiagnosticPhase(progress.phase)
     self.reason = reason
-    let elapsed = now.timeIntervalSince(progress.startedAt) * 1_000
-    elapsedMilliseconds =
-      elapsed.isFinite
-      ? Int(min(max(elapsed, 0), Double(Self.maximumElapsedMilliseconds))) : 0
+    if progress.isManaged {
+      elapsedMilliseconds = nil
+    } else {
+      let elapsed = now.timeIntervalSince(progress.startedAt) * 1_000
+      elapsedMilliseconds = elapsed.isFinite
+        ? Int(min(max(elapsed, 0), Double(Self.maximumElapsedMilliseconds))) : 0
+    }
   }
 
   var traceAttributes: [String: String] {
-    [
+    var attributes = [
       "ssh_startup_phase": phase.rawValue,
       "ssh_startup_reason": reason.rawValue,
-      "ssh_startup_elapsed_ms": String(elapsedMilliseconds),
     ]
+    if let elapsedMilliseconds { attributes["ssh_startup_elapsed_ms"] = String(elapsedMilliseconds) }
+    return attributes
   }
 }

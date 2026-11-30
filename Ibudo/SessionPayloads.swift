@@ -447,9 +447,6 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encodeIfPresent(serverResource, forKey: .serverResource)
-    try container.encodeIfPresent(pendingServerConnection, forKey: .pendingServerConnection)
-    if closePending { try container.encode(true, forKey: .closePending) }
     try container.encode(launchIdentity, forKey: .launchIdentity)
     try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
     try container.encodeIfPresent(requestedRemoteCWD, forKey: .requestedRemoteCWD)

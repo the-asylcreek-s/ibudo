@@ -25,54 +25,44 @@ struct ManagedSSHCopyInventory {
 
   func endpoints() async throws -> [Endpoint] {
     try validateOwner()
-    let panes = workspaceStore.workspaces.lazy.flatMap { $0.tabStore.tabs }.flatMap(\.paneContents)
-    let candidates = panes.compactMap {
-      pane -> (PaneContentID, String, ServerSSHConnectionResource)? in
-      guard let context = Self.managedContext(pane), let resource = context.serverResource
-      else { return nil }
-      return (pane.id, context.resolvedDisplayLabel, resource)
-    }
-    guard !candidates.isEmpty else { return [] }
+    guard workspaceStore.workspaces.contains(where: {
+      $0.tabStore.tabs.contains { $0.paneContents.contains { $0.kind == .sshTerminal } }
+    }) else { return [] }
     let owner = try await currentOwner()
+    let listing = try await service.connections()
+    try validateOwner()
     var endpoints: [Endpoint] = []
-    // Ended or replaced sessions cannot copy, so they are not endpoints.
-    for (paneID, label, resource) in candidates where resource.owner == owner {
-      let snapshot = try? await service.connection(resource)
-      try validateOwner()
-      guard Self.references(resource, for: paneID, in: workspaceStore),
-        let snapshot, Self.isLive(snapshot)
+    for snapshot in listing.value where snapshot.resource.owner == owner && Self.isLive(snapshot) {
+      guard let paneID = snapshot.paneID.map({ PaneContentID($0) }),
+        let context = Self.managedContext(for: paneID, in: workspaceStore)
       else { continue }
       let state: Endpoint.State = Self.readySession(snapshot) == nil ? .helperUnavailable : .ready
       endpoints.append(Endpoint(
-        label: label, owner: owner, paneID: paneID, state: state, resource: resource))
+        label: context.resolvedDisplayLabel, owner: owner, paneID: paneID, state: state,
+        resource: snapshot.resource))
     }
     return endpoints.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
   }
 
   func matches(_ paneID: PaneContentID, profileID: UUID) -> Bool {
     guard isCurrent(),
-      let resource = Self.managedContext(for: paneID, in: workspaceStore)?.serverResource,
-      owner == nil || resource.owner == owner
+      case .profile(let id, _, _) = Self.managedContext(for: paneID, in: workspaceStore)?.launchIdentity
     else { return false }
-    return UUID(uuidString: resource.profileID) == profileID
+    return id == profileID
   }
 
   func capture(
     _ paneID: PaneContentID, expected: ServerSSHConnectionResource? = nil
   ) async throws -> SSHManagedCopyEndpoint {
     let owner = try await currentOwner()
-    guard let context = Self.managedContext(for: paneID, in: workspaceStore),
-      let resource = context.serverResource, resource.owner == owner,
-      expected == nil || resource == expected
-    else { throw SSHFileUploadError.staleSession }
-    let snapshot: ServerSSHConnectionSnapshot
-    do { snapshot = try await service.connection(resource) } catch {
-      try Task.checkCancellation()
-      throw SSHFileUploadError.staleSession
-    }
+    let listing = try await service.connections()
     try validateOwner()
-    guard Self.references(resource, for: paneID, in: workspaceStore), Self.isLive(snapshot)
+    guard let context = Self.managedContext(for: paneID, in: workspaceStore),
+      let snapshot = listing.value.first(where: { $0.paneID == paneID.rawValue }),
+      snapshot.resource.owner == owner, expected == nil || snapshot.resource == expected,
+      Self.isLive(snapshot)
     else { throw SSHFileUploadError.staleSession }
+    let resource = snapshot.resource
     guard let sessionID = Self.readySession(snapshot) else {
       throw SSHFileUploadError.helperUnavailable
     }
@@ -126,7 +116,8 @@ struct ManagedSSHCopyInventory {
   private static func references(
     _ resource: ServerSSHConnectionResource, for paneID: PaneContentID, in store: WorkspaceStore
   ) -> Bool {
-    managedContext(for: paneID, in: store)?.serverResource == resource
+    guard let context = managedContext(for: paneID, in: store) else { return false }
+    return context.serverResource.map { $0 == resource } ?? true
   }
 
   private static func isLive(_ snapshot: ServerSSHConnectionSnapshot) -> Bool {

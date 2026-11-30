@@ -694,6 +694,7 @@ targets:
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
           - ForwardedPaneOwnershipTests.swift
+          - ForwardedPaneOwnershipTests+ManagedSSH.swift
           - ForwardedPaneOwnershipTests+Support.swift
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - LocalServerStartupTests.swift
@@ -1091,6 +1092,7 @@ targets:
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/LocalServerStartupTests.swift

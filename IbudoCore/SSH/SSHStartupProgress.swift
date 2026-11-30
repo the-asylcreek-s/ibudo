@@ -9,6 +9,7 @@ public enum SSHStartupStage: Int, Sendable, Equatable, CaseIterable {
   case installingIntegration
   case startingServices
   case enablingDirectoryTracking
+  case helperReady
 }
 
 public enum SSHStartupFailure: Sendable, Equatable {
@@ -62,6 +63,10 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public private(set) var phase: SSHStartupPhase = .running(.connecting)
   public private(set) var completedStages: [SSHStartupStage] = []
   public private(set) var hasReportedDirectory = false
+  public private(set) var isManaged = false
+  public private(set) var canReconnect = false
+  public private(set) var serverError: String?
+  public private(set) var managedMilestones: [ServerSSHConnectionSnapshot.StartupMilestone] = []
   public private(set) var toolIntegrationStatus: SSHToolIntegrationStatus?
 
   public init(
@@ -74,6 +79,51 @@ public struct SSHStartupProgress: Sendable, Equatable {
     self.processGeneration = processGeneration
     self.capabilityGeneration = capabilityGeneration
     self.startedAt = startedAt
+  }
+
+  public init(
+    paneContentID: PaneContentID, managed snapshot: ServerSSHConnectionSnapshot,
+    through milestone: ServerSSHConnectionSnapshot.StartupMilestone? = nil
+  ) {
+    self.init(
+      paneContentID: paneContentID, processGeneration: SSHProcessGeneration(managed: snapshot.resource),
+      capabilityGeneration: snapshot.helper.flatMap { UUID(uuidString: $0.sessionID) }
+        .map { SSHCapabilityConnectionGeneration(id: $0) },
+      startedAt: .distantPast)
+    isManaged = true
+    hasReportedDirectory = snapshot.helper?.cwd?.path != nil
+    let reached = snapshot.startupMilestones ?? []
+    if let milestone, let index = reached.firstIndex(of: milestone) {
+      managedMilestones = Array(reached.prefix(through: index))
+      phase = milestone == .connected ? .ready : .running(Self.stage(for: milestone))
+    } else {
+      managedMilestones = reached
+      canReconnect = snapshot.isDown
+      serverError = snapshot.error
+      switch snapshot.state {
+      case .accepted, .starting: phase = .running(.connecting)
+      case .authenticating: phase = .running(.authenticating)
+      case .connected:
+        switch snapshot.helper?.state {
+        case "ready": phase = .ready
+        case nil, "bootstrapping": phase = .running(.startingServices)
+        default: phase = .stopped(.remoteServicesDegraded(nil))
+        }
+      case .failed, .lost: phase = .stopped(.connectionFailed)
+      case .disconnecting, .disconnected: phase = .stopped(.connectionEnded)
+      }
+    }
+    completedStages = managedMilestones.dropLast().map(Self.stage(for:))
+  }
+
+  private static func stage(for milestone: ServerSSHConnectionSnapshot.StartupMilestone) -> SSHStartupStage {
+    switch milestone {
+    case .connecting: .connecting
+    case .authenticating: .authenticating
+    case .helperStarting: .startingServices
+    case .helperReady: .helperReady
+    case .connected: .connected
+    }
   }
 
   public var isRunning: Bool {

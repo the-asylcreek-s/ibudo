@@ -164,7 +164,7 @@ extension ForwardedFilesOwnershipTests {
       else {
         return false
       }
-      return capability.state == .ready && capability.generation != oldGeneration
+      return capability.state == .ready && capability.generation == oldGeneration
         && graph.composerProjection(for: tab)?.composerDraft.sourceComments == [comment]
     }
     let terminal = graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext
