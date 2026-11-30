@@ -68,7 +68,9 @@ final class LocalServerTerminalSession {
   private var supportsInputAcknowledgements = false
   private var startingPaste = false
   private var nextPasteID: UInt64 = 0
-  private var pendingPaste: (id: UInt64, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
+  private var pendingPaste: (
+    id: UInt64, timeout: Task<Void, Never>, finish: (TerminalPasteAcknowledgement) -> Void
+  )?
 
   var canTrackPaste: Bool {
     acceptsInput && supportsInputAcknowledgements && !startingPaste && pendingPaste == nil
@@ -102,34 +104,47 @@ final class LocalServerTerminalSession {
     },
     trackedPaste: { [weak self] id, bytes in
       DispatchQueue.main.async { [weak self] in
-        guard let self, pendingPaste?.id == id, acceptsInput else { return }
-        busy = true
-        connection?.send(["op": "input", "data": bytes.base64EncodedString(), "inputID": String(id)])
+        guard let self, pendingPaste?.id == id, acceptsInput, let connection else { return }
+        switch connection.send(
+          ["op": "input", "data": bytes.base64EncodedString(), "inputID": String(id)],
+          rejectOversizedFrame: true
+        ) {
+        case .queued:
+          busy = true
+        case .tooLarge:
+          finishPaste(.tooLarge)
+        case .unavailable:
+          finishPaste(.outcomeUnknown)
+        }
       }
     }
   )
 
-  func trackPaste(start: (UInt64) -> Bool, finish: @escaping (Bool) -> Void) -> Bool {
+  func trackPaste(
+    start: (UInt64) -> Bool, onTimeout: @escaping () -> Void,
+    finish: @escaping (TerminalPasteAcknowledgement) -> Void
+  ) -> Bool {
     guard canTrackPaste, let stream = connection else { return false }
     startingPaste = true
     defer { startingPaste = false }
     nextPasteID += 1
     let id = nextPasteID
     guard start(id), connection === stream, acceptsInput else { return false }
-    let timeout = Task { @MainActor [weak self] in
+    let timeout = Task { @MainActor in
       try? await Task.sleep(for: .seconds(5))
       guard !Task.isCancelled else { return }
-      self?.finishPaste(delivered: false)
+      // The owner can still acknowledge this write on the current stream.
+      onTimeout()
     }
     pendingPaste = (id, timeout, finish)
     return true
   }
 
-  private func finishPaste(delivered: Bool) {
+  private func finishPaste(_ acknowledgement: TerminalPasteAcknowledgement) {
     guard let pendingPaste else { return }
     self.pendingPaste = nil
     pendingPaste.timeout.cancel()
-    pendingPaste.finish(delivered)
+    pendingPaste.finish(acknowledgement)
   }
 
   init(
@@ -415,7 +430,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
-            finishPaste(delivered: false)
+            finishPaste(.outcomeUnknown)
             resetSizeOwnership()
             onConnectionStatus?(reconnectingMessage)
             retryConnection()
@@ -544,7 +559,7 @@ final class LocalServerTerminalSession {
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
-    finishPaste(delivered: false)
+    finishPaste(.outcomeUnknown)
     resetSizeOwnership()
   }
 
@@ -579,7 +594,7 @@ final class LocalServerTerminalSession {
     else { return }
     if type == "inputAck" || (type == "error" && event["inputID"] != nil) {
       if let pendingPaste, event["inputID"] as? String == String(pendingPaste.id) {
-        finishPaste(delivered: type == "inputAck")
+        finishPaste(type == "inputAck" ? .delivered : .outcomeUnknown)
       }
       return
     }
@@ -631,7 +646,7 @@ final class LocalServerTerminalSession {
         connection?.send(["op": "terminate", "terminalID": terminalID])
       }
       terminating = true
-      finishPaste(delivered: false)
+      finishPaste(.outcomeUnknown)
       if serverConnection.isLocal {
         onConnectionStatus?(nil)
       } else {

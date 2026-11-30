@@ -139,7 +139,7 @@ final class TerminalAttachFixture: Sendable {
         }
         if let id = frame["inputID"] as? String {
           if holdPasteReplies {
-            guard pasteReplyReady.wait(timeout: .now() + 4) == .success,
+            guard pasteReplyReady.wait(timeout: .now() + 15) == .success,
               pasteReply.withLock({ $0 }) == .acknowledge
             else { return }
           }

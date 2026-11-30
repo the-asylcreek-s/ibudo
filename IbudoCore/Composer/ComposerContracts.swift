@@ -119,8 +119,17 @@ public enum ComposerSendDiagnosticCode: String, CaseIterable, Equatable, Sendabl
   case terminalPasteBindingFailed = "terminal_paste_binding_failed"
   case terminalPasteAcknowledgementUnavailable = "terminal_paste_ack_unavailable"
   case terminalPasteOutcomeUnknown = "terminal_paste_outcome_unknown"
+  case terminalPasteTooLarge = "terminal_paste_too_large"
 
   public static let pasteOutcomeUnknownMessage = "Paste outcome unknown. Check the terminal before resending."
+
+  public var pasteFailureMessage: String {
+    switch self {
+    case .terminalPasteOutcomeUnknown: Self.pasteOutcomeUnknownMessage
+    case .terminalPasteTooLarge: "Paste is too large to send."
+    default: "Paste failed."
+    }
+  }
 }
 
 public enum ComposerTargetUnavailableReason: String, CaseIterable, Equatable, Sendable {

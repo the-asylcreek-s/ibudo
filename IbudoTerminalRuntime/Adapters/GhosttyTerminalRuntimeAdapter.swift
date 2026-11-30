@@ -568,12 +568,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   public func pasteFromClipboard(
-    to paneContentID: PaneContentID, acknowledge: @escaping (Bool) -> Void
+    to paneContentID: PaneContentID, onTimeout: @escaping () -> Void,
+    acknowledge: @escaping (TerminalPasteAcknowledgement) -> Void
   ) -> Bool {
     guard let session = handles[paneContentID]?.localServerSession else { return false }
     return session.trackPaste(start: { id in
       pasteFromClipboard(to: paneContentID, trackedBy: (session.memory, id))
-    }, finish: acknowledge)
+    }, onTimeout: onTimeout, finish: acknowledge)
   }
 
   public func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {

@@ -211,10 +211,8 @@ struct AppShellComposerModel: Equatable {
       return "Composer comment removal is still in progress."
     case .deliveryUnavailable:
       return "Paste target is not ready."
-    case .deliveryFailed(.terminalPasteOutcomeUnknown):
-      return ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage
-    case .deliveryFailed:
-      return "Paste failed."
+    case .deliveryFailed(let code):
+      return code.pasteFailureMessage
     }
   }
 }

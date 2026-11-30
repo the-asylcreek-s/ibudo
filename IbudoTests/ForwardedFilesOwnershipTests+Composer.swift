@@ -158,6 +158,133 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(allRemovals, [["sent"], ["sent"], ["concurrent"]])
   }
 
+  func testLateComposerAcknowledgementClearsWarningAndOnlySubmittedContent() async throws {
+    try await withAcknowledgedComposer { graph, socket, terminalID, tabID, owner in
+      let send = ActionRequest(id: "composer.send")
+      let sent = try composerComment(id: "sent", text: "Sent note")
+      let new = try composerComment(id: "new", text: "New note")
+      let comments = SharedComposerComments(service: composerService(owner))
+      var expectedInput = ""
+      for editedBody in [nil, "edited while waiting"] {
+        graph.workspaceStore.selectedTabStore.updateComposerDraftBody("submitted", for: tabID)
+        try await comments.add(sent, tabID: tabID)
+        try await waitForFiles {
+          graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [sent]
+        }
+        let draft = try XCTUnwrap(graph.composerProjection(for: tabID)?.composerDraft)
+        expectedInput += draft.renderableText.replacingOccurrences(of: "\n", with: "\r")
+        let expected = expectedInput
+        let delivery = Task { try await graph.dispatchAsync(send) }
+        try await waitForFiles { socket.input(for: terminalID.rawValue) == expected }
+        if let editedBody {
+          graph.workspaceStore.selectedTabStore.updateComposerDraftBody(editedBody, for: tabID)
+          try await comments.add(new, tabID: tabID)
+        }
+        try await Task.sleep(for: .seconds(5))
+        try await waitForFiles {
+          graph.composerProjection(for: tabID)?.presentation.sendError
+            == .deliveryFailed(diagnosticCode: .terminalPasteOutcomeUnknown)
+        }
+        let waiting = try XCTUnwrap(graph.composerProjection(for: tabID))
+        XCTAssertEqual(
+          AppShellComposerModel(projection: waiting).inlineErrorText,
+          ComposerSendDiagnosticCode.pasteOutcomeUnknownMessage)
+        XCTAssertTrue(waiting.presentation.sendPending)
+        guard case .unavailable(let reason) = graph.dispatch(send) else {
+          return XCTFail("A second send was allowed while the paste was pending")
+        }
+        XCTAssertEqual(reason.diagnosticCode, ComposerSendDiagnosticCode.sendPending.rawValue)
+        XCTAssertEqual(socket.input(for: terminalID.rawValue), expected)
+        socket.finishPaste(.acknowledge)
+        let result = try await delivery.value
+        XCTAssertEqual(result, .succeeded(.init(actionID: send.id)))
+        let remaining = ComposerDraft(
+          bodyText: editedBody ?? "", sourceComments: editedBody == nil ? [] : [new])
+        try await waitForFiles {
+          guard let projection = graph.composerProjection(for: tabID) else { return false }
+          return projection.composerDraft == remaining && projection.presentation.sendError == nil
+            && !projection.presentation.sendPending
+        }
+      }
+      let removals = await owner.composerRemovals
+      XCTAssertEqual(removals, [["sent"], ["sent"]])
+    }
+  }
+
+  func testOversizedComposerPasteKeepsDraftAndTerminalStream() async throws {
+    try await withAcknowledgedComposer { graph, socket, terminalID, tabID, owner in
+      let store = graph.workspaceStore.selectedTabStore
+      let comment = try composerComment(id: "sent", text: "Keep this note")
+      try await SharedComposerComments(service: composerService(owner)).add(comment, tabID: tabID)
+      try await waitForFiles {
+        graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
+      }
+      store.updateComposerDraftBody(String(repeating: "x", count: 3 * 1024 * 1024), for: tabID)
+      let draft = try XCTUnwrap(graph.composerProjection(for: tabID)?.composerDraft)
+      let send = ActionRequest(id: "composer.send")
+      guard case .failed(let failure) = try await graph.dispatchAsync(send) else {
+        return XCTFail("An oversized paste should fail before reaching the owner")
+      }
+      XCTAssertEqual(
+        failure.diagnostic.diagnosticCode, ComposerSendDiagnosticCode.terminalPasteTooLarge.rawValue)
+      let rejected = try XCTUnwrap(graph.composerProjection(for: tabID))
+      XCTAssertTrue(rejected.composerDraft == draft)
+      XCTAssertEqual(
+        AppShellComposerModel(projection: rejected).inlineErrorText, "Paste is too large to send.")
+      let removals = await owner.composerRemovals
+      XCTAssertTrue(removals.isEmpty)
+      XCTAssertTrue(socket.input(for: terminalID.rawValue).isEmpty)
+      XCTAssertEqual(socket.detaches, 0)
+      let attachCount = socket.attaches.count
+
+      store.updateComposerDraftBody("small", for: tabID)
+      XCTAssertEqual(graph.dispatch(send), .succeeded(.init(actionID: send.id)))
+      try await waitForFiles { !socket.input(for: terminalID.rawValue).isEmpty }
+      socket.finishPaste(.acknowledge)
+      try await waitForFiles { graph.composerProjection(for: tabID)?.composerDraft == .init() }
+      XCTAssertEqual(socket.attaches.count, attachCount)
+    }
+  }
+
+  private func withAcknowledgedComposer(
+    _ run: (
+      ForwardedWorkspaceGraph, TerminalAttachFixture, PaneContentID, WorkspaceTabID, FilesOwnerFixture
+    ) async throws -> Void
+  ) async throws {
+    let owner = FilesOwnerFixture(replies: [
+      .layout("remote", .init(rows: try Self.workspaceRows()))
+    ])
+    let socket = try TerminalAttachFixture(
+      owner: owner.identity, capturesInput: true, holdPasteReplies: true)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      serverConnection: .forwarded(
+        .init(
+          socketPath: socket.path, pinnedServerID: owner.identity.serverID,
+          expectedEpoch: owner.identity.epoch)),
+      makeServerStatusView: { _, _, _ in NSView() })
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: ServerComposerService.methods, remoteAdapter: adapter)
+    graph.notifyComposerFailure = { _ in }
+    adapter.confirmProgrammaticPaste = { _ in true }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    store.updateComposerPresentation(.init(isVisible: true), for: tabID)
+    let terminalID = try XCTUnwrap(graph.actionContext().selectedPane?.id)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let handle = try XCTUnwrap(adapter.handles[terminalID])
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.contentView?.addSubview(handle.view)
+    handle.view.frame = try XCTUnwrap(window.contentView?.bounds)
+    defer { handle.view.removeFromSuperview() }
+    try await waitForFiles { handle.localServerSession?.canTrackPaste == true }
+    let clipboard = AppKitTerminalPasteboard()
+    let original = try XCTUnwrap(clipboard.snapshot())
+    defer { XCTAssertTrue(clipboard.restore(original)) }
+    try await run(graph, socket, terminalID, tabID, owner)
+  }
+
   func testForwardedComposerKeepsDraftAndDrawerAcrossOwnerEpochChange() async throws {
     let rows = try Self.workspaceRows()
     let owner = FilesOwnerFixture(replies: [.layout("remote", .init(rows: rows))])

@@ -696,9 +696,10 @@ public final class TerminalRuntimeRegistry {
     pasteText(text, to: paneContentID, binding: { $0.pasteFromClipboard(to: paneContentID) })
   }
 
-  /// Returns an immediate result or calls completion after the owner acknowledges the PTY write.
+  /// A timeout can warn while delivery is still pending on the current stream.
   public func pasteText(
     _ text: String, to paneContentID: PaneContentID,
+    onTimeout: @escaping @MainActor () -> Void = {},
     acknowledge: @escaping @MainActor (TerminalPasteDeliveryResult) -> Void
   ) -> TerminalPasteDeliveryResult? {
     guard entries[paneContentID]?.state == .running,
@@ -712,10 +713,17 @@ public final class TerminalRuntimeRegistry {
     }
 
     let result = pasteText(text, to: paneContentID) { _ in
-      adapter.pasteFromClipboard(to: paneContentID) { delivered in
-        acknowledge(delivered ? .delivered(paneContentID) : .failed(
-          paneContentID, message: "Paste outcome unknown. Check the terminal before resending.",
-          diagnosticCode: "terminal_paste_outcome_unknown"))
+      adapter.pasteFromClipboard(to: paneContentID, onTimeout: onTimeout) { result in
+        let code: ComposerSendDiagnosticCode
+        switch result {
+        case .delivered:
+          acknowledge(.delivered(paneContentID))
+          return
+        case .outcomeUnknown: code = .terminalPasteOutcomeUnknown
+        case .tooLarge: code = .terminalPasteTooLarge
+        }
+        acknowledge(.failed(
+          paneContentID, message: code.pasteFailureMessage, diagnosticCode: code.rawValue))
       }
     }
     return result.didDeliver ? nil : result
