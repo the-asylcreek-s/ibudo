@@ -39,16 +39,21 @@ actor OwnerPaneService: ServerServiceTransport {
   private var lastLaunchAttemptAt: Date?
   private let readyHelper: Bool
   private let reportsCWD: Bool
-  private var heldFileSearchRoot: String?
+  private var heldFileRequest: (method: String, root: String)?
   private var fileSearchCWD = "/srv/app"
   private var capturedFileRoot: String?
+  private var missingFilePath: String?
   private var fileSearchCWDSequence: UInt64 = 0
   private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
   var isFileSearchPaused: Bool { !pausedFileSearches.isEmpty }
 
-  func holdFileSearch(root: String) { heldFileSearchRoot = root }
+  func holdFileSearch(root: String) { heldFileRequest = ("fs.search", root) }
+
+  func holdPreviewRead(root: String) { heldFileRequest = ("fs.read", root) }
 
   func allowCapturedFileReads(root: String) { capturedFileRoot = root }
+
+  func removePreviewFile(_ path: String) { missingFilePath = path }
 
   func reportFileSearchCWD(_ path: String) {
     fileSearchCWD = path
@@ -56,7 +61,7 @@ actor OwnerPaneService: ServerServiceTransport {
   }
 
   func resumeFileSearch() {
-    heldFileSearchRoot = nil
+    heldFileRequest = nil
     pausedFileSearches.forEach { $0.resume() }
     pausedFileSearches.removeAll()
   }
@@ -269,8 +274,8 @@ actor OwnerPaneService: ServerServiceTransport {
             let input = try? jsonObject(operation.input),
             let data = (input["payload"] as? String).flatMap({ Data(base64Encoded: $0) }),
             let request = try? jsonObject(data),
-            request["method"] as? String == "fs.search",
-            let root = heldFileSearchRoot, request["root"] as? String == root
+            let held = heldFileRequest,
+            request["method"] as? String == held.method, request["root"] as? String == held.root
           {
             await withCheckedContinuation { pausedFileSearches.append($0) }
           }
@@ -451,6 +456,9 @@ actor OwnerPaneService: ServerServiceTransport {
       let name = copyBytes != nil ? "from-book.txt" : reportsCWD ? "notes.txt" : nil
       let entries: [[String: Any]] = name.map { [["name": $0, "kind": "file", "size": bytes.count]] } ?? []
       response = ["entries": entries]
+    } else if path == missingFilePath, method == SSHRemoteFilesMethod.read.rawValue {
+      kind = .error
+      response = ["code": "not_found"]
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
       if reportsCWD {

@@ -239,6 +239,7 @@ func sshCredentialExchangeMethod(method string) bool {
 }
 
 func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange) {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	file, err := os.CreateTemp("", "ibudo-ssh-exchange-*")
@@ -290,6 +291,9 @@ func (h *hostServices) runSSHExchange(parent context.Context, entry *sshExchange
 			}
 			size = sshExchangeResultLimit - writer.remaining
 		}
+	}
+	if code != "" && (entry.method == "ssh.files.request" || entry.method == "ssh.tools.action") {
+		h.trace.serviceFailure(hostRequest{ID: entry.id, Method: entry.method}, code, time.Since(started))
 	}
 	revision := entry.receipt.Revision
 	if (sshCredentialExchangeMethod(entry.method) && entry.method != "ssh.credentials.profile") || sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.connect" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {

@@ -495,6 +495,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
         commentText: request.commentText,
         remoteTarget: request.remoteTarget
       )
+    } catch ComposerSourceCommentValidationError.invalidSource {
+      return .stalePreview
     } catch {
       return .invalidComment
     }

@@ -46,6 +46,24 @@ public struct SSHCapturedPreviewReadAuthorization: Sendable {
 }
 
 extension TerminalRuntimeRegistry {
+  public func managedSSHPreviewContext(
+    _ location: RemoteFileLocation, resource: ServerSSHConnectionResource,
+    workspaceID: WorkspaceID, tabID: WorkspaceTabID
+  ) -> ResolvedTerminalContextSnapshot? {
+    let paneID = location.sourcePaneContentID
+    guard managedSSHResource(for: paneID) == resource,
+      let capability = sshRemoteCapabilitySnapshot(for: paneID), capability.state == .ready,
+      let sessionID = capability.sessionID, !sessionID.isEmpty
+    else { return nil }
+    return ResolvedTerminalContextSnapshot(
+      workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: paneID,
+      paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: capability.generation, remoteCapabilitySessionID: sessionID,
+      remoteCWD: RemoteLocation(
+        authority: location.launchIdentity.address, path: location.rootPath, trust: .reported),
+      cwdSource: .sshRemote)
+  }
+
   public func captureRemotePreviewSource(
     target: TerminalContextTarget
   ) throws -> SSHCapturedPreviewSourceIdentity {

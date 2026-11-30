@@ -605,6 +605,7 @@ final class ForwardedWorkspaceGraph {
     if composerFocus?.tabID == tabID { composerFocus = nil }
     focusRevision &+= 1
     focus.claim(paneID: paneID, tabID: tabID)
+    files.reconcile()
     tools.reconcile()
     surface?.setKeyboardFocusedPaneContentID(paneID)
     // A focus request still pending for another pane would take the keyboard back on attach.

@@ -65,12 +65,19 @@ final class ForwardedFilesTree {
     let source = tab.paneContents.first { $0.id == sourceID }
     if includeSSH, preview != nil || source?.kind == .sshTerminal {
       guard context.selectedPane?.id == sourceID || preview != nil,
-        let launch = source?.sshTerminalContext?.launchIdentity,
-        preview == nil || preview?.launchIdentity == launch,
-        let resolved = graph.liveSSHContext(paneID: sourceID, tabID: tabID)
+        let launch = source?.sshTerminalContext?.launchIdentity
       else { return nil }
+      if let preview, let selected,
+        let target = graph.files.sshTreePreviewTarget(preview, paneID: selected.id)
+      {
+        return FileTreeRuntimeTarget(
+          workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: sourceID,
+          sourcePaneTitle: "SSH", sourcePaneIndex: source?.displayIndex, rootPath: preview.rootPath,
+          remoteContext: target, launchIdentity: launch)
+      }
+      guard let resolved = graph.liveSSHContext(paneID: sourceID, tabID: tabID) else { return nil }
       return FileTreeRuntimeTarget.ssh(
-        resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: preview)
+        resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
     }
     let directory = source.flatMap { graph.ownerDirectory(for: $0)?.path }
     guard

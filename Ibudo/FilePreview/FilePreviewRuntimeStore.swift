@@ -68,7 +68,8 @@ final class FilePreviewRuntimeStore {
   }
 
   func reconcile(
-    workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false
+    workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
+    canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
   ) async {
     var livePaneIDs = Set<PaneContentID>()
     let remoteLocations = Set(
@@ -137,6 +138,7 @@ final class FilePreviewRuntimeStore {
 
     for model in modelsToLoad {
       if reloadInterrupted, model.isClosed || Task.isCancelled { continue }
+      if model.context.location.remote != nil, !canLoadRemotePreview(model.paneID) { continue }
       if await model.load() {
         emitContextUpdate(for: model)
       }
