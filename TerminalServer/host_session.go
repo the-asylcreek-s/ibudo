@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 )
 
 type sessionRow struct {
@@ -126,10 +127,11 @@ func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapsh
 }
 
 type sessionReadResult struct {
-	SessionRevision string          `json:"sessionRevision"`
-	Snapshot        sessionSnapshot `json:"snapshot"`
-	ResetTerminals  []string        `json:"resetTerminals"`
-	Lineage         *sessionLineage `json:"lineage,omitempty"`
+	SessionRevision  string                      `json:"sessionRevision"`
+	Snapshot         sessionSnapshot             `json:"snapshot"`
+	ResetTerminals   []string                    `json:"resetTerminals"`
+	Lineage          *sessionLineage             `json:"lineage,omitempty"`
+	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata,omitempty"`
 }
 
 type sessionLineage struct {
@@ -191,6 +193,12 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	defer h.sessionMu.Unlock()
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
+	var metadata map[string]terminalMetadata
+	if read != nil && h.owner != nil {
+		h.owner.mu.Lock()
+		metadata = maps.Clone(h.owner.terminalMetadata)
+		h.owner.mu.Unlock()
+	}
 	var closed []*terminal
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
@@ -226,6 +234,14 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 				return err
 			}
 			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
+			if len(metadata) != 0 {
+				result.TerminalMetadata = make(map[string]terminalMetadata)
+				for _, pane := range snapshot.PaneTabs {
+					if report, ok := metadata[pane.ID]; ok && pane.Kind == "terminal" {
+						result.TerminalMetadata[pane.ID] = report
+					}
+				}
+			}
 			if read.IncludeLineage {
 				result.Lineage = &sessionLineage{generation, h.sessionResets}
 			}

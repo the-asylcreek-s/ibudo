@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -220,11 +221,17 @@ func TestOversizedSnapshotsKeepServerUsable(t *testing.T) {
 
 func TestConcurrentLostShellRecoveryAttachesBothViewersToOnePTY(t *testing.T) {
 	s := testServer(t)
+	policyPath := filepath.Join(s.dir, "terminal-policy.json")
+	if err := saveTerminalPolicy(policyPath, []byte(`{"version":1,"command":{"kind":"direct","arguments":["/bin/sleep","60"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	s.host = &hostServices{terminalPolicyPath: policyPath}
 	const id = "lost-shared-shell"
 	s.ledger = map[string]*int{id: nil}
 	s.lost = map[string]bool{id: true}
+	s.terminalMetadata = map[string]terminalMetadata{id: {CWD: s.dir}}
 	owner, viewer := connectTest(t, s), connectTest(t, s)
-	attach := request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true, CWD: s.dir}
+	attach := request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true, CWD: "/tmp"}
 	owner.send(t, attach)
 	viewer.send(t, attach)
 	owner.kind(t, "lost")
@@ -239,7 +246,11 @@ func TestConcurrentLostShellRecoveryAttachesBothViewersToOnePTY(t *testing.T) {
 	}
 	s.mu.Lock()
 	children := len(s.children)
+	cwd := s.terminals[id].cmd.Dir
 	s.mu.Unlock()
+	if cwd != s.dir {
+		t.Fatalf("replacement used viewer directory %q, want saved directory %q", cwd, s.dir)
+	}
 	if children != 1 {
 		t.Fatalf("expected one replacement shell, got %d", children)
 	}
