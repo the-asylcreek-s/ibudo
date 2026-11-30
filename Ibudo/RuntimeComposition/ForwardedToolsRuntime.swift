@@ -104,13 +104,32 @@ final class ForwardedToolsRuntime {
   func nvimFilePayload(
     in context: ActionContextSnapshot, paneKind: PaneKind = .terminal
   ) -> [String: ActionPayload]? {
+    guard let (binding, _, nvim) = nvimFileRegistration(in: context, paneKind: paneKind)
+    else { return nil }
+    var payload = scope(binding, address: nvim.address.session)
+    payload["registration_id"] = .string(nvim.registrationID)
+    return payload
+  }
+
+  func sshNvimFileRegistration(in context: ActionContextSnapshot)
+    -> (snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration)?
+  {
+    guard let (_, snapshot, nvim) = nvimFileRegistration(in: context, paneKind: .sshTerminal)
+    else { return nil }
+    return (snapshot, nvim)
+  }
+
+  private func nvimFileRegistration(in context: ActionContextSnapshot, paneKind: PaneKind)
+    -> (Binding, RemoteToolProviderSnapshot, RemoteToolRegistration)?
+  {
     let bound = boundSnapshot(in: context)
     guard let (binding, snapshot) = bound.value, binding.target.kind == paneKind else {
       notePayloadMiss(bound.value == nil ? bound.miss : "pane_kind_mismatch")
       return nil
     }
     let registrations = snapshot.registrations.filter {
-      $0.address.toolKind == .nvim && $0.isCurrent && $0.capabilities.contains("nvim.open")
+      $0.address.session == snapshot.address && $0.address.toolKind == .nvim
+        && $0.isCurrent && $0.capabilities.contains("nvim.open")
     }
     guard paneKind != .sshTerminal || registrations.count == 1, let nvim = registrations.first
     else {
@@ -118,9 +137,7 @@ final class ForwardedToolsRuntime {
       return nil
     }
     notePayloadMiss(nil)
-    var payload = scope(binding, address: snapshot.address)
-    payload["registration_id"] = .string(nvim.registrationID)
-    return payload
+    return (binding, snapshot, nvim)
   }
 
   /// IBD-328: logs which check hid the forwarded Neovim actions, once per change.

@@ -113,7 +113,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     XCTAssertEqual(sshProjectionRefreshes, 1)
   }
 
-  func testSSHPaletteSearchesReportedDirectoryAndFollowsChanges() async throws {
+  func testSSHPaletteUsesNvimDirectoryAndFallsBackToReportedDirectory() async throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       filesServices: .localFixture, configuration: nil,
       database: try StorageTestFixture.migratedDatabase(),
@@ -149,16 +149,18 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     let address = RemoteToolSessionAddress(
       remoteCapabilitySessionID: authority.sessionID, paneContentID: pane.id.rawValue,
       connectionGeneration: "generation")
-    let registration = RemoteToolRegistration(
-      address: RemoteToolContextAddress(
-        session: address, toolKind: .nvim, toolInstanceID: "nvim", toolGeneration: 1),
-      registrationID: "registered-nvim", registrationGeneration: 1, capabilityID: "capability",
-      cwd: "/nvim/project", capabilities: ["nvim.open"])
-    registry.applyRemoteToolSnapshot(
-      RemoteToolProviderSnapshot(
-        address: address, revision: 1, registrations: [registration], receivedAt: Date()),
-      revision: 1, for: pane.id, generation: authority.capabilityGeneration)
-    let firstRead = expectation(description: "SSH search arrived at first CWD")
+    func publishNvim(cwd: String, revision: UInt64) {
+      let registration = RemoteToolRegistration(
+        address: RemoteToolContextAddress(
+          session: address, toolKind: .nvim, toolInstanceID: "nvim", toolGeneration: 1),
+        registrationID: "registered-nvim", registrationGeneration: 1, capabilityID: "capability",
+        cwd: cwd, capabilities: ["nvim.open"], buffers: [cwd + "/notes.txt"])
+      registry.applyRemoteToolSnapshot(
+        RemoteToolProviderSnapshot(
+          address: address, revision: revision, registrations: [registration], receivedAt: Date()),
+        revision: revision, for: pane.id, generation: authority.capabilityGeneration)
+    }
+    let firstRead = expectation(description: "SSH search arrived at first nvim CWD")
     firstRead.assertForOverFulfill = false
     let gate = AsyncStream<Void>.makeStream()
     defer { gate.continuation.finish() }
@@ -173,35 +175,41 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
           messageKind: .response, payload: Data(#"{"entries":[]}"#.utf8))
       }
       XCTAssertEqual(request["method"], "fs.search")
-      XCTAssertEqual(request["query"], "needle")
+      XCTAssertEqual(request["query"], "notes.txt")
       let root = try XCTUnwrap(request["root"])
       XCTAssertEqual(request["path"], root)
-      if root == "/srv/first" {
+      if root == "/nvim/first" {
         firstRead.fulfill()
         for await _ in gate.stream {}
-      } else {
-        XCTAssertEqual(root, "/srv/second")
       }
       let data = try JSONSerialization.data(
-        withJSONObject: ["paths": [root + "/Needle.swift"], "limited": root == "/srv/second"])
+        withJSONObject: ["paths": [root + "/notes.txt"], "limited": root == "/nvim/second"])
       return RemoteCapabilityFrame(
         protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "search"), sequence: 1,
         messageKind: .response, payload: data)
     }
     let palette = runtime.commandPaletteController
     palette.open(context: runtime.currentActionContextSnapshot())
-    palette.updateQuery("Needle")
-    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    palette.updateQuery("notes.txt")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/first/notes.txt"])
+    try report("/srv/second", revision: 2)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/second/notes.txt"])
+
+    publishNvim(cwd: "/nvim/first", revision: 1)
+    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
     await fulfillment(of: [firstRead], timeout: 2)
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
-    try report("/srv/second", revision: 2)
+    publishNvim(cwd: "/nvim/second", revision: 2)
     gate.continuation.finish()
     await palette.waitForPendingSearchForTesting()
     XCTAssertEqual(palette.results.sections.map(\.title), ["Files"])
     XCTAssertEqual(
-      palette.renderModel.feedback, "Index limited in /srv/second. Some files were not searched.")
+      palette.renderModel.feedback, "Index limited in /nvim/second. Some files were not searched.")
     let row = try XCTUnwrap(palette.flatRows.first)
-    let path = "/srv/second/Needle.swift"
+    let path = "/nvim/second/notes.txt"
+    XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
     XCTAssertEqual(row.subtitle, path)
     XCTAssertEqual(row.primaryAction.title, "Open Preview")
     XCTAssertEqual(
@@ -209,7 +217,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
       ["Open in nvim - Current Window", "Open in nvim - Vertical Split"])
     for (action, mode) in zip(row.secondaryActions, [RemoteNvimOpenMode.currentWindow, .verticalSplit]) {
       XCTAssertEqual(action.actionID, RemoteToolActions.openNvim)
-      XCTAssertEqual(action.payload?["registration_id"], .string(registration.registrationID))
+      XCTAssertEqual(action.payload?["registration_id"], .string("registered-nvim"))
       XCTAssertEqual(action.payload?["remote_path"], .string(path))
       XCTAssertEqual(action.payload?["open_mode"], .string(mode.rawValue))
     }
@@ -220,6 +228,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     }
     palette.runSelected()
     XCTAssertEqual(openedPreview?.path, path)
+    XCTAssertEqual(openedPreview?.rootPath, "/nvim/second")
     XCTAssertEqual(openedPreview?.sourcePaneContentID, pane.id)
   }
 

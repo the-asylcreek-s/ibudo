@@ -26,13 +26,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     }
     let captured = graph.actionContext(focusedWindowID: "main-window")
     let context = rootSearchContext(captured, forwarded: true)
+    let searchesSSH = isSSHFileSearchContext(captured)
+    let sshTarget = searchesSSH ? graph.files.sshPaletteTarget(in: captured) : nil
+    let waitsForFiles = !query.normalized.isEmpty && (searchesSSH
+      ? sshTarget != nil : forwardedIndexTabID(graph, context: captured) != nil)
     let sections = RootSearchEngine().search(
-      query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
-      context: context, limit: 50
+      query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50
     ).sections
-    guard !query.normalized.isEmpty, isSSHFileSearchContext(captured),
-      graph.files.sshPaletteTarget(in: captured) == nil
-    else { return sections }
+    guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil else { return sections }
     return sections + [
       RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
     ]
@@ -57,11 +59,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         nil
       }
     let index: LocalFileSearchIndexResult? =
-      if !searchesSSH,
-        graph.files.supports(ForwardedFilesRuntime.searchMethods),
-        graph.files.supports(ForwardedFilesRuntime.previewMethods),
-        let tabID = captured.workspaceTab?.id
-      {
+      if !searchesSSH, let tabID = forwardedIndexTabID(graph, context: captured) {
         await graph.files.tree.index(for: tabID, paletteSessionID: sessionID)
       } else {
         nil
@@ -91,6 +89,23 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       rootPath: index?.rootIdentity?.rootPath)
     if let remoteSection { sections.append(remoteSection) }
     _ = publish(sections, index != nil || searchesSSH ? "files" : "github")
+  }
+
+  private func forwardedIndexTabID(
+    _ graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
+  ) -> WorkspaceTabID? {
+    guard graph.files.supports(ForwardedFilesRuntime.searchMethods),
+      graph.files.supports(ForwardedFilesRuntime.previewMethods),
+      graph.files.tree.rootPath != nil
+    else { return nil }
+    return context.workspaceTab?.id
+  }
+
+  private func readyRows(
+    _ rows: [RootSearchRow], waitingForFiles: Bool
+  ) -> [RootSearchRow] {
+    guard waitingForFiles else { return rows }
+    return rows.filter { $0.primaryAction.actionID != RemoteToolActions.openNvim }
   }
 
   private func forwardedRows(
@@ -159,7 +174,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let root = paletteFileSearchTabID(context).flatMap {
       inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
     }
-    let remote = SSHPaletteFileSource.target(in: context)
+    let remote = SSHPaletteFileSource.target(in: refreshedRemoteToolSearchContext(context))
     return CommandPaletteSourceIdentity(
       repository: repository, fileRootPath: remote?.path ?? root?.rootPath,
       filePane: remote?.paneContentID ?? root?.sourcePaneContentID)
@@ -171,9 +186,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = rootSearchContext(captured)
     let retained = searchSources.retainedCandidates(
       context: captured, identity: sourceIdentity())
+    let fileSnapshot = paletteFileSearchTabID(captured).flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
+    }
+    let waitsForFiles = !query.normalized.isEmpty
+      && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
     let sections = RootSearchEngine().search(
       query,
-      rows: nonFileRows(searchContext: context)
+      rows: readyRows(nonFileRows(searchContext: context), waitingForFiles: waitsForFiles)
         + retained.filter { $0.kind == .gitBranch }
         + githubRows(capturedContext: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
@@ -184,9 +204,6 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       availability: { request, context in
         trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
       })
-    let fileSnapshot = paletteFileSearchTabID(captured).flatMap {
-      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
-    }
     return addingFileSearchNote(
       to: materialized, query: query, status: fileSnapshot?.status,
       rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
@@ -271,6 +288,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let fileSnapshot = fileTabID.flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
+    let waitsForFiles = !query.normalized.isEmpty
+      && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
       fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [])
@@ -278,6 +297,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
     var remoteFileSection: RootSearchSection?
+    var filesCompleted = false
     var fileMilliseconds = 0.0
     var rankMilliseconds = 0.0
     var branchMilliseconds = 0.0
@@ -332,11 +352,13 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           discard()
           return true
         }
+        filesCompleted = true
         searchSources.files = files.rows
         remoteFileSection = files.remoteSection
         fileMilliseconds = duration
       }
-      let rows = ready + (searchSources.branches?.candidates ?? []) + github + searchSources.files
+      let rows = readyRows(ready, waitingForFiles: waitsForFiles && !filesCompleted)
+        + (searchSources.branches?.candidates ?? []) + github + searchSources.files
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,

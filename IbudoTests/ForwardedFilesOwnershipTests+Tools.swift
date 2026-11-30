@@ -182,6 +182,21 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(hostRequests, [])
   }
 
+  func testForwardedPaletteWaitsForIndexBeforeShowingMatchingBuffer() async throws {
+    let owner = try hostToolOwner()
+    await owner.addFile("/repo/notes.txt")
+    await owner.publishTools(hostToolSnapshot(buffers: ["/repo/tool-buffer.txt", "/repo/notes.txt"]))
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let palette = local.commandPaletteController
+    palette.updateQuery("not")
+    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    await palette.waitForPendingSearchForTesting()
+    let notes = palette.flatRows.filter { $0.title == "notes.txt" }
+    XCTAssertEqual(notes.map(\.primaryAction.actionID), ["file_preview.open"])
+  }
+
   func testForwardedOwnerFileOffersNeovimActionsAndDispatchesToHost() async throws {
     let owner = try hostToolOwner()
     let snapshot = hostToolSnapshot()
@@ -288,12 +303,14 @@ extension ForwardedFilesOwnershipTests {
     await owner.addFile("/remote-home/other.txt")
     await sshOwner.publishTools(hostToolSnapshot(
       incarnation: OwnerPaneService.helperID, epoch: resource.generation,
-      paneID: resource.terminalID))
+      paneID: resource.terminalID, cwd: nil))
     let (local, graph) = try await makeRuntime(
       owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
         .union(Self.fileMethods).union(["tools.read", "tools.action"]))
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
     let palette = local.commandPaletteController
+    palette.updateQuery("tool-buff")
+    XCTAssertEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
@@ -307,7 +324,7 @@ extension ForwardedFilesOwnershipTests {
     await sshOwner.publishTools(
       hostToolSnapshot(
         incarnation: OwnerPaneService.helperID, epoch: resource.generation,
-        paneID: resource.terminalID))
+        paneID: resource.terminalID, cwd: nil))
     let (local, graph) = try await makeRuntime(
       owner: owner,
       methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
@@ -316,7 +333,7 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     await sshOwner.holdFileSearch(root: "/srv/app")
     addTeardownBlock { await sshOwner.resumeFileSearch() }
-    palette.updateQuery("needle")
+    palette.updateQuery("notes")
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
     for _ in 0..<200 {
       if await sshOwner.isFileSearchPaused { break }
@@ -325,13 +342,19 @@ extension ForwardedFilesOwnershipTests {
     let paused = await sshOwner.isFileSearchPaused
     XCTAssertTrue(paused)
     XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
-    let path = "/srv/next/needle.txt"
     await sshOwner.reportFileSearchCWD("/srv/next")
+    try await waitForFiles { palette.selectedRow?.subtitle == "/srv/next/notes.txt" }
+    let path = "/nvim/project/notes.txt"
+    await sshOwner.publishTools(
+      hostToolSnapshot(
+        incarnation: OwnerPaneService.helperID, epoch: resource.generation,
+        paneID: resource.terminalID, buffers: [path], cwd: "/nvim/project", revision: 2))
     try await waitForFiles { palette.selectedRow?.subtitle == path }
     await sshOwner.resumeFileSearch()
     await palette.waitForPendingSearchForTesting()
 
     let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
     XCTAssertEqual(palette.flatRows.map(\.subtitle), [path])
     XCTAssertEqual(row.primaryAction.title, "Open Preview")
     XCTAssertEqual(
@@ -347,12 +370,13 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(actions.map(\.absoluteRemotePath), [path])
     XCTAssertEqual(actions.map(\.openMode), [.verticalSplit])
     palette.open(context: graph.actionContext())
-    palette.updateQuery("needle")
+    palette.updateQuery("notes")
     await palette.waitForPendingSearchForTesting()
     palette.runSelected()
     let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
       .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
     XCTAssertEqual(preview?.path, path)
+    XCTAssertEqual(preview?.rootPath, "/nvim/project")
     XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")
     var helperCalls = await sshOwner.fileRequests
     for _ in 0..<200 where !helperCalls.contains("fs.read:" + path) {
@@ -405,13 +429,14 @@ extension ForwardedFilesOwnershipTests {
   }
 
   private func hostToolSnapshot(
-    incarnation: String = "initial", epoch: String = "epoch", paneID: String = "files-terminal"
+    incarnation: String = "initial", epoch: String = "epoch", paneID: String = "files-terminal",
+    buffers: [String] = ["/repo/tool-buffer.txt"], cwd: String? = "/repo", revision: UInt64 = 1
   ) -> RemoteToolSnapshotEvent {
     let session = RemoteToolSessionAddress(
       remoteCapabilitySessionID: incarnation, paneContentID: paneID,
       connectionGeneration: epoch)
     return RemoteToolSnapshotEvent(
-      address: session, revision: 1,
+      address: session, revision: revision,
       registrations: [
         RemoteToolRegistration(
           address: .init(
@@ -427,8 +452,8 @@ extension ForwardedFilesOwnershipTests {
             session: session, toolKind: .nvim, toolInstanceID: "editor", toolGeneration: 1),
           registrationID: "fixture-editor", registrationGeneration: 2,
           capabilityID: "editor-capability",
-          cwd: "/repo", capabilities: ["nvim.open"], currentFile: "/repo/tool-current.txt",
-          buffers: ["/repo/tool-buffer.txt"]),
+          cwd: cwd, capabilities: ["nvim.open"], currentFile: "/repo/tool-current.txt",
+          buffers: buffers),
       ])
   }
 
