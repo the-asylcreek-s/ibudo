@@ -23,7 +23,8 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	if profile == nil {
 		t.Fatal(result)
 	}
-	payload, _ := json.Marshal(map[string]any{"profileID": profile.ID, "expectedRevision": profile.Revision})
+	seedSSHPane(t, h, "receipt-pane", profile.ID)
+	payload, _ := json.Marshal(map[string]any{"paneID": "receipt-pane", "profileID": profile.ID, "expectedRevision": profile.Revision})
 	id := sshExchangeStage(t, h, "ssh.connect", payload)
 	operationPayload, _ := json.Marshal(map[string]string{"operationID": id})
 	func() {
@@ -102,15 +103,14 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	if address != "example.invalid" {
 		t.Fatal("live launch snapshot changed")
 	}
-	if _, code := h.connectSSH(context.Background(), payload); code != "stale_revision" {
+	seedSSHPane(t, h, "second-receipt-pane", profile.ID)
+	stale, _ := json.Marshal(map[string]any{"paneID": "second-receipt-pane", "profileID": profile.ID, "expectedRevision": profile.Revision})
+	if _, code := h.connectSSH(context.Background(), stale); code != "stale_revision" {
 		t.Fatal("stale profile launched", code)
 	}
-	disconnect, _ := json.Marshal(ref)
-	disconnectID := sshExchangeStage(t, h, "ssh.disconnect", disconnect)
-	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: disconnectID}); reply.Error != nil {
-		t.Fatal(reply.Error)
+	if _, code := s.applySSHConnectionMethod("ssh.disconnect", ref, runSSHHelper); code != "" {
+		t.Fatal(code)
 	}
-	sshExchangeResult(t, h, disconnectID)
 	waitSSHState(t, h, ref, sshDisconnected)
 	if reply := sshExchangeCall(t, h, "release", sshExchangeRequest{ID: id}); reply.Error == nil || reply.Error.Code != "missing_operation" {
 		t.Fatal("expired receipt must remain absent", reply.Error)
@@ -180,5 +180,127 @@ func TestSSHConnectionsListReturnsUnclosedReferences(t *testing.T) {
 	ref := managedTerminalReference{list[0].Resource.ConnectionID, list[0].Resource.Generation}
 	if _, code := sshConnectionRequest(t, h, "ssh.connections.read", ref); code != "" {
 		t.Fatal(code)
+	}
+}
+
+func TestSSHConnectBindsAndAdopts(t *testing.T) {
+	h := nativeSSHHost(t)
+	s := testServer(t)
+	s.host, h.owner = h, s
+	const paneID = "aaaaaaaa-2222-3333-4444-555555555555"
+	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
+		json.RawMessage(`{"draft":{"displayName":"test","address":"example.invalid","proxyCommand":"exec /bin/sleep 60"}}`))
+	if code != "" {
+		t.Fatal(code)
+	}
+	profile := created.(sshProfileMutationResult).Profile
+	seedSSHPane(t, h, paneID, profile.ID)
+	payload, _ := json.Marshal(map[string]any{"paneID": paneID, "profileID": profile.ID, "expectedRevision": profile.Revision})
+	type reply struct {
+		value any
+		code  string
+	}
+	replies := make(chan reply, 2)
+	for range 2 {
+		go func() {
+			value, code := h.connectSSH(context.Background(), payload)
+			replies <- reply{value, code}
+		}()
+	}
+	first, second := <-replies, <-replies
+	if first.code != "" || second.code != "" {
+		t.Fatalf("connect replies: %s, %s", first.code, second.code)
+	}
+	resource := first.value.(sshConnectionSnapshot).Resource
+	if other := second.value.(sshConnectionSnapshot).Resource; other != resource {
+		t.Fatalf("duplicate session: %v and %v", resource, other)
+	}
+	list := s.listSSHConnections()
+	data, _ := json.Marshal(list)
+	if len(list.Connections) != 1 || !bytes.Contains(data, []byte(paneID)) {
+		t.Fatalf("missing pane binding: %s", data)
+	}
+	ref := managedTerminalReference{resource.ConnectionID, resource.Generation}
+	if _, code := sshConnectionRequest(t, h, "ssh.close", ref); code != "session_removal_required" {
+		t.Fatal(code)
+	}
+}
+
+func seedSSHPane(t *testing.T, h *hostServices, paneID, profileID string) {
+	t.Helper()
+	sessionSQL(t, h, `INSERT INTO session_pane_tabs VALUES (?, 'tab', (SELECT count(*) FROM session_pane_tabs), 'sshTerminal', ?, 'now')`,
+		paneID, `{"sshTerminalContext":{"launchIdentity":{"profileID":"`+profileID+`"}}}`)
+}
+
+func TestSSHReconnectReplacesOnlyObservedDownGeneration(t *testing.T) {
+	h := nativeSSHHost(t)
+	s := testServer(t)
+	s.host, h.owner = h, s
+	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
+		json.RawMessage(`{"draft":{"displayName":"test","address":"example.invalid","proxyCommand":"exec /bin/sleep 60"}}`))
+	if code != "" {
+		t.Fatal(code)
+	}
+	profile := created.(sshProfileMutationResult).Profile
+	const paneID = "reconnect-pane"
+	seedSSHPane(t, h, paneID, profile.ID)
+	payload := map[string]any{"paneID": paneID, "profileID": profile.ID, "expectedRevision": profile.Revision}
+	data, _ := json.Marshal(payload)
+	value, code := h.connectSSH(context.Background(), data)
+	if code != "" {
+		t.Fatal(code)
+	}
+	original := value.(sshConnectionSnapshot).Resource
+	payload["expectedGeneration"] = original.Generation
+	delete(payload, "expectedRevision") // Reconnect resolves the latest profile on the owner.
+	data, _ = json.Marshal(payload)
+	reconnect := func() sshConnectionResource {
+		t.Helper()
+		reply := h.execute(context.Background(), hostRequest{
+			Version: 1, ID: "reconnect", Identity: &h.identity, Method: "ssh.reconnect", Payload: data,
+		})
+		var snapshot sshConnectionSnapshot
+		if reply.Error != nil || json.Unmarshal(reply.Result, &snapshot) != nil {
+			t.Fatalf("reconnect: %+v", reply.Error)
+		}
+		return snapshot.Resource
+	}
+	if got := reconnect(); got != original {
+		t.Fatal("replaced live generation", got)
+	}
+	ref := managedTerminalReference{original.ConnectionID, original.Generation}
+	if _, code := s.applySSHConnectionMethod("ssh.disconnect", ref, runSSHHelper); code != "" {
+		t.Fatal(code)
+	}
+	waitSSHState(t, h, ref, sshDisconnected)
+	winner := reconnect()
+	if winner == original || reconnect() != winner || len(s.listSSHConnections().Connections) != 1 {
+		t.Fatal("did not replace exactly one generation in place")
+	}
+}
+
+func TestSSHStartupMigratesAndPrunesLedger(t *testing.T) {
+	s, _, _ := sessionCleanupFixture(t)
+	bound := testSSHConnectionSnapshot()
+	bound.Resource.Owner = hostIdentity{s.host.identity.ServerID, "retired"}
+	data, _ := json.Marshal(map[string]any{"sshTerminalContext": map[string]any{"serverResource": bound.Resource}})
+	sessionSQL(t, s.host, "UPDATE session_pane_tabs SET payload = ? WHERE id = 'ssh-pane'", string(data))
+	orphan := *bound
+	orphan.Resource.ConnectionID = "aaaaaaaa-2222-3333-4444-555555555555"
+	orphan.Resource.TerminalID = "ssh-orphan"
+	orphan.State = sshFailed
+	s.ledger = map[string]*int{bound.Resource.TerminalID: nil, orphan.Resource.TerminalID: nil}
+	s.managedLedger = map[string]*sshConnectionSnapshot{bound.Resource.TerminalID: bound, orphan.Resource.TerminalID: &orphan}
+	if err := s.saveLedger(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.loadLedger(); err != nil {
+			t.Fatal(err)
+		}
+		got := s.listSSHConnections().Connections
+		if len(got) != 1 || got[0].PaneID != "ssh-pane" || got[0].State != sshLost {
+			t.Fatalf("migration or pruning failed: %+v", got)
+		}
 	}
 }

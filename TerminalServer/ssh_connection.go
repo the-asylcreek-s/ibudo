@@ -33,14 +33,29 @@ type sshConnectionResource struct {
 }
 
 type sshConnectionSnapshot struct {
-	Closed    bool                  `json:"closed"`
-	Helper    *sshHelperSnapshot    `json:"helper,omitempty"`
-	Resource  sshConnectionResource `json:"resource"`
-	State     sshConnectionState    `json:"state"`
-	Error     string                `json:"error,omitempty"`
-	ExitCode  *int                  `json:"exitCode,omitempty"`
-	StartedAt int64                 `json:"startedAt,omitempty"`
-	EndedAt   int64                 `json:"endedAt,omitempty"`
+	StartupMilestones []string              `json:"startupMilestones,omitempty"`
+	PaneID            string                `json:"paneID,omitempty"`
+	Closed            bool                  `json:"closed"`
+	Helper            *sshHelperSnapshot    `json:"helper,omitempty"`
+	Resource          sshConnectionResource `json:"resource"`
+	State             sshConnectionState    `json:"state"`
+	Error             string                `json:"error,omitempty"`
+	ExitCode          *int                  `json:"exitCode,omitempty"`
+	StartedAt         int64                 `json:"startedAt,omitempty"`
+	EndedAt           int64                 `json:"endedAt,omitempty"`
+}
+
+func (snapshot *sshConnectionSnapshot) recordStartupMilestone(stage string) {
+	for _, recorded := range snapshot.StartupMilestones {
+		if recorded == stage {
+			return
+		}
+	}
+	snapshot.StartupMilestones = append(snapshot.StartupMilestones, stage)
+}
+
+func (snapshot sshConnectionSnapshot) isDown() bool {
+	return snapshot.State == sshFailed || snapshot.State == sshLost || snapshot.State == sshDisconnected
 }
 
 // Mutable connection state belongs to server.mu, like terminal registration.
@@ -91,6 +106,12 @@ func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConn
 }
 
 func (s *server) sshChangedLocked(connection *sshConnection) {
+	switch connection.snapshot.State {
+	case sshStarting:
+		connection.snapshot.recordStartupMilestone("connecting")
+	case sshAuthenticating:
+		connection.snapshot.recordStartupMilestone("authenticating")
+	}
 	// A failed lifecycle write still leaves the pre-launch tombstone on disk.
 	// A replacement reports lost, never recreates the SSH process.
 	if err := s.saveLedger(); err != nil {

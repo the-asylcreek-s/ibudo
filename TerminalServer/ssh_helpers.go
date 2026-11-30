@@ -68,6 +68,13 @@ func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapsho
 func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnapshot) {
 	s.recordSSHHelperOwnerEvent(c, snapshot)
 	c.snapshot.Helper = &snapshot
+	switch snapshot.State {
+	case "bootstrapping":
+		c.snapshot.recordStartupMilestone("helperStarting")
+	case "ready":
+		c.snapshot.recordStartupMilestone("helperReady")
+		c.snapshot.recordStartupMilestone("connected")
+	}
 	// CWD and helper sessions are process-local observations, never restored as
 	// live capabilities from the terminal ledger.
 	if s.host != nil {

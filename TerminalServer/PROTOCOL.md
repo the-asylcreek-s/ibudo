@@ -669,24 +669,33 @@ and is absent from every payload.
 
 ### Managed SSH connections
 
-These methods require the serving owner; without one they return
-`unavailable`. A connection reference is `{connectionID,generation}`. The
-generation is a staleness guard for one SSH process: a reference from an
-earlier generation returns `stale_generation`. It is not an authorization
-secret; any host service caller can start, list, and close connections.
+These methods operate on the workspace's owning server. A connection reference
+is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID` |
-| `ssh.connections.read` | `{connectionID,generation}` | `snapshot` |
-| `ssh.connections.operation` | `{operationID}` | `snapshot` started by that `ssh.connect` exchange |
+| `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
+| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace the observed failed, lost, or disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer or still-live binding is returned as-is. When omitted, the owner uses the current saved profile revision. |
+| `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
+| `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
+| `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
 
-A snapshot is `{closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,error?,exitCode?,startedAt?,endedAt?}`.
-`ssh.connect` (`{profileID,expectedRevision,cols?,rows?}`) and `ssh.close`
-(a connection reference) run through `ssh.exchange.begin`. Closed connections
-have released their terminal and accept no operation, so the list omits them.
-Use a listed reference to read or close a connection whose `ssh.connect`
-receipt was lost, or as the `managed` reference when attaching its `terminalID`.
+A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
+Read the list and use its response cursor with `changes.wait` on
+`sshConnections`. Reconcile connections by pane ID and attach to
+`resource.terminalID` with the exact managed connection reference.
+`startupMilestones` records the ordered stages reached by the attempt:
+`connecting`, `authenticating`, `helperStarting`, `helperReady`, and
+`connected`. The SSH transport can be connected while the helper is starting
+or degraded. Use the current `state` and `helper` for the live presentation.
+
+The owner records the binding before launching the process. A successful
+`session.replace` or `session.reset` retires bindings for removed SSH panes.
+Viewer detach and application termination leave those bindings running.
+`ssh.close` and `ssh.disconnect` reject bound connections with
+`session_removal_required`. Closed records are omitted from the list.
+On startup, matching legacy pane references are migrated before unreferenced
+down connections from earlier epochs are pruned.
 
 ### Saved remote servers
 

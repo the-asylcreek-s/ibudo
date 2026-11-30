@@ -170,7 +170,7 @@ func TestInvalidRequestMessagesNameFieldsWithoutValues(t *testing.T) {
 }
 
 func TestSSHConnectRequestNamesMissingRevision(t *testing.T) {
-	_, err := decodeSSHConnectRequest(json.RawMessage(`{"profileID":"11111111-2222-3333-4444-555555555555"}`))
+	_, err := decodeSSHConnectRequest(json.RawMessage(`{"paneID":"pane","profileID":"11111111-2222-3333-4444-555555555555"}`), false)
 	if requestErrorDetail(err) != `field "expectedRevision" is required` {
 		t.Fatal(err)
 	}

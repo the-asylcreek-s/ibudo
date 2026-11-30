@@ -234,3 +234,19 @@ func TestSessionCleanupFencesFirstAttachDuringCommit(t *testing.T) {
 		t.Fatalf("racing attach was not fenced: %v", err)
 	}
 }
+
+func TestSSHSessionRemovalRetiresBinding(t *testing.T) {
+	s, before, next := sessionCleanupFixture(t)
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.PaneID = "ssh-pane"
+	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: {snapshot: snapshot}}
+	if _, _, code := sessionReplace(t, s.host, "stale", next); code != "session_conflict" || snapshot.Closed {
+		t.Fatal("uncommitted removal affected the process", code)
+	}
+	if _, _, code := sessionReplace(t, s.host, before.SessionRevision, next); code != "" {
+		t.Fatal(code)
+	}
+	if !snapshot.Closed || len(s.listSSHConnections().Connections) != 0 {
+		t.Fatal("committed removal left an open binding")
+	}
+}

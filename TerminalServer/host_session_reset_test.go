@@ -167,8 +167,8 @@ func TestServerStartupDrainsSessionReset(t *testing.T) {
 		}
 	}
 	for _, id := range []string{ssh.Resource.TerminalID, managed.Resource.TerminalID} {
-		if got := remaining[id].Managed; got == nil || !got.Closed {
-			t.Errorf("startup did not close reset SSH resource %s: %+v", id, got)
+		if got := remaining[id].Managed; got != nil {
+			t.Errorf("startup kept unreferenced reset SSH resource %s: %+v", id, got)
 		}
 	}
 	if keys := sessionRead(t, h).ResetTerminals; len(keys) != 0 {

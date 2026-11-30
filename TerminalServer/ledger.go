@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,6 +82,21 @@ func (s *server) loadLedger() error {
 				s.recordTerminalOwnerEvent(entry.ID, "lost", nil, false)
 				changed = true
 			}
+		}
+	}
+	if s.host != nil && s.host.storage != nil {
+		reconciled, err := s.reconcileManagedLedger(context.Background())
+		if err != nil {
+			log.Printf("SSH ledger reconciliation deferred: %v", err)
+			s.host.sshLedgerReconcilePending = true
+		}
+		if reconciled {
+			// Pane rows may be rewritten once the owner starts. Save the migrated
+			// association before letting a viewer remove its legacy reference.
+			if err := s.saveLedger(); err != nil {
+				return fmt.Errorf("persist migrated SSH ledger: %w", err)
+			}
+			changed = false
 		}
 	}
 	if changed {
@@ -175,4 +192,107 @@ func (s *server) saveLedger() error {
 		return err
 	}
 	return os.Rename(temp, s.ledgerPath())
+}
+
+// Read every pane before pruning. An unavailable database cannot establish that
+// an old connection is unreferenced.
+func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
+	if len(s.managedLedger) == 0 {
+		return false, nil
+	}
+	var panes []sessionPaneTab
+	err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		panes, err = sessionRows(ctx, tx,
+			"SELECT id, payload FROM session_pane_tabs WHERE kind = 'sshTerminal'",
+			func(row *sessionPaneTab) []any { return []any{&row.ID, &row.Payload} })
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	unreadablePane := false
+	referenced := make(map[string]bool, len(panes))
+	legacy := make(map[string]legacySSHPane, len(panes))
+	for _, pane := range panes {
+		var payload struct {
+			Context legacySSHPane `json:"sshTerminalContext"`
+		}
+		referenced[pane.ID] = true
+		if err := json.Unmarshal([]byte(pane.Payload), &payload); err != nil {
+			unreadablePane = true
+			continue
+		}
+		legacy[pane.ID] = payload.Context
+	}
+	changed := false
+	for _, pane := range panes {
+		context := legacy[pane.ID]
+		if s.sshConnectionForPaneLocked(pane.ID) == nil {
+			for _, snapshot := range s.managedLedger {
+				if snapshot.PaneID != "" {
+					continue
+				}
+				if context.matches(snapshot.Resource) {
+					snapshot.PaneID = pane.ID
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	for terminalID, snapshot := range s.managedLedger {
+		context := legacy[snapshot.PaneID]
+		legacyClose := context.ClosePending && context.matches(snapshot.Resource)
+		if snapshot.Resource.Owner.Epoch == s.host.identity.Epoch || !snapshot.isDown() ||
+			(referenced[snapshot.PaneID] && !legacyClose) ||
+			(snapshot.PaneID == "" && unreadablePane) {
+			continue
+		}
+		delete(s.managedLedger, terminalID)
+		delete(s.sshConnections, snapshot.Resource.ConnectionID)
+		delete(s.ledger, terminalID)
+		delete(s.lost, terminalID)
+		changed = true
+	}
+	return changed, nil
+}
+
+type legacySSHPane struct {
+	sessionResetSSHContext
+	ClosePending bool `json:"closePending"`
+}
+
+func (pane legacySSHPane) matches(resource sshConnectionResource) bool {
+	if ref := pane.ServerResource; ref != nil {
+		return ref.Owner == resource.Owner && ref.ConnectionID == resource.ConnectionID &&
+			ref.Generation == resource.Generation && ref.TerminalID == resource.TerminalID
+	}
+	pending := pane.PendingServerConnection
+	return pending != nil && pending.OperationID != "" &&
+		pending.Owner == resource.Owner && pending.OperationID == resource.OperationID
+}
+
+// Requires sessionMu. A storage recovery must migrate bindings before a client
+// reads or rewrites the legacy session rows.
+func (h *hostServices) reconcilePendingSSHLedger(ctx context.Context) error {
+	if !h.sshLedgerReconcilePending {
+		return nil
+	}
+	s := h.owner
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.reconcileManagedLedger(ctx); err != nil {
+		return err
+	}
+	if err := s.saveLedger(); err != nil {
+		return err
+	}
+	h.sshLedgerReconcilePending = false
+	h.invalidate(hostDomainSSHConnections)
+	return nil
 }
