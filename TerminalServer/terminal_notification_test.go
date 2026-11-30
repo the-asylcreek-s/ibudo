@@ -5,10 +5,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-remote/terminalnotification"
 )
 
 func TestTerminalNotificationParserSplitAndBounded(t *testing.T) {
-	var parser terminalNotificationParser
+	var parser terminalnotification.Parser
 	var events [][2]string
 	emit := func(title, body string) { events = append(events, [2]string{title, body}) }
 	for _, chunk := range []string{
@@ -16,7 +18,7 @@ func TestTerminalNotificationParserSplitAndBounded(t *testing.T) {
 		"\x1bPtmux;\x1b\x1b]9;wrapped\x1b\x1b\\\x1b\x1b]9;also wrapped\a\x1b", "\\",
 		"\x1b]9;" + strings.Repeat("x", 4096), "\a\x1b]9;after\a",
 	} {
-		parser.consume([]byte(chunk), emit)
+		parser.Consume([]byte(chunk), emit)
 	}
 	if len(events) != 2 || events[0] != [2]string{"Split", "part;two"} || events[1] != [2]string{"", "after"} {
 		t.Fatalf("notifications: %+v", events)

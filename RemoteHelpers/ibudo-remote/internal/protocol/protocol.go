@@ -34,6 +34,7 @@ const (
 	Control             Capability = "control"
 	FilesystemTransport Capability = "filesystem.transport"
 	RemoteToolIngress   Capability = "remote_tool.ingress"
+	TmuxNotifications   Capability = "terminal.tmux_notifications"
 )
 
 type Transport string
@@ -220,7 +221,7 @@ func validText(value string) bool {
 	return len(value) > 0 && len(value) <= MaximumTextFieldBytes && !strings.ContainsAny(value, "\x00\n")
 }
 func validCapability(value Capability) bool {
-	return value == Control || value == FilesystemTransport || value == RemoteToolIngress || value == GitTransport || value == GitHubHTTP
+	return value == Control || value == FilesystemTransport || value == RemoteToolIngress || value == TmuxNotifications || value == GitTransport || value == GitHubHTTP
 }
 func isLowerSHA256(value string) bool {
 	if len(value) != 64 {

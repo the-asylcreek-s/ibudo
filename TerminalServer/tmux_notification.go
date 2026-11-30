@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ibudo-remote/hosttools"
+	"ibudo-remote/terminalnotification"
 )
 
 type tmuxServerKey struct {
@@ -176,7 +177,7 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 		_ = cmd.Wait()
 	}()
 
-	parsers := make(map[string]*terminalNotificationParser)
+	parsers := make(map[string]*terminalnotification.Parser)
 	lines := bufio.NewScanner(output)
 	lines.Buffer(make([]byte, 8192), 1<<20)
 	inResponse := false
@@ -201,15 +202,15 @@ func (s *server) runTmuxNotificationStream(ctx context.Context, key tmuxServerKe
 			}
 			parser := parsers[pane]
 			if parser == nil {
-				parser = &terminalNotificationParser{passthrough: &terminalNotificationParser{}}
+				parser = terminalnotification.NewTmuxParser()
 			}
-			parser.consume(decodeTmuxOutput(escaped), func(title, body string) {
+			parser.Consume(terminalnotification.DecodeTmuxOutput(escaped), func(title, body string) {
 				s.recordTerminalNotification(route.owner, title, body, map[string]any{
 					"tmux_pane_id": pane,
 					"active":       route.active,
 				})
 			})
-			if parser.mode == notificationGround {
+			if parser.Idle() {
 				delete(parsers, pane)
 			} else {
 				parsers[pane] = parser
@@ -241,21 +242,6 @@ func tmuxNotificationCommand(ctx context.Context, binary string, key tmuxServerK
 		return strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=")
 	})
 	return cmd
-}
-
-func decodeTmuxOutput(escaped string) []byte {
-	out := make([]byte, 0, len(escaped))
-	for i := 0; i < len(escaped); i++ {
-		if escaped[i] == '\\' && i+3 < len(escaped) {
-			if value, err := strconv.ParseUint(escaped[i+1:i+4], 8, 8); err == nil {
-				out = append(out, byte(value))
-				i += 3
-				continue
-			}
-		}
-		out = append(out, escaped[i])
-	}
-	return out
 }
 
 // Keep the existing stream while its session contains the pane. Focus changes

@@ -98,7 +98,7 @@ func decodeFrame(line []byte, transport Transport) (Frame, error) {
 func requiredCapabilities(transport Transport) []Capability {
 	switch transport {
 	case Primary:
-		return []Capability{protocol.Control, protocol.RemoteToolIngress}
+		return []Capability{protocol.Control, protocol.RemoteToolIngress, protocol.TmuxNotifications}
 	case Filesystem:
 		return []Capability{protocol.FilesystemTransport}
 	case Git:

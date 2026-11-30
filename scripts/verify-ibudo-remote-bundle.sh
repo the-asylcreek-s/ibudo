@@ -77,7 +77,7 @@ for artifact, platform in zip(manifest["artifacts"], platforms):
     expected_keys = {"platform", "path", "size", "sha256", "executable", "capabilities"}
     if set(artifact) != expected_keys or artifact["platform"] != platform or artifact["path"] != relative:
         raise SystemExit(f"invalid artifact declaration: {platform}")
-    if artifact["capabilities"] != ["control", "filesystem.transport", "remote_tool.ingress","git.transport","github.http"] or artifact["executable"] is not True:
+    if artifact["capabilities"] != ["control", "filesystem.transport", "remote_tool.ingress","git.transport","github.http","terminal.tmux_notifications"] or artifact["executable"] is not True:
         raise SystemExit(f"invalid artifact capabilities: {platform}")
     absolute = os.path.join(root, *relative.split("/"))
     if os.path.commonpath((root, absolute)) != root:

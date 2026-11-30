@@ -29,6 +29,7 @@ import (
 
 	"github.com/creack/pty"
 	"ibudo-remote/hosttools"
+	"ibudo-remote/terminalnotification"
 )
 
 type request struct {
@@ -200,6 +201,7 @@ func (v *viewer) resync() ([]event, error) {
 
 type terminal struct {
 	tmuxNotificationCovered atomic.Bool
+	remoteTmuxNotifications atomic.Pointer[sshToolBridge]
 	tools                   *hosttools.Session
 	toolsReady              chan struct{}
 	toolSlave               *os.File
@@ -474,13 +476,11 @@ func (t *terminal) sendOutput(b []byte) {
 }
 
 func (s *server) read(t *terminal) {
-	var notifications terminalNotificationParser
+	var notifications terminalnotification.Parser
 	readPTYOutput(t.master, func(b []byte) {
 		if s.host != nil {
-			notifications.consume(b, func(title, body string) {
-				if !t.tmuxNotificationCovered.Load() {
-					s.recordTerminalNotification(t, title, body, nil)
-				}
+			notifications.Consume(b, func(title, body string) {
+				s.recordPTYNotification(t, title, body)
 			})
 		}
 		t.mu.Lock()
