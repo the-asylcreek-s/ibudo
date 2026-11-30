@@ -234,7 +234,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
   }
 
-  func testForwardedOwnerFileOnNestedSSHOffersPreviewWithoutNeovimActions() async throws {
+  func testForwardedPaletteDoesNotSearchOwnerHomeFromNestedSSH() async throws {
     let (owner, sshOwner, resource) = try nestedToolOwner()
     await owner.addFile("/remote-home/other.txt")
     await sshOwner.publishTools(hostToolSnapshot(
@@ -247,11 +247,10 @@ extension ForwardedFilesOwnershipTests {
     let palette = local.commandPaletteController
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
-    let row = try XCTUnwrap(palette.selectedRow)
-    XCTAssertEqual(row.kind, .file)
-    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
-    XCTAssertEqual(row.primaryAction.payload?["path"], .string("/remote-home/other.txt"))
-    XCTAssertFalse(row.secondaryActions.contains { $0.actionID == RemoteToolActions.openNvim })
+    XCTAssertTrue(palette.flatRows.isEmpty)
+    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in SSH panes.")
+    let requests = await owner.fileRequests
+    XCTAssertFalse(requests.contains("files.search"))
   }
 
   private func nestedToolOwner() throws -> (

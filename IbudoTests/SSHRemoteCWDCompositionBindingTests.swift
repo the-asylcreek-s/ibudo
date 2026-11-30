@@ -1,9 +1,11 @@
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
 
+@testable import IbudoAppShell
 @testable import IbudoTerminalRuntime
 
 @MainActor
@@ -109,6 +111,116 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     XCTAssertNil(try sshContext(first.store, paneID: first.pane.id).reportedRemoteCWD)
     XCTAssertEqual(actionContextRefreshes, 1)
     XCTAssertEqual(sshProjectionRefreshes, 1)
+  }
+
+  func testSSHPaletteSearchesReportedDirectoryAndFollowsChanges() async throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+    let pane = try replaceSelectedPaneWithSSH(in: runtime, host: "first.example").pane
+    let authority = try authoritativeBinding(for: pane.id)
+    let registry = runtime.terminalRuntimeRegistry
+    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane.id)
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    let binding = SSHRemoteCWDProcessBinding(
+      processGeneration: process.generation, channel: authority.binding.channel,
+      launchIdentity: authority.binding.launchIdentity, capabilityEnvironment: [:],
+      managedResource: resource)
+    registry.sshRemoteCWDBindings[pane.id] = binding
+    registry.sshRemoteCapabilityGenerations[pane.id] = authority.capabilityGeneration
+    registry.applySSHRemoteCapabilitySnapshot(authority.ready)
+
+    func report(_ root: String, revision: UInt64) throws {
+      let cwd = try cwdSnapshot(
+        paneContentID: pane.id, binding: binding, capabilityGeneration: authority.capabilityGeneration,
+        sessionID: authority.sessionID, path: root)
+      registry.applySSHRemoteCWDSnapshot(
+        transition(
+          paneContentID: pane.id, binding: binding, capabilityGeneration: authority.capabilityGeneration,
+          sessionID: authority.sessionID, revision: revision, snapshot: cwd),
+        paneContentID: pane.id, binding: binding, generation: authority.capabilityGeneration)
+    }
+    try report("/srv/first", revision: 1)
+    let address = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: authority.sessionID, paneContentID: pane.id.rawValue,
+      connectionGeneration: "generation")
+    let registration = RemoteToolRegistration(
+      address: RemoteToolContextAddress(
+        session: address, toolKind: .nvim, toolInstanceID: "nvim", toolGeneration: 1),
+      registrationID: "registered-nvim", registrationGeneration: 1, capabilityID: "capability",
+      cwd: "/nvim/project", capabilities: ["nvim.open"])
+    registry.applyRemoteToolSnapshot(
+      RemoteToolProviderSnapshot(
+        address: address, revision: 1, registrations: [registration], receivedAt: Date()),
+      revision: 1, for: pane.id, generation: authority.capabilityGeneration)
+    let firstRead = expectation(description: "SSH search arrived at first CWD")
+    firstRead.assertForOverFulfill = false
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    let sessionID = authority.sessionID
+    registry.bindManagedSSHFilesRequest { owner, session, payload in
+      XCTAssertEqual(owner, resource)
+      XCTAssertEqual(session, sessionID)
+      let request = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: String])
+      if request["method"] == "fs.list" {
+        return RemoteCapabilityFrame(
+          protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "list"), sequence: 1,
+          messageKind: .response, payload: Data(#"{"entries":[]}"#.utf8))
+      }
+      XCTAssertEqual(request["method"], "fs.search")
+      XCTAssertEqual(request["query"], "needle")
+      let root = try XCTUnwrap(request["root"])
+      XCTAssertEqual(request["path"], root)
+      if root == "/srv/first" {
+        firstRead.fulfill()
+        for await _ in gate.stream {}
+      } else {
+        XCTAssertEqual(root, "/srv/second")
+      }
+      let data = try JSONSerialization.data(
+        withJSONObject: ["paths": [root + "/Needle.swift"], "limited": root == "/srv/second"])
+      return RemoteCapabilityFrame(
+        protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "search"), sequence: 1,
+        messageKind: .response, payload: data)
+    }
+    let palette = runtime.commandPaletteController
+    palette.open(context: runtime.currentActionContextSnapshot())
+    palette.updateQuery("Needle")
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    await fulfillment(of: [firstRead], timeout: 2)
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    try report("/srv/second", revision: 2)
+    gate.continuation.finish()
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.results.sections.map(\.title), ["Files"])
+    XCTAssertEqual(
+      palette.renderModel.feedback, "Index limited in /srv/second. Some files were not searched.")
+    let row = try XCTUnwrap(palette.flatRows.first)
+    let path = "/srv/second/Needle.swift"
+    XCTAssertEqual(row.subtitle, path)
+    XCTAssertEqual(row.primaryAction.title, "Open Preview")
+    XCTAssertEqual(
+      row.secondaryActions.map(\.title),
+      ["Open in nvim - Current Window", "Open in nvim - Vertical Split"])
+    for (action, mode) in zip(row.secondaryActions, [RemoteNvimOpenMode.currentWindow, .verticalSplit]) {
+      XCTAssertEqual(action.actionID, RemoteToolActions.openNvim)
+      XCTAssertEqual(action.payload?["registration_id"], .string(registration.registrationID))
+      XCTAssertEqual(action.payload?["remote_path"], .string(path))
+      XCTAssertEqual(action.payload?["open_mode"], .string(mode.rawValue))
+    }
+    var openedPreview: RemoteFileLocation?
+    runtime.openToolSSHPreview = { location, _ in
+      openedPreview = location
+      return .succeeded
+    }
+    palette.runSelected()
+    XCTAssertEqual(openedPreview?.path, path)
+    XCTAssertEqual(openedPreview?.sourcePaneContentID, pane.id)
   }
 
   private func replaceSelectedPaneWithSSH(

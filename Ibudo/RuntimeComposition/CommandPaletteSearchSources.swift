@@ -43,7 +43,7 @@ final class CommandPaletteSearchSources {
   }
   static func enrich(
     git: @escaping @Sendable () async throws -> GitBranchSearchSnapshot?,
-    files: @escaping @Sendable () async throws -> [RootSearchRow],
+    files: @escaping @Sendable () async throws -> CommandPaletteFileSearchResult,
     receive: @MainActor (CommandPaletteSourceCompletion) async -> Bool
   ) async {
     await withTaskGroup(of: CommandPaletteSourceCompletion.self) { group in
@@ -60,9 +60,9 @@ final class CommandPaletteSearchSources {
       group.addTask {
         let start = ContinuousClock().now
         do {
-          let rows = try await files()
+          let result = try await files()
           try Task.checkCancellation()
-          return .files(rows, elapsed(since: start))
+          return .files(result, elapsed(since: start))
         } catch is CancellationError {
           return .cancelled("files")
         } catch { return .failed("files") }
@@ -83,7 +83,7 @@ final class CommandPaletteSearchSources {
 /// Each source finishes independently. Failed sources leave their accepted rows intact.
 enum CommandPaletteSourceCompletion: Sendable {
   case git(GitBranchSearchSnapshot?, Double)
-  case files([RootSearchRow], Double)
+  case files(CommandPaletteFileSearchResult, Double)
   case failed(String)
   case cancelled(String)
 
@@ -94,4 +94,9 @@ enum CommandPaletteSourceCompletion: Sendable {
     case .failed(let phase), .cancelled(let phase): phase
     }
   }
+}
+
+struct CommandPaletteFileSearchResult: Sendable {
+  var rows: [RootSearchRow] = []
+  var remoteSection: RootSearchSection?
 }

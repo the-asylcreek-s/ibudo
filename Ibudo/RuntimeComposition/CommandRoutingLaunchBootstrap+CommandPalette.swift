@@ -70,6 +70,7 @@ extension CommandRoutingLaunchBootstrap {
     )
     localControlReads?.search = builder.addressedSearch
     let controller = builder.makeController()
+    controller.hasPendingSearchSource = builder.hasPendingFileIndex
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
       controller?.refreshResultsIfOpen()
@@ -450,6 +451,10 @@ extension CommandRoutingLaunchBootstrap {
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
       let target = dispatchTarget()
+      if request.id == SSHPaletteFileSource.previewAction {
+        guard target?.isLocal != false else { return SSHPaletteFileSource.previewUnavailable }
+        return openSSHSearchPreview(request, context: context)
+      }
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
@@ -688,6 +693,7 @@ final class FileSearchPaletteObservation {
     let root: FileSearchRootIdentity?
     let records: [FileSearchRecord]
     let isLimited: Bool
+    let isAwaitingIndex: Bool
 
     func snapshotInputsDiffer(from other: Value) -> Bool {
       capturedTabID != other.capturedTabID
@@ -695,6 +701,7 @@ final class FileSearchPaletteObservation {
         || root != other.root
         || records != other.records
         || isLimited != other.isLimited
+        || isAwaitingIndex != other.isAwaitingIndex
     }
   }
 
@@ -720,9 +727,10 @@ final class FileSearchPaletteObservation {
       guard let controller else { return }
       _ = controller.isOpen
       _ = controller.openedContext
-      _ = trackedModel?.rootIdentity
-      _ = trackedModel?.rootSearchCandidateRecordCache
-      _ = trackedModel?.status
+      let model = currentModel()
+      _ = model?.rootIdentity
+      _ = model?.rootSearchCandidateRecordCache
+      _ = model?.status
     } onChange: {
       Task { @MainActor [self] in
         let currentValue = value(model: currentModel())
@@ -753,12 +761,20 @@ final class FileSearchPaletteObservation {
       modelID: model.map(ObjectIdentifier.init),
       root: model?.rootIdentity,
       records: model?.rootSearchCandidateRecordCache ?? [],
-      isLimited: model?.status.isLimited == true
+      isLimited: model?.status.isLimited == true,
+      isAwaitingIndex: model?.status.isAwaitingIndex == true
     )
   }
 }
 
 extension FileSearchIndexStatus {
+  var isAwaitingIndex: Bool {
+    switch self {
+    case .idle, .queued, .indexing: true
+    default: false
+    }
+  }
+
   var isLimited: Bool {
     if case .limited = self { return true }
     return false

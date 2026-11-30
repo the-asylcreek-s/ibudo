@@ -90,6 +90,7 @@ public final class CommandPaletteController {
 
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
+  @ObservationIgnored public var hasPendingSearchSource: @MainActor () -> Bool = { false }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
   @ObservationIgnored private let dispatch:
@@ -960,12 +961,13 @@ public final class CommandPaletteController {
     resumeSearchAfterFailedDispatch()
   }
 
-  private func syncRenderModel() {
+  func syncRenderModel() {
     renderModel = CommandPaletteRenderModel(
       indexedResults: indexedResults,
       selectedIndex: selectedIndex,
       feedback: feedback,
-      selectionScrollMotion: selectionScrollMotion
+      selectionScrollMotion: selectionScrollMotion,
+      isSearching: searchState.isSearching
     )
   }
 

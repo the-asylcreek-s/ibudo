@@ -2,6 +2,7 @@ package remotefs
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ const maximumHostReadPayloadBytes = 2 << 20
 type request struct {
 	Method           string  `json:"method"`
 	Root             string  `json:"root"`
+	Query            *string `json:"query"`
 	Path             string  `json:"path"`
 	Offset           *int64  `json:"offset"`
 	MaxBytes         *int    `json:"max_bytes"`
@@ -57,15 +59,19 @@ type ByteReadResult struct {
 }
 
 func Execute(payload []byte) ([]byte, string) {
-	return execute(payload, false)
+	return ExecuteContext(context.Background(), payload)
 }
 
-func execute(payload []byte, host bool) ([]byte, string) {
+func ExecuteContext(ctx context.Context, payload []byte) ([]byte, string) {
+	return execute(ctx, payload, false)
+}
+
+func execute(ctx context.Context, payload []byte, host bool) ([]byte, string) {
 	var req request
 	if !decodeRequest(payload, &req) || req.Method == "" {
 		return nil, "invalid_path"
 	}
-	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" {
+	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" && (host || req.Method != "fs.search") {
 		return nil, "unsupported_method"
 	}
 	if !validPath(req.Root) || !validPath(req.Path) || (req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/")) {
@@ -97,6 +103,8 @@ func execute(payload []byte, host bool) ([]byte, string) {
 		value = metadata(info)
 	case "fs.list":
 		value, err = list(root, name, req.Path)
+	case "fs.search":
+		value, err = search(ctx, root, req.Root, *req.Query, remoteSearchLimits)
 	case "fs.read":
 		value, err = read(root, name, *req.Offset, *req.MaxBytes, req.Encoding, req.ExpectedRevision)
 	}
@@ -138,6 +146,8 @@ func decodeRequest(payload []byte, req *request) bool {
 			destination = &req.Root
 		case "path":
 			destination = &req.Path
+		case "query":
+			destination = &req.Query
 		case "offset":
 			destination = &req.Offset
 		case "max_bytes":
@@ -166,6 +176,13 @@ func decodeRequest(payload []byte, req *request) bool {
 		return false
 	}
 	if req.Encoding != nil && req.Offset != nil && *req.Offset > 0 && req.ExpectedRevision == nil {
+		return false
+	}
+	if req.Method == "fs.search" {
+		if req.Query == nil || len(*req.Query) > maximumSearchQueryBytes || strings.TrimSpace(*req.Query) == "" || req.Path != req.Root {
+			return false
+		}
+	} else if seen["query"] {
 		return false
 	}
 	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"] && !seen["encoding"] && !seen["expected_revision"])

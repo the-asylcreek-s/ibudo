@@ -77,10 +77,14 @@ extension RuntimePersistenceComposition {
       #endif
       runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
       let controller = runtime.terminalToolRuntimeCoordinator.commandPaletteController
-      if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot),
-        let captured = controller.openedContext,
-        RemoteToolPaletteContext.owningPaneID(in: captured) == paneContentID
+      guard RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot),
+        let captured = controller.openedContext
+      else { return }
+      if runtime.workspaceServices.isLocal, captured.selectedPane?.id == paneContentID,
+        captured.selectedPane?.kind == .sshTerminal
       {
+        refreshSSHFilePalette(in: runtime, for: paneContentID)
+      } else if RemoteToolPaletteContext.owningPaneID(in: captured) == paneContentID {
         controller.refreshResultsIfOpen(
           replacingContext:
             RemoteToolPaletteContext.refreshing(captured, current: snapshot))
@@ -118,6 +122,7 @@ extension RuntimePersistenceComposition {
       if let runtime = runtimeReference.runtime {
         runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
         runtime.refreshSSHProfilePaneProjection()
+        refreshSSHFilePalette(in: runtime, for: paneContentID)
       } else {
         projectionInvalidationObserver?()
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
@@ -138,11 +143,24 @@ extension RuntimePersistenceComposition {
       if let runtime = runtimeReference.runtime {
         runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
         runtime.refreshSSHProfilePaneProjection()
+        refreshSSHFilePalette(in: runtime, for: paneContentID)
       } else {
         projectionInvalidationObserver?()
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
       }
     }
+  }
+
+  private static func refreshSSHFilePalette(in runtime: IbudoRuntime, for paneID: PaneContentID) {
+    let palette = runtime.commandPaletteController
+    guard runtime.workspaceServices.isLocal, palette.isOpen,
+      palette.openedContext?.selectedPane?.id == paneID,
+      palette.openedContext?.selectedPane?.kind == .sshTerminal
+    else { return }
+    let context = runtime.currentActionContextSnapshot(
+      focusedWindowID: palette.openedContext?.focusedWindowID)
+    guard context.selectedPane?.id == paneID else { return }
+    palette.refreshResultsIfOpen(replacingContext: context)
   }
 
   static func makeMetadataBinding(
