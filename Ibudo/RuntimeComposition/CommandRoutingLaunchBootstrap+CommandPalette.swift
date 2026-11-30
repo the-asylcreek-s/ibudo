@@ -451,6 +451,10 @@ extension CommandRoutingLaunchBootstrap {
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
       let target = dispatchTarget()
+      if request.id == SSHPaletteFileSource.previewAction {
+        guard target?.isLocal != false else { return SSHPaletteFileSource.previewUnavailable }
+        return openSSHSearchPreview(request, context: context)
+      }
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =

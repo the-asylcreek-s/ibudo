@@ -94,11 +94,11 @@ extension CommandPaletteRootSearchEvaluatorTests {
     var finished = false
     let task = Task {
       await CommandPaletteSearchSources.enrich(
-        git: { try await gate.wait() }, files: { [row] }
+        git: { try await gate.wait() }, files: { .init(rows: [row]) }
       ) { completion in
         phases.append(completion.phase)
-        if case .files(let rows, _) = completion {
-          XCTAssertEqual(rows, [row])
+        if case .files(let result, _) = completion {
+          XCTAssertEqual(result.rows, [row])
           published.fulfill()
         }
         return true
@@ -114,7 +114,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
   }
 
   func testGitPublishesWhileFilesAreBlockedAndFileFailureDoesNotReplaceRows() async {
-    let gate = PaletteSourceGate<[RootSearchRow]>()
+    let gate = PaletteSourceGate<CommandPaletteFileSearchResult>()
     let published = expectation(description: "Git published before files")
     var phases: [String] = []
     let sources = CommandPaletteSearchSources()
@@ -127,7 +127,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
         phases.append(completion.phase)
         switch completion {
         case .git: published.fulfill()
-        case .files(let rows, _): sources.files = rows
+        case .files(let result, _): sources.files = result.rows
         case .failed(let phase): XCTAssertEqual(phase, "files")
         case .cancelled: XCTFail("Expected a source failure")
         }
@@ -143,7 +143,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
   }
 
   func testCancelledSourceCompletionCannotBecomeAuthoritativeEmpty() async {
-    let gate = PaletteSourceGate<[RootSearchRow]>()
+    let gate = PaletteSourceGate<CommandPaletteFileSearchResult>()
     let published = expectation(description: "Git completed")
     var cancelled = false
     let task = Task {
@@ -161,7 +161,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
     }
     await fulfillment(of: [published], timeout: 2)
     task.cancel()
-    await gate.resolve(.success([]))
+    await gate.resolve(.success(.init()))
     await task.value
     XCTAssertTrue(cancelled)
   }
@@ -172,7 +172,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
     let filesStarted = expectation(description: "Files started")
     let releaseScores = DispatchSemaphore(value: 0)
     let git = PaletteSourceGate<GitBranchSearchSnapshot?>(onStarted: { gitStarted.fulfill() })
-    let files = PaletteSourceGate<[RootSearchRow]>(onStarted: { filesStarted.fulfill() })
+    let files = PaletteSourceGate<CommandPaletteFileSearchResult>(onStarted: { filesStarted.fulfill() })
     let row = RootSearchRowFixture.action(actionID: "test.recent")
     let cache = CommandUsageScoreCache(
       loadScores: {
@@ -206,7 +206,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
     XCTAssertEqual(controller.selectedRow?.id, row.id)
     controller.close()
     await git.resolve(.success(nil))
-    await files.resolve(.success([]))
+    await files.resolve(.success(.init()))
   }
 
   func testQueryRefinementRetainsOnlyMatchingCachedCandidatesWhileEnrichmentIsBlocked() async throws
@@ -232,7 +232,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
     sources.branches = snapshot
     sources.files = [file]
     sources.publishedSlowRows = snapshot.candidates + [file]
-    let gate = PaletteSourceGate<[RootSearchRow]>()
+    let gate = PaletteSourceGate<CommandPaletteFileSearchResult>()
     let cases: [(String, Set<String>)] = [
       ("bran", ["branch-topic", "branch.swift", "brandy", "release-topic"]),
       ("branc", ["branch-topic", "branch.swift", "brandy", "release-topic"]),
@@ -271,7 +271,7 @@ extension CommandPaletteRootSearchEvaluatorTests {
       XCTAssertEqual(sources.files, [file])
     }
     controller.close()
-    await gate.resolve(.success([]))
+    await gate.resolve(.success(.init()))
   }
 
   func testRetainedSlowRowsAreScopedToContextRepositoryAndEndpoint() throws {

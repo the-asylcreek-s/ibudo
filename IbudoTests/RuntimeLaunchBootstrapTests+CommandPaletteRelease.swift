@@ -44,7 +44,7 @@ extension RuntimeLaunchBootstrapTests {
     palette.updateQuery("NeedleFile")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
-    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in SSH panes.")
+    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
   }
 
   func testPaletteReportsLimitedFileSearchEvenWithoutMatches() async throws {

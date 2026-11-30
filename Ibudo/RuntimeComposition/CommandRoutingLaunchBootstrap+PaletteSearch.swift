@@ -28,7 +28,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let sections = RootSearchEngine().search(
       query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
       context: context, limit: 50).sections
-    return addingFileSearchNote(to: sections, query: query, context: captured)
+    return addingFileSearchNote(to: sections, query: query, forwardedSSH: isSSHFileSearchContext(captured))
   }
 
   func forwardedSearch(
@@ -67,7 +67,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     _ = publish(
       addingFileSearchNote(
-        to: result.sections, query: query, context: captured, status: index?.status,
+        to: result.sections, query: query, forwardedSSH: isSSHFileSearchContext(captured),
+        status: index?.status,
         rootPath: index?.rootIdentity?.rootPath),
       index == nil ? "github" : "files")
   }
@@ -138,8 +139,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let root = paletteFileSearchTabID(context).flatMap {
       inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
     }
+    let remote = SSHPaletteFileSource.target(in: context)
     return CommandPaletteSourceIdentity(
-      repository: repository, fileRootPath: root?.rootPath, filePane: root?.sourcePaneContentID)
+      repository: repository, fileRootPath: remote?.path ?? root?.rootPath,
+      filePane: remote?.paneContentID ?? root?.sourcePaneContentID)
   }
 
   func readySections(_ query: RootSearchQuery) -> [RootSearchSection] {
@@ -165,7 +168,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
     return addingFileSearchNote(
-      to: materialized, query: query, context: captured, status: fileSnapshot?.status,
+      to: materialized, query: query, status: fileSnapshot?.status,
       rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
   }
 
@@ -189,11 +192,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   private func addingFileSearchNote(
-    to sections: [RootSearchSection], query: RootSearchQuery, context: ActionContextSnapshot,
+    to sections: [RootSearchSection], query: RootSearchQuery, forwardedSSH: Bool = false,
     status: FileSearchIndexStatus? = nil, rootPath: String? = nil
   ) -> [RootSearchSection] {
     guard !query.normalized.isEmpty else { return sections }
-    if isSSHFileSearchContext(context) {
+    if forwardedSSH {
       return sections + [
         RootSearchSection(title: "Files", rows: [], note: "File search is unavailable in SSH panes.")
       ]
@@ -248,6 +251,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let usage = inputs.usageScoreCache.scores
     let branchInput = CommandPaletteGitBranchInput.capture(
       runtime: inputs.runtimeReference.runtime, context: captured)
+    let searchesSSH = isSSHFileSearchContext(captured)
     let fileTabID = paletteFileSearchTabID(captured)
     let fileSnapshot = fileTabID.flatMap {
       inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
@@ -258,6 +262,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let snapshotMilliseconds = milliseconds(from: start, to: clock.now)
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
+    var remoteFileSection: RootSearchSection?
     var fileMilliseconds = 0.0
     var rankMilliseconds = 0.0
     var branchMilliseconds = 0.0
@@ -266,7 +271,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let branchCache = self.branchCache
     await CommandPaletteSearchSources.enrich(
       git: { try await branchCache.snapshot(for: branchInput) },
-      files: { try await CommandPaletteRootSearchEvaluator().fileRows(snapshot) }
+      files: {
+        if searchesSSH { return await searchSSHFiles(query, context: captured) }
+        return try await CommandPaletteFileSearchResult(
+          rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
+      }
     ) { completion in
       @MainActor func discard() {
         outcome = "discarded"
@@ -300,7 +309,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         }
         searchSources.branches = branches
         branchMilliseconds = duration
-      case .files(let rows, let duration):
+      case .files(let files, let duration):
         let root = fileTabID.flatMap {
           inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
         }
@@ -308,7 +317,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           discard()
           return true
         }
-        searchSources.files = rows
+        searchSources.files = files.rows
+        remoteFileSection = files.remoteSection
         fileMilliseconds = duration
       }
       let rows = ready + (searchSources.branches?.candidates ?? []) + github + searchSources.files
@@ -340,14 +350,15 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         availability: { request, context in
           trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
         })
-      let materialized = addingFileSearchNote(
-        to: materializedSections, query: query, context: captured, status: fileSnapshot?.status,
+      var materialized = addingFileSearchNote(
+        to: materializedSections, query: query, status: fileSnapshot?.status,
         rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
+      if let remoteFileSection { materialized.append(remoteFileSection) }
       materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
       if publish(materialized, completion.phase) {
         finalSections = materialized
         searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
-          $0.kind == .gitBranch || $0.kind == .file
+          $0.kind == .gitBranch || ($0.kind == .file && !searchesSSH)
         }
       } else {
         outcome = "discarded"

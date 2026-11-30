@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -41,14 +42,15 @@ func TestFilesystemCancellationDiscardsBlockedResult(t *testing.T) {
 	writer := newOutboundScheduler(&output)
 	defer writer.close()
 	started := make(chan struct{})
-	release := make(chan struct{})
+	cancelled := make(chan struct{})
 	nextStarted := make(chan struct{})
 	finished := make(chan error, 1)
 	go func() {
-		finished <- serveFilesystem(reader, writer, protocol.NewTransportState(protocol.Filesystem), func(payload []byte) ([]byte, string) {
+		finished <- serveFilesystem(reader, writer, protocol.NewTransportState(protocol.Filesystem), func(ctx context.Context, payload []byte) ([]byte, string) {
 			if string(payload) == `{"method":"blocked"}` {
 				close(started)
-				<-release
+				<-ctx.Done()
+				close(cancelled)
 			} else {
 				close(nextStarted)
 			}
@@ -72,7 +74,11 @@ func TestFilesystemCancellationDiscardsBlockedResult(t *testing.T) {
 	send("next", protocol.RequestKind, 0, []byte(`{}`))
 	send("next", protocol.CancellationKind, 1, nil)
 	<-nextStarted
-	close(release)
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("cancellation did not reach the worker")
+	}
 	reader.results <- frameReadResult{err: io.EOF}
 	select {
 	case err := <-finished:

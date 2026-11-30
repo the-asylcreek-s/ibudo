@@ -27,7 +27,7 @@ func LocalRead(payload []byte) ([]byte, string) {
 	fields["root"], _ = json.Marshal(root)
 	fields["path"], _ = json.Marshal(name)
 	encoded, _ := json.Marshal(fields)
-	return execute(encoded, true)
+	return execute(context.Background(), encoded, true)
 }
 
 func LocalPath(root, name string) (string, string, error) {
