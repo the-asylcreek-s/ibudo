@@ -52,7 +52,7 @@ function M.comment(first, last)
   local submission = {
     transport = transport,
     payload = {
-      comment_id = "nvim-comment-" .. tostring(uv.os_getpid()) .. "-" .. tostring(uv.hrtime()) .. "-" .. state.sequence,
+      comment_id = "nvim-comment-" .. tostring(uv.os_getpid()) .. "-" .. ("%.0f"):format(uv.hrtime()) .. "-" .. state.sequence,
       path = path, start_line = first, end_line = last,
       selected_text = source_text(buffer, first, last),
     },

@@ -251,7 +251,7 @@ function M.setup(helper)
   local session = {
     helper = helper,
     rpc_path = rpc_path,
-    instance = tostring(vim.fn.getpid()) .. "-" .. tostring(uv.hrtime()),
+    instance = tostring(vim.fn.getpid()) .. "-" .. ("%.0f"):format(uv.hrtime()),
     generation = 1,
     sequence = 0,
     timer = uv.new_timer(),
