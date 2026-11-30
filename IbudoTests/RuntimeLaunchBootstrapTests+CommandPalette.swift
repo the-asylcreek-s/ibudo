@@ -372,7 +372,8 @@ extension RuntimeLaunchBootstrapTests {
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
-        workingDirectory: rootURL.path,
+        workingDirectory: NvimTrustedFilePolicy(registeredCWD: "/private" + rootURL.path)
+          .registeredCWD,
         instanceID: "nvim-1",
         rpcAddress: "/tmp/ibudo-nvim.sock",
         nvimCapabilities: [
@@ -388,7 +389,6 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("NeedleFile")
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     _ = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let nvimRow = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
@@ -398,6 +398,22 @@ extension RuntimeLaunchBootstrapTests {
       nvimRow.secondaryActions.prefix(2).map(\.title),
       ["Open in nvim - Vertical Split", "Open in nvim - Horizontal Split"]
     )
+    runtime.commandPaletteController.close()
+
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let closed = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.close"), context: runtime.currentActionContext())
+    XCTAssertEqual(closed, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("NeedleFile")
+    _ = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
+    runtime.commandPaletteController.openActionList()
+    let actionTitles = runtime.commandPaletteController.actionListRenderModel?.rows.map(\.title)
+    XCTAssertTrue(actionTitles?.contains("Open in nvim - Vertical Split") == true)
     runtime.commandPaletteController.close()
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())

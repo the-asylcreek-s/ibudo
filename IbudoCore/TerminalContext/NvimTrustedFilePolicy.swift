@@ -25,7 +25,7 @@ public struct NvimTrustedFilePolicy: Sendable, Equatable {
   }
 
   public func accepts(_ path: String) -> Bool {
-    guard Self.isLocalNormalizedAbsolutePath(path) else {
+    guard let path = Self.trustedContextPath(path) else {
       return false
     }
 
@@ -45,23 +45,14 @@ public struct NvimTrustedFilePolicy: Sendable, Equatable {
   }
 
   private static func trustedContextPath(_ path: String?) -> String? {
-    guard let path, isLocalNormalizedAbsolutePath(path) else {
+    guard let path, path.hasPrefix("/"), !path.contains("\0"), !path.contains("://") else {
       return nil
     }
 
-    return path
-  }
-
-  private static func isLocalNormalizedAbsolutePath(_ path: String) -> Bool {
-    guard !path.isEmpty, path.first == "/", !path.contains("\0") else {
-      return false
-    }
-
-    guard !path.contains("://") else {
-      return false
-    }
-
-    return (path as NSString).standardizingPath == path
+    let normalized = (path as NSString).standardizingPath
+    // Foundation may remove the /private prefix from macOS system paths.
+    guard path == normalized || path == "/private" + normalized else { return nil }
+    return normalized
   }
 
   private static func path(_ path: String, isInside root: String) -> Bool {

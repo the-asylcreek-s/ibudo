@@ -528,6 +528,18 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   }
 
   @Test
+  func nvimTrustedFilePolicyAcceptsMacOSPrivatePathAliases() {
+    let policy = NvimTrustedFilePolicy(
+      registeredCWD: "/private/tmp", currentFilePath: "/private/etc/hosts")
+
+    #expect(policy.registeredCWD == "/tmp")
+    #expect(policy.currentFilePath == "/etc/hosts")
+    #expect(policy.accepts("/private/tmp"))
+    #expect(policy.accepts("/etc/hosts"))
+    #expect(!policy.accepts("/private/tmp/../etc/passwd"))
+  }
+
+  @Test
   func nvimTrustedFilePolicyRejectsUnsafeAndOutOfContextPaths() {
     let policy = NvimTrustedFilePolicy(
       registeredCWD: "/Users/asyl/project",
