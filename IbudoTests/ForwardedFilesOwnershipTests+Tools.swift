@@ -234,6 +234,55 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
   }
 
+  func testForwardedNvimFileActionsSurviveClosingPreview() async throws {
+    let path = "/repo/other.txt"
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout(
+          "remote", ServerSessionSnapshot(rows: try Self.workspaceRows(secondPane: true)),
+          resetCounter: 0),
+        .mutation("preview"), .mutation("close"),
+      ], files: [path: "owner"])
+    await owner.publishTools(hostToolSnapshot())
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]),
+      liveLayout: true)
+    defer { local.remoteServers.activateLocal() }
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let payload = try XCTUnwrap(graph.tools.nvimFilePayload(in: graph.actionContext()))
+    let palette = local.commandPaletteController
+    palette.updateQuery("other.txt")
+    await palette.waitForPendingSearchForTesting()
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
+    XCTAssertTrue(row.secondaryActions.contains { $0.actionID == RemoteToolActions.openNvim })
+    palette.openActionList()
+    XCTAssertTrue(palette.isActionListOpen)
+    palette.updateActionListQuery("Open Preview")
+    palette.runActionListSelected()
+    await palette.waitForPendingDispatchForTesting()
+
+    let slot = try XCTUnwrap(surface.controller.focusedPaneId)
+    let selected = try XCTUnwrap(surface.controller.selectedTab(inPane: slot))
+    XCTAssertEqual(selected.kind, "filePreview")
+    XCTAssertEqual(surface.controller.tabs(inPane: slot).count, 2)
+    XCTAssertEqual(graph.tools.nvimFilePayload(in: graph.actionContext()), payload)
+    let close = try XCTUnwrap(surface.controller.onTabCloseRequest)
+    XCTAssertFalse(close(selected.id, slot))
+
+    let context = graph.actionContext()
+    XCTAssertEqual(context.selectedPane?.id, "files-terminal")
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "files-terminal")
+    XCTAssertEqual(graph.tools.nvimFilePayload(in: context), payload)
+    palette.open(context: context)
+    palette.updateQuery("other.txt")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.selectedRow?.secondaryActions.contains {
+      $0.actionID == RemoteToolActions.openNvim
+    } == true)
+  }
+
   func testForwardedPaletteDoesNotSearchOwnerHomeFromNestedSSH() async throws {
     let (owner, sshOwner, resource) = try nestedToolOwner()
     await owner.addFile("/remote-home/other.txt")
