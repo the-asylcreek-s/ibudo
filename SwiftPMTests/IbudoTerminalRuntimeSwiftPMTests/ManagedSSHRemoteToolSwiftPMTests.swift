@@ -91,15 +91,11 @@ import Testing
         snapshotAgeMilliseconds: 0), elapsed: 0, now: now)
     let projected = try #require(bridge.viewerBridge.snapshot?.registrations.first)
     let action = RemoteToolActionRequest(
-      registration: projected, method: .openNvim, absoluteRemotePath: "/project/file")
+      registration: projected, method: .openNvim, absoluteRemotePath: "/outside/file")
     let ownerAction = try JSONDecoder().decode(
       RemoteToolActionRequest.self, from: bridge.ownerAction(action))
     #expect(ownerAction.address == registration.address)
-    #expect(throws: RemoteToolBridgeError.unsupportedAction) {
-      try bridge.ownerAction(
-        RemoteToolActionRequest(
-          registration: projected, method: .openNvim, absoluteRemotePath: "/other"))
-    }
+    #expect(ownerAction.absoluteRemotePath == "/outside/file")
     let foreign = RemoteToolSessionAddress(
       remoteCapabilitySessionID: "session", paneContentID: "foreign-terminal",
       connectionGeneration: "generation")

@@ -213,7 +213,6 @@ public enum RemoteToolHelperFailureCode: String, Sendable, CaseIterable {
   case toolActionFailed = "tool_action_failed"
   case invalidToolMessage = "invalid_tool_message"
   case invalidToolAction = "invalid_tool_action"
-  case untrustedRemotePath = "untrusted_remote_path"
   case tmuxUnavailable = "tmux_unavailable"
   case unsupportedMethod = "unsupported_method"
 }

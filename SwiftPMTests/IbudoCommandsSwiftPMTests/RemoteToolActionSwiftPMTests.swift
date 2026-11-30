@@ -15,17 +15,44 @@ struct RemoteToolActionSwiftPMTests {
     #expect(RemoteToolActions.action(request, context: context(kind: .terminal), now: now) == nil)
   }
 
-  @Test func onlyRegisteredRemotePathsCanOpen() {
+  @Test func unopenedAbsoluteRemotePathsCanOpen() {
     #expect(
       RemoteToolActions.action(openRequest(path: "/work/file"), context: context(), now: now) != nil
     )
     #expect(
-      RemoteToolActions.action(openRequest(path: "/Users/local/file"), context: context(), now: now)
-        == nil)
+      RemoteToolActions.action(openRequest(path: "/outside/file"), context: context(), now: now)?
+        .absoluteRemotePath == "/outside/file")
     #expect(
       RemoteToolActions.action(openRequest(path: "file:///work/file"), context: context(), now: now)
         == nil)
     #expect(RemoteToolActions.action(openRequest(path: "/"), context: context(), now: now) == nil)
+  }
+
+  @Test(arguments: [
+    (RemoteToolHelperFailureCode.staleToolIdentity, "Neovim in this pane changed or exited. Try again."),
+    (.invalidToolTarget, "Neovim in this pane is no longer reachable."),
+    (.toolActionFailed, "Neovim didn't open the file."),
+  ])
+  @MainActor
+  func nvimActionReportsServerAndHelperFailures(code: RemoteToolHelperFailureCode, message: String)
+    async throws
+  {
+    let errors: [any Error] = [
+      ServerServiceError.remote(code: code.rawValue, message: "server detail"),
+      RemoteToolBridgeError.helperRejected(code),
+    ]
+    for error in errors {
+      let descriptors = RemoteToolActions.descriptors { _ in throw error }
+      let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: descriptors))
+      let result = try await dispatcher.dispatchAsync(
+        openRequest(path: "/outside/file"), context: context(receivedAt: Date()))
+      guard case .failed(let failure) = result else {
+        Issue.record("Expected a Neovim action failure, got \(result)")
+        continue
+      }
+      #expect(failure.message == message)
+      #expect(failure.diagnostic.diagnosticCode == code.rawValue)
+    }
   }
 
   @Test func nvimOpenModesAreExplicitAndAllowlisted() {

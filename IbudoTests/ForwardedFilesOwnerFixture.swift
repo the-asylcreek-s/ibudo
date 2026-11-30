@@ -307,7 +307,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(terminal, decoded.address.paneContentID)
       XCTAssertEqual(payload["incarnation"] as? String, decoded.address.remoteCapabilitySessionID)
       if let refusedToolPath, decoded.absoluteRemotePath == refusedToolPath {
-        throw ServerServiceError.remote(code: "untrusted_remote_path", message: "")
+        throw ServerServiceError.remote(code: "tool_action_failed", message: "")
       }
       toolActions.append(decoded)
       result = [:]

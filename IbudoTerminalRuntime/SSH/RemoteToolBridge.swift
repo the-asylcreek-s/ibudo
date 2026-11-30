@@ -65,8 +65,7 @@ public struct RemoteToolBridge: Sendable {
       guard registration.address.toolKind == .nvim,
         registration.capabilities.contains("nvim.open"),
         request.targetKind == nil, request.targetID == nil,
-        let path = request.absoluteRemotePath, Self.validPath(path), path != "/",
-        path == registration.currentFile || registration.buffers.contains(path)
+        let path = request.absoluteRemotePath, Self.validPath(path), path != "/"
       else { throw RemoteToolBridgeError.unsupportedAction }
     }
   }

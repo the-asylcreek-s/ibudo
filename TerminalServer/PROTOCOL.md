@@ -879,6 +879,6 @@ with `targetKind` and `targetID`, and `tool.nvim.open` with
 `vertical_split` or `horizontal_split`). Success returns an empty object.
 Before dispatch, the server verifies the host identity, PTY incarnation,
 registration lifetime, live foreground process or tmux client ownership,
-and action target. An unopened Neovim file must resolve to a regular file
-under the verified launch directory. Helper paths, IPC sockets, and channel
-secrets stay server-side.
+and action target. Neovim paths must be clean, absolute, and free of
+control characters. Helper paths, IPC sockets, and channel secrets stay
+server-side.

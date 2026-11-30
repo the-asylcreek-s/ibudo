@@ -47,7 +47,7 @@ type Session struct {
 	pty       remotetool.HostPTY
 }
 
-func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
+func Start(home, helper string, debug, dual bool, terminalID, epoch string, forwardEditorRequest EditorRequestForwarder) (*Session, error) {
 	var secret [32]byte
 	var locator [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
@@ -73,9 +73,6 @@ func Start(home, helper string, debug, dual bool, terminalID, epoch, workspace s
 		channel:        channel,
 		dual:           dual,
 		editorRequests: forwardEditorRequest != nil,
-	}
-	if root, err := filepath.EvalSymlinks(workspace); err == nil && filepath.IsAbs(root) {
-		session.pty.Workspace = root
 	}
 	if err := session.listen(configChannel, remotetool.SessionAddress{
 		RemoteCapabilitySessionID: rand.Text(),

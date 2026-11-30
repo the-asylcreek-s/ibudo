@@ -214,15 +214,24 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(sent.map(\.absoluteRemotePath), [path])
     XCTAssertEqual(sent.map(\.openMode), [.verticalSplit])
 
-    await owner.refuseToolOpen(path)
-    let split = try XCTUnwrap(actions.first)
-    let result = try await graph.dispatchAsync(
-      ActionRequest(id: RemoteToolActions.openNvim, payload: split.payload ?? [:]))
-    XCTAssertEqual(result, .unavailable(RemoteToolActions.unavailable))
+    var outsidePayload = try XCTUnwrap(actions.first?.payload)
+    let outsidePath = "/outside/unopened.txt"
+    outsidePayload["remote_path"] = .string(outsidePath)
+    let outsideRequest = ActionRequest(id: RemoteToolActions.openNvim, payload: outsidePayload)
+    let opened = try await graph.dispatchAsync(outsideRequest)
+    XCTAssertEqual(opened, .succeeded(ActionDispatchReceipt(actionID: RemoteToolActions.openNvim)))
+
+    await owner.refuseToolOpen(outsidePath)
+    let result = try await graph.dispatchAsync(outsideRequest)
+    guard case .failed(let failure) = result else {
+      return XCTFail("Expected failed Neovim action, got \(result)")
+    }
+    XCTAssertEqual(failure.message, "Neovim didn't open the file.")
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "tool_action_failed")
     let requests = await owner.toolRequests
-    XCTAssertEqual(requests.filter { $0 == "tools.action" }.count, 2)
+    XCTAssertEqual(requests.filter { $0 == "tools.action" }.count, 3)
     let accepted = await owner.toolActions
-    XCTAssertEqual(accepted, sent)
+    XCTAssertEqual(accepted.map(\.absoluteRemotePath), [path, outsidePath])
   }
 
   func testForwardedOwnerFileOnNestedSSHOffersPreviewWithoutNeovimActions() async throws {

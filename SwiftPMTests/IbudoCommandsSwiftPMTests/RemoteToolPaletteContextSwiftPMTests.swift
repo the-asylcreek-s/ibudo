@@ -31,15 +31,17 @@ struct RemoteToolPaletteContextSwiftPMTests {
         current: refreshed, now: later) != nil)
   }
 
-  @Test func newlyAdvertisedFileWorksInRefreshedOpenedContextAndDispatchPreflight() throws {
+  @Test func newlyAdvertisedBufferKeepsCapturedActionValidThroughDispatchPreflight() throws {
     let captured = context(snapshot: snapshot(at: openedAt))
     let current = snapshot(at: later, paths: ["/remote/old", "/remote/new"])
     let request = openRequest("/remote/new")
-    #expect(RemoteToolActions.action(request, context: captured, now: openedAt) == nil)
+    #expect(
+      RemoteToolActions.action(request, context: captured, now: openedAt)?.absoluteRemotePath
+        == "/remote/new")
     let refreshed = RemoteToolPaletteContext.refreshing(captured, current: current, now: later)
     let dispatchContext = try #require(
       RemoteToolActions.refreshedContext(
-        for: request, captured: refreshed, current: refreshed, now: later))
+        for: request, captured: captured, current: refreshed, now: later))
     #expect(
       RemoteToolActions.action(request, context: dispatchContext, now: later)?.absoluteRemotePath
         == "/remote/new")
@@ -116,11 +118,12 @@ struct RemoteToolPaletteContextSwiftPMTests {
         == ActionContextSnapshot())
   }
 
-  @Test func unopenedFileIsAcceptedOnlyForHostTerminal() {
+  @Test func unopenedFileIsAcceptedForHostAndSSHTerminals() {
     let snapshot = snapshot(at: openedAt)
     let request = openRequest("/remote/unopened")
     let ssh = context(snapshot: snapshot)
-    #expect(RemoteToolActions.action(request, context: ssh, now: openedAt) == nil)
+    let sshAction = RemoteToolActions.action(request, context: ssh, now: openedAt)
+    #expect(sshAction?.absoluteRemotePath == "/remote/unopened")
 
     let host = context(snapshot: snapshot, paneKind: .terminal)
     let action = RemoteToolActions.action(request, context: host, now: openedAt, paneKind: .terminal)

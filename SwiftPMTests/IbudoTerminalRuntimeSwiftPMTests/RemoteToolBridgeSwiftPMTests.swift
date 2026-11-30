@@ -49,15 +49,21 @@ import Testing
     }
   }
 
-  @Test func openRejectsUnreportedPathsAndCrossToolCapabilities() throws {
+  @Test func openAcceptsUnreportedPathsAndRejectsInvalidPathsAndCrossToolCapabilities() throws {
     var bridge = RemoteToolBridge(address: address)
     let registration = nvim()
     try bridge.accept(encode([registration]), now: now)
     let action = RemoteToolActionRequest(
-      registration: registration, method: .openNvim, absoluteRemotePath: "/etc/passwd"
+      registration: registration, method: .openNvim, absoluteRemotePath: "/outside/file"
     )
-    #expect(throws: RemoteToolBridgeError.unsupportedAction) {
-      try bridge.validate(action, now: now)
+    try bridge.validate(action, now: now)
+    for path in ["relative", "/project/../file", "/bad\npath"] {
+      #expect(throws: RemoteToolBridgeError.unsupportedAction) {
+        try bridge.validate(
+          RemoteToolActionRequest(
+            registration: registration, method: .openNvim, absoluteRemotePath: path),
+          now: now)
+      }
     }
     #expect(throws: RemoteToolBridgeError.unsupportedAction) {
       try bridge.validate(

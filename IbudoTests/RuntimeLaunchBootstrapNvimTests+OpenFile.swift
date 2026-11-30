@@ -183,7 +183,7 @@ extension RuntimeLaunchBootstrapNvimTests {
     XCTAssertEqual(Self.state(runtime), stateBefore)
   }
 
-  func testOpenFileRejectsOutOfContextPathWithoutRPCOrMutation() throws {
+  func testOpenFileSendsOutsidePathToRegisteredRPCWithoutMutatingPanes() throws {
     let directory = try runtimeTemporaryDirectory()
     let otherDirectory = try runtimeTemporaryDirectory()
     defer {
@@ -204,8 +204,8 @@ extension RuntimeLaunchBootstrapNvimTests {
       context: runtime.currentActionContext()
     )
 
-    Self.expectFailure(result, code: "nvim_path_outside_trusted_context")
-    XCTAssertEqual(fakeRPC.requests, [])
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file")))
+    XCTAssertEqual(fakeRPC.requests.map(\.path), [fileURL.path])
     XCTAssertEqual(Self.state(runtime), stateBefore)
   }
 

@@ -163,9 +163,6 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.Symlink(filepath.Join(home, "outside.txt"), filepath.Join(root, "escape.txt")); err != nil {
-				t.Fatal(err)
-			}
 			const id = "host-editor"
 			args := []string{nvim, "-u", "NONE", "-i", "NONE", "--cmd", "set runtimepath^=" +
 				filepath.Join(s.resourcesRoot, "tool-integrations", "ibudo.nvim"), "-c", "lua require('ibudo').setup()",
@@ -200,10 +197,10 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 			if got := toolActionRequest(t, s, stale, action); got.Error == nil || got.Error.Code != "stale_tool_identity" {
 				t.Fatalf("stale incarnation accepted: %+v", got)
 			}
-			for _, untrusted := range []string{filepath.Join(home, "outside.txt"), filepath.Join(root, "escape.txt")} {
-				action.AbsoluteRemotePath = untrusted
-				if got := toolActionRequest(t, s, observation, action); got.Error == nil || got.Error.Code != "untrusted_remote_path" {
-					t.Fatalf("out-of-root target accepted: %+v (%+v)", got, got.Error)
+			for _, invalid := range []string{"outside.txt", root + "/../outside.txt", filepath.Join(home, "line\nbreak.txt")} {
+				action.AbsoluteRemotePath = invalid
+				if got := toolActionRequest(t, s, observation, action); got.Error == nil || got.Error.Code != "invalid_tool_target" {
+					t.Fatalf("invalid target %q: %+v", invalid, got.Error)
 				}
 			}
 			stateFile := filepath.Join(home, "editor-state")
@@ -224,9 +221,11 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 			}
 			assertEditor(1, filepath.Join(root, "initial.txt"))
 			for i, item := range []struct{ mode, file string }{
-				{"current_window", "initial.txt"}, {"vertical_split", "vertical.txt"}, {"horizontal_split", "horizontal.txt"},
+				{"current_window", filepath.Join(home, "outside.txt")},
+				{"vertical_split", filepath.Join(root, "vertical.txt")},
+				{"horizontal_split", filepath.Join(root, "horizontal.txt")},
 			} {
-				action.OpenMode, action.AbsoluteRemotePath = item.mode, filepath.Join(root, item.file)
+				action.OpenMode, action.AbsoluteRemotePath = item.mode, item.file
 				if result := toolActionRequest(t, s, observation, action); result.Error != nil {
 					t.Fatalf("%s: %+v", item.mode, result.Error)
 				}
