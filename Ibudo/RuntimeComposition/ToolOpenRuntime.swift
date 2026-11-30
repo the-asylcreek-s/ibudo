@@ -197,7 +197,8 @@ extension ForwardedWorkspaceGraph {
         if let resource = request.sshResource {
           guard let sessionID = request.sshSessionID,
             self.files.openSSHPreview(
-              request, source: source, resource: resource, sessionID: sessionID, context: context
+              path: request.path, root: request.rootPath, source: source, resource: resource,
+              sessionID: sessionID, context: context
             ) == .succeeded
           else { return ToolOpenRuntime.refusal("Ibudo could not open the file preview") }
           return .succeeded(ActionDispatchReceipt(actionID: action.id))

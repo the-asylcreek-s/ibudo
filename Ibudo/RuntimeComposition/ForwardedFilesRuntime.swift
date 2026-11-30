@@ -33,6 +33,7 @@ final class ForwardedFilesRuntime {
   let previews: FilePreviewRuntimeStore
   let commentBridge: FilePreviewSourceCommentRuntimeBridge
   private(set) var presentationGeneration = UUID()
+  @ObservationIgnored var onSSHSearchContextChanged: (() -> Void)?
   @ObservationIgnored private var previewTask: Task<Void, Never>?
   private var previewTabID: WorkspaceTabID?
   private var previewPanes: [PaneContentRecord] = []
@@ -156,15 +157,101 @@ final class ForwardedFilesRuntime {
     return openPreview(.local(ownedLocation), context: context)
   }
 
+  func sshPaletteTarget(in context: ActionContextSnapshot) -> TerminalContextTarget? {
+    guard supports(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods),
+      supports(Self.previewMethods), let graph,
+      let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id,
+      let pane = context.selectedPane, pane.kind == .sshTerminal,
+      graph.terminalRuntimeRegistry.managedSSHResource(for: pane.id)?.owner
+        == graph.handshake.cursor.identity,
+      let cwd = graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id),
+      cwd.location.trust == .reported,
+      let path = cwd.location.path, SSHRemoteFilesRequest.isValidPath(path)
+    else { return nil }
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: pane.id,
+      paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: cwd.capabilityConnectionGeneration,
+      remoteCapabilitySessionID: cwd.remoteCapabilitySessionID,
+      remoteCWD: cwd.location, cwdSource: .sshRemote
+    ).contextTarget
+    guard (try? graph.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
+    else { return nil }
+    return target
+  }
+
+  func searchSSHFiles(
+    _ query: RootSearchQuery, context: ActionContextSnapshot, target: TerminalContextTarget?
+  ) async -> RootSearchSection? {
+    await SSHPaletteFileSource.search(
+      query, target: target,
+      nvimPayload: graph?.tools.nvimFilePayload(in: context, paneKind: .sshTerminal)
+    ) { target, request in
+      guard let graph else { throw SSHRemoteFilesError.unavailable }
+      let registry = graph.terminalRuntimeRegistry
+      let source = try registry.captureRemotePreviewSource(target: target)
+      let presentation = presentationGeneration
+      let currentSelectionRevision: @MainActor @Sendable () -> UInt64? = {
+        [weak self, weak graph] in
+        guard let self, let graph, self.presentationGeneration == presentation else { return nil }
+        let current = graph.actionContext(focusedWindowID: context.focusedWindowID)
+        guard current.workspace?.id == context.workspace?.id,
+          current.workspaceTab?.id == context.workspaceTab?.id,
+          self.sshPaletteTarget(in: current) == target
+        else { return nil }
+        return graph.focusRevision
+      }
+      return try await registry.readSelectedRemoteFiles(
+        target: target, request: request,
+        authorization: SSHSelectedRemoteFilesAuthorization(
+          sourceIdentity: source, selectionRevision: graph.focusRevision,
+          currentSelectionRevision: currentSelectionRevision))
+    }
+  }
+
+  func openSSHSearchPreview(_ request: ActionRequest, focusedWindowID: String?)
+    -> ActionDispatchResult
+  {
+    guard let graph, graph.sessionWriter.acceptsStructuralActions else {
+      return SSHPaletteFileSource.previewUnavailable
+    }
+    let context = graph.actionContext(focusedWindowID: focusedWindowID)
+    guard let target = sshPaletteTarget(in: context),
+      case .string(let paneID) = request.payload["pane_id"],
+      paneID == target.paneContentID.rawValue,
+      case .string(let sessionID) = request.payload["session_id"],
+      sessionID == target.remoteCapabilitySessionID,
+      case .string(let root) = request.payload["root_path"],
+      target.path.map({ SSHRemoteFilesRequest.pathsEqual($0, root) }) == true,
+      case .string(let path) = request.payload["path"],
+      let source = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first(where: {
+        $0.id == target.paneContentID
+      }),
+      let resource = source.sshTerminalContext?.serverResource
+    else { return SSHPaletteFileSource.previewUnavailable }
+    switch openSSHPreview(
+      path: path, root: root, source: source, resource: resource,
+      sessionID: sessionID, context: context)
+    {
+    case .succeeded:
+      graph.sessionPersistenceCoordinator.writeNow(reason: "file_preview.open")
+      graph.refreshProjection()
+      reconcile()
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    case .unavailable(let reason): return .unavailable(reason)
+    case .failed(let failure): return .failed(failure)
+    }
+  }
+
   func openSSHPreview(
-    _ request: ServerToolOpenService.Request, source: PaneContentRecord,
+    path: String, root: String, source: PaneContentRecord,
     resource: ServerSSHConnectionResource, sessionID: String, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
     guard let graph, let identity = source.sshTerminalContext?.launchIdentity,
       graph.terminalRuntimeRegistry.managedSSHResource(for: source.id) == resource,
       let location = try? RemoteFileLocation(
         sourcePaneContentID: source.id, launchIdentity: identity,
-        rootPath: request.rootPath, path: request.path),
+        rootPath: root, path: path),
       let target = sshPreviewTarget(location), target.remoteCapabilitySessionID == sessionID,
       let runtime = previews.remoteRuntime
     else { return .unavailable(Self.unavailable) }

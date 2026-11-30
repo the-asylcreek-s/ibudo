@@ -39,6 +39,24 @@ actor OwnerPaneService: ServerServiceTransport {
   private var lastLaunchAttemptAt: Date?
   private let readyHelper: Bool
   private let reportsCWD: Bool
+  private var heldFileSearchRoot: String?
+  private var fileSearchCWD = "/srv/app"
+  private var fileSearchCWDSequence: UInt64 = 0
+  private var pausedFileSearches: [CheckedContinuation<Void, Never>] = []
+  var isFileSearchPaused: Bool { !pausedFileSearches.isEmpty }
+
+  func holdFileSearch(root: String) { heldFileSearchRoot = root }
+
+  func reportFileSearchCWD(_ path: String) {
+    fileSearchCWD = path
+    fileSearchCWDSequence += 1
+  }
+
+  func resumeFileSearch() {
+    heldFileSearchRoot = nil
+    pausedFileSearches.forEach { $0.resume() }
+    pausedFileSearches.removeAll()
+  }
   private let copyBytes: Data?
   private let changeDuringCopy: Bool
   private(set) var fileRequests: [String] = []
@@ -244,6 +262,15 @@ actor OwnerPaneService: ServerServiceTransport {
           if pauseCloseReply, operation.method == "ssh.close" {
             await withCheckedContinuation { closeReply = $0 }
           }
+          if operation.method == "ssh.files.request",
+            let input = try? jsonObject(operation.input),
+            let data = (input["payload"] as? String).flatMap({ Data(base64Encoded: $0) }),
+            let request = try? jsonObject(data),
+            request["method"] as? String == "fs.search",
+            let root = heldFileSearchRoot, request["root"] as? String == root
+          {
+            await withCheckedContinuation { pausedFileSearches.append($0) }
+          }
           let offset = try XCTUnwrap(payload["offset"] as? Int)
           let end = min(offset + 32_768, output.count)
           let page = output.subdata(in: offset..<end)
@@ -346,8 +373,9 @@ actor OwnerPaneService: ServerServiceTransport {
       if reportsCWD {
         helper["cwd"] = [
           "method": "shell.cwd.report", "configurationGeneration": 1,
-          "reporterInstanceID": "reporter-1", "reportSequence": 0, "shell": "zsh",
-          "path": "/srv/app",
+          "reporterInstanceID": "reporter-1", "reportSequence": fileSearchCWDSequence,
+          "shell": "zsh",
+          "path": fileSearchCWD,
         ]
       }
       value["helper"] = helper
@@ -406,17 +434,27 @@ actor OwnerPaneService: ServerServiceTransport {
     let method = try XCTUnwrap(request["method"] as? String)
     let path = try XCTUnwrap(request["path"] as? String)
     fileRequests.append(method + ":" + path)
-    let bytes = copyBytes ?? Data()
+    let bytes = copyBytes ?? (reportsCWD ? Data("owner preview".utf8) : Data())
     let revision = String(repeating: "a", count: 64)
     let response: [String: Any]
     var kind = RemoteCapabilityMessageKind.response
-    if method == SSHRemoteFilesMethod.list.rawValue {
+    if method == SSHRemoteFilesMethod.search.rawValue {
+      XCTAssertEqual(path, fileSearchCWD)
+      XCTAssertEqual(request["root"] as? String, path)
+      let query = try XCTUnwrap(request["query"] as? String)
+      response = ["paths": [path + "/" + query + ".txt"], "limited": false]
+    } else if method == SSHRemoteFilesMethod.list.rawValue {
       let entries: [[String: Any]] = copyBytes == nil ? []
         : [["name": "from-book.txt", "kind": "file", "size": bytes.count]]
       response = ["entries": entries]
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
-      XCTAssertEqual(path, "/ssh-home/from-book.txt")
+      if reportsCWD {
+        XCTAssertEqual(request["root"] as? String, fileSearchCWD)
+        XCTAssertTrue(path.hasPrefix(fileSearchCWD + "/"))
+      } else {
+        XCTAssertEqual(path, "/ssh-home/from-book.txt")
+      }
       let offset = try XCTUnwrap(request["offset"] as? Int)
       let limit = try XCTUnwrap(request["max_bytes"] as? Int)
       if let expected = request["expected_revision"] as? String { XCTAssertEqual(expected, revision) }

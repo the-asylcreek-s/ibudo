@@ -86,10 +86,11 @@ public struct RemoteToolRootSearchSource: Sendable {
     payload["registration_id"] = .string(registration.registrationID)
     let nvimActions = actionID == RemoteToolActions.openNvim
       ? Self.nvimOpenActions(payload: payload) : nil
+    let kind: RootSearchResultKind = nvimActions == nil ? .action : .file
     return RootSearchRow(
-      id: "remote-tool:\(registration.registrationID):\(suffix)", kind: .action,
+      id: "remote-tool:\(registration.registrationID):\(suffix)", kind: kind,
       title: title, subtitle: subtitle, category: ActionCategory.terminal.rawValue,
-      typeLabel: RootSearchResultKind.action.typeLabel, actionID: nil, context: .terminalPane,
+      typeLabel: kind.typeLabel, actionID: nil, context: .terminalPane,
       shortcutLabel: nil,
       primaryAction: nvimActions?.primary ?? RootSearchAction(
         title: "Switch", actionID: actionID, payload: payload, enabled: true),

@@ -308,8 +308,15 @@ extension CommandRoutingLaunchBootstrap {
         searchSourceIdentity: {
           if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
             // A queued Enter must not carry over to results from another directory.
+            guard case .forwarded(let graph) = runtime.workspaceServices else {
+              return runtime.paletteWorkspaceIdentity
+            }
+            let ssh = graph.files.sshPaletteTarget(in: graph.actionContext())
             return AnyHashable([
-              runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
+              runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
+              AnyHashable(ssh?.path), AnyHashable(ssh?.paneContentID),
+              AnyHashable(ssh?.remoteCapabilitySessionID),
+              AnyHashable(ssh?.remoteConnectionGeneration),
             ])
           }
           return sourceIdentity()
@@ -452,6 +459,9 @@ extension CommandRoutingLaunchBootstrap {
     ) -> ActionDispatchResult {
       let target = dispatchTarget()
       if request.id == SSHPaletteFileSource.previewAction {
+        if case .forwarded(let graph) = target {
+          return graph.files.openSSHSearchPreview(request, focusedWindowID: context.focusedWindowID)
+        }
         guard target?.isLocal != false else { return SSHPaletteFileSource.previewUnavailable }
         return openSSHSearchPreview(request, context: context)
       }
