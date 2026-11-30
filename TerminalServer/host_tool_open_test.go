@@ -40,8 +40,8 @@ func TestToolOpenFramedClaimIsExclusiveAndTabScoped(t *testing.T) {
 	}
 
 	winner := waitForToolOpen(t, s, "tab")
-	if winner.ExpiresAtUnixMS != entry.expires.UnixMilli() {
-		t.Fatalf("wrong claim deadline: %d", winner.ExpiresAtUnixMS)
+	if remaining := time.Until(entry.expires).Milliseconds(); winner.ExpiresInMS <= 0 || winner.ExpiresInMS < remaining {
+		t.Fatalf("wrong claim validity: %dms, %dms remaining", winner.ExpiresInMS, remaining)
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer stop()

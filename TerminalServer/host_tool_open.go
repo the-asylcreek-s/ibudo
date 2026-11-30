@@ -89,7 +89,8 @@ func (q *toolOpenQueue) remove(index int) {
 type toolOpenClaim struct {
 	Request         *toolOpenRequest `json:"request,omitempty"`
 	Token           string           `json:"claimToken,omitempty"`
-	ExpiresAtUnixMS int64            `json:"expiresAtUnixMs,omitempty"`
+	// Relative, so viewers on another Mac never compare against the owner's wall clock.
+	ExpiresInMS int64 `json:"expiresInMs,omitempty"`
 }
 
 func (q *toolOpenQueue) claim(ctx context.Context, tabs []string) toolOpenClaim {
@@ -141,7 +142,7 @@ func (q *toolOpenQueue) claimEntry(ctx context.Context, entry *pendingToolOpen) 
 				return
 			}
 			entry.claim = rand.Text()
-			result = toolOpenClaim{Request: &entry.request, Token: entry.claim, ExpiresAtUnixMS: entry.expires.UnixMilli()}
+			result = toolOpenClaim{Request: &entry.request, Token: entry.claim, ExpiresInMS: time.Until(entry.expires).Milliseconds()}
 			return
 		}
 	}

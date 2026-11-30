@@ -15,7 +15,7 @@ enum ToolOpenRuntime {
   static func claim(
     service: ServerToolOpenService, tabID: WorkspaceTabID,
     isShowing: @escaping @MainActor () -> Bool,
-    open: @escaping @MainActor (ServerToolOpenService.Request, Int64) async -> String?
+    open: @escaping @MainActor (ServerToolOpenService.Request, ContinuousClock.Instant) async -> String?
   ) async {
     while !Task.isCancelled, isShowing() {
       do {
@@ -24,8 +24,8 @@ enum ToolOpenRuntime {
         let failure: String?
         if Task.isCancelled || !isShowing() || request.workspaceTabID != tabID.rawValue {
           failure = "the Ibudo tab is no longer showing"
-        } else if let deadline = claim.expiresAtUnixMs, isBeforeDeadline(deadline) {
-          failure = await open(request, deadline)
+        } else if let validity = claim.expiresInMs, validity > 0 {
+          failure = await open(request, .now + .milliseconds(validity))
         } else {
           failure = "the Ibudo open claim expired"
         }
@@ -65,8 +65,8 @@ enum ToolOpenRuntime {
     return pane
   }
 
-  private static func isBeforeDeadline(_ deadline: Int64) -> Bool {
-    Date().timeIntervalSince1970 * 1_000 < Double(deadline)
+  private static func isBeforeDeadline(_ deadline: ContinuousClock.Instant) -> Bool {
+    ContinuousClock.now < deadline
   }
 
   static func refusal(_ reason: String) -> ActionDispatchResult {
@@ -74,7 +74,7 @@ enum ToolOpenRuntime {
   }
 
   static func openAndSave(
-    _ request: ServerToolOpenService.Request, deadline: Int64,
+    _ request: ServerToolOpenService.Request, deadline: ContinuousClock.Instant,
     persistence: SessionPersistenceCoordinator, context: ActionContextSnapshot,
     perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) async -> String? {
@@ -177,7 +177,9 @@ extension ForwardedWorkspaceGraph {
     }
   }
 
-  private func openToolPreview(_ request: ServerToolOpenService.Request, deadline: Int64) async -> String? {
+  private func openToolPreview(
+    _ request: ServerToolOpenService.Request, deadline: ContinuousClock.Instant
+  ) async -> String? {
     await ToolOpenRuntime.openAndSave(
       request, deadline: deadline, persistence: sessionPersistenceCoordinator, context: actionContext()
     ) { action, context in

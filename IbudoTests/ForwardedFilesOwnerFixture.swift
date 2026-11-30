@@ -26,13 +26,13 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
   private var pendingToolOpen: [String: String]?
-  private var toolOpenDeadline: Int64?
+  private var toolOpenDeadline: Date?
   private(set) var toolOpenReply: [String: String]?
 
   func publishToolOpen(
     tabID: String, paneID: String, path: String, root: String, deadline: Date = Date().addingTimeInterval(4)
   ) {
-    toolOpenDeadline = Int64(deadline.timeIntervalSince1970 * 1_000)
+    toolOpenDeadline = deadline
     pendingToolOpen = [
       "id": "request", "workspaceTabID": tabID, "paneContentID": paneID,
       "path": path, "rootPath": root,
@@ -262,7 +262,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
         XCTAssertEqual(
           payload["workspaceTabIDs"] as? [String], request["workspaceTabID"].map { [$0] })
         pendingToolOpen = nil
-        result = ["request": request, "claimToken": "claim", "expiresAtUnixMs": deadline]
+        result = [
+          "request": request, "claimToken": "claim",
+          "expiresInMs": Int64(deadline.timeIntervalSinceNow * 1_000),
+        ]
       } else {
         try await Task.sleep(for: .seconds(20))
         result = [:]
