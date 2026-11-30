@@ -18,6 +18,7 @@ final class LocalServerTerminalSession {
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  var recoveryDirectory: (() -> String?)?
   var onForwardedWorkingDirectory: ((String) -> Void)?
   var onForwardedStatus: ((ForwardedTerminalStatus?) -> Void)?
   private(set) var forwardedStatus: ForwardedTerminalStatus? {
@@ -451,7 +452,7 @@ final class LocalServerTerminalSession {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
         ]
-      } else if serverConnection.isLocal {
+      } else if serverConnection.isLocal && !recreate {
         request["environment"] = environment.merging(hostConfiguration.environment) {
           _, configured in configured
         }
@@ -461,7 +462,6 @@ final class LocalServerTerminalSession {
         {
           request["command"] = object
         }
-        if recreate { request["recreate"] = true }
         // Like production launches, start in the home directory when the pane's directory is gone.
         var isDirectory: ObjCBool = false
         if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory),
@@ -621,15 +621,9 @@ final class LocalServerTerminalSession {
     }
     if type == "lost" {
       disconnect()
-      guard serverConnection.isLocal else {
-        lost = true
-        busy = false
-        forwardedStatus = .shellLost
-        return
-      }
-      // Like a production relaunch, replace the shell that ended with a previous server.
-      recreate = true
-      connectWhenReady()
+      if let directory = recoveryDirectory?() { cwd = directory }
+      lost = true
+      startNewShell()
       return
     }
     if type == "status", receivedSnapshot, !serverConnection.isLocal {

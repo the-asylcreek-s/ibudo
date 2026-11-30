@@ -39,7 +39,6 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
 public enum ForwardedTerminalStatus: Equatable, Sendable {
   case offline
   case updateRequired
-  case shellLost
   case launchFailed(String)
   case snapshotTooLarge
 }

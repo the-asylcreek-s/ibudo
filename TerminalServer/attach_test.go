@@ -217,3 +217,30 @@ func TestOversizedSnapshotsKeepServerUsable(t *testing.T) {
 	retry.send(t, request{Op: "list"})
 	retry.kind(t, "list")
 }
+
+func TestConcurrentLostShellRecoveryAttachesBothViewersToOnePTY(t *testing.T) {
+	s := testServer(t)
+	const id = "lost-shared-shell"
+	s.ledger = map[string]*int{id: nil}
+	s.lost = map[string]bool{id: true}
+	owner, viewer := connectTest(t, s), connectTest(t, s)
+	attach := request{Op: "attach", Backend: "ghostty", TerminalID: id, HostDefaults: true, CWD: s.dir}
+	owner.send(t, attach)
+	viewer.send(t, attach)
+	owner.kind(t, "lost")
+	viewer.kind(t, "lost")
+	attach.Recreate = true
+	owner.send(t, attach)
+	viewer.send(t, attach)
+	first := owner.kind(t, "snapshot")
+	second := viewer.kind(t, "snapshot")
+	if first.PID == 0 || first.PID != second.PID {
+		t.Fatalf("viewers attached to different replacement shells: %d and %d", first.PID, second.PID)
+	}
+	s.mu.Lock()
+	children := len(s.children)
+	s.mu.Unlock()
+	if children != 1 {
+		t.Fatalf("expected one replacement shell, got %d", children)
+	}
+}
