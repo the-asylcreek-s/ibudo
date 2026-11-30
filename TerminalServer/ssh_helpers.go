@@ -352,6 +352,9 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
 	s.publishSSHHelperLocked(c, snapshot)
+	if t := s.terminals[resource.TerminalID]; t != nil {
+		t.remoteTmuxNotifications.Store(tools)
+	}
 	s.mu.Unlock()
 	onReady()
 	started := time.Now()
@@ -395,9 +398,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 			if frame.MessageKind != "event" || !strings.HasPrefix(frame.RequestID, "cwd-") {
 				switch frame.MessageKind {
 				case "event":
-					if tools.acceptSnapshot(frame) == nil && s.host != nil {
-						s.host.invalidate(hostDomainSSHConnections)
-					}
+					_ = tools.accept(s, c, h, frame)
 				case "request":
 					_ = tools.replyToEditorRequest(frame, func(request sshclient.ToolRequest) string {
 						if request.Method == sshclient.ToolOpenInIbudoMethod {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ibudo-remote/terminalnotification"
 )
 
 func awaitTmuxNotification(t *testing.T, description string, ready func() bool) {
@@ -225,12 +227,12 @@ func TestTmuxNotificationObserverStops(t *testing.T) {
 }
 
 func TestTmuxNotificationDecodeSplitOutput(t *testing.T) {
-	parser := terminalNotificationParser{passthrough: &terminalNotificationParser{}}
+	parser := terminalnotification.NewTmuxParser()
 	var events [][2]string
 	emit := func(title, body string) { events = append(events, [2]string{title, body}) }
 	for _, escaped := range []string{`\033]777;notify;Café;`, `line\134path\033`, `\134`,
 		`\033Ptm`, `ux;\033`, `\033]777;notify;Wrapped;Café\033`, `\033\134\033`, `\134`} {
-		parser.consume(decodeTmuxOutput(escaped), emit)
+		parser.Consume(terminalnotification.DecodeTmuxOutput(escaped), emit)
 	}
 	if len(events) != 2 || events[0] != [2]string{"Café", `line\path`} ||
 		events[1] != [2]string{"Wrapped", "Café"} {

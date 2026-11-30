@@ -86,7 +86,7 @@ manifest="$stage_root/helper-manifest.json"
     artifact="$stage_root/bin/ibudo-remote/$platform/ibudo-remote"
     size="$(stat -f %z "$artifact")"
     digest="$(shasum -a 256 "$artifact" | awk '{print $1}')"
-    printf '%s{"platform":"%s","path":"bin/ibudo-remote/%s/ibudo-remote","size":%s,"sha256":"%s","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress","git.transport","github.http"]}' "$separator" "$platform" "$platform" "$size" "$digest"
+    printf '%s{"platform":"%s","path":"bin/ibudo-remote/%s/ibudo-remote","size":%s,"sha256":"%s","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress","git.transport","github.http","terminal.tmux_notifications"]}' "$separator" "$platform" "$platform" "$size" "$digest"
     separator=,
   done
   printf ']}\n'

@@ -58,3 +58,27 @@ func (c *Client) AbandonTool(id string) {
 	delete(c.incoming, id)
 	c.mu.Unlock()
 }
+
+type TmuxNotification = remotetool.TmuxNotification
+type TmuxNotificationCoverage = remotetool.TmuxNotificationCoverage
+
+const TmuxNotificationPrefix = remotetool.TmuxNotificationPrefix
+const TmuxNotificationCoveragePrefix = remotetool.TmuxNotificationCoveragePrefix
+
+func DecodeTmuxNotification(frame Frame) (TmuxNotification, error) {
+	var event TmuxNotification
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.EventKind || frame.Sequence != 0 ||
+		remotetool.Decode(frame.Payload, &event) != nil || !event.Valid() || frame.RequestID != TmuxNotificationPrefix+event.OccurrenceID {
+		return TmuxNotification{}, ErrProtocol
+	}
+	return event, nil
+}
+
+func DecodeTmuxNotificationCoverage(frame Frame) (TmuxNotificationCoverage, error) {
+	var event TmuxNotificationCoverage
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.EventKind || frame.Sequence != 0 ||
+		remotetool.Decode(frame.Payload, &event) != nil || event.Method != remotetool.TmuxNotificationCoverageMethod {
+		return TmuxNotificationCoverage{}, ErrProtocol
+	}
+	return event, nil
+}

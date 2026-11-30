@@ -30,23 +30,24 @@ type entry struct {
 	expires             time.Time
 }
 type Service struct {
-	mu             sync.Mutex
-	address        SessionAddress
-	channel        remotecwd.Channel
-	configured     bool
-	entries        map[string]*entry
-	generations    map[string]uint64
-	generation     uint64
-	revision       uint64
-	lastSnapshot   Snapshot
-	enqueue        func(Snapshot) bool
-	now            func() time.Time
-	done           chan struct{}
-	closeOnce      sync.Once
-	forwardComment func(Request) (any, error)
-	forwardOpen    func(Request) (any, error)
-	hostTmuxTTY    string
-	observeTmux    func([]HostTmuxClient)
+	mu                sync.Mutex
+	address           SessionAddress
+	channel           remotecwd.Channel
+	configured        bool
+	entries           map[string]*entry
+	generations       map[string]uint64
+	generation        uint64
+	revision          uint64
+	lastSnapshot      Snapshot
+	enqueue           func(Snapshot) bool
+	now               func() time.Time
+	done              chan struct{}
+	closeOnce         sync.Once
+	forwardComment    func(Request) (any, error)
+	forwardOpen       func(Request) (any, error)
+	hostTmuxTTY       string
+	observeTmux       func([]HostTmuxClient)
+	tmuxNotifications *tmuxNotifications
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -94,6 +95,7 @@ func (s *Service) Close() {
 		s.configured = false
 		s.entries = map[string]*entry{}
 		s.publishHostTmuxClients()
+		s.publishTmuxNotifications()
 	})
 }
 func token() string {
@@ -137,6 +139,7 @@ func (s *Service) publish() Snapshot {
 		s.entries = map[string]*entry{}
 	}
 	s.publishHostTmuxClients()
+	s.publishTmuxNotifications()
 	return v
 }
 func (s *Service) expire() {

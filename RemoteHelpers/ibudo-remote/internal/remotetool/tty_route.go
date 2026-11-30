@@ -204,6 +204,17 @@ func readTTYRoute(home, tty string, clientPID int, dual bool) (ttyRoute, error) 
 }
 
 func readTTYRouteInRoot(root, tty string, clientPID int, dual bool) (ttyRoute, error) {
+	route, err := readTTYRouteIdentity(root, tty, clientPID, dual)
+	if err != nil {
+		return ttyRoute{}, err
+	}
+	if _, err := resolveTTYIngress(root, route.Channel); err != nil {
+		return ttyRoute{}, err
+	}
+	return route, nil
+}
+
+func readTTYRouteIdentity(root, tty string, clientPID int, dual bool) (ttyRoute, error) {
 	dir := ttyRouteDirectory(root, dual)
 	path := routePathInDirectory(dir, tty)
 	if !secureAsset(root, true) || !secureAsset(dir, true) || !secureAsset(path, false) {
@@ -226,15 +237,16 @@ func readTTYRouteInRoot(root, tty string, clientPID int, dual bool) (ttyRoute, e
 	if err != nil || start != route.ShellStart || !processDescendsFrom(clientPID, route.ShellPID) {
 		return ttyRoute{}, errors.New("tool_unavailable")
 	}
-	parsed, err := remotecwd.ParseChannel(route.Channel)
-	if err != nil {
-		return ttyRoute{}, err
-	}
-	if _, err := remotecwd.Resolve(filepath.Join(root, "remote-cwd-v1"), parsed.LocatorHex()); err != nil {
-		return ttyRoute{}, err
-	}
 	route.Dual = dual
 	return route, nil
+}
+
+func resolveTTYIngress(root, channel string) (string, error) {
+	parsed, err := remotecwd.ParseChannel(channel)
+	if err != nil {
+		return "", err
+	}
+	return remotecwd.Resolve(filepath.Join(root, "remote-cwd-v1"), parsed.LocatorHex())
 }
 func tmuxPaneChannel(home, socket, pane string) (string, error) {
 	route, err := tmuxPaneRoute(home, socket, pane, true)

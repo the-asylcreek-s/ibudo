@@ -91,6 +91,7 @@ public enum SSHRemoteHelperCapability: String, Sendable, Codable, Equatable, Has
   case gitTransport = "git.transport"
   case githubHTTP = "github.http"
   case remoteToolIngress = "remote_tool.ingress"
+  case tmuxNotifications = "terminal.tmux_notifications"
 }
 
 public enum RemoteCapabilityTransport: String, Sendable, Codable, Equatable {

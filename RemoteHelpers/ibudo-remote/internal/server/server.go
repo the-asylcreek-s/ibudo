@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,7 +36,7 @@ func SelfCheck(goos, goarch, digest string) (SelfCheckResult, error) {
 	if err != nil {
 		return SelfCheckResult{}, err
 	}
-	return SelfCheckResult{protocol.HelperName, protocol.HelperVersion, protocol.ProtocolVersion, platform, digest, []protocol.Capability{protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress, protocol.GitTransport, protocol.GitHubHTTP}}, nil
+	return SelfCheckResult{protocol.HelperName, protocol.HelperVersion, protocol.ProtocolVersion, platform, digest, []protocol.Capability{protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress, protocol.GitTransport, protocol.GitHubHTTP, protocol.TmuxNotifications}}, nil
 }
 
 type Options struct {
@@ -131,6 +133,10 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	if err := client.Validate(); err != nil {
 		return err
 	}
+	tmuxNotifications := options.Transport == protocol.Primary && slices.Contains(client.RequestedCapabilities, protocol.TmuxNotifications)
+	if tmuxNotifications {
+		capabilities = append(capabilities, protocol.TmuxNotifications)
+	}
 	if !containsAll(client.RequestedCapabilities, capabilities) {
 		return errors.New("unsupported requested capabilities")
 	}
@@ -158,6 +164,9 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 		_, _ = ingress.CleanupStale(base, 8)
 		if entry, createError := ingress.Create(base); createError == nil {
 			bridge = newIngressBridge(entry, writer, state, options)
+			if tmuxNotifications {
+				bridge.enableTmuxNotifications()
+			}
 			bridge.start()
 			defer bridge.close()
 			if options.IngressReady != nil {
@@ -358,6 +367,7 @@ type ingressBridge struct {
 	responseTimeout  time.Duration
 	remoteCWD        *remotecwd.Service
 	remoteTools      *remotetool.Service
+	tmuxLockRoot     string
 }
 
 const maximumIngressConnections = 16
@@ -397,6 +407,9 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 		}
 	}
 	bridge := &ingressBridge{entry: entry, writer: writer, state: state, connections: map[*ingressClient]bool{}, pending: map[string]*ingressClient{}, handshakeTimeout: handshakeTimeout, idleTimeout: idleTimeout, responseTimeout: responseTimeout}
+	if namespace != "" {
+		bridge.tmuxLockRoot = filepath.Dir(namespace)
+	}
 	bridge.remoteCWD = remotecwd.NewService(namespace, entry.Path, bridge.enqueueRemoteCWDEvent)
 	bridge.commentWaiters = map[string]chan protocol.Frame{}
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)

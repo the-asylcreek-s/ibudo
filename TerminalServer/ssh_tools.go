@@ -2,18 +2,21 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-remote/sshclient"
 )
 
 type sshToolBridge struct {
-	mu         sync.Mutex
-	address    sshclient.ToolSessionAddress
-	snapshot   *sshclient.ToolSnapshot
-	receivedAt time.Time
-	closed     bool
+	mu          sync.Mutex
+	address     sshclient.ToolSessionAddress
+	snapshot    *sshclient.ToolSnapshot
+	receivedAt  time.Time
+	closed      bool
+	tmuxCovered atomic.Bool
 }
 
 type sshToolRead struct {
@@ -27,6 +30,7 @@ func (b *sshToolBridge) close() {
 	defer b.mu.Unlock()
 	b.closed = true
 	b.snapshot = nil
+	b.tmuxCovered.Store(false)
 }
 
 func (b *sshToolBridge) acceptSnapshot(frame sshclient.Frame) error {
@@ -82,4 +86,56 @@ func (b *sshToolBridge) read() (sshToolRead, string) {
 		result.SnapshotAgeMilliseconds = &age
 	}
 	return result, ""
+}
+
+// An authenticated primary helper may report notifications only for its live
+// connection and helper session. Hold the server lock through recording so a
+// replacement cannot claim the terminal between validation and the write.
+func (b *sshToolBridge) accept(s *server, c *sshConnection, h *sshHelperSession, frame sshclient.Frame) error {
+	switch {
+	case strings.HasPrefix(frame.RequestID, sshclient.TmuxNotificationPrefix),
+		strings.HasPrefix(frame.RequestID, sshclient.TmuxNotificationCoveragePrefix):
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		resource := c.snapshot.Resource
+		if s.sshConnections[resource.ConnectionID] != c || c.helper != h || c.snapshot.State != sshConnected || c.snapshot.Helper == nil ||
+			c.snapshot.Helper.State != "ready" || c.snapshot.Helper.SessionID != b.address.RemoteCapabilitySessionID ||
+			resource.Generation != b.address.ConnectionGeneration {
+			return errors.New("stale_tool_identity")
+		}
+		t := s.terminals[resource.TerminalID]
+		if t == nil || t.managed == nil || *t.managed != (managedTerminalReference{resource.ConnectionID, resource.Generation}) || t.remoteTmuxNotifications.Load() != b {
+			return errors.New("stale_tool_identity")
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.closed {
+			return errors.New("helper_unavailable")
+		}
+		if strings.HasPrefix(frame.RequestID, sshclient.TmuxNotificationCoveragePrefix) {
+			event, err := sshclient.DecodeTmuxNotificationCoverage(frame)
+			if err != nil || event.Address != b.address {
+				return errors.New("invalid_tool_message")
+			}
+			b.tmuxCovered.Store(event.Covered)
+			return nil
+		}
+		event, err := sshclient.DecodeTmuxNotification(frame)
+		if err != nil || event.Address != b.address || !b.tmuxCovered.Load() {
+			return errors.New("invalid_tool_message")
+		}
+		id := ownerEventID("notification", t.id, event.OccurrenceID)
+		s.recordTerminalNotificationWithID(t, id, event.Title, event.Body, map[string]any{
+			"tmux_pane_id": event.TmuxPaneID, "active": event.Active,
+		})
+		return nil
+	default:
+		if err := b.acceptSnapshot(frame); err != nil {
+			return err
+		}
+		if s.host != nil {
+			s.host.invalidate(hostDomainSSHConnections)
+		}
+		return nil
+	}
 }
