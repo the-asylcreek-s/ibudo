@@ -57,6 +57,8 @@ extension TerminalRuntimeRegistry {
       startedAt: preparation?.capabilityGeneration == nil && preparation?.isRunning == true
         ? preparation?.startedAt : nil)
     attachSSHStartupCapability(for: request.paneContentID, generation: capability)
+    applySSHRemoteCapabilitySnapshot(
+      SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID, generation: capability))
     let adapterResult = (adapter as? ManagedSSHTerminalRuntimeAdapter)?.prepareManagedSSH(
       request, generation: process.generation)
     let result: TerminalPrepareResult

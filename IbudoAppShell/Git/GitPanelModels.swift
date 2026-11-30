@@ -781,8 +781,10 @@ struct GitPanelModel: Equatable, Sendable {
       ("No terminal context", "Focus a terminal pane to resolve Git context.")
     case .noLocalCWD:
       ("Local folder unavailable", "The focused local terminal has no folder yet.")
+    case .noRemoteCWD:
+      ("Remote folder unavailable", "The focused SSH terminal has no remote folder yet.")
     case .remoteGitUnavailable:
-      ("Remote Git unavailable", "SSH and remote terminal Git are not available yet.")
+      ("Remote Git unavailable", "Git could not use the focused SSH session.")
     case .workspaceServerUnavailable:
       ("Git unavailable", "The workspace server is offline or does not support Git.")
     case .pathMissing:

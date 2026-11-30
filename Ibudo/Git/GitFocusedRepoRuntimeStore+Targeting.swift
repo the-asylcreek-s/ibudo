@@ -108,10 +108,12 @@ extension GitFocusedRepoRuntimeStore {
     let executionID: String?
     let cwd: String?
     if resolved.paneKind == .sshTerminal {
-      guard let source = try? executionRuntime?.remoteSource(for: resolved) else { return nil }
+      guard let remoteCWD = resolved.remoteCWD?.path,
+        let source = try? executionRuntime?.remoteSource(for: resolved)
+      else { return nil }
       executionID = source.0
       endpoint = source.1
-      cwd = resolved.remoteCWD?.path
+      cwd = remoteCWD
     } else {
       endpoint = nil
       executionID = nil
@@ -149,9 +151,11 @@ extension GitFocusedRepoRuntimeStore {
     guard let resolved = pane.resolvedTerminalContext else {
       return .noTerminalContext
     }
-    if resolved.paneKind == .sshTerminal || resolved.remoteCWD != nil {
+    if resolved.paneKind == .sshTerminal {
+      if resolved.remoteCapabilitySessionID != nil, resolved.remoteCWD == nil { return .noRemoteCWD }
       return .remoteGitUnavailable
     }
+    if resolved.remoteCWD != nil { return .remoteGitUnavailable }
     if resolved.localCWD == nil {
       return .noLocalCWD
     }

@@ -10,6 +10,7 @@ struct GitFocusedRepoContractSwiftPMTests {
       GitFocusedRepoUnavailableReason.allCases.map(\.rawValue) == [
         "no_terminal_context",
         "no_local_cwd",
+        "no_remote_cwd",
         "remote_git_unavailable",
         "workspace_server_unavailable",
         "path_missing",

@@ -46,11 +46,13 @@ actor GitOwnerFixture: ServerServiceTransport {
   private var cancelledWatch = false
   private(set) var discoveryPaths: [String] = []
   private let root = "/repo"
+  private let ssh: ServerSSHGitConnection?
   private let oid = String(repeating: "a", count: 40)
 
   init(
     identity: ServerIdentity, file: String, session: SessionPersistenceTransport? = nil,
-    advertisesGit: Bool = true, previewText: String? = nil, githubMethods: Set<String> = []
+    advertisesGit: Bool = true, previewText: String? = nil, githubMethods: Set<String> = [],
+    ssh: ServerSSHGitConnection? = nil
   ) {
     self.identity = identity
     self.file = file
@@ -58,6 +60,7 @@ actor GitOwnerFixture: ServerServiceTransport {
     self.advertisesGit = advertisesGit
     self.previewText = previewText
     self.githubMethods = githubMethods
+    self.ssh = ssh
   }
 
   func changeFile(to file: String) {
@@ -115,11 +118,19 @@ actor GitOwnerFixture: ServerServiceTransport {
   func exchange(_ data: Data, timeout: TimeInterval) async throws -> Data {
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let frame = try XCTUnwrap(object["service"] as? [String: Any])
-    let method = try XCTUnwrap(frame["method"] as? String)
+    var method = try XCTUnwrap(frame["method"] as? String)
     if method.hasPrefix("session.exchange."), let session {
       return try await session.exchange(data, timeout: timeout)
     }
-    let payload = try XCTUnwrap(frame["payload"] as? [String: Any])
+    var payload = try XCTUnwrap(frame["payload"] as? [String: Any])
+    if let ssh, method != "server.info" {
+      XCTAssertTrue(method.hasPrefix("ssh.git."))
+      XCTAssertEqual(payload["connectionID"] as? String, ssh.resource.connectionID)
+      XCTAssertEqual(payload["generation"] as? String, ssh.resource.generation)
+      XCTAssertEqual(payload["sessionID"] as? String, ssh.sessionID)
+      payload = try XCTUnwrap(payload["operation"] as? [String: Any])
+      method = String(method.dropFirst("ssh.".count))
+    }
     if method.hasPrefix("git.") {
       gitRequests += 1
       XCTAssertEqual(
@@ -135,7 +146,7 @@ actor GitOwnerFixture: ServerServiceTransport {
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ] : []) + ["composer.add", "composer.remove"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
+        ].map { ssh == nil ? $0 : "ssh." + $0 } : []) + ["composer.add", "composer.remove"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
         "hostDefaults": true,
       ]
     case "composer.add":
@@ -168,6 +179,8 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(payload["repository"] as? String, identity.serverID + "-repo")
       githubRequests.append(method)
       result = try githubResponse(method, payload: payload)
+    case "git.capabilities":
+      result = ["capabilities": ["git.transport"]]
     case "git.command.start":
       result = try await start(payload)
     case "git.command.input":

@@ -784,10 +784,8 @@ final class GitPanelViewTests: XCTestCase {
     let cases: [(GitFocusedRepoUnavailableReason, String, String?)] = [
       (.notARepository, "No repository", "Current folder is not in a Git repository."),
       (.noLocalCWD, "Local folder unavailable", "The focused local terminal has no folder yet."),
-      (
-        .remoteGitUnavailable, "Remote Git unavailable",
-        "SSH and remote terminal Git are not available yet."
-      ),
+      (.noRemoteCWD, "Remote folder unavailable", "The focused SSH terminal has no remote folder yet."),
+      (.remoteGitUnavailable, "Remote Git unavailable", "Git could not use the focused SSH session."),
       (.noTerminalContext, "No terminal context", "Focus a terminal pane to resolve Git context."),
       (.pathMissing, "Local folder missing", "The focused terminal folder is not available."),
       (
