@@ -438,8 +438,9 @@ actor OwnerPaneService: ServerServiceTransport {
     let revision = String(repeating: "a", count: 64)
     let response: [String: Any]
     var kind = RemoteCapabilityMessageKind.response
+    let nvimCWD = toolSnapshot?.registrations.first { $0.address.toolKind == .nvim }?.cwd
     if method == SSHRemoteFilesMethod.search.rawValue {
-      XCTAssertEqual(path, fileSearchCWD)
+      XCTAssertTrue(path == fileSearchCWD || path == nvimCWD)
       XCTAssertEqual(request["root"] as? String, path)
       let query = try XCTUnwrap(request["query"] as? String)
       response = ["paths": [path + "/" + query + ".txt"], "limited": false]
@@ -450,8 +451,9 @@ actor OwnerPaneService: ServerServiceTransport {
     } else {
       XCTAssertEqual(method, SSHRemoteFilesMethod.read.rawValue)
       if reportsCWD {
-        XCTAssertEqual(request["root"] as? String, fileSearchCWD)
-        XCTAssertTrue(path.hasPrefix(fileSearchCWD + "/"))
+        let searchRoot = nvimCWD ?? fileSearchCWD
+        XCTAssertEqual(request["root"] as? String, searchRoot)
+        XCTAssertTrue(path.hasPrefix(searchRoot + "/"))
       } else {
         XCTAssertEqual(path, "/ssh-home/from-book.txt")
       }

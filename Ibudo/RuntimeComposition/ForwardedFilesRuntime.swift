@@ -164,18 +164,18 @@ final class ForwardedFilesRuntime {
       let pane = context.selectedPane, pane.kind == .sshTerminal,
       graph.terminalRuntimeRegistry.managedSSHResource(for: pane.id)?.owner
         == graph.handshake.cursor.identity,
-      let cwd = graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id),
-      cwd.location.trust == .reported,
-      let path = cwd.location.path, SSHRemoteFilesRequest.isValidPath(path)
+      let capability = graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id),
+      capability.state == .ready, let sessionID = capability.sessionID
     else { return nil }
-    let target = ResolvedTerminalContextSnapshot(
+    let cwd = graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id)
+    let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: workspaceID, workspaceTabID: tabID, paneContentID: pane.id,
       paneKind: .sshTerminal, resolvedAt: Date(),
-      remoteConnectionGeneration: cwd.capabilityConnectionGeneration,
-      remoteCapabilitySessionID: cwd.remoteCapabilitySessionID,
-      remoteCWD: cwd.location, cwdSource: .sshRemote
-    ).contextTarget
-    guard (try? graph.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
+      remoteConnectionGeneration: capability.generation,
+      remoteCapabilitySessionID: sessionID, ssh: .init(remoteCWD: cwd?.location))
+    guard let target = SSHPaletteFileSource.target(
+      from: resolved, nvim: graph.tools.sshNvimFileRegistration(in: context)),
+      (try? graph.terminalRuntimeRegistry.captureRemotePreviewSource(target: target)) != nil
     else { return nil }
     return target
   }
