@@ -96,15 +96,29 @@ extension CommandRoutingLaunchBootstrap {
         let owner = builderInputs.resolvedWorkspaceStore().workspace(
           containingPaneContentID: location.sourcePaneContentID),
         let sourceTabID = owner.workspaceTabID,
-        let source = builderInputs.runtimeReference.runtime?.refreshedTerminalLikeContext(
-          paneID: location.sourcePaneContentID, tabID: sourceTabID),
-        let target = source.resolvedTerminalContext?.contextTarget,
+        let runtime = builderInputs.runtimeReference.runtime,
         let remoteRuntime = builderInputs.runtimeStore.remoteRuntime
       else {
         return .unavailable(
           ActionUnavailable(
             reason: "Remote preview is unavailable.",
             diagnosticCode: "remote_preview_unavailable"))
+      }
+      let target: TerminalContextTarget?
+      if ToolOpenRuntime.sourcePaneID == location.sourcePaneContentID,
+        let resource = runtime.terminalRuntimeRegistry.managedSSHResource(for: location.sourcePaneContentID)
+      {
+        target = runtime.terminalRuntimeRegistry.managedSSHPreviewContext(
+          location, resource: resource, workspaceID: owner.workspaceID, tabID: sourceTabID)?.contextTarget
+      } else {
+        target = runtime.refreshedTerminalLikeContext(
+          paneID: location.sourcePaneContentID, tabID: sourceTabID)?.resolvedTerminalContext?.contextTarget
+      }
+      guard let target else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Remote preview context changed. Retry from Files.",
+            diagnosticCode: "remote_preview_stale_context"))
       }
       let liveLocations = Set(
         builderInputs.resolvedWorkspaceStore().workspaces

@@ -115,20 +115,20 @@ func (t *hostTrace) serviceFailure(request hostRequest, code string, elapsed tim
 	// Unknown values are categorized, never copied into diagnostic output.
 	switch method {
 	case "server.info", "storage.status", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan",
-		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.watch",
+		"git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch",
 		"ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release",
-		"ssh.tools.read", "tools.open.claim", "tools.open.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
-		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire",
+		"ssh.tools.read", "ssh.tools.action", "ssh.files.request", "tools.read", "tools.action", "tools.open.claim", "tools.open.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release",
+		"ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release",
 		"snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete",
 		"snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release",
 		"session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release",
-		"activity.history", "activity.get", "activity.health":
+		"activity.history", "activity.get", "activity.health", "composer.list", "composer.add", "composer.remove":
 	default:
 		method = "other"
 	}
 	switch code {
 	case "unavailable", "incompatible", "invalid_request", "stale_identity", "stale_cursor", "unsupported_method", "cancelled", "timeout", "too_large", "busy", "storage_schema_too_old", "storage_schema_too_new", "storage_invalid_ledger", "storage_filename_conflict", "storage_busy", "storage_unavailable", "local_owner_required", "missing_connection", "lease_lost", "invalid_repository", "operation_exists", "source_changed", "activity_conflict", "activity_invalid",
-		"stale_tool_open_claim", "not_found", "permission_denied", "not_directory", "is_directory", "file_changed", "invalid_path", "unsupported_encoding", "internal_error":
+		"stale_tool_open_claim", "tab_not_found", "id_conflict", "stale_generation", "stale_session", "helper_unavailable", "not_found", "permission_denied", "not_directory", "is_directory", "file_changed", "invalid_path", "unsupported_encoding", "internal_error":
 	default:
 		code = "operation_failed"
 	}

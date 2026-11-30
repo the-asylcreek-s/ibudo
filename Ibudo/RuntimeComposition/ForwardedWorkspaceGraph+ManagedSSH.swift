@@ -105,7 +105,7 @@ extension ForwardedWorkspaceGraph {
     guard isDisplayed, let tab = workspaceStore.selectedTabStore.selectedTab,
       tab.paneContents.contains(where: { $0.id == paneID })
     else { return }
-    files.tree.reconcile()
+    files.reconcile()
     git?.scheduleReconcile()
   }
 

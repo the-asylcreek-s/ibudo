@@ -144,12 +144,14 @@ enum RemoteFilesRuntimeComposition {
         guard launchIdentity(location.sourcePaneContentID) == location.launchIdentity,
           let owner = workspaceStore().workspace(
             containingPaneContentID: location.sourcePaneContentID),
-          let tabID = owner.workspaceTabID,
-          let source = runtimeReference.runtime?.refreshedTerminalLikeContext(
-            paneID: location.sourcePaneContentID, tabID: tabID),
-          let resolved = source.resolvedTerminalContext
+          let tabID = owner.workspaceTabID
         else { return nil }
-        return resolved.contextTarget
+        if let resource = registry.managedSSHResource(for: location.sourcePaneContentID) {
+          return registry.managedSSHPreviewContext(
+            location, resource: resource, workspaceID: owner.workspaceID, tabID: tabID)?.contextTarget
+        }
+        return runtimeReference.runtime?.refreshedTerminalLikeContext(
+          paneID: location.sourcePaneContentID, tabID: tabID)?.resolvedTerminalContext?.contextTarget
       },
       recoveryCandidates: { location in
         workspaceStore().workspaces.flatMap { workspace in

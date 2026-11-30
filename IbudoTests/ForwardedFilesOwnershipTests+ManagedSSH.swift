@@ -10,6 +10,107 @@ import XCTest
 @testable import IbudoTerminalRuntime
 
 extension ForwardedFilesOwnershipTests {
+  func testOwnerSSHClaimRestoresPreviewAndAcceptsViewerComment() async throws {
+    let (owner, ssh, resource) = try nestedToolOwner(
+      reportsCWD: true, otherSplit: true, snippetTitle: "SSH fixture")
+    let client = ServerServiceClient(transport: owner)
+    let session = ServerSessionService(client: client, identity: owner.identity)
+    let loaded = try await session.read().value
+    await owner.session.setReplies((1...4).map { .mutation("owner-write-\($0)") })
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/srv/app").plan(
+      from: loaded.snapshot.storageRows, restoreOnStartup: .lastSession)
+    let writer = ServerSessionPersistence(
+      service: session, revision: "remote", owner: .local(clientDatabase: nil))
+    let ownerRuntime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client), restorePlan: plan,
+      serverSessionPersistence: writer,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let ownerComposer = ComposerCommentObserver(
+      service: ServerComposerService(client: client, identity: owner.identity),
+      workspaceStore: ownerRuntime.workspaceStore, didChange: {})
+    let tabID = ownerRuntime.workspaceTabStore.selectedTabID
+    ownerComposer.observe([tabID])
+    addTeardownBlock { @MainActor in
+      ownerComposer.observe([])
+      ownerRuntime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
+      await ownerRuntime.gitRuntimeCoordinator.stopRefreshRuntime()
+    }
+    ownerRuntime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: ownerRuntime.workspaceTabStore)
+    try await waitForFiles {
+      ownerRuntime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+    let root = "/nvim/project"
+    let path = root + "/notes.txt"
+    await ssh.allowCapturedFileReads(root: root)
+    await owner.publishToolOpen(
+      tabID: tabID.rawValue, paneID: "nested-pane", path: path, root: root,
+      ssh: (resource, OwnerPaneService.helperID))
+    let claim = Task {
+      await ownerRuntime.observeToolOpens(
+        in: .init(graphID: ownerRuntime.localGraphID, tabID: tabID), isShowing: { true })
+    }
+    defer { claim.cancel() }
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    let writes = await owner.session.submissions
+    let saved = try XCTUnwrap(writes.compactMap(\.snapshot).first {
+      $0.paneTabs.contains { $0.kind == "filePreview" }
+    })
+    let ownerPreview = try XCTUnwrap(
+      ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })
+    await ownerRuntime.reconcileFilePreviewRuntimes()
+    guard case .text(let content) = ownerRuntime.filePreviewRuntimeStore.model(for: ownerPreview.id)?.content else {
+      return XCTFail("The owner could not read its claimed preview")
+    }
+    XCTAssertEqual(content.text, "owner preview")
+    try await writer.finishSaving()
+    await owner.session.setReplies([.layout("preview", saved), .mutation("viewer-write")])
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(ServerComposerService.methods)
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
+    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "nested-slot" }?.contentIDs, ["nested-pane", preview.id])
+    _ = graph.claimFocus(preview.id, in: tabID)
+    try await assertForwardedSSHPreview(graph, paneID: preview.id, root: root)
+
+    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
+    let location = try XCTUnwrap(model.context.location.remote)
+    let target = try XCTUnwrap(graph.files.previews.remoteRuntime?.commentTarget(for: location))
+    let lineRange = try ComposerSourceLineRange(startLine: 1, endLine: 1)
+    let added = await graph.files.commentBridge.actions.add(.init(
+      workspaceTabID: tabID, paneContentID: preview.id, location: .remote(location),
+      remoteTarget: target, previewRequestID: model.currentRequestID,
+      lineRange: lineRange, selectedText: "owner preview", commentText: "Hello"))
+    XCTAssertEqual(added, .updated)
+    let stored = try await graph.composerService.list(tabID: tabID).value.comments
+    let comment = try XCTUnwrap(stored.first).sourceComment()
+    XCTAssertEqual(comment.commentText, "Hello")
+    try await waitForFiles {
+      ownerRuntime.workspaceTabStore.selectedTabComposerState?.composerDraft.sourceComments == [comment]
+        && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
+    }
+
+    await ssh.removePreviewFile(path)
+    await ssh.reportFileSearchCWD("/srv/next")
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/srv/next"
+    }
+    _ = await graph.files.previews.refresh(paneID: preview.id)
+    guard case .failed(.missing, _) = model.state else { return XCTFail("Expected a missing preview") }
+    let fallback = try XCTUnwrap(ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()))
+    XCTAssertEqual(fallback.rootPath, "/srv/next")
+    let listing = try await graph.files.readSSHTree(
+      target: try XCTUnwrap(fallback.remoteContext),
+      request: SSHRemoteFilesRequest(method: .list, root: fallback.rootPath, path: fallback.rootPath))
+    guard case .list(let entries) = listing else { return XCTFail("Expected a fallback SSH listing") }
+    XCTAssertEqual(entries.map(\.name), ["notes.txt"])
+  }
+
   func testManagedSSHCommentOpensThroughOwnerUntilSessionCloses() async throws {
     let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true)
     let (viewer, graph) = try await makeRuntime(

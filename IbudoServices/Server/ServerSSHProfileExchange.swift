@@ -29,7 +29,15 @@ struct SSHProfileExchange: Sendable {
   func execute<Request: Encodable & Sendable, Value: Decodable & Sendable>(
     method: String, payload: Request, returning: Value.Type
   ) async throws -> ServerServiceResult<Value> {
+    let startedAt = Date()
     let receipt = try await submit(method: method, payload: payload)
+    if let code = receipt.error, method == "ssh.files.request" || method == "ssh.tools.action" {
+      ServerServiceDiagnostics.shared.record(
+        ServerServiceFailure(
+          method: method, requestID: receipt.id,
+          error: ServerServiceError.remote(code: code, message: ""),
+          owner: identity, startedAt: startedAt))
+    }
     return try await result(receipt, returning: returning, readOnly: isReadOnly(method))
   }
 
