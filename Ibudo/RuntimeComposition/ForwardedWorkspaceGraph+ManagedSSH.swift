@@ -47,6 +47,12 @@ extension ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindRemoteToolTransitionHandler { [weak self] pane, snapshot in
       self?.tools.managedSnapshotChanged(pane, snapshot: snapshot)
     }
+    terminalRuntimeRegistry.bindSSHRemoteCWDTransitionHandler { [weak self] paneID, _ in
+      guard let self, isDisplayed,
+        workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID
+      else { return }
+      files.onSSHSearchContextChanged?()
+    }
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in
         workspaceStore

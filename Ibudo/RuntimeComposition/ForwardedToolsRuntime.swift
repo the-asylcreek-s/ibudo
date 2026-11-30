@@ -101,14 +101,20 @@ final class ForwardedToolsRuntime {
     ).rows(context: context)
   }
 
-  func nvimFilePayload(in context: ActionContextSnapshot) -> [String: ActionPayload]? {
+  func nvimFilePayload(
+    in context: ActionContextSnapshot, paneKind: PaneKind = .terminal
+  ) -> [String: ActionPayload]? {
     let bound = boundSnapshot(in: context)
-    guard let (binding, snapshot) = bound.value, binding.target.kind == .terminal,
-      let nvim = snapshot.registrations.first(where: {
-        $0.address.toolKind == .nvim && $0.capabilities.contains("nvim.open")
-      })
+    guard let (binding, snapshot) = bound.value, binding.target.kind == paneKind else {
+      notePayloadMiss(bound.value == nil ? bound.miss : "pane_kind_mismatch")
+      return nil
+    }
+    let registrations = snapshot.registrations.filter {
+      $0.address.toolKind == .nvim && $0.isCurrent && $0.capabilities.contains("nvim.open")
+    }
+    guard paneKind != .sshTerminal || registrations.count == 1, let nvim = registrations.first
     else {
-      notePayloadMiss(bound.value == nil ? bound.miss : "no_nvim_registration")
+      notePayloadMiss("no_nvim_registration")
       return nil
     }
     notePayloadMiss(nil)

@@ -13,6 +13,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     graph.files.tree.onRootChanged = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
+    graph.files.onSSHSearchContextChanged = graph.files.tree.onRootChanged
     graph.tools.onChange = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
@@ -27,8 +28,14 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = rootSearchContext(captured, forwarded: true)
     let sections = RootSearchEngine().search(
       query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
-      context: context, limit: 50).sections
-    return addingFileSearchNote(to: sections, query: query, forwardedSSH: isSSHFileSearchContext(captured))
+      context: context, limit: 50
+    ).sections
+    guard !query.normalized.isEmpty, isSSHFileSearchContext(captured),
+      graph.files.sshPaletteTarget(in: captured) == nil
+    else { return sections }
+    return sections + [
+      RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
+    ]
   }
 
   func forwardedSearch(
@@ -40,37 +47,50 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    let index: LocalFileSearchIndexResult? = if !isSSHFileSearchContext(captured),
-      graph.files.supports(ForwardedFilesRuntime.searchMethods),
-      graph.files.supports(ForwardedFilesRuntime.previewMethods),
-      let tabID = captured.workspaceTab?.id
-    {
-      await graph.files.tree.index(for: tabID, paletteSessionID: sessionID)
-    } else {
-      nil
+    let searchesSSH = isSSHFileSearchContext(captured)
+    let sshTarget = graph.files.sshPaletteTarget(in: captured)
+    let focusRevision = graph.focusRevision
+    let remoteSection: RootSearchSection? =
+      if searchesSSH {
+        await graph.files.searchSSHFiles(query, context: captured, target: sshTarget)
+      } else {
+        nil
+      }
+    let index: LocalFileSearchIndexResult? =
+      if !searchesSSH,
+        graph.files.supports(ForwardedFilesRuntime.searchMethods),
+        graph.files.supports(ForwardedFilesRuntime.previewMethods),
+        let tabID = captured.workspaceTab?.id
+      {
+        await graph.files.tree.index(for: tabID, paletteSessionID: sessionID)
+      } else {
+        nil
+      }
+    func isCurrent() -> Bool {
+      let current = graph.actionContext(focusedWindowID: "main-window")
+      return !Task.isCancelled && runtime.paletteWorkspaceIdentity == origin && current == captured
+        && (!searchesSSH
+          || (graph.focusRevision == focusRevision
+            && graph.files.sshPaletteTarget(in: current) == sshTarget))
     }
-    guard index != nil || graph.git?.github != nil,
-      runtime.paletteWorkspaceIdentity == origin,
-      graph.actionContext(focusedWindowID: "main-window") == captured,
-      !Task.isCancelled
-    else { return }
+
+    guard index != nil || searchesSSH || graph.git?.github != nil, isCurrent() else { return }
 
     let context = rootSearchContext(captured, forwarded: true)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
       usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
       fileRecords: index?.records ?? [], allowsViewerPaths: false,
-      forwardedNvimPayload: graph.tools.nvimFilePayload(in: captured))
+      forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
+      separatelyRankedFiles: remoteSection?.rows ?? [])
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
-      !Task.isCancelled, runtime.paletteWorkspaceIdentity == origin,
-      graph.actionContext(focusedWindowID: "main-window") == captured
+      isCurrent()
     else { return }
-    _ = publish(
-      addingFileSearchNote(
-        to: result.sections, query: query, forwardedSSH: isSSHFileSearchContext(captured),
-        status: index?.status,
-        rootPath: index?.rootIdentity?.rootPath),
-      index == nil ? "github" : "files")
+    var sections = addingFileSearchNote(
+      to: result.sections, query: query, status: index?.status,
+      rootPath: index?.rootIdentity?.rootPath)
+    if let remoteSection { sections.append(remoteSection) }
+    _ = publish(sections, index != nil || searchesSSH ? "files" : "github")
   }
 
   private func forwardedRows(
@@ -192,15 +212,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   private func addingFileSearchNote(
-    to sections: [RootSearchSection], query: RootSearchQuery, forwardedSSH: Bool = false,
+    to sections: [RootSearchSection], query: RootSearchQuery,
     status: FileSearchIndexStatus? = nil, rootPath: String? = nil
   ) -> [RootSearchSection] {
     guard !query.normalized.isEmpty else { return sections }
-    if forwardedSSH {
-      return sections + [
-        RootSearchSection(title: "Files", rows: [], note: "File search is unavailable in SSH panes.")
-      ]
-    }
     let rows = sections.flatMap(\.rows)
     guard status?.isLimited == true,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
@@ -324,7 +339,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let rows = ready + (searchSources.branches?.candidates ?? []) + github + searchSources.files
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
-        query, rows: rows, usage: usage, context: context, limit: 50)
+        query, rows: rows, usage: usage, context: context, limit: 50,
+        separatelyRankedFiles: remoteFileSection?.rows ?? [])
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
@@ -358,7 +374,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       if publish(materialized, completion.phase) {
         finalSections = materialized
         searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
-          $0.kind == .gitBranch || ($0.kind == .file && !searchesSSH)
+          $0.kind == .gitBranch
+            || ($0.kind == .file && $0.primaryAction.actionID != RemoteToolActions.openNvim
+              && !searchesSSH)
         }
       } else {
         outcome = "discarded"

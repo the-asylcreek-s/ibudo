@@ -297,12 +297,74 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.flatRows.isEmpty)
-    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in SSH panes.")
+    XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
     let requests = await owner.fileRequests
     XCTAssertFalse(requests.contains("files.search"))
   }
 
-  private func nestedToolOwner() throws -> (
+  func testForwardedPaletteSearchesManagedSSHWithOwnerActions() async throws {
+    let (owner, sshOwner, resource) = try nestedToolOwner(reportsCWD: true)
+    await sshOwner.publishTools(
+      hostToolSnapshot(
+        incarnation: OwnerPaneService.helperID, epoch: resource.generation,
+        paneID: resource.terminalID))
+    let (local, graph) = try await makeRuntime(
+      owner: owner,
+      methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
+        .union(Self.fileMethods))
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    let palette = local.commandPaletteController
+    await sshOwner.holdFileSearch(root: "/srv/app")
+    addTeardownBlock { await sshOwner.resumeFileSearch() }
+    palette.updateQuery("needle")
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    for _ in 0..<200 {
+      if await sshOwner.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let paused = await sshOwner.isFileSearchPaused
+    XCTAssertTrue(paused)
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    let path = "/srv/next/needle.txt"
+    await sshOwner.reportFileSearchCWD("/srv/next")
+    try await waitForFiles { palette.selectedRow?.subtitle == path }
+    await sshOwner.resumeFileSearch()
+    await palette.waitForPendingSearchForTesting()
+
+    let row = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), [path])
+    XCTAssertEqual(row.primaryAction.title, "Open Preview")
+    XCTAssertEqual(
+      row.secondaryActions.compactMap { $0.payload?["open_mode"] },
+      [
+        .string("current_window"), .string("vertical_split"),
+      ])
+    palette.openActionList()
+    palette.updateActionListQuery("Vertical Split")
+    palette.runActionListSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let actions = await sshOwner.toolActions
+    XCTAssertEqual(actions.map(\.absoluteRemotePath), [path])
+    XCTAssertEqual(actions.map(\.openMode), [.verticalSplit])
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("needle")
+    await palette.waitForPendingSearchForTesting()
+    palette.runSelected()
+    let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+      .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
+    XCTAssertEqual(preview?.path, path)
+    XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")
+    var helperCalls = await sshOwner.fileRequests
+    for _ in 0..<200 where !helperCalls.contains("fs.read:" + path) {
+      try await Task.sleep(for: .milliseconds(10))
+      helperCalls = await sshOwner.fileRequests
+    }
+    XCTAssertTrue(helperCalls.contains("fs.read:" + path))
+    let fileRequests = await owner.fileRequests
+    XCTAssertFalse(fileRequests.contains("files.search"))
+  }
+
+  private func nestedToolOwner(reportsCWD: Bool = false) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
@@ -324,9 +386,10 @@ extension ForwardedFilesOwnershipTests {
       layouts: [
         SessionRestoreFixture.layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["nested-slot"]),
       ])
-    let ssh = OwnerPaneService(rows: rows, readyHelper: true)
+    let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(
-      replies: [.layout("remote", ServerSessionSnapshot(rows: rows))],
+      replies: [.layout("remote", ServerSessionSnapshot(rows: rows))]
+        + (reportsCWD ? [.mutation("preview")] : []),
       identity: identity, files: ["/repo/other.txt": "owner"], sshOwner: ssh)
     return (owner, ssh, resource)
   }
