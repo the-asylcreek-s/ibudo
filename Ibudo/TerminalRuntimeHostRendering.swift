@@ -280,6 +280,7 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     logHost(
       "install.taken",
       "taking=\(takingOwnership) host=\(type(of: nextHostedView)) from=\(Self.describe(nextHostedView.superview))")
+    let previousOwner = nextHostedView.superview as? TerminalHostContainerView
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()
     }
@@ -291,6 +292,17 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     lastResize = nil
     routeResizeIfNeeded()
     routeRenderingVisibility()
+    if let previousOwner, previousOwner !== self {
+      reclaimDroppedFocus()
+    }
+  }
+
+  // A copy of this host that SwiftUI mounts mid-update borrows the terminal, and AppKit hands
+  // the keyboard to the window when it leaves. Take it back unless something else claimed it.
+  private func reclaimDroppedFocus() {
+    guard isFocused, let window, window.firstResponder === window else { return }
+    logHost("focus.reclaim")
+    registry.focus(paneContentID)
   }
 
   private func routeRenderingVisibility() {
