@@ -144,6 +144,11 @@ final class ManagedSSHConnectionRuntime {
         }
       }
     }
+    if !isRestored, !context.closePending, context.serverResource == nil,
+      context.pendingServerConnection == nil, case .profile = context.launchIdentity
+    {
+      registry.beginManagedSSHPreparation(for: pane.id)
+    }
   }
 
   private static func readWentUnanswered(_ error: ServerServiceError) -> Bool {

@@ -22,7 +22,7 @@ public struct SSHStartupProgressView: View {
   public var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        if progress?.isRunning == true {
+        if openingConnection || progress?.isRunning == true {
           ProgressView().controlSize(.mini).frame(width: 12, height: 12)
         } else {
           Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
@@ -30,7 +30,7 @@ public struct SSHStartupProgressView: View {
         }
         Text(title).lineLimit(1).help(title)
         Spacer(minLength: 4)
-        if let progress {
+        if let progress, !openingConnection {
           if progress.settledAt == nil {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
               elapsed(progress, at: timeline.date)
@@ -98,6 +98,7 @@ public struct SSHStartupProgressView: View {
   }
 
   private var title: String {
+    if openingConnection { return "Connecting to \(profileLabel)…" }
     guard let progress else { return "Connection not started" }
     switch progress.phase {
     case .running(.connecting): return "Connecting to \(profileLabel)…"
@@ -142,6 +143,9 @@ extension SSHStartupStage {
   fileprivate var title: String {
     switch self {
     case .connecting: "Connecting…"
+    case .startingSSH: "Starting SSH…"
+    case .authenticating: "Authenticating SSH…"
+    case .connected: "SSH connected"
     case .checkingEnvironment: "Checking remote environment…"
     case .installingIntegration: "Installing/updating Ibudo integration…"
     case .startingServices: "Starting remote services…"
@@ -152,6 +156,9 @@ extension SSHStartupStage {
   fileprivate var completedTitle: String {
     switch self {
     case .connecting: "Remote connection established"
+    case .startingSSH: "SSH started"
+    case .authenticating: "SSH authenticated"
+    case .connected: "SSH connected"
     case .checkingEnvironment: "Remote environment checked"
     case .installingIntegration: "Shell integration ready"
     case .startingServices: "Remote services started"

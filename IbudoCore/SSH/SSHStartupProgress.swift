@@ -2,6 +2,9 @@ import Foundation
 
 public enum SSHStartupStage: Int, Sendable, Equatable, CaseIterable {
   case connecting
+  case startingSSH
+  case authenticating
+  case connected
   case checkingEnvironment
   case installingIntegration
   case startingServices
@@ -32,6 +35,9 @@ public enum SSHToolIntegrationStatus: Sendable, Equatable {
 }
 
 public enum SSHStartupEvent: Sendable, Equatable {
+  case startingSSH
+  case authenticating
+  case connected
   case checkingEnvironment
   case environmentChecked
   case installingIntegration
@@ -117,6 +123,13 @@ public struct SSHStartupProgress: Sendable, Equatable {
       return
     }
     switch event {
+    case .startingSSH:
+      advance(to: .startingSSH)
+    case .authenticating:
+      advance(to: .authenticating)
+    case .connected:
+      complete(.connecting)
+      advance(to: .connected)
     case .checkingEnvironment:
       advance(to: .checkingEnvironment)
     case .environmentChecked:
