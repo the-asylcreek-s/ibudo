@@ -23,11 +23,12 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     graph.githubDidChange = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
-    let context = rootSearchContext(
-      graph.actionContext(focusedWindowID: "main-window"), forwarded: true)
-    return RootSearchEngine().search(
+    let captured = graph.actionContext(focusedWindowID: "main-window")
+    let context = rootSearchContext(captured, forwarded: true)
+    let sections = RootSearchEngine().search(
       query, rows: forwardedRows(graph, context: context), usage: inputs.usageScoreCache.scores,
       context: context, limit: 50).sections
+    return addingFileSearchNote(to: sections, query: query, context: captured)
   }
 
   func forwardedSearch(
@@ -39,7 +40,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     let origin = runtime.paletteWorkspaceIdentity
     let captured = graph.actionContext(focusedWindowID: "main-window")
-    let index: LocalFileSearchIndexResult? = if graph.files.supports(ForwardedFilesRuntime.searchMethods),
+    let index: LocalFileSearchIndexResult? = if !isSSHFileSearchContext(captured),
+      graph.files.supports(ForwardedFilesRuntime.searchMethods),
       graph.files.supports(ForwardedFilesRuntime.previewMethods),
       let tabID = captured.workspaceTab?.id
     {
@@ -65,7 +67,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return }
     _ = publish(
       addingFileSearchNote(
-        to: result.sections, query: query, status: index?.status,
+        to: result.sections, query: query, context: captured, status: index?.status,
         rootPath: index?.rootIdentity?.rootPath),
       index == nil ? "github" : "files")
   }
@@ -133,8 +135,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let context = inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot()
     let repository = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
       .currentActionModel(context: context)?.state.resolvedContext?.repositoryID
-    let root = context.workspaceTab.flatMap {
-      inputs.fileSearchRuntimeStore.model(for: $0.id)?.rootIdentity
+    let root = paletteFileSearchTabID(context).flatMap {
+      inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
     }
     return CommandPaletteSourceIdentity(
       repository: repository, fileRootPath: root?.rootPath, filePane: root?.sourcePaneContentID)
@@ -159,21 +161,37 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       availability: { request, context in
         trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
       })
-    let fileSnapshot = captured.workspaceTab.flatMap {
-      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
+    let fileSnapshot = paletteFileSearchTabID(captured).flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
     return addingFileSearchNote(
-      to: materialized, query: query, status: fileSnapshot?.status,
+      to: materialized, query: query, context: captured, status: fileSnapshot?.status,
       rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
   }
 
-  /// The note matters only when files could be the answer: results that include files, or none.
+  private func isSSHFileSearchContext(_ context: ActionContextSnapshot) -> Bool {
+    context.selectedPane?.kind == .sshTerminal
+      || context.keyboardOwnerPane?.kind == .sshTerminal
+      || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
+      || context.lastTerminalLikePane?.remoteCWD != nil
+  }
+
+  private func paletteFileSearchTabID(_ context: ActionContextSnapshot) -> WorkspaceTabID? {
+    isSSHFileSearchContext(context) ? nil : context.workspaceTab?.id
+  }
+
   private func addingFileSearchNote(
-    to sections: [RootSearchSection], query: RootSearchQuery, status: FileSearchIndexStatus?,
-    rootPath: String?
+    to sections: [RootSearchSection], query: RootSearchQuery, context: ActionContextSnapshot,
+    status: FileSearchIndexStatus? = nil, rootPath: String? = nil
   ) -> [RootSearchSection] {
+    guard !query.normalized.isEmpty else { return sections }
+    if isSSHFileSearchContext(context) {
+      return sections + [
+        RootSearchSection(title: "Files", rows: [], note: "File search is unavailable in SSH panes.")
+      ]
+    }
     let rows = sections.flatMap(\.rows)
-    guard !query.normalized.isEmpty, status?.isLimited == true,
+    guard status?.isLimited == true,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
     else { return sections }
     let folder = rootPath.map { " in \($0)" } ?? ""
@@ -222,8 +240,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let usage = inputs.usageScoreCache.scores
     let branchInput = CommandPaletteGitBranchInput.capture(
       runtime: inputs.runtimeReference.runtime, context: captured)
-    let fileSnapshot = captured.workspaceTab.flatMap {
-      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
+    let fileTabID = paletteFileSearchTabID(captured)
+    let fileSnapshot = fileTabID.flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0)
     }
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
@@ -274,8 +293,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         searchSources.branches = branches
         branchMilliseconds = duration
       case .files(let rows, let duration):
-        let root = captured.workspaceTab.flatMap {
-          inputs.fileSearchRuntimeStore.model(for: $0.id)?.rootIdentity
+        let root = fileTabID.flatMap {
+          inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
         }
         guard root == fileSnapshot?.root else {
           discard()
@@ -297,8 +316,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
             runtime: inputs.runtimeReference.runtime, context: captured)
       } else {
         sourceIsCurrent =
-          captured.workspaceTab.flatMap {
-            inputs.fileSearchRuntimeStore.model(for: $0.id)?.rootIdentity
+          fileTabID.flatMap {
+            inputs.fileSearchRuntimeStore.model(for: $0)?.rootIdentity
           } == fileSnapshot?.root
       }
       guard let sections, !Task.isCancelled, searchSources.generation == generation,
@@ -314,7 +333,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
           trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
         })
       let materialized = addingFileSearchNote(
-        to: materializedSections, query: query, status: fileSnapshot?.status,
+        to: materializedSections, query: query, context: captured, status: fileSnapshot?.status,
         rootPath: fileSnapshot.map { ($0.root.rootPath as NSString).abbreviatingWithTildeInPath })
       materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
       if publish(materialized, completion.phase) {
