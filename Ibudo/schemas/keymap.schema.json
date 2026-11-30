@@ -6273,10 +6273,24 @@
                 {
                   "description" : "Disable this shortcut in this context.",
                   "type" : "null"
+                },
+                {
+                  "additionalProperties" : false,
+                  "description" : "Name a leader prefix in the next-key hints, e.g. \"<leader> p\": {\"group\": \"New Pane\"}.",
+                  "properties" : {
+                    "group" : {
+                      "minLength" : 1,
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [
+                    "group"
+                  ],
+                  "type" : "object"
                 }
               ]
             },
-            "description" : "Map a shortcut to an action, [action, payload], or null to disable it. Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by Ibudo.",
+            "description" : "Map a shortcut to an action, [action, payload], or null to disable it. Name a leader prefix with {\"group\": \"name\"}. Examples: cmd-p, ctrl-shift-t, <leader> w c. Shortcut syntax is validated by Ibudo.",
             "propertyNames" : {
               "minLength" : 1
             },

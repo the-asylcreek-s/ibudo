@@ -22,7 +22,7 @@ struct AppShellView: View {
   private let consumeImagePasteActivityEvent: (ImagePasteActivityRequest) -> Void
   private let imagePasteActivityEvent: () -> ImagePasteActivityRequest?
   private let workspaceNavigation: () -> StatusBarWorkspaceNavigationView?
-  private let leaderKeyIsPending: () -> Bool
+  private let leaderKey: () -> LeaderKeyPresentation?
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
@@ -110,7 +110,7 @@ struct AppShellView: View {
     self.imagePasteActivityEvent = { nil }
     self.consumeImagePasteActivityEvent = { _ in }
     self.workspaceNavigation = { nil }
-    self.leaderKeyIsPending = { false }
+    self.leaderKey = { nil }
     self.currentBonsplitSurface = { nil }
     self.workspaceGraphID = nil
     self.workspaceActionsAvailable = true
@@ -215,7 +215,7 @@ struct AppShellView: View {
     imagePasteActivityEvent: @escaping () -> ImagePasteActivityRequest? = { nil },
     consumeImagePasteActivityEvent: @escaping (ImagePasteActivityRequest) -> Void = { _ in },
     workspaceNavigation: @escaping () -> StatusBarWorkspaceNavigationView? = { nil },
-    leaderKeyIsPending: @escaping () -> Bool = { false },
+    leaderKey: @escaping () -> LeaderKeyPresentation? = { nil },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
     removeComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
@@ -368,7 +368,7 @@ struct AppShellView: View {
     self.imagePasteActivityEvent = imagePasteActivityEvent
     self.consumeImagePasteActivityEvent = consumeImagePasteActivityEvent
     self.workspaceNavigation = workspaceNavigation
-    self.leaderKeyIsPending = leaderKeyIsPending
+    self.leaderKey = leaderKey
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
     self.removeComposerSourceComment = removeComposerSourceComment
@@ -576,13 +576,17 @@ struct AppShellView: View {
         focusRequests: composerFocusRequests
       )
       .id(workspaceGraphID)
+      .overlay(alignment: .bottom) {
+        if let leaderKey = leaderKey() {
+          LeaderKeyOverlay(presentation: leaderKey)
+        }
+      }
 
       StatusBarView(
         workspaceNavigation: workspaceNavigation(),
         modes: sidebarModes.filter { !unavailableWorkspacePanels.contains($0.id) },
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
-        leaderKeyIsPending: leaderKeyIsPending,
         isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
         sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0,
         toggleComposer: composerProjection() == nil

@@ -365,7 +365,6 @@ struct StatusBarView: View {
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
-  var leaderKeyIsPending: () -> Bool = { false }
   var isComposerVisible = false
   var sourceCommentCount = 0
   var toggleComposer: (() -> Void)?
@@ -375,14 +374,6 @@ struct StatusBarView: View {
       if let workspaceNavigation {
         workspaceNavigation
           .padding(.leading, -AppChromeStyle.innerPadding)
-      }
-
-      if leaderKeyIsPending() {
-        Image(systemName: "keyboard.badge.ellipsis")
-          .foregroundStyle(IbudoTheme.accent)
-          .accessibilityLabel("Leader key active; waiting for next key")
-          .accessibilityIdentifier("status-leader-pending")
-          .help("Leader key active; waiting for next key")
       }
 
       Spacer(minLength: 0)

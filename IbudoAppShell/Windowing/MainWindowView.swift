@@ -16,7 +16,7 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let imagePastePresentation: ImagePastePresentation?
-  private let leaderKeyIsPending: (String?) -> Bool
+  private let leaderKey: (String?) -> LeaderKeyPresentation?
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
   private let composerProjection: () -> WorkspaceTabComposerProjection?
@@ -106,7 +106,7 @@ public struct MainWindowView: View {
     unavailableWorkspacePanels: Set<PanelModeID> = [],
     unavailableWorkspacePanelActions: Set<ActionID> = [],
     workspaceActivityController: ActivityDiagnosticsPanelController? = nil,
-    leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
+    leaderKey: @escaping (String?) -> LeaderKeyPresentation? = { _ in nil },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
     removeComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
@@ -252,7 +252,7 @@ public struct MainWindowView: View {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.imagePastePresentation = imagePastePresentation
-    self.leaderKeyIsPending = leaderKeyIsPending
+    self.leaderKey = leaderKey
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
     self.removeComposerSourceComment = removeComposerSourceComment
@@ -340,8 +340,8 @@ public struct MainWindowView: View {
                 onDragCancelled: $0.onTabDragCancelled)
             }
           },
-          leaderKeyIsPending: {
-            leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
+          leaderKey: {
+            leaderKey(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
           },
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,

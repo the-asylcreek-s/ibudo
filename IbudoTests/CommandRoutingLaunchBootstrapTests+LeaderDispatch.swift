@@ -249,7 +249,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testLeaderPendingAndPrefixAdvanceScheduleAndRefreshTimeout() throws {
+  func testLeaderPauseShowsHintsAndReturnDispatchesPrefixBinding() throws {
     let previousCounter = DispatchCounter()
     let nextCounter = DispatchCounter()
     let scheduler = ManualLeaderTimeoutScheduler()
@@ -284,7 +284,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
     let context = ShortcutRouteContext(
       activeContexts: [.workspace],
-      actionContext: ActionContextSnapshot()
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
     )
 
     _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
@@ -307,9 +307,22 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(previousCounter.count, 0)
     XCTAssertEqual(nextCounter.count, 0)
 
+    // Pausing reveals hints but keeps the sequence open; Return picks the prefix binding.
     scheduler.fireTimeout(at: 1)
+    XCTAssertEqual(previousCounter.count, 0)
+    XCTAssertTrue(runtime.leaderRoutingState.hintsVisible)
+    XCTAssertTrue(runtime.leaderRoutingState.isPending(in: "window-1"))
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "\r", modifierFlags: [], keyCode: 36, timestamp: 82),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("return"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context
+    )
     XCTAssertEqual(previousCounter.count, 1)
     XCTAssertEqual(nextCounter.count, 0)
+    XCTAssertFalse(runtime.leaderRoutingState.hintsVisible)
+    XCTAssertFalse(runtime.leaderRoutingState.isPending(in: "window-1"))
   }
 
   func testLeaderCancellationInvalidatesStaleTimeoutCallback() throws {

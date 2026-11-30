@@ -25,11 +25,41 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
   private var timeoutHandle: CommandRoutingLeaderTimeoutHandle?
   private var timeoutGeneration = 0
   private var lifecycleObservers: [NSObjectProtocol] = []
+  private var mouseDownMonitor: Any?
 
-  func isPending(in windowID: String?) -> Bool {
-    guard let windowID else { return false }
-    return session.pendingState != nil
-      && pendingRouteContext?.actionContext.focusedWindowID == windowID
+  /// True once the timeout has passed; the sequence then waits for a key instead of expiring.
+  private(set) var hintsVisible = false
+  private(set) var rejection: (keys: [String], windowID: String?)?
+  private var rejectionGeneration = 0
+
+  func isPending(in windowID: String?) -> Bool { pendingState(in: windowID) != nil }
+
+  func pendingState(in windowID: String?) -> LeaderPendingState? {
+    guard let windowID, pendingRouteContext?.actionContext.focusedWindowID == windowID else {
+      return nil
+    }
+    return session.pendingState
+  }
+
+  func rejectedKeys(in windowID: String?) -> [String]? {
+    guard let rejection, rejection.windowID == windowID else { return nil }
+    return rejection.keys
+  }
+
+  func showHints() {
+    guard session.pendingState != nil else { return }
+    hintsVisible = true
+  }
+
+  private func flashRejection(keys: [String], windowID: String?) {
+    rejectionGeneration += 1
+    let generation = rejectionGeneration
+    rejection = (keys, windowID)
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(450))
+      guard let self, self.rejectionGeneration == generation else { return }
+      self.rejection = nil
+    }
   }
 
   func route(router: ShortcutRouter, event: ShortcutKeyEvent, context: ShortcutRouteContext)
@@ -49,7 +79,13 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
       return result
     }
 
+    let enteredBefore = session.pendingState?.enteredStrokes
     let result = router.route(event, context: context, session: &session)
+    if result.effects.contains(.rejectLeaderKey), let enteredBefore {
+      flashRejection(
+        keys: enteredBefore + [event.shortcut.normalized],
+        windowID: context.actionContext.focusedWindowID)
+    }
     updatePendingContext(after: result, context: context)
     return result
   }
@@ -67,15 +103,6 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
 
     var previewSession = session
     return router.route(event, context: context, session: &previewSession).decision
-  }
-
-  func timeout(router: ShortcutRouter, actionContext: ActionContextSnapshot)
-    -> ShortcutRouteResult
-  {
-    let result = router.timeout(session: &session, actionContext: actionContext)
-    pendingRouteContext = result.pendingState == nil ? nil : pendingRouteContext
-    cancelTimeout()
-    return result
   }
 
   func cancelPending(router: ShortcutRouter, because context: LeaderRoutingCancellationContext)
@@ -140,12 +167,24 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
         }
       },
     ]
+    // Pending sequences no longer expire, so a click elsewhere has to end them.
+    mouseDownMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    ) { [weak self] event in
+      MainActor.assumeIsolated {
+        guard let self, self.session.pendingState != nil else { return }
+        _ = self.cancelPending(router: router, because: .focusChanged)
+        self.cancelTimeout()
+      }
+      return event
+    }
   }
 
   private func updatePendingContext(
     after result: ShortcutRouteResult, context: ShortcutRouteContext?
   ) {
     pendingRouteContext = result.pendingState == nil ? nil : context
+    if result.pendingState == nil { hintsVisible = false } else { rejection = nil }
   }
 
   private func staleContextBeforePendingFollowUp(_ context: ShortcutRouteContext)

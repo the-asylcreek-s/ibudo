@@ -588,9 +588,7 @@ struct IbudoApp: App {
               && runtime?.remoteServers.activeGraph?.actionRefusal("ssh.connect_profile") != nil
               ? ["ssh.connect_profile"] : []),
           workspaceActivityController: forwardedPanels?.activity,
-          leaderKeyIsPending: {
-            runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
-          },
+          leaderKey: { runtime?.commandRoutingRuntime.leaderKeyPresentation(in: $0) },
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: { tabID, commentID in

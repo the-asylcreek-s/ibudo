@@ -346,70 +346,138 @@ extension ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func completeLeaderPrefixWaitsUntilNextKeyOrTimeout() throws {
+  func returnDispatchesCompleteLeaderPrefixThatAlsoStartsLongerSequence() throws {
     let router = try leaderRouter()
     var session = LeaderRoutingSession()
-
-    _ = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-      context: .leaderWorkspace,
-      session: &session
-    )
+    let workspace = LeaderPendingState(activeContexts: [.workspace], enteredStrokes: ["w"])
 
     expectEqual(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
-        context: .leaderWorkspace,
-        session: &session
-      ),
+      routeLeaderKeys(["ctrl-.", "w"], router: router, session: &session),
       ShortcutRouteResult(
-        decision: .handled(.leader),
-        effects: [.scheduleLeaderTimeout],
-        pendingState: LeaderPendingState(
-          activeContexts: [.workspace],
-          enteredStrokes: ["w"]
-        )
-      )
+        decision: .handled(.leader), effects: [.scheduleLeaderTimeout], pendingState: workspace)
     )
-
     expectEqual(
-      router.timeout(session: &session, actionContext: ActionContextSnapshot()),
+      routeLeaderKeys(["return"], router: router, session: &session),
       ShortcutRouteResult(
         decision: .dispatch(ActionRequest(id: "pane.focus_left"), ActionContextSnapshot()),
         effects: [.cancelLeaderTimeout],
         pendingState: nil
       )
     )
+    expectEqual(session.pendingState, nil)
   }
 
   @Test
-  func incompleteLeaderPrefixWaitsThenCancelsOnTimeout() throws {
+  func backspacePopsOneLeaderKeyThenCancelsAtTheLeader() throws {
     let router = try leaderRouter()
     var session = LeaderRoutingSession()
-
-    _ = router.route(
-      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
-      context: .leaderWorkspace,
-      session: &session
-    )
+    _ = routeLeaderKeys(["ctrl-.", "p"], router: router, session: &session)
 
     expectEqual(
-      router.route(
-        ShortcutKeyEvent(shortcut: Shortcut("p"), isTextInput: true),
-        context: .leaderWorkspace,
-        session: &session
-      ).pendingState?.enteredStrokes,
-      ["p"]
-    )
-
-    expectEqual(
-      router.timeout(session: &session, actionContext: ActionContextSnapshot()),
+      routeLeaderKeys(["backspace"], router: router, session: &session),
       ShortcutRouteResult(
         decision: .handled(.leader),
-        effects: [.cancelLeaderTimeout],
-        pendingState: nil
+        effects: [.scheduleLeaderTimeout],
+        pendingState: LeaderPendingState(activeContexts: [.workspace], enteredStrokes: [])
       )
     )
+    expectEqual(
+      routeLeaderKeys(["backspace"], router: router, session: &session),
+      ShortcutRouteResult(decision: .handled(.leader), effects: [.cancelLeaderTimeout])
+    )
+    expectEqual(session.pendingState, nil)
+  }
+
+  @Test
+  func leaderContinuationsGroupLongerSequencesByNextKey() throws {
+    let router = try leaderRouter()
+    let top = router.leaderContinuations(
+      for: LeaderPendingState(activeContexts: [.workspace], enteredStrokes: []))
+
+    expectEqual(top.map(\.key).sorted(), ["p", "w", "x"])
+    expectEqual(top.first { $0.key == "w" }?.actionID, "pane.focus_left")
+    expectEqual(top.first { $0.key == "w" }?.followUpActionIDs, ["pane.focus_right"])
+    expectEqual(top.first { $0.key == "p" }?.actionID, nil)
+    expectEqual(top.first { $0.key == "p" }?.followUpActionIDs, ["workspace_tab.create"])
+    expectEqual(top.first { $0.key == "x" }?.followUpActionIDs, [])
+
+    expectEqual(
+      router.leaderContinuations(
+        for: LeaderPendingState(activeContexts: [.workspace], enteredStrokes: ["p"])
+      ).map(\.key),
+      ["c"]
+    )
+  }
+
+  @Test
+  func leaderContinuationsCarryTheKeymapGroupNameFromAnActiveContext() throws {
+    var keymap = IbudoKeymap(bindingEntries: [
+      .leader(
+        LeaderKeymapBinding(
+          context: .workspaceTab, sequence: LeaderSequence(keys: ["p", "c"]),
+          value: .action("workspace_tab.create", payload: [:])))
+    ])
+    keymap.leaderGroups = [
+      LeaderKeymapGroup(context: .workspace, sequence: LeaderSequence(keys: ["p"]), name: "New Pane"),
+      LeaderKeymapGroup(context: .browserPane, sequence: LeaderSequence(keys: ["p"]), name: "Hidden"),
+    ]
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: keymap,
+        configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+
+    let continuations = router.leaderContinuations(
+      for: LeaderPendingState(activeContexts: [.workspaceTab, .workspace], enteredStrokes: []))
+
+    expectEqual(continuations.map(\.key), ["p"])
+    expectEqual(continuations.first?.groupName, "New Pane")
+  }
+
+  @Test
+  func keymapBindingsOnBackspaceAndReturnWinOverLeaderEditingKeys() throws {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace, sequence: LeaderSequence(keys: ["w"]),
+              value: .action("pane.focus_left", payload: [:]))),
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace, sequence: LeaderSequence(keys: ["w", "return"]),
+              value: .action("pane.focus_right", payload: [:]))),
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace, sequence: LeaderSequence(keys: ["backspace"]),
+              value: .action("terminal.clear", payload: [:]))),
+        ]),
+        configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+    var session = LeaderRoutingSession()
+
+    expectEqual(
+      routeLeaderKeys(["ctrl-.", "backspace"], router: router, session: &session)?.decision,
+      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot()))
+    expectEqual(
+      routeLeaderKeys(["ctrl-.", "w", "return"], router: router, session: &session)?.decision,
+      .dispatch(ActionRequest(id: "pane.focus_right"), ActionContextSnapshot()))
+  }
+
+  private func routeLeaderKeys(
+    _ keys: [String], router: ShortcutRouter, session: inout LeaderRoutingSession
+  ) -> ShortcutRouteResult? {
+    var result: ShortcutRouteResult?
+    for key in keys {
+      result = router.route(
+        ShortcutKeyEvent(shortcut: Shortcut(key), isTextInput: key.count == 1),
+        context: .leaderWorkspace,
+        session: &session
+      )
+    }
+    return result
   }
 
   @Test
@@ -431,7 +499,7 @@ extension ShortcutRouterSwiftPMTests {
       ),
       ShortcutRouteResult(
         decision: .handled(.leader),
-        effects: [.cancelLeaderTimeout],
+        effects: [.cancelLeaderTimeout, .rejectLeaderKey],
         pendingState: nil
       )
     )
