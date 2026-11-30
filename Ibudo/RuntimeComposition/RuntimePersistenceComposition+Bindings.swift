@@ -241,6 +241,7 @@ extension RuntimePersistenceComposition {
         }
       )
     )
+    assembly.coordinator.serverOwnsOrdinaryMetadata = dependencies.coordinator.usesServerTerminalMetadata
     return assembly.coordinator
   }
 
@@ -365,6 +366,7 @@ extension RuntimePersistenceComposition {
         }
       )
     )
+    assembly.router.sessionPersistence = dependencies.coordinator
     return assembly.router
   }
 

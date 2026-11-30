@@ -256,10 +256,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         })
     }
     localServerSession.controller = viewState.controller
-    localServerSession.onExit = { [weak self, weak handle] code in
+    localServerSession.onExit = { [weak self, weak handle] report in
       guard let self, let handle, handle.isLive else { return }
-      handle.childExitReport = .statusOnly(
-        code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      handle.childExitReport = report
       self.emitProcessExitIfNeeded(for: handle)
     }
     handles[request.paneContentID] = handle

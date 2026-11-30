@@ -14,6 +14,17 @@ final class ServerSessionPersistence {
     let prepare: () -> Void
     let shouldPerform: (ServerSessionSnapshot) throws -> Bool
     let perform: () throws -> SessionRowSnapshot
+    let retriesConflicts: Bool
+
+    init(
+      prepare: @escaping () -> Void, shouldPerform: @escaping (ServerSessionSnapshot) throws -> Bool,
+      perform: @escaping () throws -> SessionRowSnapshot, retriesConflicts: Bool = false
+    ) {
+      self.prepare = prepare
+      self.shouldPerform = shouldPerform
+      self.perform = perform
+      self.retriesConflicts = retriesConflicts
+    }
   }
 
   private struct Action {
@@ -89,6 +100,10 @@ final class ServerSessionPersistence {
 
   var comparesSharedLayout: Bool { service.supportsLiveLayout || isForwarded || usesLocalViewState }
 
+  private(set) var terminalMetadata: [String: ServerSessionService.TerminalMetadata] = [:]
+
+  var usesServerTerminalMetadata: Bool { service.supportsLiveLayout }
+
   var canReplayActions: Bool { recoverLayout != nil && canObserveLayout }
 
   var canObserveLayout: Bool { !failed && !suspended && !finishing }
@@ -104,11 +119,12 @@ final class ServerSessionPersistence {
     sharedBaseline = try? SessionViewStateRows.sharedContent(
       snapshot, terminalDirectories: incoming.map { SessionViewStateRows.terminalDirectories(in: $0) },
       paneTitles: incoming.map { SessionViewStateRows.paneTitles(in: $0) },
-      workspaceTabTitles: incoming.map { SessionViewStateRows.workspaceTabTitles(in: $0) })
+      workspaceTabTitles: incoming.map { SessionViewStateRows.workspaceTabTitles(in: $0) },
+      stripsProgramMetadata: usesServerTerminalMetadata)
   }
 
   var savedTerminalDirectories: [PaneContentID: String] {
-    sharedBaseline.map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
+    (sharedBaseline ?? observedSharedRows).map { SessionViewStateRows.terminalDirectories(in: $0) } ?? [:]
   }
 
   var savedPaneTitles: [PaneContentID: String] {
@@ -121,7 +137,9 @@ final class ServerSessionPersistence {
 
   func matchesSharedBaseline(_ snapshot: SessionRowSnapshot) -> Bool {
     guard let sharedBaseline else { return false }
-    return (try? SessionViewStateRows.sharedContent(snapshot)) == sharedBaseline
+    return (try? SessionViewStateRows.sharedContent(
+      snapshot, terminalDirectories: usesServerTerminalMetadata ? savedTerminalDirectories : nil,
+      stripsProgramMetadata: usesServerTerminalMetadata)) == sharedBaseline
   }
 
   func bindTerminalLifecycle(
@@ -199,19 +217,24 @@ final class ServerSessionPersistence {
     loaded: ServerServiceResult<ServerSessionService.ReadResult>,
     coordinator: SessionPersistenceCoordinator,
     isCurrent: @escaping @MainActor () -> Bool,
+    applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void,
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
     reload: (@MainActor (Error) -> Void)?
   ) {
     guard service.supportsLiveLayout, let lineage = loaded.value.lineage,
       canObserveLayout, observation == nil
     else { return }
-    observedSharedRows = try? SessionViewStateRows.sharedContent(loaded.value.snapshot.storageRows)
+    terminalMetadata = loaded.value.terminalMetadata ?? [:]
+    applyMetadata(terminalMetadata)
+    observedSharedRows = try? SessionViewStateRows.sharedContent(
+      loaded.value.snapshot.storageRows, stripsProgramMetadata: usesServerTerminalMetadata)
     acceptOrdinaryIDs(in: loaded.value.snapshot.storageRows)
     updateFileSearchMembership(loaded.value.snapshot.storageRows)
     restartObservation = { [weak self, weak coordinator] fresh in
       guard let self, let coordinator, isCurrent() else { return }
       observeLayout(
-        loaded: fresh, coordinator: coordinator, isCurrent: isCurrent, install: install, reload: reload)
+        loaded: fresh, coordinator: coordinator, isCurrent: isCurrent, applyMetadata: applyMetadata,
+        install: install, reload: reload)
     }
     installRows = { [weak coordinator] rows in
       guard let coordinator else { throw CancellationError() }
@@ -227,11 +250,12 @@ final class ServerSessionPersistence {
         fresh, after: loaded.cursor.identity, lineage: lineage,
         allowsEpochChange: service.client.hasPinnedLocalOwner)
       else { throw ServerServiceError.staleIdentity }
+      terminalMetadata = fresh.value.terminalMetadata ?? [:]
       return fresh.value
     }
     observation = SessionLayoutObserver.start(
       service: service, cursor: loaded.cursor, lineage: lineage, coordinator: coordinator,
-      isCurrent: isCurrent, install: install, reload: reload)
+      isCurrent: isCurrent, applyMetadata: applyMetadata, install: install, reload: reload)
   }
 
   func stopObservingLayout() {
@@ -244,7 +268,10 @@ final class ServerSessionPersistence {
     _ read: ServerSessionService.ReadResult, previousRevision: String,
     isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
   ) async throws -> Bool {
-    if read.sessionRevision == revision { return true }
+    if read.sessionRevision == revision {
+      terminalMetadata = read.terminalMetadata ?? [:]
+      return true
+    }
     settlingForObservation = true
     defer {
       settlingForObservation = false
@@ -256,8 +283,9 @@ final class ServerSessionPersistence {
     if read.sessionRevision == revision { return true }
     guard revision == previousRevision, !resetting else { return false }
 
+    terminalMetadata = read.terminalMetadata ?? [:]
     let rows = read.snapshot.storageRows
-    let sharedRows = try SessionViewStateRows.sharedContent(rows)
+    let sharedRows = try SessionViewStateRows.sharedContent(rows, stripsProgramMetadata: usesServerTerminalMetadata)
     if sharedRows != observedSharedRows {
       do {
         try await settleLayout(read, rejected: nil, perform: install)
@@ -415,7 +443,7 @@ final class ServerSessionPersistence {
     _ read: ServerSessionService.ReadResult, perform install: (SessionRowSnapshot) throws -> Void
   ) throws {
     let rows = read.snapshot.storageRows
-    let shared = try SessionViewStateRows.sharedContent(rows)
+    let shared = try SessionViewStateRows.sharedContent(rows, stripsProgramMetadata: usesServerTerminalMetadata)
     let stripped = try SessionViewStateRows.stripped(rows)
     intendedRemovals.removeAll()
     acceptOrdinaryIDs(in: rows)
@@ -462,10 +490,16 @@ final class ServerSessionPersistence {
         } catch ServerServiceError.remote("session_conflict", _) {
           guard let recoverLayout else { throw CancellationError() }
           let latest = try await recoverLayout()
-          try await settleLayout(latest, rejected: nil, perform: install)
+          let retryingExits = zip(actions, results).compactMap { action, result in
+            guard action.retry?.retriesConflicts == true, case .success = result else { return nil as Action? }
+            return action
+          }
+          let retrying = retryingExits.isEmpty ? nil : Write(snapshot: replayedSnapshot, actions: retryingExits)
+          try await settleLayout(latest, rejected: retrying, perform: install)
           let error = ServerServiceError.remote(
             code: "session_conflict", message: "The layout changed again. Try the edit again.")
           for (action, result) in zip(actions, results) {
+            if action.retry?.retriesConflicts == true, case .success = result { continue }
             action.complete(result.flatMap { .failure(error) })
           }
           return
@@ -483,13 +517,16 @@ final class ServerSessionPersistence {
     // Only the legacy path falls back to captured rows if it cannot strip view state.
     let stripped: SessionRowSnapshot?
     if service.supportsLiveLayout {
-      stripped = try SessionViewStateRows.stripped(snapshot)
+      stripped = try SessionViewStateRows.stripped(
+        snapshot, terminalDirectories: savedTerminalDirectories, stripsProgramMetadata: true)
     } else {
       stripped = comparesSharedLayout ? (try? SessionViewStateRows.stripped(snapshot)) : nil
     }
     let comparison =
       isForwarded || stripped != nil
-      ? (try? SessionViewStateRows.sharedContent(snapshot)) : nil
+      ? (try? SessionViewStateRows.sharedContent(
+        snapshot, terminalDirectories: usesServerTerminalMetadata ? savedTerminalDirectories : nil,
+        stripsProgramMetadata: usesServerTerminalMetadata)) : nil
     let closedUncommittedIDs = intendedRemovals.intersection(preparedOrdinaryIDs)
       .subtracting(snapshot.paneTabs.map(\.id))
     if let comparison, comparison == sharedBaseline {
