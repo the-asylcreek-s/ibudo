@@ -67,6 +67,9 @@ public struct ServerServiceFailure: Sendable {
       ("ssh.git", ["capabilities"]),
       ("snippets.exchange", ["begin", "append", "submit", "status", "page", "release"]),
       ("activity", ["history", "get", "health"]),
+      ("tools", ["read", "action"]),
+      ("tools.open", ["claim", "reply"]),
+      ("composer", ["list", "add", "remove"]),
     ] {
       for suffix in suffixes { result.insert("\(prefix).\(suffix)") }
     }
