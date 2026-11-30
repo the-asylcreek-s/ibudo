@@ -14,6 +14,10 @@ extension ForwardedWorkspaceGraph {
         guard case .updated = store.updateComposerDraftBody(state.composerDraft.bodyText, for: tab.id)
         else { continue }
         var presentation = state.presentation
+        if presentation.sendPending {
+          presentation.sendPending = false
+          presentation.sendError = .deliveryFailed(diagnosticCode: .terminalPasteOutcomeUnknown)
+        }
         if !sameEpoch, presentation.sendError == .deliveryUnavailable(diagnosticCode: .commentRemovalPending) {
           presentation.sendError = nil
         }

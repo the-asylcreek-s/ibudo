@@ -65,6 +65,14 @@ final class LocalServerTerminalSession {
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
   private var receivedSnapshot = false
+  private var supportsInputAcknowledgements = false
+  private var startingPaste = false
+  private var nextPasteID: UInt64 = 0
+  private var pendingPaste: (id: UInt64, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
+
+  var canTrackPaste: Bool {
+    acceptsInput && supportsInputAcknowledgements && !startingPaste && pendingPaste == nil
+  }
 
   struct Grid: Equatable {
     let columns: Int
@@ -80,7 +88,8 @@ final class LocalServerTerminalSession {
 
   lazy var memory = InMemoryTerminalSession(
     write: { [weak self] data in
-      Task { @MainActor [weak self] in
+      // Preserve the Ghostty IO mailbox order for ordinary and tagged writes.
+      DispatchQueue.main.async { [weak self] in
         guard let self, acceptsInput else { return }
         busy = true
         connection?.send(["op": "input", "data": data.base64EncodedString()])
@@ -90,8 +99,38 @@ final class LocalServerTerminalSession {
       Task { @MainActor [weak self] in
         self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows))
       }
+    },
+    trackedPaste: { [weak self] id, bytes in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, pendingPaste?.id == id, acceptsInput else { return }
+        busy = true
+        connection?.send(["op": "input", "data": bytes.base64EncodedString(), "inputID": String(id)])
+      }
     }
   )
+
+  func trackPaste(start: (UInt64) -> Bool, finish: @escaping (Bool) -> Void) -> Bool {
+    guard canTrackPaste, let stream = connection else { return false }
+    startingPaste = true
+    defer { startingPaste = false }
+    nextPasteID += 1
+    let id = nextPasteID
+    guard start(id), connection === stream, acceptsInput else { return false }
+    let timeout = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard !Task.isCancelled else { return }
+      self?.finishPaste(delivered: false)
+    }
+    pendingPaste = (id, timeout, finish)
+    return true
+  }
+
+  private func finishPaste(delivered: Bool) {
+    guard let pendingPaste else { return }
+    self.pendingPaste = nil
+    pendingPaste.timeout.cancel()
+    pendingPaste.finish(delivered)
+  }
 
   init(
     serverConnection: ServerConnection, terminalID: String, cwd: String?,
@@ -331,7 +370,7 @@ final class LocalServerTerminalSession {
 
   private func connectToServer(token: UUID) async {
     do {
-      let client = try await serverConnection.openTerminalStream()
+      let (client, supportsAcknowledgements) = try await serverConnection.openTerminalStream()
       guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
         connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid
       else {
@@ -348,6 +387,7 @@ final class LocalServerTerminalSession {
       generation += 1
       let expectedGeneration = generation
       connection = client
+      supportsInputAcknowledgements = supportsAcknowledgements
       queryFilter = LocalServerQueryFilter()
       receivedSnapshot = false
       client.start(
@@ -375,6 +415,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
+            finishPaste(delivered: false)
             resetSizeOwnership()
             onConnectionStatus?(reconnectingMessage)
             retryConnection()
@@ -503,6 +544,7 @@ final class LocalServerTerminalSession {
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+    finishPaste(delivered: false)
     resetSizeOwnership()
   }
 
@@ -535,6 +577,12 @@ final class LocalServerTerminalSession {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
+    if type == "inputAck" || (type == "error" && event["inputID"] != nil) {
+      if let pendingPaste, event["inputID"] as? String == String(pendingPaste.id) {
+        finishPaste(delivered: type == "inputAck")
+      }
+      return
+    }
     if type == "snapshot", let id = event["resizeSnapshotID"] as? String {
       if sizeOwner == false {
         guard let grid = presentationGrid, event["sizeOwner"] as? Bool == false,
@@ -583,6 +631,7 @@ final class LocalServerTerminalSession {
         connection?.send(["op": "terminate", "terminalID": terminalID])
       }
       terminating = true
+      finishPaste(delivered: false)
       if serverConnection.isLocal {
         onConnectionStatus?(nil)
       } else {
@@ -721,6 +770,10 @@ final class LocalServerTerminalSession {
     if type == "snapshot" {
       if !receivedSnapshot, !serverConnection.isLocal {
         forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
+      }
+      if !receivedSnapshot {
+        supportsInputAcknowledgements =
+          supportsInputAcknowledgements && (event["inputAcknowledgements"] as? Bool == true)
       }
       receivedSnapshot = true
       recreate = false

@@ -47,6 +47,13 @@ detaches the viewer; it does not terminate the shell.
   nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
+  `server.info` and the attach snapshot advertise `inputAcknowledgements: true`.
+  On a supporting server, an input frame can carry a nonempty `inputID` of at most 64 bytes. The
+  server replies on the submitting connection with `{"type":"inputAck","inputID":"..."}`
+  after writing that frame's entire payload to the PTY. Earlier input frames on
+  the same connection are handled first. A write error carries the same ID
+  in an `error` event and may follow a partial write. IDs are correlations
+  for the current connection and are never persisted or replayed.
 - `resize`: `cols`, `rows`, optional `cellWidth`, `cellHeight`, and boolean `claim`.
   The server accepts resizes from the size owner or a viewer sending
   `claim: true`. While a claim is pending, its viewer can send further resizes

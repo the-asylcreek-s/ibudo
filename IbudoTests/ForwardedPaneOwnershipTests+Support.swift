@@ -32,6 +32,10 @@ final class TerminalAttachFixture: Sendable {
     var detaches = 0
   }
   private let cues = OSAllocatedUnfairLock(initialState: Cues())
+  enum PasteReply: Sendable { case acknowledge, disconnect }
+  private let pasteReply = OSAllocatedUnfairLock<PasteReply?>(initialState: nil)
+  private let pasteReplyReady = DispatchSemaphore(value: 0)
+  private let holdPasteReplies: Bool
   private let listener: DispatchSourceRead
   let path: String
   let owner: ServerIdentity
@@ -46,8 +50,14 @@ final class TerminalAttachFixture: Sendable {
     cues.withLock { String(decoding: $0.input[terminalID] ?? Data(), as: UTF8.self) }
   }
 
-  init(owner: ServerIdentity, capturesInput: Bool = false) throws {
+  func finishPaste(_ reply: PasteReply) {
+    pasteReply.withLock { $0 = reply }
+    pasteReplyReady.signal()
+  }
+
+  init(owner: ServerIdentity, capturesInput: Bool = false, holdPasteReplies: Bool = false) throws {
     self.capturesInput = capturesInput
+    self.holdPasteReplies = holdPasteReplies
     let path = "/tmp/ibudo-pane-\(UUID().uuidString).sock"
     self.path = path
     self.owner = owner
@@ -98,7 +108,9 @@ final class TerminalAttachFixture: Sendable {
       let frame = try jsonObject(line)
       if let call = frame["service"] as? [String: Any] {
         XCTAssertEqual(call["method"] as? String, "server.info")
-        try send(serviceResponse(call, owner: owner, result: OwnerPaneService.info()), to: fd)
+        var info = OwnerPaneService.info()
+        info["inputAcknowledgements"] = capturesInput
+        try send(serviceResponse(call, owner: owner, result: info), to: fd)
         return
       }
       let op = try XCTUnwrap(frame["op"] as? String)
@@ -118,10 +130,20 @@ final class TerminalAttachFixture: Sendable {
         attached = true
         cues.withLock { $0.attachFrames.append(line) }
         terminalID = frame["terminalID"] as? String
-        if capturesInput { try send(Data(#"{"type":"snapshot","data":""}"#.utf8), to: fd) }
+        if capturesInput {
+          try send(Data(#"{"type":"snapshot","data":"","inputAcknowledgements":true}"#.utf8), to: fd)
+        }
       case "input":
         if let terminalID, let payload = frame["data"] as? String, let bytes = Data(base64Encoded: payload) {
           cues.withLock { $0.input[terminalID, default: Data()].append(bytes) }
+        }
+        if let id = frame["inputID"] as? String {
+          if holdPasteReplies {
+            guard pasteReplyReady.wait(timeout: .now() + 4) == .success,
+              pasteReply.withLock({ $0 }) == .acknowledge
+            else { return }
+          }
+          try send(JSONSerialization.data(withJSONObject: ["type": "inputAck", "inputID": id]), to: fd)
         }
       default: break
       }

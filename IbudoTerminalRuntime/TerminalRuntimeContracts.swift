@@ -719,6 +719,14 @@ public protocol TerminalClipboardPasteDeliveringAdapter: AnyObject {
 }
 
 @MainActor
+public protocol TerminalAcknowledgedClipboardPasteDeliveringAdapter:
+  TerminalClipboardPasteDeliveringAdapter
+{
+  func canAcknowledgeClipboardPaste(to paneContentID: PaneContentID) -> Bool
+  func pasteFromClipboard(to paneContentID: PaneContentID, acknowledge: @escaping (Bool) -> Void) -> Bool
+}
+
+@MainActor
 public protocol TerminalKeyInputDeliveringAdapter: AnyObject {
   func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID) -> TerminalKeyDeliveryResult
 }

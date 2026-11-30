@@ -16,7 +16,8 @@ extension ForwardedFilesOwnershipTests {
       .layout("remote", .init(rows: rows)),
       .layout("reconnected", .init(rows: rows)),
     ])
-    let socket = try TerminalAttachFixture(owner: owner.identity, capturesInput: true)
+    let socket = try TerminalAttachFixture(
+      owner: owner.identity, capturesInput: true, holdPasteReplies: true)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .forwarded(
         .init(
@@ -78,10 +79,38 @@ extension ForwardedFilesOwnershipTests {
     let declinedRemovals = await owner.composerRemovals
     XCTAssertTrue(declinedRemovals.isEmpty)
 
+    let input = expected.replacingOccurrences(of: "\n", with: "\r")
+    let sendRequest = ActionRequest(id: "composer.send")
     adapter.confirmProgrammaticPaste = { _ in true }
+    let dropped = Task { try await viewer.actionDispatcher.dispatchAsync(sendRequest, context: graph.actionContext()) }
+    try await waitForFiles { socket.input(for: terminalID.rawValue) == input }
+    socket.finishPaste(.disconnect)
+    guard case .failed(let failure) = try await dropped.value else {
+      return XCTFail("Dropping the owner connection should leave the paste outcome unknown")
+    }
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, ComposerSendDiagnosticCode.terminalPasteOutcomeUnknown.rawValue)
+    let retained = try XCTUnwrap(graph.composerProjection(for: tabID))
+    XCTAssertEqual(retained.composerDraft.bodyText, "viewer body")
+    XCTAssertEqual(retained.composerDraft.sourceComments, [sent])
+    XCTAssertEqual(AppShellComposerModel(projection: retained).inlineErrorText,
+      "Paste outcome unknown. Check the terminal before resending.")
+    XCTAssertEqual(notices.last, AppShellComposerModel(projection: retained).inlineErrorText)
+    let droppedRemovals = await owner.composerRemovals
+    XCTAssertTrue(droppedRemovals.isEmpty)
+    try await waitForFiles { handle.localServerSession?.canTrackPaste == true }
+
     await owner.failNextComposerRemoval()
     await owner.pauseComposerRemoval()
-    XCTAssertEqual(dispatch("composer.send"), .succeeded(.init(actionID: "composer.send")))
+    let acknowledged = Task {
+      try await viewer.actionDispatcher.dispatchAsync(sendRequest, context: graph.actionContext())
+    }
+    try await waitForFiles { socket.input(for: terminalID.rawValue) == input + input }
+    XCTAssertEqual(graph.composerProjection(for: tabID)?.composerDraft, retained.composerDraft)
+    let preAckRemovals = await owner.composerRemovals
+    XCTAssertTrue(preAckRemovals.isEmpty)
+    socket.finishPaste(.acknowledge)
+    let acknowledgedResult = try await acknowledged.value
+    XCTAssertEqual(acknowledgedResult, .succeeded(.init(actionID: "composer.send")))
     try await owner.waitForComposer { $0.composerRemovals.count == 1 }
     let concurrent = try composerComment(id: "concurrent", text: "Another note.")
     try await SharedComposerComments(service: composerService(owner)).add(concurrent, tabID: tabID)
@@ -114,7 +143,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(removals, [["sent"], ["sent"]])
     XCTAssertTrue(notices.contains("Paste was delivered. Retrying removal of the sent comments."))
     XCTAssertEqual(
-      socket.input(for: terminalID.rawValue), expected.replacingOccurrences(of: "\n", with: "\r"))
+      socket.input(for: terminalID.rawValue), input + input)
     XCTAssertEqual(composerDraft(ownerStore).bodyText, "owner body")
 
     reconnected.workspaceStore.selectedTabStore.updateComposerDraftBody("clear me", for: tabID)
@@ -207,7 +236,7 @@ extension ForwardedFilesOwnershipTests {
         routeContext: .init(activeContexts: [], composerFocused: true, actionContext: context),
         postDispatchObserver: { _, dispatched in result = dispatched }),
       .dispatch(request, context))
-    XCTAssertEqual(result, .unavailable(reason))
+    try await waitForFiles { result == .unavailable(reason) }
     XCTAssertEqual(composerDraft(graph.workspaceStore).bodyText, "unsent")
 
     await owner.resumeRequests()

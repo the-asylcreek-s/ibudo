@@ -56,11 +56,12 @@ struct PerServerConnectionTests {
     #expect(handshake.info.directOwnerGUI == false)
     #expect(try await readFrame(probeFD) == nil)
 
-    try await second.answerInfo()
+    try await second.answerInfo(inputAcknowledgements: true)
     let attachFD = try await second.accept()
     defer { close(attachFD) }
     try await second.answerHello(attachFD)
-    let stream = try await attach.value
+    let (stream, supportsInputAcknowledgements) = try await attach.value
+    #expect(supportsInputAcknowledgements)
     stream.send(["op": "attach", "terminalID": "shared-terminal"])
     stream.stop()
     let attachment = try await readFrame(attachFD)
@@ -85,7 +86,7 @@ struct PerServerConnectionTests {
     let endpoint = ServerConnection.Forwarded(
       socketPath: peer.socket.path, pinnedServerID: peer.installation, expectedEpoch: "original")
     let attempt = Task {
-      let stream = try await ServerConnection.forwarded(endpoint).openTerminalStream()
+      let (stream, _) = try await ServerConnection.forwarded(endpoint).openTerminalStream()
       stream.send(["op": "attach", "terminalID": "shared-terminal"])
       stream.stop()
     }
@@ -128,7 +129,7 @@ struct PerServerConnectionTests {
         if checkLayout {
           _ = try await peer.endpoint.loadSession(expectedEpoch: peer.epoch)
         } else {
-          let stream = try await ServerConnection.forwarded(peer.endpoint).openTerminalStream()
+          let (stream, _) = try await ServerConnection.forwarded(peer.endpoint).openTerminalStream()
           stream.send(["op": "attach", "terminalID": "terminal"])
           stream.stop()
         }
@@ -642,7 +643,9 @@ struct ForwardedPeer {
     #expect(try await readFrame(fd) == nil)
   }
 
-  func answerInfo(hostDefaults: Bool? = true, version: Int = 1) async throws {
+  func answerInfo(
+    hostDefaults: Bool? = true, version: Int = 1, inputAcknowledgements: Bool? = nil
+  ) async throws {
     let fd = try await accept()
     defer { close(fd) }
     let request = try #require(try await readFrame(fd))
@@ -654,6 +657,7 @@ struct ForwardedPeer {
       "methods": ["server.info"], "directOwnerGUI": false,
     ]
     info["hostDefaults"] = hostDefaults
+    info["inputAcknowledgements"] = inputAcknowledgements
     try send(
       [
         "type": "service",

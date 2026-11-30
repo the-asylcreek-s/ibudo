@@ -693,6 +693,37 @@ public final class TerminalRuntimeRegistry {
     _ text: String,
     to paneContentID: PaneContentID
   ) -> TerminalPasteDeliveryResult {
+    pasteText(text, to: paneContentID, binding: { $0.pasteFromClipboard(to: paneContentID) })
+  }
+
+  /// Returns an immediate result or calls completion after the owner acknowledges the PTY write.
+  public func pasteText(
+    _ text: String, to paneContentID: PaneContentID,
+    acknowledge: @escaping @MainActor (TerminalPasteDeliveryResult) -> Void
+  ) -> TerminalPasteDeliveryResult? {
+    guard entries[paneContentID]?.state == .running,
+      let adapter = adapter as? TerminalAcknowledgedClipboardPasteDeliveringAdapter
+    else {
+      return pasteText(text, to: paneContentID)
+    }
+    guard adapter.canAcknowledgeClipboardPaste(to: paneContentID) else {
+      return .unavailable(paneContentID, reason: "Terminal cannot acknowledge the paste right now.",
+        diagnosticCode: "terminal_paste_ack_unavailable")
+    }
+
+    let result = pasteText(text, to: paneContentID) { _ in
+      adapter.pasteFromClipboard(to: paneContentID) { delivered in
+        acknowledge(delivered ? .delivered(paneContentID) : .failed(
+          paneContentID, message: "Paste outcome unknown. Check the terminal before resending.",
+          diagnosticCode: "terminal_paste_outcome_unknown"))
+      }
+    }
+    return result.didDeliver ? nil : result
+  }
+
+  private func pasteText(
+    _ text: String, to paneContentID: PaneContentID, binding: (TerminalClipboardPasteDeliveringAdapter) -> Bool
+  ) -> TerminalPasteDeliveryResult {
     guard entries[paneContentID]?.state == .running else {
       return .unavailable(
         paneContentID,
@@ -740,7 +771,7 @@ public final class TerminalRuntimeRegistry {
       )
     }
 
-    let didPaste = adapter.pasteFromClipboard(to: paneContentID)
+    let didPaste = binding(adapter)
     let didRestore = pasteboard.restore(snapshot)
 
     guard didRestore else {

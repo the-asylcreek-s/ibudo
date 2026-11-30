@@ -49,6 +49,7 @@ extension BuiltInActions {
         context: .workspaceTab,
         sideEffects: [.mutatesExternalState],
         availability: actions.sendAvailability,
+        asyncHandler: actions.sendAsync,
         handler: actions.send
       ),
       descriptor(
