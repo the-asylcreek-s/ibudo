@@ -100,6 +100,7 @@ extension WorkspaceTabStore {
   public func createOrFocusLocalFilePreviewPane(
     context: FilePreviewPaneContext,
     in tabID: WorkspaceTabID? = nil,
+    inSplitContaining sourcePaneID: PaneContentID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabLocalFilePreviewCreateResult {
     let targetTabID = tabID ?? selectedTabID
@@ -127,8 +128,13 @@ extension WorkspaceTabStore {
       }
     }
 
-    let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
     var snapshot = tab.layoutState
+    if let sourcePaneID {
+      guard let slot = snapshot.slotRecords.first(where: { $0.contentIDs.contains(sourcePaneID) })
+      else { return .layoutRejected("pane_not_found") }
+      snapshot.selectedSlotID = slot.id
+    }
+    let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
     snapshot.appendContent(pane.id, now: now)
 
     switch applyBonsplitLayoutSnapshot(

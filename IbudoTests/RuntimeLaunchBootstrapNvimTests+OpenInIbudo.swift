@@ -60,6 +60,38 @@ extension RuntimeLaunchBootstrapNvimTests {
     )
   }
 
+  func testOpenFileInIbudoUsesTheRegisteredPaneSplitAfterFocusMoves() throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("from-nvim.swift")
+    try "preview\n".write(to: url, atomically: true, encoding: .utf8)
+    let runtime = try Self.runtime()
+    let store = runtime.workspaceTabStore
+    let initial = try XCTUnwrap(store.selectedTab)
+    let left = try XCTUnwrap(initial.focusState.selectedPaneContentID)
+    guard case .created(let source) = store.createLocalTerminalPane(in: initial.id) else {
+      return XCTFail("Could not create nvim terminal")
+    }
+    let layout = SessionRestoreFixture.layoutState(
+      paneIDs: [left, source], slotIDs: ["left", "right"])
+    guard case .applied = store.applyBonsplitLayoutSnapshot(layout, to: initial.id) else {
+      return XCTFail("Could not create two splits")
+    }
+    _ = store.selectPaneContent(source, in: initial.id)
+    registerProvider(runtime: runtime, paneID: source, directory: directory)
+    let nvimContext = runtime.currentActionContextSnapshot()
+    _ = store.selectPaneContent(left, in: initial.id)
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "tool.nvim.open_file_in_ibudo", payload: ["path": .string(url.path)]),
+      context: nvimContext)
+    guard case .succeeded = result else { return XCTFail("Could not open nvim preview") }
+    let tab = try XCTUnwrap(store.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(
+      tab.layoutState.slotRecords.first { $0.id == "right" }?.contentIDs, [source, preview.id])
+  }
+
   func testOpenFileInIbudoNormalizesAndFocusesExistingPreviewWithoutDuplicate() throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

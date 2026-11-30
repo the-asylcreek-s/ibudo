@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 enum ToolOpenRuntime {
   @TaskLocal static var defersForwardedPreviewFocus = false
+  @TaskLocal static var sourcePaneID: PaneContentID?
 
   struct Display: Hashable {
     let graphID: UUID
@@ -95,7 +96,9 @@ enum ToolOpenRuntime {
         guard SessionPersistenceCoordinator.isReplayingAction || isBeforeDeadline(deadline) else {
           return refusal("the Ibudo open claim expired")
         }
-        return perform(action, context)
+        return $sourcePaneID.withValue(PaneContentID(request.paneContentID)) {
+          perform(action, context)
+        }
       }
     }
   }

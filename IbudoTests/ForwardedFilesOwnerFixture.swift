@@ -27,12 +27,16 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
   private var pendingToolOpen: [String: String]?
   private var toolOpenDeadline: Date?
+  private var toolOpenSSH: (ServerSSHConnectionResource, String)?
   private(set) var toolOpenReply: [String: String]?
 
   func publishToolOpen(
-    tabID: String, paneID: String, path: String, root: String, deadline: Date = Date().addingTimeInterval(4)
+    tabID: String, paneID: String, path: String, root: String,
+    deadline: Date = Date().addingTimeInterval(4),
+    ssh: (ServerSSHConnectionResource, String)? = nil
   ) {
     toolOpenDeadline = deadline
+    toolOpenSSH = ssh
     pendingToolOpen = [
       "id": "request", "workspaceTabID": tabID, "paneContentID": paneID,
       "path": path, "rootPath": root,
@@ -262,8 +266,13 @@ actor FilesOwnerFixture: ServerServiceTransport {
         XCTAssertEqual(
           payload["workspaceTabIDs"] as? [String], request["workspaceTabID"].map { [$0] })
         pendingToolOpen = nil
+        var payload: [String: Any] = request
+        if let (resource, sessionID) = toolOpenSSH {
+          payload["sshResource"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
+          payload["sshSessionID"] = sessionID
+        }
         result = [
-          "request": request, "claimToken": "claim",
+          "request": payload, "claimToken": "claim",
           "expiresInMs": Int64(deadline.timeIntervalSinceNow * 1_000),
         ]
       } else {

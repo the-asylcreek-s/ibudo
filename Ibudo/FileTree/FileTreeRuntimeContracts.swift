@@ -19,6 +19,23 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
   var remoteContext: TerminalContextTarget?
   var launchIdentity: SSHPaneLaunchIdentity?
 
+  static func ssh(
+    _ resolved: ResolvedTerminalContextSnapshot, launchIdentity: SSHPaneLaunchIdentity,
+    sourcePaneIndex: Int?, preview: RemoteFileLocation?
+  ) -> Self? {
+    let remote = resolved.contextTarget
+    guard let root = preview?.rootPath ?? remote.path, SSHRemoteFilesRequest.isValidPath(root),
+      remote.remoteCapabilitySessionID != nil, remote.remoteConnectionGeneration != nil,
+      remote.remoteTool != nil || resolved.remoteCWD?.trust == .reported
+    else { return nil }
+    return Self(
+      workspaceID: resolved.workspaceID, workspaceTabID: resolved.workspaceTabID,
+      sourcePaneContentID: resolved.paneContentID, sourcePaneTitle: "SSH",
+      sourcePaneIndex: sourcePaneIndex, rootPath: root,
+      providerGeneration: preview == nil ? resolved.resourceGeneration : nil,
+      remoteContext: remote, launchIdentity: launchIdentity)
+  }
+
   func hasSameRetargetIdentity(as other: FileTreeRuntimeTarget) -> Bool {
     workspaceID == other.workspaceID
       && workspaceTabID == other.workspaceTabID

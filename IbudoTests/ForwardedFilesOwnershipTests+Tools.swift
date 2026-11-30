@@ -308,6 +308,7 @@ extension ForwardedFilesOwnershipTests {
       owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
         .union(Self.fileMethods).union(["tools.read", "tools.action"]))
     try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    XCTAssertNil(graph.files.tree.rootPath)
     let palette = local.commandPaletteController
     palette.updateQuery("tool-buff")
     XCTAssertEqual(palette.selectedRow?.primaryAction.actionID, RemoteToolActions.openNvim)
@@ -317,6 +318,72 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(palette.renderModel.feedback, "File search is unavailable in this SSH pane.")
     let requests = await owner.fileRequests
     XCTAssertFalse(requests.contains("files.search"))
+  }
+
+  func testForwardedFilesAndGitFollowSSHAndNeovimDirectories() async throws {
+    let (owner, sshOwner, resource) = try nestedToolOwner(reportsCWD: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
+        .union(Self.fileMethods).union(ForwardedGitRuntime.requiredMethods)
+        .union(["ssh.git.capabilities"]))
+    let toggle = graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+    guard case .succeeded = toggle else { return XCTFail("Could not show Files") }
+    try await waitForFiles { graph.files.tree.rootPath == "/srv/app" }
+    await sshOwner.reportFileSearchCWD("/srv/next")
+    try await waitForFiles { graph.files.tree.rootPath == "/srv/next" }
+    await sshOwner.publishTools(hostToolSnapshot(
+      incarnation: OwnerPaneService.helperID, epoch: resource.generation,
+      paneID: resource.terminalID, cwd: "/nvim/project"))
+    try await waitForFiles {
+      graph.files.tree.presentation().state.rootContext?.rootPath == "/nvim/project"
+        && !FileTreePanelModel(state: graph.files.tree.presentation().state).visibleRows.isEmpty
+    }
+    let git = try XCTUnwrap(graph.git)
+    try await waitForFiles { git.store.model(for: "files-tab")?.target?.localCWD == "/nvim/project" }
+    XCTAssertEqual(git.store.model(for: "files-tab")?.target?.cwdSource, .nvimPlugin)
+    let state = graph.files.tree.presentation().state
+    let panel = FileTreePanelModel(state: state)
+    let row = try XCTUnwrap(panel.visibleRows.first)
+    let open = graph.dispatch(panel.openPreviewRequest(for: row))
+    guard case .succeeded = open else { return XCTFail("Could not open SSH Files row: \(open)") }
+    let path = "/nvim/project/notes.txt"
+    let preview = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
+      .first { $0.kind == .filePreview }?.filePreviewContext?.location.remote
+    XCTAssertEqual(preview?.path, path)
+    XCTAssertEqual(preview?.sourcePaneContentID, "nested-pane")
+    for _ in 0..<200 {
+      if await sshOwner.fileRequests.contains("fs.read:" + path) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let helperRequests = await sshOwner.fileRequests
+    XCTAssertTrue(helperRequests.contains("fs.list:/nvim/project"))
+    XCTAssertTrue(helperRequests.contains("fs.read:" + path))
+    let ownerRequests = await owner.fileRequests
+    XCTAssertFalse(ownerRequests.contains("files.list"))
+    XCTAssertFalse(ownerRequests.contains("files.read"))
+  }
+
+  func testForwardedSSHNeovimClaimOpensInSourceSplit() async throws {
+    let (owner, _, resource) = try nestedToolOwner(reportsCWD: true, otherSplit: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
+        .union(Self.fileMethods).union(ServerToolOpenService.methods))
+    try await waitForFiles { graph.liveSSHContext(paneID: "nested-pane", tabID: "files-tab") != nil }
+    _ = try XCTUnwrap(graph.selectedSurface())
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
+    let path = "/srv/app/notes.txt"
+    await owner.publishToolOpen(
+      tabID: "files-tab", paneID: "nested-pane", path: path, root: "/srv/app",
+      ssh: (resource, OwnerPaneService.helperID))
+    let observer = Task { await graph.observeToolOpens(tabID: "files-tab", isShowing: { true }) }
+    defer { observer.cancel() }
+
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
+    XCTAssertEqual(preview.filePreviewContext?.location.remote?.sourcePaneContentID, "nested-pane")
+    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "nested-slot" }?.contentIDs, ["nested-pane", preview.id])
   }
 
   func testForwardedPaletteSearchesManagedSSHWithOwnerActions() async throws {
@@ -388,7 +455,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(fileRequests.contains("files.search"))
   }
 
-  private func nestedToolOwner(reportsCWD: Bool = false) throws -> (
+  private func nestedToolOwner(reportsCWD: Bool = false, otherSplit: Bool = false) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
@@ -402,13 +469,16 @@ extension ForwardedFilesOwnershipTests {
       launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
     let rows = try SessionRestoreFixture.rows(
       selectedTabID: tab,
-      tabs: [SessionRestoreFixture.tabPayload(id: tab, focusedPaneID: pane)],
+      tabs: [SessionRestoreFixture.tabPayload(
+        id: tab, focusedPaneID: otherSplit ? "other-terminal" : pane)],
       panes: [
         SessionRestoreFixture.panePayload(
           id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context),
-      ],
+      ] + (otherSplit ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : []),
       layouts: [
-        SessionRestoreFixture.layoutPayload(tabID: tab, paneIDs: [pane], slotIDs: ["nested-slot"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: tab, paneIDs: otherSplit ? ["other-terminal", pane] : [pane],
+          slotIDs: otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]),
       ])
     let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(

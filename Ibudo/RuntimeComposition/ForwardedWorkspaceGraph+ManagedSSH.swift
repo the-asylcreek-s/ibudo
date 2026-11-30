@@ -46,12 +46,14 @@ extension ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
     terminalRuntimeRegistry.bindRemoteToolTransitionHandler { [weak self] pane, snapshot in
       self?.tools.managedSnapshotChanged(pane, snapshot: snapshot)
+      self?.sshFileAndGitContextChanged(pane)
     }
     terminalRuntimeRegistry.bindSSHRemoteCWDTransitionHandler { [weak self] paneID, _ in
-      guard let self, isDisplayed,
-        workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID
-      else { return }
-      files.onSSHSearchContextChanged?()
+      guard let self, isDisplayed else { return }
+      sshFileAndGitContextChanged(paneID)
+      if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {
+        files.onSSHSearchContextChanged?()
+      }
     }
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in
@@ -90,6 +92,14 @@ extension ForwardedWorkspaceGraph {
     terminalRuntimeRegistry.bindManagedSSHReconnectHandler { [weak self] paneID in
       Task { @MainActor in _ = await self?.reconnectSSHPane(paneID) }
     }
+  }
+
+  private func sshFileAndGitContextChanged(_ paneID: PaneContentID) {
+    guard isDisplayed, let tab = workspaceStore.selectedTabStore.selectedTab,
+      tab.paneContents.contains(where: { $0.id == paneID })
+    else { return }
+    files.tree.reconcile()
+    git?.scheduleReconcile()
   }
 
   private func updateSSHPane(_ paneID: PaneContentID, _ update: (WorkspaceTabStore) -> Bool) {

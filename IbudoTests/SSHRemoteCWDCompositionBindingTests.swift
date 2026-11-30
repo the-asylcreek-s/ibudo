@@ -2,6 +2,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import XCTest
 
@@ -113,9 +114,10 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     XCTAssertEqual(sshProjectionRefreshes, 1)
   }
 
-  func testSSHPaletteUsesNvimDirectoryAndFallsBackToReportedDirectory() async throws {
+  func testSSHFilesGitAndPaletteUseNeovimDirectory() async throws {
+    let client = ServerServiceClient(transport: FilesOwnerFixture(replies: []))
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      filesServices: .localFixture, configuration: nil,
+      filesServices: .server(ServerFilesService(client: client)), configuration: nil,
       database: try StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
@@ -207,6 +209,25 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     XCTAssertEqual(palette.results.sections.map(\.title), ["Files"])
     XCTAssertEqual(
       palette.renderModel.feedback, "Index limited in /nvim/second. Some files were not searched.")
+    let gitService = ServerSSHService(client: client)
+    registry.bindManagedSSHGitTransport { resource, sessionID, receipt in
+      ServerSSHGitTransport(
+        service: gitService, connection: .init(resource: resource, sessionID: sessionID), receipt: receipt)
+    }
+    let context = runtime.currentActionContextSnapshot()
+    let workspaceID = try XCTUnwrap(context.workspace?.id)
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let gitTarget = runtime.gitFocusedRepoRuntimeStore.target(
+      from: context, workspaceID: workspaceID, workspaceTabID: tabID)
+    XCTAssertEqual(gitTarget?.localCWD, "/nvim/second")
+    XCTAssertEqual(gitTarget?.cwdSource, .nvimPlugin)
+
+    _ = runtime.selectedWorkspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    let root = runtime.fileTreePanelPresentation().state.rootContext
+    XCTAssertEqual(root?.rootPath, "/nvim/second")
+    XCTAssertEqual(root?.isRemote, true)
+
     let row = try XCTUnwrap(palette.flatRows.first)
     let path = "/nvim/second/notes.txt"
     XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
