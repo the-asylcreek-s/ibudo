@@ -71,6 +71,7 @@ struct ServersSettingsView: View {
         showsAddServer = true
       } label: {
         Label("Add Server…", systemImage: "plus")
+          .font(IbudoTheme.swiftUIFont(size: 13))
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -127,7 +128,11 @@ struct ServersSettingsView: View {
     }
     if case .requiresApproval = startup.status {
       LabeledContent {
-        Button("Open Login Items") { startup.service.openLoginItems() }
+        Button {
+          startup.service.openLoginItems()
+        } label: {
+          Text("Open Login Items").font(IbudoTheme.swiftUIFont(size: 13))
+        }
       } label: {
         VStack(alignment: .leading, spacing: 3) {
           Text("Waiting for approval").foregroundStyle(.orange)
@@ -210,9 +215,11 @@ private struct RemoteServerSettingsRow: View {
       }
       serverSummary(name: row.displayName, metadata: metadata, statusColor: statusColor)
       if row.isEnabled && (row.status == .offline || isUnavailable) {
-        Button("Retry", action: retry)
-          .buttonStyle(.bordered)
-          .disabled(isPending)
+        Button(action: retry) {
+          Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
+        }
+        .buttonStyle(.bordered)
+        .disabled(isPending)
       }
       Toggle(
         "Enable \(row.displayName)",
@@ -222,26 +229,27 @@ private struct RemoteServerSettingsRow: View {
       .labelsHidden()
       .controlSize(.small)
       .disabled(isPending)
-      Menu {
-        Button("Rename…", action: rename)
-          .disabled(isPending)
-        Button("Change Colour…", action: showColorPicker)
-          .disabled(palette.isEmpty || isPending)
+      IbudoMenuButton(items: {
+        var items: [IbudoMenuItem] = [
+          .action(title: "Rename…", isEnabled: !isPending, action: rename),
+          .action(
+            title: "Change Colour…",
+            isEnabled: !palette.isEmpty && !isPending,
+            action: showColorPicker
+          ),
+        ]
         if hasDetails {
-          Button("Show Details…", action: showDetails)
-            .accessibilityHint("Show connection details")
+          items.append(.action(title: "Show Details…", action: showDetails))
         }
-        Divider()
-        Button("Remove…", role: .destructive, action: remove)
-          .accessibilityLabel("Remove")
-          .disabled(isPending)
-      } label: {
+        items.append(.separator)
+        items.append(
+          .action(title: "Remove…", isEnabled: !isPending, action: remove))
+        return items
+      }) {
         Label("Actions for \(row.displayName)", systemImage: "ellipsis")
           .labelStyle(.iconOnly)
+          .frame(width: 22, height: 22)
       }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
-      .menuOrder(.fixed)
       .fixedSize()
     }
     .padding(.vertical, 6)
@@ -280,10 +288,12 @@ private struct RemoteServerSettingsRow: View {
         }
       }
       ColorPicker("Custom colour", selection: $draft, supportsOpacity: false)
-      Button("Save") {
+      Button {
         guard let draftColor else { return }
         saveColor(draftColor)
         showsColorPicker = false
+      } label: {
+        Text("Save").font(IbudoTheme.swiftUIFont(size: 12))
       }
       .disabled(draftColor == nil || draftColor == color)
     }

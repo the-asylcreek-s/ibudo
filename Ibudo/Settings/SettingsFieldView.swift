@@ -33,17 +33,20 @@ struct SettingsFieldView: View {
       VStack(alignment: .trailing, spacing: 6) {
         control
         if setting.allowsRemoval {
-          Button("Use Ghostty/default") { remove() }
-            .font(IbudoTheme.swiftUIFont(size: 11))
+          Button(action: remove) {
+            Text("Use Ghostty/default").font(IbudoTheme.swiftUIFont(size: 11))
+          }
         }
         if field.error != nil {
-          Button("Reload and retry") {
+          Button {
             configuration.reloadFiles()
             do {
               field.expected = try configuration.source()
               commit()
             } catch { field.error = error.localizedDescription }
-          }.font(IbudoTheme.swiftUIFont(size: 11))
+          } label: {
+            Text("Reload and retry").font(IbudoTheme.swiftUIFont(size: 11))
+          }
         }
       }
     } label: {
@@ -124,22 +127,19 @@ struct SettingsFieldView: View {
           })
       ).labelsHidden().toggleStyle(.switch).accessibilityIdentifier(setting.rawValue)
     case .choice(let values):
-      Picker(
-        setting.label,
-        selection: Binding(
-          get: { field.text },
-          set: { value in
-            beginEditing()
-            field.text = value
-            field.removesOverride = false
-            field.dirty = true
-            commit()
-          })
-      ) {
-        ForEach(values, id: \.self) {
-          Text($0.replacingOccurrences(of: "_", with: " ").capitalized).tag($0)
-        }
-      }.labelsHidden().accessibilityIdentifier(setting.rawValue)
+      IbudoPopUpButton(
+        selection: field.text,
+        options: values.map { ($0, $0.replacingOccurrences(of: "_", with: " ").capitalized) },
+        accessibilityLabel: setting.label,
+        accessibilityIdentifier: setting.rawValue
+      ) { value in
+        beginEditing()
+        field.text = value
+        field.removesOverride = false
+        field.dirty = true
+        commit()
+      }
+      .fixedSize()
     case .opacity:
       HStack {
         Slider(

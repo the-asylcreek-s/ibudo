@@ -110,25 +110,22 @@ struct BrowserPaneTrailingMenu: View {
   let canDispatch: (ActionRequest) -> Bool
 
   var body: some View {
-    Menu {
-      ForEach(BrowserPaneChromeModel.trailingActions) { model in
+    IbudoMenuButton(items: {
+      BrowserPaneChromeModel.trailingActions.map { model in
         let action = model.request(renderRequest: request)
-        Button(model.title) {
+        let isEnabled = model.isEnabled(
+          renderRequest: request,
+          availabilityRevision: availabilityRevision,
+          canDispatch: canDispatch)
+        return .action(title: model.title, isEnabled: isEnabled) {
           _ = dispatch(action)
         }
-        .disabled(
-          !model.isEnabled(
-            renderRequest: request,
-            availabilityRevision: availabilityRevision,
-            canDispatch: canDispatch))
       }
-    } label: {
+    }) {
       Image(systemName: "ellipsis")
         .font(.system(size: 10, weight: .medium))
         .frame(width: 18, height: 18)
     }
-    .menuStyle(.borderlessButton)
-    .menuIndicator(.hidden)
     .frame(width: 20)
     .help("Browser Actions")
   }

@@ -92,13 +92,16 @@ public struct SSHStartupProgressView: View {
   }
 
   private var reconnectButton: some View {
-    Button(openingConnection ? "Opening…" : "Reconnect") {
+    Button {
       openingConnection = true
       reconnectFailed = false
       Task { @MainActor in
         reconnectFailed = !(await reconnect())
         openingConnection = false
       }
+    } label: {
+      Text(openingConnection ? "Opening…" : "Reconnect")
+        .font(AppChromeStyle.bodyFont(size: 11))
     }
     .disabled(openingConnection)
     .help("Reconnect this SSH pane to its saved profile.")

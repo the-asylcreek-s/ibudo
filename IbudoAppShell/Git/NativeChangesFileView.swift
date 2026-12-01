@@ -67,7 +67,9 @@ struct NativeChangesFileView: View {
     } else if let failure = state.conflictPreview.failures[file.displayPath] {
       HStack {
         Text(failure).foregroundStyle(AppChromeStyle.secondaryText)
-        Button("Retry") { state.retryConflict(file.displayPath) }.modifier(GitPanelActionCursor()).disabled(!state.canRead)
+        Button { state.retryConflict(file.displayPath) } label: {
+          Text("Retry").font(AppChromeStyle.bodyFont(size: 11))
+        }.modifier(GitPanelActionCursor()).disabled(!state.canRead)
       }.font(AppChromeStyle.bodyFont(size: 11)).padding(12)
     } else {
       ProgressView().controlSize(.small).padding(12)
@@ -80,7 +82,9 @@ struct NativeChangesFileView: View {
     case .unavailable(reason: "git_changes_file_acquisition_failed"):
       HStack {
         Text("Diff unavailable.").foregroundStyle(AppChromeStyle.secondaryText)
-        Button("Retry") { state.requestFile(file, retry: true) }.modifier(GitPanelActionCursor()).disabled(!state.canRead)
+        Button { state.requestFile(file, retry: true) } label: {
+          Text("Retry").font(AppChromeStyle.bodyFont(size: 11))
+        }.modifier(GitPanelActionCursor()).disabled(!state.canRead)
         Spacer()
       }.font(AppChromeStyle.bodyFont(size: 11)).padding(12)
     case .metadataOnly, .unavailable:

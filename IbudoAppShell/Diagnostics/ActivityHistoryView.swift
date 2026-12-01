@@ -17,7 +17,7 @@ struct ActivityHistoryView: View {
       if let error = controller.eventsError {
         VStack(alignment: .leading, spacing: 4) {
           Text(error).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(.secondary)
-          Button("Retry") { controller.refreshEvents() }
+          Button { controller.refreshEvents() } label: { Text("Retry").font(AppChromeStyle.bodyFont(size: 12)) }
         }.accessibilityIdentifier("activity.error")
       }
       if let message = controller.historyMessage {
@@ -47,7 +47,11 @@ struct ActivityHistoryView: View {
                 Divider()
               }
               if controller.hasOlderEvents {
-                Button("Load older activity") { controller.refreshEvents(loadOlder: true) }
+                Button {
+                  controller.refreshEvents(loadOlder: true)
+                } label: {
+                  Text("Load older activity").font(AppChromeStyle.bodyFont(size: 12))
+                }
                   .disabled(controller.isReadingEvents)
                   .frame(maxWidth: .infinity).padding(.vertical, 12)
                   .accessibilityIdentifier("activity.older")
@@ -84,12 +88,15 @@ private struct ActivityHistoryRow: View {
         if let path = event.retainedRemotePath {
           detail(
             event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded image path", path)
-          Button(
-            event.retainedPathIsDirectory
-              ? "Copy remote directory"
-              : event.retainedPathIsLocal ? "Copy local path" : "Copy remote paths",
-            systemImage: "doc.on.doc", action: copyRemotePath
-          )
+          Button(action: copyRemotePath) {
+            Label(
+              event.retainedPathIsDirectory
+                ? "Copy remote directory"
+                : event.retainedPathIsLocal ? "Copy local path" : "Copy remote paths",
+              systemImage: "doc.on.doc"
+            )
+            .font(AppChromeStyle.bodyFont(size: 12))
+          }
           .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
         }
         ForEach(event.context.details, id: \.label) { item in

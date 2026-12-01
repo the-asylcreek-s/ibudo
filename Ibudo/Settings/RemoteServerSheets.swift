@@ -19,14 +19,18 @@ struct AddRemoteServerSheet: View {
         if profiles.isEmpty {
           Text("Create an SSH profile for the other Mac first.").foregroundStyle(.secondary)
         } else {
-          Picker("SSH profile", selection: $selection) {
-            Text("Choose a profile").tag(nil as UUID?)
-            ForEach(profiles, id: \.id) { profile in
-              Text(profile.displayName).tag(Optional(profile.id))
+          LabeledContent("SSH profile") {
+            IbudoPopUpButton(
+              selection: selection,
+              options: [(nil as UUID?, "Choose a profile")]
+                + profiles.map { (Optional($0.id), $0.displayName) },
+              accessibilityLabel: "SSH profile"
+            ) { value in
+              selection = value
+              failure = nil
             }
           }
           .disabled(attempt != nil)
-          .onChange(of: selection) { failure = nil }
           TextField("Name", text: $name, prompt: Text("Hostname of the other Mac"))
             .disabled(attempt != nil)
         }
@@ -50,17 +54,25 @@ struct AddRemoteServerSheet: View {
 
       HStack {
         Spacer()
-        Button("Cancel", role: .cancel) {
+        Button(role: .cancel) {
           attempt = nil
           dismiss()
+        } label: {
+          Text("Cancel").font(IbudoTheme.swiftUIFont(size: 13))
         }
         if profilesFailed {
-          Button("Retry") { Task { await loadProfiles() } }
-            .keyboardShortcut(.defaultAction)
+          Button {
+            Task { await loadProfiles() }
+          } label: {
+            Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
+          }
+          .keyboardShortcut(.defaultAction)
         } else {
-          Button(failure == nil ? "Add" : "Retry") {
+          Button {
             failure = nil
             attempt = UUID()
+          } label: {
+            Text(failure == nil ? "Add" : "Retry").font(IbudoTheme.swiftUIFont(size: 13))
           }
           .keyboardShortcut(.defaultAction)
           .disabled(selection == nil || attempt != nil)
@@ -142,11 +154,17 @@ struct RenameRemoteServerSheet: View {
       TextField("Name", text: $name)
       HStack {
         Spacer()
-        Button("Cancel", role: .cancel) { dismiss() }
-        Button("Save") {
+        Button(role: .cancel) {
+          dismiss()
+        } label: {
+          Text("Cancel").font(IbudoTheme.swiftUIFont(size: 13))
+        }
+        Button {
           // Read the field now: the default-action button can keep a closure from an earlier render.
           dismiss()
           save(name.trimmingCharacters(in: .whitespacesAndNewlines))
+        } label: {
+          Text("Save").font(IbudoTheme.swiftUIFont(size: 13))
         }
         .keyboardShortcut(.defaultAction)
         .disabled(displayName.isEmpty || displayName == currentName)
@@ -185,8 +203,12 @@ struct RemoteServerDetailsSheet: View {
       if let failure { RemoteServerExplanationView(explanation: failure) }
       HStack {
         Spacer()
-        Button("Close", role: .cancel) { dismiss() }
-        Button("Retry") {
+        Button(role: .cancel) {
+          dismiss()
+        } label: {
+          Text("Close").font(IbudoTheme.swiftUIFont(size: 13))
+        }
+        Button {
           retrying = true
           failure = nil
           Task {
@@ -196,6 +218,8 @@ struct RemoteServerDetailsSheet: View {
                 error: error, remoteName: row?.displayName ?? initialRow.displayName)
             }
           }
+        } label: {
+          Text("Retry").font(IbudoTheme.swiftUIFont(size: 13))
         }
         .keyboardShortcut(.defaultAction)
         .disabled(retrying || row == nil || row?.status == .connecting || row?.status == .off)

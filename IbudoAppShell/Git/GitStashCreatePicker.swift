@@ -104,10 +104,12 @@ struct GitStashCreatePicker: View {
 
       HStack {
         Spacer()
-        Button("Cancel", role: .cancel, action: cancel)
+        Button(role: .cancel, action: cancel) { Text("Cancel").font(AppChromeStyle.bodyFont(size: 12)) }
           .accessibilityIdentifier("git-stash-create-cancel")
-        Button("Create Stash") {
+        Button {
           state.submit(options: options, using: submit)
+        } label: {
+          Text("Create Stash").font(AppChromeStyle.bodyFont(size: 12))
         }
         .keyboardShortcut(.defaultAction)
         .disabled(

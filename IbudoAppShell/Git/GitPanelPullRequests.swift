@@ -19,12 +19,13 @@ struct GitPanelPullRequests: View {
         HStack {
           messageView(message, id: "github-pull-requests-operation-state")
           if model.checkoutProgress == .running, let targetID = model.repositoryTargetID {
-            Button("Cancel") {
+            Button {
               _ = dispatch(
                 ActionRequest(
                   id: "github.cancel_checkout", payload: ["target_id": .string(targetID)]))
+            } label: {
+              Text("Cancel").font(AppChromeStyle.bodyFont(size: 11))
             }
-            .font(AppChromeStyle.bodyFont(size: 11))
             .accessibilityIdentifier("github-cancel-checkout")
           }
         }
@@ -143,27 +144,26 @@ struct GitPanelPullRequests: View {
     .accessibilityIdentifier(
       row.accessibilityIdentifier(for: "github.open_pull_request")
     )
-    .contextMenu {
-      ForEach(row.contextMenuItems) { item in
+    .ibudoContextMenu {
+      var items: [IbudoMenuItem] = []
+      for item in row.contextMenuItems {
         if item.id == .openInBrowserPane, !row.contextActionIDs.isEmpty {
-          Divider()
+          items.append(.separator)
           if let reason = row.unavailableReason {
-            Text(reason)
-            Divider()
+            items.append(.label(reason))
+            items.append(.separator)
           }
         }
-        menuAction(item, row)
+        items.append(
+          .action(
+            title: item.title,
+            accessibilityIdentifier: row.accessibilityIdentifier(for: item.id)
+          ) {
+            dispatch(row, menuItemID: item.id)
+          })
       }
+      return items
     }
-  }
-
-  private func menuAction(
-    _ item: GitPanelPullRequestContextMenuItem, _ row: GitPanelPullRequestRow
-  ) -> some View {
-    Button(item.title, role: item.isDestructive ? .destructive : nil) {
-      dispatch(row, menuItemID: item.id)
-    }
-    .accessibilityIdentifier(row.accessibilityIdentifier(for: item.id))
   }
 
   private func dispatch(_ row: GitPanelPullRequestRow, actionID: ActionID) {

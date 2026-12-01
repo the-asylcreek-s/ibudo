@@ -90,7 +90,13 @@ struct GitPanelView: View {
             "tab=\(tab.rawValue, privacy: .public)")
           updateInteraction(.selectTab(tab))
         }
-        .contextMenu { Toggle("Show Author Photos", isOn: $showsAuthorPhotos) }
+        .ibudoContextMenu {
+          [
+            .action(title: "Show Author Photos", isSelected: showsAuthorPhotos) {
+              showsAuthorPhotos.toggle()
+            }
+          ]
+        }
       }
 
       if model.selectedTab == .changes, model.isWorkingTreeTruncated {

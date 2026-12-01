@@ -922,16 +922,12 @@ private struct GitBranchPickerRowView: View {
       Text(row.title).lineLimit(1)
       Spacer(minLength: 0)
       if let request = row.secondaryRequest {
-        Menu {
-          Button(secondaryTitle(request)) {
-            activateSecondary()
-          }
-        } label: {
+        IbudoMenuButton(items: {
+          [.action(title: secondaryTitle(request), action: activateSecondary)]
+        }) {
           Image(systemName: "ellipsis")
         }
         .modifier(GitPanelActionCursor())
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
       }
     }
     .font(AppChromeStyle.bodyFont(size: 12))

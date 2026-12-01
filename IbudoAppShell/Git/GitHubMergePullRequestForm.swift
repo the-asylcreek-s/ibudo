@@ -235,12 +235,16 @@ public struct GitHubMergePullRequestFormView: View {
             .foregroundStyle(AppChromeStyle.secondaryText)
             .accessibilityIdentifier("github-merge-queue-status")
         } else {
-          Picker("Merge method", selection: $state.selectedMethod) {
-            ForEach(state.presentation.allowedMethods, id: \.self) { method in
-              Text(method.displayTitle).tag(Optional(method))
-            }
+          HStack(spacing: 8) {
+            Text("Merge method")
+            IbudoPopUpButton(
+              selection: $state.selectedMethod,
+              options: state.presentation.allowedMethods.map { (Optional($0), $0.displayTitle) },
+              fontSize: 12,
+              accessibilityLabel: "Merge method",
+              accessibilityIdentifier: "github-merge-method"
+            )
           }
-          .accessibilityIdentifier("github-merge-method")
         }
 
         Toggle("Delete local head", isOn: $state.deleteLocalHead)
@@ -263,15 +267,15 @@ public struct GitHubMergePullRequestFormView: View {
             .accessibilityIdentifier("github-merge-switch")
 
           if !state.presentation.switchTargets.isEmpty {
-            Picker("Switch target", selection: $state.switchTarget) {
-              ForEach(state.presentation.switchTargets, id: \.self) { target in
-                Text(target).tag(Optional(target))
-              }
-            }
-            .labelsHidden()
+            IbudoPopUpButton(
+              selection: $state.switchTarget,
+              options: state.presentation.switchTargets.map { (Optional($0), $0) },
+              fontSize: 12,
+              accessibilityLabel: "Switch target",
+              accessibilityIdentifier: "github-merge-switch-target"
+            )
             .frame(width: 220)
             .disabled(state.isPending || state.locksOptions || !state.switchesBranch)
-            .accessibilityIdentifier("github-merge-switch-target")
           }
         }
       }
@@ -296,13 +300,16 @@ public struct GitHubMergePullRequestFormView: View {
 
       Spacer(minLength: 0)
 
-      Button(state.resultDetails == nil ? "Cancel" : "Close", action: cancel)
-        .keyboardShortcut(.cancelAction)
-        .disabled(state.isPending)
-        .accessibilityIdentifier("github-modal-cancel")
+      Button(action: cancel) {
+        Text(state.resultDetails == nil ? "Cancel" : "Close")
+          .font(AppChromeStyle.bodyFont(size: 12))
+      }
+      .keyboardShortcut(.cancelAction)
+      .disabled(state.isPending)
+      .accessibilityIdentifier("github-modal-cancel")
 
       if state.resultDetails == nil {
-        Button(state.submitTitle, action: submit)
+        Button(action: submit) { Text(state.submitTitle).font(AppChromeStyle.bodyFont(size: 12)) }
           .buttonStyle(.borderedProminent)
           .keyboardShortcut(.defaultAction)
           .disabled(state.isPending || state.isTerminal || !state.canSubmit)

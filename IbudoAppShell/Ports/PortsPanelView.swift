@@ -106,13 +106,18 @@ struct PortsPanelView: View {
       .foregroundStyle(AppChromeStyle.secondaryText)
       HStack(spacing: 8) {
         Spacer(minLength: 0)
-        Button("Copy URL") { perform(.copyURL, listener) }
-          .accessibilityLabel("Copy URL for port \(String(listener.port))")
-          .accessibilityIdentifier("ports-copy-url-\(listener.id.rawValue)")
+        Button {
+          perform(.copyURL, listener)
+        } label: {
+          Text("Copy URL").font(AppChromeStyle.bodyFont(size: 11))
+        }
+        .accessibilityLabel("Copy URL for port \(String(listener.port))")
+        .accessibilityIdentifier("ports-copy-url-\(listener.id.rawValue)")
         Button {
           perform(.openInSystemBrowser, listener)
         } label: {
           Label("Open", systemImage: "arrow.up.right")
+            .font(AppChromeStyle.bodyFont(size: 11))
         }
         .help("Open in System Browser")
         .accessibilityLabel("Open port \(String(listener.port)) in System Browser")

@@ -44,7 +44,8 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
     tableView.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("category")))
     tableView.headerView = nil
     tableView.style = .sourceList
-    tableView.rowSizeStyle = .medium
+    tableView.rowSizeStyle = .custom
+    tableView.rowHeight = 28
     tableView.allowsEmptySelection = false
     tableView.allowsMultipleSelection = false
     tableView.dataSource = self
@@ -111,6 +112,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource,
 
   private func configure(_ cell: NSTableCellView, row: Int) {
     let title = SettingsNavigationModel.categories[row]
+    cell.textField?.font = IbudoTheme.uiFont(size: 13)
     cell.textField?.stringValue = title
     cell.imageView?.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: title)
   }

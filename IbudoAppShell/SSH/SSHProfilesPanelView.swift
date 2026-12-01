@@ -311,28 +311,36 @@ private struct SSHProfilePanelRow: View {
         }
         .buttonStyle(.plain)
 
-        Menu {
-          Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
-            .disabled(unavailableActions.contains("ssh.edit_profile"))
-          Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
-            .disabled(unavailableActions.contains("ssh.duplicate_profile"))
+        IbudoMenuButton(items: {
+          var items: [IbudoMenuItem] = [
+            .action(title: "Edit", isEnabled: !unavailableActions.contains("ssh.edit_profile")) {
+              perform(SSHProfilesPanelActionRequests.edit(row.profile.id))
+            },
+            .action(
+              title: "Duplicate",
+              isEnabled: !unavailableActions.contains("ssh.duplicate_profile")
+            ) {
+              perform(SSHProfilesPanelActionRequests.duplicate(row.profile))
+            },
+          ]
           if allowsViewerActions {
-            ForEach(credentialPresentation.deleteActions, id: \.title) { action in
-              Button(action.title, role: .destructive) { perform(action.request) }
+            for action in credentialPresentation.deleteActions {
+              items.append(.action(title: action.title) { perform(action.request) })
             }
           }
-          Divider()
-          Button("Delete", role: .destructive) {
-            perform(SSHProfilesPanelActionRequests.delete(row.profile))
-          }
-          .disabled(
-            unavailableActions.contains("ssh.delete_profile")
-              || (!allowsViewerActions && !row.profile.credentialLinks.isEmpty))
-        } label: {
+          items.append(.separator)
+          items.append(
+            .action(
+              title: "Delete",
+              isEnabled: !unavailableActions.contains("ssh.delete_profile")
+                && (allowsViewerActions || row.profile.credentialLinks.isEmpty)
+            ) {
+              perform(SSHProfilesPanelActionRequests.delete(row.profile))
+            })
+          return items
+        }) {
           Image(systemName: "ellipsis")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
       }
 
       Text(endpoint)
@@ -398,8 +406,10 @@ private struct SSHProfilePanelRow: View {
       Spacer(minLength: 8)
 
       if !unavailableActions.contains("ssh.connect_profile") {
-        Button("Connect") {
+        Button {
           connect(SSHProfilesPanelActionRequests.connect(row.profile.id))
+        } label: {
+          Text("Connect").font(AppChromeStyle.bodyFont(size: 11))
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
@@ -447,13 +457,17 @@ private struct SSHInvalidProfilesSection: View {
           }
           Spacer(minLength: 0)
           if allowsViewerActions, let profileID = row.input.profileID {
-            Button("Review") {
+            Button {
               perform(SSHProfilesPanelActionRequests.edit(profileID))
+            } label: {
+              Text("Review").font(AppChromeStyle.bodyFont(size: 11))
             }
             .controlSize(.small)
           } else if allowsViewerActions {
-            Button("Re-import") {
+            Button {
               perform(ActionRequest(id: "ssh.import_openssh_config"))
+            } label: {
+              Text("Re-import").font(AppChromeStyle.bodyFont(size: 11))
             }
             .controlSize(.small)
           }
@@ -483,7 +497,7 @@ private struct SSHProfilesPanelFailure: View {
     HStack(spacing: 8) {
       Text("Profiles could not be refreshed.")
       Spacer(minLength: 0)
-      Button("Retry", action: refresh)
+      Button(action: refresh) { Text("Retry").font(AppChromeStyle.bodyFont(size: 11)) }
     }
     .font(AppChromeStyle.bodyFont(size: 11))
     .padding(AppChromeStyle.innerPadding)
@@ -526,9 +540,9 @@ private struct SSHProfilesPanelActionFailure: View {
         .foregroundStyle(AppChromeStyle.tertiaryText)
       HStack(spacing: 8) {
         if let retry {
-          Button("Retry", action: retry)
+          Button(action: retry) { Text("Retry").font(AppChromeStyle.bodyFont(size: 11)) }
         }
-        Button("Dismiss", action: dismiss)
+        Button(action: dismiss) { Text("Dismiss").font(AppChromeStyle.bodyFont(size: 11)) }
       }
     }
     .font(AppChromeStyle.bodyFont(size: 11))
@@ -546,8 +560,8 @@ private struct SSHProfilesPanelEmpty: View {
     VStack(spacing: 10) {
       Text("No SSH profiles")
       HStack {
-        if let create { Button("Create", action: create) }
-        if let importProfiles { Button("Import", action: importProfiles) }
+        if let create { Button(action: create) { Text("Create").font(AppChromeStyle.bodyFont(size: 12)) } }
+        if let importProfiles { Button(action: importProfiles) { Text("Import").font(AppChromeStyle.bodyFont(size: 12)) } }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -560,7 +574,7 @@ private struct SSHProfilesPanelNoResults: View {
   var body: some View {
     VStack(spacing: 8) {
       Text("No matching profiles")
-      Button("Clear filters", action: clear)
+      Button(action: clear) { Text("Clear filters").font(AppChromeStyle.bodyFont(size: 12)) }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }

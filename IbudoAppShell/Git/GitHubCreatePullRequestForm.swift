@@ -438,40 +438,36 @@ public struct GitHubCreatePullRequestFormView: View {
         .frame(maxWidth: 140)
 
       HStack(spacing: 6) {
-        Picker("Head branch", selection: $state.headFullRef) {
-          if state.headBranches.isEmpty {
-            Text(state.presentation.headTitle).tag("")
-          } else {
-            ForEach(state.headBranches) { branch in
-              Text(branch.displayName).tag(branch.fullRefName)
-            }
-          }
-        }
-        .labelsHidden()
+        IbudoPopUpButton(
+          selection: $state.headFullRef,
+          options: state.headBranches.isEmpty
+            ? [("", state.presentation.headTitle)]
+            : state.headBranches.map { ($0.fullRefName, $0.displayName) },
+          fontSize: 12,
+          accessibilityLabel: "Head branch",
+          accessibilityIdentifier: "github-create-head"
+        )
         .frame(minWidth: 100, maxWidth: 160)
         .focusable()
         .focused($swiftUIFocusedField, equals: .head)
         .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.head, press: $0) }
-        .accessibilityIdentifier("github-create-head")
 
         Image(systemName: "arrow.right")
           .foregroundStyle(AppChromeStyle.secondaryText)
 
-        Picker("Base branch", selection: $state.baseFullRef) {
-          if state.baseBranches.isEmpty {
-            Text(state.presentation.defaultBaseRefName).tag("")
-          } else {
-            ForEach(state.baseBranches) { branch in
-              Text(branch.displayName).tag(branch.fullRefName)
-            }
-          }
-        }
-        .labelsHidden()
+        IbudoPopUpButton(
+          selection: $state.baseFullRef,
+          options: state.baseBranches.isEmpty
+            ? [("", state.presentation.defaultBaseRefName)]
+            : state.baseBranches.map { ($0.fullRefName, $0.displayName) },
+          fontSize: 12,
+          accessibilityLabel: "Base branch",
+          accessibilityIdentifier: "github-create-base"
+        )
         .frame(minWidth: 100, maxWidth: 160)
         .focusable()
         .focused($swiftUIFocusedField, equals: .base)
         .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.base, press: $0) }
-        .accessibilityIdentifier("github-create-base")
       }
     }
     .font(AppChromeStyle.bodyFont(size: 12))
@@ -526,28 +522,26 @@ public struct GitHubCreatePullRequestFormView: View {
         .accessibilityIdentifier("github-create-draft")
 
       if state.showsRemotePicker {
-        Picker(
-          "Remote",
-          selection: Binding(
-            get: { state.remoteName ?? "" },
-            set: { state.remoteName = $0.isEmpty ? nil : $0 })
-        ) {
-          Text("Select remote…").tag("")
-          ForEach(state.presentation.remoteNames, id: \.self) { remote in
-            Text(remote).tag(remote)
-          }
+        HStack(spacing: 6) {
+          Text("Remote")
+          IbudoPopUpButton(
+            selection: state.remoteName ?? "",
+            options: [("", "Select remote…")] + state.presentation.remoteNames.map { ($0, $0) },
+            fontSize: 12,
+            accessibilityLabel: "Remote",
+            accessibilityIdentifier: "github-create-remote"
+          ) { state.remoteName = $0.isEmpty ? nil : $0 }
         }
         .frame(width: 190)
         .disabled(state.isPending)
         .focusable()
         .focused($swiftUIFocusedField, equals: .remote)
         .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.remote, press: $0) }
-        .accessibilityIdentifier("github-create-remote")
       }
 
       Spacer(minLength: 0)
 
-      Button("Cancel", action: cancel)
+      Button(action: cancel) { Text("Cancel").font(AppChromeStyle.bodyFont(size: 12)) }
         .keyboardShortcut(.cancelAction)
         .focusable()
         .focused($swiftUIFocusedField, equals: .cancel)
@@ -555,7 +549,7 @@ public struct GitHubCreatePullRequestFormView: View {
         .disabled(state.isPending)
         .accessibilityIdentifier("github-modal-cancel")
 
-      Button(state.submitTitle, action: submit)
+      Button(action: submit) { Text(state.submitTitle).font(AppChromeStyle.bodyFont(size: 12)) }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.defaultAction)
         .focusable()

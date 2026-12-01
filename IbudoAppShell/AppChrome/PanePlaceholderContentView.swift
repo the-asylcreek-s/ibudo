@@ -38,8 +38,8 @@ public struct PanePlaceholderContentView: View {
         .foregroundStyle(AppChromeStyle.secondaryText)
 
       HStack(spacing: 8) {
-        Button("Split Right") { splitRight(pane.id) }
-        Button("Split Down") { splitDown(pane.id) }
+        Button { splitRight(pane.id) } label: { Text("Split Right").font(AppChromeStyle.bodyFont(size: 11)) }
+        Button { splitDown(pane.id) } label: { Text("Split Down").font(AppChromeStyle.bodyFont(size: 11)) }
       }
       .buttonStyle(.bordered)
       .controlSize(.small)

@@ -62,10 +62,12 @@ public struct SSHImportPreviewView: View {
 
       HStack {
         Spacer()
-        Button("Cancel", action: cancel)
+        Button(action: cancel) { Text("Cancel").font(AppChromeStyle.bodyFont(size: 12)) }
           .disabled(state.isConfirming)
-        Button(state.isConfirming ? "Importing…" : "Import") {
+        Button {
           Task { await state.confirm(using: confirm) }
+        } label: {
+          Text(state.isConfirming ? "Importing…" : "Import").font(AppChromeStyle.bodyFont(size: 12))
         }
         .keyboardShortcut(.defaultAction)
         .disabled(!state.canConfirm)

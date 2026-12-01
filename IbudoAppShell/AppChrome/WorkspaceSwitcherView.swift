@@ -76,13 +76,17 @@ struct WorkspaceSwitcherView: View {
 
         HStack {
           Spacer(minLength: 0)
-          Button("Cancel") {
+          Button {
             state.cancelRename()
             renameItem = nil
+          } label: {
+            Text("Cancel").font(AppChromeStyle.bodyFont(size: 12))
           }
           .keyboardShortcut(.cancelAction)
-          Button("Rename") {
+          Button {
             submitRename(item)
+          } label: {
+            Text("Rename").font(AppChromeStyle.bodyFont(size: 12))
           }
           .keyboardShortcut(.defaultAction)
         }
@@ -101,17 +105,21 @@ struct WorkspaceSwitcherView: View {
           .multilineTextAlignment(.center)
 
         HStack {
-          Button("Cancel") {
+          Button {
             state.confirmation = nil
+          } label: {
+            Text("Cancel").font(AppChromeStyle.bodyFont(size: 12))
           }
           .keyboardShortcut(.cancelAction)
           Spacer(minLength: 0)
-          Button("Delete") {
+          Button {
             dispatchDelete(
               pending.workspace,
               graphID: pending.graphID,
               confirmation: .confirmed(pending.prompt.id)
             )
+          } label: {
+            Text("Delete").font(AppChromeStyle.bodyFont(size: 12))
           }
         }
       }
