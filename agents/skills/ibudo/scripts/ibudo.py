@@ -306,6 +306,8 @@ def build_pane_inventory(sock_path: str, timeout: float = 15.0) -> list[dict[str
     live_by_id = {t["terminalID"]: t for t in live_terms}
     seen_terms: set[str] = set()
     listed_by_terminal = live_ssh_connections(sock_path, timeout=timeout)
+    # The server owns each SSH pane's binding; the layout payload no longer carries it.
+    listed_by_pane = {s["paneID"]: s for s in listed_by_terminal.values() if s.get("paneID")}
 
     session = ts_session_read(sock_path, timeout=timeout)
     snap = session.get("snapshot", {})
@@ -342,7 +344,8 @@ def build_pane_inventory(sock_path: str, timeout: float = 15.0) -> list[dict[str
             pp = {}
 
         ssh_ctx = pp.get("sshTerminalContext") or {}
-        sr = ssh_ctx.get("serverResource") or {}
+        bound = listed_by_pane.get(pane_id) if kind == "sshTerminal" else None
+        sr = (bound or {}).get("resource") or ssh_ctx.get("serverResource") or {}
         conn_id = sr.get("connectionID")
         generation = sr.get("generation")
         ssh_label = ssh_ctx.get("resolvedDisplayLabel")
