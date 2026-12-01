@@ -350,6 +350,64 @@ extension ForwardedFilesOwnershipTests {
 
   }
 
+  func testForwardedSSHComposerDiffRecoversCapturedRepositoryAfterCWDChanges() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity), sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "a.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: sshGit)
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(ServerComposerService.methods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")) else {
+      return XCTFail("Could not open Git")
+    }
+    let initialGit = try XCTUnwrap(graph.git)
+    try await waitForFiles {
+      initialGit.store.model(for: tabID)?.state.resolvedContext?.snapshot?.workingTree.changedFiles.first?.path == "a.txt"
+    }
+    let repo = try XCTUnwrap(initialGit.store.model(for: tabID)?.state.resolvedContext)
+    let sidebar = initialGit.store.sidebarDiffProvider
+    let path = try XCTUnwrap(RepositoryRelativePath(rawValue: "a.txt"))
+    let file = try await sidebar.file(repo, path, .unstaged)
+    let line = try XCTUnwrap(file.hunks?.flatMap(\.lines).first { $0.kind == .addition })
+    let anchor = DiffSelectionAnchor(
+      start: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: 0),
+      end: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: line.content.utf16.count))
+    let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
+    let added = await session.mutate(.add(anchor, "Captured SSH diff"))
+    XCTAssertEqual(added, .updated)
+    let stored = await owner.composerAdds
+    let comment = try XCTUnwrap(stored.first).sourceComment()
+
+    await ssh.reportFileSearchCWD("/srv/next")
+    viewer.remoteServers.activateLocal()
+    let selected = viewer.remoteServers.dispatchSwitcherAction(.select(.init(
+      serverID: graph.serverID, resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+      confirmation: .none)
+    guard case .succeeded = selected else { return XCTFail("Could not show owner's workspace") }
+    let git = try XCTUnwrap(graph.git)
+    XCTAssertFalse(initialGit === git)
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/srv/next"
+        && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
+    }
+    XCTAssertNil(git.store.executionRuntime?.commentBundle(for: comment))
+    XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+    let changes = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+    _ = git.renderChanges(.init(
+      workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitForFiles { git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil }
+    let bundle = try XCTUnwrap(git.store.executionRuntime?.capturedBundle(for: changes.id))
+    XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
+    XCTAssertTrue(comment.matchesLiveRemoteTarget(bundle.receipt?.terminalTarget))
+  }
+
   func testLocalManagedSSHGitUsesOwnerHelper() async throws {
     let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
     let connection = ServerSSHGitConnection(
