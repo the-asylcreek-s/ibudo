@@ -58,7 +58,7 @@ extension GitHubWorkflowCoordinator {
       let listQuery = try GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: refreshedTarget.contextGeneration)
-      listLoadStarts[listQuery] = Date()
+      listLoadStarts[refreshedTarget.localRepositoryID, default: [:]][selection] = Date()
       let refresh = await repositoryStore.beginListRefresh(
         binding: binding, query: listQuery)
       let token: GitHubRepositoryReadToken
@@ -141,9 +141,15 @@ extension GitHubWorkflowCoordinator {
     let selectionChanged = await repositoryStore.selectList(
       selection, for: target.localRepositoryID)
     await reproject(targetID: targetID)
-    // Re-selecting the shown list is the panel's load-on-open request: at most once per cache TTL.
-    if !selectionChanged, await listWasStartedWithinCacheTTL(query) { return .succeeded }
-    listLoadStarts[query] = Date()
+    // Re-selecting the shown list is the panel's load-on-open request. Shown rows refresh at most once
+    // per cache TTL; a list with no rows always loads.
+    if !selectionChanged,
+      await repositoryStore.model(for: target.localRepositoryID)?.lists[selection]?.value != nil,
+      await listWasStartedWithinCacheTTL(selection, in: target.localRepositoryID)
+    {
+      return .succeeded
+    }
+    listLoadStarts[target.localRepositoryID, default: [:]][selection] = Date()
     let cache = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
     switch cache {
@@ -164,8 +170,10 @@ extension GitHubWorkflowCoordinator {
     return .succeeded
   }
 
-  private func listWasStartedWithinCacheTTL(_ query: GitHubPullRequestListQuery) async -> Bool {
-    guard let started = listLoadStarts[query] else { return false }
+  private func listWasStartedWithinCacheTTL(
+    _ selection: GitHubPullRequestListSelection, in repository: GitRepositoryID
+  ) async -> Bool {
+    guard let started = listLoadStarts[repository]?[selection] else { return false }
     let ttl =
       await repositoryStore.configuredCacheTTL
       ?? TimeInterval(IbudoConfig.defaults.storage.githubCacheTTLMinutes * 60)
