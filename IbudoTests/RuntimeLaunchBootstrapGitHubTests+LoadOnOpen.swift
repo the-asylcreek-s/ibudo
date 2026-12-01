@@ -1,0 +1,170 @@
+import Foundation
+import IbudoBrowserRuntime
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+extension RuntimeLaunchBootstrapGitHubTests {
+  func testOpeningWithoutBindingLoadsListOnceWithoutManualSync() async throws {
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: false, cached: nil, freshList: [])
+
+    let first = await fixture.open()
+    XCTAssertEqual(first, .succeeded)
+    await fixture.waitForAcceptedList()
+    let repeated = await fixture.open()
+    let repeatedAgain = await fixture.open()
+
+    XCTAssertEqual([repeated, repeatedAgain], [.succeeded, .succeeded])
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 1)
+    let boundRepositoryID = await fixture.store.model(for: fixture.localRepositoryID)?.binding
+      .repositoryID
+    XCTAssertEqual(boundRepositoryID, fixture.repositoryID)
+  }
+
+  func testStaleCachedListKeepsRowsWhileRefreshingOnce() async throws {
+    let cached = try Self.pullRequest(
+      repositoryID: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository"),
+      number: 7)
+    let fresh = try Self.pullRequest(
+      repositoryID: GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository"),
+      number: 8)
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: GitHubCachedProjection(value: [cached], freshness: .stale),
+      freshList: [fresh], suspendsList: true)
+
+    let opened = await fixture.open()
+    await fixture.listProbe.waitUntilStarted()
+
+    XCTAssertEqual(opened, .succeeded)
+    let refreshing = await fixture.store.model(for: fixture.localRepositoryID)?.lists[.initial]
+    XCTAssertEqual(refreshing?.value, [cached])
+    XCTAssertEqual(refreshing?.refreshState, .pending)
+    _ = await fixture.open()
+    await fixture.listProbe.release()
+    await fixture.waitForAcceptedList()
+    _ = await fixture.open()
+
+    let refreshed = await fixture.store.model(for: fixture.localRepositoryID)?.lists[.initial]
+    XCTAssertEqual(refreshed?.value, [fresh])
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 1)
+  }
+
+  func testAuthenticationFailureDoesNotRetryResolvingOnReopen() async throws {
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: false, cached: nil, freshList: [], resolveError: .authenticationRequired(candidateHost: nil))
+
+    let first = await fixture.open()
+    let second = await fixture.open()
+
+    XCTAssertEqual(first, .unavailable(GitHubWorkflowCoordinator.readUnavailable()))
+    XCTAssertEqual(second, .unavailable(GitHubWorkflowCoordinator.readUnavailable()))
+    let resolveReads = await fixture.resolveProbe.readCount()
+    XCTAssertEqual(resolveReads, 1)
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 0)
+  }
+
+  private func makeLoadOnOpenFixture(
+    savedBinding: Bool, cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?,
+    freshList: [GitHubPullRequestSummary], suspendsList: Bool = false,
+    resolveError: GitHubServiceError? = nil
+  ) async throws -> LoadOnOpenFixture {
+    let directory = try runtimeTemporaryDirectory()
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: directory.path,
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+      })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    let repositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    let listProbe = GitHubListQueryProbe(result: freshList, suspends: suspendsList)
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 300,
+      loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+      loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+      loadList: { _, _ in cached }, saveList: { _, _, _ in },
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
+      loadBinding: { _ in savedBinding ? repositoryID : nil }, saveBinding: { _, _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { binding in
+          try GitHubRepositoryMetadata(
+            repositoryID: binding.repositoryID,
+            url: URL(string: "https://github.com/owner/repository")!, defaultBranch: "main")
+        },
+        current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+        list: { query in await listProbe.read(query) }),
+      persistence: persistence)
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: persistence.loadUnresolved, saveUnresolved: persistence.saveUnresolved,
+      deleteUnresolved: persistence.deleteUnresolved)
+    let resolveProbe = GitHubNetworkReadProbe()
+    let coordinator = GitHubWorkflowCoordinator(
+      repositoryStore: store, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+      operationCoordinator: operations,
+      restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: runtime.activityEventStore,
+      traceRecorder: runtime.runtimeTraceRecorder,
+      resolveRepository: { _ in
+        await resolveProbe.record()
+        if let resolveError { throw resolveError }
+        return try GitHubResolvedRepository(
+          id: repositoryID, url: URL(string: "https://github.com/owner/repository")!,
+          defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
+          defaultMergeMethod: .mergeCommit)
+      },
+      executorReference: try boundGitHubExecutorReference(),
+      browserHandoff: {
+        GitHubBrowserHandoff(
+          destination: .systemBrowser, externalOpen: { _ in .accepted },
+          embeddedOpen: { _, _ in true })
+      })
+    let restored = await coordinator.waitUntilRestored()
+    XCTAssertTrue(restored)
+    let targetID = coordinator.captureLocalContext(
+      Self.gitContext(
+        localRepositoryID: context.repositoryID, tabID: context.workspaceTabID,
+        generation: context.contextGeneration))
+    let ready = await coordinator.waitUntilTargetReady(targetID)
+    XCTAssertTrue(ready)
+    return LoadOnOpenFixture(
+      coordinator: coordinator, store: store, listProbe: listProbe, targetID: targetID,
+      localRepositoryID: context.repositoryID, repositoryID: repositoryID,
+      resolveProbe: resolveProbe)
+  }
+}
+
+@MainActor
+struct LoadOnOpenFixture {
+  let coordinator: GitHubWorkflowCoordinator
+  let store: GitHubRepositoryStore
+  let listProbe: GitHubListQueryProbe
+  let targetID: String
+  let localRepositoryID: GitRepositoryID
+  let repositoryID: GitHubRepositoryID
+  let resolveProbe: GitHubNetworkReadProbe
+
+  /// The panel's load-on-open request: re-select the list that is already shown.
+  func open() async -> GitActionResult {
+    await coordinator.selectPullRequestList(
+      targetID: targetID, filter: GitHubPullRequestListSelection.initial.filter,
+      showsCurrentBranch: false)
+  }
+
+  func waitForAcceptedList() async {
+    for _ in 0..<200 {
+      let list = await store.model(for: localRepositoryID)?.lists[.initial]
+      if list?.refreshState == .accepted { return }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+  }
+}

@@ -8,7 +8,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testInitialTargetWaitsForSyncWithoutCachedBinding() async throws {
+  func testInitialTargetLoadsOnOpenWithoutCachedBindingOrManualSync() async throws {
     let directory = try runtimeTemporaryDirectory()
     try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -32,11 +32,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
         tabID: runtime.workspaceTabStore.selectedTabID, runtime: runtime),
       transient: nativeWorkspaceTabGitPanelTransientState(
         tabID: runtime.workspaceTabStore.selectedTabID, runtime: runtime))
-    XCTAssertEqual(initialPanel.pullRequests?.statusMessage, "Sync to load pull requests.")
-    XCTAssertFalse(initialPanel.pullRequests?.isRefreshing == true)
-    XCTAssertNotNil(initialPanel.pullRequests?.syncRequest)
-    let sync = await runtime.gitHubWorkflowCoordinator.refresh(targetID: targetID)
-    XCTAssertEqual(sync, .succeeded)
+    XCTAssertEqual(initialPanel.pullRequests?.statusMessage, "Loading pull requests…")
+    let loadRequest = try XCTUnwrap(initialPanel.pullRequests?.loadOnOpenRequest)
+    XCTAssertEqual(loadRequest, initialPanel.pullRequests?.filterRequest(.initial))
+    let load = await runtime.gitHubWorkflowCoordinator.selectPullRequestList(
+      targetID: targetID, filter: .initial, showsCurrentBranch: false)
+    XCTAssertEqual(load, .succeeded)
     let loaded = await waitUntilGitContext {
       let panel = GitPanelModel(
         state: nativeWorkspaceTabGitPanelState(

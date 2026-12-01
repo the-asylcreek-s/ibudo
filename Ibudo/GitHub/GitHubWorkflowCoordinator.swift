@@ -48,6 +48,7 @@ final class GitHubWorkflowCoordinator {
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
+  var listLoadStarts: [GitHubPullRequestListQuery: Date] = [:]
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
   var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
     [:]

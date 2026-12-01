@@ -217,6 +217,14 @@ struct GitPanelHistory: View {
         .accessibilityLabel("Pull request list")
       }
     }
+    .onChange(of: loadOnOpenRequest, initial: true) { _, request in
+      if let request { _ = dispatch(request) }
+    }
+  }
+
+  private var loadOnOpenRequest: ActionRequest? {
+    guard model.selectedTab == .history, showsPullRequests else { return nil }
+    return model.pullRequests?.loadOnOpenRequest
   }
 
   private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {

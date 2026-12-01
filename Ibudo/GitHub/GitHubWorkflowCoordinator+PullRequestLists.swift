@@ -1,6 +1,8 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoServices
+import IbudoStorage
 
 extension GitHubWorkflowCoordinator {
   func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
@@ -56,6 +58,7 @@ extension GitHubWorkflowCoordinator {
       let listQuery = try GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: refreshedTarget.contextGeneration)
+      listLoadStarts[listQuery] = Date()
       let refresh = await repositoryStore.beginListRefresh(
         binding: binding, query: listQuery)
       let token: GitHubRepositoryReadToken
@@ -113,34 +116,42 @@ extension GitHubWorkflowCoordinator {
   func selectPullRequestList(
     targetID: String, filter: GitHubPullRequestFilter, showsCurrentBranch: Bool
   ) async -> GitActionResult {
-    guard !isTerminating, readyTargetIDs.contains(targetID), let target = targets[targetID],
-      let binding = target.binding
+    guard !isTerminating, readyTargetIDs.contains(targetID), var target = targets[targetID]
     else { return .unavailable(Self.staleAuthorityReason()) }
     guard !showsCurrentBranch || target.supportsCurrentBranchFilter else {
       return .unavailable(Self.currentBranchUnavailableReason())
     }
-    guard
-      let selection = try? pullRequestListSelection(
-        target: target, filter: filter, showsCurrentBranch: showsCurrentBranch)
-    else { return .unavailable(Self.readUnavailable()) }
-    guard await repositoryStore.selectList(selection, for: target.localRepositoryID) else {
-      return .succeeded
+    if target.binding == nil {
+      guard accessFailures[target.localRepositoryID] == nil,
+        let (prepared, _) = try? await preparePullRequestListTarget(
+          targetID: targetID, target: target)
+      else {
+        await reproject(targetID: targetID)
+        return .unavailable(Self.readUnavailable())
+      }
+      target = prepared
     }
-    await reproject(targetID: targetID)
-    let query: GitHubPullRequestListQuery
-    do {
-      query = try GitHubPullRequestListQuery(
+    guard let binding = target.binding,
+      let selection = try? pullRequestListSelection(
+        target: target, filter: filter, showsCurrentBranch: showsCurrentBranch),
+      let query = try? GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: target.contextGeneration)
-    } catch {
-      return .unavailable(Self.readUnavailable())
-    }
+    else { return .unavailable(Self.readUnavailable()) }
+    let selectionChanged = await repositoryStore.selectList(
+      selection, for: target.localRepositoryID)
+    await reproject(targetID: targetID)
+    // Re-selecting the shown list is the panel's load-on-open request: at most once per cache TTL.
+    if !selectionChanged, await listWasStartedWithinCacheTTL(query) { return .succeeded }
+    listLoadStarts[query] = Date()
     let cache = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
     switch cache {
     case .fresh:
-      refreshPullRequestChecksInBackground(
-        targetID: targetID, binding: binding, selection: selection)
+      if selectionChanged {
+        refreshPullRequestChecksInBackground(
+          targetID: targetID, binding: binding, selection: selection)
+      }
       return .succeeded
     case .inFlight:
       return .succeeded
@@ -151,6 +162,14 @@ extension GitHubWorkflowCoordinator {
         targetID: targetID, binding: binding, query: query, token: token)
     }
     return .succeeded
+  }
+
+  private func listWasStartedWithinCacheTTL(_ query: GitHubPullRequestListQuery) async -> Bool {
+    guard let started = listLoadStarts[query] else { return false }
+    let ttl =
+      await repositoryStore.configuredCacheTTL
+      ?? TimeInterval(IbudoConfig.defaults.storage.githubCacheTTLMinutes * 60)
+    return Date().timeIntervalSince(started) < ttl
   }
 
   func refreshPullRequestListInBackground(

@@ -339,6 +339,28 @@ extension GitPanelViewTests {
     XCTAssertTrue(initial.isRefreshing)
   }
 
+  func testPullRequestsLoadOnOpenOnlyWhenLoadingCanSucceed() {
+    func model(
+      _ access: GitPanelPullRequestAccess, hasNoRemotes: Bool = false
+    ) -> GitPanelPullRequestModel {
+      GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(
+          access: access, repositoryTargetID: "repo", selectedFilter: .merged),
+        isAttached: true, hasNoRemotes: hasNoRemotes)
+    }
+    for access in [GitPanelPullRequestAccess.notLoaded, .ready] {
+      let current = model(access)
+      XCTAssertEqual(current.loadOnOpenRequest, current.filterRequest(.merged))
+    }
+    let unloadable: [GitPanelPullRequestAccess] = [
+      .authenticationRequired, .remoteUnavailable, .repositoryUnresolved, .loading,
+    ]
+    for access in unloadable {
+      XCTAssertNil(model(access).loadOnOpenRequest)
+    }
+    XCTAssertNil(model(.notLoaded, hasNoRemotes: true).loadOnOpenRequest)
+  }
+
   func testPullRequestRefreshRetainsEmptyState() {
     let model = GitPanelPullRequestModel(
       projection: GitPanelPullRequestsProjection(
