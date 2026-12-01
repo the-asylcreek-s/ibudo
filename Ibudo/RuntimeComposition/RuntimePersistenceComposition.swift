@@ -179,7 +179,12 @@ extension RuntimePersistenceComposition {
   ) -> LocalControlEndpointLifecycle? {
     let runtimeReference = foundation.runtimeReference
     let tmuxLifecycle = makeTmuxLifecycle(runtimeReference: runtimeReference)
-    var nvimLifecycle = makeNvimLifecycle(runtimeReference: runtimeReference)
+    var nvimLifecycle =
+      if inputs.persistence.serverSessionPersistence == nil {
+        makeNvimLifecycle(runtimeReference: runtimeReference)
+      } else {
+        LocalControlNvimProviderLifecycle(acceptsRegistration: false)
+      }
     nvimLifecycle.commentFailure = { request, response in
       NvimCommentActivityRecorder.recordLocalFailure(
         request: request, response: response, workspaceStore: persistence.activeWorkspaceStore,
