@@ -241,6 +241,9 @@ final class ForwardedWorkspaceGraph {
         workspaceTabLifecycleRecorder: lifecycle, runtimeTraceRecorder: trace,
         activityEventStore: nil))
     workspaceStore = launchState.workspaceStore
+    terminalBootstrap.workspaceIDProvider = { [workspaceStore] tabID in
+      workspaceStore.workspace(containingTabID: tabID)?.workspaceID
+    }
     actionRegistry = try ActionRegistry(descriptors: [])
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self, trace: trace)
     bindManagedSSH()

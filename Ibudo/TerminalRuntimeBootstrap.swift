@@ -187,6 +187,7 @@ public final class TerminalRuntimeBootstrap {
   private let isForwarded: Bool
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
+  var workspaceIDProvider: ((WorkspaceTabID) -> WorkspaceID?)?
   var configurationProvider: (() -> ConfigurationBootstrapResult?)?
   private let configResolver: TerminalRuntimeConfigResolver?
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -445,7 +446,9 @@ public final class TerminalRuntimeBootstrap {
         profileID: paneContent.terminalContext?.terminalProfileID,
         effectiveConfiguration: configResolver?(
           paneContent, environment, configurationProvider?() ?? configuration),
-        remoteCWD: remoteCWD
+        remoteCWD: remoteCWD,
+        workspaceID: workspaceIDProvider?(workspaceTabID),
+        environmentOverrides: isRestoredLaunch ? [:] : paneContent.terminalContext?.environmentOverrides ?? [:]
       )
     )
     if shouldRecordRestoredPreparation {

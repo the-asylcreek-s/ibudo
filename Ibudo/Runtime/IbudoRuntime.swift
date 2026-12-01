@@ -49,6 +49,7 @@ final class IbudoRuntime {
     }
   }
   var ordinaryTerminalTools: ForwardedToolsRuntime?
+  var localControlSocketPath: String?
   var localToolOpenService: ServerToolOpenService?
   var openToolLocalPreview: FilePreviewActionHandlers?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)?

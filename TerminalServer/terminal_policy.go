@@ -16,6 +16,7 @@ var errInvalidTerminalPolicy = errors.New("invalid terminal policy")
 
 type terminalPolicy struct {
 	Version              int               `json:"version"`
+	ControlSocketPath    string            `json:"controlSocketPath,omitempty"`
 	Shell                string            `json:"shell,omitempty"`
 	Arguments            []string          `json:"arguments,omitempty"`
 	Command              *launchCommand    `json:"command,omitempty"`
@@ -36,6 +37,10 @@ func decodeTerminalPolicy(data []byte) (terminalPolicy, error) {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 			return terminalPolicy{}, errInvalidTerminalPolicy
 		}
+	}
+	if policy.ControlSocketPath != "" &&
+		(!filepath.IsAbs(policy.ControlSocketPath) || strings.ContainsRune(policy.ControlSocketPath, 0)) {
+		return terminalPolicy{}, errInvalidTerminalPolicy
 	}
 	if strings.ContainsRune(policy.Shell, 0) || strings.ContainsRune(policy.Locale, 0) ||
 		(policy.WhenLastPaneExits != "" && policy.WhenLastPaneExits != defaultLastPaneExit &&

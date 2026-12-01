@@ -32,19 +32,28 @@ import (
 	"ibudo-remote/terminalnotification"
 )
 
+type workspacePaneIdentity struct {
+	WorkspaceID    string `json:"workspaceID"`
+	WorkspaceTabID string `json:"workspaceTabID"`
+	PaneID         string `json:"paneID"`
+	PaneIndex      int    `json:"paneIndex"`
+}
+
 type request struct {
-	Managed     *managedTerminalReference `json:"managed,omitempty"`
-	Service     *hostRequest              `json:"service,omitempty"`
-	Op          string                    `json:"op"`
-	Backend     string                    `json:"backend"`
-	TerminalID  string                    `json:"terminalID"`
-	Data        []byte                    `json:"data"`
-	Cols        int                       `json:"cols"`
-	Rows        int                       `json:"rows"`
-	CWD         string                    `json:"cwd"`
-	Environment map[string]string         `json:"environment"`
-	Command     *launchCommand            `json:"command"`
-	Appearance  *appearance               `json:"appearance"`
+	Managed              *managedTerminalReference `json:"managed,omitempty"`
+	Service              *hostRequest              `json:"service,omitempty"`
+	Op                   string                    `json:"op"`
+	Backend              string                    `json:"backend"`
+	TerminalID           string                    `json:"terminalID"`
+	Data                 []byte                    `json:"data"`
+	Cols                 int                       `json:"cols"`
+	Rows                 int                       `json:"rows"`
+	CWD                  string                    `json:"cwd"`
+	Environment          map[string]string         `json:"environment"`
+	EnvironmentOverrides map[string]string         `json:"environmentOverrides,omitempty"`
+	PaneIdentity         *workspacePaneIdentity    `json:"paneIdentity,omitempty"`
+	Command              *launchCommand            `json:"command"`
+	Appearance           *appearance               `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
@@ -908,6 +917,16 @@ func (s *server) handle(conn net.Conn) {
 			}
 			if r.HostDefaults && (r.Environment != nil || r.Command != nil || r.Managed != nil) {
 				v.send(event{Type: "error", Message: "hostDefaults cannot be combined with environment, command, or managed attachment"})
+				continue
+			}
+			if identity := r.PaneIdentity; identity != nil &&
+				(!r.HostDefaults || identity.PaneID != r.TerminalID || !validTerminalID(identity.WorkspaceID) ||
+					!validTerminalID(identity.WorkspaceTabID) || identity.PaneIndex < 0) {
+				v.send(event{Type: "error", Message: "invalid paneIdentity"})
+				continue
+			}
+			if r.EnvironmentOverrides != nil && (r.PaneIdentity == nil || r.Recreate) {
+				v.send(event{Type: "error", Message: "environmentOverrides require a new workspace terminal launch"})
 				continue
 			}
 			cols, rows := dimensions(r.Cols, r.Rows)
