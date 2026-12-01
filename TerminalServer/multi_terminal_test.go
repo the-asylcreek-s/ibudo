@@ -339,7 +339,7 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(string(reset), "\x1b[3 q") {
+	if !strings.HasSuffix(string(reset), "\x1b[3 q\x1b[?2026l") {
 		t.Fatal("new default cursor was not applied")
 	}
 }
