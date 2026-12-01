@@ -13,21 +13,11 @@ Status: agreed.
 - Bonsplit layout snapshots/tree snapshots can be used for layout persistence and diagnostics.
 - Bonsplit delegate callbacks bridge layout, focus, tab, and pane changes back into Ibudo state.
 
-Recommended Bonsplit configuration:
-
-```swift
-BonsplitConfiguration(
-    allowSplits: true,
-    allowCloseTabs: true,
-    allowCloseLastPane: false,
-    allowTabReordering: true,
-    allowCrossPaneTabMove: true,
-    autoCloseEmptyPanes: true,
-    contentViewLifecycle: .keepAllAlive,
-    newTabPosition: .current,
-    preserveZoomOnNavigation: false
-)
-```
+Bonsplit configuration lives in
+`IbudoAppShell/AppChrome/BonsplitWorkspaceTabSurface+Configuration.swift`. Splits are on,
+`contentViewLifecycle` is `.keepAllAlive`, and empty panes close automatically. Closing tabs,
+reordering them, and moving them between panes are off in Bonsplit's configuration: Ibudo takes
+those requests through `onTabCloseRequest` and `onLocalTabDrop` and runs them as its own actions.
 
 Terminology:
 
