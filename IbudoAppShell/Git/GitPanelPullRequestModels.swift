@@ -290,6 +290,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let operationOwnership: GitHubOperationOwnership?
   let showsCreate: Bool
   let createButtonTitle: String
+  private let canLoadAutomatically: Bool
 
   init(
     projection: GitPanelPullRequestsProjection, isAttached: Bool, hasNoRemotes: Bool = false
@@ -353,6 +354,13 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       && projection.operationOwnership?.excludesMutations != true
       && projection.checkoutProgress == nil
     createButtonTitle = projection.requiresRemoteSelection ? "Select Remote" : "Create PR"
+    canLoadAutomatically =
+      !hasNoRemotes && (projection.access == .notLoaded || projection.access == .ready)
+  }
+
+  /// Loads the shown list when the section opens; the coordinator limits it to once per cache TTL.
+  var loadOnOpenRequest: ActionRequest? {
+    canLoadAutomatically ? filterRequest(selectedFilter) : nil
   }
 
   var createRequest: ActionRequest? {
@@ -405,8 +413,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
 
   private static func status(access: GitPanelPullRequestAccess) -> String? {
     switch access {
-    case .notLoaded: "Sync to load pull requests."
-    case .loading: "Loading pull requests…"
+    case .notLoaded, .loading: "Loading pull requests…"
     case .ready: nil
     case .unsupportedNetworkConfiguration:
       "Repository proxy or certificate settings are not supported by the GitHub connection."
@@ -443,7 +450,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     _ slice: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
   ) -> String? {
     switch slice {
-    case .notLoaded: return "Sync to load pull requests."
+    case .notLoaded: return "Loading pull requests…"
     case .loading(let rows):
       guard let rows else { return "Loading pull requests…" }
       return rows.isEmpty ? "No pull requests." : nil
