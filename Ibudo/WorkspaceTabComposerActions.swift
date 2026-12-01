@@ -100,7 +100,11 @@ func openWorkspaceTabComposerSourceComment(
       },
       reveal: { paneID, comment in
         let execution = runtime.gitFocusedRepoRuntimeStore.executionRuntime
-        if let bundle = execution?.commentBundle(for: comment) { execution?.capture(bundle, paneID: paneID) }
+        if let bundle = execution?.commentBundle(for: comment) {
+          execution?.capture(bundle, paneID: paneID)
+        } else if let source = runtime.sshDiffCommentRecoverySource(comment, tabID: tabID) {
+          execution?.prepareCommentRecovery(source, paneID: paneID)
+        }
         _ = runtime.focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction)
         runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
@@ -232,12 +236,19 @@ extension IbudoRuntime {
         captured.sourceWorkspaceID == context.workspaceID, captured.sourceWorkspaceTabID == tabID
       else { return false }
       if gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil { return true }
-      guard let live = refreshedTerminalLikeContext(paneID: remote.sourcePaneContentID, tabID: tabID)?
-        .resolvedTerminalContext, comment.matchesLiveRemoteTarget(live.contextTarget)
-      else { return false }
-      return (try? terminalRuntimeRegistry.captureGitExecution(context: live)) != nil
+      return sshDiffCommentRecoverySource(comment, tabID: tabID) != nil
     }
     return liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID) != nil
+  }
+
+  func sshDiffCommentRecoverySource(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) -> GitRepositoryExecutionRuntime.RemoteSource? {
+    guard let paneID = comment.location.remote?.sourcePaneContentID,
+      let live = refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)?.resolvedTerminalContext
+    else { return nil }
+    return GitRepositoryExecutionRuntime.RemoteSource.commentRecovery(
+      comment, live: live, registry: terminalRuntimeRegistry, trace: runtimeTraceRecorder)
   }
 
   func liveComposerCommentPreviewTarget(

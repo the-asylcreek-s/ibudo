@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoDiagnostics
 import IbudoServices
 import IbudoTerminalRuntime
 
@@ -26,6 +27,20 @@ final class GitRepositoryExecutionRuntime {
       self.githubTransport = githubTransport ?? (transport as? any GitHubRemoteTransporting)
       self.isCurrent = isCurrent
     }
+    @MainActor static func commentRecovery(
+      _ comment: ComposerSourceComment, live: ResolvedTerminalContextSnapshot,
+      registry: TerminalRuntimeRegistry, trace: RuntimeTraceRecorder
+    ) -> Self? {
+      guard let context = comment.diffProvenance?.changesContext,
+        let target = comment.remoteTarget?.rebindingManagedSSHConnection(to: live.contextTarget),
+        let (receipt, transport, isCurrent) = try? registry.captureGitExecution(target: target),
+        receipt.endpoint == context.repositoryID.endpoint
+      else { return nil }
+      return .init(
+        receipt: receipt, transport: GitObservedRemoteTransport(transport: transport, recorder: trace),
+        isCurrent: isCurrent)
+    }
+
   }
 
   private struct RetainedDiscovery {

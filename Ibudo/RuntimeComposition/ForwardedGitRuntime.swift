@@ -231,14 +231,9 @@ final class ForwardedGitRuntime {
   func commentRecoverySource(
     _ comment: ComposerSourceComment, live: ResolvedTerminalContextSnapshot
   ) -> GitRepositoryExecutionRuntime.RemoteSource? {
-    guard isCurrent, let context = comment.diffProvenance?.changesContext,
-      let target = comment.remoteTarget?.rebindingManagedSSHConnection(to: live.contextTarget),
-      let (receipt, transport, isCurrent) = try? terminalRegistry.captureGitExecution(target: target),
-      receipt.endpoint == context.repositoryID.endpoint
-    else { return nil }
-    return .init(
-      receipt: receipt, transport: GitObservedRemoteTransport(transport: transport, recorder: trace),
-      isCurrent: isCurrent)
+    guard isCurrent else { return nil }
+    return GitRepositoryExecutionRuntime.RemoteSource.commentRecovery(
+      comment, live: live, registry: terminalRegistry, trace: trace)
   }
 
   func renderChanges(_ request: PaneContentRenderRequest) -> AnyView {

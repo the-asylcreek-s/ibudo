@@ -454,5 +454,39 @@ extension ForwardedFilesOwnershipTests {
     let launch = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.launchIdentity)
     XCTAssertEqual(endpoint, .ssh(launch))
+    let git = runtime.gitFocusedRepoRuntimeStore
+    let repo = try XCTUnwrap(git.model(for: tab)?.state.resolvedContext)
+    let path = try XCTUnwrap(RepositoryRelativePath(rawValue: "local-ssh.txt"))
+    let sidebar = git.sidebarDiffProvider
+    let file = try await sidebar.file(repo, path, .unstaged)
+    let line = try XCTUnwrap(file.hunks?.flatMap(\.lines).first { $0.kind == .addition })
+    let anchor = DiffSelectionAnchor(
+      start: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: 0),
+      end: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: line.content.utf16.count))
+    let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
+    let added = await session.mutate(.add(anchor, "Captured local SSH diff"))
+    XCTAssertEqual(added, .updated)
+    let store = runtime.workspaceTabStore
+    let comment = try XCTUnwrap(store.selectedTab?.composerState.composerDraft.sourceComments.first)
+    await ssh.reportFileSearchCWD("/srv/next")
+    try await waitForFiles {
+      runtime.refreshedTerminalLikeContext(paneID: repo.sourcePaneContentID, tabID: tab)?.remoteCWD == "/srv/next"
+    }
+    let execution = try XCTUnwrap(git.executionRuntime)
+    execution.retain(tabs: [], panes: [repo.sourcePaneContentID])
+    XCTAssertNil(execution.commentBundle(for: comment))
+    XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: tab))
+    XCTAssertEqual(openWorkspaceTabComposerSourceComment(
+      tabID: tab, commentID: comment.id, runtime: runtime, projection: nil), .updated)
+    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .changes })
+    _ = runtime.diffRuntimeCoordinator.paneContentRenderer { _ in true }(.init(
+      workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitForFiles {
+      runtime.diffRuntimeCoordinator.changesDocument(for: changes.id)?.files.first?.hunks != nil
+    }
+    let bundle = try XCTUnwrap(execution.capturedBundle(for: changes.id))
+    XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
+    XCTAssertTrue(comment.matchesLiveRemoteTarget(bundle.receipt?.terminalTarget))
   }
 }
