@@ -810,7 +810,8 @@ final class LiveSessionLayoutTests: XCTestCase {
       localConfiguration: ConfigurationBootstrapResult? = nil,
       localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
       forwardedAdapter: (@MainActor (ServerConnection) -> TerminalRuntimeAdapter)? = nil,
-      sharedTransport: SessionPersistenceTransport? = nil
+      sharedTransport: SessionPersistenceTransport? = nil,
+      loadLayout: RemoteServersRuntime.LayoutLoader? = nil
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
       self.rows = rows
@@ -862,19 +863,21 @@ final class LiveSessionLayoutTests: XCTestCase {
         coordinator = try XCTUnwrap(viewer.sessionPersistenceCoordinator)
         viewer.observeLocalSessionLayout(loaded, projection: projection, defaultTerminalCWD: "/repo")
       } else {
-        let runtime = RemoteServersRuntime(client: localServer.client) { _, epoch in
-          let info = try JSONDecoder().decode(ServerInfo.self, from: Data("""
-            {"hostname":"host","home":"/repo","os":"darwin","hostDefaults":true,
-             "sessionLayoutCleanup":\(liveLayout),
-             "methods":\(Self.encodedMethods(hasTerminalPolicy: serverExitPolicy != nil)),
-             "whenLastPaneExits":"\((serverExitPolicy ?? .default).rawValue)"}
-            """.utf8))
-          let handshake = ServerHandshake(
-            info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 99))
-          let loaded = try await ServerSessionService.loadForwarded(
-            client: client, handshake: handshake, expectedEpoch: epoch)
-          return (handshake, loaded.service, loaded.layout)
-        }
+        let runtime = RemoteServersRuntime(
+          client: localServer.client,
+          loadLayout: loadLayout ?? { _, epoch in
+            let info = try JSONDecoder().decode(ServerInfo.self, from: Data("""
+              {"hostname":"host","home":"/repo","os":"darwin","hostDefaults":true,
+               "sessionLayoutCleanup":\(liveLayout),
+               "methods":\(Self.encodedMethods(hasTerminalPolicy: serverExitPolicy != nil)),
+               "whenLastPaneExits":"\((serverExitPolicy ?? .default).rawValue)"}
+              """.utf8))
+            let handshake = ServerHandshake(
+              info: info, cursor: ServerChangeCursor(identity: transport.identity, revision: 99))
+            let loaded = try await ServerSessionService.loadForwarded(
+              client: client, handshake: handshake, expectedEpoch: epoch)
+            return (handshake, loaded.service, loaded.layout)
+        })
         viewer.remoteServers = runtime
         remote = runtime
         projection = nil

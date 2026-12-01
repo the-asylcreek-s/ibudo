@@ -23,6 +23,13 @@ final class SSHProcessLifecycleStore {
     return launching
   }
 
+  func publishManaged(_ snapshot: ServerSSHConnectionSnapshot, for paneID: PaneContentID) {
+    let process = SSHProcessLifecycleSnapshot(managed: snapshot)
+    guard snapshots[paneID] != process else { return }
+    snapshots[paneID] = process
+    transitionHandler?(paneID, process)
+  }
+
   func snapshot(for paneContentID: PaneContentID) -> SSHProcessLifecycleSnapshot? {
     snapshots[paneContentID]
   }

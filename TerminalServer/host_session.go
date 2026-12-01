@@ -191,6 +191,12 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 
 	h.sessionMu.Lock()
 	defer h.sessionMu.Unlock()
+	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
+		if code := storageFailureCode(err); code != "" {
+			return 0, code
+		}
+		return 0, "storage_unavailable"
+	}
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
 	var metadata map[string]terminalMetadata
@@ -200,9 +206,10 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		h.owner.mu.Unlock()
 	}
 	var closed []*terminal
+	var removedSSH []managedTerminalReference
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		generation := h.storage.generation
-		if removedIDs != nil {
+		if h.owner != nil && (replacement != nil || reset != nil) {
 			// Terminal creation can write activity to this database. Take the
 			// creation lock before SQLite's write lock and hold it through fencing.
 			h.owner.mu.Lock()
@@ -267,6 +274,14 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		if h.owner != nil {
+			switch {
+			case replacement != nil:
+				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, replacement.Snapshot.PaneTabs)
+			case reset != nil:
+				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, nil)
+			}
+		}
 		for id := range removedIDs {
 			if t := h.owner.close(id); t != nil {
 				closed = append(closed, t)
@@ -276,6 +291,9 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	})
 	switch {
 	case err == nil:
+		for _, ref := range removedSSH {
+			h.owner.applySSHConnectionMethod("ssh.close", ref, runSSHHelper)
+		}
 		for _, t := range closed {
 			t.mu.Lock()
 			t.terminateClosedLocked()

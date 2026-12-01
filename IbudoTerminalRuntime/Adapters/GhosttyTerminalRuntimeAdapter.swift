@@ -27,7 +27,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal var confirmProgrammaticPaste: @MainActor (String) -> Bool = terminalConfirmUnsafePaste
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
   internal var forwardedPasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
-  internal var managedSSHReconnectHandler: (@MainActor (PaneContentID) -> Void)?
   public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -237,14 +236,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
             localServerSession?.retryAttach()
           })
       }
-      localServerSession.onManagedConnectionLost = {
-        [weak self, weak terminalView, paneContentID = request.paneContentID] in
-        let actionTitle = local || self?.managedSSHReconnectHandler != nil ? "Reconnect" : nil
-        terminalView?.showConnectionStatus(
-          makeStatusView("The managed SSH connection is no longer available.", actionTitle) {
-            self?.managedSSHReconnectHandler?(paneContentID)
-          })
-      }
+
     }
     localServerSession.onForwardedStatus = {
       [weak self, weak terminalView, weak localServerSession, paneID = request.paneContentID] status

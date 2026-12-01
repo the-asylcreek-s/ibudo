@@ -454,6 +454,30 @@ final class ServerSessionPersistence {
     updateFileSearchMembership(rows)
   }
 
+  func terminalExitRetry(
+    _ paneID: PaneContentID, kind: PaneKind, isCurrent: @escaping () -> Bool,
+    activity: TerminalExitActivity, perform: @escaping () throws -> SessionRowSnapshot
+  ) -> Retry {
+    let id = paneID.rawValue
+    var wasCommitted = false
+    return Retry(
+      prepare: { [weak self] in
+        if self?.observedSharedRows?.paneTabs.contains(where: { $0.id == id }) == true {
+          wasCommitted = true
+        }
+      },
+      shouldPerform: { rows, installed in
+        let shouldReplay = isCurrent() && rows.paneTabs.contains { $0.id == id && $0.kind == kind.rawValue }
+        // A queued exit can target a replacement built by an earlier action in this replay.
+        if !shouldReplay, wasCommitted, !installed.paneTabs.contains(where: { $0.id == id }) {
+          activity.complete(.success(()))
+        } else {
+          activity.reset()
+        }
+        return shouldReplay
+      }, perform: perform, retriesConflicts: true)
+  }
+
   private func settleLayout(
     _ read: ServerSessionService.ReadResult, rejected: Write?,
     perform install: (SessionRowSnapshot) throws -> Void

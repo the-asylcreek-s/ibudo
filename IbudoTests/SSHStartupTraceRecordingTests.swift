@@ -173,7 +173,7 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     }
   }
 
-  func testReconnectReplacesSSHPaneInPlaceAndKeepsItWhenProfileIsMissing() async throws {
+  func testManagedReconnectDoesNotDispatchLegacyActionsForLocalSSH() async throws {
     let profile = try SSHProfilesRuntimeIntegrationTests.profile()
     let reader = SSHProfilesMutableProfileReader(.valid(profile))
     let sink = RuntimeTraceLineSink()
@@ -182,37 +182,17 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
       profileRead: reader.read,
       adapter: RecordingRuntimeMetadataTerminalAdapter(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
-    let surface = try XCTUnwrap(
-      WorkspaceTabActionContextProjection(
-        workspaceTabStore: runtime.workspaceTabStore,
-        bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-      ).selectedBonsplitSurface())
     try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
-    let original = try XCTUnwrap(sshPaneIDs(runtime).first)
-    let reconnect = runtime.terminalRuntimeBootstrap.reconnectSSHPane
+    let pane = try XCTUnwrap(sshPaneIDs(runtime).first)
 
-    let connected = await reconnect(original)
-    XCTAssertTrue(connected)
-    let replacement = try XCTUnwrap(sshPaneIDs(runtime).first)
-    XCTAssertEqual(sshPaneIDs(runtime), [replacement])
-    XCTAssertNotEqual(replacement, original)
-    XCTAssertEqual(surface.focusInSlotTarget(index: 2, from: replacement), .succeeded(replacement))
-    XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, replacement)
-
-    reader.result = nil
-    let missing = await reconnect(replacement)
-    XCTAssertFalse(missing)
-    XCTAssertEqual(sshPaneIDs(runtime), [replacement])
+    let accepted = await runtime.terminalRuntimeBootstrap.reconnectSSHPane(pane)
+    XCTAssertFalse(accepted)
+    XCTAssertEqual(sshPaneIDs(runtime), [pane])
     let records = try sink.records(named: "action.dispatch").filter {
       let attributes = $0["attributes"] as? [String: Any]
       return attributes?["action.source"] as? String == "ssh_reconnect"
-        && attributes?["action.id"] as? String == "ssh.connect_profile"
     }
-    XCTAssertEqual(records.count, 2)
-    XCTAssertEqual(records.first?["status"] as? String, "succeeded")
-    XCTAssertEqual(records.last?["status"] as? String, "failed")
-    XCTAssertFalse(String(describing: records).contains(profile.address))
+    XCTAssertTrue(records.isEmpty)
   }
 
   private func sshPaneIDs(_ runtime: IbudoRuntime) -> [PaneContentID] {

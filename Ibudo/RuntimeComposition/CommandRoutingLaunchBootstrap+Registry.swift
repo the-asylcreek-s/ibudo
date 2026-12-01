@@ -543,7 +543,7 @@ extension CommandRoutingLaunchBootstrap {
   static let forwardedManagedSSHMethods = ServerSessionService.methods
     .union(ForwardedWorkspacePanels.sshExchangeMethods)
     .union([
-      "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.tools.read",
+      "ssh.profiles.read", "ssh.connections.list", "changes.wait", "ssh.tools.read",
     ])
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {

@@ -72,13 +72,11 @@ extension SessionRestorePlannerTests {
       restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.launchIdentity
     )
 
-    XCTAssertEqual(
-      try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.serverResource,
-      resource)
+    XCTAssertNil(try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.serverResource)
     XCTAssertEqual(restoredIdentity, savedIdentity)
     XCTAssertEqual(
       try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.closePending,
-      true)
+      false)
     XCTAssertNotEqual(restoredIdentity, currentIdentity)
     XCTAssertEqual(
       try SSHArgvBuilder().buildInvocation(for: restoredIdentity).arguments,

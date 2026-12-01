@@ -267,17 +267,11 @@ final class ForwardedWorkspaceGraph {
     }
     terminalExitRouter.sessionPersistence = sessionPersistenceCoordinator
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
-      guard let self, !retired else { return }
-      terminalExitRouter.withForwardedExitPolicy(
-        for: paneID, report: report, service: service, handshake: handshake
-      ) { [weak self] policy in
-        guard let self, !retired else { return }
-        if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
-          withRoutedPaneClose { terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy) }
-        } else {
-          terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
-        }
-      }
+      self?.routeTerminalExit(paneID, report: report, service: service)
+    }
+    terminalBootstrap.managedSSHRuntime?.handleCleanExit = { [weak self] paneID, resource in
+      self?.routeTerminalExit(
+        paneID, report: .statusOnly(.exited(code: 0)), service: service, resource: resource)
     }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
@@ -324,7 +318,7 @@ final class ForwardedWorkspaceGraph {
         git?.releaseDiffRuntime(for: pane.content.id)
       }
       for pane in installed.insertedPanes {
-        terminalBootstrap.prepare(pane.content, in: pane.tabID)
+        terminalBootstrap.prepareSyncedPane(pane.content, in: pane.tabID)
       }
       observeComposerSelection()
       retryPendingTerminalNotifications()
@@ -897,6 +891,30 @@ final class ForwardedWorkspaceGraph {
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
   }
 
+  private func routeTerminalExit(
+    _ paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
+    resource: ServerSSHConnectionResource? = nil
+  ) {
+    guard !retired, resource != nil || terminalBootstrap.managedSSHPaneIDs(in: [paneID]).isEmpty
+    else { return }
+    terminalExitRouter.withForwardedExitPolicy(
+      for: paneID, report: report, service: service, handshake: handshake
+    ) { [weak self] policy in
+      guard let self, !retired else { return }
+      if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
+        withRoutedPaneClose {
+          if let resource {
+            terminalExitRouter.handleManagedSSHExit(paneID, resource: resource, policy: policy)
+          } else {
+            terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy)
+          }
+        }
+      } else {
+        terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
+      }
+    }
+  }
+
   private func refreshManagedSSHViewers() {
     guard let managed = terminalBootstrap.managedSSHRuntime else { return }
     let next = isDisplayed && servicesAvailable ? workspaceStore.selectedWorkspaceID : nil
@@ -913,46 +931,11 @@ final class ForwardedWorkspaceGraph {
     managedSSHWorkspaceID = next
     guard let next else { return }
     managedSSHResumeTask = Task { [weak self] in
-      await managed.waitForCancelledPreparations()
       guard !Task.isCancelled, let self, managedSSHWorkspaceID == next, servicesAvailable else {
         return
       }
       terminalBootstrap.prepareRestoredManagedSSH(in: workspaceStore.selectedTabStore)
     }
-  }
-
-  private func dispatchSurfaceAction(
-    _ request: ActionRequest, confirmation: ActionDispatchConfirmation
-  ) -> ActionDispatchResult {
-    guard request.id == "pane.close", case .string(let rawID)? = request.payload["pane_id"],
-      !terminalBootstrap.managedSSHPaneIDs(in: [PaneContentID(rawID)]).isEmpty
-    else { return dispatch(request, confirmation: confirmation) }
-    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-    let context = actionContext()
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
-      let message: String
-      do {
-        var result = try await dispatchAsync(request, context: context, confirmation: confirmation)
-        if case .requiresConfirmation(let prompt) = result, isDisplayed,
-          RuntimeLaunchBootstrap.confirmAction(prompt)
-        {
-          result = try await dispatchAsync(
-            request, context: context, confirmation: .confirmed(prompt.id))
-        }
-        switch result {
-        case .unavailable(let reason): message = reason.reason
-        case .failed(let failure): message = failure.message
-        default: return
-        }
-      } catch {
-        message = "The close could not be confirmed. Try again."
-      }
-      guard isStillShown() else { return }
-      await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
-    }
-    return .succeeded(ActionDispatchReceipt(actionID: request.id))
   }
 
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {

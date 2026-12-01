@@ -682,7 +682,7 @@ private actor ForwardedPickerService: ServerServiceTransport {
       return try serviceResponse(call, owner: identity, result: serverInfo())
     }
     if method.hasPrefix("ssh."), let ssh {
-      if inventoryHeld && method == "ssh.connections.read" {
+      if inventoryHeld && method == "ssh.connections.list" {
         inventoryHeld = false
         await withCheckedContinuation { pausedListing = $0 }
       }

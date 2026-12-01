@@ -9,6 +9,42 @@ import IbudoTerminalRuntime
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testOrdinaryExitRecordsOnlyOnOwnerForEitherCommitOrder() async throws {
+    for forwardedWins in [true, false] {
+      let rows = try SessionRestoreFixture.validTwoTabRows()
+      let transport = SessionPersistenceTransport(replies: [], sharedLayout: .layout(
+        "initial", ServerSessionSnapshot(rows: rows), resetCounter: 0))
+      let ownerAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+      let forwardedAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+      let owner = try await Fixture(
+        forwarded: false, adapter: ownerAdapter, initialRows: rows, sharedTransport: transport)
+      let viewer = try await Fixture(
+        forwarded: true, adapter: forwardedAdapter, initialRows: rows, sharedTransport: transport)
+      let loser = forwardedWins ? ownerAdapter : forwardedAdapter
+      let winner = forwardedWins ? forwardedAdapter : ownerAdapter
+      await transport.pauseNextSubmit(for: "replace")
+      loser.emitProcessExit("pane-c", status: .exited(code: 0))
+      await transport.waitForFirstSubmit()
+      winner.emitProcessExit("pane-c", status: .exited(code: 0))
+      do {
+        try await eventually { await transport.sharedCommitCount == 1 }
+      } catch {
+        await transport.resumeFirstSubmit()
+        throw error
+      }
+      await transport.resumeFirstSubmit()
+      try await eventually { owner.writer.revision == viewer.writer.revision && owner.writer.revision != "initial" }
+      try await owner.stop()
+      try await viewer.stop()
+      func outcomes(_ fixture: Fixture) throws -> [String] {
+        try fixture.viewer.activityEventStore.recent(limit: 30).map(\.draft.eventType)
+          .filter { $0.hasPrefix("terminal.process_exit.") }
+      }
+      XCTAssertEqual(try outcomes(owner), ["terminal.process_exit.replaced_pane"], "Forwarded wins: \(forwardedWins)")
+      XCTAssertTrue(try outcomes(viewer).isEmpty)
+    }
+  }
+
   func testQueuedReplacementExitReplaysAfterEarlierExit() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let fixture = try await Fixture(

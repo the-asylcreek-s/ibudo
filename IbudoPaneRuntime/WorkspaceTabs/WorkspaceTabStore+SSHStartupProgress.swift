@@ -3,12 +3,21 @@ import IbudoCore
 extension WorkspaceTabStore {
   @discardableResult
   public func updateSSHStartupProgress(
-    _ progress: SSHStartupProgress, for paneContentID: PaneContentID
+    _ progress: SSHStartupProgress?, for paneContentID: PaneContentID
   ) -> Bool {
-    guard progress.paneContentID == paneContentID else { return false }
+    guard progress.map({ $0.paneContentID == paneContentID }) ?? true else { return false }
     return updateSSHTerminalContext(for: paneContentID) { context in
       guard case .profile = context.launchIdentity else { return }
-      if let current = context.startupProgress {
+      guard let progress else {
+        context.startupProgress = nil
+        return
+      }
+      if progress.isManaged {
+        guard let resource = context.serverResource,
+          progress.processGeneration == SSHProcessGeneration(managed: resource)
+        else { return }
+      } else if let current = context.startupProgress {
+        guard !current.isManaged else { return }
         guard progress.startedAt >= current.startedAt else { return }
         let replacingProcess = current.processGeneration != progress.processGeneration
         let replacingCapability =

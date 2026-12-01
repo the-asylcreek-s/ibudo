@@ -22,12 +22,12 @@ struct SSHStartupProjectionSwiftPMTests {
       """
     let phases: [(state: String, helper: String, expected: SSHStartupPhase)] = [
       ("accepted", "", .running(.connecting)),
-      ("starting", "", .running(.startingSSH)),
+      ("starting", "", .running(.connecting)),
       ("authenticating", "", .running(.authenticating)),
-      ("connected", "", .running(.connected)),
+      ("connected", "", .running(.startingServices)),
       ("connected", #","helper":{"generation":"helper","sessionID":"session","state":"bootstrapping"}"#,
         .running(.startingServices)),
-      ("connected", ",\"helper\":{\(readyHelper)}", .running(.enablingDirectoryTracking)),
+      ("connected", ",\"helper\":{\(readyHelper)}", .ready),
       ("connected", ",\"helper\":{\(readyHelper),\"cwd\":{\(cwd)}}", .ready),
     ]
     for (state, helper, expected) in phases {
@@ -71,7 +71,8 @@ struct SSHStartupProjectionSwiftPMTests {
     let warned = traces.contains {
       $0.metadataAttributes["ssh_startup_reason"] == "remote_services_unavailable"
     }
-    #expect(warned == (state == "failed" || state == "lost"))
+    #expect(!warned)
+    #expect(registry.sshStartupProgress(for: request.paneContentID)?.canReconnect == (state != "disconnecting"))
     #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase != .ready)
   }
 

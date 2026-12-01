@@ -877,12 +877,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       ]))
   }
 
-  func waitForFiles(_ predicate: @escaping () -> Bool) async throws {
+  func waitForFiles(
+    file: StaticString = #filePath, line: UInt = #line, _ predicate: @escaping () -> Bool
+  ) async throws {
     for _ in 0..<200 {
       if predicate() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    XCTFail("Expected owner data to arrive")
+    XCTFail("Expected owner data to arrive", file: file, line: line)
   }
 }
 

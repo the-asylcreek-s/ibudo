@@ -151,7 +151,7 @@ struct LocalServerTerminalSessionTests {
     #expect(session.cwd == current)
   }
 
-  @Test func lostManagedConnectionOffersReconnectForItsPane() throws {
+  @Test func terminalStreamLossDoesNotOfferManagedSSHReconnect() throws {
     var offered: (title: String?, action: (() -> Void)?)?
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),
@@ -159,8 +159,6 @@ struct LocalServerTerminalSessionTests {
         offered = (title, action)
         return NSView()
       })
-    var reconnected: [PaneContentID] = []
-    adapter.managedSSHReconnectHandler = { reconnected.append($0) }
     let paneID = PaneContentID("pane-managed-lost")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(
@@ -168,9 +166,8 @@ struct LocalServerTerminalSessionTests {
     let session = try #require(adapter.handles[paneID]?.localServerSession)
 
     session.onManagedConnectionLost?()
-    #expect(offered?.title == "Reconnect")
-    offered?.action?()
-    #expect(reconnected == [paneID])
+    #expect(offered?.title == nil)
+    #expect(offered?.action == nil)
   }
 
   @Test(.timeLimit(.minutes(1))) func oversizedSnapshotStopsReconnectingUntilRetry() async throws {

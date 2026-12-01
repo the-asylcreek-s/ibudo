@@ -571,6 +571,16 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var sessionBeginFailures: [String: ServerServiceError] = [:]
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
+  private(set) var sharedCommitCount = 0
+  private var holdsSharedReplaces = false
+
+  func holdSharedReplaces() { holdsSharedReplaces = true }
+  func releaseSharedReplaces() { holdsSharedReplaces = false }
+
+  func shareLayout(_ snapshot: ServerSessionSnapshot, revision: String) {
+    replies.removeAll()
+    sharedLayout = .layout(revision, snapshot, resetCounter: 0)
+  }
   private var loseReplaceReply = false
   private(set) var committedTerminalRemovals: [String] = []
   private(set) var recoveredReplaces = 0
@@ -778,6 +788,9 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         resetTerminals: body["resetTerminals"] as? [String],
         snapshot: snapshot, includeLineage: body["includeLineage"] as? Bool,
         removedTerminalIDs: body["removedTerminalIDs"] as? [String]))
+      while holdsSharedReplaces, exchange.method == "replace" {
+        try await Task.sleep(for: .milliseconds(10))
+      }
       if (pauseFirstSubmit && submissions.count == 1) || nextPausedSubmitMethod == exchange.method {
         nextPausedSubmitMethod = nil
         await withCheckedContinuation {
@@ -798,6 +811,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         {
           let committed = "shared-\(revision + 1)"
           reply = .mutation(committed)
+          sharedCommitCount += 1
           publishLayout(.layout(committed, snapshot, resetCounter: counter, terminalMetadata: metadata))
         } else {
           reply = .conflict

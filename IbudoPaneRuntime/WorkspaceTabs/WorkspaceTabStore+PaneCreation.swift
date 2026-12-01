@@ -59,7 +59,7 @@ extension WorkspaceTabStore {
   @discardableResult
   public func createSSHTerminalPane(
     launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID? = nil,
+    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabSSHTerminalCreateResult {
     let targetTabID = tabID ?? selectedTabID
@@ -67,7 +67,7 @@ extension WorkspaceTabStore {
       return .tabNotFound(targetTabID)
     }
 
-    let pane = makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
+    let pane = makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID, paneID: paneID)
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
@@ -306,13 +306,13 @@ extension WorkspaceTabStore {
 
   public func reserveSSHTerminalPaneContent(
     launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID? = nil
+    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil
   ) -> PaneContentRecord? {
     let targetTabID = tabID ?? selectedTabID
     guard tabs.contains(where: { $0.id == targetTabID }) else {
       return nil
     }
-    return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
+    return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID, paneID: paneID)
   }
 
   public func reserveLocalTerminalPaneContent(
@@ -364,11 +364,11 @@ extension WorkspaceTabStore {
 
   private func makeSSHTerminalPaneContent(
     launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID
+    in tabID: WorkspaceTabID, paneID: PaneContentID?
   ) -> PaneContentRecord {
     let sshContext = SSHTerminalPaneContext(launchIdentity: launchIdentity)
     return PaneContentRecord(
-      id: nextFreshPaneContentID(),
+      id: paneID ?? nextFreshPaneContentID(),
       displayIndex: nextPaneDisplayIndex(for: tabID),
       kind: .sshTerminal,
       terminalContext: nil,

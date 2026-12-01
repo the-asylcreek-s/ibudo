@@ -885,8 +885,11 @@ extension TerminalRuntimeRegistry {
     guard let generation = sshRemoteCapabilityGenerations.removeValue(forKey: paneContentID) else {
       return
     }
-    guard let runtime = sshRemoteCapabilityRuntime else { return }
-    let ended = runtime.end(paneContentID: paneContentID, generation: generation)
+    let current = SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation)
+    let ended = sshRemoteCapabilityRuntime?.end(paneContentID: paneContentID, generation: generation)
+      ?? SSHRemoteCapabilityReducer.reduce(current, event: .owningEnded(paneContentID: paneContentID, generation: generation))
+      ?? current
+    generation.markEnded()
     sshRemoteCapabilitySnapshots[paneContentID] = ended
     updateSSHStartupCapability(ended)
     sshRemoteCapabilityTransitionHandler?(paneContentID, ended)

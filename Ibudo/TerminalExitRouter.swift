@@ -110,6 +110,9 @@ final class TerminalExitRouter {
     paneContentID: PaneContentID, report: TerminalProcessExitReport,
     policy: TerminalLastPaneExitPolicy? = nil
   ) {
+    guard bootstrap.managedSSHPaneIDs(in: [paneContentID]).isEmpty,
+      registry.managedSSHResource(for: paneContentID) == nil
+    else { return }
     if let sessionPersistence, context(for: paneContentID)?.paneKind == .terminal {
       sessionPersistence.performReplayableTerminalExit(paneContentID) { [weak self] in
         self?.applyExit(paneContentID: paneContentID, report: report, policy: policy)
@@ -142,6 +145,30 @@ final class TerminalExitRouter {
       return
     }
 
+    applyExitPolicy(exitContext, report: report, policy: policy)
+  }
+
+  func handleManagedSSHExit(
+    _ paneID: PaneContentID, resource: ServerSSHConnectionResource,
+    policy: TerminalLastPaneExitPolicy? = nil
+  ) {
+    let isCurrent = { [weak bootstrap] in
+      bootstrap?.managedSSHRuntime?.isCurrentCleanExit(paneID, resource: resource) == true
+    }
+    let perform = { [weak self] in
+      guard let self, let exit = context(for: paneID) else { return }
+      applyExitPolicy(exit, report: .statusOnly(.exited(code: 0)), policy: policy)
+    }
+    if let sessionPersistence {
+      sessionPersistence.performReplayableTerminalExit(paneID, kind: .sshTerminal, isCurrent: isCurrent, perform: perform)
+    } else if isCurrent() {
+      perform()
+    }
+  }
+
+  private func applyExitPolicy(
+    _ exitContext: ExitContext, report: TerminalProcessExitReport, policy: TerminalLastPaneExitPolicy?
+  ) {
     if exitContext.paneCount > 1 {
       closeExitedPane(exitContext, report: report)
       return

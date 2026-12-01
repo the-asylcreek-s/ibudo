@@ -204,7 +204,8 @@ public final class TerminalRuntimeRegistry {
     _ paneContentID: PaneContentID,
     report: TerminalProcessExitReport
   ) -> Bool {
-    guard let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) else {
+    guard managedSSHResource(for: paneContentID) == nil,
+      let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) else {
       return false
     }
     return sshProcessLifecycleStore.apply(
@@ -222,6 +223,7 @@ public final class TerminalRuntimeRegistry {
       return
     }
     evidenceAdapter.sshProcessEvidenceHandler = { [weak self] paneContentID, generation, evidence in
+      guard self?.managedSSHResource(for: paneContentID) == nil else { return }
       self?.sshProcessLifecycleStore.apply(
         evidence,
         paneContentID: paneContentID,

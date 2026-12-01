@@ -125,9 +125,8 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 	}
 	ref := managedTerminalReference{ConnectionID: valid.Resource.ConnectionID, Generation: valid.Resource.Generation}
 	reply, err := resetHostCall(socket, &hello.Identity, "ssh.connections.read", ref)
-	var got sshConnectionSnapshot
-	if err != nil || json.Unmarshal(reply.Result, &got) != nil || got.Resource != valid.Resource || got.State != sshLost {
-		t.Fatalf("valid connection did not restore: %s, %v", reply.Result, err)
+	if reply.Error == nil || reply.Error.Code != "missing_connection" {
+		t.Fatalf("unreferenced connection was not pruned: %s, %v", reply.Result, err)
 	}
 	data, err = os.ReadFile(ledger)
 	if err != nil {
@@ -137,7 +136,7 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 	if err := json.Unmarshal(data, &rewritten); err != nil {
 		t.Fatal(err)
 	}
-	if len(rewritten) != 2 {
+	if len(rewritten) != 1 {
 		t.Fatalf("rewritten ledger: %s", data)
 	}
 	if e := rewritten[0]; e.ID != "ssh-invalid" || !e.Lost || !e.InvalidManaged || e.Managed != nil || e.ExitCode != nil {

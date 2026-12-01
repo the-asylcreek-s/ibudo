@@ -123,7 +123,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
     if let sshGit, method == "server.info" || method.hasPrefix("ssh.git.") {
       return try await sshGit.exchange(request, timeout: timeout)
     }
-    if let sshOwner, method == "server.info" || method.hasPrefix("ssh.") {
+    let waitsForSSH = method == "changes.wait"
+      && (call["payload"] as? [String: Any])?["domains"] as? [String] == ["sshConnections"]
+    if let sshOwner, method == "server.info" || method.hasPrefix("ssh.") || waitsForSSH {
       return try await sshOwner.exchange(request, timeout: timeout)
     }
     if method.hasPrefix("tools.") {

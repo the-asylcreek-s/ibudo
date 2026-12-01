@@ -319,6 +319,9 @@ public final class TerminalRuntimeBootstrap {
       workspaceTabMutationObserver: inputs.workspaceTabMutationObserver,
       focusPane: inputs.focusPane
     )
+    inputs.bootstrap.managedSSHRuntime?.handleCleanExit = { [weak terminalExitRouter] paneID, resource in
+      terminalExitRouter?.handleManagedSSHExit(paneID, resource: resource)
+    }
     inputs.registry.bindProcessExitHandler { [weak terminalExitRouter] paneContentID, report in
       terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
     }
@@ -401,6 +404,17 @@ public final class TerminalRuntimeBootstrap {
     }
   }
 
+  func connectCommittedSSHPane(_ pane: PaneContentRecord, in tabID: WorkspaceTabID) {
+    guard let managedSSHRuntime else { return }
+    prepare(pane, in: tabID)
+    Task { await managedSSHRuntime.connect(pane.id) }
+  }
+
+  func prepareSyncedPane(_ pane: PaneContentRecord, in tabID: WorkspaceTabID) {
+    guard pane.kind != .sshTerminal || managedSSHRuntime != nil else { return }
+    prepare(pane, in: tabID)
+  }
+
   func prepare(_ paneContent: PaneContentRecord, in workspaceTabID: WorkspaceTabID) {
     prepare(paneContent, in: workspaceTabID, isRestoredLaunch: false)
   }
@@ -469,7 +483,7 @@ public final class TerminalRuntimeBootstrap {
     }
     if let managedSSHRuntime {
       managedSSHRuntime.prepare(
-        paneContent, in: workspaceTabID, isRestored: isRestoredLaunch,
+        paneContent,
         configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
       return
     }
