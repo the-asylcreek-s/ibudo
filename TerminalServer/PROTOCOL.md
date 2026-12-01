@@ -440,6 +440,14 @@ A refused write leaves terminal state alone. Recovering or resubmitting the same
 exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
 replace behavior. Both modes return the same result and receipt shapes.
 
+An exit-driven replace from a forwarded viewer can carry `exitActivity`.
+The owner validates each outcome against an exited terminal removed by the
+committed layout. Only the direct owner GUI receives the outcomes. Its initial
+`read` returns `exitActivityCursor` without replaying earlier outcomes.
+Subsequent reads send that cursor as `afterExitActivity` and return committed
+outcomes after it. The owner GUI appends these to activity history. This queue
+is scoped to the server epoch and is independent of activity history itself.
+
 Session reads may include a `terminalMetadata` object keyed by ordinary terminal
 pane ID. Its optional `cwd` and `title` fields are accepted PTY reports. They live
 in the terminal ledger and are independent of the layout snapshot and revision.
@@ -687,7 +695,7 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 | Method | Payload | Result |
 | --- | --- | --- |
 | `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
-| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace the observed failed, lost, or disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer or still-live binding is returned as-is. When omitted, the owner uses the current saved profile revision. |
+| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace the observed failed, lost, or non-clean disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer, still-live, or cleanly exited binding is returned as-is. When omitted, the owner uses the current saved profile revision. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |

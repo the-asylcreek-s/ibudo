@@ -9,6 +9,32 @@ import IbudoTerminalRuntime
 import XCTest
 
 extension LiveSessionLayoutTests {
+  func testForwardedOrdinaryExitRecordsActivityOnlyOnOwner() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let transport = SessionPersistenceTransport(replies: [], sharedLayout: .layout(
+      "initial", ServerSessionSnapshot(rows: rows), resetCounter: 0))
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let owner = try await Fixture(forwarded: false, initialRows: rows, sharedTransport: transport)
+    let forwarded = try await Fixture(
+      forwarded: true, adapter: adapter, initialRows: rows, sharedTransport: transport)
+    adapter.emitProcessExit("pane-a", status: .exited(code: 0))
+    try await eventually {
+      forwarded.writer.revision != "initial" && owner.writer.revision == forwarded.writer.revision
+    }
+    let service = ServerSessionService(client: .init(transport: transport), identity: transport.identity)
+    let committed = try await service.read().value.snapshot
+    await transport.publishLayout(.layout("observed-again", committed, resetCounter: 0))
+    try await eventually { owner.writer.revision == "observed-again" }
+    try await owner.stop()
+    try await forwarded.stop()
+    func outcomes(_ fixture: Fixture) throws -> [String] {
+      try fixture.viewer.activityEventStore.recent(limit: 30).map(\.draft.eventType)
+        .filter { $0.hasPrefix("terminal.process_exit.") }
+    }
+    XCTAssertEqual(try outcomes(owner), ["terminal.process_exit.closed_pane"])
+    XCTAssertEqual(try outcomes(forwarded), [])
+  }
+
   func testQueuedReplacementExitReplaysAfterEarlierExit() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let fixture = try await Fixture(

@@ -866,8 +866,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     _ loaded: RemoteServersRuntime.LayoutLoad,
     adapter: TerminalRuntimeAdapter = RecordingClosePolicyTerminalRuntimeAdapter(),
     browserFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory(),
-    viewStateRoot: URL? = nil, replacing previous: ForwardedWorkspaceGraph? = nil,
-    managedSSHExitActivity: (any ActivityEventSink)? = nil
+    viewStateRoot: URL? = nil, replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws -> ForwardedWorkspaceGraph {
     return try ForwardedWorkspaceGraph(
       handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
@@ -875,7 +874,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       configuration: nil, trace: trace, adapter: adapter,
       onWriteFailure: { XCTFail("Layout write failed: \($0)") },
       onReconnect: {}, browserWebViewFactory: browserFactory,
-      paneContentIDGenerator: ids, managedSSHExitActivity: managedSSHExitActivity, replacing: previous)
+      paneContentIDGenerator: ids, replacing: previous)
   }
 
   private func makeViewStateRoot() -> URL {

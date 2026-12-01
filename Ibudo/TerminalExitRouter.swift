@@ -21,7 +21,6 @@ final class TerminalExitRouter {
   private let fallbackCWD: String
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: (any ActivityEventSink)?
-  private let managedSSHExitActivity: (any ActivityEventSink)?
   private let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   private let focusPane: PaneFocusHandler
   weak var sessionPersistence: SessionPersistenceCoordinator?
@@ -35,7 +34,6 @@ final class TerminalExitRouter {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     fallbackCWD: String = NSHomeDirectory(),
     activityEventStore: (any ActivityEventSink)? = nil,
-    managedSSHExitActivity: (any ActivityEventSink)? = nil,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -63,7 +61,6 @@ final class TerminalExitRouter {
     self.fallbackCWD = fallbackCWD
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
-    self.managedSSHExitActivity = managedSSHExitActivity
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.focusPane = focusPane
   }
@@ -200,7 +197,7 @@ final class TerminalExitRouter {
         reportedCWD: exitContext.reportedCWD,
         effectiveCWD: exitContext.effectiveCWD,
         processReport: report,
-        activityEventStore: exitContext.activityEventStore,
+        activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
       replaceExitedPane(exitContext, report: report)
@@ -225,7 +222,7 @@ final class TerminalExitRouter {
         effectiveCWD: exitContext.effectiveCWD,
         processReport: report,
         terminalPaneCount: terminalPaneIDs.count,
-        activityEventStore: exitContext.activityEventStore,
+        activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
       mutationNotification = WorkspaceTabStoreMutationNotification(
@@ -269,7 +266,7 @@ final class TerminalExitRouter {
             reportedCWD: exitContext.reportedCWD,
             effectiveCWD: exitContext.effectiveCWD,
             processReport: report,
-            activityEventStore: exitContext.activityEventStore,
+            activityEventStore: activityEventStore,
             runtimeTraceRecorder: runtimeTraceRecorder
           )
           workspaceTabMutationObserver?(
@@ -308,7 +305,7 @@ final class TerminalExitRouter {
         reportedCWD: exitContext.reportedCWD,
         effectiveCWD: exitContext.effectiveCWD,
         processReport: report,
-        activityEventStore: exitContext.activityEventStore,
+        activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
       if isSelected(ownerStore) {
@@ -363,7 +360,7 @@ final class TerminalExitRouter {
         effectiveCWD: exitContext.effectiveCWD,
         replacementPaneContentID: newPaneContentID,
         processReport: report,
-        activityEventStore: exitContext.activityEventStore,
+        activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
       guard let tab = ownerStore.tabs.first(where: { $0.id == exitContext.tabID }),
@@ -438,7 +435,6 @@ final class TerminalExitRouter {
         requestedCWD: pane.terminalContext?.requestedCWD,
         reportedCWD: pane.terminalContext?.reportedCWD,
         effectiveCWD: pane.terminalContext?.effectiveCWD,
-        activityEventStore: pane.kind == .sshTerminal ? managedSSHExitActivity ?? activityEventStore : activityEventStore,
         terminalPaneContentIDs: tab.paneContents
           .filter { $0.kind.isTerminalLike }
           .map(\.id)
@@ -540,7 +536,6 @@ final class TerminalExitRouter {
     let requestedCWD: String?
     let reportedCWD: String?
     let effectiveCWD: String?
-    let activityEventStore: (any ActivityEventSink)?
     let terminalPaneContentIDs: [PaneContentID]
   }
 }

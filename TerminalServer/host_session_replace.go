@@ -13,9 +13,70 @@ var errSessionConflict = errors.New("session_conflict")
 var errSessionRemovalMismatch = errors.New("session_removal_mismatch")
 
 type sessionReplaceRequest struct {
-	ExpectedSessionRevision string          `json:"expectedSessionRevision"`
-	Snapshot                sessionSnapshot `json:"snapshot"`
-	RemovedTerminalIDs      json.RawMessage `json:"removedTerminalIDs,omitempty"`
+	ExpectedSessionRevision string               `json:"expectedSessionRevision"`
+	Snapshot                sessionSnapshot      `json:"snapshot"`
+	RemovedTerminalIDs      json.RawMessage      `json:"removedTerminalIDs,omitempty"`
+	ExitActivity            []hostActivityRecord `json:"exitActivity,omitempty"`
+}
+
+type committedExitActivity struct {
+	revision uint64
+	records  []hostActivityRecord
+}
+
+// Requires owner.mu. Only exit outcomes for terminals removed by this commit can be forwarded.
+func (s *server) committedExitRecords(previous, next sessionSnapshot, records []hostActivityRecord) []hostActivityRecord {
+	if len(records) == 0 {
+		return nil
+	}
+	retained := make(map[string]bool, len(next.PaneTabs))
+	for _, pane := range next.PaneTabs {
+		retained[pane.ID] = true
+	}
+	removed := make(map[string]sessionPaneTab)
+	for _, pane := range previous.PaneTabs {
+		if !retained[pane.ID] {
+			removed[pane.ID] = pane
+		}
+	}
+	var committed []hostActivityRecord
+	seen := make(map[[2]string]bool)
+	for _, record := range records {
+		c := record.Context
+		if c.PaneID == nil || c.WorkspaceTabID == nil || c.PaneKind == nil {
+			continue
+		}
+		pane := removed[*c.PaneID]
+		key := [2]string{pane.ID, record.EventType}
+		if pane.ID == "" || pane.WorkspaceTabID != *c.WorkspaceTabID || pane.Kind != *c.PaneKind || seen[key] {
+			continue
+		}
+		switch record.EventType {
+		case "terminal.process_exit.closed_pane", "terminal.process_exit.closed_workspace_tab",
+			"terminal.process_exit.replaced_pane", "terminal.process_exit.preserved_last_workspace_tab":
+		default:
+			continue
+		}
+		switch pane.Kind {
+		case "terminal":
+			if s.exitContexts[pane.ID] == nil || record.Category != "terminal" {
+				continue
+			}
+		case "sshTerminal":
+			connection := s.sshConnectionForPaneLocked(pane.ID)
+			if connection == nil || !connection.snapshot.exitedCleanly() || record.Category != "ssh" {
+				continue
+			}
+		default:
+			continue
+		}
+		if !validOwnerActivityAppend(hostActivityAppend{hostActivityRecord: record, ProducerInstance: "session"}) {
+			continue
+		}
+		seen[key] = true
+		committed = append(committed, record)
+	}
+	return committed
 }
 
 func (r sessionReplaceRequest) expectedRemovals() (map[string]bool, bool) {

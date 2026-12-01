@@ -65,7 +65,6 @@ final class ForwardedWorkspaceGraph {
   private let focus = PaneKeyboardFocusState()
   private(set) var focusRevision: UInt64 = 0
   private let trace: RuntimeTraceRecorder
-  private let managedSSHExitActivity: (any ActivityEventSink)?
   private let lifecycle: WorkspaceTabTraceRecorder
   private let restoredWindow: RestoredSessionWindow?
   private let terminateDetachedTerminal: @MainActor (PaneContentID) -> Void
@@ -153,7 +152,6 @@ final class ForwardedWorkspaceGraph {
     bootstrap: terminalBootstrap, bonsplitSurfaceRegistry: surfaceRegistry,
     lastPaneExitPolicy: handshake.info.whenLastPaneExits ?? .default, runtimeTraceRecorder: trace,
     fallbackCWD: handshake.info.home,
-    managedSSHExitActivity: managedSSHExitActivity,
     paneOwnerProvider: { [workspaceStore] in workspaceStore.workspace(containingPaneContentID: $0)
     },
     selectedWorkspaceTabStoreProvider: { [workspaceStore] in workspaceStore.selectedTabStore },
@@ -202,7 +200,6 @@ final class ForwardedWorkspaceGraph {
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     paneContentIDGenerator: PaneContentIDGenerator = .uuid(), serverConnection: ServerConnection? = nil,
     clientDatabase: AppDatabase? = nil, composerRemovalQueue: ComposerCommentRemovalQueue? = nil,
-    managedSSHExitActivity: (any ActivityEventSink)? = nil,
     replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws {
     self.composerRemovalQueue = composerRemovalQueue
@@ -216,7 +213,6 @@ final class ForwardedWorkspaceGraph {
     }
     let home = handshake.info.home
     self.trace = trace
-    self.managedSSHExitActivity = managedSSHExitActivity
     self.onReconnect = onReconnect
     self.browserWebViewFactory = browserWebViewFactory
     browserSearchEngine = configuration?.config.browser.defaultSearchEngine ?? .default

@@ -48,7 +48,7 @@ enum TerminalActivityEventRecorder {
     activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    guard let activityEventStore else {
+    guard activityEventStore != nil || TerminalExitActivity.capturesForwarded else {
       return
     }
     recordProcessExit(
@@ -82,7 +82,7 @@ enum TerminalActivityEventRecorder {
     activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    guard let activityEventStore else {
+    guard activityEventStore != nil || TerminalExitActivity.capturesForwarded else {
       return
     }
     recordProcessExit(
@@ -116,7 +116,7 @@ enum TerminalActivityEventRecorder {
     activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    guard let activityEventStore else {
+    guard activityEventStore != nil || TerminalExitActivity.capturesForwarded else {
       return
     }
     recordProcessExit(
@@ -149,7 +149,7 @@ enum TerminalActivityEventRecorder {
     activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    guard let activityEventStore else {
+    guard activityEventStore != nil || TerminalExitActivity.capturesForwarded else {
       return
     }
     var metadata = processExitMetadata(
@@ -237,7 +237,7 @@ enum TerminalActivityEventRecorder {
     scopeType: ActivityEventScopeType,
     scopeID: String,
     metadata: [String: ActivityMetadataValue],
-    activityEventStore: any ActivityEventSink,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     TerminalExitActivity.record {
@@ -281,10 +281,10 @@ enum TerminalActivityEventRecorder {
     recovery: RecoveryKind?,
     context: ActivityEventContext,
     metadata: [String: ActivityMetadataValue],
-    activityEventStore: any ActivityEventSink,
+    activityEventStore: (any ActivityEventSink)?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    let span = runtimeTraceRecorder?.startSpan(
+    let span = activityEventStore == nil ? nil : runtimeTraceRecorder?.startSpan(
       name: eventType,
       category: .paneLifecycle,
       attributes: traceAttributes(
@@ -309,6 +309,8 @@ enum TerminalActivityEventRecorder {
       traceID: span?.context.traceID,
       spanID: span?.context.spanID
     )
+    if TerminalExitActivity.captureForwarded(draft) { return }
+    guard let activityEventStore else { return }
     if let error = ActivityLaunchRecorder.append(
       draft,
       store: activityEventStore,
@@ -461,9 +463,23 @@ enum TerminalActivityEventRecorder {
 final class TerminalExitActivity {
   @TaskLocal private static var current: TerminalExitActivity?
   private var records: [() -> Void] = []
+  private let isForwarded: Bool
+  private(set) var forwardedDrafts: [ActivityEventDraft] = []
+
+  init(isForwarded: Bool) {
+    self.isForwarded = isForwarded
+  }
+
+  static var capturesForwarded: Bool { current?.isForwarded == true }
+
+  static func captureForwarded(_ draft: ActivityEventDraft) -> Bool {
+    guard let current, current.isForwarded else { return false }
+    current.forwardedDrafts.append(draft)
+    return true
+  }
 
   static func record(_ record: @escaping () -> Void) {
-    if let current { current.records.append(record) } else { record() }
+    if let current, !current.isForwarded { current.records.append(record) } else { record() }
   }
 
   func capture(_ perform: () -> Void) {
@@ -472,6 +488,7 @@ final class TerminalExitActivity {
 
   func reset() {
     records.removeAll()
+    forwardedDrafts.removeAll()
   }
 
   func complete(_ result: Result<Void, Error>) {

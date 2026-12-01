@@ -36,7 +36,9 @@ enum SessionLayoutObserver {
           try Task.checkCancellation()
           guard isCurrent(), let previousRevision = coordinator?.observedLayoutRevision else { return }
 
-          let read = try await service.read()
+          let read = try await service.read(
+            afterExitActivity: coordinator?.serverSessionPersistence?.exitActivityCursor,
+            exitActivityEpoch: cursor.identity.epoch)
           try Task.checkCancellation()
           guard isCurrent(), let coordinator else { return }
           guard let nextLineage = read.value.lineage,
@@ -47,6 +49,7 @@ enum SessionLayoutObserver {
             read.value, previousRevision: previousRevision, isCurrent: isCurrent, install: install
           ) {
             applyMetadata(read.value.terminalMetadata ?? [:])
+            coordinator.serverSessionPersistence?.acceptExitActivity(read.value)
             cursor = read.cursor
             currentLineage = nextLineage
           }
@@ -126,6 +129,10 @@ extension IbudoRuntime {
     projection: WorkspaceTabActionContextProjection, defaultTerminalCWD: String,
     isCurrent: @escaping @MainActor () -> Bool = { true }
   ) {
+    sessionPersistenceCoordinator?.serverSessionPersistence?.recordCommittedExitActivity = { [weak self] draft in
+      guard let self else { return }
+      _ = ActivityLaunchRecorder.append(draft, store: activityEventStore, runtimeTraceRecorder: runtimeTraceRecorder)
+    }
     sessionPersistenceCoordinator?.observeLayout(
       loaded: loaded, isCurrent: isCurrent,
       applyMetadata: { [weak self] in self?.terminalMetadataCoordinator.applyServerMetadata($0) },

@@ -30,6 +30,7 @@ final class ServerSessionPersistence {
 
   private struct Action {
     let retry: Retry?
+    let exitActivity: TerminalExitActivity?
     let complete: @MainActor (Result<Void, Error>) -> Void
   }
 
@@ -54,6 +55,8 @@ final class ServerSessionPersistence {
   // Runtime captures can normalize rows on restore. Compare incoming reads to the committed rows.
   private var sharedBaseline: SessionRowSnapshot?
   private var observedSharedRows: SessionRowSnapshot?
+  private(set) var exitActivityCursor: UInt64?
+  var recordCommittedExitActivity: ((ActivityEventDraft) -> Void)?
   private var committedOrdinaryIDs: Set<String>?
   private var preparedOrdinaryIDs: Set<String> = []
   private var intendedRemovals: Set<String> = []
@@ -109,7 +112,7 @@ final class ServerSessionPersistence {
 
   var canObserveLayout: Bool { !failed && !suspended && !finishing }
 
-  private var isForwarded: Bool {
+  var isForwarded: Bool {
     if case .forwarded = owner { return true }
     return false
   }
@@ -195,6 +198,7 @@ final class ServerSessionPersistence {
   @discardableResult
   func enqueue(
     _ snapshot: SessionRowSnapshot, retry: Retry? = nil,
+    exitActivity: TerminalExitActivity? = nil,
     complete: @escaping @MainActor (Result<Void, Error>) -> Void
   ) -> Bool {
     guard !failed, !resetting, !finishing else {
@@ -209,7 +213,9 @@ final class ServerSessionPersistence {
     }
     // The newer capture covers every caller waiting on the superseded pending capture.
     pending = Write(
-      snapshot: snapshot, actions: (pending?.actions ?? []) + [Action(retry: retry, complete: complete)])
+      snapshot: snapshot, actions: (pending?.actions ?? []) + [
+        Action(retry: retry, exitActivity: exitActivity, complete: complete),
+      ])
     startWorker()
     return true
   }
@@ -226,6 +232,9 @@ final class ServerSessionPersistence {
       canObserveLayout, observation == nil
     else { return }
     terminalMetadata = loaded.value.terminalMetadata ?? [:]
+    if !isForwarded, exitActivityCursor == nil {
+      exitActivityCursor = loaded.value.exitActivityCursor
+    }
     applyMetadata(terminalMetadata)
     observedSharedRows = try? SessionViewStateRows.sharedContent(
       loaded.value.snapshot.storageRows, stripsProgramMetadata: usesServerTerminalMetadata)
@@ -417,7 +426,7 @@ final class ServerSessionPersistence {
     while !failed, !suspended, !settlingForObservation, !resetting, let write = pending {
       pending = nil
       do {
-        try await replace(write.snapshot)
+        try await replace(write.snapshot, actions: write.actions)
         write.complete(.success(()))
       } catch ServerServiceError.remote("session_conflict", _) where recoverLayout != nil {
         do {
@@ -488,7 +497,7 @@ final class ServerSessionPersistence {
       }
       if let replayedSnapshot {
         do {
-          try await replace(replayedSnapshot)
+          try await replace(replayedSnapshot, actions: actions)
         } catch ServerServiceError.remote("session_conflict", _) {
           guard let recoverLayout else { throw CancellationError() }
           let latest = try await recoverLayout()
@@ -515,7 +524,13 @@ final class ServerSessionPersistence {
     }
   }
 
-  private func replace(_ snapshot: SessionRowSnapshot) async throws {
+  func acceptExitActivity(_ read: ServerSessionService.ReadResult) {
+    guard !isForwarded, let cursor = read.exitActivityCursor else { return }
+    exitActivityCursor = cursor
+    read.committedExitActivity.forEach { recordCommittedExitActivity?($0) }
+  }
+
+  private func replace(_ snapshot: SessionRowSnapshot, actions: [Action]) async throws {
     // Only the legacy path falls back to captured rows if it cannot strip view state.
     let stripped: SessionRowSnapshot?
     if service.supportsLiveLayout {
@@ -549,7 +564,8 @@ final class ServerSessionPersistence {
       removedIDs = nil
     }
     let reply = try await service.replace(
-      ServerSessionSnapshot(rows: rows), expectedRevision: revision, removedTerminalIDs: removedIDs)
+      ServerSessionSnapshot(rows: rows), expectedRevision: revision, removedTerminalIDs: removedIDs,
+      exitActivity: actions.flatMap { $0.exitActivity?.forwardedDrafts ?? [] })
     guard !suspended else { throw ServerServiceError.disconnected }
     revision = reply.sessionRevision
     updateFileSearchMembership(rows)
