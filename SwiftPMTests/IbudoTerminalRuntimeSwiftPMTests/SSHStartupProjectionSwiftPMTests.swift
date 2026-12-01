@@ -29,6 +29,8 @@ struct SSHStartupProjectionSwiftPMTests {
         .running(.startingServices)),
       ("connected", ",\"helper\":{\(readyHelper)}", .ready),
       ("connected", ",\"helper\":{\(readyHelper),\"cwd\":{\(cwd)}}", .ready),
+      ("failed", "", .stopped(.connectionFailed)),
+      ("lost", "", .stopped(.connectionLost)),
     ]
     for (state, helper, expected) in phases {
       let snapshot = try JSONDecoder().decode(

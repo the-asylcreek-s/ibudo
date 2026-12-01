@@ -14,6 +14,8 @@ public enum SSHStartupStage: Int, Sendable, Equatable, CaseIterable {
 
 public enum SSHStartupFailure: Sendable, Equatable {
   case connectionFailed
+  /// The owning server restarted, which ended a session that had been running.
+  case connectionLost
   case connectionEnded
   case connectionCancelled
   case remoteServicesUnavailable(SSHRemoteCapabilityDiagnostic?)
@@ -103,7 +105,8 @@ public struct SSHStartupProgress: Sendable, Equatable {
       case nil, "bootstrapping": phase = .running(.startingServices)
       default: phase = .stopped(.remoteServicesDegraded(nil))
       }
-    case .failed, .lost: phase = .stopped(.connectionFailed)
+    case .failed: phase = .stopped(.connectionFailed)
+    case .lost: phase = .stopped(.connectionLost)
     case .disconnecting, .disconnected: phase = .stopped(.connectionEnded)
     }
     completedStages = managedMilestones.dropLast().map(Self.stage(for:))
@@ -152,13 +155,15 @@ public struct SSHStartupProgress: Sendable, Equatable {
       self.capabilityGeneration == capabilityGeneration
     else { return }
     switch phase {
-    case .stopped(.connectionFailed), .stopped(.connectionEnded), .stopped(.connectionCancelled):
+    case .stopped(.connectionFailed), .stopped(.connectionLost), .stopped(.connectionEnded),
+      .stopped(.connectionCancelled):
       return
     default: break
     }
     if case .stopped = phase {
       if case .stopped(let reason) = event,
-        reason == .connectionFailed || reason == .connectionEnded || reason == .connectionCancelled
+        reason == .connectionFailed || reason == .connectionLost || reason == .connectionEnded
+          || reason == .connectionCancelled
       {
         phase = .stopped(reason)
         settledAt = settledAt ?? now

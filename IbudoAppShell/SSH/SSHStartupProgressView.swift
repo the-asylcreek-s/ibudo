@@ -85,7 +85,8 @@ public struct SSHStartupProgressView: View {
   private var connectionIsOver: Bool {
     if let progress, progress.isManaged { return progress.canReconnect }
     return switch progress?.phase {
-    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionCancelled): true
+    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionLost),
+      .stopped(.connectionCancelled): true
     default: false
     }
   }
@@ -124,6 +125,8 @@ public struct SSHStartupProgressView: View {
       "No current directory report is available. Check the terminal for prompts that may need attention."
     case .stopped(.connectionFailed):
       "SSH could not start. Review the connection settings and terminal output."
+    case .stopped(.connectionLost):
+      "The Ibudo server restarted and this SSH session ended."
     case .stopped(.connectionEnded), .stopped(.connectionCancelled):
       "This SSH connection has ended."
     case .stopped:
@@ -179,6 +182,7 @@ extension SSHStartupFailure {
   fileprivate var title: String {
     switch self {
     case .connectionFailed: "Connection failed"
+    case .connectionLost: "Connection lost"
     case .connectionEnded: "Connection ended"
     case .connectionCancelled: "Connection cancelled"
     case .remoteServicesUnavailable(.deadline), .remoteServicesDegraded(.deadline):

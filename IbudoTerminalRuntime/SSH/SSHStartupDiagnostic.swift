@@ -50,6 +50,7 @@ public enum SSHStartupDiagnosticReason: String, CaseIterable, Sendable {
   case directoryTrackingCleared = "directory_tracking_cleared"
   case activationTimeout = "activation_timeout"
   case connectionFailed = "connection_failed"
+  case connectionLost = "connection_lost"
   case connectionEnded = "connection_ended"
   case connectionCancelled = "connection_cancelled"
   case remoteServicesUnavailable = "remote_services_unavailable"
@@ -72,6 +73,7 @@ public enum SSHStartupDiagnosticReason: String, CaseIterable, Sendable {
     case .directoryTrackingCleared: self = .directoryTrackingCleared
     case .activationDeadline: self = .activationTimeout
     case .stopped(.connectionFailed): self = .connectionFailed
+    case .stopped(.connectionLost): self = .connectionLost
     case .stopped(.connectionEnded): self = .connectionEnded
     case .stopped(.connectionCancelled): self = .connectionCancelled
     case .stopped(.remoteServicesUnavailable): self = .remoteServicesUnavailable
