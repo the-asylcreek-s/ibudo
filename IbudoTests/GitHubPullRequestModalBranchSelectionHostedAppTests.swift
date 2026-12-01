@@ -68,6 +68,36 @@ final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
     XCTAssertTrue(state.value.reviewerHandles.isEmpty)
   }
 
+  func testDefaultLabelLoadsOnceTheLoadingSheetFinishes() async throws {
+    struct RepositoryNotLoaded: Error {}
+    var repositoryLoaded = false
+    let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
+      .unavailable(ActionUnavailable(reason: "Not submitted.", diagnosticCode: "test"))
+    })
+    let presentation = GitHubCreatePullRequestFormPresentation(
+      repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main")
+    let task = Task {
+      await coordinator.presentCreate(
+        GitHubCreateModalRequest(
+          targetID: "target", formID: "form", context: githubModalContext(),
+          presentation: presentation, isLoading: true,
+          searchMetadata: { _, _ in
+            guard repositoryLoaded else { throw RepositoryNotLoaded() }
+            return [GitHubCreateMetadataOption(value: "enhancement", displayName: "enhancement")]
+          }))
+    }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    repositoryLoaded = true
+    XCTAssertTrue(coordinator.updateCreate(formID: "form", presentation: presentation))
+    try await waitForGitHubModal {
+      coordinator.createStateForTesting?.selectedLabels.map { $0.value } == ["enhancement"]
+    }
+    coordinator.cancelForTesting()
+    _ = await task.value
+    coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
   func testPostFailureRevalidationPreservesSubmissionFeedback() async throws {
     let validationGate = GitHubCreateModalGate()
     var revalidationCount = 0

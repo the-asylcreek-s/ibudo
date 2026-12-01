@@ -427,7 +427,10 @@ public struct GitHubCreatePullRequestFormView: View {
         return true
       }
     }
-    .task { await loadDefaultLabel() }
+    // Label search needs the repository the sheet loads, so the default label waits for it.
+    .task(id: state.isLoading) {
+      if !state.isLoading { await loadDefaultLabel() }
+    }
     .onChange(of: swiftUIFocusedField) { _, field in
       if let field { focusedField = field }
     }
