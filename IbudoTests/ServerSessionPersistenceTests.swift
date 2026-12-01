@@ -572,6 +572,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
   private(set) var sharedCommitCount = 0
+  private var holdsSharedReplaces = false
+
+  func holdSharedReplaces() { holdsSharedReplaces = true }
+  func releaseSharedReplaces() { holdsSharedReplaces = false }
 
   func shareLayout(_ snapshot: ServerSessionSnapshot, revision: String) {
     replies.removeAll()
@@ -784,6 +788,9 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         resetTerminals: body["resetTerminals"] as? [String],
         snapshot: snapshot, includeLineage: body["includeLineage"] as? Bool,
         removedTerminalIDs: body["removedTerminalIDs"] as? [String]))
+      while holdsSharedReplaces, exchange.method == "replace" {
+        try await Task.sleep(for: .milliseconds(10))
+      }
       if (pauseFirstSubmit && submissions.count == 1) || nextPausedSubmitMethod == exchange.method {
         nextPausedSubmitMethod = nil
         await withCheckedContinuation {

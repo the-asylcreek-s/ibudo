@@ -612,8 +612,10 @@ final class SessionPersistenceCoordinator {
   }
 
   func performReplayableTerminalExit(
-    _ paneID: PaneContentID, perform: @escaping () -> Void
+    _ paneID: PaneContentID, kind: PaneKind = .terminal,
+    isCurrent: @escaping () -> Bool = { true }, perform: @escaping () -> Void
   ) {
+    guard isCurrent() else { return }
     guard let serverSessionPersistence else {
       perform()
       return
@@ -623,7 +625,7 @@ final class SessionPersistenceCoordinator {
       prepare: {},
       shouldPerform: { rows, _ in
         activity.reset()
-        return rows.storageRows.paneTabs.contains { $0.id == paneID.rawValue && $0.kind == "terminal" }
+        return isCurrent() && rows.paneTabs.contains { $0.id == paneID.rawValue && $0.kind == kind.rawValue }
       },
       perform: { [weak self] in
         guard let self else { throw CancellationError() }

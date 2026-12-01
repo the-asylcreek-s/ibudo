@@ -110,6 +110,13 @@ final class ManagedSSHConnectionRuntime {
     viewers[paneID]?.bindingTimedOut == true && !connecting.contains(paneID)
   }
 
+  func isCurrentCleanExit(_ paneID: PaneContentID, resource: ServerSSHConnectionResource) -> Bool {
+    guard let snapshot = connections[paneID], snapshot.exitedCleanly, snapshot.resource == resource,
+      let context = currentPane(paneID)?.sshTerminalContext
+    else { return false }
+    return !context.closePending && context.serverResource == resource
+  }
+
   private func observe() {
     guard observation == nil, !viewers.isEmpty else { return }
     observation = Task { [weak self, service] in
@@ -207,7 +214,11 @@ final class ManagedSSHConnectionRuntime {
     workspace.tabStore.updateSSHTerminalProcessState(snapshot.processState, for: paneID)
     publish(paneID, tabID: tabID)
     if snapshot.exitedCleanly {
-      handleCleanExit?(paneID, resource)
+      // Preparation can run during layout install. Let it finish before drafting an exit.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, isCurrentCleanExit(paneID, resource: resource) else { return }
+        handleCleanExit?(paneID, resource)
+      }
     }
     if snapshot.helper?.state == "ready" {
       Task { await registry.refreshManagedSSHTools(for: paneID) }

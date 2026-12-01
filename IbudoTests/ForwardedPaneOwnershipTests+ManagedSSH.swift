@@ -128,6 +128,14 @@ extension ForwardedPaneOwnershipTests {
     try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0)
   }
 
+  func testManagedSSHCleanExitReplaysOverConcurrentRename() async throws {
+    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0, conflictOnExit: true)
+  }
+
+  func testManagedSSHCleanExitRecordsOnlyTheCommittedActivity() async throws {
+    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0, checkExitActivity: true)
+  }
+
   func testSyncedSSHRowAwaitsBindingWithoutReconnectFlash() async throws {
     try await verifySyncedManagedSSH(ownerActs: true, waitForBinding: true)
   }
@@ -138,14 +146,17 @@ extension ForwardedPaneOwnershipTests {
 
   private func verifySyncedManagedSSH(
     ownerActs: Bool, checkReconnect: Bool = false, earlyExit: Int32? = nil,
-    waitForBinding: Bool = false, coalesced: Bool = false
+    waitForBinding: Bool = false, coalesced: Bool = false,
+    conflictOnExit: Bool = false, checkExitActivity: Bool = false
   ) async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, listsProfiles: true, reportsCWD: true)
     let loaded = try await load(owner)
     let forwardedAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let graph = try makeGraph(loaded, adapter: forwardedAdapter)
+    let database = try StorageTestFixture.migratedDatabase()
+    let exitActivity = ActivityEventStore(database: database)
+    let graph = try makeGraph(loaded, adapter: forwardedAdapter, managedSSHExitActivity: exitActivity)
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
@@ -157,7 +168,7 @@ extension ForwardedPaneOwnershipTests {
                                           owner: .local(clientDatabase: nil))
     let local = try RuntimeLaunchBootstrap.runtime(
       localServer: LocalServerService(socketPath: "/fixture/managed-ssh.sock", client: client),
-      filesServices: .localFixture, configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      filesServices: .localFixture, configuration: nil, database: database, activityEventStore: exitActivity,
       sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       sshService: ServerSSHService(client: client),
       sshCurrentProfileRead: { try await ServerSSHService(client: client).profile(id: $0) },
@@ -222,18 +233,16 @@ extension ForwardedPaneOwnershipTests {
       forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
       localAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
       XCTAssertEqual(contexts().count, 2)
-      await owner.publishSSH(
-        state: earlyExit == 0 ? "disconnected" : "failed", milestones: [], exitCode: Int(earlyExit))
       if earlyExit == 0 {
-        try await wait("both views remove the clean exit") {
-          let commits = await owner.layout.sharedCommitCount
-          return contexts().isEmpty && commits == 2
-        }
+        try await verifyCleanManagedSSHExit(
+          pane: pane.id, owner: owner, session: session, local: local, writer: writer, graph: graph,
+          activity: exitActivity, conflict: conflictOnExit, checkActivity: checkExitActivity)
         forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
         localAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
         let saved = await owner.layout.sharedCommitCount
         XCTAssertEqual(saved, 2, "One creation and one clean exit")
       } else {
+        await owner.publishSSH(state: "failed", milestones: [], exitCode: Int(earlyExit))
         try await expect(.stopped(.connectionFailed), true)
       }
       return
@@ -308,4 +317,53 @@ extension ForwardedPaneOwnershipTests {
     XCTAssertEqual(attempts, 2)
   }
 
+  private func verifyCleanManagedSSHExit(
+    pane: PaneContentID, owner: OwnerPaneService, session: ServerSessionService, local: IbudoRuntime,
+    writer: ServerSessionPersistence, graph: ForwardedWorkspaceGraph, activity: ActivityEventStore,
+    conflict: Bool, checkActivity: Bool
+  ) async throws {
+    func outcomes() throws -> [String] {
+      try activity.recent(limit: 30).filter { $0.draft.context.paneID == pane }
+        .map(\.draft.eventType).filter { $0.hasPrefix("terminal.process_exit.") }
+    }
+    if conflict || checkActivity {
+      await owner.layout.holdSharedReplaces()
+    }
+    await owner.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
+    if conflict || checkActivity {
+      do {
+        try await wait("both apps submit their exit drafts") {
+          await owner.layout.submissions.filter { $0.method == "replace" }.count == 3
+        }
+        if checkActivity { XCTAssertEqual(try outcomes(), []) }
+        if conflict {
+          let shared = try await session.read().value.snapshot.storageRows
+          let peer = try makeLocal(shared)
+          XCTAssertEqual(peer.workspaceTabStore.renameTab("tab-b", title: "Concurrent rename"), .renamed("tab-b"))
+          let windowID = try XCTUnwrap(shared.windows.first?.id)
+          let rows = try SessionSnapshotProjection().snapshot(
+            from: peer.workspaceStore, selectedWindowID: windowID, now: shared.updatedAt)
+          await owner.layout.publishLayout(.layout("peer-rename", .init(rows: rows), resetCounter: 0))
+        }
+      } catch {
+        await owner.layout.releaseSharedReplaces()
+        throw error
+      }
+      await owner.layout.releaseSharedReplaces()
+    }
+    let stores = [local.workspaceTabStore, graph.workspaceStore.selectedTabStore]
+    try await wait("one clean exit commits and both apps converge") {
+      let commits = await owner.layout.sharedCommitCount
+      return commits == 2 && writer.revision == graph.sessionWriter.revision
+        && stores.allSatisfy { !$0.tabs.flatMap(\.paneContents).contains { $0.id == pane } }
+    }
+    let final = try await session.read()
+    XCTAssertFalse(final.value.snapshot.paneTabs.contains { $0.id == pane.rawValue })
+    if conflict {
+      XCTAssertTrue(stores.allSatisfy { $0.tabs.first { $0.id == "tab-b" }?.effectiveTitle == "Concurrent rename" })
+      let revisions = await owner.layout.submissions.filter { $0.method == "replace" }.compactMap(\.revision)
+      XCTAssertTrue(revisions.contains("peer-rename"), "The exit must replay on the winning revision")
+    }
+    if checkActivity { XCTAssertEqual(try outcomes(), ["terminal.process_exit.closed_pane"]) }
+  }
 }

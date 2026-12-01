@@ -375,7 +375,8 @@ final class IbudoRuntime {
   ) {
     let terminalReference = TerminalToolRuntimeReference()
     self.localServer = localServer
-    remoteServers = RemoteServersRuntime(client: localServer.client, displayedFlag: remoteDisplayed)
+    remoteServers = RemoteServersRuntime(
+      client: localServer.client, displayedFlag: remoteDisplayed, managedSSHExitActivity: activityEventStore)
     self.configuration = configuration
     self.database = database
     self.activityEventStore = activityEventStore
