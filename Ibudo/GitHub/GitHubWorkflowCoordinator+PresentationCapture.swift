@@ -16,7 +16,6 @@ extension GitHubWorkflowCoordinator {
       localHeadObjectID: target.localHeadObjectID,
       workingTreeDirty: target.workingTreeDirty,
       publishedUpstream: target.publishedUpstream,
-      createPresentationOptions: createPresentationOptions[target.localRepositoryID] ?? [:],
       mergeAuthority: pullRequest.flatMap { mergeAuthorities[target.localRepositoryID]?[$0.id] },
       checks: pullRequest.flatMap { repository.checks[$0.id]?.value })
   }
@@ -43,63 +42,5 @@ extension GitHubWorkflowCoordinator {
         }
       }
     }
-    await captureCreatePresentationState(
-      targetID: targetID, target: target, repositoryID: repository.id)
-  }
-
-  func captureCreatePresentationState(
-    targetID: String, target: Target, repositoryID: GitHubRepositoryID
-  ) async {
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        await self.captureCreatePresentationState(targetID: targetID, target: target, repositoryID: repositoryID)
-      }
-    }
-    guard isCurrentRepositoryTarget(targetID, target: target),
-      let model = await repositoryStore.model(for: target.localRepositoryID),
-      let fullRef = target.localFullRef,
-      let localHead = target.localHeadObjectID, let metadata = model.metadata.value
-    else {
-      createPresentationOptions[target.localRepositoryID] = [:]
-      return
-    }
-    let remotes =
-      (try? await trackedRead {
-        try await self.resolveCreateRemotes(
-          target.localRepositoryID, fullRef, repositoryID.host)
-      }) ?? [:]
-    let divergence = branchDivergence[target.workspaceTabID] ?? (0, 0)
-    var options: [String: CreatePresentationOption] = [:]
-    for (name, remote) in remotes {
-      guard
-        let liveHead = try? await trackedRead({
-          try await self.observeCreateHead(
-            WorkflowCreateRemoteSelection(remote: remote, headFullRef: fullRef))
-        })
-      else { continue }
-      let upstream: GitHubCreateUpstreamObservation?
-      if target.publishedUpstream?.remoteName == name,
-        let published = target.publishedUpstream,
-        let objectID = remote.objectID
-      {
-        upstream = GitHubCreateUpstreamObservation(
-          remoteName: name, repositoryID: remote.repositoryID,
-          remoteTrackingFullRef: published.remoteTrackingFullRef,
-          objectID: objectID, ahead: divergence.ahead, behind: divergence.behind)
-      } else {
-        upstream = nil
-      }
-      guard
-        let input = try? GitHubCreatePolicyInput(
-          localRepositoryID: target.localRepositoryID,
-          contextGeneration: target.contextGeneration, localFullRef: fullRef,
-          localHeadObjectID: localHead, baseRepositoryID: repositoryID,
-          baseRefName: metadata.defaultBranch, headRepositoryID: remote.repositoryID,
-          headFullRef: fullRef, existingPullRequest: false, upstream: upstream,
-          selectedRemote: upstream == nil ? remote : nil)
-      else { continue }
-      options[name] = CreatePresentationOption(input: input, liveHead: liveHead)
-    }
-    createPresentationOptions[target.localRepositoryID] = options
   }
 }

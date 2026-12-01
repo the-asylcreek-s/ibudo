@@ -192,10 +192,6 @@ final class IbudoRuntime {
       try await GitHubService(executor: gitHubHTTPExecutor).createHeadObservation(
         repository: selection.remote.repositoryID, fullRef: selection.headFullRef)
     },
-    resolveCreateRemotes: { [gitCommandRunner] repositoryID, headFullRef, host in
-      try await GitHubCreateRemoteResolver(runner: gitCommandRunner).resolve(
-        localRepositoryID: repositoryID, headFullRef: headFullRef, host: host)
-    },
     resolveMergeAuthority: { [gitHubHTTPExecutor] repository, number in
       try await GitHubService(executor: gitHubHTTPExecutor).mergeAuthority(
         repository: repository, number: number)

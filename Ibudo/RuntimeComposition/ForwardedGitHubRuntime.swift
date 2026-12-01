@@ -45,7 +45,6 @@ final class ForwardedGitHubRuntime {
       return GitHubRemoteBackend(server: server, binding: binding, forwardedGitHub: service)
     }
     let service = GitHubService()
-    let allowsCreate = Self.allows("github.create_pull_request", methods: methods)
     let reference = GitHubWorkflowExecutorReference()
     let workflow = GitHubWorkflowCoordinator(
       repositoryStore: assembly.repositoryStore, focusedRepoStore: store,
@@ -56,11 +55,6 @@ final class ForwardedGitHubRuntime {
       observeCreateHead: {
         try await service.forwardedHead(
           fullRef: $0.headFullRef, remote: $0.remote.remoteName, expected: $0.remote.repositoryID)
-      },
-      resolveCreateRemotes: { repositoryID, fullRef, host in
-        guard allowsCreate else { return [:] }
-        return try await GitHubCreateRemoteResolver().resolve(
-          localRepositoryID: repositoryID, headFullRef: fullRef, host: host)
       },
       resolveMergeAuthority: { try await service.mergeAuthority(repository: $0, number: $1) },
       ownerMutation: owner, forwardedMethods: methods, executorReference: reference,

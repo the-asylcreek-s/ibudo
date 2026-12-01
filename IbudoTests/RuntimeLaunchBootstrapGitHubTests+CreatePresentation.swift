@@ -29,7 +29,7 @@ private struct CreatePresentationFixture {
 
 extension RuntimeLaunchBootstrapGitHubTests {
   func testCreatePresentationOpensBareThenLoadsRemotesAndSuggestion() async throws {
-    try await withCreatePresentationFixture(syncedRemotes: true) { fixture in
+    try await withCreatePresentationFixture { fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
       while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
       let state = try XCTUnwrap(fixture.state)
@@ -57,7 +57,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   func testCreatePresentationOpensBeforeRemotesAreResolved() async throws {
-    try await withCreatePresentationFixture(syncedRemotes: false, pausesRemoteListing: true) {
+    try await withCreatePresentationFixture(pausesRemoteListing: true) {
       fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
       while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
@@ -84,7 +84,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   func testCreatePresentationShowsLoadFailureWhenNoDefaultBaseExists() async throws {
-    try await withCreatePresentationFixture(syncedRemotes: false, hasRemoteBranch: false) {
+    try await withCreatePresentationFixture(hasRemoteBranch: false) {
       fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
       while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
@@ -98,7 +98,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   func testCreatePresentationReportsMissingBranchesAfterOpeningWithoutResolvingRemotes() async throws {
-    try await withCreatePresentationFixture(syncedRemotes: false, hasBranches: false) { fixture in
+    try await withCreatePresentationFixture(hasBranches: false) { fixture in
       fixture.production.createBranchWait = .milliseconds(100)
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
       while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
@@ -116,7 +116,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   private func withCreatePresentationFixture(
-    syncedRemotes: Bool, pausesRemoteListing: Bool = false, hasBranches: Bool = true,
+    pausesRemoteListing: Bool = false, hasBranches: Bool = true,
     hasRemoteBranch: Bool = true,
     _ body: @MainActor (CreatePresentationFixture) async throws -> Void
   ) async throws {
@@ -143,24 +143,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
       host: "github.com", nameWithOwner: "owner/repository")
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: nil)
-    var options: [String: GitHubWorkflowCoordinator.CreatePresentationOption] = [:]
-    if syncedRemotes {
-      let remote = GitHubCreateRemoteObservation(
-        remoteName: "team", repositoryID: repositoryID,
-        remoteTrackingFullRef: "refs/remotes/team/main", objectID: nil)
-      options["team"] = .init(
-        input: try GitHubCreatePolicyInput(
-          localRepositoryID: prepared.binding.localRepositoryID,
-          contextGeneration: prepared.binding.contextGeneration,
-          localFullRef: prepared.query.localFullRef,
-          localHeadObjectID: prepared.query.localHeadObjectID,
-          baseRepositoryID: repositoryID, baseRefName: "main",
-          headRepositoryID: repositoryID, headFullRef: prepared.query.head.fullRef,
-          existingPullRequest: false, upstream: nil, selectedRemote: remote),
-        liveHead: try GitHubCreateHeadObservation(
-          repositoryID: repositoryID, fullRef: prepared.query.head.fullRef,
-          objectID: nil, ownerKind: .user, ownerLogin: "owner"))
-    }
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: prepared.binding, currentQuery: nil, pullRequest: nil,
       createCapability: .requiresPublishedHeadSelection(
@@ -173,7 +155,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       workspaceTabID: prepared.context.workspaceTabID,
       localFullRef: prepared.query.localFullRef,
       localHeadObjectID: prepared.query.localHeadObjectID,
-      publishedUpstream: nil, createPresentationOptions: options)
+      publishedUpstream: nil)
     let gitRunner = GitHubPresentationRefreshGitRunner(
       fullRef: prepared.query.localFullRef, objectID: prepared.query.localHeadObjectID,
       pausesRemoteListing: pausesRemoteListing)

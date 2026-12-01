@@ -115,7 +115,6 @@ extension GitHubWorkflowCoordinator {
     let localHeadObjectID: GitObjectID?
     let workingTreeDirty: Bool
     let publishedUpstream: GitHubPublishedUpstream?
-    let createPresentationOptions: [String: CreatePresentationOption]
     let mergeAuthority: GitHubPullRequestMergeAuthority?
     let checks: GitHubCheckSummary?
 
@@ -130,7 +129,6 @@ extension GitHubWorkflowCoordinator {
       localHeadObjectID: GitObjectID? = nil,
       workingTreeDirty: Bool = false,
       publishedUpstream: GitHubPublishedUpstream? = nil,
-      createPresentationOptions: [String: CreatePresentationOption] = [:],
       mergeAuthority: GitHubPullRequestMergeAuthority? = nil,
       checks: GitHubCheckSummary? = nil
     ) {
@@ -144,15 +142,9 @@ extension GitHubWorkflowCoordinator {
       self.localHeadObjectID = localHeadObjectID
       self.workingTreeDirty = workingTreeDirty
       self.publishedUpstream = publishedUpstream
-      self.createPresentationOptions = createPresentationOptions
       self.mergeAuthority = mergeAuthority
       self.checks = checks
     }
-  }
-
-  struct CreatePresentationOption: Equatable, Sendable {
-    let input: GitHubCreatePolicyInput
-    let liveHead: GitHubCreateHeadObservation
   }
 
   struct WorkflowPresentationInvocation: Sendable {
@@ -319,9 +311,6 @@ extension GitHubWorkflowCoordinator {
     @Sendable (GitRepositoryID, GitHubPublishedUpstream) async throws -> GitHubHeadRefIdentity
   typealias ObserveCreateHead =
     @Sendable (WorkflowCreateRemoteSelection) async throws -> GitHubCreateHeadObservation
-  typealias ResolveCreateRemotes =
-    @Sendable (GitRepositoryID, String, String) async throws ->
-    [String: GitHubCreateRemoteObservation]
   typealias ResolveMergeAuthority =
     @Sendable (GitHubResolvedRepository, Int) async throws ->
     GitHubPullRequestMergeAuthority

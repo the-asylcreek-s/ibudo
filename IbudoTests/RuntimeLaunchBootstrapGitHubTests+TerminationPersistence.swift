@@ -604,7 +604,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(finalDisposition, .ordinary)
     let kinds = await runner.snapshot()
     XCTAssertEqual(Set(kinds.prefix(2)), [.pullRequestDetail, .checks])
-    XCTAssertEqual(Array(kinds.dropFirst(2)), [.repository, .list, .head])
+    XCTAssertEqual(Array(kinds.dropFirst(2)), [.repository, .list])
     let reconciledActivity = try XCTUnwrap(
       second.activityEventStore.recent(
         limit: 10, filter: ActivityEventFilter(category: .github)

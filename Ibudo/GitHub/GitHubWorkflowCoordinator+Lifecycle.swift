@@ -5,10 +5,6 @@ import IbudoCore
 extension GitHubWorkflowCoordinator {
   func captureLocalContext(_ context: GitFocusedRepoContext) -> String {
     let localIdentity = Self.localIdentity(context.snapshot)
-    branchDivergence[context.workspaceTabID] = (
-      context.snapshot?.branch.aheadCount ?? 0,
-      context.snapshot?.branch.behindCount ?? 0
-    )
     var invalidateCurrent = false
     if let existingID = localTargets[context.workspaceTabID],
       let existing = targets[existingID],
