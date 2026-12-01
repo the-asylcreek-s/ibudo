@@ -90,7 +90,7 @@ final class ManagedSSHConnectionRuntime {
 
   func reconnect(_ paneID: PaneContentID) async -> Bool {
     guard let owner, let context = currentPane(paneID)?.sshTerminalContext,
-      connections[paneID].map({ $0.isDown && !$0.exitedCleanly }) ?? (viewers[paneID]?.bindingTimedOut == true),
+      connections[paneID].map({ $0.isDown && !$0.exitedCleanly }) ?? bindingIsMissing(for: paneID),
       case .profile(let profileID, _, _) = context.launchIdentity,
       reconnecting.insert(paneID).inserted
     else { return false }
@@ -104,6 +104,10 @@ final class ManagedSSHConnectionRuntime {
     } catch {
       return false
     }
+  }
+
+  private func bindingIsMissing(for paneID: PaneContentID) -> Bool {
+    viewers[paneID]?.bindingTimedOut == true && !connecting.contains(paneID)
   }
 
   private func observe() {
@@ -169,7 +173,7 @@ final class ManagedSSHConnectionRuntime {
         }
       }
       if workspace.tabStore.updateManagedSSHBindingState(
-        viewer.bindingTimedOut ? .missing : .awaiting, for: paneID)
+        bindingIsMissing(for: paneID) ? .missing : .awaiting, for: paneID)
       {
         publish(paneID, tabID: tabID)
       }
