@@ -7,6 +7,7 @@ public enum SSHFileUploadCollisionPolicy: String, Codable, Sendable, CaseIterabl
 public enum SSHFileUploadError: Error, Sendable, Equatable {
   case sourceUnavailable, sourceNotRegular, sourceChanged
   case invalidDestination, staleDestination, helperUnavailable, staleSession
+  case connectionEnded, reconnectFailed
   case sameFile, destinationUnavailable, writeFailed, checksumMismatch
   case protocolFailure, idleTimeout, cancelled, unconfirmed
   case remote(String)

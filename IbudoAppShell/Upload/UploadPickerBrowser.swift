@@ -76,6 +76,11 @@ public final class UploadPickerBrowser {
     }
   }
 
+  /// Replaces the loading message while the endpoint's home is still being resolved.
+  public func showProgress(_ message: String) {
+    if error != nil { error = message }
+  }
+
   public func load(_ path: String) {
     let request = UUID()
     let generation = generation

@@ -130,10 +130,13 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
         id: origin.endpoint, label: pane.title, disabledReason: "This SSH session is unavailable."))
     }
     let endpoints = CopyPickerEndpoints(options)
+    var showProgress: @MainActor (UploadPickerSide, String) -> Void = { _, _ in }
     let model = UploadPickerModel(
       originWindowID: originWindowID, endpoints: endpoints,
       home: { side, endpoint in
-        try await transport.home(side, endpoint: endpoint, profileID: endpoints[endpoint]?.profileID)
+        try await transport.home(
+          side, endpoint: endpoint, profileID: endpoints[endpoint]?.profileID,
+          progress: { showProgress(side, $0) })
       },
       list: { try await transport.list($0, endpoint: $1, path: $2) },
       resetSources: { await transport.reset() },
@@ -142,6 +145,9 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
         try await transport.copy(
           entry, attempt: attempt, policy: policy, progress: progress, finalizing: finalizing)
       })
+    showProgress = { [weak model] side, message in
+      (side == .source ? model?.source : model?.target)?.showProgress(message)
+    }
     model.observation = { [weak self] in self?.observation?($0) }
     return model
   }

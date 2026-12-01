@@ -310,7 +310,7 @@ actor OwnerPaneService: ServerServiceTransport {
         simulatedClose = false
         connectionState = holdReconnectProgress ? "accepted" : "connected"
         milestones = ["connecting"]
-        result = try createSSHConnection(paneID: paneID, operationID: nil)
+        result = try createSSHConnection(paneID: paneID, operationID: nil, replacing: true)
       case "ssh.retry_remote_helper":
         let resource = try knownConnection(payload)
         helperRetries += 1
@@ -448,14 +448,18 @@ actor OwnerPaneService: ServerServiceTransport {
     }
   }
 
-  private func createSSHConnection(paneID: String, operationID: String?) throws -> [String: Any] {
+  /// The first connection of a pane starts as the static one unless it replaces a persisted connection.
+  private func createSSHConnection(
+    paneID: String, operationID: String?, replacing: Bool = false
+  ) throws -> [String: Any] {
     connected += 1
     sshRevision += 1
     lastLaunchAttemptAt = Date()
-    let connectionID = connected == 1 ? Self.connectionID : UUID().uuidString
+    let isStatic = connected == 1 && !(replacing && readyHelper)
+    let connectionID = isStatic ? Self.connectionID : UUID().uuidString
     let created = ServerSSHConnectionResource(
       owner: identity, connectionID: connectionID,
-      generation: connected == 1 ? Self.generation : UUID().uuidString,
+      generation: isStatic ? Self.generation : UUID().uuidString,
       terminalID: "ssh-\(connectionID)", profileID: Self.profileID.uuidString,
       profileRevision: 1, operationID: operationID)
     connection = created

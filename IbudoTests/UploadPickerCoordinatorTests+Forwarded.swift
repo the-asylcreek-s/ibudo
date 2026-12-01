@@ -393,6 +393,81 @@ extension UploadPickerCoordinatorTests {
     await coordinator.shutdown()
   }
 
+  func testRetryingAnEndedManagedSSHPaneReconnectsAndFollowsTheNewConnection() async throws {
+    let (mac, _, ssh) = try await makeSSHOwner("mac")
+    defer { mac.retire() }
+    let before = try await observeEndedPane(of: mac, owner: ssh)
+    let inventory = mac.managedSSHCopyInventory
+    let (coordinator, parent, model) = try await presentHosts([], localSSH: inventory)
+    defer { parent.orderOut(nil) }
+    let pane = CopyPickerEndpoint.remote("ssh-copy-pane")
+    // The ended pane is offered like any other, with no "unavailable" wording.
+    XCTAssertNil(model.endpoints.disabledReason(for: pane, asSource: false))
+    let folder = try makeCopyFolder()
+    try hostBytes.write(to: folder.appendingPathComponent("file.bin"))
+    model.source.navigate(folder.path)
+
+    // Opening the pane only reports the ended connection.
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.error != "Loading home…" }
+    XCTAssertEqual(model.target.error, SSHFileUploadError.connectionEnded.uploadPickerMessage)
+    let connectsAfterLooking = await ssh.connected
+    XCTAssertEqual(connectsAfterLooking, 0)
+
+    // Retry reconnects through the pane's Reconnect and follows the replacement connection.
+    model.chooseDestination(pane)
+    XCTAssertEqual(model.target.error, "Loading home…")
+    try await selectFile(in: model, from: folder.path, to: "/ssh-home")
+    XCTAssertNil(model.target.error)
+    XCTAssertTrue(model.canUpload)
+    XCTAssertNil(model.pairDisabledReason)
+    let connects = await ssh.connected
+    XCTAssertEqual(connects, 1)
+    let after = try await inventory.endpoints()
+    XCTAssertEqual(after.count, 1)
+    XCTAssertNotEqual(after.first?.resource.generation, before.resource.generation)
+    await coordinator.shutdown()
+  }
+
+  func testRetryingAfterAFailedReconnectShowsTheFailureAndKeepsRetrying() async throws {
+    let (mac, _, ssh) = try await makeSSHOwner("mac")
+    defer { mac.retire() }
+    _ = try await observeEndedPane(of: mac, owner: ssh)
+    await ssh.setMissingReconnectProfile(true)
+    let (coordinator, parent, model) = try await presentHosts([], localSSH: mac.managedSSHCopyInventory)
+    defer { parent.orderOut(nil) }
+    let pane = CopyPickerEndpoint.remote("ssh-copy-pane")
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.error != "Loading home…" }
+
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.error != "Loading home…" && model.target.error != "Reconnecting…" }
+    XCTAssertEqual(model.target.error, SSHFileUploadError.reconnectFailed.uploadPickerMessage)
+    XCTAssertFalse(model.canUpload)
+
+    await ssh.setMissingReconnectProfile(false)
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.children["/ssh-home"] != nil }
+    XCTAssertNil(model.target.error)
+    await coordinator.shutdown()
+  }
+
+  /// A pane whose connection failed, as the owner reports it and the pane's Reconnect needs it.
+  private func observeEndedPane(
+    of graph: ForwardedWorkspaceGraph, owner: OwnerPaneService
+  ) async throws -> ManagedSSHCopyInventory.Endpoint {
+    graph.isDisplayed = true
+    _ = graph.selectedSurface()
+    let listed = try await graph.managedSSHCopyInventory.endpoints()
+    let before = try XCTUnwrap(listed.first)
+    await owner.publishSSH(state: "failed", milestones: [])
+    try await waitUntil {
+      graph.workspaceStore.workspaces.flatMap(\.tabStore.tabs).flatMap(\.paneContents)
+        .first { $0.kind == .sshTerminal }?.sshTerminalContext?.processState == .launchFailed
+    }
+    return before
+  }
+
   func testInvokingCopyOnForwardedSSHDefaultsToThatSessionAndFolder() async throws {
     let (x, _, _) = try await makeSSHOwner("x")
     defer { x.retire() }

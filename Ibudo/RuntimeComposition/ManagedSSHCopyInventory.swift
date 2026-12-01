@@ -19,6 +19,11 @@ struct ManagedSSHCopyInventory {
   let workspaceStore: WorkspaceStore
   var owner: ServerIdentity? = nil
   var isCurrent: @MainActor @Sendable () -> Bool
+  /// The pane's own Reconnect action (false when it declines or fails), or nil when none can run now.
+  var reconnect: (@MainActor @Sendable (PaneContentID) async -> Bool)? = nil
+
+  private static let settlePolls = 40
+  private static let settleInterval = Duration.milliseconds(500)
 
   func endpoints() async throws -> [Endpoint] {
     try validateOwner()
@@ -29,7 +34,10 @@ struct ManagedSSHCopyInventory {
     let listing = try await service.connections()
     try validateOwner()
     var endpoints: [Endpoint] = []
-    for snapshot in listing.value where snapshot.resource.owner == owner && Self.isLive(snapshot) {
+    for snapshot in listing.value
+    where snapshot.resource.owner == owner
+      && (Self.isLive(snapshot) || (reconnect != nil && Self.isReconnectable(snapshot)))
+    {
       guard let paneID = snapshot.paneID.map({ PaneContentID($0) }),
         let context = Self.managedContext(for: paneID, in: workspaceStore)
       else { continue }
@@ -40,6 +48,35 @@ struct ManagedSSHCopyInventory {
     return endpoints.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
   }
 
+  private func liveSnapshot(_ paneID: PaneContentID) async throws -> ServerSSHConnectionSnapshot? {
+    let owner = try await currentOwner()
+    let listing = try await service.connections()
+    try validateOwner()
+    return listing.value.first {
+      $0.paneID == paneID.rawValue && $0.resource.owner == owner && Self.isLive($0)
+    }
+  }
+
+  /// Reconnects the pane as its Reconnect button does, then waits for the new connection to be bound to
+  /// the pane and its helper to settle, so the caller does not capture the connection it replaces.
+  private func reconnected(
+    _ paneID: PaneContentID, onReconnect: @MainActor () -> Void
+  ) async throws -> ServerSSHConnectionSnapshot {
+    onReconnect()
+    let started = await reconnect?(paneID) ?? false
+    var snapshot = try await liveSnapshot(paneID)
+    var polls = 0
+    while started, let current = snapshot, polls < Self.settlePolls,
+      !Self.isSettled(current, in: workspaceStore, paneID: paneID)
+    {
+      polls += 1
+      try await Task.sleep(for: Self.settleInterval)
+      snapshot = try await liveSnapshot(paneID)
+    }
+    guard let snapshot else { throw SSHFileUploadError.reconnectFailed }
+    return snapshot
+  }
+
   func matches(_ paneID: PaneContentID, profileID: UUID) -> Bool {
     guard isCurrent(),
       case .profile(let id, _, _) = Self.managedContext(for: paneID, in: workspaceStore)?.launchIdentity
@@ -47,17 +84,20 @@ struct ManagedSSHCopyInventory {
     return id == profileID
   }
 
+  /// `onReconnect` lets a pane whose connection is down reconnect (after calling it); without it that is
+  /// reported as ended, so merely looking at the pane never starts a connection.
   func capture(
-    _ paneID: PaneContentID, expected: ServerSSHConnectionResource? = nil
+    _ paneID: PaneContentID, onReconnect: (@MainActor () -> Void)? = nil
   ) async throws -> SSHManagedCopyEndpoint {
-    let owner = try await currentOwner()
-    let listing = try await service.connections()
-    try validateOwner()
-    guard let context = Self.managedContext(for: paneID, in: workspaceStore),
-      let snapshot = listing.value.first(where: { $0.paneID == paneID.rawValue }),
-      snapshot.resource.owner == owner, expected == nil || snapshot.resource == expected,
-      Self.isLive(snapshot)
+    guard let context = Self.managedContext(for: paneID, in: workspaceStore)
     else { throw SSHFileUploadError.staleSession }
+    let snapshot: ServerSSHConnectionSnapshot
+    if let live = try await liveSnapshot(paneID) {
+      snapshot = live
+    } else {
+      guard let onReconnect else { throw SSHFileUploadError.connectionEnded }
+      snapshot = try await reconnected(paneID, onReconnect: onReconnect)
+    }
     let resource = snapshot.resource
     guard let sessionID = Self.readySession(snapshot) else {
       // Choosing a pane's files asks the owner to restart a helper that gave up; it ignores the request while one is starting.
@@ -118,6 +158,19 @@ struct ManagedSSHCopyInventory {
     return context.serverResource.map { $0 == resource } ?? true
   }
 
+  /// A failed or lost connection the pane's Reconnect can replace; a clean exit closes the pane instead.
+  private static func isReconnectable(_ snapshot: ServerSSHConnectionSnapshot) -> Bool {
+    !snapshot.closed && snapshot.isDown && !snapshot.exitedCleanly
+  }
+
+  private static func isSettled(
+    _ snapshot: ServerSSHConnectionSnapshot, in store: WorkspaceStore, paneID: PaneContentID
+  ) -> Bool {
+    guard references(snapshot.resource, for: paneID, in: store) else { return false }
+    return readySession(snapshot) != nil
+      || (snapshot.state == .connected && snapshot.helper?.state == "unavailable")
+  }
+
   private static func isLive(_ snapshot: ServerSSHConnectionSnapshot) -> Bool {
     guard !snapshot.closed else { return false }
     switch snapshot.state {
@@ -139,15 +192,20 @@ extension IbudoRuntime {
   var managedSSHCopyInventory: ManagedSSHCopyInventory {
     ManagedSSHCopyInventory(
       service: ServerSSHService(client: localServer.client), workspaceStore: workspaceStore,
-      isCurrent: { [weak self] in self != nil })
+      isCurrent: { [weak self] in self != nil },
+      reconnect: { [weak self] in await self?.terminalRuntimeBootstrap.reconnectSSHPane($0) ?? false })
   }
 }
 
 extension ForwardedWorkspaceGraph {
   var managedSSHCopyInventory: ManagedSSHCopyInventory {
-    ManagedSSHCopyInventory(
+    var inventory = ManagedSSHCopyInventory(
       service: managedSSHService, workspaceStore: workspaceStore, owner: handshake.cursor.identity,
       isCurrent: { [weak self] in self?.servicesAvailable == true })
+    if isDisplayed, servicesAvailable, handshake.info.methods.contains("ssh.reconnect") {
+      inventory.reconnect = { [weak self] in await self?.terminalBootstrap.reconnectSSHPane($0) ?? false }
+    }
+    return inventory
   }
 }
 
