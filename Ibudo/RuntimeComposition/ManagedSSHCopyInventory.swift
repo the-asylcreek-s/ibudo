@@ -60,6 +60,8 @@ struct ManagedSSHCopyInventory {
     else { throw SSHFileUploadError.staleSession }
     let resource = snapshot.resource
     guard let sessionID = Self.readySession(snapshot) else {
+      // Choosing a pane's files asks the owner to restart a helper that gave up; it ignores the request while one is starting.
+      try? await service.retryRemoteHelper(resource)
       throw SSHFileUploadError.helperUnavailable
     }
     let ownerIsCurrent = isCurrent
