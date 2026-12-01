@@ -425,7 +425,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .repositoryUnresolved: "GitHub repository could not be resolved."
     case .repositoryAmbiguous: "Choose a default repository with gh repo set-default."
     case .authenticationRequired: "GitHub authentication is required."
-    case .remoteUnavailable: "Pull requests are unavailable for remote Git contexts."
+    case .remoteUnavailable: "Can't reach this repository's Git session. Reconnect to load pull requests."
     }
   }
 

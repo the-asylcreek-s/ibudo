@@ -299,7 +299,7 @@ extension GitPanelViewTests {
       (.repositoryUnresolved, "GitHub repository could not be resolved."),
       (.repositoryAmbiguous, "Choose a default repository with gh repo set-default."),
       (.authenticationRequired, "GitHub authentication is required."),
-      (.remoteUnavailable, "Pull requests are unavailable for remote Git contexts."),
+      (.remoteUnavailable, "Can't reach this repository's Git session. Reconnect to load pull requests."),
     ]
     for (access, expected) in cases {
       let model = GitPanelPullRequestModel(
