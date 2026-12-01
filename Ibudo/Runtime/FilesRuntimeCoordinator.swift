@@ -114,11 +114,7 @@ final class FilesRuntimeCoordinator {
       needsFilePreviewReconcile = false
       let watchReconcile = pendingFilePreviewWatchReconcile
       pendingFilePreviewWatchReconcile = .none
-      await filePreviewRuntimeStore.reconcile(
-        workspaces: workspaceStore.workspaces.map {
-          FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
-        }
-      )
+      await filePreviewRuntimeStore.reconcile(workspaceStore: workspaceStore)
       switch watchReconcile {
       case .none:
         break

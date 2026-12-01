@@ -46,6 +46,45 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(graph.files.previews.model(for: paneID))
   }
 
+  func testRestoredOwnerSSHPreviewLoadsWhenItsTabBecomesVisible() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(
+      reportsCWD: true, previewRoot: "/repo", initialOtherTab: true)
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let client = ServerServiceClient(transport: owner)
+    let snapshot = try await ServerSessionService(client: client, identity: owner.identity).read().value
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    defer { runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
+    let store = runtime.workspaceTabStore
+    XCTAssertEqual(store.selectedTabID, "initial-tab")
+    runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: store)
+    try await waitForFiles {
+      runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+    await runtime.reconcileFilePreviewRuntimes()
+    let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: "ssh-preview"))
+    XCTAssertEqual(model.state, .idle)
+
+    let selectTab = ActionRequest(
+      id: "workspace_tab.select", payload: ["workspace_tab_id": .string("files-tab")])
+    XCTAssertEqual(
+      runtime.terminalToolRuntimeCoordinator.dispatchObservedAction(
+        selectTab, context: runtime.currentActionContextSnapshot()),
+      .succeeded(ActionDispatchReceipt(actionID: selectTab.id)))
+    try await waitForFiles { model.hasLoadedContent }
+    guard case .text(let contents) = model.content else {
+      return XCTFail("Restored SSH preview did not load when its tab became visible")
+    }
+    XCTAssertEqual(contents.text, "owner preview")
+  }
+
   func testForwardedFilesRetriesTheOwnersHelperWithoutReconnecting() async throws {
     let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true)
     let (_, graph) = try await makeRuntime(

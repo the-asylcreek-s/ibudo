@@ -651,7 +651,7 @@ extension ForwardedFilesOwnershipTests {
 
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
-    snippetTitle: String? = nil, previewRoot: String? = nil
+    snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false
   ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
@@ -672,20 +672,25 @@ extension ForwardedFilesOwnershipTests {
           sourcePaneContentID: pane, launchIdentity: context.launchIdentity,
           rootPath: root, path: root + "/notes.txt"))))
     }
+    let initialTab: WorkspaceTabID = "initial-tab"
+    let initialPane: PaneContentID = "initial-pane"
     let rows = try SessionRestoreFixture.rows(
-      selectedTabID: tab,
+      selectedTabID: initialOtherTab ? initialTab : tab,
       tabs: [SessionRestoreFixture.tabPayload(
-        id: tab, focusedPaneID: otherSplit ? "other-terminal" : pane)],
+        id: tab, focusedPaneID: otherSplit ? "other-terminal" : pane)]
+        + (initialOtherTab ? [SessionRestoreFixture.tabPayload(id: initialTab, focusedPaneID: initialPane)] : []),
       panes: [
         SessionRestoreFixture.panePayload(
           id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context),
       ] + (otherSplit ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : [])
-        + [preview].compactMap { $0 },
+        + [preview].compactMap { $0 }
+        + (initialOtherTab ? [SessionRestoreFixture.panePayload(id: initialPane, tabID: initialTab)] : []),
       layouts: [
         SessionRestoreFixture.layoutPayload(
           tabID: tab, paneIDs: (otherSplit ? ["other-terminal", pane] : [pane]) + (preview == nil ? [] : [previewID]),
           slotIDs: (otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]) + (preview == nil ? [] : ["preview-slot"])),
-      ])
+      ] + (initialOtherTab ? [SessionRestoreFixture.layoutPayload(
+        tabID: initialTab, paneIDs: [initialPane], slotIDs: ["initial-slot"])] : []))
     let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows))]

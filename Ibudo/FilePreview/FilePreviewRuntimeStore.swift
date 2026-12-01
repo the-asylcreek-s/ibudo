@@ -67,6 +67,17 @@ final class FilePreviewRuntimeStore {
     models.removeAll()
   }
 
+  func reconcile(workspaceStore: WorkspaceStore) async {
+    await reconcile(
+      workspaces: workspaceStore.workspaces.map {
+        FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+      },
+      reloadInterrupted: true,
+      canLoadRemotePreview: { paneID in
+        workspaceStore.selectedWorkspace?.tabStore.selectedTab?.isPaneVisible(paneID) == true
+      })
+  }
+
   func reconcile(
     workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
     canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
