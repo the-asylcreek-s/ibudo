@@ -15,6 +15,7 @@ struct GitHubCreateModalRequest: Sendable {
   let formID: String
   let context: ActionContextSnapshot
   let presentation: GitHubCreatePullRequestFormPresentation
+  let isLoading: Bool
   let didPresent: @MainActor @Sendable () -> Void
   let revalidate:
     @MainActor @Sendable (
@@ -27,6 +28,7 @@ struct GitHubCreateModalRequest: Sendable {
   init(
     targetID: String, formID: String, context: ActionContextSnapshot,
     presentation: GitHubCreatePullRequestFormPresentation,
+    isLoading: Bool = false,
     didPresent: @escaping @MainActor @Sendable () -> Void = {},
     revalidate:
       @escaping @MainActor @Sendable (
@@ -43,6 +45,7 @@ struct GitHubCreateModalRequest: Sendable {
     self.formID = formID
     self.context = context
     self.presentation = presentation
+    self.isLoading = isLoading
     self.didPresent = didPresent
     self.revalidate = revalidate
     self.searchMetadata = searchMetadata
@@ -199,6 +202,25 @@ final class GitHubModalCoordinator: NSObject {
   func revalidateCreate(formID: String) {
     guard createRequest?.formID == formID else { return }
     createSelectionDidChange()
+  }
+
+  func updateCreate(
+    formID: String, presentation: GitHubCreatePullRequestFormPresentation
+  ) -> Bool {
+    guard createRequest?.formID == formID, continuation != nil,
+      let state = createStateForTesting
+    else { return false }
+    state.finishLoading(presentation)
+    return true
+  }
+
+  func failCreateLoading(formID: String, message: String) {
+    guard createRequest?.formID == formID, continuation != nil else { return }
+    createStateForTesting?.failLoading(message)
+    // Nothing is left to validate or submit after a failed load.
+    submissionIsTerminal = true
+    createSelectionIsValid = false
+    updateCreateCanSubmit()
   }
 
   func updateMerge(
@@ -483,6 +505,11 @@ final class GitHubModalCoordinator: NSObject {
 
   private func revalidateCreateSelection(preservingFeedback: Bool) {
     guard let request = createRequest, !submissionIsTerminal else { return }
+    guard createStateForTesting?.isLoading != true else {
+      createSelectionIsValid = false
+      updateCreateCanSubmit()
+      return
+    }
     createValidationTask?.cancel()
     createValidationGeneration += 1
     let generation = createValidationGeneration

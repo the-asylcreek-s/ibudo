@@ -74,8 +74,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   struct CreateSession {
     let targetID: String
     let authority: GitHubWorkflowCoordinator.WorkflowAuthority
-    let choices: GitHubCreateBranchChoices
-    let remoteRepositories: [String: GitHubRepositoryID]
+    var choices: GitHubCreateBranchChoices
+    var remoteRepositories: [String: GitHubRepositoryID]
     var validation: CreateValidation?
     var ownerRetry = false
   }

@@ -628,6 +628,7 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests.swift
           - TerminalContextInvalidationRuntimeTests.swift
           - RuntimeLaunchBootstrapGitHubTests.swift
+          - RuntimeLaunchBootstrapGitHubTests+CreatePresentation.swift
           - RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
           - RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
           - RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
@@ -964,6 +965,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+CreatePresentation.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
