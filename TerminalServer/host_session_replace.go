@@ -59,7 +59,7 @@ func (s *server) matchesSessionRemovals(previous, next sessionSnapshot, expected
 }
 
 // The session lock stays held through retirement, excluding connect and replay.
-func (s *server) removedSSHBindingsLocked(previous, next []sessionPaneTab) []managedTerminalReference {
+func (s *server) retireRemovedSSHBindingsLocked(previous, next []sessionPaneTab) []managedTerminalReference {
 	retained := make(map[string]bool, len(next))
 	for _, pane := range next {
 		retained[pane.ID] = pane.Kind == "sshTerminal"
@@ -68,6 +68,8 @@ func (s *server) removedSSHBindingsLocked(previous, next []sessionPaneTab) []man
 	for _, pane := range previous {
 		if pane.Kind == "sshTerminal" && !retained[pane.ID] {
 			if c := s.sshConnectionForPaneLocked(pane.ID); c != nil {
+				// Fence an accepted launch before releasing the owner lock.
+				c.snapshot.Closed = true
 				r := c.snapshot.Resource
 				removed = append(removed, managedTerminalReference{r.ConnectionID, r.Generation})
 			}

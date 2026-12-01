@@ -261,9 +261,9 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if h.owner != nil {
 			switch {
 			case replacement != nil:
-				removedSSH = h.owner.removedSSHBindingsLocked(snapshot.PaneTabs, replacement.Snapshot.PaneTabs)
+				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, replacement.Snapshot.PaneTabs)
 			case reset != nil:
-				removedSSH = h.owner.removedSSHBindingsLocked(snapshot.PaneTabs, nil)
+				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, nil)
 			}
 		}
 		for id := range removedIDs {

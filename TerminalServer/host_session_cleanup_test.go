@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -248,5 +249,61 @@ func TestSSHSessionRemovalRetiresBinding(t *testing.T) {
 	}
 	if !snapshot.Closed || len(s.listSSHConnections().Connections) != 0 {
 		t.Fatal("committed removal left an open binding")
+	}
+}
+
+func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
+	s, _, _ := sessionCleanupFixture(t)
+	sessionSQL(t, s.host, "INSERT INTO session_pane_tabs VALUES ('pending', 'tab', 4, 'sshTerminal', '{}', 'now')")
+	before := sessionRead(t, s.host)
+	next := before.Snapshot
+	next.PaneTabs = next.PaneTabs[:1]
+
+	active := testSSHConnectionSnapshot()
+	active.PaneID, active.State = "ssh-pane", sshConnected
+	cleanup := make(chan struct{})
+	pending := testSSHConnectionSnapshot()
+	pending.PaneID, pending.State = "pending", sshAccepted
+	pending.Resource.ConnectionID = "aaaaaaaa-2222-3333-4444-555555555555"
+	pending.Resource.TerminalID = "ssh-pending"
+	connection := &sshConnection{snapshot: pending}
+	s.sshConnections = map[string]*sshConnection{
+		active.Resource.ConnectionID:  {snapshot: active, pasteCleanupDone: cleanup},
+		pending.Resource.ConnectionID: connection,
+	}
+	request := sessionReplaceRequest{ExpectedSessionRevision: before.SessionRevision, Snapshot: next}
+	input, _ := json.Marshal(request)
+	replaced := make(chan string, 1)
+	go func() {
+		_, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), io.Discard, "")
+		replaced <- code
+	}()
+	defer func() {
+		close(cleanup)
+		if code := <-replaced; code != "" {
+			t.Error(code)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		var count int
+		err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+			return db.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = 'pending'").Scan(&count)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.launchSSHConnection(connection, 80, 24)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pending.State == sshStarting || pending.State == sshAuthenticating || pending.State == sshFailed ||
+		s.terminals[pending.Resource.TerminalID] != nil {
+		t.Fatalf("launch ran after commit: %s", pending.State)
 	}
 }

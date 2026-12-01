@@ -180,7 +180,7 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c.snapshot.State != sshAccepted {
+	if c.snapshot.Closed || c.snapshot.State != sshAccepted {
 		return
 	}
 	c.snapshot.State = sshStarting
