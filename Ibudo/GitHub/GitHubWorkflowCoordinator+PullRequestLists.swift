@@ -231,7 +231,8 @@ extension GitHubWorkflowCoordinator {
         targetID: targetID, target: target),
       !Task.isCancelled
     else { return false }
-    return await refreshCurrentAuthority(targetID: targetID, target: prepared, binding: binding) != nil
+    return await refreshCurrentAuthority(
+      targetID: targetID, target: prepared, binding: binding, skipIfPending: true) != nil
   }
 
   func preparePullRequestListTarget(
@@ -290,11 +291,12 @@ extension GitHubWorkflowCoordinator {
   }
 
   func refreshCurrentAuthority(
-    targetID: String, target: Target, binding: GitHubRepositoryBinding
+    targetID: String, target: Target, binding: GitHubRepositoryBinding, skipIfPending: Bool = false
   ) async -> Target? {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        await self.refreshCurrentAuthority(targetID: targetID, target: target, binding: binding)
+        await self.refreshCurrentAuthority(
+          targetID: targetID, target: target, binding: binding, skipIfPending: skipIfPending)
       }
     }
     guard let upstream = target.publishedUpstream else { return target }
@@ -313,7 +315,8 @@ extension GitHubWorkflowCoordinator {
     }
     guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target),
       (try? await trackedRead {
-        await self.repositoryStore.refreshCurrent(binding: binding, query: query)
+        await self.repositoryStore.refreshCurrent(
+          binding: binding, query: query, skipIfPending: skipIfPending)
       }) == true,
       !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target)
     else { return nil }
