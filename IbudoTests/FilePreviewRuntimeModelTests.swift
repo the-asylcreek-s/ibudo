@@ -134,6 +134,22 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
     XCTAssertNil(store.model(for: "pane-1"))
   }
 
+  func testOwnerReconcileKeepsInFlightPreviewRequest() async throws {
+    let workspaceStore = WorkspaceStore()
+    let location = try LocalFileLocation(path: "/workspace/README.md")
+    guard case .created(let paneID) = workspaceStore.selectedTabStore
+      .createOrFocusLocalFilePreviewPane(location: location)
+    else { return XCTFail("Could not create preview") }
+    let store = FilePreviewRuntimeStore(traceRecorder: nil)
+    await store.reconcile(workspaceStore: workspaceStore)
+    let model = try XCTUnwrap(store.model(for: paneID))
+    let request = model.beginLoad()
+
+    await store.reconcile(workspaceStore: workspaceStore)
+
+    XCTAssertTrue(model.accepts(request))
+  }
+
   func testStorePropagatesAcceptedLoadMetadataToPaneContextSnapshotSource() async throws {
     var updates: [FilePreviewRuntimeContextUpdate] = []
     let store = FilePreviewRuntimeStore(
