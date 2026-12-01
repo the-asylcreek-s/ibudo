@@ -5,6 +5,7 @@ import SwiftUI
 struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  var createFailure: String?
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 7) {
@@ -29,6 +30,10 @@ struct GitPanelPullRequests: View {
             .accessibilityIdentifier("github-cancel-checkout")
           }
         }
+      }
+
+      if let message = createFailure {
+        messageView(message, id: "github-pull-requests-create-state")
       }
 
       if let message = model.listMessage {
@@ -187,6 +192,7 @@ struct GitPanelPullRequests: View {
 struct GitPanelPullRequestActions: View {
   let model: GitPanelPullRequestModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  var createFailure: Binding<String?> = .constant(nil)
 
   var body: some View {
     HStack(spacing: 7) {
@@ -205,7 +211,10 @@ struct GitPanelPullRequestActions: View {
       .accessibilityIdentifier("github-pull-requests-sync")
 
       Button {
-        if let request = model.createRequest { _ = dispatch(request) }
+        if let request = model.createRequest {
+          createFailure.wrappedValue = GitPanelPullRequestModel.createFailureMessage(
+            dispatch(request))
+        }
       } label: {
         Image(systemName: "plus")
           .frame(width: 20, height: 20)

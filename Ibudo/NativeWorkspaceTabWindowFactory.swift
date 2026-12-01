@@ -216,12 +216,8 @@ func nativeGitHubPullRequestsProjection(
       value.lastError != nil || value.refreshState == .failedRetainingData ? id : nil
     })
   let mutationsBlocked = projection.operationOwnership?.excludesMutations == true
-  let createEligible =
-    repository.map {
-      gitHubRuntimeAuthorityIsFresh($0.metadata)
-        && gitHubRuntimeAuthorityIsFresh($0.current)
-        && !mutationsBlocked
-    } ?? false
+  // The Create sheet refreshes stale metadata and current-PR state while it loads.
+  let createEligible = repository != nil && !mutationsBlocked
   return GitPanelPullRequestsProjection(
     access: access, repositoryTargetID: projection.repositoryTargetID,
     currentTargetID: nil,
@@ -281,13 +277,6 @@ private func gitHubListSlice(
   case .pending: .loading(projection.value)
   case .idle: projection.value.map { .stale($0) } ?? .notLoaded
   }
-}
-
-func gitHubRuntimeAuthorityIsFresh<Value>(
-  _ projection: GitHubProjection<Value>
-) -> Bool {
-  projection.refreshState == .accepted && projection.lastError == nil
-    && projection.freshness == .fresh && projection.source == .runtime
 }
 
 func gitPanelRefreshPhase(

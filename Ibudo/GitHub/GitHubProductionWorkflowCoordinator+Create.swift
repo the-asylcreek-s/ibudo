@@ -6,55 +6,42 @@ import IbudoServices
 
 extension GitHubProductionWorkflowCoordinator {
   func openCreate(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation
   ) -> GitActionResult {
-    guard let context = invocation.context,
-      let metadata = invocation.authority.metadata
-    else { return Self.unavailable() }
-    guard let branchValue = createBranchValue(invocation.authority) else {
-      return .unavailable(Self.createBranchesUnavailable())
-    }
+    guard let context = invocation.context else { return Self.unavailable() }
     let formID = UUID().uuidString
     let origin = origin(for: context)
-    // Sync's remotes fill the sheet until the live remotes and suggested description load.
-    let remoteRepositories = invocation.authority.createRemoteRepositories
-    let choices = createChoices(
-      branchValue, metadata: metadata, remoteRepositories: remoteRepositories)
     schedule { [weak self] in
       guard let self else { return }
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
-      self.createSessions[formID] = CreateSession(
-        targetID: invocation.targetID, authority: invocation.authority,
-        choices: choices, remoteRepositories: remoteRepositories, validation: nil)
       _ = await self.modalCoordinator.presentCreate(
         GitHubCreateModalRequest(
           targetID: invocation.targetID, formID: formID, context: context,
-          presentation: self.createPresentation(
-            invocation.authority, metadata: metadata, choices: choices,
-            remoteNames: remoteRepositories.keys.sorted()),
+          presentation: Self.loadingCreatePresentation(invocation),
           isLoading: true,
           didPresent: { [weak self] in
             self?.schedule { [weak self] in
               await self?.refreshCreatePresentation(
-                invocation, branchValue: branchValue, formID: formID, context: context)
+                invocation, formID: formID, context: context)
             }
           },
           revalidate: { [weak self] form in
-            guard let self else {
+            guard let self, let authority = self.createSessions[formID]?.authority else {
               return GitHubCreatePullRequestFormValidation(
                 consequenceTitle: "Create PR", selectionIsValid: false)
             }
             return await self.createValidation(
               formID: formID, targetID: invocation.targetID,
-              authority: invocation.authority, form: form)
+              authority: authority, form: form)
           },
           searchMetadata: { [weak self] field, query in
-            guard let self, self.contextIsCurrent(context) else {
-              throw GitHubServiceError.cancelled
-            }
+            guard let self, self.contextIsCurrent(context),
+              let authority = self.createSessions[formID]?.authority,
+              let metadata = authority.metadata
+            else { throw GitHubServiceError.cancelled }
             return try await GitHubEnvironmentScope.withRepository(
-              invocation.authority.binding.localRepositoryID,
-              backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)
+              authority.binding.localRepositoryID,
+              backend: await self.backendProvider(authority.binding.localRepositoryID)
             ) {
               try await GitHubCreateMetadataService(executor: self.executor)
                 .search(repository: metadata.repositoryID, field: field, query: query)
@@ -68,32 +55,70 @@ extension GitHubProductionWorkflowCoordinator {
     return .succeeded
   }
 
+  /// The sheet opens with only what the binding knows; the default base appears once loaded.
+  private static func loadingCreatePresentation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation
+  ) -> GitHubCreatePullRequestFormPresentation {
+    GitHubCreatePullRequestFormPresentation(
+      repositoryTitle: invocation.binding.repositoryID.nameWithOwner,
+      headTitle: createHeadTitle(invocation.localFullRef),
+      defaultBaseRefName: "")
+  }
+
   func refreshCreatePresentation(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation,
-    branchValue: GitBranchPaletteValue, formID: String, context: ActionContextSnapshot
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation,
+    formID: String, context: ActionContextSnapshot
   ) async {
-    guard let metadata = invocation.authority.metadata, createSessions[formID] != nil
-    else { return }
-    let repositoryID = invocation.authority.binding.localRepositoryID
+    let preparation = await invocation.prepare()
+    guard !Task.isCancelled, contextIsCurrent(context) else { return }
+    let authority: GitHubWorkflowCoordinator.WorkflowAuthority
+    switch preparation {
+    case .failed(let message):
+      modalCoordinator.failCreateLoading(formID: formID, message: message)
+      return
+    case .ready(let prepared):
+      authority = prepared
+    }
+    guard let metadata = authority.metadata,
+      let branchValue = await awaitCreateBranchValue(authority)
+    else {
+      guard !Task.isCancelled, contextIsCurrent(context) else { return }
+      modalCoordinator.failCreateLoading(
+        formID: formID, message: GitHubWorkflowCoordinator.createLoadFailedMessage)
+      return
+    }
+    let repositoryID = authority.binding.localRepositoryID
     let loaded = await GitHubEnvironmentScope.withRepository(
       repositoryID, backend: await backendProvider(repositoryID)
     ) {
-      await loadCreatePresentation(
-        invocation.authority, metadata: metadata, branchValue: branchValue)
+      await loadCreatePresentation(authority, metadata: metadata, branchValue: branchValue)
     }
     guard !Task.isCancelled, contextIsCurrent(context) else { return }
     switch loaded {
     case .failed(let message):
       modalCoordinator.failCreateLoading(formID: formID, message: message)
     case .loaded(let choices, let remoteRepositories, let presentation):
-      createSessions[formID]?.choices = choices
-      createSessions[formID]?.remoteRepositories = remoteRepositories
+      createSessions[formID] = CreateSession(
+        targetID: invocation.targetID, authority: authority,
+        choices: choices, remoteRepositories: remoteRepositories, validation: nil)
       guard modalCoordinator.updateCreate(formID: formID, presentation: presentation) else {
         createSessions.removeValue(forKey: formID)
         return
       }
       modalCoordinator.revalidateCreate(formID: formID)
     }
+  }
+
+  private func awaitCreateBranchValue(
+    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
+  ) async -> GitBranchPaletteValue? {
+    let deadline = ContinuousClock.now + createBranchWait
+    while !Task.isCancelled {
+      if let value = createBranchValue(authority) { return value }
+      guard ContinuousClock.now < deadline else { return nil }
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    return nil
   }
 
   private enum CreateLoad {
@@ -157,7 +182,7 @@ extension GitHubProductionWorkflowCoordinator {
   ) -> GitHubCreatePullRequestFormPresentation {
     GitHubCreatePullRequestFormPresentation(
       repositoryTitle: metadata.repositoryID.nameWithOwner,
-      headTitle: createHeadTitle(authority),
+      headTitle: Self.createHeadTitle(authority.localFullRef),
       defaultBaseRefName: metadata.defaultBranch,
       initialTitle: suggestion?.title ?? "",
       initialBody: suggestion?.body ?? "",
@@ -166,12 +191,6 @@ extension GitHubProductionWorkflowCoordinator {
       headBranches: choices.heads, baseBranches: choices.bases,
       selectedHeadFullRef: choices.selectedHeadFullRef,
       selectedBaseFullRef: choices.selectedBaseFullRef)
-  }
-
-  static func createBranchesUnavailable() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "Branches are still loading. Try again in a moment.",
-      diagnosticCode: "github_create_branches_unavailable")
   }
 
   func resolveCreateSubmission(
@@ -454,12 +473,8 @@ extension GitHubProductionWorkflowCoordinator {
     return try GitHubPublishedHeadResolver.repositoryID(url)
   }
 
-  private func createHeadTitle(
-    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
-  ) -> String {
-    authority.localFullRef.map {
-      String($0.dropFirst("refs/heads/".count))
-    } ?? "detached"
+  private static func createHeadTitle(_ fullRef: String?) -> String {
+    fullRef.map { String($0.dropFirst("refs/heads/".count)) } ?? "detached"
   }
 
   private func mapCreateResult(

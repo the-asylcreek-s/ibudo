@@ -419,7 +419,7 @@ extension GitPanelViewTests {
     XCTAssertFalse(model.showsCreate)
   }
 
-  func testPersistedCacheCannotOfferCreateWithoutRuntimeAuthority() {
+  func testIneligibleProjectionDoesNotOfferCreate() {
     let model = GitPanelPullRequestModel(
       projection: GitPanelPullRequestsProjection(
         access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
@@ -428,15 +428,17 @@ extension GitPanelViewTests {
 
     XCTAssertFalse(model.showsCreate)
     XCTAssertNil(model.createRequest)
+  }
 
-    let cached = GitHubProjection<GitHubPullRequestSummary?>(
-      value: .some(nil), freshness: .fresh, refreshState: .accepted,
-      source: .cache(.fresh))
-    let runtime = GitHubProjection<GitHubPullRequestSummary?>(
-      value: .some(nil), freshness: .fresh, refreshState: .accepted,
-      source: .runtime)
-    XCTAssertFalse(gitHubRuntimeAuthorityIsFresh(cached))
-    XCTAssertTrue(gitHubRuntimeAuthorityIsFresh(runtime))
+  func testRefusedCreateDispatchHasAnInlineReason() {
+    let reason = "GitHub actions are unavailable while Ibudo is terminating."
+    XCTAssertEqual(
+      GitPanelPullRequestModel.createFailureMessage(
+        .unavailable(ActionUnavailable(reason: reason, diagnosticCode: "github_terminating"))),
+      reason)
+    XCTAssertNil(
+      GitPanelPullRequestModel.createFailureMessage(
+        .succeeded(ActionDispatchReceipt(actionID: "github.open_create_pull_request_modal"))))
   }
 }
 
