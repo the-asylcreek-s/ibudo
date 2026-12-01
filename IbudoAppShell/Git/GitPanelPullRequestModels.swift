@@ -373,6 +373,15 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       payload: ["target_id": .string(repositoryTargetID)])
   }
 
+  /// The reason to show inline when a dispatch refuses to open the Create Pull Request sheet.
+  static func createFailureMessage(_ result: ActionDispatchResult) -> String? {
+    switch result {
+    case .unavailable(let unavailable): unavailable.reason
+    case .failed(let failure): failure.message
+    case .succeeded, .requiresConfirmation: nil
+    }
+  }
+
   var syncRequest: ActionRequest? {
     guard let repositoryTargetID,
       operationOwnership.map({ $0.state == .unresolved }) ?? true

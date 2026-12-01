@@ -15,8 +15,11 @@ private struct CreatePresentationFixture {
   let actionContext: ActionContextSnapshot
   let gitRunner: GitHubPresentationRefreshGitRunner
 
-  var invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation {
-    .init(targetID: targetID, authority: authority, context: actionContext)
+  /// Stands in for the coordinator's loading step: it prepares the fixture's authority.
+  var invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation {
+    .init(
+      targetID: targetID, binding: authority.binding, localFullRef: authority.localFullRef,
+      context: actionContext, prepare: { [authority] in .ready(authority) })
   }
 
   var state: GitHubCreatePullRequestFormState? {
@@ -25,15 +28,20 @@ private struct CreatePresentationFixture {
 }
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testCreatePresentationUsesSyncedRemotesAndLoadsSuggestionAfterOpening() async throws {
+  func testCreatePresentationOpensBareThenLoadsRemotesAndSuggestion() async throws {
     try await withCreatePresentationFixture(syncedRemotes: true) { fixture in
       XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
       while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
       let state = try XCTUnwrap(fixture.state)
+      XCTAssertEqual(state.presentation.repositoryTitle, "owner/repository")
+      XCTAssertEqual(state.presentation.defaultBaseRefName, "")
+      XCTAssertTrue(state.baseBranches.isEmpty)
+      XCTAssertTrue(state.presentation.remoteNames.isEmpty)
+      while state.isLoading { await Task.yield() }
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
       XCTAssertEqual(state.presentation.remoteNames, ["team"])
       XCTAssertFalse(state.showsRemotePicker)
-      while state.isLoading { await Task.yield() }
+      XCTAssertEqual(state.presentation.defaultBaseRefName, "main")
       XCTAssertEqual(state.remoteName, "team")
       XCTAssertEqual(state.title, "Feature title")
       XCTAssertEqual(state.body, "Detailed body")
@@ -89,15 +97,21 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
   }
 
-  func testCreatePresentationReportsMissingBranchesWithoutResolvingRemotes() async throws {
+  func testCreatePresentationReportsMissingBranchesAfterOpeningWithoutResolvingRemotes() async throws {
     try await withCreatePresentationFixture(syncedRemotes: false, hasBranches: false) { fixture in
-      let result = fixture.production.openCreate(fixture.invocation)
+      fixture.production.createBranchWait = .milliseconds(100)
+      XCTAssertEqual(fixture.production.openCreate(fixture.invocation), .succeeded)
+      while fixture.production.modalCoordinator.windowForTesting == nil { await Task.yield() }
+      let state = try XCTUnwrap(fixture.state)
+      while state.isLoading { await Task.yield() }
 
-      XCTAssertEqual(
-        result, .unavailable(GitHubProductionWorkflowCoordinator.createBranchesUnavailable()))
-      XCTAssertNil(fixture.production.modalCoordinator.windowForTesting)
+      XCTAssertEqual(state.feedback, GitHubWorkflowCoordinator.createLoadFailedMessage)
+      XCTAssertFalse(state.canSubmit)
+      XCTAssertTrue(fixture.production.createSessions.isEmpty)
       let gitRequests = await fixture.gitRunner.requestCount()
       XCTAssertEqual(gitRequests, 0)
+      fixture.production.modalCoordinator.cancelForTesting()
+      while !fixture.production.presentationTasks.isEmpty { await Task.yield() }
     }
   }
 

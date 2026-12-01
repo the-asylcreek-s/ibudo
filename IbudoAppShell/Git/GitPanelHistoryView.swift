@@ -24,6 +24,7 @@ struct GitPanelHistory: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
   @State private var presentsStashPicker = false
+  @State private var createFailure: String?
   @Binding var showsHistory: Bool
   @Binding var showsStashes: Bool
   @Binding var showsPullRequests: Bool
@@ -202,13 +203,15 @@ struct GitPanelHistory: View {
         sectionHeading(
           "Pull Requests", count: model.pullRequests?.rows.count ?? 0, expanded: $showsPullRequests)
         if let pullRequests = model.pullRequests {
-          GitPanelPullRequestActions(model: pullRequests, dispatch: dispatch)
+          GitPanelPullRequestActions(
+            model: pullRequests, dispatch: dispatch, createFailure: $createFailure)
         }
       }
       if showsPullRequests {
         ScrollView {
           if let pullRequests = model.pullRequests {
-            GitPanelPullRequests(model: pullRequests, dispatch: dispatch)
+            GitPanelPullRequests(
+              model: pullRequests, dispatch: dispatch, createFailure: createFailure)
           } else {
             GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
           }
