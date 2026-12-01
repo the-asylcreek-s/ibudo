@@ -458,6 +458,19 @@ pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
 
+### Terminal notification acknowledgement
+
+`activity.acknowledge_terminal_notifications` takes `{paneID,throughID}`
+and returns `{}`. An authenticated viewer uses the current owner identity and
+the ID of a notification observed for that pane. The server clears unread
+server-produced notifications for that pane through that row in insertion
+order. A missing or mismatched row has no effect. Repeating a request is
+safe. Each change advances the activity revision.
+
+Server-produced terminal notifications start as `unread`. Filtered
+`activity.history` with event type `terminal.notification` returns newest
+insertions first. Clients use `attentionState` to project badges.
+
 ### Activity and storage status
 
 `server.info.methods` advertises `activity.append`, `activity.reclassify`,
