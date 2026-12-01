@@ -42,20 +42,25 @@ public struct UploadPickerView: View {
           .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
         Spacer()
         if model.running {
-          Button("Cancel", action: model.cancel).disabled(model.cancelling)
+          Button(action: model.cancel) { Text("Cancel").font(IbudoTheme.swiftUIFont(size: 12)) }
+            .disabled(model.cancelling)
         } else if model.results.isEmpty {
-          Button("Cancel", action: model.close).keyboardShortcut(.cancelAction)
-          Button("Copy", action: model.upload).disabled(!model.canUpload).keyboardShortcut(
-            .defaultAction)
+          Button(action: model.close) { Text("Cancel").font(IbudoTheme.swiftUIFont(size: 12)) }
+            .keyboardShortcut(.cancelAction)
+          Button(action: model.upload) { Text("Copy").font(IbudoTheme.swiftUIFont(size: 12)) }
+            .disabled(!model.canUpload).keyboardShortcut(.defaultAction)
         } else {
           if !model.retryable.isEmpty {
-            Button("Retry failed", action: model.retryFailed)
+            Button(action: model.retryFailed) { Text("Retry failed").font(IbudoTheme.swiftUIFont(size: 12)) }
           }
-          Button("Copy more") {
+          Button {
             showSelection = false
             Task { await model.uploadMore() }
+          } label: {
+            Text("Copy more").font(IbudoTheme.swiftUIFont(size: 12))
           }
-          Button("Done", action: model.close).keyboardShortcut(.defaultAction)
+          Button(action: model.close) { Text("Done").font(IbudoTheme.swiftUIFont(size: 12)) }
+            .keyboardShortcut(.defaultAction)
         }
       }
     }
@@ -89,7 +94,9 @@ public struct UploadPickerView: View {
         VStack(alignment: .leading, spacing: 1) {
           if let error = model.source.error {
             Text(error).foregroundStyle(.orange)
-            Button("Retry") { model.chooseSource(model.source.endpoint) }
+            Button { model.chooseSource(model.source.endpoint) } label: {
+              Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+            }
           } else {
             sourceRows(model.source.root, depth: 0)
           }
@@ -109,17 +116,27 @@ public struct UploadPickerView: View {
         VStack(alignment: .leading, spacing: 1) {
           if let error = model.target.error {
             Text(error).foregroundStyle(.orange)
-            Button("Retry") { model.chooseDestination(model.target.endpoint) }
+            Button { model.chooseDestination(model.target.endpoint) } label: {
+              Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+            }
           } else {
             destinationRows(model.target.root, depth: 0)
           }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(IbudoTheme.foreground.opacity(0.025))
-      Picker("If file exists", selection: $model.collisionPolicy) {
-        Text("Keep both").tag(SSHFileUploadCollisionPolicy.keepBoth)
-        Text("Replace").tag(SSHFileUploadCollisionPolicy.replace)
-        Text("Skip").tag(SSHFileUploadCollisionPolicy.skip)
+      HStack(spacing: 8) {
+        Text("If file exists")
+        IbudoPopUpButton(
+          selection: $model.collisionPolicy,
+          options: [
+            (.keepBoth, "Keep both"),
+            (.replace, "Replace"),
+            (.skip, "Skip"),
+          ],
+          fontSize: 12,
+          accessibilityLabel: "If file exists"
+        )
       }.frame(height: 28)
     }.disabled(model.running || !model.results.isEmpty)
   }
@@ -129,31 +146,28 @@ public struct UploadPickerView: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
         Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(.secondary).fixedSize()
-        Picker(
-          isSource ? "Source" : "Destination",
-          selection: Binding(
-            get: { browser.endpoint },
-            set: { endpoint in
-              if isSource {
-                model.chooseSource(endpoint)
-              } else {
-                model.chooseDestination(endpoint)
+        IbudoPopUpButton(
+          selection: browser.endpoint,
+          options: model.endpoints.groups.flatMap { group in
+            [.sectionHeader(group.label)]
+              + group.options.map { option in
+                let reason = model.endpoints.disabledReason(for: option.id, asSource: isSource)
+                return IbudoPopUpOption.option(
+                  option.id,
+                  title: reason.map { "\(option.label) (\($0))" } ?? option.label,
+                  isEnabled: reason == nil
+                )
               }
-            }
-          )
-        ) {
-          ForEach(model.endpoints.groups) { group in
-            Section(group.label) {
-              ForEach(group.options) { option in
-                let reason = model.endpoints.disabledReason(
-                  for: option.id, asSource: isSource)
-                Text(reason.map { "\(option.label) (\($0))" } ?? option.label)
-                  .tag(option.id)
-                  .disabled(reason != nil)
-              }
-            }
+          },
+          fontSize: 12,
+          accessibilityLabel: isSource ? "Source" : "Destination"
+        ) { endpoint in
+          if isSource {
+            model.chooseSource(endpoint)
+          } else {
+            model.chooseDestination(endpoint)
           }
-        }.labelsHidden()
+        }
       }.frame(height: 28)
       HStack {
         Button {
@@ -176,8 +190,11 @@ public struct UploadPickerView: View {
 
   private var selectionSummary: some View {
     HStack {
-      Button("\(model.selected.count) selected · \(size(model.selectedBytes))") {
+      Button {
         showSelection.toggle()
+      } label: {
+        Text("\(model.selected.count) selected · \(size(model.selectedBytes))")
+          .font(IbudoTheme.swiftUIFont(size: 12))
       }
       .disabled(model.selected.isEmpty)
       .popover(isPresented: $showSelection) {
@@ -189,11 +206,13 @@ public struct UploadPickerView: View {
             ForEach(model.selected.values.sorted { $0.path < $1.path }) { file in
               HStack {
                 Text(file.path).textSelection(.enabled)
-                Button("Remove") { model.selected[file.path] = nil }
+                Button { model.selected[file.path] = nil } label: {
+                  Text("Remove").font(IbudoTheme.swiftUIFont(size: 12))
+                }
               }
             }
           }.padding()
-        }.frame(width: 550, height: 240)
+        }.font(IbudoTheme.swiftUIFont(size: 12)).frame(width: 550, height: 240)
       }
       Spacer()
 
@@ -205,7 +224,9 @@ public struct UploadPickerView: View {
       VStack(alignment: .leading, spacing: 1) {
         if let error = model.source.errors[path] {
           Text(error).foregroundStyle(.orange)
-          Button("Retry folder") { model.source.load(path) }
+          Button { model.source.load(path) } label: {
+            Text("Retry folder").font(IbudoTheme.swiftUIFont(size: 12))
+          }
         } else if let children = model.source.children[path] {
           let entries = model.source.visible(path)
           ForEach(entries) { entry in
@@ -256,7 +277,9 @@ public struct UploadPickerView: View {
       VStack(alignment: .leading, spacing: 1) {
         if let error = model.target.errors[path] {
           Text(error).foregroundStyle(.orange)
-          Button("Retry folder") { model.target.navigate(path) }
+          Button { model.target.navigate(path) } label: {
+            Text("Retry folder").font(IbudoTheme.swiftUIFont(size: 12))
+          }
         } else if let children = model.target.children[path] {
           let entries = model.target.visible(path)
           ForEach(entries) { entry in

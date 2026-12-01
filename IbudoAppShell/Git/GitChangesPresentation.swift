@@ -98,14 +98,11 @@ struct GitSidebarFileHeader: View {
         .help("Revert changes…")
         .accessibilityLabel("Revert changes in \(row.path)")
       }
-      Menu {
-        fileActions
-      } label: {
+      IbudoMenuButton(items: { fileActionItems }) {
         Image(systemName: "ellipsis").rotationEffect(.degrees(90))
           .frame(width: 22, height: 22)
       }
       .modifier(GitPanelActionCursor())
-      .menuStyle(.borderlessButton).menuIndicator(.hidden)
       .fixedSize()
       .help("File actions for \(row.path)")
       .accessibilityLabel("File actions for \(row.path)")
@@ -117,7 +114,7 @@ struct GitSidebarFileHeader: View {
     .frame(height: 34)
     .background(IbudoTheme.backgroundSurface)
     .background(.regularMaterial)
-    .contextMenu { fileActions }
+    .ibudoContextMenu { fileActionItems }
     .alert("File action unavailable", isPresented: Binding(
       get: { actionFailure != nil }, set: { if !$0 { actionFailure = nil } })) {
       Button("OK") { actionFailure = nil }
@@ -125,26 +122,37 @@ struct GitSidebarFileHeader: View {
     .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
   }
 
-  @ViewBuilder private var fileActions: some View {
+  private var fileActionItems: [IbudoMenuItem] {
+    var items: [IbudoMenuItem] = []
     if row.status == .conflicted {
-      Button("Undo conflict choice") { performConflict(.undo) }
-        .disabled(!isEnabled || isConflictBusy || conflict?.canUndo != true || conflict?.isBlocked == true)
-      Divider()
+      items.append(
+        .action(
+          title: "Undo conflict choice",
+          isEnabled: isEnabled && !isConflictBusy && conflict?.canUndo == true
+            && conflict?.isBlocked != true
+        ) { performConflict(.undo) })
+      items.append(.separator)
     }
     if let context {
-      ForEach(GitSidebarFileAction.allCases, id: \.self) { action in
-        if provider.allowsViewerFiles
+      for action in GitSidebarFileAction.allCases {
+        let visible =
+          provider.allowsViewerFiles
           ? context.repositoryID.endpoint == .local || !action.requiresLocalFile
-          : action.isPathCopy || (action == .openPreview
-            && provider.allowsOwnerFilePreview)
-        {
-          Button(action.title) { actionFailure = provider.performFileAction(context, row.path, action) }
-            .disabled(!isEnabled)
+          : action.isPathCopy || (action == .openPreview && provider.allowsOwnerFilePreview)
+        if visible {
+          items.append(
+            .action(title: action.title, isEnabled: isEnabled) {
+              actionFailure = provider.performFileAction(context, row.path, action)
+            })
         }
         if action == .copyRelativePath && provider.allowsViewerFiles
-          && context.repositoryID.endpoint == .local { Divider() }
+          && context.repositoryID.endpoint == .local
+        {
+          items.append(.separator)
+        }
       }
     }
+    return items
   }
 
 }
@@ -178,19 +186,28 @@ struct GitSidebarDiffToolbar: View {
 
   var body: some View {
     HStack(spacing: 8) {
-      Menu {
-        Picker("Changes", selection: $mode) {
-          Text("Unstaged (\(unstagedCount))").tag(DiffLaneIdentity.unstaged)
-          Text("Staged (\(stagedCount))").tag(DiffLaneIdentity.staged)
-        }
-        .pickerStyle(.inline)
-        .labelsHidden()
-      } label: {
-        Text(sourceLabel ?? (mode == .staged ? "Staged (\(stagedCount))" : "Unstaged (\(unstagedCount))"))
+      IbudoMenuButton(fontSize: 12, items: {
+        [
+          .action(title: "Unstaged (\(unstagedCount))", isSelected: mode == .unstaged) {
+            mode = .unstaged
+          },
+          .action(title: "Staged (\(stagedCount))", isSelected: mode == .staged) {
+            mode = .staged
+          },
+        ]
+      }) {
+        HStack(spacing: 4) {
+          Text(
+            sourceLabel
+              ?? (mode == .staged ? "Staged (\(stagedCount))" : "Unstaged (\(unstagedCount))")
+          )
           .font(AppChromeStyle.bodyFont(size: 11))
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.system(size: 9, weight: .medium))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+        }
       }
       .modifier(GitPanelActionCursor())
-      .menuStyle(.borderlessButton)
       .fixedSize()
       .padding(.horizontal, 10).frame(height: 28)
       .background(AppChromeStyle.selectedTabFill,

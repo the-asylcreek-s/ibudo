@@ -982,7 +982,7 @@ private struct ForwardedPane: View {
     } else {
       VStack {
         Text(offlineReason)
-        Button("Reconnect", action: reconnect)
+        Button(action: reconnect) { Text("Reconnect").font(IbudoTheme.swiftUIFont(size: 12)) }
       }
       .font(IbudoTheme.swiftUIFont(size: 12))
       .frame(maxWidth: .infinity, maxHeight: .infinity)

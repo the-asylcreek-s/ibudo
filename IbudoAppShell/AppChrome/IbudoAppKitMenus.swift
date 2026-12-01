@@ -1,0 +1,460 @@
+import AppKit
+import ObjectiveC
+import SwiftUI
+
+// MARK: - Pop-up Dropdown Button (NSPopUpButton)
+
+public enum IbudoPopUpOption<Selection: Hashable> {
+  case option(Selection, title: String, isEnabled: Bool = true)
+  case sectionHeader(String)
+}
+
+public struct IbudoPopUpButton<Selection: Hashable>: NSViewRepresentable {
+  private let selection: Selection
+  private let options: [IbudoPopUpOption<Selection>]
+  private let fontSize: CGFloat
+  private let accessibilityLabel: String
+  private let accessibilityIdentifier: String?
+  private let onSelect: (Selection) -> Void
+
+  public init(
+    selection: Selection,
+    options: [IbudoPopUpOption<Selection>],
+    fontSize: CGFloat = 13,
+    accessibilityLabel: String,
+    accessibilityIdentifier: String? = nil,
+    onSelect: @escaping (Selection) -> Void
+  ) {
+    self.selection = selection
+    self.options = options
+    self.fontSize = fontSize
+    self.accessibilityLabel = accessibilityLabel
+    self.accessibilityIdentifier = accessibilityIdentifier
+    self.onSelect = onSelect
+  }
+
+  public init(
+    selection: Binding<Selection>,
+    options: [(value: Selection, title: String)],
+    fontSize: CGFloat = 13,
+    accessibilityLabel: String,
+    accessibilityIdentifier: String? = nil
+  ) {
+    self.init(
+      selection: selection.wrappedValue,
+      options: options.map { .option($0.value, title: $0.title) },
+      fontSize: fontSize,
+      accessibilityLabel: accessibilityLabel,
+      accessibilityIdentifier: accessibilityIdentifier,
+      onSelect: { selection.wrappedValue = $0 }
+    )
+  }
+
+  public init(
+    selection: Selection,
+    options: [(value: Selection, title: String)],
+    fontSize: CGFloat = 13,
+    accessibilityLabel: String,
+    accessibilityIdentifier: String? = nil,
+    onSelect: @escaping (Selection) -> Void
+  ) {
+    self.init(
+      selection: selection,
+      options: options.map { .option($0.value, title: $0.title) },
+      fontSize: fontSize,
+      accessibilityLabel: accessibilityLabel,
+      accessibilityIdentifier: accessibilityIdentifier,
+      onSelect: onSelect
+    )
+  }
+
+  public func makeCoordinator() -> Coordinator {
+    Coordinator(onSelect: onSelect)
+  }
+
+  public func makeNSView(context: Context) -> NSPopUpButton {
+    let button = NSPopUpButton(frame: .zero, pullsDown: false)
+    let font = IbudoTheme.uiFont(size: fontSize)
+    button.font = font
+    button.menu?.font = font
+    button.menu?.autoenablesItems = false
+    button.lineBreakMode = .byTruncatingMiddle
+    button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    button.target = context.coordinator
+    button.action = #selector(Coordinator.selectionChanged(_:))
+    synchronize(button, coordinator: context.coordinator, isEnabled: context.environment.isEnabled)
+    return button
+  }
+
+  public func updateNSView(_ button: NSPopUpButton, context: Context) {
+    synchronize(button, coordinator: context.coordinator, isEnabled: context.environment.isEnabled)
+  }
+
+  private func synchronize(
+    _ button: NSPopUpButton, coordinator: Coordinator, isEnabled: Bool
+  ) {
+    coordinator.onSelect = onSelect
+    let signature = options.map(OptionSignature.init)
+    let font = IbudoTheme.uiFont(size: fontSize)
+    if coordinator.signature != signature || button.font != font {
+      coordinator.signature = signature
+      coordinator.valuesByIndex = [:]
+      button.removeAllItems()
+      button.menu?.autoenablesItems = false
+      for (index, entry) in options.enumerated() {
+        switch entry {
+        case .option(let value, let title, let itemEnabled):
+          let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+          item.isEnabled = itemEnabled
+          button.menu?.addItem(item)
+          coordinator.valuesByIndex[index] = value
+        case .sectionHeader(let title):
+          let item = NSMenuItem.sectionHeader(title: title)
+          button.menu?.addItem(item)
+        }
+      }
+      button.font = font
+      button.menu?.font = font
+    }
+
+    if let selectedIndex = coordinator.valuesByIndex.first(where: { $0.value == selection })?.key {
+      if button.indexOfSelectedItem != selectedIndex {
+        button.selectItem(at: selectedIndex)
+      }
+    } else if button.indexOfSelectedItem != -1 {
+      button.selectItem(at: -1)
+    }
+
+    button.isEnabled = isEnabled
+    button.setAccessibilityLabel(accessibilityLabel)
+    if let accessibilityIdentifier {
+      button.identifier = NSUserInterfaceItemIdentifier(accessibilityIdentifier)
+      button.setAccessibilityIdentifier(accessibilityIdentifier)
+    }
+  }
+
+  fileprivate enum OptionSignature: Equatable {
+    case option(Selection, String, Bool)
+    case sectionHeader(String)
+
+    init(_ option: IbudoPopUpOption<Selection>) {
+      switch option {
+      case .option(let value, let title, let isEnabled): self = .option(value, title, isEnabled)
+      case .sectionHeader(let title): self = .sectionHeader(title)
+      }
+    }
+  }
+
+  @MainActor
+  public final class Coordinator: NSObject {
+    var onSelect: (Selection) -> Void
+    fileprivate var signature: [OptionSignature] = []
+    var valuesByIndex: [Int: Selection] = [:]
+
+    init(onSelect: @escaping (Selection) -> Void) {
+      self.onSelect = onSelect
+    }
+
+    @objc func selectionChanged(_ sender: NSPopUpButton) {
+      guard let value = valuesByIndex[sender.indexOfSelectedItem] else { return }
+      onSelect(value)
+    }
+  }
+}
+
+// MARK: - Segmented Control (NSSegmentedControl)
+
+public struct IbudoSegmentedControl<Selection: Hashable>: NSViewRepresentable {
+  private let selection: Selection
+  private let segments: [(value: Selection, title: String)]
+  private let fontSize: CGFloat
+  private let accessibilityLabel: String
+  private let accessibilityIdentifier: String?
+  private let onSelect: (Selection) -> Void
+
+  public init(
+    selection: Selection,
+    segments: [(value: Selection, title: String)],
+    fontSize: CGFloat = 12,
+    accessibilityLabel: String,
+    accessibilityIdentifier: String? = nil,
+    onSelect: @escaping (Selection) -> Void
+  ) {
+    self.selection = selection
+    self.segments = segments
+    self.fontSize = fontSize
+    self.accessibilityLabel = accessibilityLabel
+    self.accessibilityIdentifier = accessibilityIdentifier
+    self.onSelect = onSelect
+  }
+
+  public func makeCoordinator() -> Coordinator {
+    Coordinator(segments: segments, onSelect: onSelect)
+  }
+
+  public func makeNSView(context: Context) -> NSSegmentedControl {
+    let control = NSSegmentedControl(
+      labels: segments.map(\.title),
+      trackingMode: .selectOne,
+      target: context.coordinator,
+      action: #selector(Coordinator.selectionChanged(_:))
+    )
+    control.font = IbudoTheme.uiFont(size: fontSize)
+    control.segmentDistribution = .fillEqually
+    synchronize(control, coordinator: context.coordinator, isEnabled: context.environment.isEnabled)
+    return control
+  }
+
+  public func updateNSView(_ control: NSSegmentedControl, context: Context) {
+    synchronize(control, coordinator: context.coordinator, isEnabled: context.environment.isEnabled)
+  }
+
+  private func synchronize(
+    _ control: NSSegmentedControl, coordinator: Coordinator, isEnabled: Bool
+  ) {
+    coordinator.segments = segments
+    coordinator.onSelect = onSelect
+    control.font = IbudoTheme.uiFont(size: fontSize)
+    if control.segmentCount != segments.count {
+      control.segmentCount = segments.count
+    }
+    for (index, segment) in segments.enumerated() where control.label(forSegment: index) != segment.title {
+      control.setLabel(segment.title, forSegment: index)
+    }
+    if let index = segments.firstIndex(where: { $0.value == selection }),
+      control.selectedSegment != index
+    {
+      control.selectedSegment = index
+    }
+    control.isEnabled = isEnabled
+    control.setAccessibilityLabel(accessibilityLabel)
+    if let accessibilityIdentifier {
+      control.identifier = NSUserInterfaceItemIdentifier(accessibilityIdentifier)
+      control.setAccessibilityIdentifier(accessibilityIdentifier)
+    }
+  }
+
+  @MainActor
+  public final class Coordinator: NSObject {
+    var segments: [(value: Selection, title: String)]
+    var onSelect: (Selection) -> Void
+
+    init(segments: [(value: Selection, title: String)], onSelect: @escaping (Selection) -> Void) {
+      self.segments = segments
+      self.onSelect = onSelect
+    }
+
+    @objc func selectionChanged(_ sender: NSSegmentedControl) {
+      let index = sender.selectedSegment
+      guard segments.indices.contains(index) else { return }
+      onSelect(segments[index].value)
+    }
+  }
+}
+
+// MARK: - AppKit Menu Builder (NSMenu)
+
+public enum IbudoMenuItem {
+  case action(
+    title: String,
+    isEnabled: Bool = true,
+    isSelected: Bool = false,
+    accessibilityIdentifier: String? = nil,
+    action: () -> Void
+  )
+  case label(String)
+  case separator
+  case submenu(title: String, items: [IbudoMenuItem])
+}
+
+@MainActor
+public enum IbudoAppKitMenu {
+  private static var targetKey: UInt8 = 0
+
+  public static func makeMenu(items: [IbudoMenuItem], fontSize: CGFloat = 13) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    let font = IbudoTheme.uiFont(size: fontSize)
+    menu.font = font
+    let target = ActionTarget()
+    objc_setAssociatedObject(menu, &targetKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    populate(menu, items: items, target: target, fontSize: fontSize)
+    return menu
+  }
+
+  private static func populate(
+    _ menu: NSMenu, items: [IbudoMenuItem], target: ActionTarget, fontSize: CGFloat
+  ) {
+    var pendingSeparator = false
+    for entry in items {
+      switch entry {
+      case .separator:
+        if !menu.items.isEmpty { pendingSeparator = true }
+      case .label(let title):
+        if pendingSeparator {
+          menu.addItem(.separator())
+          pendingSeparator = false
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        menu.addItem(item)
+      case .action(let title, let isEnabled, let isSelected, let identifier, let handler):
+        if pendingSeparator {
+          menu.addItem(.separator())
+          pendingSeparator = false
+        }
+        let item = NSMenuItem(
+          title: title,
+          action: #selector(ActionTarget.invoke(_:)),
+          keyEquivalent: ""
+        )
+        item.target = target
+        item.representedObject = target.register(handler)
+        item.isEnabled = isEnabled
+        item.state = isSelected ? .on : .off
+        if let identifier {
+          item.setAccessibilityIdentifier(identifier)
+        }
+        menu.addItem(item)
+      case .submenu(let title, let subitems):
+        if pendingSeparator {
+          menu.addItem(.separator())
+          pendingSeparator = false
+        }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = makeMenu(items: subitems, fontSize: fontSize)
+        menu.addItem(item)
+      }
+    }
+  }
+
+  @MainActor
+  private final class ActionTarget: NSObject {
+    private var handlers: [UUID: () -> Void] = [:]
+
+    func register(_ handler: @escaping () -> Void) -> UUID {
+      let id = UUID()
+      handlers[id] = handler
+      return id
+    }
+
+    @objc func invoke(_ sender: NSMenuItem) {
+      guard let id = sender.representedObject as? UUID else { return }
+      handlers[id]?()
+    }
+  }
+}
+
+// MARK: - Menu Trigger Button
+
+public struct IbudoMenuButton<Label: View>: View {
+  private let fontSize: CGFloat
+  private let makeItems: () -> [IbudoMenuItem]
+  private let label: () -> Label
+  @State private var anchor = MenuAnchorBox()
+
+  public init(
+    fontSize: CGFloat = 13,
+    items: @escaping () -> [IbudoMenuItem],
+    @ViewBuilder label: @escaping () -> Label
+  ) {
+    self.fontSize = fontSize
+    self.makeItems = items
+    self.label = label
+  }
+
+  public var body: some View {
+    Button(action: presentMenu) {
+      label()
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .background(MenuAnchorRepresentable(box: anchor))
+  }
+
+  @MainActor
+  private func presentMenu() {
+    guard let view = anchor.view else { return }
+    let items = makeItems()
+    guard !items.isEmpty else { return }
+    let menu = IbudoAppKitMenu.makeMenu(items: items, fontSize: fontSize)
+    let origin = NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 2 : -2)
+    menu.popUp(positioning: nil, at: origin, in: view)
+  }
+}
+
+private final class MenuAnchorBox {
+  weak var view: NSView?
+}
+
+private struct MenuAnchorRepresentable: NSViewRepresentable {
+  let box: MenuAnchorBox
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    box.view = view
+    return view
+  }
+
+  func updateNSView(_ nsView: NSView, context: Context) {
+    box.view = nsView
+  }
+}
+
+// MARK: - Right-Click Context Menu
+
+extension View {
+  public func ibudoContextMenu(
+    isEnabled: Bool = true,
+    fontSize: CGFloat = 13,
+    items: @escaping () -> [IbudoMenuItem]
+  ) -> some View {
+    overlay {
+      if isEnabled {
+        IbudoContextMenuOverlay(fontSize: fontSize, makeItems: items)
+      }
+    }
+  }
+}
+
+private struct IbudoContextMenuOverlay: NSViewRepresentable {
+  let fontSize: CGFloat
+  let makeItems: () -> [IbudoMenuItem]
+
+  func makeNSView(context: Context) -> ContextMenuHitView {
+    let view = ContextMenuHitView()
+    view.fontSize = fontSize
+    view.makeItems = makeItems
+    return view
+  }
+
+  func updateNSView(_ nsView: ContextMenuHitView, context: Context) {
+    nsView.fontSize = fontSize
+    nsView.makeItems = makeItems
+  }
+
+  final class ContextMenuHitView: NSView {
+    var fontSize: CGFloat = 13
+    var makeItems: (() -> [IbudoMenuItem])?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      guard !isHidden, alphaValue > 0 else { return nil }
+      let local = convert(point, from: superview)
+      guard bounds.contains(local), let event = NSApp.currentEvent else { return nil }
+      let isContextClick =
+        event.type == .rightMouseDown
+        || (event.type == .leftMouseDown
+          && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control)
+      guard isContextClick, let items = makeItems?(), !items.isEmpty else { return nil }
+      return self
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+      guard let items = makeItems?(), !items.isEmpty else { return nil }
+      return IbudoAppKitMenu.makeMenu(items: items, fontSize: fontSize)
+    }
+
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { nil }
+  }
+}

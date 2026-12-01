@@ -27,9 +27,11 @@ public struct LocalServerPaneStatusView: View {
         .frame(maxWidth: 440)
         .textSelection(.enabled)
       if let actionTitle, let action {
-        Button(actionTitle, action: action)
-          .buttonStyle(.borderedProminent)
-          .accessibilityIdentifier("ibudo-local-server-status-action")
+        Button(action: action) {
+          Text(actionTitle).font(IbudoTheme.swiftUIFont(size: 13))
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityIdentifier("ibudo-local-server-status-action")
       }
     }
     .font(IbudoTheme.swiftUIFont(size: 13))

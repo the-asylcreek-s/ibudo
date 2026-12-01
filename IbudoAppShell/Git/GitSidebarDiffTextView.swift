@@ -534,6 +534,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   override func menu(for event: NSEvent) -> NSMenu? {
     let menu = super.menu(for: event) ?? NSMenu()
+    menu.font = IbudoTheme.uiFont(size: 13)
     if let hunkAction,
       let index = commentRow(at: convert(event.locationInWindow, from: nil)),
       let line = rows[index].line, line.kind == .addition || line.kind == .deletion {

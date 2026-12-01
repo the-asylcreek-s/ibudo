@@ -61,11 +61,11 @@ public struct GitHubPullRequestConfirmationFormView: View {
 
       HStack(spacing: 10) {
         Spacer(minLength: 0)
-        Button("Cancel", action: cancel)
+        Button(action: cancel) { Text("Cancel").font(AppChromeStyle.bodyFont(size: 12)) }
           .keyboardShortcut(.cancelAction)
           .disabled(state.isPending)
           .accessibilityIdentifier("github-modal-cancel")
-        Button("Confirm", action: submit)
+        Button(action: submit) { Text("Confirm").font(AppChromeStyle.bodyFont(size: 12)) }
           .buttonStyle(.borderedProminent)
           .keyboardShortcut(.defaultAction)
           .disabled(state.isPending || state.isTerminal)

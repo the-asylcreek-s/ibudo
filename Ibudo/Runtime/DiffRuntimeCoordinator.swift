@@ -725,7 +725,7 @@ private struct DiffRuntimePaneBridge: View {
       case .degraded:
         VStack(spacing: 8) {
           Text("Changes renderer is unavailable.")
-          Button("Retry") { model.retry() }
+          Button(action: model.retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 12)) }
         }
         .font(IbudoTheme.swiftUIFont(size: 12))
       case .ready, .recovering:
@@ -782,7 +782,7 @@ private struct ChangesRuntimePaneBridge: View {
       case .degraded:
         VStack(spacing: 8) {
           Text("Changes renderer is unavailable.")
-          Button("Retry", action: model.retry)
+          Button(action: model.retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 12)) }
         }
         .font(IbudoTheme.swiftUIFont(size: 12))
       case .renderer:

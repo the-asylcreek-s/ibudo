@@ -292,4 +292,39 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(scroll.contentInsets.top, titlebarHeight)
     controller.close()
   }
+
+  func testSettingsSidebarTitlebarAndPopUpUseUIFont() throws {
+    let controller = SettingsWindowController(configuration: owner)
+    controller.present()
+    let window = try XCTUnwrap(controller.window)
+    let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+    let sidebar = try XCTUnwrap(
+      split.splitViewItems[0].viewController as? SettingsSidebarController)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+
+    XCTAssertEqual(window.titleVisibility, .hidden)
+    XCTAssertEqual(controller.titleField.stringValue, "Interface")
+    XCTAssertEqual(
+      controller.titleField.font?.fontName,
+      IbudoTheme.uiFont(size: 14, weight: .semibold).fontName)
+
+    sidebar.tableView.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    XCTAssertEqual(controller.titleField.stringValue, "Terminal")
+
+    let firstCell = try XCTUnwrap(
+      sidebar.tableView.view(atColumn: 0, row: 0, makeIfNecessary: false) as? NSTableCellView)
+    XCTAssertEqual(firstCell.textField?.font?.fontName, IbudoTheme.uiFont(size: 13).fontName)
+    XCTAssertEqual(sidebar.searchField.font?.fontName, IbudoTheme.uiFont(size: 12).fontName)
+
+    func popUpButton(in view: NSView) -> NSPopUpButton? {
+      if let popUp = view as? NSPopUpButton { return popUp }
+      return view.subviews.lazy.compactMap { popUpButton(in: $0) }.first
+    }
+    sidebar.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    let popUp = try XCTUnwrap(popUpButton(in: split.splitViewItems[1].viewController.view))
+    XCTAssertEqual(popUp.font?.fontName, IbudoTheme.uiFont(size: 13).fontName)
+    XCTAssertEqual(popUp.menu?.font?.fontName, IbudoTheme.uiFont(size: 13).fontName)
+    controller.close()
+  }
 }

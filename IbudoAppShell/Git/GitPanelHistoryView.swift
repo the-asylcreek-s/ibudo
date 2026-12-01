@@ -184,10 +184,12 @@ struct GitPanelHistory: View {
             .padding(.vertical, 7)
         }
         .buttonStyle(GitPanelButtonStyle())
-        .contextMenu {
-          stashAction("Apply", id: "git.apply_stash", row: row)
-          stashAction("Pop", id: "git.pop_stash", row: row)
-          stashAction("Drop", id: "git.drop_stash", row: row, role: .destructive)
+        .ibudoContextMenu {
+          [
+            stashMenuItem("Apply", id: "git.apply_stash", row: row),
+            stashMenuItem("Pop", id: "git.pop_stash", row: row),
+            stashMenuItem("Drop", id: "git.drop_stash", row: row),
+          ]
         }
         .id("stash:\(row.id)")
       }
@@ -241,16 +243,14 @@ struct GitPanelHistory: View {
       expanded.wrappedValue ? "Expanded, \(count) items" : "Collapsed, \(count) items")
   }
 
-  private func stashAction(
+  private func stashMenuItem(
     _ title: String,
     id: ActionID,
-    row: GitPanelStashRow,
-    role: ButtonRole? = nil
-  ) -> some View {
-    Button(title, role: role) {
+    row: GitPanelStashRow
+  ) -> IbudoMenuItem {
+    .action(title: title, isEnabled: model.request(for: row, actionID: id) != nil) {
       dispatch(row, actionID: id)
     }
-    .disabled(model.request(for: row, actionID: id) == nil)
   }
 
   private func dispatch(_ row: GitPanelStashRow, actionID: ActionID) {

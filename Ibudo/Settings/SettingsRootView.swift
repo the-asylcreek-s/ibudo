@@ -198,14 +198,26 @@ struct SettingsSourceFileView: View {
   var body: some View {
     Section {
       LabeledContent {
-        Menu(file == .config ? "Open Config" : "Open Keymap") {
-          ForEach(installedEditors, id: \.self) { app in
-            Button(FileManager.default.displayName(atPath: app.path)) { open(with: app) }
+        HStack(spacing: 4) {
+          Button {
+            if !NSWorkspace.shared.open(url) { configuration.reportOpenFailure() }
+          } label: {
+            Text(file == .config ? "Open Config" : "Open Keymap")
+              .font(IbudoTheme.swiftUIFont(size: 13))
           }
-          Divider()
-          Button("Choose Application…") { chooseApplication() }
-        } primaryAction: {
-          if !NSWorkspace.shared.open(url) { configuration.reportOpenFailure() }
+          IbudoMenuButton(items: {
+            installedEditors.map { app in
+              .action(title: FileManager.default.displayName(atPath: app.path)) {
+                open(with: app)
+              }
+            }
+              + [.separator, .action(title: "Choose Application…", action: chooseApplication)]
+          }) {
+            Image(systemName: "chevron.down")
+              .font(.system(size: 10, weight: .semibold))
+              .frame(width: 22, height: 22)
+          }
+          .accessibilityLabel("Open with another application")
         }
         .fixedSize()
       } label: {
@@ -213,7 +225,11 @@ struct SettingsSourceFileView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       LabeledContent("Default template") {
-        Button("Create Default File") { configuration.createDefault(file) }
+        Button {
+          configuration.createDefault(file)
+        } label: {
+          Text("Create Default File").font(IbudoTheme.swiftUIFont(size: 13))
+        }
       }
     } header: {
       Text(file == .config ? "Config source" : "Keymap source")

@@ -373,8 +373,8 @@ private struct FileTreePanelSearchRows: View {
                 dispatchOpen(model.primaryOpenRequest(for: row))
               }
               .id(row.id)
-              .contextMenu {
-                FileTreePanelSearchContextMenu(
+              .ibudoContextMenu {
+                FileTreePanelSearchContextMenu.items(
                   row: row,
                   model: model,
                   dispatch: dispatch,
@@ -395,56 +395,53 @@ private struct FileTreePanelSearchRows: View {
   }
 }
 
-private struct FileTreePanelSearchContextMenu: View {
-  let row: FileTreePanelSearchRow
-  let model: FileTreePanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-  let dispatchOpen: (ActionRequest) -> Void
-
-  var body: some View {
-    Button("Open Preview") {
-      dispatchOpen(model.openPreviewRequest(for: row))
+@MainActor
+private enum FileTreePanelSearchContextMenu {
+  static func items(
+    row: FileTreePanelSearchRow,
+    model: FileTreePanelModel,
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
+    dispatchOpen: @escaping (ActionRequest) -> Void
+  ) -> [IbudoMenuItem] {
+    func openInNvim(_ mode: NvimOpenFileMode) {
+      guard let request = model.openInNvimRequest(for: row, mode: mode) else { return }
+      dispatchOpen(request)
     }
-    .disabled(!model.allowsPreview)
+
+    var result: [IbudoMenuItem] = [
+      .action(title: "Open Preview", isEnabled: model.allowsPreview) {
+        dispatchOpen(model.openPreviewRequest(for: row))
+      }
+    ]
     if model.hasNvimOpenActions {
-      Menu("Open in nvim") {
-        Button("Current Window") {
-          dispatchOpenInNvim(.currentWindow)
-        }
-        Button("Vertical Split") {
-          dispatchOpenInNvim(.verticalSplit)
-        }
-        Button("Horizontal Split") {
-          dispatchOpenInNvim(.horizontalSplit)
-        }
-      }
+      result.append(
+        .submenu(
+          title: "Open in nvim",
+          items: [
+            .action(title: "Current Window") { openInNvim(.currentWindow) },
+            .action(title: "Vertical Split") { openInNvim(.verticalSplit) },
+            .action(title: "Horizontal Split") { openInNvim(.horizontalSplit) },
+          ]))
     }
-    Button("Copy Path") {
-      _ = dispatch(model.copyPathRequest(for: row))
-    }
-    Button("Copy Relative Path") {
-      _ = dispatch(model.copyRelativePathRequest(for: row))
-    }
+    result.append(.action(title: "Copy Path") { _ = dispatch(model.copyPathRequest(for: row)) })
+    result.append(
+      .action(title: "Copy Relative Path") {
+        _ = dispatch(model.copyRelativePathRequest(for: row))
+      })
     if model.viewerPathActionsAvailable {
-      Divider()
-      Button("Reveal in Finder") {
-        _ = dispatch(model.revealInFinderRequest(for: row))
-      }
-      Button("Open Externally") {
-        _ = dispatch(model.openExternallyRequest(for: row))
-      }
+      result.append(.separator)
+      result.append(
+        .action(title: "Reveal in Finder") {
+          _ = dispatch(model.revealInFinderRequest(for: row))
+        })
+      result.append(
+        .action(title: "Open Externally") {
+          _ = dispatch(model.openExternallyRequest(for: row))
+        })
     }
-    Divider()
-    Button("Refresh") {
-      _ = dispatch(model.refreshRequest())
-    }
-  }
-
-  private func dispatchOpenInNvim(_ mode: NvimOpenFileMode) {
-    guard let request = model.openInNvimRequest(for: row, mode: mode) else {
-      return
-    }
-    dispatchOpen(request)
+    result.append(.separator)
+    result.append(.action(title: "Refresh") { _ = dispatch(model.refreshRequest()) })
+    return result
   }
 }
 
@@ -662,8 +659,8 @@ private struct FileTreePanelRowView: View {
     .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
     .contentShape(Rectangle())
     .onTapGesture(perform: primaryAction)
-    .contextMenu {
-      FileTreePanelContextMenu(row: row, model: model, dispatch: dispatch)
+    .ibudoContextMenu {
+      FileTreePanelContextMenu.items(row: row, model: model, dispatch: dispatch)
     }
   }
 
@@ -672,57 +669,57 @@ private struct FileTreePanelRowView: View {
   }
 }
 
-private struct FileTreePanelContextMenu: View {
-  let row: FileTreePanelRow
-  let model: FileTreePanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
+@MainActor
+private enum FileTreePanelContextMenu {
+  static func items(
+    row: FileTreePanelRow,
+    model: FileTreePanelModel,
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult
+  ) -> [IbudoMenuItem] {
+    func openInNvim(_ mode: NvimOpenFileMode) {
+      guard let request = model.openInNvimRequest(for: row, mode: mode) else { return }
+      _ = dispatch(request)
+    }
 
-  var body: some View {
+    var result: [IbudoMenuItem] = []
     if !row.isContainer {
-      Button("Open Preview") {
-        _ = dispatch(model.openPreviewRequest(for: row))
-      }
-      .disabled(!model.allowsPreview)
+      result.append(
+        .action(title: "Open Preview", isEnabled: model.allowsPreview) {
+          _ = dispatch(model.openPreviewRequest(for: row))
+        })
       if model.hasNvimOpenActions {
-        Menu("Open in nvim") {
-          Button("Current Window") {
-            dispatchOpenInNvim(.currentWindow)
-          }
-          Button("Vertical Split") {
-            dispatchOpenInNvim(.verticalSplit)
-          }
-          Button("Horizontal Split") {
-            dispatchOpenInNvim(.horizontalSplit)
-          }
-        }
+        result.append(
+          .submenu(
+            title: "Open in nvim",
+            items: [
+              .action(title: "Current Window") { openInNvim(.currentWindow) },
+              .action(title: "Vertical Split") { openInNvim(.verticalSplit) },
+              .action(title: "Horizontal Split") { openInNvim(.horizontalSplit) },
+            ]))
       }
     }
-    Button("Copy Path") {
-      _ = dispatch(model.copyPathRequest(for: row))
-    }
-    Button("Copy Relative Path") {
-      _ = dispatch(model.copyRelativePathRequest(for: row))
-    }
+    result.append(.action(title: "Copy Path") { _ = dispatch(model.copyPathRequest(for: row)) })
+    result.append(
+      .action(title: "Copy Relative Path") {
+        _ = dispatch(model.copyRelativePathRequest(for: row))
+      })
     if model.viewerPathActionsAvailable {
-      Divider()
-      Button("Reveal in Finder") {
-        _ = dispatch(model.revealInFinderRequest(for: row))
-      }
-      Button("Open Externally") {
-        _ = dispatch(model.openExternallyRequest(for: row))
-      }
+      result.append(.separator)
+      result.append(
+        .action(title: "Reveal in Finder") {
+          _ = dispatch(model.revealInFinderRequest(for: row))
+        })
+      result.append(
+        .action(title: "Open Externally") {
+          _ = dispatch(model.openExternallyRequest(for: row))
+        })
     }
-    Divider()
-    Button("Refresh") {
-      _ = dispatch(model.refreshRequest(for: row.isContainer ? row : nil))
-    }
-  }
-
-  private func dispatchOpenInNvim(_ mode: NvimOpenFileMode) {
-    guard let request = model.openInNvimRequest(for: row, mode: mode) else {
-      return
-    }
-    _ = dispatch(request)
+    result.append(.separator)
+    result.append(
+      .action(title: "Refresh") {
+        _ = dispatch(model.refreshRequest(for: row.isContainer ? row : nil))
+      })
+    return result
   }
 }
 
@@ -749,8 +746,10 @@ private struct FileTreePanelMessage: View {
           .lineLimit(4)
       }
       if let recoveryRequest {
-        Button("Retry remote file access") {
+        Button {
           _ = dispatch?(recoveryRequest)
+        } label: {
+          Text("Retry remote file access").font(AppChromeStyle.bodyFont(size: 12))
         }
         .buttonStyle(.bordered)
         .accessibilityIdentifier("file-tree-retry-remote-access")

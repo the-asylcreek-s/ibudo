@@ -10,7 +10,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
   private weak var previousWindow: NSWindow?
   private var splitController: NSSplitViewController?
   private var sidebarController: SettingsSidebarController?
+  let titleField = NSTextField(labelWithString: "")
   private static let navigationIdentifier = NSToolbarItem.Identifier("settings.navigation")
+  private static let titleIdentifier = NSToolbarItem.Identifier("settings.title")
   private static let reloadIdentifier = NSToolbarItem.Identifier("settings.reload")
 
   init(configuration: AppConfigurationOwner, remoteServers: RemoteServersRuntime? = nil) {
@@ -26,6 +28,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     window.hidesOnDeactivate = true
     window.becomesKeyOnlyIfNeeded = false
     window.title = model.title
+    window.titleVisibility = .hidden
     window.isOpaque = false
     window.backgroundColor = .clear
     window.titlebarAppearsTransparent = false
@@ -35,6 +38,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
     window.minSize = NSSize(width: 680, height: 450)
     window.isReleasedWhenClosed = false
     super.init(window: window)
+    titleField.font = IbudoTheme.uiFont(size: 14, weight: .semibold)
+    titleField.textColor = .labelColor
+    titleField.lineBreakMode = .byTruncatingTail
+    titleField.setAccessibilityIdentifier("settings.title")
     window.delegate = self
     model.changed = { [weak self] in self?.synchronizeNavigation() }
     installContent()
@@ -100,6 +107,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
 
   private func synchronizeNavigation() {
     window?.title = model.title
+    titleField.stringValue = model.title
+    titleField.sizeToFit()
     sidebarController?.synchronize()
     for item in window?.toolbar?.items ?? [] {
       if let group = item as? NSToolbarItemGroup,
@@ -113,7 +122,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
     [
-      .sidebarTrackingSeparator, Self.navigationIdentifier, .flexibleSpace,
+      .sidebarTrackingSeparator, Self.navigationIdentifier, Self.titleIdentifier, .flexibleSpace,
       Self.reloadIdentifier,
     ]
   }
@@ -146,6 +155,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTo
       group.subitems[0].isEnabled = model.canGoBack
       group.subitems[1].isEnabled = model.canGoForward
       return group
+    }
+    if identifier == Self.titleIdentifier {
+      let item = NSToolbarItem(itemIdentifier: identifier)
+      item.view = titleField
+      item.isBordered = false
+      item.isNavigational = false
+      return item
     }
     let item = NSToolbarItem(itemIdentifier: identifier)
     item.target = self

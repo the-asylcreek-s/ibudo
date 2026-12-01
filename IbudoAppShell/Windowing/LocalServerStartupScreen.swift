@@ -59,30 +59,30 @@ public struct LocalServerStartupScreen: View {
           Text("Couldn't start the local server.")
           detail(failure)
             .textSelection(.enabled)
-          Button("Retry", action: retry)
+          Button(action: retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 13)) }
             .keyboardShortcut(.defaultAction)
         case .outdated:
           Text("Ibudo was updated since the local server started.")
           detail(restartConsequence)
           HStack(spacing: 12) {
             // Return keeps the running shells; ending them takes a deliberate click.
-            Button("Not Now", action: keepRunning)
+            Button(action: keepRunning) { Text("Not Now").font(IbudoTheme.swiftUIFont(size: 13)) }
               .keyboardShortcut(.defaultAction)
-            Button("Restart Server", action: restart)
+            Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
           }
         case .sessionRestartRequired:
           Text("This version of Ibudo needs a server restart.")
           detail(restartConsequence)
-          Button("Restart Server", action: restart)
+          Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
         case .incompatible:
           Text("The local server is from another version of Ibudo and can't be used.")
           detail(restartConsequence)
-          Button("Restart Server", action: restart)
+          Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
         case .ownedByAnotherCopy:
           Text("This copy of Ibudo can't use the running local server.")
           detail("It was probably started by another copy of Ibudo.")
           detail(restartConsequence)
-          Button("Restart Server", action: restart)
+          Button(action: restart) { Text("Restart Server").font(IbudoTheme.swiftUIFont(size: 13)) }
         }
       }
       .font(IbudoTheme.swiftUIFont(size: 14))

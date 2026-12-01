@@ -53,10 +53,10 @@ public struct SSHProfileEditorView: View {
 
       HStack(spacing: 8) {
         Spacer(minLength: 0)
-        Button("Cancel", action: cancel)
+        Button(action: cancel) { Text("Cancel").font(AppChromeStyle.bodyFont(size: 12)) }
           .keyboardShortcut(.cancelAction)
           .disabled(saveDisabled)
-        Button("Save") { submit() }
+        Button(action: submit) { Text("Save").font(AppChromeStyle.bodyFont(size: 12)) }
           .buttonStyle(.borderedProminent)
           .keyboardShortcut(.defaultAction)
           .disabled(!editor.isValid || saveDisabled)
@@ -330,12 +330,12 @@ public struct SSHProfileEditorView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(title)
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      Picker("", selection: selection) {
-        Text("Default").tag(SSHYesNo?.none)
-        Text("Yes").tag(SSHYesNo?.some(.yes))
-        Text("No").tag(SSHYesNo?.some(.no))
-      }
-      .labelsHidden()
+      IbudoPopUpButton(
+        selection: selection,
+        options: [(nil, "Default"), (.yes, "Yes"), (.no, "No")],
+        fontSize: 12,
+        accessibilityLabel: title
+      )
     }
   }
 
@@ -343,14 +343,14 @@ public struct SSHProfileEditorView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("AddKeysToAgent")
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      Picker("", selection: $editor.form.addKeysToAgent) {
-        Text("Default").tag(SSHAddKeysToAgentValue?.none)
-        Text("Yes").tag(SSHAddKeysToAgentValue?.some(.yes))
-        Text("No").tag(SSHAddKeysToAgentValue?.some(.no))
-        Text("Ask").tag(SSHAddKeysToAgentValue?.some(.ask))
-        Text("Confirm").tag(SSHAddKeysToAgentValue?.some(.confirm))
-      }
-      .labelsHidden()
+      IbudoPopUpButton(
+        selection: $editor.form.addKeysToAgent,
+        options: [
+          (nil, "Default"), (.yes, "Yes"), (.no, "No"), (.ask, "Ask"), (.confirm, "Confirm"),
+        ],
+        fontSize: 12,
+        accessibilityLabel: "AddKeysToAgent"
+      )
     }
   }
 
@@ -358,15 +358,15 @@ public struct SSHProfileEditorView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("StrictHostKeyChecking")
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      Picker("", selection: $editor.form.strictHostKeyChecking) {
-        Text("Default").tag(SSHStrictHostKeyChecking?.none)
-        Text("Yes").tag(SSHStrictHostKeyChecking?.some(.yes))
-        Text("No").tag(SSHStrictHostKeyChecking?.some(.no))
-        Text("Ask").tag(SSHStrictHostKeyChecking?.some(.ask))
-        Text("Accept new").tag(SSHStrictHostKeyChecking?.some(.acceptNew))
-        Text("Off").tag(SSHStrictHostKeyChecking?.some(.off))
-      }
-      .labelsHidden()
+      IbudoPopUpButton(
+        selection: $editor.form.strictHostKeyChecking,
+        options: [
+          (nil, "Default"), (.yes, "Yes"), (.no, "No"), (.ask, "Ask"),
+          (.acceptNew, "Accept new"), (.off, "Off"),
+        ],
+        fontSize: 12,
+        accessibilityLabel: "StrictHostKeyChecking"
+      )
     }
   }
 
@@ -374,16 +374,15 @@ public struct SSHProfileEditorView: View {
     VStack(alignment: .leading, spacing: 4) {
       Text("LogLevel")
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      Picker("", selection: $editor.form.logLevel) {
-        Text("Default").tag(SSHLogLevel?.none)
-        ForEach(
-          [SSHLogLevel.quiet, .fatal, .error, .info, .verbose, .debug, .debug1, .debug2, .debug3],
-          id: \.rawValue
-        ) { level in
-          Text(level.rawValue.uppercased()).tag(SSHLogLevel?.some(level))
-        }
-      }
-      .labelsHidden()
+      IbudoPopUpButton(
+        selection: $editor.form.logLevel,
+        options: [(nil as SSHLogLevel?, "Default")]
+          + [
+            SSHLogLevel.quiet, .fatal, .error, .info, .verbose, .debug, .debug1, .debug2, .debug3,
+          ].map { (Optional($0), $0.rawValue.uppercased()) },
+        fontSize: 12,
+        accessibilityLabel: "LogLevel"
+      )
     }
   }
 

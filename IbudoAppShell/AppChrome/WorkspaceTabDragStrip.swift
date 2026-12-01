@@ -287,19 +287,24 @@ private struct WorkspaceTabDragContent: View {
           tab: tab, selectTab: { _ = model.selectTab(tab.id, dispatch: dispatch) },
           dragOwner: owner
         )
-        .contextMenu {
-          Button("Rename Tab...") {
-            guard let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
-            else { return }
-            _ = dispatch(WorkspaceTabStripModel.renameTabRequest(tab.id, title: title))
-          }
-          Button("Close Tab") { _ = model.closeTab(tab.id, dispatch: dispatch) }
-            .disabled(model.tabs.count == 1)
-          Divider()
-          Button("Move Tab Left") { move(tab.id, offset: -1) }
-            .disabled(model.tabs.first?.id == tab.id)
-          Button("Move Tab Right") { move(tab.id, offset: 1) }
-            .disabled(model.tabs.last?.id == tab.id)
+        .ibudoContextMenu {
+          [
+            .action(title: "Rename Tab...") {
+              guard let title = AppShellTitleRenamePrompt.title(for: "Tab", currentTitle: tab.title)
+              else { return }
+              _ = dispatch(WorkspaceTabStripModel.renameTabRequest(tab.id, title: title))
+            },
+            .action(title: "Close Tab", isEnabled: model.tabs.count > 1) {
+              _ = model.closeTab(tab.id, dispatch: dispatch)
+            },
+            .separator,
+            .action(title: "Move Tab Left", isEnabled: model.tabs.first?.id != tab.id) {
+              move(tab.id, offset: -1)
+            },
+            .action(title: "Move Tab Right", isEnabled: model.tabs.last?.id != tab.id) {
+              move(tab.id, offset: 1)
+            },
+          ]
         }
         .accessibilityAction(named: Text("Move Tab Left")) { move(tab.id, offset: -1) }
         .accessibilityAction(named: Text("Move Tab Right")) { move(tab.id, offset: 1) }

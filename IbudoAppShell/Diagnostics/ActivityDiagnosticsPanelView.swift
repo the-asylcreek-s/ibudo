@@ -19,21 +19,18 @@ struct ActivityDiagnosticsPanelView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Picker("Activity view", selection: Binding(
-        get: { controller.showsDiagnostics },
-        set: { showsDiagnostics in
-          if showsDiagnostics && viewerDiagnostics == nil {
-            viewerDiagnostics = makeViewerDiagnostics?()
-          }
-          controller.navigate(toDiagnostics: showsDiagnostics)
+      IbudoSegmentedControl(
+        selection: controller.showsDiagnostics,
+        segments: [(false, "Activity"), (true, "Diagnostics")],
+        fontSize: 12,
+        accessibilityLabel: "Activity view",
+        accessibilityIdentifier: "activity.navigation"
+      ) { showsDiagnostics in
+        if showsDiagnostics && viewerDiagnostics == nil {
+          viewerDiagnostics = makeViewerDiagnostics?()
         }
-      )) {
-        Text("Activity").tag(false)
-        Text("Diagnostics").tag(true)
+        controller.navigate(toDiagnostics: showsDiagnostics)
       }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .accessibilityIdentifier("activity.navigation")
       if controller.showsDiagnostics {
         diagnostics(viewerDiagnostics ?? controller)
       } else if unavailable {

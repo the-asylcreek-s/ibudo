@@ -29,12 +29,22 @@ public struct FilePreviewImageView: View {
   public var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
-        Button("Actual") { setZoom(1) }
-        Button("-") { setZoom(max(min(0.25, fitScale * 0.25), displayScale / 1.25)) }
-        Button("+") { setZoom(min(max(4, fitScale * 4), displayScale * 1.25)) }
-        Button("Reset") {
+        Button { setZoom(1) } label: { Text("Actual").font(AppChromeStyle.bodyFont(size: 11)) }
+        Button {
+          setZoom(max(min(0.25, fitScale * 0.25), displayScale / 1.25))
+        } label: {
+          Text("-").font(AppChromeStyle.bodyFont(size: 11))
+        }
+        Button {
+          setZoom(min(max(4, fitScale * 4), displayScale * 1.25))
+        } label: {
+          Text("+").font(AppChromeStyle.bodyFont(size: 11))
+        }
+        Button {
           zoom = nil
           committedPan = .zero
+        } label: {
+          Text("Reset").font(AppChromeStyle.bodyFont(size: 11))
         }
         Spacer(minLength: 0)
       }

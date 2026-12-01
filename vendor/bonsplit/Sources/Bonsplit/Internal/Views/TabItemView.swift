@@ -222,7 +222,7 @@ struct TabItemView: View {
       isHovered = hovering
     }
     .bonsplitTabContextMenu(isEnabled: appearance.showContextMenus) {
-      contextMenuContent
+      buildContextMenu()
     }
     .accessibilityElement(children: .combine)
     .safeHelp(tab.tooltip)
@@ -374,104 +374,80 @@ struct TabItemView: View {
     return parts.joined(separator: ", ")
   }
 
-  @ViewBuilder
-  private var contextMenuContent: some View {
-    contextButton("Rename Tab…", action: .rename)
+  @MainActor
+  private func buildContextMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    if let fontName = appearance.tabTitleFontName, let font = NSFont(name: fontName, size: 13) {
+      menu.font = font
+    }
+    let target = BonsplitMenuActionTarget(onAction: onContextAction)
+    objc_setAssociatedObject(
+      menu, &BonsplitMenuActionTarget.associatedKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 
-    if contextMenuState.hasCustomTitle {
-      contextButton("Remove Custom Tab Name", action: .clearName)
+    func addItem(_ title: String, action: TabContextAction, enabled: Bool = true) {
+      let item = NSMenuItem(
+        title: title, action: #selector(BonsplitMenuActionTarget.invoke(_:)), keyEquivalent: "")
+      item.target = target
+      item.representedObject = action
+      item.isEnabled = enabled
+      if let shortcut = contextMenuState.shortcuts[action] {
+        item.keyEquivalent = String(shortcut.key.character)
+        var mask: NSEvent.ModifierFlags = []
+        if shortcut.modifiers.contains(.command) { mask.insert(.command) }
+        if shortcut.modifiers.contains(.shift) { mask.insert(.shift) }
+        if shortcut.modifiers.contains(.option) { mask.insert(.option) }
+        if shortcut.modifiers.contains(.control) { mask.insert(.control) }
+        item.keyEquivalentModifierMask = mask
+      }
+      menu.addItem(item)
     }
 
-    Divider()
-
-    contextButton("Close Tabs to Left", action: .closeToLeft)
-      .disabled(!contextMenuState.canCloseToLeft)
-
-    contextButton("Close Tabs to Right", action: .closeToRight)
-      .disabled(!contextMenuState.canCloseToRight)
-
-    contextButton("Close Other Tabs", action: .closeOthers)
-      .disabled(!contextMenuState.canCloseOthers)
-
-    contextButton("Move Tab…", action: .move)
+    addItem("Rename Tab…", action: .rename)
+    if contextMenuState.hasCustomTitle {
+      addItem("Remove Custom Tab Name", action: .clearName)
+    }
+    menu.addItem(.separator())
+    addItem("Close Tabs to Left", action: .closeToLeft, enabled: contextMenuState.canCloseToLeft)
+    addItem("Close Tabs to Right", action: .closeToRight, enabled: contextMenuState.canCloseToRight)
+    addItem("Close Other Tabs", action: .closeOthers, enabled: contextMenuState.canCloseOthers)
+    addItem("Move Tab…", action: .move)
 
     if contextMenuState.isTerminal {
-      localizedContextButton(
-        "command.moveTabToLeftPane.title",
-        defaultValue: "Move to Left Pane",
-        action: .moveToLeftPane
-      )
-      .disabled(!contextMenuState.canMoveToLeftPane)
-
-      localizedContextButton(
-        "command.moveTabToRightPane.title",
-        defaultValue: "Move to Right Pane",
-        action: .moveToRightPane
-      )
-      .disabled(!contextMenuState.canMoveToRightPane)
+      addItem(
+        Bundle.module.localizedString(
+          forKey: "command.moveTabToLeftPane.title", value: "Move to Left Pane", table: nil),
+        action: .moveToLeftPane,
+        enabled: contextMenuState.canMoveToLeftPane)
+      addItem(
+        Bundle.module.localizedString(
+          forKey: "command.moveTabToRightPane.title", value: "Move to Right Pane", table: nil),
+        action: .moveToRightPane,
+        enabled: contextMenuState.canMoveToRightPane)
     }
 
-    Divider()
-
-    contextButton("New Terminal Tab to Right", action: .newTerminalToRight)
-
-    contextButton("New Browser Tab to Right", action: .newBrowserToRight)
+    menu.addItem(.separator())
+    addItem("New Terminal Tab to Right", action: .newTerminalToRight)
+    addItem("New Browser Tab to Right", action: .newBrowserToRight)
 
     if contextMenuState.isBrowser {
-      Divider()
-
-      contextButton("Reload Tab", action: .reload)
-
-      contextButton("Duplicate Tab", action: .duplicate)
+      menu.addItem(.separator())
+      addItem("Reload Tab", action: .reload)
+      addItem("Duplicate Tab", action: .duplicate)
     }
 
-    Divider()
-
+    menu.addItem(.separator())
     if contextMenuState.hasSplits {
-      contextButton(
-        contextMenuState.isZoomed ? "Exit Zoom" : "Zoom Pane",
-        action: .toggleZoom
-      )
+      addItem(contextMenuState.isZoomed ? "Exit Zoom" : "Zoom Pane", action: .toggleZoom)
     }
-
-    contextButton(
-      contextMenuState.isPinned ? "Unpin Tab" : "Pin Tab",
-      action: .togglePin
-    )
+    addItem(contextMenuState.isPinned ? "Unpin Tab" : "Pin Tab", action: .togglePin)
 
     if contextMenuState.isUnread {
-      contextButton("Mark Tab as Read", action: .markAsRead)
-        .disabled(!contextMenuState.canMarkAsRead)
+      addItem("Mark Tab as Read", action: .markAsRead, enabled: contextMenuState.canMarkAsRead)
     } else {
-      contextButton("Mark Tab as Unread", action: .markAsUnread)
-        .disabled(!contextMenuState.canMarkAsUnread)
+      addItem("Mark Tab as Unread", action: .markAsUnread, enabled: contextMenuState.canMarkAsUnread)
     }
-  }
-
-  @ViewBuilder
-  private func contextButton(_ title: String, action: TabContextAction) -> some View {
-    if let shortcut = contextMenuState.shortcuts[action] {
-      Button(title) {
-        onContextAction(action)
-      }
-      .keyboardShortcut(shortcut)
-    } else {
-      Button(title) {
-        onContextAction(action)
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func localizedContextButton(
-    _ titleKey: String,
-    defaultValue: String,
-    action: TabContextAction
-  ) -> some View {
-    contextButton(
-      Bundle.module.localizedString(forKey: titleKey, value: defaultValue, table: nil),
-      action: action
-    )
+    return menu
   }
 
   // MARK: - Tab Background
@@ -562,17 +538,67 @@ struct TabItemView: View {
   }
 }
 
+@MainActor
+private final class BonsplitMenuActionTarget: NSObject {
+  static var associatedKey: UInt8 = 0
+  let onAction: (TabContextAction) -> Void
+
+  init(onAction: @escaping (TabContextAction) -> Void) {
+    self.onAction = onAction
+  }
+
+  @objc func invoke(_ sender: NSMenuItem) {
+    guard let action = sender.representedObject as? TabContextAction else { return }
+    onAction(action)
+  }
+}
+
 extension View {
-  @ViewBuilder
-  fileprivate func bonsplitTabContextMenu<Content: View>(
+  fileprivate func bonsplitTabContextMenu(
     isEnabled: Bool,
-    @ViewBuilder content: () -> Content
+    makeMenu: @escaping @MainActor () -> NSMenu
   ) -> some View {
-    if isEnabled {
-      contextMenu(menuItems: content)
-    } else {
-      self
+    overlay {
+      if isEnabled {
+        BonsplitContextMenuOverlay(makeMenu: makeMenu)
+      }
     }
+  }
+}
+
+private struct BonsplitContextMenuOverlay: NSViewRepresentable {
+  let makeMenu: @MainActor () -> NSMenu
+
+  func makeNSView(context: Context) -> HitView {
+    let view = HitView()
+    view.makeMenu = makeMenu
+    return view
+  }
+
+  func updateNSView(_ nsView: HitView, context: Context) {
+    nsView.makeMenu = makeMenu
+  }
+
+  final class HitView: NSView {
+    var makeMenu: (@MainActor () -> NSMenu)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      guard !isHidden, alphaValue > 0 else { return nil }
+      let local = convert(point, from: superview)
+      guard bounds.contains(local), let event = NSApp.currentEvent else { return nil }
+      let isContextClick =
+        event.type == .rightMouseDown
+        || (event.type == .leftMouseDown
+          && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control)
+      return isContextClick ? self : nil
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+      makeMenu?()
+    }
+
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { nil }
   }
 }
 
