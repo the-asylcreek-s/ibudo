@@ -45,6 +45,28 @@ extension LiveSessionLayoutTests {
     }
   }
 
+  func testExitReplacementActivityIsDiscardedWhenPeerClosesTab() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(
+      forwarded: false, adapter: adapter, initialRows: SessionRestoreFixture.validTwoTabRows())
+    let peer = try fixture.peerStore()
+    XCTAssertEqual(peer.selectedTabStore.closeTab("tab-b"), .closed(selectedTabID: "tab-a"))
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+
+    adapter.emitProcessExit("pane-c", status: .exited(code: 0))
+    let replacement = try XCTUnwrap(
+      fixture.store.selectedTabStore.tabs.first { $0.id == "tab-b" }?.paneContents.first?.id)
+    XCTAssertNotEqual(replacement, "pane-c")
+    try await eventually { fixture.writer.revision == "peer" }
+    try await fixture.stop()
+
+    XCTAssertNil(fixture.store.workspace(containingTabID: "tab-b"))
+    XCTAssertNil(fixture.store.workspace(containingPaneContentID: replacement))
+    let events = try fixture.viewer.activityEventStore.recent(limit: 30)
+    XCTAssertFalse(events.contains { $0.draft.eventType == "terminal.process_exit.replaced_pane" })
+  }
+
   func testQueuedReplacementExitReplaysAfterEarlierExit() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let fixture = try await Fixture(

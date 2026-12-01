@@ -99,6 +99,7 @@ enum TerminalActivityEventRecorder {
       scopeType: .pane,
       scopeID: paneContentID.rawValue,
       metadata: ["replacement_pane_id": .string(replacementPaneContentID.rawValue)],
+      replacementPaneID: replacementPaneContentID,
       activityEventStore: activityEventStore,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
@@ -237,10 +238,11 @@ enum TerminalActivityEventRecorder {
     scopeType: ActivityEventScopeType,
     scopeID: String,
     metadata: [String: ActivityMetadataValue],
+    replacementPaneID: PaneContentID? = nil,
     activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    TerminalExitActivity.record {
+    TerminalExitActivity.record(replacementPaneID: replacementPaneID) {
       record(
         eventType: eventType,
         severity: .info,
@@ -461,9 +463,15 @@ enum TerminalActivityEventRecorder {
 final class TerminalExitActivity {
   @TaskLocal private static var current: TerminalExitActivity?
   private var records: [() -> Void] = []
+  private(set) var replacementPaneID: PaneContentID?
 
-  static func record(_ record: @escaping () -> Void) {
-    if let current { current.records.append(record) } else { record() }
+  static func record(replacementPaneID: PaneContentID? = nil, _ record: @escaping () -> Void) {
+    if let current {
+      if let replacementPaneID { current.replacementPaneID = replacementPaneID }
+      current.records.append(record)
+    } else {
+      record()
+    }
   }
 
   func capture(_ perform: () -> Void) {
@@ -472,6 +480,7 @@ final class TerminalExitActivity {
 
   func reset() {
     records.removeAll()
+    replacementPaneID = nil
   }
 
   func complete(_ result: Result<Void, Error>) {

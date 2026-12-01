@@ -468,8 +468,11 @@ final class ServerSessionPersistence {
       },
       shouldPerform: { rows, installed in
         let shouldReplay = isCurrent() && rows.paneTabs.contains { $0.id == id && $0.kind == kind.rawValue }
+        let replacementMatches = activity.replacementPaneID.map { replacementID in
+          installed.paneTabs.contains { $0.id == replacementID.rawValue }
+        } ?? true
         // A queued exit can target a replacement built by an earlier action in this replay.
-        if !shouldReplay, wasCommitted, !installed.paneTabs.contains(where: { $0.id == id }) {
+        if !shouldReplay, wasCommitted, !installed.paneTabs.contains(where: { $0.id == id }), replacementMatches {
           activity.complete(.success(()))
         } else {
           activity.reset()
