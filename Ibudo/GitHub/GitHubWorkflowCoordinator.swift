@@ -48,6 +48,9 @@ final class GitHubWorkflowCoordinator {
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
+  var listLoadStarts: [GitRepositoryID: [ListLoadKey: Date]] = [:]
+  /// Targets whose Sync or workspace refresh already loads the shown list.
+  var refreshingTargetIDs: Set<String> = []
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
   var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
     [:]
@@ -184,9 +187,10 @@ final class GitHubWorkflowCoordinator {
           reason: "GitHub mutations are blocked by an unfinished operation.",
           diagnosticCode: "github_mutation_excluded"))
     }
-    guard validatedAuthority(for: request.id, target: target) != nil else {
-      return .unavailable(Self.staleAuthorityReason())
-    }
+    // The sheet's loading step decides whether a pull request can be created.
+    guard request.id == "github.open_create_pull_request_modal"
+      ? target.binding != nil : validatedAuthority(for: request.id, target: target) != nil
+    else { return .unavailable(Self.staleAuthorityReason()) }
     return .available
   }
 
@@ -225,19 +229,6 @@ final class GitHubWorkflowCoordinator {
     return browserHandoff().copy(
       url: summary.url, repositoryID: summary.id.repositoryID,
       copyToPasteboard: copyToPasteboard)
-  }
-
-  func openCreatePullRequest(
-    targetID: String, context: ActionContextSnapshot? = nil
-  ) -> GitActionResult {
-    guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
-    guard let target = targets[targetID],
-      let authority = validatedAuthority(
-        for: "github.open_create_pull_request_modal", target: target)
-    else { return .unavailable(GitHubActionHandlers.missingTarget()) }
-    return executorReference.executor.openCreate(
-      WorkflowPresentationInvocation(
-        targetID: targetID, authority: authority, context: context))
   }
 
   func createPullRequest(targetID: String, formID: String) async -> GitActionResult {
@@ -596,7 +587,7 @@ final class GitHubWorkflowCoordinator {
       && current.publishedUpstream == target.publishedUpstream
   }
 
-  private func validatedAuthority(
+  func validatedAuthority(
     for actionID: ActionID, target: Target
   ) -> WorkflowAuthority? {
     guard let binding = target.binding,

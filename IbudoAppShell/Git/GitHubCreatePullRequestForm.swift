@@ -109,7 +109,8 @@ public final class GitHubCreatePullRequestFormState {
     case finished
   }
 
-  public let presentation: GitHubCreatePullRequestFormPresentation
+  public private(set) var presentation: GitHubCreatePullRequestFormPresentation
+  public private(set) var isLoading: Bool
   public var title: String {
     didSet {
       if suggestedDescriptionIsActive, title != presentation.initialTitle {
@@ -124,8 +125,8 @@ public final class GitHubCreatePullRequestFormState {
       }
     }
   }
-  public let headBranches: [GitHubCreateBranchChoice]
-  public let baseBranches: [GitHubCreateBranchChoice]
+  public var headBranches: [GitHubCreateBranchChoice] { presentation.headBranches }
+  public var baseBranches: [GitHubCreateBranchChoice] { presentation.baseBranches }
   public var headFullRef: String {
     didSet {
       guard headFullRef != oldValue else { return }
@@ -161,12 +162,13 @@ public final class GitHubCreatePullRequestFormState {
   public var submitTitle: String
   public var titleFocusRequest = 0
 
-  public init(presentation: GitHubCreatePullRequestFormPresentation) {
+  public init(
+    presentation: GitHubCreatePullRequestFormPresentation, isLoading: Bool = false
+  ) {
     self.presentation = presentation
+    self.isLoading = isLoading
     title = presentation.initialTitle
     body = presentation.initialBody
-    headBranches = presentation.headBranches
-    baseBranches = presentation.baseBranches
     headFullRef =
       presentation.selectedHeadFullRef ?? presentation.headBranches.first?.fullRefName ?? ""
     baseFullRef =
@@ -235,18 +237,45 @@ public final class GitHubCreatePullRequestFormState {
       labelNames: selectedLabels.map(\.value))
   }
 
+  public func finishLoading(_ loaded: GitHubCreatePullRequestFormPresentation) {
+    presentation = loaded
+    isLoading = false
+    // A retained or user-chosen branch wins over the loaded default while it still exists.
+    if !loaded.headBranches.contains(where: { $0.fullRefName == headFullRef }) {
+      headFullRef = loaded.selectedHeadFullRef ?? headFullRef
+    }
+    if !loaded.baseBranches.contains(where: { $0.fullRefName == baseFullRef }) {
+      baseFullRef = loaded.selectedBaseFullRef ?? baseFullRef
+    }
+    if title.isEmpty, body.isEmpty {
+      title = loaded.initialTitle
+      body = loaded.initialBody
+      suggestedDescriptionIsActive = !title.isEmpty
+    }
+    submitTitle = loaded.consequenceTitle
+    reconcileRemoteSelection()
+  }
+
+  public func failLoading(_ message: String) {
+    isLoading = false
+    canSubmit = false
+    feedback = message
+    feedbackKind = .error
+  }
+
   public func apply(_ value: GitHubCreatePullRequestFormValue) {
     defaultLabelLoad = .finished
     suggestedDescriptionIsActive = false
     title = value.title
     body = value.body
+    // While loading, the branch lists are partial; finishLoading checks the choice against the full lists.
     if let head = value.headBranch,
-      headBranches.contains(head)
+      isLoading || headBranches.contains(head)
     {
       headFullRef = head.fullRefName
     }
     if let base = value.baseBranch,
-      baseBranches.contains(base)
+      isLoading || baseBranches.contains(base)
     {
       baseFullRef = base.fullRefName
     } else {
@@ -304,11 +333,11 @@ public final class GitHubCreatePullRequestFormState {
     }
     if let selectedHeadPublishedRemoteName {
       remoteName = selectedHeadPublishedRemoteName
+    } else if isLoading {
+      // The remote list is not final yet, so a chosen remote is kept.
     } else if presentation.remoteNames.count == 1 {
       remoteName = presentation.remoteNames[0]
-    } else if resetUnpublishedChoice
-      || !presentation.remoteNames.contains(remoteName ?? "")
-    {
+    } else if resetUnpublishedChoice || !presentation.remoteNames.contains(remoteName ?? "") {
       remoteName = nil
     }
   }
@@ -398,7 +427,10 @@ public struct GitHubCreatePullRequestFormView: View {
         return true
       }
     }
-    .task { await loadDefaultLabel() }
+    // Label search needs the repository the sheet loads, so the default label waits for it.
+    .task(id: state.isLoading) {
+      if !state.isLoading { await loadDefaultLabel() }
+    }
     .onChange(of: swiftUIFocusedField) { _, field in
       if let field { focusedField = field }
     }
@@ -448,6 +480,7 @@ public struct GitHubCreatePullRequestFormView: View {
           accessibilityIdentifier: "github-create-head"
         )
         .frame(minWidth: 100, maxWidth: 160)
+        .disabled(state.isLoading)
         .focusable()
         .focused($swiftUIFocusedField, equals: .head)
         .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.head, press: $0) }
@@ -465,6 +498,7 @@ public struct GitHubCreatePullRequestFormView: View {
           accessibilityIdentifier: "github-create-base"
         )
         .frame(minWidth: 100, maxWidth: 160)
+        .disabled(state.isLoading)
         .focusable()
         .focused($swiftUIFocusedField, equals: .base)
         .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.base, press: $0) }
@@ -477,7 +511,15 @@ public struct GitHubCreatePullRequestFormView: View {
   private var form: some View {
     HStack(alignment: .top, spacing: 0) {
       VStack(alignment: .leading, spacing: 12) {
-        fieldLabel("Title")
+        HStack(spacing: 6) {
+          fieldLabel("Title")
+          if state.isLoading {
+            ProgressView()
+              .controlSize(.small)
+              .accessibilityLabel("Loading suggested title")
+              .accessibilityIdentifier("github-create-title-loading")
+          }
+        }
         TextField("Add a title", text: $state.title)
           .textFieldStyle(.roundedBorder)
           .focused($swiftUIFocusedField, equals: .title)
@@ -521,7 +563,15 @@ public struct GitHubCreatePullRequestFormView: View {
         .disabled(state.isPending)
         .accessibilityIdentifier("github-create-draft")
 
-      if state.showsRemotePicker {
+      if state.isLoading && state.presentation.remoteNames.isEmpty {
+        HStack(spacing: 8) {
+          ProgressView()
+            .controlSize(.small)
+          Text("Loading remotes…")
+            .foregroundStyle(AppChromeStyle.secondaryText)
+        }
+        .accessibilityIdentifier("github-create-remote-loading")
+      } else if state.showsRemotePicker {
         HStack(spacing: 6) {
           Text("Remote")
           IbudoPopUpButton(
@@ -727,7 +777,7 @@ public struct GitHubCreatePullRequestFormView: View {
   }
 
   private func isFocusable(_ field: FocusField) -> Bool {
-    if field == .head || field == .base { return true }
+    if field == .head || field == .base { return !state.isLoading }
     guard !state.isPending else { return false }
     if field == .remote { return state.showsRemotePicker }
     return field != .submit || state.canSubmit

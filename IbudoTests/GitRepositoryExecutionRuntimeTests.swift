@@ -653,7 +653,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertNil(projection.repositoryTargetID)
     let presentation = GitPanelPullRequestModel(projection: projection, isAttached: true)
     XCTAssertEqual(
-      presentation.statusMessage, "Pull requests are unavailable for remote Git contexts.")
+      presentation.statusMessage, "Can't reach this repository's Git session. Reconnect to load pull requests.")
   }
 
   func testCapturedDependenciesRenewSameSourceGenerationWithoutFollowingFocus() async throws {

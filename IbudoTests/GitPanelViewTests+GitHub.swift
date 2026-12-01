@@ -299,7 +299,7 @@ extension GitPanelViewTests {
       (.repositoryUnresolved, "GitHub repository could not be resolved."),
       (.repositoryAmbiguous, "Choose a default repository with gh repo set-default."),
       (.authenticationRequired, "GitHub authentication is required."),
-      (.remoteUnavailable, "Pull requests are unavailable for remote Git contexts."),
+      (.remoteUnavailable, "Can't reach this repository's Git session. Reconnect to load pull requests."),
     ]
     for (access, expected) in cases {
       let model = GitPanelPullRequestModel(
@@ -337,6 +337,38 @@ extension GitPanelViewTests {
         access: .ready, list: .loading(nil)), isAttached: true)
     XCTAssertEqual(initial.listMessage, "Loading pull requests…")
     XCTAssertTrue(initial.isRefreshing)
+  }
+
+  func testPullRequestsLoadOnOpenOnlyWhenLoadingCanSucceed() {
+    func model(
+      _ access: GitPanelPullRequestAccess, hasNoRemotes: Bool = false
+    ) -> GitPanelPullRequestModel {
+      GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(
+          access: access, repositoryTargetID: "repo", selectedFilter: .merged),
+        isAttached: true, hasNoRemotes: hasNoRemotes)
+    }
+    for access in [GitPanelPullRequestAccess.notLoaded, .ready] {
+      let current = model(access)
+      XCTAssertEqual(current.loadOnOpenRequest, current.filterRequest(.merged))
+    }
+    let unloadable: [GitPanelPullRequestAccess] = [
+      .authenticationRequired, .remoteUnavailable, .repositoryUnresolved, .loading,
+    ]
+    for access in unloadable {
+      XCTAssertNil(model(access).loadOnOpenRequest)
+    }
+    XCTAssertNil(model(.notLoaded, hasNoRemotes: true).loadOnOpenRequest)
+  }
+
+  func testPullRequestsLoadOnOpenFallsBackToRepositoryListWithoutUpstream() {
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
+        showsCurrentBranch: true, supportsCurrentBranchFilter: false),
+      isAttached: true)
+
+    XCTAssertEqual(model.loadOnOpenRequest, model.filterRequest(.open, showsCurrentBranch: false))
   }
 
   func testPullRequestRefreshRetainsEmptyState() {
@@ -387,7 +419,7 @@ extension GitPanelViewTests {
     XCTAssertFalse(model.showsCreate)
   }
 
-  func testPersistedCacheCannotOfferCreateWithoutRuntimeAuthority() {
+  func testIneligibleProjectionDoesNotOfferCreate() {
     let model = GitPanelPullRequestModel(
       projection: GitPanelPullRequestsProjection(
         access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
@@ -396,15 +428,17 @@ extension GitPanelViewTests {
 
     XCTAssertFalse(model.showsCreate)
     XCTAssertNil(model.createRequest)
+  }
 
-    let cached = GitHubProjection<GitHubPullRequestSummary?>(
-      value: .some(nil), freshness: .fresh, refreshState: .accepted,
-      source: .cache(.fresh))
-    let runtime = GitHubProjection<GitHubPullRequestSummary?>(
-      value: .some(nil), freshness: .fresh, refreshState: .accepted,
-      source: .runtime)
-    XCTAssertFalse(gitHubRuntimeAuthorityIsFresh(cached))
-    XCTAssertTrue(gitHubRuntimeAuthorityIsFresh(runtime))
+  func testRefusedCreateDispatchHasAnInlineReason() {
+    let reason = "GitHub actions are unavailable while Ibudo is terminating."
+    XCTAssertEqual(
+      GitPanelPullRequestModel.createFailureMessage(
+        .unavailable(ActionUnavailable(reason: reason, diagnosticCode: "github_terminating"))),
+      reason)
+    XCTAssertNil(
+      GitPanelPullRequestModel.createFailureMessage(
+        .succeeded(ActionDispatchReceipt(actionID: "github.open_create_pull_request_modal"))))
   }
 }
 

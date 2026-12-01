@@ -16,6 +16,11 @@ struct CopyPickerEndpointsTests {
     #expect(localSSH.id != serverSSH.id)
   }
 
+  @Test func remoteServersAreOnlyThoseOutsideThisMac() {
+    #expect(!CopyPickerEndpoints([mac, localSSH]).hasRemoteServers)
+    #expect(CopyPickerEndpoints([mac, localSSH, x]).hasRemoteServers)
+  }
+
   @Test func defaultsUseTheInvokingEndpointAndFolder() {
     let inventory = CopyPickerEndpoints([mac, x, localSSH, serverSSH])
     for (endpoint, folder) in [(mac.id, "/mac/cwd"), (x.id, "/server/cwd"), (serverSSH.id, "/ssh/cwd")] {

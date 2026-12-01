@@ -5,7 +5,7 @@ import IbudoServices
 @MainActor
 protocol GitHubWorkflowExecuting: AnyObject {
   func openCreate(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation
   ) -> GitActionResult
   func resolveCreateSubmission(
     _ invocation: GitHubWorkflowCoordinator.WorkflowCreateSubmissionInvocation
@@ -168,6 +168,20 @@ extension GitHubWorkflowCoordinator {
       self.authority = authority
       self.context = context
     }
+  }
+
+  /// Opening the Create sheet needs only the binding. `prepare` runs in the sheet's loading step.
+  struct WorkflowCreatePresentationInvocation: Sendable {
+    let targetID: String
+    let binding: GitHubRepositoryBinding
+    let localFullRef: String?
+    let context: ActionContextSnapshot?
+    let prepare: @MainActor @Sendable () async -> CreatePreparation
+  }
+
+  enum CreatePreparation: Sendable {
+    case ready(WorkflowAuthority)
+    case failed(String)
   }
 
   struct WorkflowMergePresentationInvocation: Sendable {

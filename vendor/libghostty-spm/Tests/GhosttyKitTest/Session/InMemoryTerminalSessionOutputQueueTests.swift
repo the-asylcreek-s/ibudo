@@ -30,6 +30,28 @@ struct InMemoryTerminalSessionOutputQueueTests {
     }
 
     @Test
+    func `output being parsed counts as unparsed after its bytes left the queue`() {
+        let writeStarted = DispatchSemaphore(value: 0)
+        let allowWriteToFinish = DispatchSemaphore(value: 0)
+        let session = makeSession { _, _ in
+            writeStarted.signal()
+            allowWriteToFinish.wait()
+        }
+        session.setSurface(testSurface(9))
+        #expect(!session.hasUnparsedOutput)
+
+        session.receive("parsing")
+        #expect(session.hasUnparsedOutput)
+        #expect(writeStarted.wait(timeout: .now() + 10) == .success)
+        #expect(session.pendingOutputByteCount == 0)
+        #expect(session.hasUnparsedOutput)
+
+        allowWriteToFinish.signal()
+        session.waitForPendingOutput()
+        #expect(!session.hasUnparsedOutput)
+    }
+
+    @Test
     func `writes and process exit preserve enqueue order`() {
         let events = LockedValues<String>()
         let session = InMemoryTerminalSession(

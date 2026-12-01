@@ -1,6 +1,7 @@
 import Foundation
 import GhosttyTerminal
 import IbudoCore
+import os
 
 @MainActor
 final class LocalServerTerminalSession {
@@ -51,6 +52,12 @@ final class LocalServerTerminalSession {
   private var sizeOwner: Bool?
   private var proposedSize: (grid: Grid, cells: CellSize)?
   private var resizeSnapshot: (id: String, grid: Grid, sendAfter: ContinuousClock.Instant?)?
+  private let outputMirror = OutputMirror()
+  /// The server sequence of the last output or snapshot fed to the surface.
+  private var lastOutputSequence: UInt64? {
+    get { outputMirror.sequence }
+    set { outputMirror.sequence = newValue }
+  }
   private(set) var presentationGrid: Grid?
   var onPresentationGridChanged: (() -> Void)?
   private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
@@ -95,6 +102,36 @@ final class LocalServerTerminalSession {
     var width = 0
     var height = 0
   }
+
+  /// The server sequence the surface had fully parsed at one moment. `nil` when output was still
+  /// unparsed or no sequence is known, which makes the server repair the screen.
+  struct ParsedOutput {
+    var sequence: UInt64?
+  }
+
+  /// Output state the surface's resize callback reads on its own thread, before any main actor hop.
+  private final class OutputMirror: @unchecked Sendable {
+    private let received = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
+    private let surface = OSAllocatedUnfairLock<InMemoryTerminalSession?>(initialState: nil)
+
+    var sequence: UInt64? {
+      get { received.withLock { $0 } }
+      set { received.withLock { $0 = newValue } }
+    }
+
+    /// Without a surface session nothing is known to be parsed.
+    func attach(_ session: InMemoryTerminalSession) { surface.withLock { $0 = session } }
+
+    func parsedOutput() -> ParsedOutput {
+      // The sequence is stored after its bytes are queued, so a sequence read here is either
+      // parsed or the surface still reports unparsed output.
+      let sequence = sequence
+      guard let session = surface.withLock({ $0 }), !session.hasUnparsedOutput else {
+        return ParsedOutput(sequence: nil)
+      }
+      return ParsedOutput(sequence: sequence)
+    }
+  }
   private var cellSize = CellSize()
 
   lazy var memory = InMemoryTerminalSession(
@@ -106,9 +143,12 @@ final class LocalServerTerminalSession {
         connection?.send(["op": "input", "data": data.base64EncodedString()])
       }
     },
-    resize: { [weak self] size in
+    resize: { [weak self, outputMirror] size in
+      // Ghostty has already resized the surface. Output received before the main actor runs this
+      // belongs to the new grid, so capture what the surface had parsed now.
+      let parsed = outputMirror.parsedOutput()
       Task { @MainActor [weak self] in
-        self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows))
+        self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows), parsedOutput: parsed)
       }
     },
     trackedPaste: { [weak self] id, bytes in
@@ -219,6 +259,7 @@ final class LocalServerTerminalSession {
 
   func attachSurface() {
     surfaceAttached = true
+    outputMirror.attach(memory)
     connectWhenReady()
   }
 
@@ -237,24 +278,27 @@ final class LocalServerTerminalSession {
     cellSize = cells
     if claimOwnership, acceptsInput {
       // Ownership may have transferred since the last status.
-      sendResize(grid, claim: true)
+      // An owner claiming a grid its surface already applies has nothing to reflow later.
+      let appliedByOwner = sizeOwner == true && presentationGrid == nil && acknowledgedGrid == grid
+      sendResize(grid, claim: true, reportsOutputSequence: appliedByOwner)
     } else if presentationGrid != nil {
       proposePaneGridIfFollowing()
     } else if cellsChanged, let acknowledgedGrid {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
-      sendResize(acknowledgedGrid)
+      sendResize(acknowledgedGrid, reportsOutputSequence: true)
     }
     connectWhenReady()
   }
 
-  func acknowledge(columns: Int, rows: Int) {
+  /// `parsedOutput` is what the surface had parsed when it applied the grid; without it, what it has parsed now.
+  func acknowledge(columns: Int, rows: Int, parsedOutput: ParsedOutput? = nil) {
     let grid = Grid(columns: columns, rows: rows)
     let gridChanged = acknowledgedGrid != grid
     acknowledgedGrid = grid
     if gridWaitBypassedFor == grid { gridWaitBypassedFor = nil }
     if waitingForGrid?.grid == grid { finishWaitingForGrid(deliver: true) }
     if connection != nil, presentationGrid == nil {
-      sendResize(grid)
+      sendResize(grid, reportsOutputSequence: true, parsedOutput: parsedOutput)
       if gridChanged, sizeOwner == true { scheduleResizeSnapshot(for: grid) }
     } else if connection == nil {
       connectWhenReady()
@@ -272,7 +316,12 @@ final class LocalServerTerminalSession {
     sendResize(requestedGrid)
   }
 
-  private func sendResize(_ grid: Grid, claim: Bool = false) {
+  /// `reportsOutputSequence` is for a grid the surface already applies, also in a claim.
+  /// Without it the server repairs the screen, because the surface may reflow after the server.
+  private func sendResize(
+    _ grid: Grid, claim: Bool = false, reportsOutputSequence: Bool = false,
+    parsedOutput: ParsedOutput? = nil
+  ) {
     guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else { return }
     if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize { return }
     proposedSize = (grid, cellSize)
@@ -281,6 +330,10 @@ final class LocalServerTerminalSession {
       "cellWidth": cellSize.width, "cellHeight": cellSize.height,
     ]
     if claim { request["claim"] = true }
+    // Output queued or being parsed may land on either side of the surface's resize.
+    if reportsOutputSequence, let sequence = (parsedOutput ?? outputMirror.parsedOutput()).sequence {
+      request["outputSequence"] = sequence
+    }
     connection.send(request)
   }
 
@@ -443,6 +496,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
+            lastOutputSequence = nil
             finishPaste(.outcomeUnknown)
             resetSizeOwnership()
             onConnectionStatus?(reconnectingMessage)
@@ -585,6 +639,7 @@ final class LocalServerTerminalSession {
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+    lastOutputSequence = nil
     finishPaste(.outcomeUnknown)
     resetSizeOwnership()
   }
@@ -805,7 +860,12 @@ final class LocalServerTerminalSession {
     }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
-    feed(queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory))
+    feed(
+      queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory),
+      isSnapshot: type == "snapshot")
+    // After the feed: a resize callback on the surface's thread must never see a sequence
+    // whose bytes are not yet queued as unparsed output.
+    lastOutputSequence = event["sequence"] as? UInt64
     if type == "snapshot" {
       if !receivedSnapshot, !serverConnection.isLocal {
         forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
@@ -826,16 +886,14 @@ final class LocalServerTerminalSession {
     }
   }
 
-  private func feed(_ data: Data) {
-    guard surfaceAttached, let controller else { return }
-    controller.tick()
-    // Palette snapshots can fill Ghostty's 64-message mailbox while receive holds its I/O lock.
-    var offset = data.startIndex
-    while offset < data.endIndex {
-      let end = min(offset + 32, data.endIndex)
-      memory.receive(Data(data[offset..<end]))
-      controller.tick()
-      offset = end
+  /// One write per server message keeps a redraw from being drawn half-done. A full app mailbox
+  /// parks the session's output queue, not the main thread, until the wakeup tick drains it.
+  private func feed(_ data: Data, isSnapshot: Bool = false) {
+    guard surfaceAttached else { return }
+    if isSnapshot {
+      memory.receiveReplay(data)
+    } else {
+      memory.receive(data)
     }
   }
 }

@@ -88,17 +88,28 @@ final class ManagedSSHConnectionRuntime {
     observe()
   }
 
-  func reconnect(_ paneID: PaneContentID) async -> Bool {
+  /// Whether `reconnect` would run now for a pane this runtime views; only viewers are rebound afterwards.
+  func canReconnect(_ paneID: PaneContentID) -> Bool {
+    viewers[paneID] != nil && reconnectTarget(paneID) != nil
+  }
+
+  private func reconnectTarget(_ paneID: PaneContentID) -> (owner: ServerIdentity, profileID: UUID)? {
     guard let owner, let context = currentPane(paneID)?.sshTerminalContext,
       connections[paneID].map({ $0.isDown && !$0.exitedCleanly }) ?? bindingIsMissing(for: paneID),
-      case .profile(let profileID, _, _) = context.launchIdentity,
-      reconnecting.insert(paneID).inserted
+      case .profile(let profileID, _, _) = context.launchIdentity
+    else { return nil }
+    return (owner, profileID)
+  }
+
+  func reconnect(_ paneID: PaneContentID) async -> Bool {
+    guard let target = reconnectTarget(paneID), reconnecting.insert(paneID).inserted
     else { return false }
     let generation = connections[paneID]?.resource.generation
     defer { reconnecting.remove(paneID) }
     do {
       _ = try await service.reconnect(
-        paneID: paneID, expectedGeneration: generation, profileID: profileID, owner: owner)
+        paneID: paneID, expectedGeneration: generation, profileID: target.profileID,
+        owner: target.owner)
       didConnect()
       return true
     } catch {

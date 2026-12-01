@@ -130,7 +130,11 @@ final class ForwardedGitHubRuntime {
     selectedTargetID = target
     production.modalCoordinator.invalidateIfNeeded()
     refreshTask?.cancel()
-    refreshTask = Task { [weak self] in
+    // Marked now so the panel's load-on-open, which fires once the target is ready, leaves the
+    // load to this refresh.
+    workflow.refreshingTargetIDs.insert(target)
+    refreshTask = Task { [weak self, workflow] in
+      defer { workflow.refreshingTargetIDs.remove(target) }
       guard let self, await workflow.waitUntilTargetReady(target),
         !Task.isCancelled, isCurrent
       else { return }

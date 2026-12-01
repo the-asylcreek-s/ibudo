@@ -517,6 +517,51 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
     HostedAppKitFixtureLifetimePool.retain(coordinator)
   }
 
+  func testFailedLoadKeepsDraftRetainedFromEarlierSubmission() async throws {
+    let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Creation is unresolved.", diagnosticCode: "github_create_unresolved"))
+    })
+    let presentation = GitHubCreatePullRequestFormPresentation(
+      repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main")
+    func present(_ formID: String, isLoading: Bool = false) -> Task<GitHubModalOutcome, Never> {
+      Task {
+        await coordinator.presentCreate(
+          GitHubCreateModalRequest(
+            targetID: "target", formID: formID, context: githubModalContext(),
+            presentation: presentation, isLoading: isLoading,
+            revalidate: { _ in
+              GitHubCreatePullRequestFormValidation(
+                consequenceTitle: "Create Pull Request", selectionIsValid: true)
+            }))
+      }
+    }
+    let first = present("first")
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    coordinator.createStateForTesting?.title = "Keep me"
+    coordinator.createFormDidChange()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
+    coordinator.submitForTesting()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.feedback != nil }
+    coordinator.cancelForTesting()
+    _ = await first.value
+
+    let failed = present("failed", isLoading: true)
+    try await waitForGitHubModal { coordinator.createStateForTesting?.title == "Keep me" }
+    coordinator.failCreateLoading(formID: "failed", message: "Remotes could not be read.")
+    coordinator.cancelForTesting()
+    _ = await failed.value
+
+    let reopened = present("reopened")
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    XCTAssertEqual(coordinator.createStateForTesting?.title, "Keep me")
+    coordinator.cancelForTesting()
+    _ = await reopened.value
+    coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
   func testMergePartialCleanupRetainsModalAndShowsConsequence() async throws {
     var dispatchCount = 0
     let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in

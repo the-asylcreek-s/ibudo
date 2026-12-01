@@ -342,9 +342,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
       coordinator.openCreatePullRequest(
         targetID: targetID, context: Self.actionContext(attached)),
       .succeeded)
-    XCTAssertEqual(
-      executor.authorities.last.map { Array($0.createPresentationOptions.keys).sorted() } ?? [],
-      ["origin"])
+    let invocation = try XCTUnwrap(executor.createInvocations.last)
+    guard case .ready(let authority) = await invocation.prepare() else {
+      return XCTFail("Expected the loading step to prepare the create authority after Sync")
+    }
+    XCTAssertEqual(Array(authority.createPresentationOptions.keys).sorted(), ["origin"])
   }
 
   func testRefreshUpdatesCurrentAuthoritySelectedListAndOpenChecks() async throws {

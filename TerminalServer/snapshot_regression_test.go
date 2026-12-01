@@ -146,3 +146,56 @@ func TestSnapshotReplayMultiPageNativeGeometry(t *testing.T) {
 		restored.close()
 	}
 }
+
+func TestSnapshotHoldsFrameWithSynchronizedOutput(t *testing.T) {
+	for _, fixture := range []struct {
+		name, input string
+		held        bool
+		wantEnds    int
+	}{
+		{"program_not_holding", "\x1b]2;title\aHELLO\x1b[3;5HWORLD", false, 1},
+		{"program_holding", "\x1b]2;title\a\x1b[?2026hHELLO\x1b[3;5HWORLD", true, 0},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			source, err := newEmulator(80, 24, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.close()
+			restored, err := newEmulator(80, 24, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restored.close()
+			source.write([]byte(fixture.input))
+			snapshot, err := source.snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.HasPrefix(snapshot, []byte("\x1bc\x1b[?2026h")) {
+				t.Fatalf("snapshot must reset and hold first: %q", snapshot[:16])
+			}
+			if ends := bytes.Count(snapshot, []byte("\x1b[?2026l")); ends != fixture.wantEnds {
+				t.Fatalf("expected %d hold ends, got %d", fixture.wantEnds, ends)
+			}
+			if end := bytes.Index(snapshot, []byte("\x1b[?2026l")); end >= 0 && end > bytes.Index(snapshot, []byte("\x1b]2;title")) {
+				t.Fatal("hold must end before the title sequence")
+			}
+			restored.write(snapshot)
+			if restored.synchronizedOutput() != fixture.held {
+				t.Fatalf("expected restored synchronized output %v", fixture.held)
+			}
+			expected, err := source.visibleText()
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual, err := restored.visibleText()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(expected, actual) {
+				t.Fatalf("screen differs: expected %q actual %q", expected, actual)
+			}
+		})
+	}
+}

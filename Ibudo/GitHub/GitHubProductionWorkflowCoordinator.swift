@@ -58,6 +58,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     })
 
   var createSessions: [String: CreateSession] = [:]
+  /// How long the create sheet waits for the branch list before it reports a load failure.
+  var createBranchWait = Duration.seconds(5)
   var checkoutServices: [String: GitHubCheckoutPullRequestService] = [:]
   var closeSessions: [String: CloseSession] = [:]
   var mergeSessions: [String: MergeSession] = [:]
@@ -74,8 +76,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   struct CreateSession {
     let targetID: String
     let authority: GitHubWorkflowCoordinator.WorkflowAuthority
-    let choices: GitHubCreateBranchChoices
-    let remoteRepositories: [String: GitHubRepositoryID]
+    var choices: GitHubCreateBranchChoices
+    var remoteRepositories: [String: GitHubRepositoryID]
     var validation: CreateValidation?
     var ownerRetry = false
   }

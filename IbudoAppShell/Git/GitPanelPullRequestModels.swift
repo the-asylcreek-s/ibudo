@@ -290,6 +290,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let operationOwnership: GitHubOperationOwnership?
   let showsCreate: Bool
   let createButtonTitle: String
+  private let canLoadAutomatically: Bool
 
   init(
     projection: GitPanelPullRequestsProjection, isAttached: Bool, hasNoRemotes: Bool = false
@@ -353,6 +354,16 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       && projection.operationOwnership?.excludesMutations != true
       && projection.checkoutProgress == nil
     createButtonTitle = projection.requiresRemoteSelection ? "Select Remote" : "Create PR"
+    canLoadAutomatically =
+      !hasNoRemotes && (projection.access == .notLoaded || projection.access == .ready)
+  }
+
+  /// Loads the shown list when the section opens; the coordinator limits it to once per cache TTL.
+  /// A branch without an upstream falls back to the repository-wide list.
+  var loadOnOpenRequest: ActionRequest? {
+    guard canLoadAutomatically else { return nil }
+    return filterRequest(
+      selectedFilter, showsCurrentBranch: showsCurrentBranch && showsCurrentBranchFilter)
   }
 
   var createRequest: ActionRequest? {
@@ -360,6 +371,15 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     return ActionRequest(
       id: "github.open_create_pull_request_modal",
       payload: ["target_id": .string(repositoryTargetID)])
+  }
+
+  /// The reason to show inline when a dispatch refuses to open the Create Pull Request sheet.
+  static func createFailureMessage(_ result: ActionDispatchResult) -> String? {
+    switch result {
+    case .unavailable(let unavailable): unavailable.reason
+    case .failed(let failure): failure.message
+    case .succeeded, .requiresConfirmation: nil
+    }
   }
 
   var syncRequest: ActionRequest? {
@@ -405,8 +425,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
 
   private static func status(access: GitPanelPullRequestAccess) -> String? {
     switch access {
-    case .notLoaded: "Sync to load pull requests."
-    case .loading: "Loading pull requests…"
+    case .notLoaded, .loading: "Loading pull requests…"
     case .ready: nil
     case .unsupportedNetworkConfiguration:
       "Repository proxy or certificate settings are not supported by the GitHub connection."
@@ -415,7 +434,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .repositoryUnresolved: "GitHub repository could not be resolved."
     case .repositoryAmbiguous: "Choose a default repository with gh repo set-default."
     case .authenticationRequired: "GitHub authentication is required."
-    case .remoteUnavailable: "Pull requests are unavailable for remote Git contexts."
+    case .remoteUnavailable: "Can't reach this repository's Git session. Reconnect to load pull requests."
     }
   }
 
@@ -443,7 +462,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     _ slice: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
   ) -> String? {
     switch slice {
-    case .notLoaded: return "Sync to load pull requests."
+    case .notLoaded: return "Loading pull requests…"
     case .loading(let rows):
       guard let rows else { return "Loading pull requests…" }
       return rows.isEmpty ? "No pull requests." : nil

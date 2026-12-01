@@ -20,6 +20,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var connected = 0
   private(set) var closed = 0
   private(set) var connectionReads = 0
+  private(set) var helperRetries = 0
   private(set) var profileReads = 0
   private let listsProfiles: Bool
   private var omittedMethods: Set<String>
@@ -48,6 +49,13 @@ actor OwnerPaneService: ServerServiceTransport {
   private var missingReconnectProfile = false
 
   func setMissingReconnectProfile(_ missing: Bool) { missingReconnectProfile = missing }
+
+  /// After a server restart a pane's connection is lost but still names the epoch that created it.
+  private var previousEpoch: (connectionID: String, owner: ServerIdentity)?
+  func publishLostByRestart() {
+    previousEpoch = (Self.connectionID, ServerIdentity(serverID: identity.serverID, epoch: "previous-epoch"))
+    publishSSH(state: "lost", milestones: [])
+  }
   private var holdsConnect = false
   private var pendingConnect: CheckedContinuation<Void, Never>?
 
@@ -309,11 +317,12 @@ actor OwnerPaneService: ServerServiceTransport {
         simulatedClose = false
         connectionState = holdReconnectProgress ? "accepted" : "connected"
         milestones = ["connecting"]
-        result = try createSSHConnection(paneID: paneID, operationID: nil)
+        result = try createSSHConnection(paneID: paneID, operationID: nil, replacing: true)
       case "ssh.retry_remote_helper":
         let resource = try knownConnection(payload)
-        XCTAssertEqual(helperState, "unavailable")
-        publishSSH(state: "connected", milestones: [])
+        helperRetries += 1
+        // Like the owner: only a helper that gave up restarts.
+        if helperState == "unavailable" { publishSSH(state: "connected", milestones: []) }
         result = try snapshot(of: resource)
       case "ssh.connections.read":
         connectionReads += 1
@@ -446,14 +455,18 @@ actor OwnerPaneService: ServerServiceTransport {
     }
   }
 
-  private func createSSHConnection(paneID: String, operationID: String?) throws -> [String: Any] {
+  /// The first connection of a pane starts as the static one unless it replaces a persisted connection.
+  private func createSSHConnection(
+    paneID: String, operationID: String?, replacing: Bool = false
+  ) throws -> [String: Any] {
     connected += 1
     sshRevision += 1
     lastLaunchAttemptAt = Date()
-    let connectionID = connected == 1 ? Self.connectionID : UUID().uuidString
+    let isStatic = connected == 1 && !(replacing && readyHelper)
+    let connectionID = isStatic ? Self.connectionID : UUID().uuidString
     let created = ServerSSHConnectionResource(
       owner: identity, connectionID: connectionID,
-      generation: connected == 1 ? Self.generation : UUID().uuidString,
+      generation: isStatic ? Self.generation : UUID().uuidString,
       terminalID: "ssh-\(connectionID)", profileID: Self.profileID.uuidString,
       profileRevision: 1, operationID: operationID)
     connection = created
@@ -470,8 +483,15 @@ actor OwnerPaneService: ServerServiceTransport {
 
   private func snapshot(of resource: ServerSSHConnectionResource) throws -> [String: Any] {
     let isClosed = simulatedClose || closedConnectionIDs.contains(resource.connectionID)
+    var shown = resource
+    if let previousEpoch, resource.connectionID == previousEpoch.connectionID {
+      shown = ServerSSHConnectionResource(
+        owner: previousEpoch.owner, connectionID: resource.connectionID,
+        generation: resource.generation, terminalID: resource.terminalID,
+        profileID: resource.profileID, profileRevision: resource.profileRevision)
+    }
     var value: [String: Any] = [
-      "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource)),
+      "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown)),
       "state": isClosed ? "disconnected" : connectionState,
       "closed": closedConnectionIDs.contains(resource.connectionID),
       "startupMilestones": milestones,

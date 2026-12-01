@@ -567,6 +567,7 @@ targets:
           - FileTreePanelViewTests+Search.swift
           - ChipSearchFieldTests.swift
           - GitHubCreatePullRequestKeyboardTests.swift
+          - GitHubCreatePullRequestFormStateTests.swift
           - GitFoundationProcessExecutorEnvironmentTests.swift
           - LocalControlSSHProfileDispatchTests.swift
           - LocalControlTransferApprovalTests.swift
@@ -628,9 +629,12 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests.swift
           - TerminalContextInvalidationRuntimeTests.swift
           - RuntimeLaunchBootstrapGitHubTests.swift
+          - RuntimeLaunchBootstrapGitHubTests+CreatePresentation.swift
           - RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
           - RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
+          - RuntimeLaunchBootstrapGitHubTests+OpenCreate.swift
           - RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
+          - RuntimeLaunchBootstrapGitHubTests+LoadOnOpen.swift
           - RuntimeLaunchBootstrapGitHubTests+Restoration.swift
           - RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
           - GitHubPresentationRefreshGitRunner.swift
@@ -906,6 +910,7 @@ targets:
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/ChipSearchFieldTests.swift
       - IbudoTests/GitHubCreatePullRequestKeyboardTests.swift
+      - IbudoTests/GitHubCreatePullRequestFormStateTests.swift
       - IbudoTests/ComposerRemoteCommentRuntimeTests.swift
       - IbudoTests/ComposerSendNotificationTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTests.swift
@@ -964,9 +969,12 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+CreatePresentation.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+OpenCreate.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+LoadOnOpen.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
       - IbudoTests/GitHubPresentationRefreshGitRunner.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Restoration.swift

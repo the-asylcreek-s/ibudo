@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import GhosttyTerminal
 import IbudoCore
 import Testing
 
+@testable import GhosttyTerminal
 @testable import IbudoTerminalRuntime
 
 @MainActor
@@ -51,6 +51,102 @@ struct LocalServerTerminalSessionTests {
     #expect(afterDrag.map(\.op) == ["resize", "input"])
     #expect(afterDrag.first?.claim == true)
     #expect(afterDrag.first?.cols == 60 && afterDrag.first?.rows == 20)
+  }
+
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func resizeReportsTheOutputSequenceOnlyWhenTheSurfaceHadParsedEverything() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"sequence":4,"data":""}"#.utf8))
+
+    func resizeFrame(
+      to columns: Int, claim: Bool = false, cellWidth: UInt32 = 10
+    ) async throws -> Frame? {
+      if claim || cellWidth != 10 {
+        session.resizeRequested(
+          TerminalGridMetrics(
+            columns: UInt16(columns), rows: 20, widthPixels: UInt32(columns) * cellWidth,
+            heightPixels: 400, cellWidthPixels: cellWidth, cellHeightPixels: 20),
+          claimOwnership: claim)
+      } else {
+        session.acknowledge(columns: columns, rows: 20)
+      }
+      session.memory.sendInput(Data("x".utf8))
+      return try await readUntilTerminalInput(fd).first
+    }
+
+    #expect(try await resizeFrame(to: 70)?.outputSequence == 4)
+    session.receive(Data(#"{"type":"output","sequence":9,"data":""}"#.utf8))
+    #expect(try await resizeFrame(to: 60)?.outputSequence == 9)
+    // A cell size change re-sends the grid the surface already applies.
+    #expect(try await resizeFrame(to: 60, cellWidth: 11)?.outputSequence == 9)
+    // An owner claiming the grid it already applies has nothing to reflow after the server.
+    let appliedClaim = try await resizeFrame(to: 60, claim: true, cellWidth: 11)
+    #expect(appliedClaim?.claim == true && appliedClaim?.outputSequence == 9)
+    // The surface may reflow after the server for any other grid, so the server must repair it.
+    let claim = try await resizeFrame(to: 55, claim: true, cellWidth: 11)
+    #expect(claim?.claim == true && claim?.outputSequence == nil)
+    // No surface is attached, so these bytes stay queued as an unparsed backlog.
+    session.receive(Data(#"{"type":"output","sequence":12,"data":"eA=="}"#.utf8))
+    #expect(try await resizeFrame(to: 50)?.outputSequence == nil)
+  }
+
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func resizeReportsTheSequenceParsedWhenTheSurfaceResizedNotWhenTheMainActorRuns() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"sequence":4,"data":""}"#.utf8))
+
+    // The surface resizes, then output 9 arrives before the main actor handles the callback.
+    session.memory.updateViewport(
+      TerminalGridMetrics(
+        columns: 70, rows: 24, widthPixels: 700, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.receive(Data(#"{"type":"output","sequence":9,"data":""}"#.utf8))
+    session.memory.sendInput(Data("x".utf8))
+    let frames = try await readUntilTerminalInput(fd)
+    #expect(frames.first?.op == "resize" && frames.first?.cols == 70)
+    #expect(frames.first?.outputSequence == 4)
   }
 
   @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {

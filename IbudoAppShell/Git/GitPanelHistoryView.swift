@@ -24,6 +24,7 @@ struct GitPanelHistory: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
   @State private var presentsStashPicker = false
+  @State private var createFailure: String?
   @Binding var showsHistory: Bool
   @Binding var showsStashes: Bool
   @Binding var showsPullRequests: Bool
@@ -68,6 +69,10 @@ struct GitPanelHistory: View {
     }
     .onChange(of: model.stashPickerOwnerID) { _, _ in
       presentsStashPicker = false
+    }
+    // A refusal to open the Create sheet belongs to the repository target it was asked for.
+    .onChange(of: model.pullRequests?.repositoryTargetID) { _, _ in
+      createFailure = nil
     }
   }
 
@@ -202,13 +207,15 @@ struct GitPanelHistory: View {
         sectionHeading(
           "Pull Requests", count: model.pullRequests?.rows.count ?? 0, expanded: $showsPullRequests)
         if let pullRequests = model.pullRequests {
-          GitPanelPullRequestActions(model: pullRequests, dispatch: dispatch)
+          GitPanelPullRequestActions(
+            model: pullRequests, dispatch: dispatch, createFailure: $createFailure)
         }
       }
       if showsPullRequests {
         ScrollView {
           if let pullRequests = model.pullRequests {
-            GitPanelPullRequests(model: pullRequests, dispatch: dispatch)
+            GitPanelPullRequests(
+              model: pullRequests, dispatch: dispatch, createFailure: createFailure)
           } else {
             GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
           }
@@ -217,6 +224,14 @@ struct GitPanelHistory: View {
         .accessibilityLabel("Pull request list")
       }
     }
+    .onChange(of: loadOnOpenRequest, initial: true) { _, request in
+      if let request { _ = dispatch(request) }
+    }
+  }
+
+  private var loadOnOpenRequest: ActionRequest? {
+    guard model.selectedTab == .history, showsPullRequests else { return nil }
+    return model.pullRequests?.loadOnOpenRequest
   }
 
   private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {

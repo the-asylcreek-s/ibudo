@@ -87,6 +87,7 @@ public struct CopyPickerEndpoints: Sendable {
   }
 
   public let groups: [Group]
+  public var hasRemoteServers: Bool { groups.contains { $0.id != .local } }
   private let options: [CopyPickerEndpoint: CopyPickerEndpointOption]
 
   public init(_ options: [CopyPickerEndpointOption]) {

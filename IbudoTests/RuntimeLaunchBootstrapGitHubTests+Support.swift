@@ -271,7 +271,7 @@ final class GitHubTerminationPresentationGate: GitHubWorkflowExecutorTestDouble 
 @MainActor
 class GitHubWorkflowExecutorTestDouble: GitHubWorkflowExecuting {
   func openCreate(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation
   ) -> GitActionResult {
     .unavailable(GitHubActionHandlers.unavailableRuntime())
   }
@@ -343,6 +343,7 @@ func boundGitHubExecutorReference(
 class GitHubWorkflowHookProbe: GitHubWorkflowExecutorTestDouble {
   private(set) var actionIDs: [ActionID] = []
   private(set) var authorities: [GitHubWorkflowCoordinator.WorkflowAuthority] = []
+  private(set) var createInvocations: [GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation] = []
   private(set) var mutationInvocations: [GitHubWorkflowCoordinator.WorkflowMutationInvocation] = []
   private let mutationOutcome: GitHubMutationOutcome
 
@@ -351,9 +352,11 @@ class GitHubWorkflowHookProbe: GitHubWorkflowExecutorTestDouble {
   }
 
   override func openCreate(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreatePresentationInvocation
   ) -> GitActionResult {
-    record("github.open_create_pull_request_modal", invocation.authority)
+    actionIDs.append("github.open_create_pull_request_modal")
+    createInvocations.append(invocation)
+    return .succeeded
   }
 
   override func submitCreate(

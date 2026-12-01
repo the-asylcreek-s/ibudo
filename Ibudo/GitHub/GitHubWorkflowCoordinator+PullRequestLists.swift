@@ -1,8 +1,21 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoServices
+import IbudoStorage
 
 extension GitHubWorkflowCoordinator {
+  /// Branch head object IDs stay out of the key so it does not grow with every commit.
+  struct ListLoadKey: Hashable {
+    let filter: GitHubPullRequestFilter
+    let currentBranch: Bool
+
+    init(_ selection: GitHubPullRequestListSelection) {
+      filter = selection.filter
+      currentBranch = selection.currentBranch != nil
+    }
+  }
+
   func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID] else {
@@ -18,6 +31,8 @@ extension GitHubWorkflowCoordinator {
     guard readyTargetIDs.contains(targetID) else {
       return .unavailable(Self.staleAuthorityReason())
     }
+    refreshingTargetIDs.insert(targetID)
+    defer { refreshingTargetIDs.remove(targetID) }
     mergeAuthorities[target.localRepositoryID] = [:]
     createPresentationOptions[target.localRepositoryID] = [:]
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
@@ -56,6 +71,7 @@ extension GitHubWorkflowCoordinator {
       let listQuery = try GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: refreshedTarget.contextGeneration)
+      listLoadStarts[refreshedTarget.localRepositoryID, default: [:]][ListLoadKey(selection)] = Date()
       let refresh = await repositoryStore.beginListRefresh(
         binding: binding, query: listQuery)
       let token: GitHubRepositoryReadToken
@@ -113,34 +129,51 @@ extension GitHubWorkflowCoordinator {
   func selectPullRequestList(
     targetID: String, filter: GitHubPullRequestFilter, showsCurrentBranch: Bool
   ) async -> GitActionResult {
-    guard !isTerminating, readyTargetIDs.contains(targetID), let target = targets[targetID],
-      let binding = target.binding
+    guard !isTerminating, readyTargetIDs.contains(targetID), var target = targets[targetID]
     else { return .unavailable(Self.staleAuthorityReason()) }
     guard !showsCurrentBranch || target.supportsCurrentBranchFilter else {
       return .unavailable(Self.currentBranchUnavailableReason())
     }
-    guard
-      let selection = try? pullRequestListSelection(
-        target: target, filter: filter, showsCurrentBranch: showsCurrentBranch)
-    else { return .unavailable(Self.readUnavailable()) }
-    guard await repositoryStore.selectList(selection, for: target.localRepositoryID) else {
-      return .succeeded
+    if target.binding == nil {
+      guard accessFailures[target.localRepositoryID] == nil,
+        let (prepared, _) = try? await preparePullRequestListTarget(
+          targetID: targetID, target: target)
+      else {
+        await reproject(targetID: targetID)
+        return .unavailable(Self.readUnavailable())
+      }
+      target = prepared
     }
-    await reproject(targetID: targetID)
-    let query: GitHubPullRequestListQuery
-    do {
-      query = try GitHubPullRequestListQuery(
+    guard let binding = target.binding,
+      let selection = try? pullRequestListSelection(
+        target: target, filter: filter, showsCurrentBranch: showsCurrentBranch),
+      let query = try? GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: target.contextGeneration)
-    } catch {
-      return .unavailable(Self.readUnavailable())
+    else { return .unavailable(Self.readUnavailable()) }
+    let selectionChanged = await repositoryStore.selectList(
+      selection, for: target.localRepositoryID)
+    await reproject(targetID: targetID)
+    // Re-selecting the shown list is the panel's load-on-open request. A list that loaded or failed
+    // reloads at most once per cache TTL; Sync retries at any time.
+    if !selectionChanged {
+      if refreshingTargetIDs.contains(targetID) { return .succeeded }
+      let list = await repositoryStore.model(for: target.localRepositoryID)?.lists[selection]
+      if list?.value != nil || list?.lastError != nil,
+        await listWasStartedWithinCacheTTL(selection, in: target.localRepositoryID)
+      {
+        return .succeeded
+      }
     }
+    listLoadStarts[target.localRepositoryID, default: [:]][ListLoadKey(selection)] = Date()
     let cache = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
     switch cache {
     case .fresh:
-      refreshPullRequestChecksInBackground(
-        targetID: targetID, binding: binding, selection: selection)
+      if selectionChanged {
+        refreshPullRequestChecksInBackground(
+          targetID: targetID, binding: binding, selection: selection)
+      }
       return .succeeded
     case .inFlight:
       return .succeeded
@@ -151,6 +184,16 @@ extension GitHubWorkflowCoordinator {
         targetID: targetID, binding: binding, query: query, token: token)
     }
     return .succeeded
+  }
+
+  private func listWasStartedWithinCacheTTL(
+    _ selection: GitHubPullRequestListSelection, in repository: GitRepositoryID
+  ) async -> Bool {
+    guard let started = listLoadStarts[repository]?[ListLoadKey(selection)] else { return false }
+    let ttl =
+      await repositoryStore.configuredCacheTTL
+      ?? TimeInterval(IbudoConfig.defaults.storage.githubCacheTTLMinutes * 60)
+    return Date().timeIntervalSince(started) < ttl
   }
 
   func refreshPullRequestListInBackground(
@@ -277,14 +320,16 @@ extension GitHubWorkflowCoordinator {
     guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
       throw GitHubServiceError.cancelled
     }
+    // A concurrent refresh may have updated the target while the repository resolved; keep its state.
+    let live = targets[targetID] ?? target
     let prepared = Target(
-      id: target.id, localRepositoryID: target.localRepositoryID,
-      contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
-      binding: binding, currentQuery: target.currentQuery,
-      pullRequest: target.pullRequest, localFullRef: target.localFullRef,
-      localHeadObjectID: target.localHeadObjectID,
-      workingTreeDirty: target.workingTreeDirty,
-      publishedUpstream: target.publishedUpstream, slice: target.slice)
+      id: live.id, localRepositoryID: live.localRepositoryID,
+      contextGeneration: live.contextGeneration, workspaceTabID: live.workspaceTabID,
+      binding: binding, currentQuery: live.currentQuery,
+      pullRequest: live.pullRequest, localFullRef: live.localFullRef,
+      localHeadObjectID: live.localHeadObjectID,
+      workingTreeDirty: live.workingTreeDirty,
+      publishedUpstream: live.publishedUpstream, slice: live.slice)
     targets[targetID] = prepared
     accessFailures.removeValue(forKey: target.localRepositoryID)
     return (prepared, binding)

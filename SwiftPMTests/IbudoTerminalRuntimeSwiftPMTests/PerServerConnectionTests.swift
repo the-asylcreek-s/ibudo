@@ -700,6 +700,7 @@ struct Frame: Decodable, Sendable {
   let rows: Int?
   let claim: Bool?
   let resizeSnapshotID: String?
+  let outputSequence: UInt64?
 }
 
 func readUntilTerminalInput(_ fd: Int32) async throws -> [Frame] {
