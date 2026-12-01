@@ -22,6 +22,9 @@ final class InMemoryTerminalSurfaceAccess: @unchecked Sendable {
     private var surface: ghostty_surface_t?
     /// Prevents the caller from freeing a surface while a C operation uses it.
     private var activeOperations = 0
+    /// Writes and replays a drain popped that the surface is still parsing.
+    /// Popping already removed their bytes from the queue counts.
+    private var parsesInFlight = 0
     /// Host output in arrival order, not yet handed to a surface. Each entry
     /// is consumed by whichever surface is attached when the output queue
     /// reaches it, so output queued behind a slow parse survives a surface
@@ -169,6 +172,14 @@ final class InMemoryTerminalSurfaceAccess: @unchecked Sendable {
         return operations.writeByteCount + operations.replayByteCount
     }
 
+    /// True while received output is queued or a write or replay is being
+    /// parsed, so the surface's state does not yet reflect everything received.
+    var hasUnparsedOutput: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return parsesInFlight > 0 || operations.writeByteCount + operations.replayByteCount > 0
+    }
+
     func setBacklogObserver(_ observer: BacklogObserver?) {
         condition.lock()
         backlogObserver = observer
@@ -292,9 +303,15 @@ final class InMemoryTerminalSurfaceAccess: @unchecked Sendable {
             return false
         }
         activeOperations += 1
+        let parsesOutput: Bool
+        switch operation {
+        case .write, .replay: parsesOutput = true
+        case .processExit: parsesOutput = false
+        }
+        if parsesOutput { parsesInFlight += 1 }
         condition.unlock()
 
-        defer { finishOperation() }
+        defer { finishOperation(parsedOutput: parsesOutput) }
         switch operation {
         case let .write(data):
             write(surface, data)
@@ -322,9 +339,10 @@ final class InMemoryTerminalSurfaceAccess: @unchecked Sendable {
         return { handler(backlogged) }
     }
 
-    private func finishOperation() {
+    private func finishOperation(parsedOutput: Bool = false) {
         condition.lock()
         activeOperations -= 1
+        if parsedOutput { parsesInFlight -= 1 }
         if activeOperations == 0 {
             condition.broadcast()
         }

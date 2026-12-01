@@ -43,7 +43,6 @@ func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
 		return
 	}
 	raced := t.ownerResizeRaced
-	t.ownerResizeRaced = false
 	if !raced && len(t.viewers) <= 1 {
 		return
 	}
@@ -52,6 +51,7 @@ func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
 	if err != nil {
 		return
 	}
+	t.ownerResizeRaced = false
 	if raced {
 		owner := snapshot
 		owner.SizeOwner = new(true)

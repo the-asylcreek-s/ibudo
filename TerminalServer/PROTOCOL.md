@@ -78,12 +78,16 @@ detaches the viewer; it does not terminate the shell.
   `status`. Rejected requests get the current `status` immediately.
   A resize can add `outputSequence`, the `sequence` of the last `output` or
   `snapshot` the viewer had parsed when its own parser took the new grid. It
-  is for a grid the viewer applied before sending the request, never a claim.
-  When a burst of requests merges, the earliest `outputSequence` counts, and
-  any request without one makes the burst count as raced. If the server's
-  `sequence` is past it when the resize applies, output crossed the resize and
-  the two parsers can differ ("raced"). A resize without `outputSequence` is
-  always raced.
+  is for a grid the viewer applied before sending the request. A claim may
+  carry it only for such a grid; other claims reflow after the server and
+  carry none.
+  If the server's `sequence` is past it when a changed grid applies, output
+  crossed the resize and the two parsers can differ ("raced"). A resize without
+  `outputSequence` is always raced. When a burst of requests merges, the
+  earliest `outputSequence` counts, and any request without one makes the
+  burst count as raced. A burst from one viewer that asks for another grid and
+  then returns to the final one is raced even when the server's grid never
+  changed, because the viewer's parser went through the other grid.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.
