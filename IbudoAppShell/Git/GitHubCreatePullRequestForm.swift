@@ -239,15 +239,20 @@ public final class GitHubCreatePullRequestFormState {
 
   public func finishLoading(_ loaded: GitHubCreatePullRequestFormPresentation) {
     presentation = loaded
-    headFullRef = loaded.selectedHeadFullRef ?? headFullRef
-    baseFullRef = loaded.selectedBaseFullRef ?? baseFullRef
+    isLoading = false
+    // A retained or user-chosen branch wins over the loaded default while it still exists.
+    if !loaded.headBranches.contains(where: { $0.fullRefName == headFullRef }) {
+      headFullRef = loaded.selectedHeadFullRef ?? headFullRef
+    }
+    if !loaded.baseBranches.contains(where: { $0.fullRefName == baseFullRef }) {
+      baseFullRef = loaded.selectedBaseFullRef ?? baseFullRef
+    }
     if title.isEmpty, body.isEmpty {
       title = loaded.initialTitle
       body = loaded.initialBody
       suggestedDescriptionIsActive = !title.isEmpty
     }
     submitTitle = loaded.consequenceTitle
-    isLoading = false
     reconcileRemoteSelection()
   }
 
@@ -263,13 +268,14 @@ public final class GitHubCreatePullRequestFormState {
     suggestedDescriptionIsActive = false
     title = value.title
     body = value.body
+    // While loading, the branch lists are partial; finishLoading checks the choice against the full lists.
     if let head = value.headBranch,
-      headBranches.contains(head)
+      isLoading || headBranches.contains(head)
     {
       headFullRef = head.fullRefName
     }
     if let base = value.baseBranch,
-      baseBranches.contains(base)
+      isLoading || baseBranches.contains(base)
     {
       baseFullRef = base.fullRefName
     } else {
@@ -329,9 +335,10 @@ public final class GitHubCreatePullRequestFormState {
       remoteName = selectedHeadPublishedRemoteName
     } else if presentation.remoteNames.count == 1 {
       remoteName = presentation.remoteNames[0]
-    } else if resetUnpublishedChoice
-      || !presentation.remoteNames.contains(remoteName ?? "")
+    } else if !isLoading,
+      resetUnpublishedChoice || !presentation.remoteNames.contains(remoteName ?? "")
     {
+      // While loading, the remote list is not final, so a chosen remote is kept.
       remoteName = nil
     }
   }
