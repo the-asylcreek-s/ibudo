@@ -827,15 +827,10 @@ final class LocalServerTerminalSession {
   }
 
   private func feed(_ data: Data) {
-    guard surfaceAttached, let controller else { return }
-    controller.tick()
-    // Palette snapshots can fill Ghostty's 64-message mailbox while receive holds its I/O lock.
-    var offset = data.startIndex
-    while offset < data.endIndex {
-      let end = min(offset + 32, data.endIndex)
-      memory.receive(Data(data[offset..<end]))
-      controller.tick()
-      offset = end
-    }
+    guard surfaceAttached else { return }
+    // One call is one parse under the terminal lock, so a snapshot's reset never draws before its cells.
+    // Parsing runs on the session's output queue; a full app mailbox parks that queue until the
+    // wakeup-driven main tick drains it, so the main thread never blocks here.
+    memory.receive(data)
   }
 }
