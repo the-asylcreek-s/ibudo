@@ -223,7 +223,6 @@ func TestRemoteOwnerResizeReplay(t *testing.T) {
 	if len(ownerViewer.out) != 0 || len(followerViewer.out) != 0 {
 		t.Fatal("oversized repair queued an event")
 	}
-	term.ownerResizeRaced = true
 	term.sendResizeSnapshot(ownerViewer, repair)
 	server.write([]byte("ls"))
 	want, err := server.activeText()

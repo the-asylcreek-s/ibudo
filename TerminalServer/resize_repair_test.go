@@ -101,3 +101,58 @@ func TestOwnerResizeRepairIsSkippedWithoutFollowers(t *testing.T) {
 		t.Fatalf("owner received %d events without racing output", len(owner.out))
 	}
 }
+
+// A burst that leaves the grid and comes back applies as no change, yet the
+// viewer's parser went through the other grid.
+func TestOwnerResizeBounceIsRepaired(t *testing.T) {
+	tests := []struct {
+		name         string
+		columns      []int
+		outputAfter  bool
+		ownerRepairs bool
+	}{
+		{"bounce without output", []int{40, 52}, false, true},
+		{"bounce with output", []int{40, 52}, true, true},
+		{"unchanged grid", []int{52}, false, false},
+		{"repeated unchanged grid", []int{52, 52}, false, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			quietPeriod := resizeQuietPeriod
+			resizeQuietPeriod = 100 * time.Millisecond
+			t.Cleanup(func() { resizeQuietPeriod = quietPeriod })
+			emu, err := newEmulator(52, 12, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(emu.close)
+			owner := &viewer{out: make(chan event, 8)}
+			term := &terminal{
+				cols: 52, rows: 12, sequence: 5, emu: emu, sizeOwner: owner,
+				viewers: map[*viewer]bool{owner: true},
+			}
+			reported := uint64(5)
+			for _, columns := range test.columns {
+				term.mu.Lock()
+				term.requestResize(owner, request{Cols: columns, Rows: 12, OutputSequence: &reported})
+				term.mu.Unlock()
+			}
+			select {
+			case <-owner.out:
+			case <-time.After(5 * time.Second):
+				t.Fatal("resize was not applied")
+			}
+			if test.outputAfter {
+				term.mu.Lock()
+				term.sequence++
+				term.mu.Unlock()
+			}
+			term.mu.Lock()
+			term.sendResizeSnapshot(owner, request{ResizeSnapshotID: "repair", Cols: 52, Rows: 12})
+			term.mu.Unlock()
+			if got := len(owner.out) == 1; got != test.ownerRepairs {
+				t.Fatalf("owner received a repair = %t, want %t", got, test.ownerRepairs)
+			}
+		})
+	}
+}

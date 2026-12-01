@@ -673,6 +673,9 @@ type pendingResize struct {
 	displacedOwnerResize *request
 	// outputSequence is the earliest one reported by the burst's requests, nil when any lacked it.
 	outputSequence *uint64
+	// leftGrid means an earlier request of the burst asked for another grid than the final one,
+	// so the viewer's parser went through a grid the server never applied.
+	leftGrid bool
 }
 
 // racedBy reports whether output after the viewer's resize reached it before this one applied.
@@ -715,6 +718,7 @@ func (t *terminal) requestResize(v *viewer, r request) {
 	}
 	if previous := t.pendingResize; previous != nil && previous.viewer == v {
 		pending.outputSequence = earlierSequence(previous.outputSequence, r.OutputSequence)
+		pending.leftGrid = previous.leftGrid || previous.request.Cols != r.Cols || previous.request.Rows != r.Rows
 	}
 	if previous := t.pendingResize; previous != nil && v != t.sizeOwner {
 		// Keep the committed owner's request until a new owner takes over.
@@ -743,7 +747,11 @@ func (t *terminal) scheduleResize(pending *pendingResize) {
 		previousOwner := t.sizeOwner
 		t.sizeOwner = v
 		changed := t.resize(r, cols, rows)
-		t.ownerResizeRaced = t.ownerResizeRaced || (changed && pending.racedBy(t.sequence))
+		if previousOwner != v {
+			t.ownerResizeRaced = false
+		}
+		raced := (changed && pending.racedBy(t.sequence)) || (!changed && pending.leftGrid)
+		t.ownerResizeRaced = t.ownerResizeRaced || raced
 		for peer := range t.viewers {
 			if peer == v || changed || peer == previousOwner {
 				peer.send(t.status(peer))
@@ -994,6 +1002,8 @@ func (s *server) handle(conn net.Conn) {
 			firstViewer := len(target.viewers) == 0
 			if firstViewer {
 				target.resize(r, cols, rows)
+				// The attach snapshot is fresh, so nothing is left to reconcile.
+				target.ownerResizeRaced = false
 			}
 			snapshot, err := target.snapshotEvent("attach", firstViewer, "")
 			if err != nil {
