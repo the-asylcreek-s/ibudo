@@ -40,7 +40,8 @@ detaches the viewer; it does not terminate the shell.
   `terminalID`, and a nonnegative `paneIndex`. The server sets the corresponding
   `IBUDO_*` variables and sets `IBUDO_APP_BOOT_ID` to the server instance identifier
   reported by `hello.serverID`. Ordinary launches also carry `IBUDO_NAMESPACE`
-  for the serving installation. When the owner-published control socket exists,
+  from the server's `--storage-namespace` argument, which defaults to `Ibudo`
+  for standalone starts. When the owner-published control socket exists,
   the server also sets `IBUDO_SOCKET_PATH`. Otherwise, clients can discover the
   endpoint in the same namespace when they need it. It provisions the owner tool helper independently.
   For initial workspace launches, `environmentOverrides` merges into the

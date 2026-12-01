@@ -266,6 +266,7 @@ type server struct {
 	hostToolInstallation hostToolInstallation
 	tmuxNotifications    tmuxNotifications
 	debugTools           bool
+	namespace            string
 	mu                   sync.Mutex
 	host                 *hostServices
 	helperRoot           string
@@ -1074,8 +1075,8 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
-func runServerEnsure(socket, dir string, restart, macStorage bool) {
-	id, outdated, err := ensureServer(socket, dir, restart, macStorage)
+func runServerEnsure(socket, dir, namespace string, restart, macStorage bool) {
+	id, outdated, err := ensureServer(socket, dir, namespace, restart, macStorage)
 	if errors.Is(err, errIncompatible) || errors.Is(err, errStorageUpgradeRequired) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)
@@ -1089,13 +1090,15 @@ func runServerEnsure(socket, dir string, restart, macStorage bool) {
 	}
 }
 
+const defaultStorageNamespace = "Ibudo"
+
 func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server at login")
 	macStorage := flag.Bool("mac-storage", false, "store the Mac namespace database beside the server state directory")
-	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
+	namespace := flag.String("storage-namespace", "", "app storage namespace (required for --ensure-at-login)")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
@@ -1126,8 +1129,11 @@ func main() {
 		}
 		return
 	}
+	if *namespace == "" {
+		*namespace = defaultStorageNamespace
+	}
 	if *ensure || *restart {
-		runServerEnsure(*socket, *dir, *restart, *macStorage)
+		runServerEnsure(*socket, *dir, *namespace, *restart, *macStorage)
 		return
 	}
 	if *socket == "" || *dir == "" {
@@ -1163,7 +1169,7 @@ func main() {
 		log.Fatal(err)
 	}
 	root := sshHelperRoot(*helperRoot)
-	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, namespace: *namespace, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)

@@ -28,5 +28,5 @@ func ensureServerAtLogin(namespace string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	runServerEnsure(socket, state, false, true)
+	runServerEnsure(socket, state, namespace, false, true)
 }

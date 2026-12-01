@@ -141,7 +141,7 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 	if _, ok := env[serverIDEnvironmentKey]; ok {
 		env[serverIDEnvironmentKey] = s.id
 	}
-	env["IBUDO_NAMESPACE"] = s.terminalNamespace()
+	env["IBUDO_NAMESPACE"] = s.namespace
 	entries := make([]string, 0, len(env))
 	for key, value := range env {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
@@ -201,17 +201,6 @@ func (s *server) addZshShellIntegration(env map[string]string) {
 		env["GHOSTTY_ZSH_ZDOTDIR"] = original
 	}
 	env["ZDOTDIR"] = zdotdir
-}
-
-func (s *server) terminalNamespace() string {
-	if dir := filepath.Clean(s.dir); filepath.Base(dir) == "server" {
-		return filepath.Base(filepath.Dir(dir))
-	}
-	executable, _ := os.Executable()
-	if s.debugTools || filepath.Base(executable) == "IbudoDebugServer" {
-		return "IbudoDebug"
-	}
-	return "Ibudo"
 }
 
 func isAbsoluteDirectory(path string) bool {

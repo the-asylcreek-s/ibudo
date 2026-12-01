@@ -1,23 +1,30 @@
 import Foundation
+import IbudoCore
 import IbudoServices
 
 /// Coalesces pane requests; the helper also serializes startup across app processes.
 public actor LocalServerService {
   public nonisolated let socketPath: String
   public nonisolated let client: ServerServiceClient
+  private let namespace: String
   private let start: @Sendable () throws -> Reached
   public nonisolated var protectedSocketPath: String { socketPath + ".protected" }
 
-  public init(socketPath: String, client: ServerServiceClient? = nil) {
-    self.init(socketPath: socketPath, client: client, start: {
-      try Self.runHelper("--ensure", socketPath: socketPath)
+  public init(
+    socketPath: String, namespace: String = AppStorageNamespace.defaultValue,
+    client: ServerServiceClient? = nil
+  ) {
+    self.init(socketPath: socketPath, namespace: namespace, client: client, start: {
+      try Self.runHelper("--ensure", socketPath: socketPath, namespace: namespace)
     })
   }
 
-  init(socketPath: String, client: ServerServiceClient? = nil,
-    start: @escaping @Sendable () throws -> (id: String, outdated: Bool)
+  init(
+    socketPath: String, namespace: String = AppStorageNamespace.defaultValue,
+    client: ServerServiceClient? = nil, start: @escaping @Sendable () throws -> (id: String, outdated: Bool)
   ) {
     self.socketPath = socketPath
+    self.namespace = namespace
     self.client =
       client ?? ServerServiceClient(transport: UnixServerServiceTransport(socketPath: socketPath))
     self.start = start
@@ -63,7 +70,10 @@ public actor LocalServerService {
   /// Replaces an outdated or incompatible server with the bundled one, ending the shells it owns.
   public func restart() async throws {
     let socketPath = socketPath
-    try await report(Task.detached { try Self.runHelper("--restart", socketPath: socketPath) }.value)
+    let namespace = namespace
+    try await report(Task.detached {
+      try Self.runHelper("--restart", socketPath: socketPath, namespace: namespace)
+    }.value)
   }
 
   @discardableResult
@@ -75,7 +85,7 @@ public actor LocalServerService {
     return reached.outdated
   }
 
-  private static func runHelper(_ mode: String, socketPath: String) throws -> Reached {
+  private static func runHelper(_ mode: String, socketPath: String, namespace: String) throws -> Reached {
     let executable = helperExecutable
     guard FileManager.default.isExecutableFile(atPath: executable.path) else {
       throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo.")
@@ -83,7 +93,8 @@ public actor LocalServerService {
     let process = Process()
     process.executableURL = executable
     process.arguments = [mode, "--socket", socketPath, "--state-dir",
-      URL(fileURLWithPath: socketPath).deletingLastPathComponent().path, "--mac-storage"]
+      URL(fileURLWithPath: socketPath).deletingLastPathComponent().path, "--mac-storage",
+      "--storage-namespace", namespace]
     let output = Pipe()
     let errors = Pipe()
     process.standardInput = FileHandle.nullDevice

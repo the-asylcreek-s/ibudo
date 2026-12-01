@@ -149,7 +149,7 @@ func testWorkspaceNeovimViews(t *testing.T, ownerPublished bool) {
 }
 
 func TestWorkspaceTerminalUsesServerNamespaceWithoutOwnerSocket(t *testing.T) {
-	s := &server{dir: filepath.Join(t.TempDir(), "IbudoDebug", "server")}
+	s := &server{dir: filepath.Join(t.TempDir(), "Ibudo", "server"), namespace: "IbudoDebug"}
 	t.Setenv("IBUDO_NAMESPACE", "Ibudo")
 	for _, hostDefaults := range []bool{true, false} {
 		cmd, err := s.prepareTerminalLaunch(&request{
