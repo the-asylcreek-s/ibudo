@@ -237,14 +237,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       Set(row.secondaryActions.compactMap(\.actionID)),
       ["file_tree.copy_path", "file_tree.copy_relative_path"])
     let palette = local.commandPaletteController
-    if paneKind == .filePreview {
-      palette.runSelected()
-    } else {
-      palette.openActionList()
-      XCTAssertTrue(palette.isActionListOpen)
-      palette.updateActionListQuery("Open Preview")
-      palette.runActionListSelected()
-    }
+    palette.runSelected()
     guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
     XCTAssertFalse(palette.isOpen)
     await local.waitForPendingCommandUsageWrites()

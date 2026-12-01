@@ -4,6 +4,23 @@ import IbudoCore
 import Testing
 
 struct FileSearchRootSearchSourceSwiftPMTests {
+  @Test(arguments: [true, false])
+  func serverNeovimIsPrimaryInEitherView(allowsViewerPaths: Bool) throws {
+    let root = try Self.root(path: "/repo")
+    let records = [try Self.record(rootPath: "/repo", path: "/repo/other.txt")]
+    let configured = FileSearchRootSearchSource(
+      root: root, records: records, allowsViewerPaths: allowsViewerPaths,
+      forwardedNvimPayload: ["registration_id": .string("nvim")])
+    let row = try #require(configured.rows(context: .empty).first)
+    #expect(row.primaryAction.actionID == RemoteToolActions.openNvim)
+    #expect(row.primaryAction.payload?["remote_path"] == .string("/repo/other.txt"))
+    #expect(row.secondaryActions.contains { $0.actionID == "file_preview.open" })
+
+    let unregistered = FileSearchRootSearchSource(
+      root: root, records: records, allowsViewerPaths: allowsViewerPaths)
+    #expect(unregistered.rows(context: .empty).first?.primaryAction.actionID == "file_preview.open")
+  }
+
   @Test
   func fileRecordsBecomePreviewRowsWithScopedPayload() throws {
     let source = FileSearchRootSearchSource(

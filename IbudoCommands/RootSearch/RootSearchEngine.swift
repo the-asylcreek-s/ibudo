@@ -61,7 +61,7 @@ public struct RootSearchEngine: Sendable {
       }
     ).union(separatelyRankedFiles.compactMap(fileResultPath))
     return rows.filter { row in
-      guard row.primaryAction.actionID == RemoteToolActions.openNvim,
+      guard row.primaryAction.actionID == RemoteToolActions.openNvim, fileResultPath(row) == nil,
         case .string(let path) = row.primaryAction.payload?["remote_path"]
       else { return true }
       return !filePaths.contains(comparablePath(path))
@@ -69,7 +69,9 @@ public struct RootSearchEngine: Sendable {
   }
 
   private static func fileResultPath(_ row: RootSearchRow) -> String? {
-    guard row.kind == .file, case .string(let path) = row.primaryAction.payload?["path"],
+    let preview = row.secondaryActions.first { $0.actionID == "file_preview.open" }
+    guard row.kind == .file,
+      case .string(let path) = row.primaryAction.payload?["path"] ?? preview?.payload?["path"],
       path.hasPrefix("/")
     else { return nil }
     return comparablePath(path)
