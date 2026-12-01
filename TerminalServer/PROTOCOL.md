@@ -76,6 +76,14 @@ detaches the viewer; it does not terminate the shell.
   in place of the current owner. After 50 ms without another accepted resize,
   the server applies the latest size and its ownership together and sends
   `status`. Rejected requests get the current `status` immediately.
+  A resize can add `outputSequence`, the `sequence` of the last `output` or
+  `snapshot` the viewer had parsed when its own parser took the new grid. It
+  is for a grid the viewer applied before sending the request, never a claim.
+  When a burst of requests merges, the earliest `outputSequence` counts, and
+  any request without one makes the burst count as raced. If the server's
+  `sequence` is past it when the resize applies, output crossed the resize and
+  the two parsers can differ ("raced"). A resize without `outputSequence` is
+  always raced.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
 - `status`: current identity, dimensions, process state, `busy` (foreground
   process group differs from shell group), and `sizeOwner` for the attached viewer.
@@ -83,7 +91,10 @@ detaches the viewer; it does not terminate the shell.
   A size owner can add `resizeSnapshotID`, `cols` and `rows` after a
   resize. If the viewer still owns that grid, the server sends a best-effort
   `snapshot` carrying the same ID to every attached viewer, after the owner's
-  normal status reply. Each snapshot carries the recipient's `sizeOwner` value.
+  normal status reply. The owner gets it only if a grid change since the last
+  repair was raced (see `resize`): a snapshot resets the owner's viewport, so
+  an owner whose screen cannot have diverged keeps its scroll position.
+  Followers always get it. Each snapshot carries the recipient's `sizeOwner` value.
   Owners accept the snapshot for their current request and grid. Followers
   accept it when it matches their current presentation grid. If the snapshot
   exceeds the frame budget, the server skips the repair and leaves the viewers

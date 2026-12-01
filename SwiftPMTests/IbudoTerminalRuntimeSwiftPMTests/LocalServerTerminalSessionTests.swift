@@ -53,6 +53,56 @@ struct LocalServerTerminalSessionTests {
     #expect(afterDrag.first?.cols == 60 && afterDrag.first?.rows == 20)
   }
 
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func resizeReportsTheOutputSequenceOnlyWhenTheSurfaceHadParsedEverything() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"sequence":4,"data":""}"#.utf8))
+
+    func resizeFrame(to columns: Int, claim: Bool = false) async throws -> Frame? {
+      if claim {
+        session.resizeRequested(
+          TerminalGridMetrics(
+            columns: UInt16(columns), rows: 20, widthPixels: UInt32(columns * 10), heightPixels: 400,
+            cellWidthPixels: 10, cellHeightPixels: 20), claimOwnership: true)
+      } else {
+        session.acknowledge(columns: columns, rows: 20)
+      }
+      session.memory.sendInput(Data("x".utf8))
+      return try await readUntilTerminalInput(fd).first
+    }
+
+    #expect(try await resizeFrame(to: 70)?.outputSequence == 4)
+    session.receive(Data(#"{"type":"output","sequence":9,"data":""}"#.utf8))
+    #expect(try await resizeFrame(to: 60)?.outputSequence == 9)
+    // The surface may reflow after the server, so the server must always repair a claim.
+    let claim = try await resizeFrame(to: 55, claim: true)
+    #expect(claim?.claim == true && claim?.outputSequence == nil)
+    // No surface is attached, so these bytes stay queued as an unparsed backlog.
+    session.receive(Data(#"{"type":"output","sequence":12,"data":"eA=="}"#.utf8))
+    #expect(try await resizeFrame(to: 50)?.outputSequence == nil)
+  }
+
   @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {
     let session = LocalServerTerminalSession(
       serverConnection: .local(LocalServerService(socketPath: unreachableLocalServerSocketPath)),

@@ -51,6 +51,8 @@ final class LocalServerTerminalSession {
   private var sizeOwner: Bool?
   private var proposedSize: (grid: Grid, cells: CellSize)?
   private var resizeSnapshot: (id: String, grid: Grid, sendAfter: ContinuousClock.Instant?)?
+  /// The server sequence of the last output or snapshot fed to the surface.
+  private var lastOutputSequence: UInt64?
   private(set) var presentationGrid: Grid?
   var onPresentationGridChanged: (() -> Void)?
   private var waitingForGrid: (grid: Grid, timeout: Task<Void, Never>, finish: (Bool) -> Void)?
@@ -254,7 +256,7 @@ final class LocalServerTerminalSession {
     if gridWaitBypassedFor == grid { gridWaitBypassedFor = nil }
     if waitingForGrid?.grid == grid { finishWaitingForGrid(deliver: true) }
     if connection != nil, presentationGrid == nil {
-      sendResize(grid)
+      sendResize(grid, reportsOutputSequence: true)
       if gridChanged, sizeOwner == true { scheduleResizeSnapshot(for: grid) }
     } else if connection == nil {
       connectWhenReady()
@@ -272,7 +274,9 @@ final class LocalServerTerminalSession {
     sendResize(requestedGrid)
   }
 
-  private func sendResize(_ grid: Grid, claim: Bool = false) {
+  /// `reportsOutputSequence` is for a grid the surface already applies. Without the sequence the
+  /// server repairs the screen after the resize, because the surface may reflow after the server.
+  private func sendResize(_ grid: Grid, claim: Bool = false, reportsOutputSequence: Bool = false) {
     guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else { return }
     if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize { return }
     proposedSize = (grid, cellSize)
@@ -281,6 +285,10 @@ final class LocalServerTerminalSession {
       "cellWidth": cellSize.width, "cellHeight": cellSize.height,
     ]
     if claim { request["claim"] = true }
+    // Output still queued for the parser may land on either side of the surface's resize.
+    if reportsOutputSequence, !claim, memory.pendingOutputByteCount == 0, let lastOutputSequence {
+      request["outputSequence"] = lastOutputSequence
+    }
     connection.send(request)
   }
 
@@ -585,6 +593,7 @@ final class LocalServerTerminalSession {
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+    lastOutputSequence = nil
     finishPaste(.outcomeUnknown)
     resetSizeOwnership()
   }
@@ -803,6 +812,7 @@ final class LocalServerTerminalSession {
     guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else {
       return
     }
+    lastOutputSequence = event["sequence"] as? UInt64
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
     feed(

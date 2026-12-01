@@ -63,6 +63,9 @@ type request struct {
 	HostDefaults         bool    `json:"hostDefaults,omitempty"`
 	Claim                bool    `json:"claim,omitempty"`
 	ResizeSnapshotID     string  `json:"resizeSnapshotID,omitempty"`
+	// OutputSequence is the sequence of the last output the viewer fed to its
+	// parser before it resized locally. A resize without it always gets a repair.
+	OutputSequence *uint64 `json:"outputSequence,omitempty"`
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
@@ -234,7 +237,10 @@ type terminal struct {
 	viewers                 map[*viewer]bool
 	sizeOwner               *viewer
 	pendingResize           *pendingResize
-	exited                  bool
+	// ownerResizeRaced means output reached the size owner after it resized its
+	// parser and before the server resized its own, so only a snapshot reconciles them.
+	ownerResizeRaced bool
+	exited           bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
 }
@@ -665,6 +671,20 @@ type pendingResize struct {
 	request              request
 	timer                *time.Timer
 	displacedOwnerResize *request
+	// outputSequence is the earliest one reported by the burst's requests, nil when any lacked it.
+	outputSequence *uint64
+}
+
+// racedBy reports whether output after the viewer's resize reached it before this one applied.
+func (p *pendingResize) racedBy(sequence uint64) bool {
+	return p.outputSequence == nil || sequence > *p.outputSequence
+}
+
+func earlierSequence(a, b *uint64) *uint64 {
+	if a == nil || b == nil {
+		return nil
+	}
+	return new(min(*a, *b))
 }
 
 // Requires t.mu. A stopped timer may already be waiting for the lock, so its
@@ -689,8 +709,12 @@ func (t *terminal) requestResize(v *viewer, r request) {
 	}
 
 	pending := &pendingResize{
-		viewer:  v,
-		request: request{Cols: r.Cols, Rows: r.Rows, CellWidth: r.CellWidth, CellHeight: r.CellHeight},
+		viewer:         v,
+		request:        request{Cols: r.Cols, Rows: r.Rows, CellWidth: r.CellWidth, CellHeight: r.CellHeight},
+		outputSequence: r.OutputSequence,
+	}
+	if previous := t.pendingResize; previous != nil && previous.viewer == v {
+		pending.outputSequence = earlierSequence(previous.outputSequence, r.OutputSequence)
 	}
 	if previous := t.pendingResize; previous != nil && v != t.sizeOwner {
 		// Keep the committed owner's request until a new owner takes over.
@@ -719,6 +743,7 @@ func (t *terminal) scheduleResize(pending *pendingResize) {
 		previousOwner := t.sizeOwner
 		t.sizeOwner = v
 		changed := t.resize(r, cols, rows)
+		t.ownerResizeRaced = t.ownerResizeRaced || (changed && pending.racedBy(t.sequence))
 		for peer := range t.viewers {
 			if peer == v || changed || peer == previousOwner {
 				peer.send(t.status(peer))

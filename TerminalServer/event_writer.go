@@ -34,10 +34,17 @@ func (t *terminal) snapshotEvent(cause string, sizeOwner bool, resizeSnapshotID 
 }
 
 // Requires t.mu. The normal status reply is sufficient if this best-effort
-// request is stale or its snapshot cannot be replayed.
+// request is stale or its snapshot cannot be replayed. Followers always get the
+// snapshot. The owner gets it only when output raced its resize: a snapshot
+// resets its viewport, which would otherwise throw away where the user is reading.
 func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
 	if r.ResizeSnapshotID == "" || len(r.ResizeSnapshotID) > 36 ||
 		t.sizeOwner != v || t.cols != r.Cols || t.rows != r.Rows || t.exited || t.emu == nil {
+		return
+	}
+	raced := t.ownerResizeRaced
+	t.ownerResizeRaced = false
+	if !raced && len(t.viewers) <= 1 {
 		return
 	}
 	// Budget for the longer follower metadata and share the replay bytes.
@@ -45,9 +52,11 @@ func (t *terminal) sendResizeSnapshot(v *viewer, r request) {
 	if err != nil {
 		return
 	}
-	owner := snapshot
-	owner.SizeOwner = new(true)
-	v.send(owner)
+	if raced {
+		owner := snapshot
+		owner.SizeOwner = new(true)
+		v.send(owner)
+	}
 	for peer := range t.viewers {
 		if peer != v {
 			peer.send(snapshot)
