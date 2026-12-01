@@ -40,6 +40,20 @@ final class GitHubCreatePullRequestFormStateTests: XCTestCase {
     XCTAssertEqual(state.remoteName, "upstream")
   }
 
+  func testRetainedRemoteSurvivesLoadingWhenSyncShowedOneRemote() {
+    let state = GitHubCreatePullRequestFormState(
+      presentation: presentation(heads: [topic], bases: [], remotes: ["fork"]), isLoading: true)
+    state.apply(retained(head: topic, base: develop, remote: "origin"))
+
+    XCTAssertEqual(state.remoteName, "origin")
+    state.finishLoading(
+      presentation(
+        heads: [topic, develop], bases: [develop, main], remotes: ["fork", "origin"],
+        selectedHead: topic, selectedBase: main))
+
+    XCTAssertEqual(state.remoteName, "origin")
+  }
+
   func testRetainedHeadThatNoLongerExistsFallsBackToLoadedDefault() {
     let gone = branch("refs/heads/gone", kind: .local)
     let state = GitHubCreatePullRequestFormState(

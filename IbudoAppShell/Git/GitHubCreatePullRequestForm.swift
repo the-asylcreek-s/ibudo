@@ -333,12 +333,11 @@ public final class GitHubCreatePullRequestFormState {
     }
     if let selectedHeadPublishedRemoteName {
       remoteName = selectedHeadPublishedRemoteName
+    } else if isLoading {
+      // The remote list is not final yet, so a chosen remote is kept.
     } else if presentation.remoteNames.count == 1 {
       remoteName = presentation.remoteNames[0]
-    } else if !isLoading,
-      resetUnpublishedChoice || !presentation.remoteNames.contains(remoteName ?? "")
-    {
-      // While loading, the remote list is not final, so a chosen remote is kept.
+    } else if resetUnpublishedChoice || !presentation.remoteNames.contains(remoteName ?? "") {
       remoteName = nil
     }
   }
@@ -775,7 +774,7 @@ public struct GitHubCreatePullRequestFormView: View {
   }
 
   private func isFocusable(_ field: FocusField) -> Bool {
-    if field == .head || field == .base { return true }
+    if field == .head || field == .base { return !state.isLoading }
     guard !state.isPending else { return false }
     if field == .remote { return state.showsRemotePicker }
     return field != .submit || state.canSubmit

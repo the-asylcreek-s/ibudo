@@ -32,9 +32,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
       let state = try XCTUnwrap(fixture.state)
       XCTAssertEqual(state.baseBranches.map(\.fullRefName), ["refs/remotes/team/main"])
       XCTAssertEqual(state.presentation.remoteNames, ["team"])
-      XCTAssertEqual(state.remoteName, "team")
       XCTAssertFalse(state.showsRemotePicker)
       while state.isLoading { await Task.yield() }
+      XCTAssertEqual(state.remoteName, "team")
       XCTAssertEqual(state.title, "Feature title")
       XCTAssertEqual(state.body, "Detailed body")
 

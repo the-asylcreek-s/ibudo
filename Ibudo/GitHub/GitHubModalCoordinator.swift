@@ -112,6 +112,7 @@ final class GitHubModalCoordinator: NSObject {
   private var createCanSubmit = false
   private var submissionIsTerminal = false
   private var retainsCreateValueOnTerminalCancel = false
+  private var createLoadFailed = false
   private var createRequest: GitHubCreateModalRequest?
   private var mergeDidDismiss: (() -> Void)?
   var mergeRequest: GitHubMergeModalRequest?
@@ -218,6 +219,7 @@ final class GitHubModalCoordinator: NSObject {
     guard createRequest?.formID == formID, continuation != nil else { return }
     createStateForTesting?.failLoading(message)
     // Nothing is left to validate or submit after a failed load.
+    createLoadFailed = true
     submissionIsTerminal = true
     createSelectionIsValid = false
     updateCreateCanSubmit()
@@ -416,7 +418,9 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   @objc private func cancel() {
-    if submissionIsTerminal, retainsCreateValueOnTerminalCancel, let targetID {
+    if createLoadFailed {
+      // A sheet that never loaded leaves a draft retained from an earlier submission as it was.
+    } else if submissionIsTerminal, retainsCreateValueOnTerminalCancel, let targetID {
       retainedCreateValues[targetID] = createValue()
     } else {
       clearRetainedCreateValue()
@@ -475,6 +479,7 @@ final class GitHubModalCoordinator: NSObject {
     createCanSubmit = false
     submissionIsTerminal = false
     retainsCreateValueOnTerminalCancel = false
+    createLoadFailed = false
   }
 
   private func clearPresentationReferences() {

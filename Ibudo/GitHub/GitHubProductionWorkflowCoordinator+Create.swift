@@ -16,7 +16,7 @@ extension GitHubProductionWorkflowCoordinator {
     }
     let formID = UUID().uuidString
     let origin = origin(for: context)
-    // Sync's remotes open the sheet complete; without them the sheet opens loading.
+    // Sync's remotes fill the sheet until the live remotes and suggested description load.
     let remoteRepositories = invocation.authority.createRemoteRepositories
     let choices = createChoices(
       branchValue, metadata: metadata, remoteRepositories: remoteRepositories)
@@ -72,15 +72,14 @@ extension GitHubProductionWorkflowCoordinator {
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation,
     branchValue: GitBranchPaletteValue, formID: String, context: ActionContextSnapshot
   ) async {
-    guard let metadata = invocation.authority.metadata,
-      let session = createSessions[formID]
+    guard let metadata = invocation.authority.metadata, createSessions[formID] != nil
     else { return }
     let repositoryID = invocation.authority.binding.localRepositoryID
     let loaded = await GitHubEnvironmentScope.withRepository(
       repositoryID, backend: await backendProvider(repositoryID)
     ) {
       await loadCreatePresentation(
-        invocation.authority, metadata: metadata, branchValue: branchValue, session: session)
+        invocation.authority, metadata: metadata, branchValue: branchValue)
     }
     guard !Task.isCancelled, contextIsCurrent(context) else { return }
     switch loaded {
@@ -106,24 +105,21 @@ extension GitHubProductionWorkflowCoordinator {
 
   private func loadCreatePresentation(
     _ authority: GitHubWorkflowCoordinator.WorkflowAuthority,
-    metadata: GitHubRepositoryMetadata, branchValue: GitBranchPaletteValue,
-    session: CreateSession
+    metadata: GitHubRepositoryMetadata, branchValue: GitBranchPaletteValue
   ) async -> CreateLoad {
-    var choices = session.choices
-    var remoteRepositories = session.remoteRepositories
-    if choices.selectedBaseFullRef == nil || choices.selectedHeadFullRef == nil {
-      guard
-        let resolved = try? await GitHubCreateRemoteResolver(runner: gitRunner).repositories(
+    // Sync's remotes can be partial or stale, so the live remotes decide the choices.
+    guard
+      let remoteRepositories = try? await GitHubCreateRemoteResolver(runner: gitRunner)
+        .repositories(
           localRepositoryID: authority.binding.localRepositoryID,
           host: metadata.repositoryID.host,
           headFullRef: authority.localFullRef ?? "refs/heads/\(metadata.defaultBranch)")
-      else {
-        return .failed(
-          "The repository's remotes could not be read. Close this dialog and try again.")
-      }
-      remoteRepositories = resolved
-      choices = createChoices(branchValue, metadata: metadata, remoteRepositories: resolved)
+    else {
+      return .failed(
+        "The repository's remotes could not be read. Close this dialog and try again.")
     }
+    let choices = createChoices(
+      branchValue, metadata: metadata, remoteRepositories: remoteRepositories)
     guard let headFullRef = choices.selectedHeadFullRef,
       let baseFullRef = choices.selectedBaseFullRef,
       let head = choices.heads.first(where: { $0.fullRefName == headFullRef }),
