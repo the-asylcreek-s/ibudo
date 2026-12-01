@@ -205,9 +205,12 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		func() {
+		// A changes.wait request must not block the owner's other connections.
+		go func() {
 			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			ctx, cancel := context.WithTimeout(owner, 30*time.Second)
+			defer cancel()
+			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 			scanner := bufio.NewScanner(conn)
 			scanner.Buffer(make([]byte, 4096), hostRequestLimit)
 			if !scanner.Scan() {
@@ -217,11 +220,17 @@ func TestSSHCredentialFixtureProcess(t *testing.T) {
 			if json.Unmarshal(scanner.Bytes(), &envelope) != nil || envelope.Op != "service" || envelope.Service == nil {
 				return
 			}
+			go func() {
+				scanner.Scan() // A client disconnect cancels its pending request.
+				cancel()
+			}()
 			reply := struct {
 				Type    string       `json:"type"`
 				Service hostResponse `json:"service"`
-			}{"service", h.execute(owner, *envelope.Service)}
-			_ = json.NewEncoder(conn).Encode(reply)
+			}{"service", h.execute(ctx, *envelope.Service)}
+			if ctx.Err() == nil {
+				_ = json.NewEncoder(conn).Encode(reply)
+			}
 		}()
 	}
 }
