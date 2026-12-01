@@ -51,6 +51,8 @@ extension SSHFileUploadError {
       "The destination folder was replaced. Check its contents before copying again."
     case .helperUnavailable: "Remote helper is unavailable. Retry when the connection is ready."
     case .staleSession: "Connection ended or was replaced. Reopen the picker to choose a session."
+    case .connectionEnded: "The SSH connection ended. Retry to reconnect."
+    case .reconnectFailed: "Could not reconnect. Check the connection, then retry."
     case .protocolFailure: "The remote helper returned an invalid response."
     case .idleTimeout: "Copy stopped responding."
     case .cancelled: "Cancelled"

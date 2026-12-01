@@ -35,8 +35,9 @@ struct UploadPickerManagedSession {
     }
   }
 
-  func capture() async throws -> SSHManagedCopyEndpoint {
-    try await inventory.capture(entry.paneID, expected: entry.resource)
+  /// Follows the pane's current connection, which may have replaced the one this entry was listed with.
+  func capture(onReconnect: (@MainActor () -> Void)? = nil) async throws -> SSHManagedCopyEndpoint {
+    try await inventory.capture(entry.paneID, onReconnect: onReconnect)
   }
 }
 
@@ -73,6 +74,7 @@ final class UploadPickerTransport {
   private let managed: [CopyPickerEndpoint: UploadPickerManagedSession]
   private var managedCaptures: [UploadPickerSide: (CopyPickerEndpoint, SSHManagedCopyEndpoint)] = [:]
   private var homeRequests: [UploadPickerSide: UUID] = [:]
+  private var lookedAt: Set<CopyPickerEndpoint> = []
   private var serverDirectoryIdentity: HostFileUpload.DestinationIdentity?
   private let copyFile: CopyFile
   private let files = UploadPickerLocalFiles()
@@ -111,13 +113,22 @@ final class UploadPickerTransport {
   }
   func home(
     _ side: UploadPickerSide, endpoint: UploadPickerEndpoint, profileID: UUID? = nil,
-    capturedSession: SSHCapturedUploadSession? = nil
+    capturedSession: SSHCapturedUploadSession? = nil,
+    progress: @escaping @MainActor (String) -> Void = { _ in }
   ) async throws -> String {
     let request = UUID()
     homeRequests[side] = request
     managedCaptures[side] = nil
     if let managed = managed[endpoint] {
-      let capture = try await managed.capture()
+      // Opening the picker on a pane whose connection is down only reports it; trying again reconnects.
+      let firstLook = lookedAt.insert(endpoint).inserted
+      var reconnecting: (@MainActor () -> Void)?
+      if !firstLook {
+        reconnecting = { [weak self] in
+          if self?.homeRequests[side] == request { progress("Reconnecting…") }
+        }
+      }
+      let capture = try await managed.capture(onReconnect: reconnecting)
       let path = try await capture.home()
       guard homeRequests[side] == request else { throw SSHFileUploadError.staleSession }
       managedCaptures[side] = (endpoint, capture)
