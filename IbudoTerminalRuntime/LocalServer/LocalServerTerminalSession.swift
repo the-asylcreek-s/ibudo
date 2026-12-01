@@ -239,12 +239,14 @@ final class LocalServerTerminalSession {
     cellSize = cells
     if claimOwnership, acceptsInput {
       // Ownership may have transferred since the last status.
-      sendResize(grid, claim: true)
+      // An owner claiming a grid its surface already applies has nothing to reflow later.
+      let appliedByOwner = sizeOwner == true && presentationGrid == nil && acknowledgedGrid == grid
+      sendResize(grid, claim: true, reportsOutputSequence: appliedByOwner)
     } else if presentationGrid != nil {
       proposePaneGridIfFollowing()
     } else if cellsChanged, let acknowledgedGrid {
       // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
-      sendResize(acknowledgedGrid)
+      sendResize(acknowledgedGrid, reportsOutputSequence: true)
     }
     connectWhenReady()
   }
@@ -274,8 +276,8 @@ final class LocalServerTerminalSession {
     sendResize(requestedGrid)
   }
 
-  /// `reportsOutputSequence` is for a grid the surface already applies. Without the sequence the
-  /// server repairs the screen after the resize, because the surface may reflow after the server.
+  /// `reportsOutputSequence` is for a grid the surface already applies, also in a claim.
+  /// Without it the server repairs the screen, because the surface may reflow after the server.
   private func sendResize(_ grid: Grid, claim: Bool = false, reportsOutputSequence: Bool = false) {
     guard let connection, grid.columns > 0, grid.rows > 0, sizeOwner != false || claim else { return }
     if !claim, sizeOwner != nil, proposedSize?.grid == grid, proposedSize?.cells == cellSize { return }
@@ -285,8 +287,8 @@ final class LocalServerTerminalSession {
       "cellWidth": cellSize.width, "cellHeight": cellSize.height,
     ]
     if claim { request["claim"] = true }
-    // Output still queued for the parser may land on either side of the surface's resize.
-    if reportsOutputSequence, !claim, memory.pendingOutputByteCount == 0, let lastOutputSequence {
+    // Output queued or being parsed may land on either side of the surface's resize.
+    if reportsOutputSequence, !memory.hasUnparsedOutput, let lastOutputSequence {
       request["outputSequence"] = lastOutputSequence
     }
     connection.send(request)
@@ -451,6 +453,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
+            lastOutputSequence = nil
             finishPaste(.outcomeUnknown)
             resetSizeOwnership()
             onConnectionStatus?(reconnectingMessage)

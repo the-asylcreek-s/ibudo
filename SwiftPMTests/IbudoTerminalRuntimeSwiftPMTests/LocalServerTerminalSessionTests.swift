@@ -79,12 +79,15 @@ struct LocalServerTerminalSessionTests {
     session.receive(
       Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"sequence":4,"data":""}"#.utf8))
 
-    func resizeFrame(to columns: Int, claim: Bool = false) async throws -> Frame? {
-      if claim {
+    func resizeFrame(
+      to columns: Int, claim: Bool = false, cellWidth: UInt32 = 10
+    ) async throws -> Frame? {
+      if claim || cellWidth != 10 {
         session.resizeRequested(
           TerminalGridMetrics(
-            columns: UInt16(columns), rows: 20, widthPixels: UInt32(columns * 10), heightPixels: 400,
-            cellWidthPixels: 10, cellHeightPixels: 20), claimOwnership: true)
+            columns: UInt16(columns), rows: 20, widthPixels: UInt32(columns) * cellWidth,
+            heightPixels: 400, cellWidthPixels: cellWidth, cellHeightPixels: 20),
+          claimOwnership: claim)
       } else {
         session.acknowledge(columns: columns, rows: 20)
       }
@@ -95,8 +98,13 @@ struct LocalServerTerminalSessionTests {
     #expect(try await resizeFrame(to: 70)?.outputSequence == 4)
     session.receive(Data(#"{"type":"output","sequence":9,"data":""}"#.utf8))
     #expect(try await resizeFrame(to: 60)?.outputSequence == 9)
-    // The surface may reflow after the server, so the server must always repair a claim.
-    let claim = try await resizeFrame(to: 55, claim: true)
+    // A cell size change re-sends the grid the surface already applies.
+    #expect(try await resizeFrame(to: 60, cellWidth: 11)?.outputSequence == 9)
+    // An owner claiming the grid it already applies has nothing to reflow after the server.
+    let appliedClaim = try await resizeFrame(to: 60, claim: true, cellWidth: 11)
+    #expect(appliedClaim?.claim == true && appliedClaim?.outputSequence == 9)
+    // The surface may reflow after the server for any other grid, so the server must repair it.
+    let claim = try await resizeFrame(to: 55, claim: true, cellWidth: 11)
     #expect(claim?.claim == true && claim?.outputSequence == nil)
     // No surface is attached, so these bytes stay queued as an unparsed backlog.
     session.receive(Data(#"{"type":"output","sequence":12,"data":"eA=="}"#.utf8))

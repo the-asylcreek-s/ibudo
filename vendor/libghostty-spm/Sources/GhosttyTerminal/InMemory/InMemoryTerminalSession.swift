@@ -262,6 +262,13 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
         surfaceAccess.pendingByteCount
     }
 
+    /// Whether received output is still queued or being parsed. Unlike
+    /// ``pendingOutputByteCount``, it stays true while the write the surface is
+    /// parsing right now runs, after its bytes left the queue.
+    public var hasUnparsedOutput: Bool {
+        surfaceAccess.hasUnparsedOutput
+    }
+
     /// Calls `handler(true)` once unparsed output reaches `highWater` bytes
     /// and `handler(false)` once it falls back to `lowWater` or below — the
     /// moments for a host to pause and resume its transport. The handler runs
