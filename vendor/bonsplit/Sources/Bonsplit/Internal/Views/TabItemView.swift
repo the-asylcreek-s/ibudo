@@ -50,7 +50,11 @@ struct TabItemView: View {
   let onClose: () -> Void
   let onZoomToggle: () -> Void
   let onContextAction: (TabContextAction) -> Void
+  let dragTransfer: TabTransferData
+  let onDragBegan: () -> Void
+  let onDragEnded: () -> Void
 
+  @State private var handlePassthrough: [CGRect] = []
   @State private var isHovered = false
   @State private var isCloseHovered = false
   @State private var isZoomHovered = false
@@ -181,6 +185,7 @@ struct TabItemView: View {
               )
           }
           .buttonStyle(.plain)
+          .tabDragHandlePassthrough()
           .onHover { hovering in
             isZoomHovered = hovering
           }
@@ -214,8 +219,19 @@ struct TabItemView: View {
         onClose()
       })
     )
-    .onTapGesture {
-      onSelect()
+    // The AppKit handle owns click-to-select and dragging; see `TabDragHandle`.
+    .coordinateSpace(name: TabDragHandleSpace.name)
+    .onPreferenceChange(TabDragHandlePassthroughKey.self) { handlePassthrough = $0 }
+    .overlay {
+      TabDragHandle(
+        tab: tab,
+        transfer: dragTransfer,
+        appearance: appearance,
+        passthroughRects: handlePassthrough,
+        onSelect: onSelect,
+        onDragBegan: onDragBegan,
+        onDragEnded: onDragEnded
+      )
     }
     .onHover { hovering in
       // Keep icon rendering stable while hovering; only accessory/background elements animate.
@@ -525,6 +541,8 @@ struct TabItemView: View {
             )
         }
         .buttonStyle(.plain)
+        // While the shortcut hint covers the slot the button isn't clickable, so the tab is.
+        .tabDragHandlePassthrough(!showsShortcutHint)
         .accessibilityLabel("Close Tab")
         .onHover { hovering in
           isCloseHovered = hovering
