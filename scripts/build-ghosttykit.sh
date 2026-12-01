@@ -32,6 +32,13 @@ xcrun metal --version >/dev/null 2>&1 || {
 }
 ZIG="$("$ROOT/scripts/zig-toolchain.sh")"
 mkdir -p "$BUILD" "$VENDOR/BinaryTarget"
+# Concurrent builds share the checkout below and wipe each other's tree.
+LOCK="$BUILD/build.lock"
+mkdir "$LOCK" 2>/dev/null || {
+  echo "Another GhosttyKit build is running in this checkout. If none is, remove $LOCK." >&2
+  exit 1
+}
+trap 'rmdir "$LOCK"' EXIT
 # The pinned commit hash verifies the fetched tree. Later patches overlap earlier
 # contexts, so each rebuild starts from it; this checkout is owned by this script.
 if [[ ! -d "$SOURCE/.git" ]]; then
