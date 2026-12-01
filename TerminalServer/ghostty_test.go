@@ -202,7 +202,7 @@ func TestRemoteOwnerResizeReplay(t *testing.T) {
 	ownerViewer := &viewer{out: make(chan event, 1)}
 	followerViewer := &viewer{out: make(chan event, 1)}
 	term := &terminal{
-		cols: 25, rows: rows, emu: server, sizeOwner: ownerViewer,
+		cols: 25, rows: rows, emu: server, sizeOwner: ownerViewer, ownerResizeRaced: true,
 		viewers: map[*viewer]bool{ownerViewer: true, followerViewer: true},
 	}
 	term.mu.Lock()
@@ -223,6 +223,7 @@ func TestRemoteOwnerResizeReplay(t *testing.T) {
 	if len(ownerViewer.out) != 0 || len(followerViewer.out) != 0 {
 		t.Fatal("oversized repair queued an event")
 	}
+	term.ownerResizeRaced = true
 	term.sendResizeSnapshot(ownerViewer, repair)
 	server.write([]byte("ls"))
 	want, err := server.activeText()
