@@ -241,6 +241,14 @@ final class ForwardedFilesTree {
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
     result.allowsSearch = target?.remoteContext == nil
       && graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
+    if let graph, let root = result.state.rootContext, root.isRemote,
+      let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: root.sourcePaneContentID),
+      resource.owner == graph.handshake.cursor.identity,
+      let profileID = UUID(uuidString: resource.profileID),
+      graph.managedSSHCopyInventory.matches(root.sourcePaneContentID, profileID: profileID)
+    {
+      result.uploadProfileID = profileID
+    }
     return result
   }
 

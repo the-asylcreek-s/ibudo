@@ -46,6 +46,31 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(graph.files.previews.model(for: paneID))
   }
 
+  func testForwardedFilesUploadUsesManagedOwnerPaneAndFolder() async throws {
+    let (owner, _, _) = try nestedToolOwner(reportsCWD: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles { graph.liveSSHContext(paneID: "nested-pane", tabID: tabID) != nil }
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/srv/app" }
+    let panel = FileTreePanelModel(presentation: graph.files.tree.presentation())
+    let request = try XCTUnwrap(panel.uploadRequest)
+    var usedOwner: CopyPickerOwner?
+    graph.prepareUploadPicker = { [weak graph] request, context in
+      guard let origin = graph?.uploadPickerOrigin(request, context: context) else { return nil }
+      XCTAssertEqual(origin.explicitPane, "nested-pane")
+      XCTAssertEqual(origin.profileID, OwnerPaneService.profileID)
+      XCTAssertEqual(origin.folder, "/srv/app")
+      return { usedOwner = origin.owner }
+    }
+    defer { graph.prepareUploadPicker = { _, _ in nil } }
+    guard case .succeeded = graph.dispatch(request) else { return XCTFail("Could not dispatch Upload") }
+    XCTAssertEqual(usedOwner, .server(owner.identity.serverID))
+  }
+
   func testOwnerSSHClaimRestoresPreviewAndAcceptsViewerComment() async throws {
     let (owner, ssh, resource) = try nestedToolOwner(
       reportsCWD: true, otherSplit: true, snippetTitle: "SSH fixture")
