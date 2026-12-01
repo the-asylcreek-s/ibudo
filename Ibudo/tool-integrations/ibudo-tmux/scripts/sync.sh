@@ -714,6 +714,13 @@ acquire_runtime_lock || exit 0
   exit 0
 }
 if [ "${IBUDO_TMUX_RECOVERY:-}" = "1" ]; then
+  case "$status" in
+    ok:/*)
+      ibudo_socket="${status#ok:}"
+      refresh_client_mapping "$published_epoch"
+      status=ok
+      ;;
+  esac
   record_result "$status:$published_epoch"
 else
   record_result "$status"

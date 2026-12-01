@@ -484,9 +484,24 @@ source = {
   "instance_id" => instance_id(workspace_tab_id, pane_id, identity),
 }
 
+recovery = ENV["IBUDO_TMUX_RECOVERY"] == "1"
+original_socket = socket_path
+rediscovered = false
+send_request = lambda do |request|
+  response = roundtrip(socket_path, request)
+  if response.nil? && recovery && !rediscovered
+    rediscovered = true
+    replacement = bounded(discover_control_socket(ENV["IBUDO_NAMESPACE"]))
+    if replacement && replacement != socket_path
+      socket_path = replacement
+      response = roundtrip(socket_path, request)
+    end
+  end
+  response
+end
+
 if command == "register" || command == "update"
-  context_response = roundtrip(
-    socket_path,
+  context_response = send_request.call(
     {
       "protocol" => "ibudo-control",
       "schema_version" => 1,
@@ -505,8 +520,7 @@ if command == "register" || command == "update"
   address["context_generation"] = context_generation.to_i
 end
 
-response = roundtrip(
-  socket_path,
+response = send_request.call(
   {
     "protocol" => "ibudo-control",
     "schema_version" => 1,
@@ -520,5 +534,9 @@ response = roundtrip(
   }
 )
 
-record_status(response && response["ok"] == true ? "ok" : "endpoint-unavailable")
+if response && response["ok"] == true
+  record_status(socket_path == original_socket ? "ok" : "ok:#{socket_path}")
+else
+  record_status("endpoint-unavailable")
+end
 exit 0

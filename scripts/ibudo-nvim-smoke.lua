@@ -1264,6 +1264,32 @@ local function run_pane_missing_registration_retry_test()
   vim.env.TMUX_PANE = old_tmux_pane
 end
 
+local function run_stale_socket_namespace_retry_test()
+  local server = start_server(lifecycle_handler)
+  local readfile = vim.fn.readfile
+  local namespace = vim.env.IBUDO_NAMESPACE
+  local tmux, pane = vim.env.TMUX, vim.env.TMUX_PANE
+  local probes = 0
+  vim.env.IBUDO_NAMESPACE = "IbudoDebug"
+  vim.env.TMUX, vim.env.TMUX_PANE = nil, nil
+  vim.fn.readfile = function(path)
+    probes = probes + 1
+    assert_equal(path, string.format("/tmp/ibudo-%d/IbudoDebug/endpoint.json", uv.getuid()), "wrong namespace")
+    return { encode({ socket_path = server.path }) }
+  end
+  setup_ibudo(vim.fn.tempname())
+  local register = wait_for(server.requests, function(entry)
+    return entry.request.intent.kind == "tool_context.nvim.register"
+  end)
+  require("ibudo").unload()
+  server.close()
+  vim.fn.readfile = readfile
+  vim.env.IBUDO_NAMESPACE = namespace
+  vim.env.TMUX, vim.env.TMUX_PANE = tmux, pane
+  assert_true(register, "expected registration after rediscovering a changed socket")
+  assert_equal(probes, 1, "rediscovery should run once")
+end
+
 local ok, failure = xpcall(function()
   run_recovery_state_machine_test()
   run_recovery_rejection_and_cancellation_test()
@@ -1280,6 +1306,7 @@ local ok, failure = xpcall(function()
   run_no_socket_outside_tmux_fallback_test()
   run_rpc_open_file_fast_event_test()
   run_rpc_malformed_payload_test()
+  run_stale_socket_namespace_retry_test()
 end, debug.traceback)
 
 if not ok then

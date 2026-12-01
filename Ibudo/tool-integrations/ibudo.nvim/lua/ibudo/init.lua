@@ -214,8 +214,8 @@ local function response_diagnostic(response)
   return response and response.error and response.error.diagnostic_code
 end
 
-local function socket_roundtrip(payload, callback, route)
-  local socket_path = route_value(route, "socket_path")
+local function socket_roundtrip(payload, callback, route, retry_socket)
+  local socket_path = retry_socket or route_value(route, "socket_path")
   local route_revision = route and route.route_revision or state.route_revision
   if not socket_path or socket_path == "" then
     vim.schedule(function()
@@ -233,6 +233,8 @@ local function socket_roundtrip(payload, callback, route)
   local pipe = uv.new_pipe(false)
   local chunks = {}
   local finished = false
+  local cancelled = false
+  local retry
   local transport
 
   local function release()
@@ -251,10 +253,21 @@ local function socket_roundtrip(payload, callback, route)
       pipe:close()
     end
     vim.schedule(function()
-      if not (route and route.deliver_stale_response) and not route_is_current(route, route_revision) then
+      local current = route_is_current(route, route_revision)
+      if cancelled or (not current and not (route and route.deliver_stale_response)) then
         return
       end
+      if current and failure_kind == "transport" and not retry_socket then
+        local replacement = discover_control_socket()
+        if replacement and replacement ~= socket_path then
+          retry = socket_roundtrip(payload, callback, route, replacement)
+          return
+        end
+      end
       if not route then
+        if retry_socket and ok then
+          state.socket_path = retry_socket
+        end
         update_generation(response)
       end
       callback(ok, response, message, failure_kind)
@@ -301,7 +314,9 @@ local function socket_roundtrip(payload, callback, route)
   end)
   transport = {
     cancel = function()
+      cancelled = true
       finished = true
+      if retry then retry.cancel() end
       release()
       if pipe and not pipe:is_closing() then
         pipe:close()
