@@ -1,9 +1,13 @@
 import argparse
+import importlib.util
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import mock_open, patch
 
-import ibudo
+spec = importlib.util.spec_from_file_location("ibudo", Path(__file__).with_name("ibudo.py"))
+ibudo = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ibudo)
 
 
 class LocalControlDiscoveryTest(unittest.TestCase):
@@ -25,3 +29,7 @@ class LocalControlDiscoveryTest(unittest.TestCase):
             with self.assertRaises(ibudo.IbudoError):
                 ibudo.resolve_lc_socket(argparse.Namespace())
             exists.assert_called_once_with(debug_record)
+
+
+if __name__ == "__main__":
+    unittest.main()
