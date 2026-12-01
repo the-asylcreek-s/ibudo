@@ -89,6 +89,16 @@ enum RuntimeLaunchComposition {
         RuntimeLaunchFileActionInputs(
           inputs: inputs, foundation: foundation,
           filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
+      if let service = inputs.persistence.serverSessionPersistence?.service,
+        ForwardedToolsRuntime.ordinaryMethods.isSubset(of: service.client.pinnedLocalOwnerMethods)
+      {
+        let tools = ForwardedToolsRuntime(local: runtime, service: service)
+        tools.onChange = { [weak runtime] in
+          runtime?.commandPaletteController.refreshResultsIfOpen()
+        }
+        runtime.ordinaryTerminalTools = tools
+      }
+      runtime.localControlSocketPath = localControlEndpoint?.socketPath
       runtime.localToolOpenService = inputs.persistence.serverSessionPersistence?.toolOpenService
       runtime.openToolLocalPreview = actions.fileActions.previewActions
       runtime.openToolSSHPreview = openRemotePreview

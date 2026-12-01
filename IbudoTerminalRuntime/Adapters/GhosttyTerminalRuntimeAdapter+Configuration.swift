@@ -220,6 +220,7 @@ extension GhosttyTerminalRuntimeAdapter {
 /// The owner app's effective launch settings, published to its server as `terminal.policy.set`.
 public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
   public let version = 1
+  public let controlSocketPath: String?
   public let shell: String
   public let command: TerminalResolvedCommand?
   public let environment: [String: String]
@@ -233,13 +234,15 @@ public struct TerminalOwnerLaunchPolicy: Encodable, Sendable {
 extension GhosttyTerminalRuntimeAdapter {
   public static func ownerLaunchPolicy(
     for configuration: EffectiveTerminalConfiguration,
-    whenLastPaneExits: TerminalLastPaneExitPolicy
+    whenLastPaneExits: TerminalLastPaneExitPolicy,
+    controlSocketPath: String? = nil
   ) -> TerminalOwnerLaunchPolicy? {
     let controller = TerminalController(configSource: configSource(for: configuration), theme: TerminalTheme())
     guard let resolved = controller.resolvedHostConfiguration else { return nil }
     let finalizedValue = controller.lastConfigurationIssue == nil ? controller.isShellIntegrationDisabled : nil
     let shell = resolved.environment["SHELL"] ?? ProcessInfo.processInfo.environment["SHELL"] ?? ""
     return TerminalOwnerLaunchPolicy(
+      controlSocketPath: controlSocketPath,
       shell: shell.isEmpty ? "/bin/sh" : shell,
       command: resolved.command,
       environment: resolved.environment,

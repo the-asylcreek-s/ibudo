@@ -3,16 +3,17 @@ package main
 import (
 	"encoding/json"
 	"os/exec"
+	"time"
 
 	"ibudo-remote/hosttools"
 )
 
 type hostToolObservation struct {
-	TerminalID      string              `json:"terminalID"`
-	State           string              `json:"state"`
-	Incarnation     string              `json:"incarnation,omitempty"`
-	ExpiresAtUnixMS int64               `json:"expiresAtUnixMs,omitempty"`
-	Snapshot        *hosttools.Snapshot `json:"snapshot,omitempty"`
+	TerminalID  string              `json:"terminalID"`
+	State       string              `json:"state"`
+	Incarnation string              `json:"incarnation,omitempty"`
+	ExpiresInMS int64               `json:"expiresInMs,omitempty"`
+	Snapshot    *hosttools.Snapshot `json:"snapshot,omitempty"`
 }
 
 func discoverHostTools() map[string]string {
@@ -74,10 +75,10 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		if tools := h.toolSession(request.TerminalID); tools != nil {
 			snapshot, until := tools.Observation()
 			result.Incarnation = snapshot.Address.RemoteCapabilitySessionID
-			if len(snapshot.Registrations) > 0 && !until.IsZero() {
+			if remaining := time.Until(until).Milliseconds(); len(snapshot.Registrations) > 0 && remaining > 0 {
 				result.State = "available"
 				result.Snapshot = &snapshot
-				result.ExpiresAtUnixMS = until.UnixMilli()
+				result.ExpiresInMS = remaining
 			}
 		}
 		return result, "", ""

@@ -21,7 +21,7 @@ extension RuntimeLaunchBootstrap {
         runtimeTraceRecorder: runtimeTraceRecorder,
         bundleID: Bundle.main.bundleIdentifier ?? "com.ibudo.app",
         pid: getpid(),
-        capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
+        capabilities: nvimLifecycle.endpointCapabilities,
         actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
         terminalContextProviders: terminalContextProviders,
         nvimLifecycle: nvimLifecycle,

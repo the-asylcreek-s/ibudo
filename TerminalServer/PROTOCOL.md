@@ -34,10 +34,21 @@ detaches the viewer; it does not terminate the shell.
   `LANG` to the serving Mac's `AppleLocale` as an installed UTF-8 locale, with
   `en_US.UTF-8` as the fallback. The server resolves this default once per process.
   The shell starts in that home unless `cwd` is an absolute path to an
-  existing directory on the server. This flag can be combined with `recreate`.
+  existing directory the server can read and search. This flag can be combined with `recreate`.
+  Both app views use this flag for ordinary workspace terminals. They supply
+  `paneIdentity` with `workspaceID`, `workspaceTabID`, `paneID` equal to
+  `terminalID`, and a nonnegative `paneIndex`. The server sets the corresponding
+  `IBUDO_*` variables and sets `IBUDO_APP_BOOT_ID` to the server instance identifier
+  reported by `hello.serverID`. Ordinary launches also carry `IBUDO_NAMESPACE`
+  from the server's `--storage-namespace` argument, which defaults to `Ibudo`
+  for standalone starts. When the owner-published control socket exists,
+  the server also sets `IBUDO_SOCKET_PATH`. Otherwise, clients can discover the
+  endpoint in the same namespace when they need it. It provisions the owner tool helper independently.
+  For initial workspace launches, `environmentOverrides` merges into the
+  inherited environment before policy and server identity are applied. These
+  overrides are transient and are never written to the ledger or layout.
   Client `environment`, `command`, and managed attachments are rejected with
-  this flag before creating a terminal. Omitting the flag preserves existing
-  attach behavior.
+  `hostDefaults`. Omitting the flag preserves standalone attach behavior.
   The server records created IDs in `terminals.json` in its state directory
   until they are terminated, adding `exitCode` once a shell exits. A
   replacement server treats every recorded ID without an exit code as lost:
@@ -353,6 +364,9 @@ for its default zsh login launch if the integration assets are available.
 The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
+
+The owning app may also publish `controlSocketPath`, its local automation
+socket. The server omits the route when the socket is absent.
 
 Changes apply to new processes. Removing the file restores the original
 host defaults. An invalid file prevents new host-default launches until
@@ -901,8 +915,9 @@ and `tmux`. Discovery does not include executable paths.
 `tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
 `state`, and an opaque `incarnation` when a bridge exists for that PTY.
 `available` includes the existing tool snapshot with its original revision
-and `expiresAtUnixMs`, the earliest registration expiry. `unavailable`
-omits the snapshot and expiry. Reattaching preserves the incarnation. A
+and `expiresInMs`, the remaining time until the earliest registration expiry.
+Viewers use a monotonic clock to age this observation. `unavailable` omits the
+snapshot and TTL. Reattaching preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.

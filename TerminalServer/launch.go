@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 )
 
 type launchCommand struct {
@@ -94,12 +96,27 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 			}
 			env["LANG"] = policy.Locale
 		}
+		if !r.Recreate {
+			maps.Copy(env, r.EnvironmentOverrides)
+		}
 		maps.Copy(env, policy.Environment)
+		if pane := r.PaneIdentity; pane != nil {
+			delete(env, "IBUDO_SOCKET_PATH")
+			if route, err := os.Stat(policy.ControlSocketPath); err == nil && route.Mode()&os.ModeSocket != 0 {
+				env["IBUDO_SOCKET_PATH"] = policy.ControlSocketPath
+			}
+			env[serverIDEnvironmentKey] = s.id
+			env["IBUDO_WORKSPACE_ID"] = pane.WorkspaceID
+			env["IBUDO_WORKSPACE_TAB_ID"] = pane.WorkspaceTabID
+			env["IBUDO_PANE_ID"] = pane.PaneID
+			env["IBUDO_PANE_INDEX"] = strconv.Itoa(pane.PaneIndex)
+		}
 		if env["LANG"] == "" && env["LC_ALL"] == "" && env["LC_CTYPE"] == "" {
 			env["LANG"] = hostUTF8Locale()
 		}
 		base.Dir = home
-		if isAbsoluteDirectory(r.CWD) {
+		const readAndSearch = 4 | 1
+		if isAbsoluteDirectory(r.CWD) && syscall.Access(r.CWD, readAndSearch) == nil {
 			base.Dir = r.CWD
 		}
 		if policy.Shell != "" {
@@ -124,6 +141,7 @@ func (s *server) launch(r request, policy terminalPolicy) (*exec.Cmd, error) {
 	if _, ok := env[serverIDEnvironmentKey]; ok {
 		env[serverIDEnvironmentKey] = s.id
 	}
+	env["IBUDO_NAMESPACE"] = s.namespace
 	entries := make([]string, 0, len(env))
 	for key, value := range env {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {

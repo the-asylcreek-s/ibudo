@@ -27,7 +27,7 @@ func testServerInDir(t *testing.T, dir string) *server {
 			t.Fatal(err)
 		}
 	}
-	s := &server{dir: dir, terminals: make(map[string]*terminal)}
+	s := &server{dir: dir, namespace: defaultStorageNamespace, terminals: make(map[string]*terminal)}
 	t.Cleanup(func() {
 		s.mu.Lock()
 		// Suppress ledger writes during teardown. If a test starts host storage,

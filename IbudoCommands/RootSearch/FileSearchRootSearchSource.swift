@@ -79,7 +79,13 @@ public struct FileSearchRootSearchSource: Sendable {
       }
       let primaryAction: RootSearchAction
       let secondaryActions: [RootSearchAction]
-      if allowsViewerPaths, let nvimTarget = Self.availableNvimTarget(context),
+      if let scope = forwardedNvimPayload {
+        var nvimPayload = scope
+        nvimPayload["remote_path"] = .string(record.absolutePath)
+        let actions = RemoteToolRootSearchSource.nvimOpenActions(payload: nvimPayload)
+        primaryAction = actions.primary
+        secondaryActions = actions.splits + [previewAction] + commonSecondaryActions
+      } else if allowsViewerPaths, let nvimTarget = Self.availableNvimTarget(context),
         nvimTarget.supportedOpenModes.contains(.currentWindow)
       {
         primaryAction = Self.nvimAction(
@@ -110,13 +116,7 @@ public struct FileSearchRootSearchSource: Sendable {
         secondaryActions = nvimSecondaryActions + [previewAction] + commonSecondaryActions
       } else {
         primaryAction = previewAction
-        let forwardedNvimActions: [RootSearchAction] = forwardedNvimPayload.map { scope in
-          var payload = scope
-          payload["remote_path"] = .string(record.absolutePath)
-          let actions = RemoteToolRootSearchSource.nvimOpenActions(payload: payload)
-          return [actions.primary] + actions.splits
-        } ?? []
-        secondaryActions = forwardedNvimActions + commonSecondaryActions
+        secondaryActions = commonSecondaryActions
       }
       rows.append(
         RootSearchRow(

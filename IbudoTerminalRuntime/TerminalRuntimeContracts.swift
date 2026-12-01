@@ -4,6 +4,8 @@ import Foundation
 import IbudoCore
 
 public struct LocalTerminalLaunchRequest: Equatable, Sendable {
+  public var workspaceID: WorkspaceID?
+  public var environmentOverrides: [String: String]
   public var workspaceTabID: WorkspaceTabID
   public var paneContentID: PaneContentID
   public var paneIndex: Int
@@ -22,8 +24,12 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     environment: [String: String] = [:],
     profileID: String? = nil,
     effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
-    remoteCWD: String? = nil
+    remoteCWD: String? = nil,
+    workspaceID: WorkspaceID? = nil,
+    environmentOverrides: [String: String] = [:]
   ) {
+    self.workspaceID = workspaceID
+    self.environmentOverrides = environmentOverrides
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.paneIndex = paneIndex

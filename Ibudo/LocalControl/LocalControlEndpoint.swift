@@ -276,7 +276,7 @@ struct LocalControlEndpoint {
             "schema_version": .number(Double(LocalControlProtocol.schemaVersion)),
             "capabilities": .array(capabilityValues()),
             "endpoint_intents": .array(
-              LocalControlActionAllowlist.endpointCapabilityStrings.map { .string($0) }
+              nvimLifecycle.endpointCapabilities.map { .string($0) }
             ),
             "action_ids": .array(
               LocalControlActionAllowlist.allowedActionIDs.map { .string($0.rawValue) }
@@ -358,6 +358,9 @@ struct LocalControlEndpoint {
     case .gitStatus, .searchQuery:
       return await readResponse(request: request, intent: intent)
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+      guard nvimLifecycle.exposes(intent) else {
+        return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
+      }
       return await nvimLifecycleResponse(request: request, intent: intent)
     case .sshImportPreview, .transferStatus, .settingsGet:
       return await dispatchEndpointRead(request: request, intent: intent)
@@ -623,7 +626,7 @@ struct LocalControlEndpoint {
   }
 
   private func capabilityValues() -> [LocalControlJSONValue] {
-    LocalControlActionAllowlist.endpointCapabilityStrings.map { .string($0) }
+    nvimLifecycle.endpointCapabilities.map { .string($0) }
   }
 
   func failure(requestID: String?, error: LocalControlRequestError) -> LocalControlResponse {

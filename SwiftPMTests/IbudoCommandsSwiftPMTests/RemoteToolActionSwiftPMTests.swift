@@ -6,6 +6,17 @@ import Testing
 struct RemoteToolActionSwiftPMTests {
   private let now = Date(timeIntervalSince1970: 1000)
 
+  @Test func ownerToolDeadlineIgnoresWallClockChanges() {
+    let clockNow = ContinuousClock.now
+    let expiry = clockNow + .seconds(3)
+    let snapshot = RemoteToolProviderSnapshot(
+      address: .init(remoteCapabilitySessionID: "pty", paneContentID: "pane", connectionGeneration: "epoch"),
+      revision: 1, registrations: [], receivedAt: now, expiresAt: expiry)
+    #expect(snapshot.isFresh(at: .distantPast, clockNow: clockNow))
+    #expect(snapshot.isFresh(at: .distantFuture, clockNow: clockNow))
+    #expect(!snapshot.isFresh(at: now, clockNow: expiry))
+  }
+
   @Test func rejectsExpiredAndCrossPaneContext() {
     let request = openRequest(path: "/work/file")
     #expect(RemoteToolActions.action(request, context: context(), now: now) != nil)

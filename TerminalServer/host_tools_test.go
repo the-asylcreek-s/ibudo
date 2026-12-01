@@ -185,7 +185,7 @@ func TestHostToolsReadAndOpenNeovim(t *testing.T) {
 			}
 			observation, register := toolRegistration(t, s, id, "nvim")
 			repeated := readToolState(t, s, id)
-			if observation.State != "available" || observation.Incarnation == "" || observation.ExpiresAtUnixMS <= time.Now().UnixMilli() ||
+			if observation.State != "available" || observation.Incarnation == "" || observation.ExpiresInMS <= 0 ||
 				repeated.Incarnation != observation.Incarnation || repeated.Snapshot == nil || repeated.Snapshot.Revision < observation.Snapshot.Revision {
 				t.Fatalf("read did not preserve incarnation, freshness or revision: %+v, %+v", observation, repeated)
 			}

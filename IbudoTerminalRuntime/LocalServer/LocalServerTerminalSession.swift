@@ -9,7 +9,15 @@ final class LocalServerTerminalSession {
     let generation: String
   }
 
+  struct PaneIdentity {
+    let workspaceID: WorkspaceID
+    let workspaceTabID: WorkspaceTabID
+    let paneIndex: Int
+  }
+
   let managedResource: ManagedResource?
+  private let paneIdentity: PaneIdentity?
+  private var environmentOverrides: [String: String]
   let serverConnection: ServerConnection
   let terminalID: String
   private(set) var transferIdentity = SSHProcessGeneration()
@@ -151,8 +159,12 @@ final class LocalServerTerminalSession {
   init(
     serverConnection: ServerConnection, terminalID: String, cwd: String?,
     environment: [String: String],
-    managedResource: ManagedResource? = nil
+    managedResource: ManagedResource? = nil,
+    paneIdentity: PaneIdentity? = nil,
+    environmentOverrides: [String: String] = [:]
   ) {
+    self.paneIdentity = paneIdentity
+    self.environmentOverrides = environmentOverrides
     self.managedResource = managedResource
     self.serverConnection = serverConnection
     self.terminalID = terminalID
@@ -442,7 +454,7 @@ final class LocalServerTerminalSession {
         "cols": requestedGrid.columns, "rows": requestedGrid.rows,
         "cellWidth": cellSize.width, "cellHeight": cellSize.height,
       ]
-      if serverConnection.isLocal {
+      if serverConnection.isLocal, paneIdentity == nil || managedResource != nil {
         request["scrollbackLimit"] = hostConfiguration.scrollbackLimit
         if let lines = hostConfiguration.scrollbackLimitLines {
           request["scrollbackLimitLines"] = lines
@@ -452,6 +464,20 @@ final class LocalServerTerminalSession {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
         ]
+      } else if let paneIdentity {
+        request["hostDefaults"] = true
+        request["cwd"] = cwd
+        request["paneIdentity"] = [
+          "workspaceID": paneIdentity.workspaceID.rawValue,
+          "workspaceTabID": paneIdentity.workspaceTabID.rawValue,
+          "paneID": terminalID,
+          "paneIndex": paneIdentity.paneIndex,
+        ]
+        if recreate {
+          request["recreate"] = true
+        } else if !environmentOverrides.isEmpty {
+          request["environmentOverrides"] = environmentOverrides
+        }
       } else if serverConnection.isLocal && !recreate {
         request["environment"] = environment.merging(hostConfiguration.environment) {
           _, configured in configured
@@ -789,6 +815,7 @@ final class LocalServerTerminalSession {
           supportsInputAcknowledgements && (event["inputAcknowledgements"] as? Bool == true)
       }
       receivedSnapshot = true
+      environmentOverrides.removeAll()
       recreate = false
       retryCount = 0
       if serverConnection.isLocal {

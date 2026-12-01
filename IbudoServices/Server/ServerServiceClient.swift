@@ -23,6 +23,7 @@ public struct ServerServiceClient: Sendable {
   private static let protocolVersion = 1
   private let transport: any ServerServiceTransport
   private var localOwner: LocalOwnerEpoch?
+  public private(set) var pinnedLocalOwnerMethods: Set<String> = []
   private let boundIdentity: ServerIdentity?
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
@@ -43,6 +44,7 @@ public struct ServerServiceClient: Sendable {
     else { throw ServerServiceError.unsupported }
     var client = self
     client.localOwner = LocalOwnerEpoch(handshake.cursor.identity)
+    client.pinnedLocalOwnerMethods = Set(handshake.info.methods)
     return client
   }
 
