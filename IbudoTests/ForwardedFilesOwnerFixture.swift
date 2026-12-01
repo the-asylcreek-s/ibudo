@@ -24,6 +24,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
   private var watchRevision: UInt64 = 0
   private var searchPage: [[String: Any]] = []
   private var watchCancelled = false
+  private(set) var watchedFiles: [String] = []
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
   private var pendingToolOpen: [String: String]?
@@ -76,6 +77,11 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
+
+  func changeFile(_ path: String, to text: String) {
+    files[path] = text
+    notifyFileChange()
+  }
 
   func waitForRequests(_ methods: Set<String>) async throws -> Bool {
     for _ in 0..<200 {
@@ -185,6 +191,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
     case "files.page":
       result = searchPage
     case "files.watch":
+      if let path = payload["path"] as? String { watchedFiles.append(path) }
       do {
         guard watchRevision > 0 else {
           try await Task.sleep(for: .seconds(30))

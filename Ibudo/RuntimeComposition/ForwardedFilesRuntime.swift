@@ -35,6 +35,9 @@ final class ForwardedFilesRuntime {
   private(set) var presentationGeneration = UUID()
   @ObservationIgnored var onSSHSearchContextChanged: (() -> Void)?
   @ObservationIgnored private var previewTask: Task<Void, Never>?
+  @ObservationIgnored private var previewWatchTask: Task<Void, Never>?
+  @ObservationIgnored private var previewWatchSubscription: (any LocalFileWatchSubscription)?
+  private var previewWatchScope: LocalFileWatchScope?
   private var previewTabID: WorkspaceTabID?
   private var previewPanes: [PaneContentRecord] = []
   private var visibleSSHPreviews: Set<PaneContentID> = []
@@ -119,6 +122,7 @@ final class ForwardedFilesRuntime {
       return
     }
     if previewTabID != tab.id { clearPreviews() }
+    reconcilePreviewWatch(tab: tab, graph: graph)
     let panes = tab.paneContents.filter { $0.kind == .filePreview }
     let visible = panes.filter {
       $0.filePreviewContext?.location.remote != nil && Self.previewIsVisible($0.id, in: tab)
@@ -153,6 +157,44 @@ final class ForwardedFilesRuntime {
     }
   }
 
+  private func reconcilePreviewWatch(tab: WorkspaceTabRecord, graph: ForwardedWorkspaceGraph) {
+    let next: LocalFileWatchScope? = {
+      guard supports(Self.watchMethods),
+        let pane = tab.paneContents.first(where: { $0.id == tab.focusState.selectedPaneContentID }),
+        let context = pane.filePreviewContext, let file = context.location.local
+      else { return nil }
+      return try? .previewPane(
+        workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab.id,
+        paneID: pane.id, context: context,
+        recoveryRootPath: file.rootPath ?? (file.path as NSString).deletingLastPathComponent)
+    }()
+    guard next != previewWatchScope else { return }
+    stopPreviewWatch()
+    guard let next, case .previewPane(let preview) = next else { return }
+    previewWatchScope = next
+    let service = LocalFileWatchService(
+      source: ServerFilesWatchSource(service: ServerFilesService(client: graph.serviceClient)))
+    previewWatchTask = Task { [weak self, previews] in
+      let subscription = await service.startWatching(next)
+      defer { subscription.stop() }
+      guard !Task.isCancelled, self?.previewWatchScope == next else { return }
+      self?.previewWatchSubscription = subscription
+      for await item in subscription.items {
+        guard !Task.isCancelled, self?.previewWatchScope == next else { return }
+        guard case .event = item else { continue }
+        _ = await previews.refresh(paneID: preview.paneID)
+      }
+    }
+  }
+
+  private func stopPreviewWatch() {
+    previewWatchTask?.cancel()
+    previewWatchTask = nil
+    previewWatchSubscription?.stop()
+    previewWatchSubscription = nil
+    previewWatchScope = nil
+  }
+
   private static func previewIsVisible(_ paneID: PaneContentID, in tab: WorkspaceTabRecord) -> Bool {
     if let maximized = tab.maximizedPaneContentID { return maximized == paneID }
     return tab.layoutState.slotRecords.contains { slot in
@@ -167,6 +209,7 @@ final class ForwardedFilesRuntime {
   }
 
   private func clearPreviews() {
+    stopPreviewWatch()
     previewPanes = []
     visibleSSHPreviews = []
     sshPreviewTargets = [:]
