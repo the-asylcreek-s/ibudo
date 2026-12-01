@@ -76,7 +76,7 @@ func TestRemoteServersHostService(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshProfile, string) {
 		return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 	}
-	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
+	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.close)
 	peer := context.Background()
@@ -225,7 +225,7 @@ func TestRemoteServersHostService(t *testing.T) {
 
 	registry.close()
 	<-second.closed
-	registry = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
+	registry = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	t.Cleanup(registry.close)
 	third := nextAttempt()
@@ -301,7 +301,7 @@ func TestRemoteServersVersionMismatchDoesNotPublishEndpoint(t *testing.T) {
 			var holdRetry atomic.Bool
 			registryPath := filepath.Join(dir, "remote-servers.json")
 			start := func() *remoteServers {
-				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers,
+				registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil,
 					func(_ context.Context, id string) (sshProfile, string) {
 						return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
 					},
@@ -426,7 +426,7 @@ func TestRemoteServersToggleEnabled(t *testing.T) {
 		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
 	startRegistry := func() *remoteServers {
-		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
+		registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 		h.remoteServers = registry
 		return registry
 	}
@@ -612,7 +612,7 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	profileReader := func(_ context.Context, id string) (sshProfile, string) {
 		return sshProfile{ID: id, DisplayName: "Book", Address: "book.test"}, ""
 	}
-	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, profileReader, connect)
+	registry := newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, nil, profileReader, connect)
 	h.remoteServers = registry
 	defer func() {
 		select {
@@ -704,5 +704,67 @@ func TestRemoteServersRapidToggleWaitsForPreviousForwardToClose(t *testing.T) {
 	case <-secondStarted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("final On did not connect after original forward finished closing")
+	}
+}
+
+func TestRemoteServersTurnOffAfterReconnectBudget(t *testing.T) {
+	oldBudget := remoteReconnectBudget
+	remoteReconnectBudget = 500 * time.Millisecond
+	t.Cleanup(func() { remoteReconnectBudget = oldBudget })
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "remote-servers.json")
+	pin := savedRemoteServer{
+		ID: "1E21EFD0-BB80-49F4-998A-C24B4CCE2179", ProfileID: testRemoteProfileID,
+		DisplayName: "Mini", InstallationID: testRemoteInstallation,
+	}
+	if err := saveRemoteServers(path, []savedRemoteServer{pin}); err != nil {
+		t.Fatal(err)
+	}
+	var connectCalls atomic.Int32
+	connect := func(context.Context, sshProfile) (*remoteServerLink, remoteServerFailure) {
+		connectCalls.Add(1)
+		return nil, remoteServerFailure{"connection_lost", "connect"}
+	}
+	events := make(chan hostActivityEvent, 1)
+	registry := newRemoteServers(dir, "local", func() uint64 { return 0 },
+		func(event hostActivityEvent) { events <- event },
+		func(_ context.Context, id string) (sshProfile, string) {
+			return sshProfile{ID: id, DisplayName: "Mini", Address: "mini.test"}, ""
+		}, connect)
+	t.Cleanup(registry.close)
+
+	var event hostActivityEvent
+	select {
+	case event = <-events:
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not give up")
+	}
+	if event.EventType != "remote_server.reconnect_gave_up" || event.Category != "ssh" || event.Status != "failed" ||
+		event.DiagnosticCode != "reconnect_gave_up" || event.Context.ScopeID == nil || *event.Context.ScopeID != pin.ID ||
+		event.Metadata["code"] != "connection_lost" {
+		t.Fatalf("unexpected event: %+v", event)
+	}
+	// Backoff starts at one second, so the second failure exhausts the budget.
+	if calls := connectCalls.Load(); calls != 2 {
+		t.Fatalf("connect calls = %d, want 2", calls)
+	}
+	rows, code := registry.list()
+	if code != "" || len(rows) != 1 || rows[0].Status != "off" || !rows[0].Disabled || rows[0].Reason != nil {
+		t.Fatalf("row after giving up: %+v, %q", rows, code)
+	}
+	if saved, err := loadRemoteServers(path, "local"); err != nil || len(saved) != 1 || !saved[0].Disabled {
+		t.Fatalf("saved after giving up: %+v, %v", saved, err)
+	}
+
+	if code := registry.setEnabled(pin.ID, true); code != "" {
+		t.Fatal(code)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for connectCalls.Load() < 3 {
+		if time.Now().After(deadline) {
+			t.Fatal("turning the server on did not reconnect")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

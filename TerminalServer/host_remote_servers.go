@@ -17,7 +17,7 @@ func (h *hostServices) invalidateRemoteServers() uint64 {
 func (h *hostServices) startRemoteServers(dir, socket string) {
 	home, _ := os.UserHomeDir()
 	relative := remoteServerSocketRelative(socket, home)
-	h.remoteServers = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, h.remoteServerProfile,
+	h.remoteServers = newRemoteServers(dir, h.identity.ServerID, h.invalidateRemoteServers, h.recordOwnerEvent, h.remoteServerProfile,
 		func(ctx context.Context, profile sshProfile) (*remoteServerLink, remoteServerFailure) {
 			return connectRemoteSSH(ctx, "/usr/bin/ssh", relative, profile)
 		})

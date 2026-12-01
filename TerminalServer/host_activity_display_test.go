@@ -42,6 +42,7 @@ func TestActivityDisplayPersistsEveryOwnerFamily(t *testing.T) {
 		{"ssh.profile.recover", "ssh", "succeeded", "recover", "Recover SSH profile: Production · completed"},
 		{"ssh.profile.deleteInvalid", "ssh", "succeeded", "deleteInvalid", "Delete invalid SSH profile: Production · completed"},
 		{"ssh.profile.import", "ssh", "succeeded", "import", "Import SSH profiles: Production · completed"},
+		{"remote_server.reconnect_gave_up", "ssh", "failed", "", "Remote server turned off: Production · reconnects failed for 10 minutes"},
 	}
 	a, _ := activityFixture(t)
 	for i, c := range cases {
@@ -63,6 +64,10 @@ func TestActivityDisplayPersistsEveryOwnerFamily(t *testing.T) {
 		if c.kind == "terminal.lost" {
 			event.DiagnosticCode = "server_restarted"
 		}
+		if c.kind == "remote_server.reconnect_gave_up" {
+			event.DiagnosticCode = "reconnect_gave_up"
+			event.Metadata["display_name"], event.Metadata["code"] = "Production", "connection_lost"
+		}
 		if err := a.write(context.Background(), event); err != nil {
 			t.Fatal(err)
 		}
@@ -83,6 +88,9 @@ func TestActivityDisplayPersistsEveryOwnerFamily(t *testing.T) {
 		}
 		if c.kind == "ssh.transfer" && found.Metadata["destination_name"] != "/srv/uploads" {
 			t.Fatal("missing transfer destination")
+		}
+		if c.kind == "remote_server.reconnect_gave_up" && found.Metadata["code"] != "connection_lost" {
+			t.Fatal("missing last reconnect failure code")
 		}
 	}
 }
