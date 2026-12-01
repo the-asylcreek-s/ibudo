@@ -567,6 +567,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var sessionBeginFailures: [String: ServerServiceError] = [:]
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
+  private(set) var sharedCommitCount = 0
   private var sharedLayout: (String, ServerSessionSnapshot)?
 
   func shareLayout(_ snapshot: ServerSessionSnapshot, revision: String) {
@@ -794,6 +795,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           if body["expectedSessionRevision"] as? String == base {
             let committed = "shared-\(revision + 1)"
             sharedLayout = (committed, snapshot)
+            sharedCommitCount += 1
             revision += 1
             finishWait()
             reply = .mutation(committed)

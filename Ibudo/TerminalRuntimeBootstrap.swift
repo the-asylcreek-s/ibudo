@@ -319,6 +319,9 @@ public final class TerminalRuntimeBootstrap {
       workspaceTabMutationObserver: inputs.workspaceTabMutationObserver,
       focusPane: inputs.focusPane
     )
+    inputs.bootstrap.managedSSHRuntime?.handleCleanExit = { [weak terminalExitRouter] paneID, resource in
+      terminalExitRouter?.handleManagedSSHExit(paneID, resource: resource)
+    }
     inputs.registry.bindProcessExitHandler { [weak terminalExitRouter] paneContentID, report in
       terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
     }

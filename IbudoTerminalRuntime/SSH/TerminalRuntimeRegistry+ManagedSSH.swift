@@ -82,18 +82,8 @@ extension TerminalRuntimeRegistry {
   ) {
     sshProcessLifecycleStore.publishManaged(snapshot, for: paneContentID)
     let progress = SSHStartupProgress(paneContentID: paneContentID, managed: snapshot)
-    let previous = sshStartupProgressSnapshots[paneContentID]
-    if previous != progress {
-      let shown = previous?.processGeneration == progress.processGeneration
-        ? previous?.managedMilestones.count ?? 0 : 0
-      for milestone in progress.managedMilestones.dropFirst(shown) {
-        publishSSHStartupProgress(
-          SSHStartupProgress(paneContentID: paneContentID, managed: snapshot, through: milestone),
-          reason: .started)
-      }
-      if sshStartupProgressSnapshots[paneContentID] != progress {
-        publishSSHStartupProgress(progress, reason: .started)
-      }
+    if sshStartupProgressSnapshots[paneContentID] != progress {
+      publishSSHStartupProgress(progress, reason: .started)
     }
     guard let binding = sshRemoteCWDBindings[paneContentID],
       binding.managedResource == snapshot.resource,

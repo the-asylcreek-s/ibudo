@@ -5,24 +5,26 @@ import SwiftUI
 public struct SSHStartupProgressView: View {
   private let progress: SSHStartupProgress?
   private let profileLabel: String
+  private let awaitingBinding: Bool
   private let reconnect: @MainActor () async -> Bool
   @State private var detailsExpanded = false
   @State private var openingConnection = false
   @State private var reconnectFailed = false
 
   public init(
-    progress: SSHStartupProgress?, profileLabel: String,
+    progress: SSHStartupProgress?, profileLabel: String, awaitingBinding: Bool = false,
     reconnect: @escaping @MainActor () async -> Bool
   ) {
     self.progress = progress
     self.profileLabel = profileLabel
+    self.awaitingBinding = awaitingBinding
     self.reconnect = reconnect
   }
 
   public var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        if openingConnection || progress?.isRunning == true {
+        if openingConnection || awaitingBinding || progress?.isRunning == true {
           ProgressView().controlSize(.mini).frame(width: 12, height: 12)
         } else {
           Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
@@ -55,7 +57,7 @@ public struct SSHStartupProgressView: View {
           if let error = progress?.serverError {
             Text(error).foregroundStyle(.secondary)
           }
-          if progress?.isManaged != true, !connectionIsOver {
+          if let progress, !progress.isManaged, !connectionIsOver {
             HStack(spacing: 8) {
               reconnectButton
               Text("Replaces this terminal with a fresh connection.")
@@ -102,7 +104,7 @@ public struct SSHStartupProgressView: View {
   }
 
   private var title: String {
-    if openingConnection && progress?.isManaged != true { return "Connecting to \(profileLabel)…" }
+    if awaitingBinding || (openingConnection && progress?.isManaged != true) { return "Connecting to \(profileLabel)…" }
     guard let progress else { return "Connection not started" }
     switch progress.phase {
     case .running(.connecting): return "Connecting to \(profileLabel)…"

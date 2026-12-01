@@ -82,8 +82,7 @@ public struct SSHStartupProgress: Sendable, Equatable {
   }
 
   public init(
-    paneContentID: PaneContentID, managed snapshot: ServerSSHConnectionSnapshot,
-    through milestone: ServerSSHConnectionSnapshot.StartupMilestone? = nil
+    paneContentID: PaneContentID, managed snapshot: ServerSSHConnectionSnapshot
   ) {
     self.init(
       paneContentID: paneContentID, processGeneration: SSHProcessGeneration(managed: snapshot.resource),
@@ -92,26 +91,20 @@ public struct SSHStartupProgress: Sendable, Equatable {
       startedAt: .distantPast)
     isManaged = true
     hasReportedDirectory = snapshot.helper?.cwd?.path != nil
-    let reached = snapshot.startupMilestones ?? []
-    if let milestone, let index = reached.firstIndex(of: milestone) {
-      managedMilestones = Array(reached.prefix(through: index))
-      phase = milestone == .connected ? .ready : .running(Self.stage(for: milestone))
-    } else {
-      managedMilestones = reached
-      canReconnect = snapshot.isDown
-      serverError = snapshot.error
-      switch snapshot.state {
-      case .accepted, .starting: phase = .running(.connecting)
-      case .authenticating: phase = .running(.authenticating)
-      case .connected:
-        switch snapshot.helper?.state {
-        case "ready": phase = .ready
-        case nil, "bootstrapping": phase = .running(.startingServices)
-        default: phase = .stopped(.remoteServicesDegraded(nil))
-        }
-      case .failed, .lost: phase = .stopped(.connectionFailed)
-      case .disconnecting, .disconnected: phase = .stopped(.connectionEnded)
+    managedMilestones = snapshot.startupMilestones ?? []
+    canReconnect = snapshot.isDown && !snapshot.exitedCleanly
+    serverError = snapshot.error
+    switch snapshot.state {
+    case .accepted, .starting: phase = .running(.connecting)
+    case .authenticating: phase = .running(.authenticating)
+    case .connected:
+      switch snapshot.helper?.state {
+      case "ready": phase = .ready
+      case nil, "bootstrapping": phase = .running(.startingServices)
+      default: phase = .stopped(.remoteServicesDegraded(nil))
       }
+    case .failed, .lost: phase = .stopped(.connectionFailed)
+    case .disconnecting, .disconnected: phase = .stopped(.connectionEnded)
     }
     completedStages = managedMilestones.dropLast().map(Self.stage(for:))
   }

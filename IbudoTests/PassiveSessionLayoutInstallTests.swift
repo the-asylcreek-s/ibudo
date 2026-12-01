@@ -233,7 +233,7 @@ final class PassiveSessionLayoutInstallTests: XCTestCase {
     XCTAssertEqual(installedTerminal.terminalContext?.reportedCWD, terminalCWD)
     XCTAssertEqual(installedTerminal.terminalContext?.shellIntegrationStatus, .injected)
     let installedSSH = try XCTUnwrap(tabs.selectedTab?.paneContents.first { $0.id == sshID })
-    sshContext.closePending = true
+    XCTAssertEqual(installedSSH.sshTerminalContext?.closePending, false)
     XCTAssertEqual(installedSSH.sshTerminalContext, sshContext)
   }
 

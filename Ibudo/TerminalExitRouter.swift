@@ -105,6 +105,9 @@ final class TerminalExitRouter {
     paneContentID: PaneContentID, report: TerminalProcessExitReport,
     policy: TerminalLastPaneExitPolicy? = nil
   ) {
+    guard bootstrap.managedSSHPaneIDs(in: [paneContentID]).isEmpty,
+      registry.managedSSHResource(for: paneContentID) == nil
+    else { return }
     registry.recordSSHProcessExit(paneContentID, report: report)
     guard let exitContext = context(for: paneContentID) else {
       registry.processExited(paneContentID, report: report)
@@ -124,6 +127,23 @@ final class TerminalExitRouter {
       return
     }
 
+    applyExitPolicy(exitContext, report: report, policy: policy)
+  }
+
+  func handleManagedSSHExit(
+    _ paneID: PaneContentID, resource: ServerSSHConnectionResource,
+    policy: TerminalLastPaneExitPolicy? = nil
+  ) {
+    guard let exit = context(for: paneID), !exit.closePending,
+      exit.store.tabs.first(where: { $0.id == exit.tabID })?.paneContents
+        .first(where: { $0.id == paneID })?.sshTerminalContext?.serverResource == resource
+    else { return }
+    applyExitPolicy(exit, report: .statusOnly(.exited(code: 0)), policy: policy)
+  }
+
+  private func applyExitPolicy(
+    _ exitContext: ExitContext, report: TerminalProcessExitReport, policy: TerminalLastPaneExitPolicy?
+  ) {
     if exitContext.paneCount > 1 {
       closeExitedPane(exitContext, report: report)
       return

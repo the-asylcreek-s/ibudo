@@ -263,17 +263,11 @@ final class ForwardedWorkspaceGraph {
       }
     }
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
-      guard let self, !retired else { return }
-      terminalExitRouter.withForwardedExitPolicy(
-        for: paneID, report: report, service: service, handshake: handshake
-      ) { [weak self] policy in
-        guard let self, !retired else { return }
-        if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
-          withRoutedPaneClose { terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy) }
-        } else {
-          terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
-        }
-      }
+      self?.routeTerminalExit(paneID, report: report, service: service)
+    }
+    terminalBootstrap.managedSSHRuntime?.handleCleanExit = { [weak self] paneID, resource in
+      self?.routeTerminalExit(
+        paneID, report: .statusOnly(.exited(code: 0)), service: service, resource: resource)
     }
     if let ghostty = adapter as? GhosttyTerminalRuntimeAdapter {
       ghostty.forwardedReconnectHandler = { _ in onReconnect() }
@@ -883,6 +877,30 @@ final class ForwardedWorkspaceGraph {
     retryPendingTerminalNotifications()
     projection.refresh()
     panels.profiles.publishPaneProjection(workspaceStore.sshProfilePaneProjection)
+  }
+
+  private func routeTerminalExit(
+    _ paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
+    resource: ServerSSHConnectionResource? = nil
+  ) {
+    guard !retired, resource != nil || terminalBootstrap.managedSSHPaneIDs(in: [paneID]).isEmpty
+    else { return }
+    terminalExitRouter.withForwardedExitPolicy(
+      for: paneID, report: report, service: service, handshake: handshake
+    ) { [weak self] policy in
+      guard let self, !retired else { return }
+      if let policy, sessionPersistenceCoordinator.acceptsStructuralActions {
+        withRoutedPaneClose {
+          if let resource {
+            terminalExitRouter.handleManagedSSHExit(paneID, resource: resource, policy: policy)
+          } else {
+            terminalExitRouter.handleExit(paneContentID: paneID, report: report, policy: policy)
+          }
+        }
+      } else {
+        terminalRuntimeRegistry.processExited(paneID, report: report, retainingSurface: true)
+      }
+    }
   }
 
   private func refreshManagedSSHViewers() {

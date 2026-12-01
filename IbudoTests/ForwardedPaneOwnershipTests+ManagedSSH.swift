@@ -120,11 +120,32 @@ extension ForwardedPaneOwnershipTests {
     try await verifySyncedManagedSSH(ownerActs: true, checkReconnect: true)
   }
 
-  private func verifySyncedManagedSSH(ownerActs: Bool, checkReconnect: Bool = false) async throws {
+  func testManagedSSHExitFrameBeforeFailureKeepsBothPanes() async throws {
+    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 255)
+  }
+
+  func testManagedSSHCleanExitCommitsOneRemoval() async throws {
+    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0)
+  }
+
+  func testSyncedSSHRowAwaitsBindingWithoutReconnectFlash() async throws {
+    try await verifySyncedManagedSSH(ownerActs: true, waitForBinding: true)
+  }
+
+  func testCoalescedSSHProgressKeepsFullOwnerHistory() async throws {
+    try await verifySyncedManagedSSH(ownerActs: true, checkReconnect: true, coalesced: true)
+  }
+
+  private func verifySyncedManagedSSH(
+    ownerActs: Bool, checkReconnect: Bool = false, earlyExit: Int32? = nil,
+    waitForBinding: Bool = false, coalesced: Bool = false
+  ) async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, listsProfiles: true, reportsCWD: true)
     let loaded = try await load(owner)
-    let graph = try makeGraph(loaded)
+    let forwardedAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let graph = try makeGraph(loaded, adapter: forwardedAdapter)
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
@@ -143,7 +164,7 @@ extension ForwardedPaneOwnershipTests {
       restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/owner").plan(
         from: rows, restoreOnStartup: .lastSession),
       serverSessionPersistence: writer,
-      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+      terminalRuntimeAdapterFactory: { _, _, _ in localAdapter })
     defer { local.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: local.workspaceTabStore,
@@ -154,6 +175,7 @@ extension ForwardedPaneOwnershipTests {
     let action = ActionRequest(id: "ssh.connect_profile", payload: [
       "profile_id": .string(OwnerPaneService.profileID.uuidString),
     ])
+    if waitForBinding { await owner.holdConnect() }
     if ownerActs {
       XCTAssertSuccess(try await local.actionDispatcher.dispatchAsync(action, context: local.currentActionContext()))
     } else {
@@ -165,6 +187,17 @@ extension ForwardedPaneOwnershipTests {
         $0.tabs.flatMap(\.paneContents).first { $0.kind == .sshTerminal }?.sshTerminalContext
       }
     }
+    if waitForBinding {
+      try await wait("peer reads empty binding list for the committed pane") {
+        let reads = await owner.connectionReads
+        return reads >= 2 && contexts().count == 2
+      }
+      let observed = contexts()
+      await owner.resumeConnect()
+      XCTAssertTrue(observed.allSatisfy {
+        $0.managedBindingState == .awaiting && $0.startupProgress?.canReconnect != true
+      })
+    }
     try await wait("both views attach to one generation") {
       let contexts = contexts()
       return contexts.count == 2 && contexts.allSatisfy {
@@ -173,7 +206,7 @@ extension ForwardedPaneOwnershipTests {
     }
     let launched = await owner.connected
     XCTAssertEqual(launched, 1)
-    guard checkReconnect else { return }
+    guard checkReconnect || earlyExit != nil else { return }
 
     let pane = try XCTUnwrap(local.workspaceTabStore.tabs.flatMap(\.paneContents)
       .first { $0.kind == .sshTerminal })
@@ -185,6 +218,26 @@ extension ForwardedPaneOwnershipTests {
         }
       }
     }
+    if let earlyExit {
+      forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
+      localAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
+      XCTAssertEqual(contexts().count, 2)
+      await owner.publishSSH(
+        state: earlyExit == 0 ? "disconnected" : "failed", milestones: [], exitCode: Int(earlyExit))
+      if earlyExit == 0 {
+        try await wait("both views remove the clean exit") {
+          let commits = await owner.layout.sharedCommitCount
+          return contexts().isEmpty && commits == 2
+        }
+        forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
+        localAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
+        let saved = await owner.layout.sharedCommitCount
+        XCTAssertEqual(saved, 2, "One creation and one clean exit")
+      } else {
+        try await expect(.stopped(.connectionFailed), true)
+      }
+      return
+    }
     await owner.driveReconnectProgress()
     await owner.publishSSH(state: "failed", milestones: [])
     try await expect(.stopped(.connectionFailed), true)
@@ -194,19 +247,51 @@ extension ForwardedPaneOwnershipTests {
     let after = await owner.methods.filter { $0.hasPrefix("ssh.reconnect") || $0 == "ssh.profiles.read" }
     XCTAssertEqual(after, before + ["ssh.reconnect"])
     try await expect(.running(.connecting), false)
-    await owner.publishSSH(state: "authenticating", milestones: ["connecting", "authenticating"])
-    try await expect(.running(.authenticating), false)
-    await owner.publishSSH(state: "connected", helper: "bootstrapping",
-                           milestones: ["connecting", "authenticating", "helperStarting"])
-    try await expect(.running(.startingServices), false)
+    var localUpdates: [SSHStartupProgress] = []
+    var forwardedUpdates: [SSHStartupProgress] = []
+    if coalesced {
+      let localTabs = local.workspaceTabStore
+      let forwardedTabs = graph.workspaceStore.selectedTabStore
+      local.terminalRuntimeRegistry.bindSSHStartupProgressHandler { paneID, progress in
+        localUpdates.append(progress)
+        localTabs.updateSSHStartupProgress(progress, for: paneID)
+      }
+      graph.terminalRuntimeRegistry.bindSSHStartupProgressHandler { paneID, progress in
+        forwardedUpdates.append(progress)
+        forwardedTabs.updateSSHStartupProgress(progress, for: paneID)
+      }
+    }
+    if !coalesced {
+      await owner.publishSSH(state: "authenticating", milestones: ["connecting", "authenticating"])
+      try await expect(.running(.authenticating), false)
+      await owner.publishSSH(state: "connected", helper: "bootstrapping",
+                             milestones: ["connecting", "authenticating", "helperStarting"])
+      try await expect(.running(.startingServices), false)
+    }
     await owner.publishSSH(state: "connected",
                            milestones: ["connecting", "authenticating", "helperStarting", "helperReady", "connected"])
     try await expect(.ready, false)
-    XCTAssertTrue(contexts().allSatisfy { $0.startupProgress?.completedStages.contains(.helperReady) == true })
+    XCTAssertTrue(contexts().allSatisfy {
+      $0.startupProgress?.managedMilestones == [.connecting, .authenticating, .helperStarting, .helperReady, .connected]
+        && $0.startupProgress?.completedStages.contains(.helperReady) == true
+    })
+    if coalesced {
+      XCTAssertEqual(localUpdates.map(\.phase), [.ready])
+      XCTAssertEqual(forwardedUpdates.map(\.phase), [.ready])
+      XCTAssertFalse((localUpdates + forwardedUpdates).contains { $0.canReconnect })
+    }
     XCTAssertEqual(contexts().compactMap { $0.startupProgress?.paneContentID }, [pane.id, pane.id])
     await owner.publishSSH(state: "failed", milestones: ["connecting", "authenticating"])
     try await expect(.stopped(.connectionFailed), true)
     XCTAssertTrue(contexts().allSatisfy { $0.startupProgress?.serverError == "process_exited" })
+    if !coalesced {
+      let before = contexts().map { $0.serverResource }
+      await owner.setMissingReconnectProfile(true)
+      let accepted = await local.terminalRuntimeBootstrap.reconnectSSHPane(pane.id)
+      XCTAssertFalse(accepted)
+      XCTAssertEqual(contexts().map { $0.serverResource }, before)
+      XCTAssertTrue(contexts().allSatisfy { $0.startupProgress?.canReconnect == true })
+    }
     let attempts = await owner.connected
     XCTAssertEqual(attempts, 2)
   }

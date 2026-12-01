@@ -8,7 +8,9 @@ import IbudoTerminalRuntime
 @MainActor
 final class ManagedSSHConnectionRuntime {
   private struct Viewer {
-    let configuration: EffectiveTerminalConfiguration?
+    var configuration: EffectiveTerminalConfiguration?
+    var bindingTimeout: Task<Void, Never>?
+    var bindingTimedOut = false
   }
 
   private let service: ServerSSHService
@@ -18,11 +20,14 @@ final class ManagedSSHConnectionRuntime {
   private let didPrepare: (PaneContentID) -> Void
   private let didConnect: () -> Void
   private let supportsClose: Bool
+  private let bindingWait: Duration
   private var viewers: [PaneContentID: Viewer] = [:]
   private var connections: [PaneContentID: ServerSSHConnectionSnapshot] = [:]
   private var owner: ServerIdentity?
   private var observation: Task<Void, Never>?
   private var connecting: Set<PaneContentID> = []
+  private var reconnecting: Set<PaneContentID> = []
+  var handleCleanExit: ((PaneContentID, ServerSSHConnectionResource) -> Void)?
 
   init(
     service: ServerSSHService, registry: TerminalRuntimeRegistry,
@@ -30,7 +35,8 @@ final class ManagedSSHConnectionRuntime {
     didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
     didPrepare: @escaping (PaneContentID) -> Void = { _ in },
     didConnect: @escaping () -> Void = {},
-    supportsClose: Bool = true
+    supportsClose: Bool = true,
+    bindingWait: Duration = .seconds(10)
   ) {
     self.service = service
     self.registry = registry
@@ -39,6 +45,7 @@ final class ManagedSSHConnectionRuntime {
     self.didPrepare = didPrepare
     self.didConnect = didConnect
     self.supportsClose = supportsClose
+    self.bindingWait = bindingWait
   }
 
   func prepare(
@@ -46,8 +53,20 @@ final class ManagedSSHConnectionRuntime {
     configuration: EffectiveTerminalConfiguration?
   ) {
     guard pane.sshTerminalContext != nil else { return }
-    viewers[pane.id] = Viewer(configuration: configuration)
-    if owner != nil { reconcile(pane.id) }
+    if viewers[pane.id] == nil {
+      viewers[pane.id] = Viewer(configuration: configuration)
+    } else {
+      viewers[pane.id]?.configuration = configuration
+    }
+    if owner != nil {
+      reconcile(pane.id)
+    } else if pane.sshTerminalContext?.serverResource == nil,
+      let workspace = workspaceStore().workspace(containingPaneContentID: pane.id),
+      let tabID = workspace.workspaceTabID,
+      workspace.tabStore.updateManagedSSHBindingState(.awaiting, for: pane.id)
+    {
+      publish(pane.id, tabID: tabID)
+    }
     observe()
   }
 
@@ -71,12 +90,12 @@ final class ManagedSSHConnectionRuntime {
 
   func reconnect(_ paneID: PaneContentID) async -> Bool {
     guard let owner, let context = currentPane(paneID)?.sshTerminalContext,
-      connections[paneID]?.isDown ?? true,
+      connections[paneID].map({ $0.isDown && !$0.exitedCleanly }) ?? (viewers[paneID]?.bindingTimedOut == true),
       case .profile(let profileID, _, _) = context.launchIdentity,
-      connecting.insert(paneID).inserted
+      reconnecting.insert(paneID).inserted
     else { return false }
     let generation = connections[paneID]?.resource.generation
-    defer { connecting.remove(paneID) }
+    defer { reconnecting.remove(paneID) }
     do {
       _ = try await service.reconnect(
         paneID: paneID, expectedGeneration: generation, profileID: profileID, owner: owner)
@@ -127,7 +146,7 @@ final class ManagedSSHConnectionRuntime {
       let workspace = workspaceStore().workspace(containingPaneContentID: paneID),
       let tabID = workspace.workspaceTabID
     else {
-      viewers[paneID] = nil
+      viewers.removeValue(forKey: paneID)?.bindingTimeout?.cancel()
       return
     }
     if context.closePending {
@@ -137,17 +156,29 @@ final class ManagedSSHConnectionRuntime {
       case .profile(let profileID, _, _) = context.launchIdentity,
       UUID(uuidString: snapshot.resource.profileID) == profileID
     else {
-      if !connecting.contains(paneID) {
-        if context.serverResource != nil || registry.managedSSHResource(for: paneID) != nil {
-          registry.detachFromLayout(paneID)
+      if context.serverResource != nil || registry.managedSSHResource(for: paneID) != nil {
+        registry.detachFromLayout(paneID)
+      }
+      if !viewer.bindingTimedOut, viewer.bindingTimeout == nil {
+        viewers[paneID]?.bindingTimeout = Task { [weak self, bindingWait] in
+          do { try await Task.sleep(for: bindingWait) } catch { return }
+          guard let self, viewers[paneID] != nil else { return }
+          viewers[paneID]?.bindingTimedOut = true
+          viewers[paneID]?.bindingTimeout = nil
+          reconcile(paneID)
         }
-        workspace.tabStore.updateSSHServerConnection(resource: nil, pending: nil, for: paneID)
-        workspace.tabStore.updateSSHStartupProgress(nil, for: paneID)
-        workspace.tabStore.updateSSHTerminalProcessState(.launchFailed, for: paneID)
+      }
+      if workspace.tabStore.updateManagedSSHBindingState(
+        viewer.bindingTimedOut ? .missing : .awaiting, for: paneID)
+      {
         publish(paneID, tabID: tabID)
       }
       return
     }
+    viewer.bindingTimeout?.cancel()
+    viewers[paneID]?.bindingTimeout = nil
+    viewers[paneID]?.bindingTimedOut = false
+    workspace.tabStore.updateManagedSSHBindingState(nil, for: paneID)
     let resource = snapshot.resource
     let attached = registry.managedSSHResource(for: paneID)
     if attached != resource {
@@ -171,6 +202,9 @@ final class ManagedSSHConnectionRuntime {
     registry.applyManagedSSHConnection(snapshot, for: paneID)
     workspace.tabStore.updateSSHTerminalProcessState(snapshot.processState, for: paneID)
     publish(paneID, tabID: tabID)
+    if snapshot.exitedCleanly {
+      handleCleanExit?(paneID, resource)
+    }
     if snapshot.helper?.state == "ready" {
       Task { await registry.refreshManagedSSHTools(for: paneID) }
     }
@@ -188,6 +222,7 @@ final class ManagedSSHConnectionRuntime {
   func cancelPreparations() {
     observation?.cancel()
     observation = nil
+    for viewer in viewers.values { viewer.bindingTimeout?.cancel() }
     viewers.removeAll()
     connections.removeAll()
     owner = nil

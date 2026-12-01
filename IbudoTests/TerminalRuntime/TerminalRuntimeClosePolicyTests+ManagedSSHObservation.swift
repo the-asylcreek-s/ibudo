@@ -29,7 +29,7 @@ extension TerminalRuntimeClosePolicyTests {
     let (runtime, managed, owner, _) = try await makeManagedSSHObservation(state: nil)
     defer { managed.cancelPreparations() }
     XCTAssertNil(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.processState, .launchFailed)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.managedBindingState, .missing)
     let methods = await owner.methods
     XCTAssertFalse(methods.contains("ssh.exchange.begin"))
   }
@@ -91,11 +91,11 @@ extension TerminalRuntimeClosePolicyTests {
     let managed = ManagedSSHConnectionRuntime(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
       registry: runtime.terminalRuntimeRegistry, workspaceStore: { runtime.workspaceStore },
-      didUpdate: { _, _ in })
+      didUpdate: { _, _ in }, bindingWait: .milliseconds(30))
     managed.prepare(pane, configuration: nil)
     try await observeSSHCondition {
-      runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.processState
-        == (state == nil ? .launchFailed : .running)
+      let context = runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext
+      return state == nil ? context?.managedBindingState == .missing : context?.processState == .running
     }
     return (runtime, managed, transport, resource)
   }

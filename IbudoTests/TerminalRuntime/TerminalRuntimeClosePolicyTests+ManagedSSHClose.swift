@@ -9,7 +9,7 @@ import XCTest
 
 @MainActor
 extension TerminalRuntimeClosePolicyTests {
-  func testRestoredManagedSSHWithoutResourcePublishesFailureWithoutConnecting() async throws {
+  func testRestoredManagedSSHWithoutResourceOffersReconnectAfterWaiting() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
@@ -30,8 +30,8 @@ extension TerminalRuntimeClosePolicyTests {
       service: ServerSSHService(client: ServerServiceClient(transport: transport)),
       registry: registry, workspaceStore: { runtime.workspaceStore },
       didUpdate: { pane, _ in
-        if pane.sshTerminalContext?.processState == .launchFailed { finished.fulfill() }
-      })
+        if pane.sshTerminalContext?.managedBindingState == .missing { finished.fulfill() }
+      }, bindingWait: .milliseconds(30))
     defer { managed.cancelPreparations() }
     managed.prepare(pane, configuration: nil)
     await fulfillment(of: [finished], timeout: 2)

@@ -19,8 +19,9 @@ func terminalHostView(
 ) -> some View {
   VStack(spacing: 0) {
     if let sshContext, case .profile = sshContext.launchIdentity,
-      sshContext.processState == .launchFailed, sshContext.startupProgress?.isManaged != true,
-      registry.sshProcessSnapshot(for: paneContentID) == nil
+      sshContext.managedBindingState == .missing
+        || (sshContext.processState == .launchFailed && sshContext.startupProgress?.isManaged != true
+          && registry.sshProcessSnapshot(for: paneContentID) == nil)
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
       LocalServerPaneStatusView(
@@ -40,9 +41,12 @@ func terminalHostView(
         isVisible: isVisible
       )
     }
-    if let sshContext, case .profile = sshContext.launchIdentity {
+    if let sshContext, case .profile = sshContext.launchIdentity,
+      sshContext.managedBindingState != .missing
+    {
       SSHStartupProgressView(
         progress: sshContext.startupProgress, profileLabel: sshContext.resolvedDisplayLabel,
+        awaitingBinding: sshContext.managedBindingState == .awaiting,
         reconnect: { await reconnectSSHPane(paneContentID) })
     }
   }

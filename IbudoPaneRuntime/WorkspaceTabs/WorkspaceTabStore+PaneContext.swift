@@ -35,6 +35,21 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
+  public func updateManagedSSHBindingState(
+    _ state: SSHTerminalPaneContext.ManagedBindingState?, for paneID: PaneContentID
+  ) -> Bool {
+    updateSSHTerminalContext(for: paneID) { context in
+      context.managedBindingState = state
+      if let state {
+        context.serverResource = nil
+        context.pendingServerConnection = nil
+        context.startupProgress = nil
+        context.processState = state == .awaiting ? .launching : .notStarted
+      }
+    }
+  }
+
+  @discardableResult
   public func updateSSHClosePending(_ closePending: Bool, for paneContentID: PaneContentID) -> Bool
   {
     updateSSHTerminalContext(for: paneContentID) { context in
@@ -224,6 +239,7 @@ extension PaneContentRecord {
       // SSH reports are viewer-local and never enter session rows.
       restored.reportedRemoteCWD = live.reportedRemoteCWD
       restored.serverResource = live.serverResource
+      restored.managedBindingState = live.managedBindingState
       restored.processState = live.processState
       restored.startupProgress = live.startupProgress
       restored.remoteConnectionGeneration = live.remoteConnectionGeneration

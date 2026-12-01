@@ -54,6 +54,8 @@ public struct ServerSSHConnectionSnapshot: Decodable, Sendable {
     }
   }
 
+  public var exitedCleanly: Bool { state == .disconnected && exitCode == 0 }
+
   public var isDown: Bool {
     state == .failed || state == .lost || state == .disconnected
   }

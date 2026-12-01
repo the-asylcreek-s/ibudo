@@ -41,10 +41,24 @@ actor OwnerPaneService: ServerServiceTransport {
   private var helperState = "ready"
   private var milestones: [String] = []
   private var holdReconnectProgress = false
+  private var exitCode: Int?
+  private var missingReconnectProfile = false
+
+  func setMissingReconnectProfile(_ missing: Bool) { missingReconnectProfile = missing }
+  private var holdsConnect = false
+  private var pendingConnect: CheckedContinuation<Void, Never>?
+
+  func holdConnect() { holdsConnect = true }
+  func resumeConnect() {
+    holdsConnect = false
+    pendingConnect?.resume()
+    pendingConnect = nil
+  }
 
   func driveReconnectProgress() { holdReconnectProgress = true }
 
-  func publishSSH(state: String, helper: String = "ready", milestones: [String]) {
+  func publishSSH(state: String, helper: String = "ready", milestones: [String], exitCode: Int? = nil) {
+    self.exitCode = exitCode
     connectionState = state
     helperState = helper
     self.milestones = milestones
@@ -255,6 +269,9 @@ actor OwnerPaneService: ServerServiceTransport {
         ["serverID": identity.serverID, "epoch": identity.epoch])
       switch method {
       case "ssh.reconnect":
+        if missingReconnectProfile {
+          throw ServerServiceError.remote(code: "missing_profile", message: "The saved profile is unavailable.")
+        }
         let paneID = try XCTUnwrap(payload["paneID"] as? String)
         let old = try XCTUnwrap(paneBindings[paneID])
         XCTAssertEqual(payload["expectedGeneration"] as? String, old.generation)
@@ -301,6 +318,9 @@ actor OwnerPaneService: ServerServiceTransport {
             let paneID = try XCTUnwrap(input["paneID"] as? String)
             let saved = await layout.submissions.last(where: { $0.snapshot != nil })?.snapshot?.paneTabs
             XCTAssertTrue(saved?.contains { $0.id == paneID && !$0.payload.contains("serverResource") } == true)
+          }
+          if holdsConnect, operation.method == "ssh.connect" {
+            await withCheckedContinuation { pendingConnect = $0 }
           }
           operation.output = try submit(id, operation)
           operations[id] = operation
@@ -425,6 +445,7 @@ actor OwnerPaneService: ServerServiceTransport {
     if let paneID = paneBindings.first(where: { $0.value == resource })?.key {
       value["paneID"] = paneID
     }
+    if let exitCode { value["exitCode"] = exitCode }
     if connectionState == "failed" { value["error"] = "process_exited" }
     if connectionState == "connected", readyHelper || reportsCWD {
       var helper: [String: Any] = [
