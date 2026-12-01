@@ -54,6 +54,9 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 2)
     XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
     _ = replacement.claimFocus(pane, in: tab.id)
+    try await wait("owner acknowledgement to refresh the replacement badge") {
+      replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge == false
+    }
     XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, false)
     XCTAssertEqual(
       replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 0)
