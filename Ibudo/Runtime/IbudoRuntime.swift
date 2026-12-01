@@ -519,9 +519,10 @@ final class IbudoRuntime {
       guard currentPullRequestRefresh?.targetID != targetID else { return }
       currentPullRequestRefresh?.task.cancel()
       currentPullRequestRefresh = (targetID, Task { [weak self] in
-        await workflow.refreshCapturedCurrentPullRequest(targetID: targetID)
-        guard !Task.isCancelled, let self, remoteServers.routedActionTarget.isLocal else { return }
-        commandPaletteController.refreshResultsIfOpen()
+        guard await workflow.refreshCapturedCurrentPullRequest(targetID: targetID),
+          !Task.isCancelled, let self, remoteServers.routedActionTarget.isLocal
+        else { return }
+        self.commandPaletteController.refreshResultsIfOpen()
       })
     }
   }

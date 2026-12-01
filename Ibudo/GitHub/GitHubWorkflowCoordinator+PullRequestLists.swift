@@ -223,15 +223,15 @@ extension GitHubWorkflowCoordinator {
         headObjectID: upstream.remoteTrackingObjectID))
   }
 
-  func refreshCapturedCurrentPullRequest(targetID: String) async {
+  func refreshCapturedCurrentPullRequest(targetID: String) async -> Bool {
     guard targets[targetID]?.publishedUpstream != nil,
       await waitUntilTargetReady(targetID), !Task.isCancelled, !isTerminating,
       let target = targets[targetID],
       let (prepared, binding) = try? await preparePullRequestListTarget(
         targetID: targetID, target: target),
       !Task.isCancelled
-    else { return }
-    _ = await refreshCurrentAuthority(targetID: targetID, target: prepared, binding: binding)
+    else { return false }
+    return await refreshCurrentAuthority(targetID: targetID, target: prepared, binding: binding) != nil
   }
 
   func preparePullRequestListTarget(
