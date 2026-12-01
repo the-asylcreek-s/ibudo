@@ -72,7 +72,7 @@ final class ForwardedFilesRuntime {
                 graph.isDisplayed, graph.servicesAvailable,
                 graph.workspaceStore.selectedWorkspaceID == request.identity.workspaceID,
                 let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == request.identity.tabID,
-                Self.previewIsVisible(paneID, in: tab),
+                tab.isPaneVisible(paneID),
                 tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location)
               else { return nil }
               if rpc.method == .list {
@@ -126,7 +126,7 @@ final class ForwardedFilesRuntime {
     reconcilePreviewWatch(tab: tab, graph: graph)
     let panes = tab.paneContents.filter { $0.kind == .filePreview }
     let visible = panes.filter {
-      $0.filePreviewContext?.location.remote != nil && Self.previewIsVisible($0.id, in: tab)
+      $0.filePreviewContext?.location.remote != nil && tab.isPaneVisible($0.id)
     }
     let visibleIDs = Set(visible.map(\.id))
     let targets = Dictionary(uniqueKeysWithValues: visible.compactMap { pane in
@@ -194,13 +194,6 @@ final class ForwardedFilesRuntime {
     previewWatchSubscription?.stop()
     previewWatchSubscription = nil
     previewWatchScope = nil
-  }
-
-  private static func previewIsVisible(_ paneID: PaneContentID, in tab: WorkspaceTabRecord) -> Bool {
-    if let maximized = tab.maximizedPaneContentID { return maximized == paneID }
-    return tab.layoutState.slotRecords.contains { slot in
-      (slot.selectedContentID ?? slot.contentIDs.first) == paneID
-    }
   }
 
   func invalidate() {

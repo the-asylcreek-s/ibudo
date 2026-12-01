@@ -26,6 +26,13 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
       ?? fallbackTitle
   }
 
+  public func isPaneVisible(_ paneID: PaneContentID) -> Bool {
+    if let maximizedPaneContentID { return maximizedPaneContentID == paneID }
+    return layoutState.slotRecords.contains { slot in
+      (slot.selectedContentID ?? slot.contentIDs.first) == paneID
+    }
+  }
+
   public init(
     id: WorkspaceTabID,
     displayIndex: Int,

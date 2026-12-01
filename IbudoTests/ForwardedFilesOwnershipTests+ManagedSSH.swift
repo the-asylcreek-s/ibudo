@@ -123,7 +123,12 @@ extension ForwardedFilesOwnershipTests {
     })
     let ownerPreview = try XCTUnwrap(
       ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })
+    let ownerContext = try XCTUnwrap(ownerRuntime.actionContext(tabID: tabID))
+    _ = ownerRuntime.focusPaneKeyboardOwner(
+      "other-terminal", tabID: tabID, context: ownerContext, reason: .paneFocusAction)
+    XCTAssertEqual(ownerRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
     await ownerRuntime.reconcileFilePreviewRuntimes()
+    _ = await ownerRuntime.filePreviewRuntimeStore.refresh(paneID: ownerPreview.id)
     guard case .text(let content) = ownerRuntime.filePreviewRuntimeStore.model(for: ownerPreview.id)?.content else {
       return XCTFail("The owner could not read its claimed preview")
     }
