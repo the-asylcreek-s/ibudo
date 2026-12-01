@@ -136,9 +136,7 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	prefix := append([]byte("\x1bc"), e.cursorSequence()...)
 	// The formatter reconstructs screen state and PWD, but omits window title.
 	var titleSequence string
-	var title C.GhosttyString
-	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_TITLE, unsafe.Pointer(&title)) == C.GHOSTTY_SUCCESS && title.len > 0 {
-		text := C.GoStringN((*C.char)(unsafe.Pointer(title.ptr)), C.int(title.len))
+	if text := e.titleReport(); text != "" {
 		text = strings.Map(func(r rune) rune {
 			if r < 32 || r == 127 {
 				return -1
@@ -175,6 +173,15 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	offset += copy(result[offset:], titleSequence)
 	offset += copy(result[offset:], unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length)))
 	return result[:offset], nil
+}
+
+// titleReport copies the program title while the caller holds the terminal lock.
+func (e *emulator) titleReport() string {
+	var title C.GhosttyString
+	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_TITLE, unsafe.Pointer(&title)) != C.GHOSTTY_SUCCESS || title.len == 0 {
+		return ""
+	}
+	return C.GoStringN((*C.char)(unsafe.Pointer(title.ptr)), C.int(title.len))
 }
 
 // pwdReport copies the raw OSC 7 payload while the caller holds the terminal lock.

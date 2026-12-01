@@ -120,7 +120,7 @@ func (s *server) observeContext(r request) event {
 	case lost || errors.Is(err, errLost):
 		return event{Type: "lost", TerminalID: r.TerminalID}
 	case errors.As(err, &exited):
-		return event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code}
+		return event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code, ExitContext: exited.context}
 	case err != nil:
 		return event{Type: "error", Message: err.Error()}
 	case target == nil:

@@ -6,55 +6,49 @@ import IbudoTerminalRuntime
 import XCTest
 
 extension LiveSessionLayoutTests {
-  func testForwardedDirectoryReportSavesToOwnerLayout() async throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let fixture = try await Fixture(forwarded: true, adapter: adapter)
-    addTeardownBlock { @MainActor in try await fixture.stop() }
-    let directory = "/remote-only/project#work?draft"
-    await fixture.transport.enqueueReply(.mutation("directory-saved"))
+  func testServerMetadataReachesBothAppsWithoutLayoutWriteBack() async throws {
+    let rows = try liveLayoutRows()
+    let snapshot = ServerSessionSnapshot(rows: rows)
+    let transport = SessionPersistenceTransport(
+      replies: [], sharedLayout: .layout("initial", snapshot, resetCounter: 0))
+    let ownerAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let viewerAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let owner = try await Fixture(forwarded: false, adapter: ownerAdapter, sharedTransport: transport)
+    let viewer = try await Fixture(forwarded: true, adapter: viewerAdapter, sharedTransport: transport)
+    XCTAssertNotEqual(viewer.store.selectedWorkspaceID, "feature")
+    for adapter in [ownerAdapter, viewerAdapter] {
+      adapter.emitMetadata("pane-feature", .workingDirectory("file://host/viewer-only"))
+      adapter.emitMetadata("pane-feature", .title("Viewer-only title"))
+    }
 
-    adapter.emitMetadata("pane-feature", .workingDirectory("kitty-shell-cwd://host\(directory)"))
-    adapter.emitMetadata("pane-feature", .workingDirectory("file://another-host/untrusted"))
+    let cwd = "/owner/project#work?draft"
+    await transport.publishLayout(.layout(
+      "initial", snapshot, resetCounter: 0,
+      terminalMetadata: ["pane-feature": ["cwd": cwd, "title": "Editor"]]))
+    func context(_ app: Fixture) -> TerminalPaneContext? {
+      app.store.workspace(containingPaneContentID: "pane-feature")?.tabStore.tabs
+        .flatMap(\.paneContents).first { $0.id == "pane-feature" }?.terminalContext
+    }
+    try await eventually {
+      [owner, viewer].allSatisfy {
+        context($0)?.reportedCWD == cwd && context($0)?.titleMetadata.programTitle == "Editor"
+      }
+    }
+    let writes = await transport.submissions.filter { $0.method == "replace" }
+    XCTAssertEqual(writes.count, 0)
 
-    XCTAssertEqual(try fixture.reportedDirectory(), directory)
-    try await eventually { fixture.writer.revision == "directory-saved" }
-    let submissions = await fixture.transport.submissions
-    let saved = try XCTUnwrap(submissions.first { $0.method == "replace" }?.snapshot)
-    XCTAssertEqual(try savedDirectory(in: saved), directory)
-  }
-
-  func testUnattachedPaneKeepsPeerDirectoryOnNextRename() async throws {
-    let a = try await Fixture(forwarded: false)
-    let b = try await Fixture(forwarded: true)
-    XCTAssertNotEqual(b.store.selectedWorkspaceID, "feature")
-    XCTAssertTrue(try a.directoryTabStore().recordTerminalReportedCWD("/a", for: "pane-feature"))
-    let savedByA = try await a.saveDirectoryLayout(revision: "a")
-    try await b.observeDirectoryLayout(savedByA, revision: "a", waits: [1, 2])
-
-    _ = b.store.renameWorkspace("feature", name: "B's rename")
-    let savedByB = try await b.saveDirectoryLayout(revision: "b")
-    XCTAssertEqual(try savedDirectory(in: savedByB), "/a")
-    try await a.stop()
-    try await b.stop()
-  }
-
-  func testPendingDirectoryReportIsSavedAfterPassiveInstall() async throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let fixture = try await Fixture(forwarded: true, adapter: adapter)
-    addTeardownBlock { @MainActor in try await fixture.stop() }
-    try await fixture.waitForWaits([1])
-    adapter.emitMetadata("pane-feature", .workingDirectory("file://host/retained"))
-    fixture.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata", delay: 60)
-    await fixture.transport.publishLayout(.layout(
-      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-
-    try await eventually { fixture.writer.revision == "saved" }
-    XCTAssertEqual(try fixture.reportedDirectory(), "/retained")
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["peer"])
-    XCTAssertEqual(try savedDirectory(in: XCTUnwrap(writes.last?.snapshot)), "/retained")
+    viewer.dispatchRename("Viewer rename")
+    try await eventually { owner.store.workspaces.last?.name == "Viewer rename" }
+    let committed = await transport.submissions.last { $0.method == "replace" }
+    let pane = try XCTUnwrap(committed?.snapshot?.paneTabs.first { $0.id == "pane-feature" })
+    let payload = try SessionRestoreRowDecoder.makeDecoder()
+      .decode(SessionPanePayloadV1.self, from: Data(pane.payload.utf8))
+    XCTAssertNil(payload.terminalContext?.reportedCWD)
+    XCTAssertNil(payload.terminalContext?.titleMetadata.programTitle)
+    XCTAssertEqual(context(owner)?.reportedCWD, cwd)
+    XCTAssertEqual(context(viewer)?.reportedCWD, cwd)
+    try await owner.stop()
+    try await viewer.stop()
   }
 
   func testPassiveInstallWithoutLocalEditsSchedulesNoWrite() async throws {
@@ -70,83 +64,5 @@ extension LiveSessionLayoutTests {
     try await fixture.stop()
     let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
     XCTAssertTrue(writes.isEmpty)
-  }
-
-  func testConflictingDirectoryWriteIsSavedAfterPeerInstall() async throws {
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
-    let fixture = try await Fixture(forwarded: true, adapter: adapter)
-    addTeardownBlock { @MainActor in try await fixture.stop() }
-    try await fixture.waitForWaits([1])
-    await fixture.transport.enqueueReply(.conflict)
-    await fixture.transport.enqueueReply(.layout(
-      "peer", try renamedLayout(fixture.rows, "Peer rename"), resetCounter: 0))
-    await fixture.transport.enqueueReply(.mutation("saved"))
-    adapter.emitMetadata("pane-feature", .workingDirectory("file://host/retained"))
-    fixture.coordinator.flush(reason: "terminal.metadata")
-
-    try await eventually { fixture.writer.revision == "saved" }
-    XCTAssertEqual(fixture.store.workspaces.last?.name, "Peer rename")
-    let writes = await fixture.transport.submissions.filter { $0.method == "replace" }
-    XCTAssertEqual(writes.compactMap(\.revision), ["initial", "peer"])
-    XCTAssertEqual(try savedDirectory(in: XCTUnwrap(writes.last?.snapshot)), "/retained")
-  }
-
-  func testDifferentPaneDirectoriesConvergeWithoutFurtherWrites() async throws {
-    let a = try await Fixture(forwarded: false)
-    let b = try await Fixture(forwarded: true)
-    XCTAssertTrue(try a.directoryTabStore().recordTerminalReportedCWD("/a", for: "pane-feature"))
-    XCTAssertTrue(try b.directoryTabStore().recordTerminalReportedCWD("/b", for: "pane-feature"))
-    let savedByA = try await a.saveDirectoryLayout(revision: "a")
-    try await b.observeDirectoryLayout(savedByA, revision: "a", waits: [1, 2])
-    _ = b.store.renameWorkspace("feature", name: "B's rename")
-    let savedByB = try await b.saveDirectoryLayout(revision: "b")
-    try await a.observeDirectoryLayout(savedByB, revision: "b", waits: [1, 2])
-
-    for viewer in [a, b] {
-      XCTAssertEqual(try viewer.reportedDirectory(), "/b")
-      // Exercise the normal save path after the observers have settled.
-      for _ in 0..<2 {
-        let saved = await viewer.coordinator.writeNowAndWait(reason: "unchanged_directory")
-        XCTAssertTrue(saved)
-      }
-      let writes = await viewer.transport.submissions.filter { $0.method == "replace" }
-      XCTAssertEqual(writes.count, 1)
-      try await viewer.stop()
-    }
-  }
-
-  private func savedDirectory(in snapshot: ServerSessionSnapshot) throws -> String? {
-    let pane = try XCTUnwrap(snapshot.paneTabs.first { $0.id == "pane-feature" })
-    return try SessionRestoreRowDecoder.makeDecoder()
-      .decode(SessionPanePayloadV1.self, from: Data(pane.payload.utf8)).terminalContext?.reportedCWD
-  }
-}
-
-private extension LiveSessionLayoutTests.Fixture {
-  func directoryTabStore() throws -> WorkspaceTabStore {
-    try XCTUnwrap(store.workspace(containingPaneContentID: "pane-feature")?.tabStore)
-  }
-
-  func reportedDirectory() throws -> String? {
-    try directoryTabStore().tabs.flatMap(\.paneContents)
-      .first { $0.id == "pane-feature" }?.terminalContext?.reportedCWD
-  }
-
-  func saveDirectoryLayout(revision: String) async throws -> ServerSessionSnapshot {
-    await transport.enqueueReply(.mutation(revision))
-    let saved = await coordinator.writeNowAndWait(reason: "pane_directory")
-    XCTAssertTrue(saved)
-    XCTAssertEqual(writer.revision, revision)
-    let writes = await transport.submissions.filter { $0.method == "replace" }
-    return try XCTUnwrap(writes.last?.snapshot)
-  }
-
-  func observeDirectoryLayout(
-    _ snapshot: ServerSessionSnapshot, revision: String, waits: [UInt64]
-  ) async throws {
-    try await waitForWaits([1])
-    await transport.publishLayout(.layout(revision, snapshot, resetCounter: 0))
-    try await waitForWaits(waits)
-    XCTAssertEqual(writer.revision, revision)
   }
 }

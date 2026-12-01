@@ -252,16 +252,20 @@ final class ForwardedWorkspaceGraph {
           .terminalPaneLocation(for: pane) != nil
       })
 
+    terminalMetadata.serverOwnsOrdinaryMetadata = sessionWriter.usesServerTerminalMetadata
     terminalRuntimeRegistry.bindMetadataHandler { [weak self] paneID, signal in
       guard let self, servicesAvailable else { return }
       switch signal {
       case .title: terminalMetadata.handle(signal, for: paneID)
       case .workingDirectory(let report):
-        guard let path = ownerReportedDirectory(report) else { return }
+        guard !sessionWriter.usesServerTerminalMetadata,
+          let path = ownerReportedDirectory(report)
+        else { return }
         terminalMetadata.recordAcceptedWorkingDirectory(path, for: paneID)
       default: break
       }
     }
+    terminalExitRouter.sessionPersistence = sessionPersistenceCoordinator
     terminalRuntimeRegistry.bindProcessExitHandler { [weak self] paneID, report in
       guard let self, !retired else { return }
       terminalExitRouter.withForwardedExitPolicy(
@@ -304,7 +308,9 @@ final class ForwardedWorkspaceGraph {
     loaded: ServerServiceResult<ServerSessionService.ReadResult>,
     isCurrent: @escaping @MainActor () -> Bool, reload: @escaping @MainActor (Error) -> Void
   ) {
-    sessionPersistenceCoordinator.observeLayout(loaded: loaded, isCurrent: isCurrent, install: {
+    sessionPersistenceCoordinator.observeLayout(
+      loaded: loaded, isCurrent: isCurrent,
+      applyMetadata: { [weak self] in self?.terminalMetadata.applyServerMetadata($0) }, install: {
       [weak self] rows in
       guard let self else { throw CancellationError() }
       let installed = try AppShellRestorer.installAuthoritativeLayout(
@@ -313,6 +319,10 @@ final class ForwardedWorkspaceGraph {
         savedTerminalDirectories: sessionPersistenceCoordinator.savedTerminalDirectories,
         savedPaneTitles: sessionPersistenceCoordinator.savedPaneTitles,
         savedWorkspaceTabTitles: sessionPersistenceCoordinator.savedWorkspaceTabTitles)
+      for pane in installed.removedPanes {
+        browserCoordinator.releaseRuntime(for: pane.content.id)
+        git?.releaseDiffRuntime(for: pane.content.id)
+      }
       for pane in installed.insertedPanes {
         terminalBootstrap.prepare(pane.content, in: pane.tabID)
       }
@@ -800,7 +810,9 @@ final class ForwardedWorkspaceGraph {
   private func closeSurfacePane(
     _ paneID: PaneContentID, in tabID: WorkspaceTabID, store: WorkspaceTabStore
   ) -> PaneContentCloseResult {
-    if isRoutedPaneClose { return store.closePaneContent(paneID, in: tabID) }
+    if isRoutedPaneClose || SessionPersistenceCoordinator.replayingTerminalExit {
+      return store.closePaneContent(paneID, in: tabID)
+    }
     let preflight = store.preflightClosePaneContent(paneID, in: tabID)
     guard case .closed = preflight else { return preflight }
     if store.tabs.first(where: { $0.id == tabID })?

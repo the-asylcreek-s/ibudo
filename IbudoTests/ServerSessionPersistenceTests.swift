@@ -473,7 +473,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     case mutation(String, removedTabs: [String] = [])
     case read(String, terminal: String)
     case layout(
-      String, ServerSessionSnapshot, resetTerminals: [String] = [], resetCounter: UInt64? = nil)
+      String, ServerSessionSnapshot, resetTerminals: [String] = [], resetCounter: UInt64? = nil,
+      terminalMetadata: [String: [String: String]]? = nil)
     case unavailable(String)
     case conflict
 
@@ -494,10 +495,11 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     }
 
     func encoded() throws -> Data {
-      if case .layout(let revision, let snapshot, let resetTerminals, let resetCounter) = self {
+      if case .layout(let revision, let snapshot, let resetTerminals, let resetCounter, let terminalMetadata) = self {
         return try JSONEncoder().encode(LayoutReply(
           sessionRevision: revision, snapshot: snapshot, resetTerminals: resetTerminals,
-          lineage: resetCounter.map { LayoutReply.Lineage(resetCounter: $0) }))
+          lineage: resetCounter.map { LayoutReply.Lineage(resetCounter: $0) },
+          terminalMetadata: terminalMetadata))
       }
       return try JSONSerialization.data(withJSONObject: object)
     }
@@ -519,6 +521,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       let snapshot: ServerSessionSnapshot
       let resetTerminals: [String]
       let lineage: Lineage?
+      let terminalMetadata: [String: [String: String]]?
     }
   }
 
@@ -545,6 +548,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private let pauseFirstSubmit: Bool
   private let pauseSnippetRead: Bool
   private var replies: [Reply]
+  private var sharedLayout: Reply?
   private(set) var submissions: [Submission] = []
   private var waitingForSubmit: CheckedContinuation<Void, Never>?
   private var firstSubmit: CheckedContinuation<Void, Never>?
@@ -605,7 +609,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   func replaceEpoch() { replacementEpoch = "replacement-epoch" }
 
   func publishLayout(_ reply: Reply) {
-    replies.append(reply)
+    if sharedLayout == nil { replies.append(reply) } else { sharedLayout = reply }
     revision += 1
     finishWait()
   }
@@ -630,10 +634,11 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   init(
     replies: [Reply], pauseFirstSubmit: Bool = false,
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
-    snippetTitle: String? = nil, pauseSnippetRead: Bool = false
+    snippetTitle: String? = nil, pauseSnippetRead: Bool = false, sharedLayout: Reply? = nil
   ) {
     self.identity = identity
     self.replies = replies
+    self.sharedLayout = sharedLayout
     self.pauseFirstSubmit = pauseFirstSubmit
     self.pauseSnippetRead = pauseSnippetRead
     self.snippetTitle = snippetTitle
@@ -781,8 +786,25 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           waitingForSubmit = nil
         }
       }
-      let reply = try XCTUnwrap(replies.first)
-      replies.removeFirst()
+      let reply: Reply
+      if !replies.isEmpty {
+        reply = replies.removeFirst()
+      } else if let sharedLayout {
+        if exchange.method == "read" {
+          reply = sharedLayout
+        } else if exchange.method == "replace", let snapshot,
+          case .layout(let current, _, _, let counter, let metadata) = sharedLayout,
+          body["expectedSessionRevision"] as? String == current
+        {
+          let committed = "shared-\(revision + 1)"
+          reply = .mutation(committed)
+          publishLayout(.layout(committed, snapshot, resetCounter: counter, terminalMetadata: metadata))
+        } else {
+          reply = .conflict
+        }
+      } else {
+        reply = try XCTUnwrap(replies.first)
+      }
       if publishOwnWrite, case .mutation(let committed, _) = reply, let snapshot {
         publishOwnWrite = false
         publishLayout(.layout(committed, snapshot, resetCounter: 0))

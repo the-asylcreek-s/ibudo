@@ -129,11 +129,17 @@ public struct ServerSessionService: Sendable {
     }
   }
 
+  public struct TerminalMetadata: Decodable, Equatable, Sendable {
+    public let cwd: String?
+    public let title: String?
+  }
+
   public struct ReadResult: Decodable, Sendable {
     public let sessionRevision: String
     public let snapshot: ServerSessionSnapshot
     public let resetTerminals: [String]
     public let lineage: Lineage?
+    public let terminalMetadata: [String: TerminalMetadata]?
   }
 
   public struct Lineage: Decodable, Equatable, Sendable {

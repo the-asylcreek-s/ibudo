@@ -126,15 +126,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let owner = FilesOwnerFixture(
       replies: [
         .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0),
-        .mutation("new-tab"), .mutation("preview"), .mutation("directory"),
+        .mutation("new-tab"),
       ],
       files: [path: "owner contents"])
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"),
       files: [path: "viewer"])
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (local, remote) = try await makeRuntime(
-      viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true, remoteAdapter: adapter)
+      viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true)
     XCTAssertTrue(remote.sessionPersistenceCoordinator.replaysLayoutAction("workspace_tab.create"))
     let invalidated = OSAllocatedUnfairLock(initialState: false)
     let filesOrigin = withObservationTracking {
@@ -152,7 +151,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
     _ = try XCTUnwrap(remote.selectedSurface())
     let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
-    adapter.emitMetadata(paneID, .workingDirectory("file://owner\(root)"))
+    try await waitForFiles { remote.sessionWriter.revision == "new-tab" }
+    let submissions = await owner.session.submissions
+    let committed = try XCTUnwrap(submissions.last { $0.method == "replace" }?.snapshot)
+    await owner.session.publishLayout(.layout(
+      "new-tab", committed, resetCounter: 0, terminalMetadata: [paneID.rawValue: ["cwd": root]]))
     let result = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = result else { return XCTFail("Files refused: \(result)") }
@@ -175,6 +178,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       XCTAssertFalse(ownerRequests.contains("files.stat"))
       return XCTFail("New tab's Files row is visible, but the window's Files origin is still the old tab")
     }
+    await owner.session.enqueueReply(.mutation("preview"))
     let opened = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
       request, context: local.activeActionContext(focusedWindowID: "main-window"),
       runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")

@@ -43,8 +43,13 @@ detaches the viewer; it does not terminate the shell.
   replacement server treats every recorded ID without an exit code as lost:
   attaching one returns `lost` (with `terminalID`) and spawns nothing, unless
   the request sets `recreate: true`, which starts a fresh shell under that ID.
+  Ibudo viewers automatically retry a lost ordinary pane with `recreate`
+  and `hostDefaults`. The last accepted owner cwd takes precedence over an
+  attach request's cwd. Concurrent retries share one new process for the pane ID.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
-  nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
+  nothing. For ordinary shells with host services, `exitContext` carries the
+  owner policy and latest accepted cwd at exit. These inputs are retained with
+  the tombstone. Its pane ID identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
   `server.info` and the attach snapshot advertise `inputAcknowledgements: true`.
@@ -429,11 +434,18 @@ are excluded and keep their existing close path. A set mismatch returns
 `session_removal_mismatch`. A stale revision still returns `session_conflict`.
 
 After committing, the server fences those IDs against attach for the current
-epoch and requests termination through the existing terminal close path before
+epoch, clears any exit tombstone, and requests termination through the existing terminal close path before
 publishing the layout change. The shell may still be exiting when the waiter wakes.
 A refused write leaves terminal state alone. Recovering or resubmitting the same
 exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
 replace behavior. Both modes return the same result and receipt shapes.
+
+Session reads may include a `terminalMetadata` object keyed by ordinary terminal
+pane ID. Its optional `cwd` and `title` fields are accepted PTY reports. They live
+in the terminal ledger and are independent of the layout snapshot and revision.
+A changed report wakes session waiters. Clients apply these fields locally and
+omit live reported metadata from layout replacements. Requested cwd and explicit
+title overrides remain layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns the same result shape as `replace`. It clears the layout and queues

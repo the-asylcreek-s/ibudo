@@ -127,8 +127,13 @@ enum SessionViewStateRows {
     return result
   }
 
-  static func stripped(_ rows: SessionRowSnapshot) throws -> SessionRowSnapshot {
-    try applying(nil, to: rows)
+  static func stripped(
+    _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
+    stripsProgramMetadata: Bool = false
+  ) throws -> SessionRowSnapshot {
+    try applying(
+      nil, to: rows, terminalDirectories: terminalDirectories,
+      stripsProgramMetadata: stripsProgramMetadata)
   }
 
   static func overlay(_ state: SessionViewState, on rows: SessionRowSnapshot) throws
@@ -167,12 +172,13 @@ enum SessionViewStateRows {
 
   static func sharedContent(
     _ rows: SessionRowSnapshot, terminalDirectories: [PaneContentID: String]? = nil,
-    paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil
+    paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil,
+    stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
     var result = try applying(
       nil, to: rows.withUpdatedAt(.distantPast), comparing: true,
       terminalDirectories: terminalDirectories, paneTitles: paneTitles,
-      workspaceTabTitles: workspaceTabTitles)
+      workspaceTabTitles: workspaceTabTitles, stripsProgramMetadata: stripsProgramMetadata)
     result.windows.sort { $0.id < $1.id }
     result.workspaces.sort { $0.id < $1.id }
     result.workspaceTabs.sort { $0.id < $1.id }
@@ -184,7 +190,8 @@ enum SessionViewStateRows {
   private static func applying(
     _ state: SessionViewState?, to rows: SessionRowSnapshot, comparing: Bool = false,
     terminalDirectories: [PaneContentID: String]? = nil,
-    paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil
+    paneTitles: [PaneContentID: String]? = nil, workspaceTabTitles: [WorkspaceTabID: String]? = nil,
+    stripsProgramMetadata: Bool = false
   ) throws -> SessionRowSnapshot {
     var result = rows
     let workspacesByWindow = Dictionary(grouping: rows.workspaces, by: \.windowID)
@@ -282,10 +289,14 @@ enum SessionViewStateRows {
         if let paneTitles {
           json["titleOverride"] = paneTitles[PaneContentID(row.id)]
         }
-        if let terminalDirectories, row.kind == PaneKind.terminal.rawValue,
-          var terminal = json["terminalContext"] as? JSON
-        {
-          terminal["reportedCWD"] = terminalDirectories[PaneContentID(row.id)]
+        if row.kind == PaneKind.terminal.rawValue, var terminal = json["terminalContext"] as? JSON {
+          if let terminalDirectories {
+            terminal["reportedCWD"] = terminalDirectories[PaneContentID(row.id)]
+          }
+          if stripsProgramMetadata {
+            terminal["titleMetadata"] = nil
+            json["lastProgramTitle"] = nil
+          }
           json["terminalContext"] = terminal
         }
         if var preview = json["filePreviewContext"] as? JSON {

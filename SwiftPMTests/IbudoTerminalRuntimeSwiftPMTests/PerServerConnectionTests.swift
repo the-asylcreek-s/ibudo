@@ -441,7 +441,7 @@ struct PerServerConnectionTests {
 
   @MainActor
   @Test(requiresPatchedGhosttyKit)
-  func replacementShellUsesCurrentForwardedPaneDirectory() async throws {
+  func lostForwardedShellAutomaticallyRestartsWithSavedDirectory() async throws {
     let peer = try ForwardedPeer()
     let paneID = PaneContentID("terminal")
     var startNewShell: (() -> Void)?
@@ -471,13 +471,18 @@ struct PerServerConnectionTests {
     try send(["type": "lost"], to: fd)
     #expect(try await readFrame(fd) == nil)
 
-    let start = try #require(startNewShell)
-    start()
+    #expect(startNewShell == nil)
     try await peer.answerInfo()
     let replacementFD = try await peer.accept()
     defer { close(replacementFD) }
     try await peer.answerHello(replacementFD)
-    #expect(try await readFrame(replacementFD)?.cwd == currentDirectory)
+    let replacement = try #require(try await readFrame(replacementFD))
+    #expect(replacement.cwd == currentDirectory)
+    #expect(replacement.recreate == true)
+    #expect(replacement.hostDefaults == true)
+    try send(["type": "snapshot", "data": "", "pid": 42], to: replacementFD)
+    #expect(try await readFrame(replacementFD)?.op == "status")
+    #expect(session.acceptsInput)
   }
 
   @MainActor
@@ -685,6 +690,7 @@ struct Frame: Decodable, Sendable {
   let terminalID: String?
   let service: Service?
   let hostDefaults: Bool?
+  let recreate: Bool?
   let cwd: String?
   let environment: [String: String]?
   let command: [String: String]?

@@ -189,7 +189,8 @@ extension WorkspaceTabStore {
     return .replaced(oldPaneContentID: paneContentID, newPaneContentID: newPaneID)
   }
 
-  // UUIDv5 over the persisted pane ID, using Ibudo's fixed terminal replacement namespace.
+  // An exited ordinary terminal ID cannot start again, so it also identifies the exit.
+  // UUIDv5 gives every viewer the same replacement in Ibudo's fixed namespace.
   private static func replacementID(for paneID: PaneContentID) -> PaneContentID {
     let namespace = UUID(uuidString: "651C89B6-67FC-4FA4-B8B5-A3C64DB1BB2D")!.uuid
     var name = withUnsafeBytes(of: namespace) { Data($0) }

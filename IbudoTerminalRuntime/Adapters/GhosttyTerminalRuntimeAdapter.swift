@@ -201,6 +201,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       terminalView?.applyPaneFrame()
     }
     if !local, managedResource == nil {
+      localServerSession.recoveryDirectory = { [weak self] in
+        self?.forwardedShellCWDProvider?(request.paneContentID)
+      }
       // Ghostty's presentation callback filters OSC 7 by the viewer's hostname.
       localServerSession.onForwardedWorkingDirectory = { [weak self] uri in
         self?.emitMetadata(request.paneContentID, .workingDirectory(uri))
@@ -253,10 +256,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         })
     }
     localServerSession.controller = viewState.controller
-    localServerSession.onExit = { [weak self, weak handle] code in
+    localServerSession.onExit = { [weak self, weak handle] report in
       guard let self, let handle, handle.isLive else { return }
-      handle.childExitReport = .statusOnly(
-        code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      handle.childExitReport = report
       self.emitProcessExitIfNeeded(for: handle)
     }
     handles[request.paneContentID] = handle
@@ -295,27 +297,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       }
     case .updateRequired:
       return makeStatusView(ForwardedTerminalError.updateRequired.localizedDescription, nil, nil)
-    case .shellLost, .launchFailed:
-      let message: String
-      if case .launchFailed(let error) = status {
-        message = "Couldn't start a remote shell.\n\(error)"
-      } else {
-        message = "The remote shell is no longer available."
-      }
-      guard session.canStartNewShell else {
-        guard case .launchFailed = status else { return makeStatusView(message, nil, nil) }
-        return makeStatusView(message, "Retry") { [weak view, weak session] in
-          view?.window?.makeFirstResponder(view)
-          session?.retryAttach()
-        }
-      }
-      return makeStatusView(message, "Start New Shell") { [weak self, weak view, weak session] in
+    case .launchFailed(let error):
+      return makeStatusView("Couldn't start a remote shell.\n\(error)", "Retry") { [weak view, weak session] in
         view?.window?.makeFirstResponder(view)
         guard let session else { return }
-        if let cwd = self?.forwardedShellCWDProvider?(paneContentID) {
-          session.cwd = cwd
-        }
-        session.startNewShell()
+        if session.canStartNewShell { session.startNewShell() } else { session.retryAttach() }
       }
     case .snapshotTooLarge:
       return makeStatusView(
