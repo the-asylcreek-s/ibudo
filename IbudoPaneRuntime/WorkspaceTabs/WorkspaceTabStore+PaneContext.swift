@@ -235,8 +235,15 @@ extension PaneContentRecord {
         terminalContext?.reportedCWD = live.reportedCWD
       }
       terminalContext?.shellIntegrationStatus = live.shellIntegrationStatus
+      // Rows omit server-owned titles; keep the live one until the server's metadata replaces it.
+      if terminalContext?.titleMetadata.programTitle == nil {
+        terminalContext?.titleMetadata = live.titleMetadata
+      }
     }
     if let live = previous.sshTerminalContext, var restored = sshTerminalContext {
+      if restored.titleMetadata.programTitle == nil {
+        restored.titleMetadata = live.titleMetadata
+      }
       // SSH reports are viewer-local and never enter session rows.
       restored.reportedRemoteCWD = live.reportedRemoteCWD
       restored.serverResource = live.serverResource

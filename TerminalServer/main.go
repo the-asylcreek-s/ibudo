@@ -513,8 +513,11 @@ func (s *server) read(t *terminal) {
 		t.mu.Lock()
 		t.emu.write(b)
 		var metadata terminalMetadata
-		if s.host != nil && t.managed == nil {
-			metadata = terminalMetadata{CWD: t.emu.pwdReport(), Title: t.emu.titleReport()}
+		if s.host != nil {
+			metadata.Title = t.emu.titleReport()
+			if t.managed == nil {
+				metadata.CWD = t.emu.pwdReport()
+			}
 		}
 		t.sendOutput(b)
 		t.mu.Unlock()

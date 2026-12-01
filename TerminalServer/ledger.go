@@ -79,9 +79,6 @@ func (s *server) loadLedger() error {
 		if entry.ExitContext != nil && entry.ExitCode != nil {
 			s.exitContexts[entry.ID] = entry.ExitContext
 		}
-		if entry.Metadata != nil && entry.Managed == nil && !entry.InvalidManaged {
-			s.terminalMetadata[entry.ID] = *entry.Metadata
-		}
 		if entry.Managed != nil {
 			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
 				log.Printf("discarding invalid managed ledger record for terminal %q: %v", entry.ID, err)
@@ -93,6 +90,8 @@ func (s *server) loadLedger() error {
 			// Preserve a tombstone without the invalid connection metadata.
 			s.invalidManaged[entry.ID] = true
 			s.ledger[entry.ID] = nil
+		} else if entry.Metadata != nil {
+			s.terminalMetadata[entry.ID] = *entry.Metadata
 		}
 		if s.ledger[entry.ID] == nil {
 			s.lost[entry.ID] = true
@@ -286,6 +285,7 @@ func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
 		delete(s.sshConnections, snapshot.Resource.ConnectionID)
 		delete(s.ledger, terminalID)
 		delete(s.lost, terminalID)
+		delete(s.terminalMetadata, terminalID)
 		changed = true
 	}
 	return changed, nil

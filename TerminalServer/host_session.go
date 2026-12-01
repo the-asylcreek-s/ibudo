@@ -200,9 +200,18 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 	// Capture the cursor before the read. Any later invalidation can still wake a waiter.
 	revision := h.currentRevision()
 	var metadata map[string]terminalMetadata
+	var sshMetadata map[string]terminalMetadata
 	if read != nil && h.owner != nil {
 		h.owner.mu.Lock()
 		metadata = maps.Clone(h.owner.terminalMetadata)
+		sshMetadata = make(map[string]terminalMetadata)
+		for _, c := range h.owner.sshConnections {
+			id := c.snapshot.Resource.TerminalID
+			if report, ok := metadata[id]; ok && !c.snapshot.Closed {
+				sshMetadata[c.snapshot.PaneID] = report
+			}
+			delete(metadata, id)
+		}
 		h.owner.mu.Unlock()
 	}
 	var closed []*terminal
@@ -241,10 +250,18 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 				return err
 			}
 			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
-			if len(metadata) != 0 {
+			if len(metadata)+len(sshMetadata) != 0 {
 				result.TerminalMetadata = make(map[string]terminalMetadata)
 				for _, pane := range snapshot.PaneTabs {
-					if report, ok := metadata[pane.ID]; ok && pane.Kind == "terminal" {
+					var report terminalMetadata
+					var ok bool
+					switch pane.Kind {
+					case "terminal":
+						report, ok = metadata[pane.ID]
+					case "sshTerminal":
+						report, ok = sshMetadata[pane.ID]
+					}
+					if ok {
 						result.TerminalMetadata[pane.ID] = report
 					}
 				}

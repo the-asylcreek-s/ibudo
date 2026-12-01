@@ -298,6 +298,12 @@ enum SessionViewStateRows {
             json["lastProgramTitle"] = nil
           }
           json["terminalContext"] = terminal
+        } else if stripsProgramMetadata, row.kind == PaneKind.sshTerminal.rawValue {
+          if var ssh = json["sshTerminalContext"] as? JSON {
+            ssh["titleMetadata"] = nil
+            json["sshTerminalContext"] = ssh
+          }
+          json["lastProgramTitle"] = nil
         }
         if var preview = json["filePreviewContext"] as? JSON {
           let view = state?.previews[row.id].flatMap {

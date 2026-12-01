@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -64,5 +65,130 @@ done
 	_, metadata := readMetadata()
 	if metadata["kept"]["cwd"] != "/tmp" || metadata["kept"]["title"] != "editor" {
 		t.Fatalf("rejected reports or layout replacement overwrote metadata: %v", metadata)
+	}
+}
+
+func TestSessionSSHTitleSurvivesReconnectUntilPaneRemoval(t *testing.T) {
+	s, _, next := sessionCleanupFixture(t)
+	h := s.host
+	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
+		json.RawMessage(`{"draft":{"displayName":"test","address":"example.invalid","proxyCommand":"exec /bin/sleep 60"}}`))
+	if code != "" {
+		t.Fatal(code)
+	}
+	profile := created.(sshProfileMutationResult).Profile
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.PaneID = "ssh-pane"
+	snapshot.Resource.Owner = h.identity
+	snapshot.Resource.ProfileID = profile.ID
+	snapshot.Resource.ProfileRevision = profile.Revision
+	resource := snapshot.Resource
+	ref := managedTerminalReference{resource.ConnectionID, resource.Generation}
+	s.sshConnections = map[string]*sshConnection{ref.ConnectionID: {snapshot: snapshot, profile: *profile}}
+	s.managedLedger = map[string]*sshConnectionSnapshot{resource.TerminalID: snapshot}
+	sessionSQL(t, h, "UPDATE session_pane_tabs SET payload = ? WHERE id = ?",
+		`{"sshTerminalContext":{"launchIdentity":{"profileID":"`+profile.ID+`"}}}`, snapshot.PaneID)
+	before := sessionRead(t, h)
+	cursor := h.currentRevision()
+
+	cmd := exec.Command("/bin/sh", "-c", `printf '\033]7;file://localhost/tmp\007\033]2;remote editor\007'; exit 1`)
+	s.mu.Lock()
+	old, err := s.startTerminalLocked(request{TerminalID: resource.TerminalID}, 80, 24, cmd, &ref, nil)
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSSHState(t, h, ref, sshFailed)
+	read := sessionRead(t, h)
+	want := terminalMetadata{Title: "remote editor"}
+	if got := read.TerminalMetadata; len(got) != 1 || got[snapshot.PaneID] != want {
+		t.Errorf("expected title only, keyed by SSH pane ID, got %v", got)
+	}
+	if read.SessionRevision != before.SessionRevision {
+		t.Error("SSH title changed the layout revision")
+	}
+	if _, _, relevant := h.changeWaitState(cursor, []hostChangeDomain{hostDomainSession}); !relevant {
+		t.Error("SSH title did not wake session waiters")
+	}
+
+	data, _ := json.Marshal(map[string]string{
+		"paneID": snapshot.PaneID, "profileID": profile.ID, "expectedGeneration": resource.Generation,
+	})
+	value, code := h.executeSSHConnections(context.Background(), "ssh.reconnect", data)
+	if code != "" {
+		t.Fatal(code)
+	}
+	reconnected := value.(sshConnectionSnapshot).Resource
+	if reconnected.TerminalID == resource.TerminalID {
+		t.Fatal("reconnect did not replace the terminal ID")
+	}
+	s.recordTerminalMetadata(old, terminalMetadata{Title: "stale title"})
+	if got := sessionRead(t, h).TerminalMetadata[snapshot.PaneID]; got != want {
+		t.Errorf("reconnect lost the SSH title: %v", got)
+	}
+
+	if _, _, code := sessionReplace(t, h, before.SessionRevision, next); code != "" {
+		t.Fatal(code)
+	}
+	if _, ok := sessionRead(t, h).TerminalMetadata[snapshot.PaneID]; ok {
+		t.Error("removed SSH pane still publishes a title")
+	}
+	s.mu.Lock()
+	_, retained := s.terminalMetadata[reconnected.TerminalID]
+	s.mu.Unlock()
+	if retained {
+		t.Error("removed SSH title was retained in terminal metadata")
+	}
+}
+
+func TestSessionSSHTitleRestoresAndPrunesFromLedger(t *testing.T) {
+	s, _, _ := sessionCleanupFixture(t)
+	owner := hostIdentity{s.host.identity.ServerID, "retired"}
+
+	kept := testSSHConnectionSnapshot()
+	kept.PaneID = "ssh-pane"
+	kept.Resource.Owner = owner
+
+	closed := *kept
+	closed.PaneID = "ssh-closed"
+	closed.Resource.ConnectionID = "aaaaaaaa-2222-3333-4444-555555555555"
+	closed.Resource.TerminalID = "ssh-closed-term"
+	closed.Closed = true
+
+	orphan := *kept
+	orphan.PaneID = "ssh-removed"
+	orphan.Resource.ConnectionID = "bbbbbbbb-2222-3333-4444-555555555555"
+	orphan.Resource.TerminalID = "ssh-orphan-term"
+
+	s.ledger = map[string]*int{
+		kept.Resource.TerminalID:   nil,
+		closed.Resource.TerminalID: nil,
+		orphan.Resource.TerminalID: nil,
+	}
+	s.managedLedger = map[string]*sshConnectionSnapshot{
+		kept.Resource.TerminalID:   kept,
+		closed.Resource.TerminalID: &closed,
+		orphan.Resource.TerminalID: &orphan,
+	}
+	s.terminalMetadata = map[string]terminalMetadata{
+		kept.Resource.TerminalID:   {Title: "remote editor"},
+		closed.Resource.TerminalID: {Title: "closed title"},
+		orphan.Resource.TerminalID: {Title: "orphan title"},
+	}
+	if err := s.saveLedger(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := terminalMetadata{Title: "remote editor"}
+	if got := sessionRead(t, s.host).TerminalMetadata; len(got) != 1 || got[kept.PaneID] != want {
+		t.Fatalf("expected restored title for kept SSH pane only, got %v", got)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if got := s.terminalMetadata; len(got) != 1 || got[kept.Resource.TerminalID] != want {
+		t.Fatalf("expected only kept terminal metadata after reload/prune, got %v", got)
 	}
 }

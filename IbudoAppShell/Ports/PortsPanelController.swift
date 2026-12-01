@@ -56,11 +56,11 @@ public final class PortsPanelController {
     snapshot = result
   }
 
-  public func setActive(_ active: Bool) {
+  public func setActive(_ active: Bool, preservingSnapshot: Bool = false) {
     isActive = active
     if !active {
       revision += 1
-      snapshot = LocalPortSnapshot(status: .unavailable)
+      if !preservingSnapshot { snapshot = LocalPortSnapshot(status: .unavailable) }
       isRefreshing = false
       actionMessage = nil
     }

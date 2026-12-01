@@ -88,7 +88,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
       ?? (sshTerminalContext?.titleMetadata.programTitle).map(ShellTitleFormatter.displayTitle)
       ?? filePreviewDefaultTitle
       ?? changesDefaultTitle
-      ?? fallbackTitle
+      ?? (kind.isTerminalLike ? ShellTitleFormatter.displayTitle(fallbackTitle) : fallbackTitle)
   }
 
   private var filePreviewDefaultTitle: String? {

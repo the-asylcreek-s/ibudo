@@ -81,11 +81,14 @@ final class ForwardedWorkspacePanels {
   }
 
   func setActive(_ active: Bool) {
-    guard self.active != active else { return }
+    let preservingSnapshot = !active && graph?.servicesAvailable == true
+    // An already hidden graph can still be suspended or retired.
+    guard self.active != active || (!active && !preservingSnapshot) else { return }
     self.active = active
     generation += 1
-    ports.setActive(active && supports(Self.portsMethods))
-    activity.setActive(active && supports(Self.activityMethods))
+    ports.setActive(active && supports(Self.portsMethods), preservingSnapshot: preservingSnapshot)
+    activity.setActive(
+      active && supports(Self.activityMethods), preservingSnapshot: preservingSnapshot)
     if active {
       if supports(Self.snippetsMethods) {
         snippets.refresh()
@@ -98,9 +101,9 @@ final class ForwardedWorkspacePanels {
         profiles.refresh()
       }
     } else {
-      snippets.stopObserving()
+      snippets.stopObserving(preservingSnapshot: preservingSnapshot)
       snippetEditor.clear()
-      profiles.cancelLoads()
+      profiles.cancelLoads(preservingSnapshot: preservingSnapshot)
       profileObservation = nil
       profileState.invalidatePresentation()
     }

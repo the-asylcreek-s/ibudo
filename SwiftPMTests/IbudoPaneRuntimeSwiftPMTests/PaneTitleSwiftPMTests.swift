@@ -19,6 +19,20 @@ struct PaneTitleSwiftPMTests {
     #expect(ShellTitleFormatter.displayTitle(raw) == shown)
   }
 
+  @Test func restoredFallbackShowsOnlyTheFolderUntilTheTerminalTitles() {
+    let terminal = PaneContentRecord(
+      id: "pane-1", displayIndex: 1, kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/tmp"),
+      fallbackTitle: "asyl@asyl:~/Documents/ibudo")
+    let ssh = PaneContentRecord(
+      id: "pane-2", displayIndex: 2, kind: .sshTerminal, fallbackTitle: "coder@gate-site:~/app")
+    let preview = PaneContentRecord(
+      id: "pane-3", displayIndex: 3, kind: .filePreview, fallbackTitle: "a@b:~/c")
+    #expect(terminal.effectiveTitle == "ibudo")
+    #expect(ssh.effectiveTitle == "app")
+    #expect(preview.effectiveTitle == "a@b:~/c")
+  }
+
   @Test func windowNameFollowsFocusedPaneUntilRenamed() {
     let pane = PaneContentRecord(
       id: "pane-1", displayIndex: 1, kind: .terminal,

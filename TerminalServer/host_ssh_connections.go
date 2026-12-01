@@ -156,6 +156,7 @@ func (s *server) applySSHConnectionMethodLocked(method string, ref managedTermin
 		}
 		if method == "ssh.close" {
 			c.snapshot.Closed = true
+			delete(s.terminalMetadata, c.snapshot.Resource.TerminalID)
 			if t := s.terminals[c.snapshot.Resource.TerminalID]; t != nil {
 				delete(s.terminals, t.id)
 				t.mu.Lock()
@@ -347,10 +348,14 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	}
 	s.managedLedger[terminalID] = snapshot
 	if current != nil {
+		if report, ok := s.terminalMetadata[current.snapshot.Resource.TerminalID]; ok {
+			s.terminalMetadata[terminalID] = report
+		}
 		current.snapshot.Closed = true
 	}
 	if err := s.remember(terminalID); err != nil {
 		delete(s.managedLedger, terminalID)
+		delete(s.terminalMetadata, terminalID)
 		if current != nil {
 			current.snapshot.Closed = false
 		}

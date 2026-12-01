@@ -141,11 +141,12 @@ public final class ActivityDiagnosticsPanelController {
     }
   }
 
-  public func setActive(_ active: Bool) {
+  public func setActive(_ active: Bool, preservingSnapshot: Bool = false) {
     isActive = active
     if !active {
       deactivate()
       healthRevision += 1
+      guard !preservingSnapshot else { return }
       ownerHealth = .unknown
       events = []
       eventsError = nil

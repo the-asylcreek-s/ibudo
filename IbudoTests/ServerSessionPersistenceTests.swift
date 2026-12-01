@@ -553,6 +553,7 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var waitingForSubmit: CheckedContinuation<Void, Never>?
   private var firstSubmit: CheckedContinuation<Void, Never>?
   private var snippetTitle: String?
+  private var panelProfile: SSHProfile?
   private(set) var snippetWrites: [String] = []
   private(set) var profileCreates: [String] = []
   private var snippetObservationStarted = false
@@ -635,6 +636,8 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     if let reply { publishLayout(reply) }
   }
 
+  func setPanelProfile(_ profile: SSHProfile) { panelProfile = profile }
+
   private func cancelWait(_ requestID: String) {
     guard let waiter = waiters.removeValue(forKey: requestID) else { return }
     didCancelWait = true
@@ -680,6 +683,29 @@ actor SessionPersistenceTransport: ServerServiceTransport {
       XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
     }
     switch operation {
+    case "activity.health":
+      return try envelopeReply(requestID, result: [
+        "failures": 0, "pending": 0, "dropped": 0, "traceFailures": 0,
+      ])
+    case "activity.history":
+      return try envelopeReply(requestID, result: [
+        "events": [[
+          "id": "owner-event", "occurredAt": "2026-12-01T12:00:00Z",
+          "category": "system", "eventType": "test", "severity": "info", "status": "succeeded",
+          "summary": "Owner event", "attentionState": "unread", "metadata": [:],
+          "context": ["paneKind": "unknown", "scopeType": "unknown"],
+        ]],
+        "nextOffset": 1, "hasMore": false,
+      ])
+    case "ports.scan":
+      let listeners = LocalPortProcessResult.success(
+        stdout: Data("p123\ncnode\ntIPv4\nn127.0.0.1:43210\n".utf8))
+      let processes = LocalPortProcessResult.success(
+        stdout: Data("123 /usr/bin/node node server.js\n".utf8))
+      return try envelopeReply(requestID, result: [
+        "listeners": JSONSerialization.jsonObject(with: JSONEncoder().encode(listeners)),
+        "processes": JSONSerialization.jsonObject(with: JSONEncoder().encode(processes)),
+      ])
     case "server.info":
       if !serverInfoFailures.isEmpty { throw serverInfoFailures.removeFirst() }
       var info: [String: Any] = [
@@ -733,7 +759,10 @@ actor SessionPersistenceTransport: ServerServiceTransport {
     case "ssh.exchange.submit":
       switch exchange.method {
       case "ssh.profiles.list":
-        exchange.output = Data()
+        if let panelProfile {
+          exchange.output = try JSONEncoder().encode(SSHProfileReadResult.valid(panelProfile))
+          exchange.output.append(10)
+        }
       case "ssh.profiles.create":
         struct Reply: Encodable {
           let outcome = "succeeded"

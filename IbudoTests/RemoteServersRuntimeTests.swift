@@ -447,6 +447,8 @@ final class RemoteServersRuntimeTests: XCTestCase {
     ])
     assertSuccess(
       try await local.actionDispatcher.dispatchAsync(edit, context: remote.actionContext()))
+    XCTAssertEqual(local.snippetsLoadState, .idle)
+    XCTAssertFalse(local.snippets.isEmpty)
     try await waitUntil { local.snippets.map(\.title) == ["Edited remote"] }
     await localTransport.resumeFirstSubmit()
     await localTransport.waitForSnippetObservation()
