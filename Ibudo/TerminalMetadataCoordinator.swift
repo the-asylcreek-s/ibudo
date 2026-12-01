@@ -72,6 +72,7 @@ final class TerminalMetadataCoordinator {
   private var notificationRows: [ActivityEventDraft] = []
   private var unreadNotifications: [PaneContentID: ActivityEventDraft] = [:]
   private var acknowledgingNotifications: Set<String> = []
+  private var failedNotificationAcknowledgements: Set<String> = []
   private var retryNotificationRows: (() -> Void)?
   private var notificationObservation: Task<Void, Never>?
   private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
@@ -390,7 +391,11 @@ final class TerminalMetadataCoordinator {
             self?.notificationRows = records.map(\.draft).filter {
               $0.eventType == "terminal.notification" && $0.metadata["producer_kind"] == .string("server")
             }
-            self?.retryPendingNotifications()
+            if let self {
+              failedNotificationAcknowledgements.formIntersection(
+                notificationRows.lazy.filter { $0.attentionState == .unread }.map(\.id))
+              retryPendingNotifications()
+            }
           }
         } catch {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -403,8 +408,15 @@ final class TerminalMetadataCoordinator {
     guard let paneID = notification.context.paneID,
       acknowledgingNotifications.insert(notification.id).inserted else { return }
     Task { [weak self] in
-      defer { self?.acknowledgingNotifications.remove(notification.id) }
-      try? await service.acknowledgeTerminalNotifications(paneID: paneID, throughID: notification.id)
+      do {
+        try await service.acknowledgeTerminalNotifications(paneID: paneID, throughID: notification.id)
+        self?.acknowledgingNotifications.remove(notification.id)
+      } catch {
+        guard let self else { return }
+        acknowledgingNotifications.remove(notification.id)
+        failedNotificationAcknowledgements.insert(notification.id)
+        retryPendingNotifications()
+      }
     }
   }
 
@@ -425,7 +437,8 @@ final class TerminalMetadataCoordinator {
       let unreadCount: Int
       if isDisplayed, terminalRuntimeRegistry.focusedPaneID == pane.id, isSelected(pane.store),
         pane.store.selectedTabID == pane.tab.id,
-        let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) })
+        let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) }),
+        !failedNotificationAcknowledgements.contains(unread[through].id)
       {
         acknowledge(unread[through], using: service)
         unreadCount = through

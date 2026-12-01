@@ -474,6 +474,35 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertFalse(rows.contains { $0.draft.eventType == "terminal.notification" })
   }
 
+  func testFailedAutomaticNotificationAcknowledgementRestoresBadge() async throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in }, defaultTerminalCWD: "/tmp/ibudo-metadata",
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingMetadataTerminalRuntimeAdapter() })
+    let pane = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id)
+    let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows(), serverID: "local")
+    await owner.refuseNotificationAcknowledgements()
+    runtime.restoreSelectedSessionFocus()
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, pane)
+    let coordinator = runtime.terminalMetadataCoordinator
+    coordinator.observeNotifications(
+      service: ServerActivityService(client: .init(transport: owner), owner: owner.identity),
+      ownerID: owner.identity.serverID, workspaceStore: runtime.workspaceStore,
+      surfaces: runtime.bonsplitWorkspaceTabSurfaceRegistry, isDisplayed: { true })
+    defer { coordinator.stopObservingNotifications() }
+    try await waitForActivity(owner, 1)
+    await owner.addNotification("unread", terminal: pane.rawValue, active: true)
+    for _ in 0..<100 {
+      if coordinator.unreadNotificationCount(for: pane) == 1 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
+    coordinator.retryPendingNotifications()
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
+    let attempts = await owner.methods.filter { $0 == "activity.acknowledge_terminal_notifications" }
+    XCTAssertEqual(attempts.count, 1)
+  }
+
   func testForwardedNotificationWaitsForOwnerLayout() async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, advertisesActivity: true)

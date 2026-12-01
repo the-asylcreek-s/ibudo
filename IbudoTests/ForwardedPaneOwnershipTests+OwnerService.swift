@@ -195,6 +195,9 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func invalidateActivity() { activityRevision += 1 }
 
+  private var rejectNotificationAcknowledgements = false
+  func refuseNotificationAcknowledgements() { rejectNotificationAcknowledgements = true }
+
   func addNotification(
     _ id: String, terminal: String, active: Bool? = nil, body: String = "Finished"
   ) {
@@ -219,6 +222,7 @@ actor OwnerPaneService: ServerServiceTransport {
     methods.append(method)
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
     if method == "activity.acknowledge_terminal_notifications" {
+      if rejectNotificationAcknowledgements { throw ServerServiceError.disconnected }
       XCTAssertEqual(call["identity"] as? [String: String],
         ["serverID": identity.serverID, "epoch": identity.epoch])
       let pane = try XCTUnwrap(payload["paneID"] as? String)
