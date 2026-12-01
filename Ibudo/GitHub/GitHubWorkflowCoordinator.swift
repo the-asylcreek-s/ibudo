@@ -19,7 +19,6 @@ final class GitHubWorkflowCoordinator {
   let resolveRepository: ResolveRepository
   let resolvePublishedHead: ResolvePublishedHead
   let observeCreateHead: ObserveCreateHead
-  let resolveCreateRemotes: ResolveCreateRemotes
   let resolveMergeAuthority: ResolveMergeAuthority
   private let reconcileUnresolved: ReconcileUnresolved?
   let ownerMutation: GitHubOwnerMutationWorkflow?
@@ -51,10 +50,8 @@ final class GitHubWorkflowCoordinator {
   var listLoadStarts: [GitRepositoryID: [ListLoadKey: Date]] = [:]
   /// Targets whose Sync or workspace refresh already loads the shown list.
   var refreshingTargetIDs: Set<String> = []
-  var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
   var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
     [:]
-  var branchDivergence: [WorkspaceTabID: (ahead: Int, behind: Int)] = [:]
 
   struct ActiveRead {
     let cancel: @MainActor () -> Void
@@ -86,7 +83,6 @@ final class GitHubWorkflowCoordinator {
       try await GitHubService().createHeadObservation(
         repository: $0.remote.repositoryID, fullRef: $0.headFullRef)
     },
-    resolveCreateRemotes: @escaping ResolveCreateRemotes = { _, _, _ in [:] },
     resolveMergeAuthority: @escaping ResolveMergeAuthority = { _, _ in
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     },
@@ -106,7 +102,6 @@ final class GitHubWorkflowCoordinator {
     self.resolveRepository = resolveRepository
     self.resolvePublishedHead = resolvePublishedHead
     self.observeCreateHead = observeCreateHead
-    self.resolveCreateRemotes = resolveCreateRemotes
     self.resolveMergeAuthority = resolveMergeAuthority
     self.reconcileUnresolved = reconcileUnresolved
     self.ownerMutation = ownerMutation

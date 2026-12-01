@@ -34,7 +34,6 @@ extension GitHubWorkflowCoordinator {
     refreshingTargetIDs.insert(targetID)
     defer { refreshingTargetIDs.remove(targetID) }
     mergeAuthorities[target.localRepositoryID] = [:]
-    createPresentationOptions[target.localRepositoryID] = [:]
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
@@ -103,9 +102,6 @@ extension GitHubWorkflowCoordinator {
           binding: binding, selection: selection)
       }
       accessFailures.removeValue(forKey: target.localRepositoryID)
-      await captureCreatePresentationState(
-        targetID: targetID, target: refreshedTarget,
-        repositoryID: binding.repositoryID)
       await reproject(targetID: targetID)
       guard isCurrentRepositoryTarget(targetID, target: refreshedTarget) else {
         finishActivity(
