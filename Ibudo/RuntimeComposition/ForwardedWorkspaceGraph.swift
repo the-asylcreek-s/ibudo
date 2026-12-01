@@ -257,6 +257,7 @@ final class ForwardedWorkspaceGraph {
     actionRegistry = try ActionRegistry(descriptors: [])
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self, trace: trace)
     bindManagedSSH()
+    bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
       isCurrent: { [weak self] pane in
@@ -797,6 +798,7 @@ final class ForwardedWorkspaceGraph {
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
     surfaceRegistry.register(surface, for: tabID)
+    restoreForwardedPasteLoading(in: tab, surface: surface)
     surface.setActive(true)
     surface.setKeyboardFocusedPaneContentID(
       composerFocus?.tabID == tabID ? nil : focus.paneID(in: tabID))

@@ -71,6 +71,45 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(methods.contains("ssh.reconnect"))
   }
 
+  func testForwardedImagePasteShowsLoadingUntilEveryOperationFinishes() async throws {
+    let (_, graph) = try await makeRuntime()
+    let paneID: PaneContentID = "files-terminal"
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(surface.tabID(for: paneID))
+    let paste = graph.terminalRuntimeRegistry.imagePasteCoordinator
+    let origin = SSHImagePasteOrigin(
+      paneContentID: paneID, processGeneration: .init(), workspaceTabID: nil, windowID: nil)
+    var release: [Int: CheckedContinuation<[String], any Error>] = [:]
+    var delivered: [String] = []
+    func enqueue(_ id: Int) {
+      paste.enqueue(.init(
+        origin: origin, byteCount: 1, fileCount: 1, clipboardMetadata: nil,
+        upload: { _ in try await withCheckedThrowingContinuation { release[id] = $0 } },
+        cleanup: { _ in true }, isCurrent: { true },
+        deliver: { delivered.append($0); return true }))
+    }
+    defer {
+      for continuation in release.values { continuation.resume(throwing: CancellationError()) }
+    }
+    enqueue(1)
+    enqueue(2)
+    XCTAssertEqual(surface.controller.tab(tab)?.isLoading, true)
+    try await waitForFiles { release[1] != nil }
+    release.removeValue(forKey: 1)?.resume(returning: ["/owner/image.png"])
+    try await waitForFiles { release[2] != nil }
+    XCTAssertEqual(delivered, ["/owner/image.png"])
+    XCTAssertEqual(surface.controller.tab(tab)?.isLoading, true)
+    release.removeValue(forKey: 2)?.resume(throwing: SSHImagePasteError.deliveryFailed)
+    try await waitForFiles { surface.controller.tab(tab)?.isLoading == false }
+    enqueue(3)
+    try await waitForFiles { release[3] != nil }
+    XCTAssertEqual(surface.controller.tab(tab)?.isLoading, true)
+    paste.cancel(paneID)
+    release.removeValue(forKey: 3)?.resume(returning: ["/owner/cancelled.png"])
+    try await waitForFiles { surface.controller.tab(tab)?.isLoading == false }
+    XCTAssertEqual(delivered, ["/owner/image.png"])
+  }
+
   func testForwardedFilesUploadUsesManagedOwnerPaneAndFolder() async throws {
     let (owner, _, _) = try nestedToolOwner(reportsCWD: true)
     let (_, graph) = try await makeRuntime(

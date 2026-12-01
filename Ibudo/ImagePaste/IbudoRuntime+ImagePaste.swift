@@ -2,6 +2,7 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
 extension IbudoRuntime {
@@ -85,5 +86,22 @@ extension IbudoRuntime {
       imagePasteOwner?.presentation.activityEvent[String(window.windowNumber)] = ImagePasteActivityRequest(eventID: eventID)
     }
     return true
+  }
+}
+
+
+extension ForwardedWorkspaceGraph {
+  func bindForwardedPasteLoading() {
+    terminalRuntimeRegistry.bindImagePasteLoadingObserver { [weak self] pane, loading in
+      guard let self, let tab = workspaceStore.workspace(containingPaneContentID: pane)?.workspaceTabID
+      else { return }
+      surfaceRegistry.surface(for: tab)?.setPaneContentLoading(pane, isLoading: loading)
+    }
+  }
+
+  func restoreForwardedPasteLoading(in tab: WorkspaceTabRecord, surface: BonsplitWorkspaceTabSurface) {
+    for pane in tab.paneContents where terminalRuntimeRegistry.isImagePasteLoading(for: pane.id) {
+      surface.setPaneContentLoading(pane.id, isLoading: true)
+    }
   }
 }
