@@ -41,7 +41,7 @@ final class ForwardedToolsRuntime {
         let snapshot, snapshot.method == "tool.snapshot",
         snapshot.address.paneContentID == terminalID,
         snapshot.address.remoteCapabilitySessionID == incarnation,
-        snapshot.address.connectionGeneration == epoch, let expiresInMs, expiresInMs > 0
+        snapshot.address.connectionGeneration == epoch, let expiresInMs, expiresInMs >= 0
       else { return nil }
       return .init(
         address: snapshot.address, revision: snapshot.revision,
@@ -322,14 +322,22 @@ final class ForwardedToolsRuntime {
       reconcile()
       return false
     }
-    let read = try? await read(binding.target)
+    // A failed poll has no new observation. Keep the previous deadline.
+    let read: RemoteToolProviderSnapshot?
+    do {
+      read = try await self.read(binding.target)
+    } catch {
+      read = observation
+    }
     guard !Task.isCancelled, self.binding == binding, activeTarget() == binding.target else {
       reconcile()
       return false
     }
     let now = Date()
-    let old = observation.flatMap { $0.isFresh(at: now) ? $0 : nil }
-    let new = read.flatMap { $0.isFresh(at: now) ? $0 : nil }
+    let old = liveObservation
+    let new = read.flatMap {
+      $0.address.connectionGeneration == ownerIdentity?.epoch && $0.isFresh(at: now) ? $0 : nil
+    }
     let expired = observation != nil && old == nil
     observation = new
     if expired || RemoteToolPaletteContext.rowsChanged(previous: old, current: new) {
@@ -354,7 +362,10 @@ final class ForwardedToolsRuntime {
       method: "tools.read", payload: ReadRequest(terminalID: target.paneID.rawValue),
       identity: identity, returning: Read.self
     ).value
-    return read.provider(for: target.paneID, epoch: identity.epoch, requestedAt: requestedAt)
+    if read.terminalID == target.paneID.rawValue && read.state == "unavailable" { return nil }
+    guard let provider = read.provider(for: target.paneID, epoch: identity.epoch, requestedAt: requestedAt)
+    else { throw ServerServiceError.invalidResponse }
+    return provider
   }
 
   private func scope(_ binding: Binding, address: RemoteToolSessionAddress) -> [String: ActionPayload] {

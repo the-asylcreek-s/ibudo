@@ -64,6 +64,10 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(fileRow.kind, .file)
     XCTAssertEqual(fileRow.primaryAction.actionID, RemoteToolActions.openNvim)
     XCTAssertTrue(fileRow.secondaryActions.contains { $0.actionID == "file_preview.open" })
+    palette.updateQuery("LocalNeedle.swift")
+    XCTAssertEqual(palette.selectedRow?.id, fileRow.id)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.id, fileRow.id)
     palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     let actions = await server.toolActions
@@ -71,6 +75,44 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(actions.map(\.absoluteRemotePath), [file.path])
     XCTAssertEqual(actions.map(\.openMode), [.currentWindow])
     palette.close()
+  }
+
+  func testToolReadDisconnectKeepsRegistrationUntilExpiry() async throws {
+    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 2_500)
+    XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    }
+    let failures = await server.failedToolReads
+    XCTAssertGreaterThanOrEqual(failures, 1)
+  }
+
+  func testAuthoritativeToolUnavailabilityClearsFreshRegistration() async throws {
+    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 15_000)
+    XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
+    await server.removeTools(for: "files-terminal")
+    await server.setToolReadsDisconnected(false)
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    }
+  }
+
+  private func showToolsBeforeDisconnect(ttl: Int) async throws -> (FilesOwnerFixture, ForwardedWorkspaceGraph) {
+    let server = try hostToolOwner()
+    await server.setToolExpiryFixture(ttl: ttl, unixMillis: 1)
+    await server.publishTools(hostToolSnapshot())
+    let (viewer, graph) = try await makeRuntime(
+      owner: server, methods: ["tools.read", "tools.action"])
+    try await waitForHostToolRow("tool-buffer", local: viewer, graph: graph)
+    await server.setToolReadsDisconnected(true)
+    for _ in 0..<150 {
+      if await server.failedToolReads > 0 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let failures = await server.failedToolReads
+    XCTAssertGreaterThan(failures, 0)
+    await Task.yield()
+    return (server, graph)
   }
 
   func testOrdinaryToolExpiryUsesMonotonicTimeUnderClockSkew() async throws {

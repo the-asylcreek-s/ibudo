@@ -399,8 +399,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         finalSections = materialized
         searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
           $0.kind == .gitBranch
-            || ($0.kind == .file && $0.primaryAction.actionID != RemoteToolActions.openNvim
-              && !searchesSSH)
+            || (!searchesSSH && RootSearchEngine.isIndexedFileRow($0))
         }
       } else {
         outcome = "discarded"

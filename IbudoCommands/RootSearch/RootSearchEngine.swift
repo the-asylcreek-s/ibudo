@@ -61,11 +61,15 @@ public struct RootSearchEngine: Sendable {
       }
     ).union(separatelyRankedFiles.compactMap(fileResultPath))
     return rows.filter { row in
-      guard row.primaryAction.actionID == RemoteToolActions.openNvim, fileResultPath(row) == nil,
+      guard row.primaryAction.actionID == RemoteToolActions.openNvim, !isIndexedFileRow(row),
         case .string(let path) = row.primaryAction.payload?["remote_path"]
       else { return true }
       return !filePaths.contains(comparablePath(path))
     }
+  }
+
+  public static func isIndexedFileRow(_ row: RootSearchRow) -> Bool {
+    fileResultPath(row) != nil
   }
 
   private static func fileResultPath(_ row: RootSearchRow) -> String? {

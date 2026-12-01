@@ -44,6 +44,17 @@ actor FilesOwnerFixture: ServerServiceTransport {
     ]
   }
 
+  private var toolReadsDisconnected = false
+  private(set) var failedToolReads = 0
+
+  func setToolReadsDisconnected(_ disconnected: Bool) {
+    toolReadsDisconnected = disconnected
+  }
+
+  func removeTools(for paneID: String) {
+    toolSnapshots.removeValue(forKey: paneID)
+  }
+
   private var toolExpiryFixture: (ttl: Int, unixMillis: Int64)?
   private var toolReplyEpoch: String?
   private var refusedToolPath: String?
@@ -309,6 +320,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let result: [String: Any]
     switch method {
     case "tools.read":
+      if toolReadsDisconnected {
+        failedToolReads += 1
+        throw ServerServiceError.disconnected
+      }
       if let snapshot = toolSnapshots[terminal] {
         result = [
           "terminalID": terminal, "state": "available",
