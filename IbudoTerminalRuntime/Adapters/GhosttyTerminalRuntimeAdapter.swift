@@ -149,10 +149,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         overrides: launchEnvironment
       ) : [:]
     let viewerCWD = local ? request.requestedCWD : nil
+    let launchCWD = request.workspaceID == nil ? (local ? viewerCWD : request.remoteCWD) : request.requestedCWD
     let localServerSession = LocalServerTerminalSession(
       serverConnection: serverConnection,
       terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
-      cwd: managedResource == nil ? (local ? viewerCWD : request.remoteCWD) : nil,
+      cwd: managedResource == nil ? launchCWD : nil,
       environment: serverEnvironment,
       managedResource: managedResource.map {
         .init(connectionID: $0.connectionID, generation: $0.generation)

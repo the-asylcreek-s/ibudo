@@ -26,6 +26,17 @@ def present(value)
   value && !value.empty?
 end
 
+def discover_control_socket(namespace)
+  return nil unless present(namespace) && namespace != "." && namespace != ".." &&
+    !namespace.include?("/") && !namespace.include?("\0")
+
+  record = JSON.parse(File.read("/tmp/ibudo-#{Process.uid}/#{namespace}/endpoint.json"))
+  socket = record["socket_path"] if record.is_a?(Hash)
+  socket if socket.is_a?(String) && socket.start_with?("/")
+rescue SystemCallError, JSON::ParserError
+  nil
+end
+
 def bounded(value, limit = 512)
   return nil unless present(value)
   return nil if value.bytesize > limit
@@ -429,6 +440,11 @@ rescue StandardError
 end
 
 command = ARGV[0] || "register"
+if command == "discovery-socket"
+  socket = discover_control_socket(ARGV[1])
+  puts(socket) if socket
+  exit(socket ? 0 : 1)
+end
 if command == "identity"
   identity = ARGV[1] == "--pane" && ARGV.length == 3 ? pane_binding_identity(ARGV[2]) : nil
   puts(JSON.generate(identity)) if identity
@@ -438,6 +454,7 @@ kind = lifecycle_kind(command)
 exit 0 unless kind
 
 socket_path = ENV["IBUDO_SOCKET_PATH"]
+socket_path = discover_control_socket(ENV["IBUDO_NAMESPACE"]) unless present(socket_path)
 app_boot_id = ENV["IBUDO_APP_BOOT_ID"]
 workspace_id = ENV["IBUDO_WORKSPACE_ID"]
 workspace_tab_id = ENV["IBUDO_WORKSPACE_TAB_ID"]

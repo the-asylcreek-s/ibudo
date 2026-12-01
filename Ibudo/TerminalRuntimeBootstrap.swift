@@ -430,7 +430,8 @@ public final class TerminalRuntimeBootstrap {
     isRestoredLaunch: Bool
   ) {
     let environment = isForwarded ? [:] : terminalEnvironment(for: paneContent, in: workspaceTabID)
-    let requestedCWD = isForwarded
+    let workspaceID = workspaceIDProvider?(workspaceTabID)
+    let requestedCWD = isForwarded || workspaceID != nil
       ? paneContent.terminalContext?.effectiveCWD ?? defaultTerminalCWD
       : terminalCWD(for: paneContent, in: workspaceTabID)
     let remoteCWD = isForwarded && requestedCWD != defaultTerminalCWD ? requestedCWD : nil
@@ -447,7 +448,7 @@ public final class TerminalRuntimeBootstrap {
         effectiveConfiguration: configResolver?(
           paneContent, environment, configurationProvider?() ?? configuration),
         remoteCWD: remoteCWD,
-        workspaceID: workspaceIDProvider?(workspaceTabID),
+        workspaceID: workspaceID,
         environmentOverrides: isRestoredLaunch ? [:] : paneContent.terminalContext?.environmentOverrides ?? [:]
       )
     )

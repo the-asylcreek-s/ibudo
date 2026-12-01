@@ -50,6 +50,21 @@ local function decode(value)
   return vim.fn.json_decode(value)
 end
 
+local function discover_control_socket()
+  local namespace = vim.env.IBUDO_NAMESPACE
+  if not namespace or namespace == "" or namespace == "." or namespace == ".." or namespace:find("/", 1, true) then
+    return nil
+  end
+  local path = string.format("/tmp/ibudo-%d/%s/endpoint.json", uv.getuid(), namespace)
+  local ok, record = pcall(function()
+    return decode(table.concat(vim.fn.readfile(path), "\n"))
+  end)
+  local socket = ok and type(record) == "table" and record.socket_path
+  if type(socket) == "string" and socket:sub(1, 1) == "/" then
+    return socket
+  end
+end
+
 local function has_prefix(value, prefix)
   return type(value) == "string" and value:sub(1, #prefix) == prefix
 end
@@ -113,6 +128,10 @@ end
 local function route_value(route, key)
   if route then
     return route[key]
+  end
+  if key == "socket_path" then
+    local socket = state.socket_path
+    return socket and socket ~= "" and socket or discover_control_socket()
   end
   return state[key]
 end
@@ -866,7 +885,7 @@ local function capture_comment_transport()
   local route = {}
   for _, key in ipairs({ "socket_path", "app_boot_id", "workspace_id", "workspace_tab_id", "pane_id",
     "route_revision" }) do
-    route[key] = state[key]
+    route[key] = route_value(nil, key)
   end
   route.deliver_stale_response = true
   local envelope = action_request("tool.nvim.add_comment", {})

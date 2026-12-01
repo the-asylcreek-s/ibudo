@@ -37,7 +37,26 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertEqual(result, expected)
   }
 
-  func testInvalidInheritedCWDUsesDefaultBeforeLaunchAndRecordsRedactedWarning() throws {
+  func testWorkspaceLaunchSendsSameUnreadableCWDFromEitherView() throws {
+    let cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(
+      at: cwd, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o100])
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cwd.path)
+      try? FileManager.default.removeItem(at: cwd)
+    }
+    for isForwarded in [false, true] {
+      let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+      let bootstrap = TerminalRuntimeBootstrap(
+        registry: TerminalRuntimeRegistry(adapter: adapter), defaultTerminalCWD: "/fallback",
+        isForwarded: isForwarded)
+      bootstrap.workspaceIDProvider = { _ in "workspace" }
+      bootstrap.prepare(Self.restoredPane(id: "pane", displayIndex: 1, requestedCWD: cwd.path), in: "tab")
+      XCTAssertEqual(adapter.prepareRequests.first?.requestedCWD, cwd.path)
+    }
+  }
+
+  func testWorkspaceLaunchLeavesInheritedCWDValidationToServer() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let lines = RuntimeTraceLineSink()
     let defaultCWD = try Self.temporaryDirectory()
@@ -67,16 +86,8 @@ extension TerminalRuntimeBootstrapTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
     XCTAssertEqual(adapter.prepareRequests.last?.paneContentID, "pane-2")
-    XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, defaultCWD.path)
-
-    let warning = try XCTUnwrap(lines.record(named: "terminal.cwd.invalid_fallback"))
-    let attributes = try XCTUnwrap(warning["attributes"] as? [String: Any])
-    XCTAssertEqual(attributes["workspace_tab_id"] as? String, "tab-2")
-    XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-2")
-    XCTAssertEqual(attributes["diagnostic.code"] as? String, "invalid_inherited_cwd")
-    XCTAssertNil(attributes["requested_cwd"])
-    XCTAssertNil(attributes["environment"])
-    XCTAssertFalse(String(describing: warning).contains("GITHUB_TOKEN=secret"))
+    XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, invalidCWD)
+    XCTAssertNil(try lines.record(named: "terminal.cwd.invalid_fallback"))
   }
 
   func testTerminalRuntimeTracesIncludeStableIDsAndSanitizedCWD() throws {

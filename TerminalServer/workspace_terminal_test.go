@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -144,5 +145,42 @@ func testWorkspaceNeovimViews(t *testing.T, ownerPublished bool) {
 				t.Fatal("expected positive remaining registration lifetime")
 			}
 		})
+	}
+}
+
+func TestWorkspaceTerminalUsesServerNamespaceWithoutOwnerSocket(t *testing.T) {
+	s := &server{dir: filepath.Join(t.TempDir(), "IbudoDebug", "server")}
+	t.Setenv("IBUDO_NAMESPACE", "Ibudo")
+	for _, hostDefaults := range []bool{true, false} {
+		cmd, err := s.prepareTerminalLaunch(&request{
+			HostDefaults: hostDefaults, TerminalID: "pane",
+			PaneIdentity: &workspacePaneIdentity{WorkspaceID: "workspace", WorkspaceTabID: "tab", PaneID: "pane"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(cmd.Env, "IBUDO_NAMESPACE=IbudoDebug") {
+			t.Errorf("hostDefaults=%t: expected the server namespace", hostDefaults)
+		}
+	}
+}
+
+func TestWorkspaceTerminalFallsBackFromUnreadableSearchableCWD(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root bypasses the directory permissions")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := filepath.Join(home, "searchable")
+	if err := os.Mkdir(cwd, 0100); err != nil {
+		t.Fatal(err)
+	}
+	s := testServer(t)
+	cmd, err := s.prepareTerminalLaunch(&request{HostDefaults: true, CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != home {
+		t.Fatalf("launch cwd = %q, want server home %q", cmd.Dir, home)
 	}
 }

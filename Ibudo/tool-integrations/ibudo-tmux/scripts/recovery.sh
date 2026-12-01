@@ -178,6 +178,10 @@ process_environment_get() {
 
 current_client_route() {
   current_ibudo_socket="$(process_environment_get "$current_client_pid" IBUDO_SOCKET_PATH)"
+  if [ -z "$current_ibudo_socket" ]; then
+    client_namespace="$(process_environment_get "$current_client_pid" IBUDO_NAMESPACE)"
+    current_ibudo_socket="$("$plugin_root/bin/ibudo-tmux" discovery-socket "$client_namespace")" || return 1
+  fi
   current_app_boot_id="$(process_environment_get "$current_client_pid" IBUDO_APP_BOOT_ID)"
   current_workspace_id="$(process_environment_get "$current_client_pid" IBUDO_WORKSPACE_ID)"
   current_workspace_tab_id="$(process_environment_get "$current_client_pid" IBUDO_WORKSPACE_TAB_ID)"

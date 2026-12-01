@@ -34,13 +34,15 @@ detaches the viewer; it does not terminate the shell.
   `LANG` to the serving Mac's `AppleLocale` as an installed UTF-8 locale, with
   `en_US.UTF-8` as the fallback. The server resolves this default once per process.
   The shell starts in that home unless `cwd` is an absolute path to an
-  existing directory on the server. This flag can be combined with `recreate`.
+  existing directory the server can read and search. This flag can be combined with `recreate`.
   Both app views use this flag for ordinary workspace terminals. They supply
   `paneIdentity` with `workspaceID`, `workspaceTabID`, `paneID` equal to
   `terminalID`, and a nonnegative `paneIndex`. The server sets the corresponding
   `IBUDO_*` variables and sets `IBUDO_APP_BOOT_ID` to the server instance identifier
-  reported by `hello.serverID`. It sets `IBUDO_SOCKET_PATH` only when the owner-published
-  control socket exists. It provisions the owner tool helper independently.
+  reported by `hello.serverID`. Ordinary launches also carry `IBUDO_NAMESPACE`
+  for the serving installation. When the owner-published control socket exists,
+  the server also sets `IBUDO_SOCKET_PATH`. Otherwise, clients can discover the
+  endpoint in the same namespace when they need it. It provisions the owner tool helper independently.
   For initial workspace launches, `environmentOverrides` merges into the
   inherited environment before policy and server identity are applied. These
   overrides are transient and are never written to the ledger or layout.
