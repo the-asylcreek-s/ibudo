@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 
@@ -71,9 +72,21 @@ extension CommandRoutingLaunchBootstrap {
       let focusTabActionContextProvider = FocusTabActionContextProvider()
       let registry = try ActionRegistry.builtIns(
         shellActions: foundation.shellActions,
-        remoteToolDescriptors: RemoteToolActions.descriptors {
-          [registry = terminal.registryAssembly.registry] action in
-          try await registry.performRemoteToolAction(action)
+        remoteToolDescriptors: RemoteToolActions.descriptors(
+          paneKinds: [.terminal, .sshTerminal],
+          scopeFields: Dictionary(uniqueKeysWithValues: ForwardedToolsRuntime.scopeFields.map {
+            ($0, ActionPayloadField(.string, required: false))
+          })
+        ) { [reference = foundation.runtimeReference, registry = terminal.registryAssembly.registry]
+          request, action in
+          if request.payload["tool_binding_id"] != nil {
+            guard let tools = reference.runtime?.ordinaryTerminalTools else {
+              throw RemoteToolBridgeError.unavailable
+            }
+            try await tools.perform(request, action: action)
+          } else {
+            try await registry.performRemoteToolAction(action)
+          }
         },
         workspaceActions: makeWorkspaceActions(),
         workspaceTabActions: makeWorkspaceTabActions(),
@@ -242,6 +255,7 @@ extension CommandRoutingLaunchBootstrap {
             refreshingCommandPaletteContext: true
           )
         },
+        commentObserver: { runtimeReference.runtime?.composerCommentObserver },
         claimComposerFocus: { tabID, context, reason in
           guard let runtime = runtimeReference.runtime else {
             return nil
@@ -541,12 +555,13 @@ extension CommandRoutingLaunchBootstrap {
   static let forwardedManagedSSHMethods = ServerSessionService.methods
     .union(ForwardedWorkspacePanels.sshExchangeMethods)
     .union([
-      "ssh.profiles.read", "ssh.connections.read", "ssh.connections.operation", "ssh.tools.read",
+      "ssh.profiles.read", "ssh.connections.list", "changes.wait", "ssh.tools.read",
     ])
 
   static func forwardedPaneMethods(for actionID: ActionID) -> Set<String> {
     if actionID == "ssh.connect_profile" { return forwardedManagedSSHMethods.union(["ssh.connect"]) }
     if actionID.rawValue.hasPrefix("browser.") { return forwardedBrowserMethods }
+    if actionID.rawValue.hasPrefix("composer.") { return ServerComposerService.methods }
     return []
   }
 
@@ -636,7 +651,9 @@ extension CommandRoutingLaunchBootstrap {
       })
   }
 
-  static func makeForwardedRegistry(for graph: ForwardedWorkspaceGraph) throws -> ActionRegistry {
+  static func makeForwardedRegistry(
+    for graph: ForwardedWorkspaceGraph, trace: RuntimeTraceRecorder
+  ) throws -> ActionRegistry {
     let workspaceHandler: ActionHandler = { [weak graph] request, context, confirmation in
       MainActor.assumeIsolated {
         graph?.performWorkspaceAction(request, context: context, confirmation: confirmation)
@@ -663,6 +680,20 @@ extension CommandRoutingLaunchBootstrap {
       resolveProfileIdentity: { profileID in
         guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
         return try SSHPaneLaunchIdentity(profile: profile)
+      },
+      retryRemoteHelperAvailability: { [weak graph] _, context in
+        MainActor.assumeIsolated {
+          graph?.remoteHelperRetryTarget(context) == nil
+            ? .unavailable(remoteHelperRetryUnavailable) : .available
+        }
+      },
+      retryRemoteHelper: { [weak graph] request, context, _ in
+        MainActor.assumeIsolated {
+          guard let graph, let paneID = graph.remoteHelperRetryTarget(context),
+            graph.terminalRuntimeRegistry.retrySSHRemoteCapability(for: paneID)
+          else { return .unavailable(remoteHelperRetryUnavailable) }
+          return .succeeded(.init(actionID: request.id))
+        }
       },
       uploadFilesAvailability: { [weak graph] request, context in
         MainActor.assumeIsolated {
@@ -719,7 +750,8 @@ extension CommandRoutingLaunchBootstrap {
             ?? .unavailable(ForwardedWorkspaceGraph.offlineAction)
         },
         next: workspaceHandler, previous: workspaceHandler),
-      workspaceTabActions: tabActions, paneActions: paneActions, inputActions: inputActions,
+      workspaceTabActions: tabActions, paneActions: paneActions,
+      composerActions: graph.makeComposerActions(trace: trace), inputActions: inputActions,
       sshActions: sshActions,
       browserActions: browserActions,
       filePreviewActions: graph.files.previewActions(),
@@ -774,8 +806,9 @@ extension CommandRoutingLaunchBootstrap {
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh:
         $0.id == "ssh.connect_profile" || $0.id == "ssh.upload_files"
+          || $0.id == "ssh.retry_remote_helper"
           || ForwardedWorkspacePanels.profilesActions.contains($0.id)
-      case .browser: true
+      case .browser, .composer: true
       case .system: $0.id == "input.send_key"
       default: false
       }

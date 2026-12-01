@@ -50,7 +50,7 @@ func validCapabilities(values []protocol.Capability) bool {
 			return false
 		}
 		switch v {
-		case protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress, protocol.GitTransport, protocol.GitHubHTTP:
+		case protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress, protocol.GitTransport, protocol.GitHubHTTP, protocol.TmuxNotifications:
 		default:
 			return false
 		}

@@ -296,6 +296,7 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
   private weak var handle: GhosttyTerminalHandle?
   private weak var viewState: TerminalViewState?
+  var capturePasteConfirmation: ((TerminalClipboardConfirmationRequest) -> Void)?
 
   init(
     adapter: GhosttyTerminalRuntimeAdapter,
@@ -419,6 +420,10 @@ extension GhosttyTerminalDelegate: TerminalSurfaceClipboardConfirmationDelegate,
     // An OSC 52 read would disclose the clipboard; programs never get it.
     guard request.kind == .paste else {
       request.respond(allow: false)
+      return
+    }
+    if let capturePasteConfirmation {
+      capturePasteConfirmation(request)
       return
     }
     // Prompt after Ghostty's callback unwinds.

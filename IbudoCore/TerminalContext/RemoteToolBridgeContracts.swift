@@ -120,19 +120,29 @@ public struct RemoteToolProviderSnapshot: Sendable, Equatable, Codable {
   public let revision: UInt64
   public let registrations: [RemoteToolRegistration]
   public let receivedAt: Date
+  private var expiresAt: ContinuousClock.Instant? = nil
+
+  private enum CodingKeys: String, CodingKey {
+    case address, revision, registrations, receivedAt
+  }
 
   public init(
     address: RemoteToolSessionAddress, revision: UInt64,
-    registrations: [RemoteToolRegistration], receivedAt: Date
+    registrations: [RemoteToolRegistration], receivedAt: Date,
+    expiresAt: ContinuousClock.Instant? = nil
   ) {
     self.address = address
     self.revision = revision
     self.registrations = registrations
     self.receivedAt = receivedAt
+    self.expiresAt = expiresAt
   }
 
-  public func isFresh(at now: Date) -> Bool {
-    now >= receivedAt && now.timeIntervalSince(receivedAt) < 15
+  public func isFresh(
+    at now: Date, clockNow: ContinuousClock.Instant = .now
+  ) -> Bool {
+    if let expiresAt { return clockNow < expiresAt }
+    return now >= receivedAt && now.timeIntervalSince(receivedAt) < 15
   }
 }
 
@@ -213,7 +223,6 @@ public enum RemoteToolHelperFailureCode: String, Sendable, CaseIterable {
   case toolActionFailed = "tool_action_failed"
   case invalidToolMessage = "invalid_tool_message"
   case invalidToolAction = "invalid_tool_action"
-  case untrustedRemotePath = "untrusted_remote_path"
   case tmuxUnavailable = "tmux_unavailable"
   case unsupportedMethod = "unsupported_method"
 }

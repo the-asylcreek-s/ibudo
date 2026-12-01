@@ -21,8 +21,8 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 		return nil, "unavailable", ""
 	}
 	invalid := func(err error) (any, string, string) { return nil, "invalid_request", requestErrorDetail(err) }
-	if method == "ssh.connect" {
-		request, err := decodeSSHConnectRequest(payload)
+	if method == "ssh.connect" || method == "ssh.reconnect" {
+		request, err := decodeSSHConnectRequest(payload, method == "ssh.reconnect")
 		if err != nil {
 			return invalid(err)
 		}
@@ -64,6 +64,15 @@ func (h *hostServices) executeSSHConnectionsDetailed(ctx context.Context, method
 	}
 	if err := uuidFieldProblem("generation", ref.Generation); err != nil {
 		return invalid(err)
+	}
+	if method == "ssh.close" || method == "ssh.disconnect" {
+		h.owner.mu.Lock()
+		c := h.owner.sshConnections[ref.ConnectionID]
+		bound := c != nil && c.snapshot.PaneID != ""
+		h.owner.mu.Unlock()
+		if bound {
+			return nil, "session_removal_required", ""
+		}
 	}
 	result, code := h.owner.applySSHConnectionMethod(method, ref, runSSHHelper)
 	return result, code, ""
@@ -114,6 +123,19 @@ func (s *server) applySSHConnectionMethodLocked(method string, ref managedTermin
 	}
 	if c.snapshot.Resource.Generation != ref.Generation {
 		return nil, "stale_generation"
+	}
+	if method == "ssh.retry_remote_helper" {
+		if c.snapshot.Closed || c.snapshot.PaneID == "" || c.snapshot.State != sshConnected ||
+			c.startHelpers == nil || c.snapshot.Helper == nil {
+			return nil, "helper_unavailable"
+		}
+		if c.snapshot.Helper.State == "unavailable" {
+			pending := *c.snapshot.Helper
+			pending.State, pending.Diagnostic = "bootstrapping", ""
+			s.publishSSHHelperLocked(c, pending)
+			go c.startHelpers()
+		}
+		return *c.snapshot, ""
 	}
 	if method == "ssh.disconnect" || method == "ssh.close" {
 		switch c.snapshot.State {
@@ -171,28 +193,43 @@ type sshConnectionList struct {
 }
 
 type sshConnectRequest struct {
-	ProfileID        string `json:"profileID"`
-	ExpectedRevision uint64 `json:"expectedRevision"`
-	Cols             int    `json:"cols,omitempty"`
-	Rows             int    `json:"rows,omitempty"`
+	ExpectedGeneration json.RawMessage `json:"expectedGeneration,omitempty"`
+	generation         string
+	PaneID             string `json:"paneID"`
+	ProfileID          string `json:"profileID"`
+	ExpectedRevision   uint64 `json:"expectedRevision"`
+	Cols               int    `json:"cols,omitempty"`
+	Rows               int    `json:"rows,omitempty"`
 }
 
-func decodeSSHConnectRequest(payload json.RawMessage) (sshConnectRequest, error) {
+func decodeSSHConnectRequest(payload json.RawMessage, reconnect bool) (sshConnectRequest, error) {
 	var request sshConnectRequest
 	if err := decodeSSHRequest(payload, &request); err != nil {
 		return request, err
 	}
+	if !validTerminalID(request.PaneID) {
+		return request, fieldProblem("paneID", "must be a valid pane ID")
+	}
 	if err := uuidFieldProblem("profileID", request.ProfileID); err != nil {
 		return request, err
 	}
-	if request.ExpectedRevision == 0 {
+	if !reconnect && request.ExpectedRevision == 0 {
 		return request, fieldProblem("expectedRevision", "is required")
+	}
+	if reconnect {
+		if len(request.ExpectedGeneration) == 0 ||
+			json.Unmarshal(request.ExpectedGeneration, &request.generation) != nil ||
+			(string(request.ExpectedGeneration) != "null" && !sshUUID(request.generation)) {
+			return request, fieldProblem("expectedGeneration", "must be a UUID or null")
+		}
+	} else if len(request.ExpectedGeneration) != 0 {
+		return request, fieldProblem("expectedGeneration", "is only allowed on reconnect")
 	}
 	return request, nil
 }
 
 func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, operationIDs ...string) (any, string) {
-	request, err := decodeSSHConnectRequest(payload)
+	request, err := decodeSSHConnectRequest(payload, false)
 	if err != nil {
 		return nil, "invalid_request"
 	}
@@ -200,9 +237,37 @@ func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, 
 }
 
 func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnectRequest, operationIDs ...string) (any, string) {
+	if h.owner == nil {
+		return nil, "unavailable"
+	}
 	if h.storage == nil {
 		return nil, "storage_unavailable"
 	}
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	if err := h.reconcilePendingSSHLedger(ctx); err != nil {
+		if code := storageFailureCode(err); code != "" {
+			return nil, code
+		}
+		return nil, "storage_unavailable"
+	}
+	s := h.owner
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.sshConnectionForPaneLocked(request.PaneID)
+	if current != nil {
+		if !strings.EqualFold(current.snapshot.Resource.ProfileID, request.ProfileID) {
+			return nil, "pane_profile_mismatch"
+		}
+		if len(request.ExpectedGeneration) == 0 ||
+			current.snapshot.Resource.Generation != request.generation ||
+			!current.snapshot.isDown() || current.snapshot.exitedCleanly() {
+			return *current.snapshot, ""
+		}
+	} else if request.generation != "" {
+		return nil, "missing_connection"
+	}
+
 	var profile sshProfile
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
@@ -210,6 +275,25 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 			return err
 		}
 		defer tx.Rollback()
+		var panePayload string
+		err = tx.QueryRowContext(ctx, "SELECT payload FROM session_pane_tabs WHERE id = ? AND kind = 'sshTerminal'", request.PaneID).Scan(&panePayload)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("missing_pane")
+		}
+		if err != nil {
+			return err
+		}
+		var pane struct {
+			Context struct {
+				LaunchIdentity struct {
+					ProfileID string `json:"profileID"`
+				} `json:"launchIdentity"`
+			} `json:"sshTerminalContext"`
+		}
+		if json.Unmarshal([]byte(panePayload), &pane) != nil ||
+			!strings.EqualFold(pane.Context.LaunchIdentity.ProfileID, request.ProfileID) {
+			return errors.New("pane_profile_mismatch")
+		}
 		stored, err := readSSHProfile(ctx, tx, request.ProfileID)
 		if err != nil {
 			return err
@@ -221,7 +305,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 			return errors.New("invalid_profile")
 		}
 		profile = stored.Valid.Value
-		if profile.Revision != request.ExpectedRevision {
+		if request.ExpectedRevision != 0 && profile.Revision != request.ExpectedRevision {
 			return errors.New("stale_revision")
 		}
 		// Usage metadata does not change the editable profile revision.
@@ -233,7 +317,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 	})
 	if err != nil {
 		switch err.Error() {
-		case "missing_profile", "invalid_profile", "stale_revision":
+		case "missing_profile", "invalid_profile", "stale_revision", "missing_pane", "pane_profile_mismatch":
 			return nil, err.Error()
 		}
 		if code := storageFailureCode(err); code != "" {
@@ -250,14 +334,11 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 		return nil, "unavailable"
 	}
 	terminalID := "ssh-" + connectionID
-	snapshot := &sshConnectionSnapshot{Resource: sshConnectionResource{Owner: h.identity, ConnectionID: connectionID, Generation: generation, TerminalID: terminalID, ProfileID: profile.ID, ProfileRevision: profile.Revision}, State: sshAccepted}
+	snapshot := &sshConnectionSnapshot{PaneID: request.PaneID, Resource: sshConnectionResource{Owner: h.identity, ConnectionID: connectionID, Generation: generation, TerminalID: terminalID, ProfileID: profile.ID, ProfileRevision: profile.Revision}, State: sshAccepted, StartupMilestones: []string{"connecting"}}
 	if len(operationIDs) == 1 {
 		snapshot.Resource.OperationID = operationIDs[0]
 	}
 	c := &sshConnection{snapshot: snapshot, profile: profile}
-	s := h.owner
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.sshConnections == nil {
 		s.sshConnections = make(map[string]*sshConnection)
 	}
@@ -265,14 +346,34 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 		s.managedLedger = make(map[string]*sshConnectionSnapshot)
 	}
 	s.managedLedger[terminalID] = snapshot
+	if current != nil {
+		current.snapshot.Closed = true
+	}
 	if err := s.remember(terminalID); err != nil {
 		delete(s.managedLedger, terminalID)
+		if current != nil {
+			current.snapshot.Closed = false
+		}
 		return nil, "state_persistence_failed"
 	}
 	s.sshConnections[connectionID] = c
+	if current != nil {
+		old := current.snapshot.Resource
+		s.applySSHConnectionMethodLocked("ssh.close", managedTerminalReference{old.ConnectionID, old.Generation})
+	}
 	s.recordSSHConnectionOwnerEvent(c)
 	h.invalidate(hostDomainSSHConnections)
 	cols, rows := dimensions(request.Cols, request.Rows)
 	go s.launchSSHConnection(c, cols, rows)
 	return *snapshot, ""
+}
+
+// Requires s.mu.
+func (s *server) sshConnectionForPaneLocked(paneID string) *sshConnection {
+	for _, c := range s.sshConnections {
+		if c.snapshot.PaneID == paneID && !c.snapshot.Closed {
+			return c
+		}
+	}
+	return nil
 }

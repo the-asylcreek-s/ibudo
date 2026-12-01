@@ -11,13 +11,13 @@ public enum RemoteToolActions {
   public static func descriptors(
     perform: @escaping @MainActor @Sendable (RemoteToolActionRequest) async throws -> Void
   ) -> [ActionDescriptor] {
-    descriptors(paneKind: .sshTerminal, scopeFields: [:]) { _, action in
+    descriptors(paneKinds: [.sshTerminal], scopeFields: [:]) { _, action in
       try await perform(action)
     }
   }
 
   public static func descriptors(
-    paneKind: PaneKind, scopeFields: [String: ActionPayloadField],
+    paneKinds: [PaneKind], scopeFields: [String: ActionPayloadField],
     perform: @escaping @MainActor @Sendable (ActionRequest, RemoteToolActionRequest) async throws -> Void
   ) -> [ActionDescriptor] {
     [(selectTmux, "Switch Remote Tmux Target"), (openNvim, "Open Remote File in Neovim")].map {
@@ -33,22 +33,59 @@ public enum RemoteToolActions {
         ].merging(scopeFields) { field, _ in field }),
         sideEffects: [.mutatesExternalState], requiresConfirmation: false, recordsActivity: false,
         availability: { request, context in
-          action(request, context: context, paneKind: paneKind) == nil ? .unavailable(unavailable) : .available
+          paneKinds.contains { action(request, context: context, paneKind: $0) != nil }
+            ? .available : .unavailable(unavailable)
         },
         asyncHandler: { request, context, _, _ in
-          guard let action = action(request, context: context, paneKind: paneKind) else {
+          guard let action = paneKinds.lazy.compactMap({ action(request, context: context, paneKind: $0) }).first
+          else {
             return .unavailable(unavailable)
           }
           do {
             try await perform(request, action)
             return .succeeded(ActionDispatchReceipt(actionID: request.id))
           } catch {
-            return .unavailable(unavailable)
+            return actionFailure(error, for: request.id)
           }
         },
         handler: { _, _, _ in .unavailable(unavailable) }
       )
     }
+  }
+
+  private static func actionFailure(_ error: Error, for actionID: ActionID) -> ActionDispatchResult {
+    guard actionID == openNvim else { return .unavailable(unavailable) }
+    let code: RemoteToolHelperFailureCode?
+    switch error {
+    case RemoteToolBridgeError.helperRejected(let failure):
+      code = failure
+    case ServerServiceError.remote(let rawValue, _):
+      code = RemoteToolHelperFailureCode(rawValue: rawValue)
+    default:
+      code = nil
+    }
+
+    guard let code else { return .unavailable(unavailable) }
+    let message: String
+    switch code {
+    case .staleToolIdentity:
+      message = "Neovim in this pane changed or exited. Try again."
+    case .invalidToolTarget:
+      message = "Neovim in this pane is no longer reachable."
+    case .toolActionFailed:
+      message = "Neovim didn't open the file."
+    default:
+      return .unavailable(unavailable)
+    }
+    return .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID, domain: .terminal, severity: .error, recovery: .needsUserAction,
+          message: message, diagnosticCode: code.rawValue
+        )
+      )
+    )
   }
 
   public static func refreshedContext(
@@ -110,8 +147,7 @@ public enum RemoteToolActions {
         registration.capabilities.contains("nvim.open"),
         request.payload["target_kind"] == nil, request.payload["target_id"] == nil,
         case .string(let path) = request.payload["remote_path"],
-        path.hasPrefix("/"), path != "/",
-        path == registration.currentFile || registration.buffers.contains(path)
+        path.hasPrefix("/"), path != "/"
       else { return nil }
       let mode: RemoteNvimOpenMode
       if let payload = request.payload["open_mode"] {

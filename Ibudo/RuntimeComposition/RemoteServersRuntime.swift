@@ -678,6 +678,10 @@ final class RemoteServersRuntime {
           loaded.service.identity == loaded.handshake.cursor.identity
         else { throw ServerServiceError.staleIdentity }
         // The live store is replaced only after a successful authoritative read.
+        let previous = entries[row.id]?.graph
+        let composerRemovals =
+          previous?.handshake.cursor.identity == loaded.handshake.cursor.identity
+            ? previous?.composerCommentObserver?.removalQueue : nil
         let graph = try ForwardedWorkspaceGraph(
           handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
           viewStateRoot: config.viewStateRoot, configuration: config.configuration,
@@ -697,8 +701,12 @@ final class RemoteServersRuntime {
           },
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
-          }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase)
-        entries[row.id]?.graph?.retire()
+          }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
+          composerRemovalQueue: composerRemovals, replacing: previous)
+        if let previous {
+          graph.inheritComposerDrafts(from: previous)
+          previous.retire()
+        }
         graph.prepareUploadPicker = { [weak self, weak graph] request, context in
           guard let graph else { return nil }
           return self?.prepareUploadPicker(graph, request, context)

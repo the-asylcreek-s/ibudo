@@ -47,7 +47,7 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
   internal var remoteCommentHandler:
-    (@MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult)?
+    (@MainActor (RemoteNvimCommentRequest) async -> RemoteNvimCommentResult)?
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
@@ -56,6 +56,7 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
+  internal var managedSSHHelperRetry: (@Sendable (ServerSSHConnectionResource) async throws -> Void)?
   internal var managedSSHFilesRequest:
     (@Sendable (ServerSSHConnectionResource, String, Data) async throws -> RemoteCapabilityFrame)?
   internal var managedSSHGitTransport:
@@ -77,6 +78,7 @@ public final class TerminalRuntimeRegistry {
   internal var pendingFocusIntent: PendingFocusIntent?
   public private(set) weak var mainWindow: NSWindow?
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
+  internal var paneFocusedHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
   internal var observedFocusEligibility: @MainActor (PaneContentID) -> Bool = { _ in true }
   internal var metadataHandler: TerminalMetadataHandler?
@@ -203,7 +205,8 @@ public final class TerminalRuntimeRegistry {
     _ paneContentID: PaneContentID,
     report: TerminalProcessExitReport
   ) -> Bool {
-    guard let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) else {
+    guard managedSSHResource(for: paneContentID) == nil,
+      let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) else {
       return false
     }
     return sshProcessLifecycleStore.apply(
@@ -221,6 +224,7 @@ public final class TerminalRuntimeRegistry {
       return
     }
     evidenceAdapter.sshProcessEvidenceHandler = { [weak self] paneContentID, generation, evidence in
+      guard self?.managedSSHResource(for: paneContentID) == nil else { return }
       self?.sshProcessLifecycleStore.apply(
         evidence,
         paneContentID: paneContentID,
@@ -241,6 +245,10 @@ public final class TerminalRuntimeRegistry {
         break
       }
     }
+  }
+
+  public func bindPaneFocusedHandler(_ handler: (@MainActor (PaneContentID) -> Void)?) {
+    paneFocusedHandler = handler
   }
 
   public func bindObservedFocusHandler(
@@ -575,6 +583,7 @@ public final class TerminalRuntimeRegistry {
     guard let focusAdapter = adapter as? TerminalFocusRealizingAdapter else {
       pendingFocusIntent = nil
       if focusedPaneContentID == paneContentID {
+        paneFocusedHandler?(paneContentID)
         return true
       }
       blurFocusedPaneContent(replacingWith: paneContentID)
@@ -585,6 +594,7 @@ public final class TerminalRuntimeRegistry {
       if recordsLifecycleDiagnostics {
         record("terminal.lifecycle.focus", paneContentID: paneContentID)
       }
+      paneFocusedHandler?(paneContentID)
       return true
     }
 
@@ -610,6 +620,7 @@ public final class TerminalRuntimeRegistry {
       Self.firstResponder(window.firstResponder, represents: target)
     {
       pendingFocusIntent = nil
+      paneFocusedHandler?(paneContentID)
       return true
     }
 
@@ -635,6 +646,7 @@ public final class TerminalRuntimeRegistry {
     if recordsLifecycleDiagnostics {
       record("terminal.lifecycle.focus", paneContentID: paneContentID)
     }
+    paneFocusedHandler?(paneContentID)
     return true
   }
 
@@ -703,83 +715,6 @@ public final class TerminalRuntimeRegistry {
 
     adapter.resize(paneContentID, to: size, scale: scale)
     record("terminal.lifecycle.resize", paneContentID: paneContentID)
-  }
-
-  public func pasteText(
-    _ text: String,
-    to paneContentID: PaneContentID
-  ) -> TerminalPasteDeliveryResult {
-    guard entries[paneContentID]?.state == .running else {
-      return .unavailable(
-        paneContentID,
-        reason: "Terminal is not running.",
-        diagnosticCode: "terminal_paste_not_running"
-      )
-    }
-
-    guard let adapter = adapter as? TerminalClipboardPasteDeliveringAdapter else {
-      return .unavailable(
-        paneContentID,
-        reason: "Terminal runtime does not support clipboard paste.",
-        diagnosticCode: "terminal_paste_unsupported"
-      )
-    }
-
-    guard let snapshot = pasteboard.snapshot() else {
-      return .failed(
-        paneContentID,
-        message: "Could not snapshot the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_snapshot_failed"
-      )
-    }
-
-    guard pasteboard.canRestore(snapshot) else {
-      return .failed(
-        paneContentID,
-        message: "Could not restore the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_restore_failed"
-      )
-    }
-
-    guard pasteboard.writeString(text) else {
-      guard pasteboard.restore(snapshot) else {
-        return .failed(
-          paneContentID,
-          message: "Could not restore the pasteboard.",
-          diagnosticCode: "terminal_pasteboard_restore_failed"
-        )
-      }
-      return .failed(
-        paneContentID,
-        message: "Could not write text to the pasteboard.",
-        diagnosticCode: "terminal_pasteboard_write_failed"
-      )
-    }
-
-    let didPaste = adapter.pasteFromClipboard(to: paneContentID)
-    let didRestore = pasteboard.restore(snapshot)
-
-    guard didRestore else {
-      let message = "Could not restore the pasteboard."
-      let code = "terminal_pasteboard_restore_failed"
-      if didPaste {
-        record(
-          "terminal.paste.restore_failed", paneContentID: paneContentID, state: .running,
-          metadataAttributes: ["diagnostic.code": code])
-        return .deliveredWithPasteboardRestoreFailure(paneContentID, message: message, diagnosticCode: code)
-      }
-      return .failed(paneContentID, message: message, diagnosticCode: code)
-    }
-
-    guard didPaste else {
-      return .failed(
-        paneContentID,
-        message: "Terminal paste binding failed.",
-        diagnosticCode: "terminal_paste_binding_failed"
-      )
-    }
-
-    return .delivered(paneContentID)
   }
 
   public func sendKey(

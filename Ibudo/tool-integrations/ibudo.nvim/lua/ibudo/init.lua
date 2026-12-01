@@ -5,6 +5,7 @@ local recovery_module = require("ibudo.recovery")
 local remote_module = require("ibudo.remote")
 local comments = require("ibudo.comments")
 local helper_only = false
+local helper_open = false
 local state = {
   loaded = false,
   socket_path = nil,
@@ -47,6 +48,21 @@ local function decode(value)
     return vim.json.decode(value)
   end
   return vim.fn.json_decode(value)
+end
+
+local function discover_control_socket()
+  local namespace = vim.env.IBUDO_NAMESPACE
+  if not namespace or namespace == "" or namespace == "." or namespace == ".." or namespace:find("/", 1, true) then
+    return nil
+  end
+  local path = string.format("/tmp/ibudo-%d/%s/endpoint.json", uv.getuid(), namespace)
+  local ok, record = pcall(function()
+    return decode(table.concat(vim.fn.readfile(path), "\n"))
+  end)
+  local socket = ok and type(record) == "table" and record.socket_path
+  if type(socket) == "string" and socket:sub(1, 1) == "/" then
+    return socket
+  end
 end
 
 local function has_prefix(value, prefix)
@@ -112,6 +128,10 @@ end
 local function route_value(route, key)
   if route then
     return route[key]
+  end
+  if key == "socket_path" then
+    local socket = state.socket_path
+    return socket and socket ~= "" and socket or discover_control_socket()
   end
   return state[key]
 end
@@ -194,8 +214,8 @@ local function response_diagnostic(response)
   return response and response.error and response.error.diagnostic_code
 end
 
-local function socket_roundtrip(payload, callback, route)
-  local socket_path = route_value(route, "socket_path")
+local function socket_roundtrip(payload, callback, route, retry_socket)
+  local socket_path = retry_socket or route_value(route, "socket_path")
   local route_revision = route and route.route_revision or state.route_revision
   if not socket_path or socket_path == "" then
     vim.schedule(function()
@@ -213,6 +233,8 @@ local function socket_roundtrip(payload, callback, route)
   local pipe = uv.new_pipe(false)
   local chunks = {}
   local finished = false
+  local cancelled = false
+  local retry
   local transport
 
   local function release()
@@ -231,10 +253,21 @@ local function socket_roundtrip(payload, callback, route)
       pipe:close()
     end
     vim.schedule(function()
-      if not (route and route.deliver_stale_response) and not route_is_current(route, route_revision) then
+      local current = route_is_current(route, route_revision)
+      if cancelled or (not current and not (route and route.deliver_stale_response)) then
         return
       end
+      if current and failure_kind == "transport" and not retry_socket then
+        local replacement = discover_control_socket()
+        if replacement and replacement ~= socket_path then
+          retry = socket_roundtrip(payload, callback, route, replacement)
+          return
+        end
+      end
       if not route then
+        if retry_socket and ok then
+          state.socket_path = retry_socket
+        end
         update_generation(response)
       end
       callback(ok, response, message, failure_kind)
@@ -281,7 +314,9 @@ local function socket_roundtrip(payload, callback, route)
   end)
   transport = {
     cancel = function()
+      cancelled = true
       finished = true
+      if retry then retry.cancel() end
       release()
       if pipe and not pipe:is_closing() then
         pipe:close()
@@ -563,8 +598,14 @@ local function open_in_ibudo(path, source_label, command_invoked, retried)
   local resolved = resolve_candidate(path)
   if not resolved then
     if command_invoked then
-      vim.api.nvim_err_writeln("Ibudo: no local file path to open.")
+      vim.api.nvim_err_writeln("Ibudo: no file path to open.")
     end
+    return
+  end
+  if helper_open then
+    remote_module.open(resolved, function(ok, message)
+      if not ok then report_ibudo_error(command_invoked, message) end
+    end)
     return
   end
   if not state.context_generation then
@@ -859,7 +900,7 @@ local function capture_comment_transport()
   local route = {}
   for _, key in ipairs({ "socket_path", "app_boot_id", "workspace_id", "workspace_tab_id", "pane_id",
     "route_revision" }) do
-    route[key] = state[key]
+    route[key] = route_value(nil, key)
   end
   route.deliver_stale_response = true
   local envelope = action_request("tool.nvim.add_comment", {})
@@ -883,11 +924,22 @@ function M.comment_line()
   return comments.comment_line()
 end
 
+local function register_open_commands()
+  vim.api.nvim_create_user_command("IbudoOpenCurrent", M.open_current, {})
+  vim.api.nvim_create_user_command("IbudoOpenPath", function(command)
+    M.open_path(command.args)
+  end, { nargs = 1, complete = "file" })
+  vim.api.nvim_create_user_command("IbudoOpenUnderCursor", M.open_under_cursor, {})
+  vim.api.nvim_create_user_command("IbudoOpenSelection", M.open_selection, { range = true })
+end
+
 function M.setup()
   if state.loaded then
     return
   end
-  local remote_helper, dual = remote_module.helper()
+  local remote_helper, dual, helper_comments, supports_open = remote_module.helper()
+  helper_open = remote_helper ~= nil and (not dual or supports_open == true)
+  register_open_commands()
   if remote_helper and not dual then
     remote_module.setup(remote_helper)
     comments.setup({ capture = remote_module.capture_comment_transport })
@@ -926,14 +978,9 @@ function M.setup()
     register()
   end, {})
   vim.api.nvim_create_user_command("IbudoUnregister", M.unload, {})
-  vim.api.nvim_create_user_command("IbudoOpenCurrent", M.open_current, {})
-  vim.api.nvim_create_user_command("IbudoOpenPath", function(command)
-    M.open_path(command.args)
-  end, { nargs = 1, complete = "file" })
-  vim.api.nvim_create_user_command("IbudoOpenUnderCursor", M.open_under_cursor, {})
-  vim.api.nvim_create_user_command("IbudoOpenSelection", M.open_selection, { range = true })
 
-  comments.setup({ capture = capture_comment_transport })
+
+  comments.setup({ capture = helper_comments and remote_module.capture_comment_transport or capture_comment_transport })
   begin_initial_registration()
   if remote_helper then
     remote_module.setup(remote_helper)
@@ -941,6 +988,7 @@ function M.setup()
 end
 
 function M.unload()
+  helper_open = false
   comments.unload()
   remote_module.unload()
   if helper_only then

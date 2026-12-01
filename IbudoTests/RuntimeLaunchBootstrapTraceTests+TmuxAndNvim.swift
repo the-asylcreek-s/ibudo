@@ -448,7 +448,10 @@ extension RuntimeLaunchBootstrapTraceTests {
       context: runtime.currentActionContext()
     )
     let failedOpenResult = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "tool.nvim.open_file", payload: ["path": .string(rejectedFile.path)]),
+      ActionRequest(
+        id: "tool.nvim.open_file",
+        payload: ["path": .string(rejectedFile.path), "mode": .string("horizontal_split")]
+      ),
       context: runtime.currentActionContext()
     )
     let previewResult = runtime.actionDispatcher.dispatch(
@@ -468,7 +471,7 @@ extension RuntimeLaunchBootstrapTraceTests {
     }
     XCTAssertEqual(
       openFailure.diagnostic.diagnosticCode,
-      "nvim_path_outside_trusted_context"
+      "invalid_nvim_open_mode"
     )
     XCTAssertEqual(
       previewResult,
@@ -502,7 +505,7 @@ extension RuntimeLaunchBootstrapTraceTests {
     XCTAssertEqual(failedAttributes["request.id"] as? String, "tool.nvim.open_file")
     XCTAssertEqual(
       failedAttributes["diagnostic.code"] as? String,
-      "nvim_path_outside_trusted_context"
+      "invalid_nvim_open_mode"
     )
     XCTAssertEqual(
       rejectedAttributes["request.id"] as? String,

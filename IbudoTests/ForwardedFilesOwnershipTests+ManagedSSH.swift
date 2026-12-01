@@ -1,0 +1,613 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+@testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
+
+extension ForwardedFilesOwnershipTests {
+  func testVisibleSSHPreviewLoadsWithoutFocusAndDropsReadAfterClose() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true, previewRoot: root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let paneID: PaneContentID = "ssh-preview"
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: paneID)?.content else { return false }
+      return content.text == "owner preview"
+    }
+
+    await ssh.holdPreviewRead(root: root)
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    let model = try XCTUnwrap(graph.files.previews.model(for: paneID))
+    let read = Task { await graph.files.previews.refresh(paneID: paneID) }
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await ssh.isFileSearchPaused
+    XCTAssertTrue(reading)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let close = graph.dispatch(.init(id: "pane.close", payload: [
+      "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(paneID.rawValue),
+    ]))
+    guard case .succeeded = close else { return XCTFail("Could not close the preview: \(close)") }
+    try await waitForFiles { model.isClosed }
+    await ssh.resumeFileSearch()
+    let published = await read.value
+    XCTAssertFalse(published)
+    XCTAssertNil(graph.files.previews.model(for: paneID))
+  }
+
+  func testRestoredOwnerSSHPreviewRetriesAfterReadFinishesInHiddenTab() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(
+      reportsCWD: true, previewRoot: "/repo", initialOtherTab: true)
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let client = ServerServiceClient(transport: owner)
+    let snapshot = try await ServerSessionService(client: client, identity: owner.identity).read().value
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    defer { runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations() }
+    let store = runtime.workspaceTabStore
+    XCTAssertEqual(store.selectedTabID, "initial-tab")
+    runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: store)
+    try await waitForFiles {
+      runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+    await runtime.reconcileFilePreviewRuntimes()
+    let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: "ssh-preview"))
+    XCTAssertEqual(model.state, .idle)
+
+    func selectTab(_ id: String) {
+      let request = ActionRequest(
+        id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id)])
+      XCTAssertEqual(
+        runtime.terminalToolRuntimeCoordinator.dispatchObservedAction(
+          request, context: runtime.currentActionContextSnapshot()),
+        .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    }
+
+    await ssh.holdPreviewRead(root: "/repo")
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    selectTab("files-tab")
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await ssh.isFileSearchPaused
+    XCTAssertTrue(reading)
+    selectTab("initial-tab")
+    await ssh.resumeFileSearch()
+    await runtime.reconcileFilePreviewRuntimes()
+    XCTAssertEqual(model.state, .idle)
+
+    selectTab("files-tab")
+    try await waitForFiles { model.hasLoadedContent }
+    guard case .text(let contents) = model.content else {
+      return XCTFail("Restored SSH preview did not load when its tab became visible")
+    }
+    XCTAssertEqual(contents.text, "owner preview")
+  }
+
+  func testForwardedFilesRetriesTheOwnersHelperWithoutReconnecting() async throws {
+    let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
+        .union(["ssh.retry_remote_helper"]))
+    let paneID: PaneContentID = "nested-pane"
+    try await waitForFiles { graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ready }
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.isRemote == true }
+    await ssh.publishSSH(state: "connected", helper: "unavailable", milestones: [])
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .unavailable
+    }
+    let model = FileTreePanelModel(presentation: graph.files.tree.presentation())
+    let request = try XCTUnwrap(model.remoteRecoveryRequest)
+    guard case .succeeded = graph.dispatch(request) else { return XCTFail("Could not retry the helper") }
+    try await waitForFiles { graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ready }
+    XCTAssertEqual(graph.terminalRuntimeRegistry.managedSSHResource(for: paneID), resource)
+    let methods = await ssh.methods
+    XCTAssertEqual(methods.filter { $0 == "ssh.retry_remote_helper" }, ["ssh.retry_remote_helper"])
+    XCTAssertFalse(methods.contains("ssh.reconnect"))
+  }
+
+  func testForwardedImagePasteShowsLoadingUntilEveryOperationFinishes() async throws {
+    let (_, graph) = try await makeRuntime()
+    let paneID: PaneContentID = "files-terminal"
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let tab = try XCTUnwrap(surface.tabID(for: paneID))
+    let paste = graph.terminalRuntimeRegistry.imagePasteCoordinator
+    let origin = SSHImagePasteOrigin(
+      paneContentID: paneID, processGeneration: .init(), workspaceTabID: nil, windowID: nil)
+    var release: [Int: CheckedContinuation<[String], any Error>] = [:]
+    var delivered: [String] = []
+    func enqueue(_ id: Int) {
+      paste.enqueue(.init(
+        origin: origin, byteCount: 1, fileCount: 1, clipboardMetadata: nil,
+        upload: { _ in try await withCheckedThrowingContinuation { release[id] = $0 } },
+        cleanup: { _ in true }, isCurrent: { true },
+        deliver: { delivered.append($0); return true }))
+    }
+    defer {
+      for continuation in release.values { continuation.resume(throwing: CancellationError()) }
+    }
+    enqueue(1)
+    enqueue(2)
+    XCTAssertEqual(surface.controller.tab(tab)?.isLoading, true)
+    try await waitForFiles { release[1] != nil }
+    release.removeValue(forKey: 1)?.resume(returning: ["/owner/image.png"])
+    try await waitForFiles { release[2] != nil }
+    XCTAssertEqual(delivered, ["/owner/image.png"])
+    XCTAssertEqual(surface.controller.tab(tab)?.isLoading, true)
+    release.removeValue(forKey: 2)?.resume(throwing: SSHImagePasteError.deliveryFailed)
+    try await waitForFiles { surface.controller.tab(tab)?.isLoading == false }
+    enqueue(3)
+    try await waitForFiles { release[3] != nil }
+    XCTAssertEqual(surface.controller.tab(tab)?.isLoading, true)
+    paste.cancel(paneID)
+    release.removeValue(forKey: 3)?.resume(returning: ["/owner/cancelled.png"])
+    try await waitForFiles { surface.controller.tab(tab)?.isLoading == false }
+    XCTAssertEqual(delivered, ["/owner/image.png"])
+  }
+
+  func testForwardedFilesUploadUsesManagedOwnerPaneAndFolder() async throws {
+    let (owner, _, _) = try nestedToolOwner(reportsCWD: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    try await waitForFiles { graph.liveSSHContext(paneID: "nested-pane", tabID: tabID) != nil }
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/srv/app" }
+    let panel = FileTreePanelModel(presentation: graph.files.tree.presentation())
+    let request = try XCTUnwrap(panel.uploadRequest)
+    var usedOwner: CopyPickerOwner?
+    graph.prepareUploadPicker = { [weak graph] request, context in
+      guard let origin = graph?.uploadPickerOrigin(request, context: context) else { return nil }
+      XCTAssertEqual(origin.explicitPane, "nested-pane")
+      XCTAssertEqual(origin.profileID, OwnerPaneService.profileID)
+      XCTAssertEqual(origin.folder, "/srv/app")
+      return { usedOwner = origin.owner }
+    }
+    defer { graph.prepareUploadPicker = { _, _ in nil } }
+    guard case .succeeded = graph.dispatch(request) else { return XCTFail("Could not dispatch Upload") }
+    XCTAssertEqual(usedOwner, .server(owner.identity.serverID))
+  }
+
+  func testOwnerSSHClaimRestoresPreviewAndAcceptsViewerComment() async throws {
+    let (owner, ssh, resource) = try nestedToolOwner(
+      reportsCWD: true, otherSplit: true, snippetTitle: "SSH fixture")
+    let client = ServerServiceClient(transport: owner)
+    let session = ServerSessionService(client: client, identity: owner.identity)
+    let loaded = try await session.read().value
+    await owner.session.setReplies((1...4).map { .mutation("owner-write-\($0)") })
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/srv/app").plan(
+      from: loaded.snapshot.storageRows, restoreOnStartup: .lastSession)
+    let writer = ServerSessionPersistence(
+      service: session, revision: "remote", owner: .local(clientDatabase: nil))
+    let ownerRuntime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client), restorePlan: plan,
+      serverSessionPersistence: writer,
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let ownerComposer = ComposerCommentObserver(
+      service: ServerComposerService(client: client, identity: owner.identity),
+      workspaceStore: ownerRuntime.workspaceStore, didChange: {})
+    let tabID = ownerRuntime.workspaceTabStore.selectedTabID
+    ownerComposer.observe([tabID])
+    addTeardownBlock { @MainActor in
+      ownerComposer.observe([])
+      ownerRuntime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
+      await ownerRuntime.gitRuntimeCoordinator.stopRefreshRuntime()
+    }
+    ownerRuntime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: ownerRuntime.workspaceTabStore)
+    try await waitForFiles {
+      ownerRuntime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: "nested-pane")?.state == .ready
+    }
+    let root = "/nvim/project"
+    let path = root + "/notes.txt"
+    await ssh.allowCapturedFileReads(root: root)
+    await owner.publishToolOpen(
+      tabID: tabID.rawValue, paneID: "nested-pane", path: path, root: root,
+      ssh: (resource, OwnerPaneService.helperID))
+    let claim = Task {
+      await ownerRuntime.observeToolOpens(
+        in: .init(graphID: ownerRuntime.localGraphID, tabID: tabID), isShowing: { true })
+    }
+    defer { claim.cancel() }
+    let reply = try await openReply(from: owner)
+    XCTAssertEqual(reply, ["id": "request", "claimToken": "claim"])
+    let writes = await owner.session.submissions
+    let saved = try XCTUnwrap(writes.compactMap(\.snapshot).first {
+      $0.paneTabs.contains { $0.kind == "filePreview" }
+    })
+    let ownerPreview = try XCTUnwrap(
+      ownerRuntime.workspaceTabStore.selectedTab?.paneContents.first { $0.filePreviewContext?.location.path == path })
+    let ownerContext = try XCTUnwrap(ownerRuntime.actionContext(tabID: tabID))
+    _ = ownerRuntime.focusPaneKeyboardOwner(
+      "other-terminal", tabID: tabID, context: ownerContext, reason: .paneFocusAction)
+    XCTAssertEqual(ownerRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
+    await ownerRuntime.reconcileFilePreviewRuntimes()
+    _ = await ownerRuntime.filePreviewRuntimeStore.refresh(paneID: ownerPreview.id)
+    guard case .text(let content) = ownerRuntime.filePreviewRuntimeStore.model(for: ownerPreview.id)?.content else {
+      return XCTFail("The owner could not read its claimed preview")
+    }
+    XCTAssertEqual(content.text, "owner preview")
+    try await writer.finishSaving()
+    await owner.session.setReplies([.layout("preview", saved), .mutation("viewer-write")])
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(ServerComposerService.methods)
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.filePreviewContext?.location.path == path })
+    XCTAssertEqual(tab.layoutState.slotRecords.first { $0.id == "nested-slot" }?.contentIDs, ["nested-pane", preview.id])
+    _ = graph.claimFocus(preview.id, in: tabID)
+    try await assertForwardedSSHPreview(graph, paneID: preview.id, root: root)
+
+    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
+    let location = try XCTUnwrap(model.context.location.remote)
+    let target = try XCTUnwrap(graph.files.previews.remoteRuntime?.commentTarget(for: location))
+    let lineRange = try ComposerSourceLineRange(startLine: 1, endLine: 1)
+    let added = await graph.files.commentBridge.actions.add(.init(
+      workspaceTabID: tabID, paneContentID: preview.id, location: .remote(location),
+      remoteTarget: target, previewRequestID: model.currentRequestID,
+      lineRange: lineRange, selectedText: "owner preview", commentText: "Hello"))
+    XCTAssertEqual(added, .updated)
+    let stored = try await graph.composerService.list(tabID: tabID).value.comments
+    let comment = try XCTUnwrap(stored.first).sourceComment()
+    XCTAssertEqual(comment.commentText, "Hello")
+    try await waitForFiles {
+      ownerRuntime.workspaceTabStore.selectedTabComposerState?.composerDraft.sourceComments == [comment]
+        && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
+    }
+
+    await ssh.removePreviewFile(path)
+    await ssh.reportFileSearchCWD("/srv/next")
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/srv/next"
+    }
+    _ = await graph.files.previews.refresh(paneID: preview.id)
+    guard case .failed(.missing, _) = model.state else { return XCTFail("Expected a missing preview") }
+    let fallback = try XCTUnwrap(ForwardedFilesTree.rootTarget(graph: graph, context: graph.actionContext()))
+    XCTAssertEqual(fallback.rootPath, "/srv/next")
+    let listing = try await graph.files.readSSHTree(
+      target: try XCTUnwrap(fallback.remoteContext),
+      request: SSHRemoteFilesRequest(method: .list, root: fallback.rootPath, path: fallback.rootPath))
+    guard case .list(let entries) = listing else { return XCTFail("Expected a fallback SSH listing") }
+    XCTAssertEqual(entries.map(\.name), ["notes.txt"])
+  }
+
+  func testManagedSSHCommentOpensThroughOwnerUntilSessionCloses() async throws {
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true)
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: Self.fileMethods.union(ServerComposerService.methods)
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tab = graph.workspaceStore.selectedTabStore.selectedTabID
+    let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
+    let launch = try XCTUnwrap(pane.sshTerminalContext?.launchIdentity)
+    let root = "/srv/app"
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: pane.id, launchIdentity: launch, rootPath: root, path: root + "/a.txt")
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab,
+      paneContentID: pane.id, paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: OwnerPaneService.helperID,
+      remoteCWD: RemoteLocation(authority: launch.address, path: root, trust: .reported),
+      cwdSource: .sshRemote
+    ).contextTarget
+    let comment = try ComposerSourceComment(
+      id: .init("owner-ssh-comment"), location: .remote(location),
+      lineRange: .init(startLine: 1, endLine: 1), selectedText: "owner preview",
+      commentText: "Note",
+      remoteTarget: target)
+    try await SharedComposerComments(
+      service: ServerComposerService(client: .init(transport: owner), identity: owner.identity)
+    ).add(comment, tabID: tab)
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id)?.location.path == root
+        && graph.composerProjection(for: tab)?.composerDraft.sourceComments == [comment]
+    }
+
+    XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tab))
+    await ssh.allowCapturedFileReads(root: root)
+    await ssh.reportFileSearchCWD("/srv/next")
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id)?.location.path == "/srv/next"
+    }
+    let oldGeneration = graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)?
+      .generation
+    viewer.remoteServers.activateLocal()
+    let selection = viewer.remoteServers.dispatchSwitcherAction(
+      .select(
+        .init(
+          serverID: graph.serverID, resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+      confirmation: .none)
+    guard case .succeeded = selection else { return XCTFail("Could not reattach the viewer") }
+    try await waitForFiles {
+      guard let capability = graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)
+      else {
+        return false
+      }
+      return capability.state == .ready && capability.generation == oldGeneration
+        && graph.composerProjection(for: tab)?.composerDraft.sourceComments == [comment]
+    }
+    let terminal = graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext
+    XCTAssertEqual(
+      terminal?.remoteConnectionGeneration,
+      graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)?.generation)
+    XCTAssertEqual(graph.composerProjection(for: tab)?.unavailableSourceCommentIDs, [])
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tab), .updated)
+    let preview = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
+        $0.filePreviewContext?.location == .remote(location)
+      })
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else {
+        return false
+      }
+      return content.text == "owner preview"
+    }
+    let reads = await ssh.fileRequests
+    XCTAssertTrue(reads.contains("fs.read:" + location.path))
+
+    await ssh.simulateClosedConnection()
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: pane.id)?.state != .ready
+    }
+    XCTAssertEqual(graph.composerProjection(for: tab)?.unavailableSourceCommentIDs, [comment.id])
+    XCTAssertEqual(
+      graph.openComposerSourceComment(comment.id, tabID: tab),
+      .unavailable(ComposerCommentActionHandlers.missingSource))
+  }
+
+  func testForwardedManagedSSHGitRetargetsAndRunsThroughOwner() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity),
+      sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "a.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: sshGit)
+    await ssh.reportFileSearchCWD("")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
+    let tab = graph.workspaceStore.selectedTabStore.selectedTabID
+    let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
+    let launch = try XCTUnwrap(pane.sshTerminalContext?.launchIdentity)
+    let git = try XCTUnwrap(graph.git)
+    XCTAssertEqual(
+      graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")),
+      .succeeded(.init(actionID: "workspace_tab.toggle_git_sidebar")))
+
+    try await waitForFiles {
+      guard case .unavailable(let unavailable) = git.store.model(for: tab)?.state else {
+        return false
+      }
+      return unavailable.reason == .noRemoteCWD
+    }
+    await ssh.reportFileSearchCWD("/repo")
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id)?.location.path == "/repo"
+    }
+    let terminal = graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext
+    XCTAssertEqual(terminal?.remoteCapabilitySessionID, connection.sessionID)
+    XCTAssertEqual(terminal?.remoteCWD?.path, "/repo")
+
+    try await waitForFiles {
+      git.store.model(for: tab)?.state.resolvedContext?.snapshot?.workingTree.changedFiles.map(
+        \.path) == ["a.txt"]
+    }
+    let resolved = try XCTUnwrap(git.store.model(for: tab)?.state.resolvedContext)
+    XCTAssertEqual(resolved.repositoryID.endpoint, .ssh(launch))
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        .init(id: "git.open_changes", payload: ["path": .string("a.txt")]),
+        context: graph.actionContext()),
+      .succeeded(.init(actionID: "git.open_changes")))
+    let changes = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
+        $0.kind == .changes
+      })
+    _ = git.renderChanges(
+      .init(
+        workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+        kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitForFiles {
+      git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil
+    }
+    let document = try XCTUnwrap(git.diff.changesDocument(for: changes.id))
+    XCTAssertTrue(
+      String(decoding: try JSONEncoder().encode(document), as: UTF8.self).contains(
+        "only-on-remote-owner"))
+
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let repo = try XCTUnwrap(git.store.model(for: tab)?.state.resolvedContext)
+    let changesIdentity = try XCTUnwrap(git.diff.changesNativeActionIdentity(for: changes.id))
+    let native = try XCTUnwrap(git.diff.nativeChangesSupport(identity: changesIdentity))
+    XCTAssertNil(native.provider.performFileAction(native.context, "a.txt", .openPreview))
+    let preview = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(preview.filePreviewContext?.location.remote?.path, "/repo/a.txt")
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return false }
+      return content.text == "owner preview"
+    }
+    XCTAssertNil(git.store.sidebarDiffProvider.performFileAction(repo, "a.txt", .openPreview))
+    let hostFiles = await owner.fileRequests
+    XCTAssertFalse(hostFiles.contains("files.read"))
+
+    XCTAssertEqual(
+      viewer.actionDispatcher.dispatch(
+        .init(id: "git.stage_file", payload: ["path": .string("a.txt")]),
+        context: graph.actionContext()),
+      .succeeded(.init(actionID: "git.stage_file")))
+    try await sshGit.waitForStageAndLeaseRelease()
+    let staged = await sshGit.stagedPaths
+    XCTAssertEqual(staged, ["a.txt"])
+    try await waitForFiles {
+      git.store.model(for: tab)?.state.resolvedContext?.snapshot?.workingTree.changedFiles
+        .first?.stagedState == .modified
+    }
+
+
+  }
+
+  func testForwardedSSHComposerDiffRecoversCapturedRepositoryAfterCWDChanges() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity), sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "a.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: sshGit)
+    await ssh.reportFileSearchCWD("/repo")
+    let (viewer, graph) = try await makeRuntime(
+      owner: owner, methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(ServerComposerService.methods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")) else {
+      return XCTFail("Could not open Git")
+    }
+    let initialGit = try XCTUnwrap(graph.git)
+    try await waitForFiles {
+      initialGit.store.model(for: tabID)?.state.resolvedContext?.snapshot?.workingTree.changedFiles.first?.path == "a.txt"
+    }
+    let repo = try XCTUnwrap(initialGit.store.model(for: tabID)?.state.resolvedContext)
+    let sidebar = initialGit.store.sidebarDiffProvider
+    let path = try XCTUnwrap(RepositoryRelativePath(rawValue: "a.txt"))
+    let file = try await sidebar.file(repo, path, .unstaged)
+    let line = try XCTUnwrap(file.hunks?.flatMap(\.lines).first { $0.kind == .addition })
+    let anchor = DiffSelectionAnchor(
+      start: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: 0),
+      end: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: line.content.utf16.count))
+    let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
+    let added = await session.mutate(.add(anchor, "Captured SSH diff"))
+    XCTAssertEqual(added, .updated)
+    let stored = await owner.composerAdds
+    let comment = try XCTUnwrap(stored.first).sourceComment()
+
+    await ssh.reportFileSearchCWD("/srv/next")
+    viewer.remoteServers.activateLocal()
+    let selected = viewer.remoteServers.dispatchSwitcherAction(.select(.init(
+      serverID: graph.serverID, resourceID: graph.workspaceStore.selectedWorkspaceID.rawValue)),
+      confirmation: .none)
+    guard case .succeeded = selected else { return XCTFail("Could not show owner's workspace") }
+    let git = try XCTUnwrap(graph.git)
+    XCTAssertFalse(initialGit === git)
+    try await waitForFiles {
+      graph.liveSSHContext(paneID: "nested-pane", tabID: tabID)?.remoteCWD?.path == "/srv/next"
+        && graph.composerProjection(for: tabID)?.composerDraft.sourceComments == [comment]
+    }
+    XCTAssertNil(git.store.executionRuntime?.commentBundle(for: comment))
+    XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+    let changes = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+    _ = git.renderChanges(.init(
+      workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitForFiles { git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil }
+    let bundle = try XCTUnwrap(git.store.executionRuntime?.capturedBundle(for: changes.id))
+    XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
+    XCTAssertTrue(comment.matchesLiveRemoteTarget(bundle.receipt?.terminalTarget))
+  }
+
+  func testLocalManagedSSHGitUsesOwnerHelper() async throws {
+    let identity = ServerIdentity(serverID: "remote-owner", epoch: "remote-epoch")
+    let connection = ServerSSHGitConnection(
+      resource: OwnerPaneService.persistedResource(owner: identity),
+      sessionID: OwnerPaneService.helperID)
+    let sshGit = GitOwnerFixture(identity: identity, file: "local-ssh.txt", ssh: connection)
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, git: sshGit)
+    await ssh.reportFileSearchCWD("/repo")
+    let client = ServerServiceClient(transport: owner)
+    let snapshot = try await ServerSessionService(client: client, identity: identity).read().value
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local-ssh.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      sshProfileSearchRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
+      sshService: ServerSSHService(client: client),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+        from: snapshot.snapshot.storageRows, restoreOnStartup: .lastSession),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    addTeardownBlock { @MainActor in
+      runtime.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
+      await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
+    }
+    let tab = runtime.workspaceTabStore.selectedTabID
+    runtime.terminalRuntimeBootstrap.prepareRestoredManagedSSH(in: runtime.workspaceTabStore)
+    try await waitForFiles {
+      runtime.currentActionContextSnapshot().lastTerminalLikePane?.remoteCWD == "/repo"
+    }
+    _ = runtime.actionDispatcher.dispatch(
+      .init(id: "workspace_tab.toggle_git_sidebar"), context: runtime.currentActionContextSnapshot()
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    try await waitForFiles {
+      runtime.workspaceGitStore?.model(for: tab)?.state.resolvedContext?.snapshot?
+        .workingTree.changedFiles.map(\.path) == ["local-ssh.txt"]
+    }
+    let endpoint = runtime.workspaceGitStore?.model(for: tab)?.state.resolvedContext?.repositoryID
+      .endpoint
+    let launch = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first?.sshTerminalContext?.launchIdentity)
+    XCTAssertEqual(endpoint, .ssh(launch))
+    let git = runtime.gitFocusedRepoRuntimeStore
+    let repo = try XCTUnwrap(git.model(for: tab)?.state.resolvedContext)
+    let path = try XCTUnwrap(RepositoryRelativePath(rawValue: "local-ssh.txt"))
+    let sidebar = git.sidebarDiffProvider
+    let file = try await sidebar.file(repo, path, .unstaged)
+    let line = try XCTUnwrap(file.hunks?.flatMap(\.lines).first { $0.kind == .addition })
+    let anchor = DiffSelectionAnchor(
+      start: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: 0),
+      end: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: line.content.utf16.count))
+    let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
+    let added = await session.mutate(.add(anchor, "Captured local SSH diff"))
+    XCTAssertEqual(added, .updated)
+    let store = runtime.workspaceTabStore
+    let comment = try XCTUnwrap(store.selectedTab?.composerState.composerDraft.sourceComments.first)
+    await ssh.reportFileSearchCWD("/srv/next")
+    try await waitForFiles {
+      runtime.refreshedTerminalLikeContext(paneID: repo.sourcePaneContentID, tabID: tab)?.remoteCWD == "/srv/next"
+    }
+    let execution = try XCTUnwrap(git.executionRuntime)
+    execution.retain(tabs: [], panes: [repo.sourcePaneContentID])
+    XCTAssertNil(execution.commentBundle(for: comment))
+    XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: tab))
+    XCTAssertEqual(openWorkspaceTabComposerSourceComment(
+      tabID: tab, commentID: comment.id, runtime: runtime, projection: nil), .updated)
+    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .changes })
+    _ = runtime.diffRuntimeCoordinator.paneContentRenderer { _ in true }(.init(
+      workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitForFiles {
+      runtime.diffRuntimeCoordinator.changesDocument(for: changes.id)?.files.first?.hunks != nil
+    }
+    let bundle = try XCTUnwrap(execution.capturedBundle(for: changes.id))
+    XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
+    XCTAssertTrue(comment.matchesLiveRemoteTarget(bundle.receipt?.terminalTarget))
+  }
+}

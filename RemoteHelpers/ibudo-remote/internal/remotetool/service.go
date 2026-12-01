@@ -30,20 +30,24 @@ type entry struct {
 	expires             time.Time
 }
 type Service struct {
-	mu             sync.Mutex
-	address        SessionAddress
-	channel        remotecwd.Channel
-	configured     bool
-	entries        map[string]*entry
-	generations    map[string]uint64
-	generation     uint64
-	revision       uint64
-	lastSnapshot   Snapshot
-	enqueue        func(Snapshot) bool
-	now            func() time.Time
-	done           chan struct{}
-	closeOnce      sync.Once
-	forwardComment func(Request) (any, error)
+	mu                sync.Mutex
+	address           SessionAddress
+	channel           remotecwd.Channel
+	configured        bool
+	entries           map[string]*entry
+	generations       map[string]uint64
+	generation        uint64
+	revision          uint64
+	lastSnapshot      Snapshot
+	enqueue           func(Snapshot) bool
+	now               func() time.Time
+	done              chan struct{}
+	closeOnce         sync.Once
+	forwardComment    func(Request) (any, error)
+	forwardOpen       func(Request) (any, error)
+	hostTmuxTTY       string
+	observeTmux       func([]HostTmuxClient)
+	tmuxNotifications *tmuxNotifications
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -90,6 +94,8 @@ func (s *Service) Close() {
 		defer s.mu.Unlock()
 		s.configured = false
 		s.entries = map[string]*entry{}
+		s.publishHostTmuxClients()
+		s.publishTmuxNotifications()
 	})
 }
 func token() string {
@@ -132,6 +138,8 @@ func (s *Service) publish() Snapshot {
 	if s.enqueue != nil && !s.enqueue(v) {
 		s.entries = map[string]*entry{}
 	}
+	s.publishHostTmuxClients()
+	s.publishTmuxNotifications()
 	return v
 }
 func (s *Service) expire() {
@@ -171,8 +179,8 @@ func (s *Service) Current() Snapshot {
 	return s.publish()
 }
 func (s *Service) Apply(r Request) (any, error) {
-	if r.Method == CommentMethod {
-		return s.comment(r)
+	if IsEditorRequest(r.Method) {
+		return s.forwardEditorRequest(r)
 	}
 	if r.Comment != nil {
 		return nil, errors.New("invalid_tool_message")

@@ -80,6 +80,9 @@ extension TerminalRuntimeBootstrap {
         }
       )
     )
+    launchAssembly.bootstrap.workspaceIDProvider = { [workspaceReference] tabID in
+      workspaceReference.resolved().workspace(containingTabID: tabID)?.workspaceID
+    }
     inputs.persistence.serverSessionPersistence?.bindTerminalLifecycle(
       bootstrap: launchAssembly.bootstrap, registry: launchAssembly.registryAssembly.registry,
       connection: workspaceStoreReference.connection)
@@ -89,6 +92,7 @@ extension TerminalRuntimeBootstrap {
       case .local = workspaceStoreReference.connection
     {
       launchAssembly.registryAssembly.registry.bindManagedSSHFileTransfers(to: service)
+      launchAssembly.registryAssembly.registry.bindManagedSSHHelperRetry { try await service.retryRemoteHelper($0) }
       launchAssembly.registryAssembly.registry.bindManagedSSHGitTransport {
         resource, sessionID, receipt in
         ServerSSHGitTransport(
@@ -100,11 +104,6 @@ extension TerminalRuntimeBootstrap {
       launchAssembly.bootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
         service: service, registry: launchAssembly.registryAssembly.registry,
         workspaceStore: { workspaceStoreReference.resolved() },
-        persist: {
-          await foundation.persistenceSchedulingReference.coordinator?
-            .writeNowAndWait(reason: "ssh.connection")
-            == true
-        },
         didUpdate: { pane, tabID in
           inputs.ssh.refreshProfiles()
           foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
@@ -161,9 +160,5 @@ extension TerminalRuntimeBootstrap {
 func managedSSHTools(_ service: ServerSSHService) -> ManagedSSHRemoteToolOperations {
   ManagedSSHRemoteToolOperations(
     read: { try await service.tools($0, sessionID: $1) },
-    claim: { try await service.claimToolComment($0, sessionID: $1, id: $2, owner: $3) },
-    reply: {
-      try await service.replyToolComment($0, sessionID: $1, id: $2, owner: $3, rejection: $4)
-    },
     action: { try await service.toolAction($0, sessionID: $1, payload: $2) })
 }

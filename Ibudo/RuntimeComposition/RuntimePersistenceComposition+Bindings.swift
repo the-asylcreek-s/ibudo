@@ -28,15 +28,10 @@ extension RuntimePersistenceComposition {
     let projectionInvalidationObserver =
       dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
     let traceRecorder = dependencies.foundation.traceRecorder
-    let reconnect: @MainActor (PaneContentID) async -> Bool = { paneID in
-      guard let runtime = runtimeReference.runtime else { return false }
-      return await reconnectSSHPane(
-        paneID, runtime: runtime,
-        tracing: ActionDispatchTraceContext(runtimeTraceRecorder: traceRecorder))
-    }
-    dependencies.terminal.bootstrap.reconnectSSHPane = reconnect
-    registry.bindManagedSSHReconnectHandler { paneID in
-      Task { @MainActor in _ = await reconnect(paneID) }
+    let bootstrap = dependencies.terminal.bootstrap
+    bootstrap.reconnectSSHPane = { [weak bootstrap] paneID in
+      guard runtimeReference.runtime?.remoteServers.activeGraph == nil else { return false }
+      return await bootstrap?.managedSSHRuntime?.reconnect(paneID) ?? false
     }
     registry.bindSSHStartupProgressHandler { paneContentID, progress in
       guard
@@ -57,8 +52,11 @@ extension RuntimePersistenceComposition {
         projectionInvalidationObserver?()
       }
     }
-    registry.bindRemoteCommentHandler { request in
-      runtimeReference.runtime?.addRemoteNvimComment(request) ?? .rejected("tool_unavailable")
+    if let comments = dependencies.inputs.persistence.serverSessionPersistence?.sharedComposerComments {
+      registry.bindRemoteCommentHandler { request in
+        guard let runtime = runtimeReference.runtime else { return .rejected("tool_unavailable") }
+        return await runtime.addRemoteNvimComment(request, to: comments)
+      }
     }
     registry.bindRemoteToolTransitionHandler { paneContentID, snapshot in
       guard let runtime = runtimeReference.runtime else { return }
@@ -74,10 +72,14 @@ extension RuntimePersistenceComposition {
       #endif
       runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
       let controller = runtime.terminalToolRuntimeCoordinator.commandPaletteController
-      if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot),
-        let captured = controller.openedContext,
-        RemoteToolPaletteContext.owningPaneID(in: captured) == paneContentID
+      guard RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot),
+        let captured = controller.openedContext
+      else { return }
+      if runtime.workspaceServices.isLocal, captured.selectedPane?.id == paneContentID,
+        captured.selectedPane?.kind == .sshTerminal
       {
+        refreshSSHFilePalette(in: runtime, for: paneContentID)
+      } else if RemoteToolPaletteContext.owningPaneID(in: captured) == paneContentID {
         controller.refreshResultsIfOpen(
           replacingContext:
             RemoteToolPaletteContext.refreshing(captured, current: snapshot))
@@ -115,6 +117,7 @@ extension RuntimePersistenceComposition {
       if let runtime = runtimeReference.runtime {
         runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
         runtime.refreshSSHProfilePaneProjection()
+        refreshSSHFilePalette(in: runtime, for: paneContentID)
       } else {
         projectionInvalidationObserver?()
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
@@ -135,11 +138,24 @@ extension RuntimePersistenceComposition {
       if let runtime = runtimeReference.runtime {
         runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
         runtime.refreshSSHProfilePaneProjection()
+        refreshSSHFilePalette(in: runtime, for: paneContentID)
       } else {
         projectionInvalidationObserver?()
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
       }
     }
+  }
+
+  private static func refreshSSHFilePalette(in runtime: IbudoRuntime, for paneID: PaneContentID) {
+    let palette = runtime.commandPaletteController
+    guard runtime.workspaceServices.isLocal, palette.isOpen,
+      palette.openedContext?.selectedPane?.id == paneID,
+      palette.openedContext?.selectedPane?.kind == .sshTerminal
+    else { return }
+    let context = runtime.currentActionContextSnapshot(
+      focusedWindowID: palette.openedContext?.focusedWindowID)
+    guard context.selectedPane?.id == paneID else { return }
+    palette.refreshResultsIfOpen(replacingContext: context)
   }
 
   static func makeMetadataBinding(
@@ -220,6 +236,7 @@ extension RuntimePersistenceComposition {
         }
       )
     )
+    assembly.coordinator.serverOwnsOrdinaryMetadata = dependencies.coordinator.usesServerTerminalMetadata
     return assembly.coordinator
   }
 
@@ -251,6 +268,8 @@ extension RuntimePersistenceComposition {
         }
         if case .succeeded = result {
           if let runtime = runtimeReference.runtime {
+            runtime.observeOwnerComposerTabs()
+            runtime.terminalMetadataCoordinator.retryPendingNotifications()
             runtime.refreshSSHProfilePaneProjection()
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
@@ -277,6 +296,7 @@ extension RuntimePersistenceComposition {
       { notification in
         if case .succeeded = notification.result {
           if let runtime = runtimeReference.runtime {
+            runtime.observeOwnerComposerTabs()
             runtime.refreshSSHProfilePaneProjection()
           } else {
             dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
@@ -341,6 +361,7 @@ extension RuntimePersistenceComposition {
         }
       )
     )
+    assembly.router.sessionPersistence = dependencies.coordinator
     return assembly.router
   }
 
@@ -437,69 +458,3 @@ extension RuntimePersistenceComposition {
   }
 }
 #endif
-
-/// Reconnect replaces the pane: a fresh connection to its profile opens next to it, then the
-/// old pane closes. The old pane stays when the new connection can't be opened.
-@MainActor
-enum SSHPaneReconnect {
-  typealias Dispatch =
-    @MainActor (ActionRequest, ActionDispatchConfirmation) async -> ActionDispatchResult?
-
-  /// Panes with a reconnect in flight; a repeated click must not open a second connection.
-  private static var reconnectingPaneIDs: Set<PaneContentID> = []
-
-  static func run(
-    _ paneID: PaneContentID, owner: WorkspaceRuntimeOwner?, dispatch: Dispatch
-  ) async -> Bool {
-    guard reconnectingPaneIDs.insert(paneID).inserted else { return false }
-    defer { reconnectingPaneIDs.remove(paneID) }
-    guard let owner, let tabID = owner.workspaceTabID,
-      let pane = owner.tabStore.tabs.first(where: { $0.id == tabID })?.paneContents
-        .first(where: { $0.id == paneID }),
-      case .profile(let profileID, _, _) = pane.sshTerminalContext?.launchIdentity
-    else { return false }
-    let target = ["workspace_tab_id": tabID.rawValue, "pane_id": paneID.rawValue]
-    let paneRequest = { (id: ActionID) in
-      ActionRequest(id: id, payload: target.mapValues { .string($0) })
-    }
-    // New panes open after the selected tab of the focused split, so select the old pane first.
-    guard case .succeeded = await dispatch(paneRequest("pane.focus"), .none) else { return false }
-    let connect = SSHProfilesPanelActionRequests.connect(profileID)
-    guard case .succeeded = await dispatch(connect, .none) else { return false }
-    let close = paneRequest("pane.close")
-    if case .requiresConfirmation(let prompt) = await dispatch(close, .none),
-      RuntimeLaunchBootstrap.confirmAction(prompt)
-    {
-      _ = await dispatch(close, .confirmed(prompt.id))
-    }
-    return true
-  }
-}
-
-@MainActor
-extension RuntimePersistenceComposition {
-  static func reconnectSSHPane(
-    _ paneID: PaneContentID, runtime: IbudoRuntime, tracing: ActionDispatchTraceContext
-  ) async -> Bool {
-    await SSHPaneReconnect.run(paneID, owner: runtime.paneOwner(for: paneID)) {
-      request, confirmation in
-      await dispatchReconnectStep(
-        request, runtime: runtime, tracing: tracing, confirmation: confirmation)
-    }
-  }
-
-  private static func dispatchReconnectStep(
-    _ request: ActionRequest, runtime: IbudoRuntime, tracing: ActionDispatchTraceContext,
-    confirmation: ActionDispatchConfirmation = .none
-  ) async -> ActionDispatchResult? {
-    guard runtime.remoteServers.activeGraph == nil else { return nil }
-    guard
-      let result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
-        request, context: runtime.currentActionContext(focusedWindowID: "main-window"),
-        runtime: runtime.commandRoutingRuntime, source: "ssh_reconnect",
-        confirmation: confirmation, tracing: tracing)
-    else { return nil }
-    observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
-    return result
-  }
-}

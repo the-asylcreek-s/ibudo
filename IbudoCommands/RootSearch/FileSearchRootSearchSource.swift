@@ -6,17 +6,20 @@ public struct FileSearchRootSearchSource: Sendable {
   private let records: [FileSearchRecord]
   private let limit: Int
   private let allowsViewerPaths: Bool
+  private let forwardedNvimPayload: [String: ActionPayload]?
 
   public init(
     root: FileSearchRootIdentity?,
     records: [FileSearchRecord],
     limit: Int = FileSearchPolicy.defaultQueryLimit,
-    allowsViewerPaths: Bool = true
+    allowsViewerPaths: Bool = true,
+    forwardedNvimPayload: [String: ActionPayload]? = nil
   ) {
     self.root = root
     self.records = records
     self.limit = max(0, limit)
     self.allowsViewerPaths = allowsViewerPaths
+    self.forwardedNvimPayload = forwardedNvimPayload
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -76,7 +79,13 @@ public struct FileSearchRootSearchSource: Sendable {
       }
       let primaryAction: RootSearchAction
       let secondaryActions: [RootSearchAction]
-      if allowsViewerPaths, let nvimTarget = Self.availableNvimTarget(context),
+      if let scope = forwardedNvimPayload {
+        var nvimPayload = scope
+        nvimPayload["remote_path"] = .string(record.absolutePath)
+        let actions = RemoteToolRootSearchSource.nvimOpenActions(payload: nvimPayload)
+        primaryAction = actions.primary
+        secondaryActions = actions.splits + [previewAction] + commonSecondaryActions
+      } else if allowsViewerPaths, let nvimTarget = Self.availableNvimTarget(context),
         nvimTarget.supportedOpenModes.contains(.currentWindow)
       {
         primaryAction = Self.nvimAction(

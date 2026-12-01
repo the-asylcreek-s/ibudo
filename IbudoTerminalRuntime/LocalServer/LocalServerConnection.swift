@@ -4,6 +4,15 @@ import IbudoCore
 
 /// Ordered writes and one outstanding read delivery bound client memory and keep socket I/O off AppKit.
 final class LocalServerConnection: @unchecked Sendable {
+  enum SendResult {
+    case queued
+    case unavailable
+    case tooLarge
+  }
+
+  private static let maxQueuedBytes = 4 * 1024 * 1024
+  // Tracked pastes leave headroom so status, resize and keystroke frames queued around them fit.
+  private static let maxTrackedFrameBytes = maxQueuedBytes - 1024 * 1024
   private let descriptor: Int32
   private let writer = DispatchQueue(label: "ibudo.local-server.writer")
   private let lock = NSLock()
@@ -128,14 +137,23 @@ final class LocalServerConnection: @unchecked Sendable {
     }
   }
 
-  func send(_ object: [String: Any]) {
-    guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+  @discardableResult
+  func send(_ object: [String: Any], rejectOversizedFrame: Bool = false) -> SendResult {
+    guard var data = try? JSONSerialization.data(withJSONObject: object) else {
+      return .unavailable
+    }
     data.append(10)
+    // The queue limit also matches the owner's input frame limit, including the delimiter.
+    if rejectOversizedFrame, data.count > Self.maxTrackedFrameBytes { return .tooLarge }
     lock.lock()
-    guard !stopped, queuedBytes + data.count <= 4 * 1024 * 1024 else {
+    if rejectOversizedFrame, !stopped, queuedBytes + data.count > Self.maxQueuedBytes {
+      lock.unlock()
+      return .tooLarge
+    }
+    guard !stopped, queuedBytes + data.count <= Self.maxQueuedBytes else {
       lock.unlock()
       stop()
-      return
+      return .unavailable
     }
     queuedBytes += data.count
     lock.unlock()
@@ -158,6 +176,7 @@ final class LocalServerConnection: @unchecked Sendable {
       queuedBytes -= payload.count
       lock.unlock()
     }
+    return .queued
   }
 
   /// Enqueue after writes so an intentional terminate is delivered before renderer disposal.

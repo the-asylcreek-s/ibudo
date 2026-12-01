@@ -2,38 +2,27 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ibudo-remote/sshclient"
 )
 
-type sshToolComment struct {
-	frame   sshclient.Frame
-	owner   string
-	expires time.Time
-}
-
 type sshToolBridge struct {
-	mu         sync.Mutex
-	client     *sshclient.Client
-	address    sshclient.ToolSessionAddress
-	snapshot   *sshclient.ToolSnapshot
-	receivedAt time.Time
-	comments   map[string]*sshToolComment
-	bytes      int
-	closed     bool
+	mu          sync.Mutex
+	address     sshclient.ToolSessionAddress
+	snapshot    *sshclient.ToolSnapshot
+	receivedAt  time.Time
+	closed      bool
+	tmuxCovered atomic.Bool
 }
 
 type sshToolRead struct {
 	Snapshot                *sshclient.ToolSnapshot `json:"snapshot,omitempty"`
-	Comments                []string                `json:"comments"`
 	SnapshotReceivedAt      *int64                  `json:"snapshotReceivedAt,omitempty"`
 	SnapshotAgeMilliseconds *int64                  `json:"snapshotAgeMilliseconds,omitempty"`
-}
-
-func newSSHToolBridge(client *sshclient.Client, address sshclient.ToolSessionAddress) *sshToolBridge {
-	return &sshToolBridge{client: client, address: address, comments: map[string]*sshToolComment{}}
 }
 
 func (b *sshToolBridge) close() {
@@ -41,65 +30,46 @@ func (b *sshToolBridge) close() {
 	defer b.mu.Unlock()
 	b.closed = true
 	b.snapshot = nil
-	for id := range b.comments {
-		b.client.AbandonTool(id)
-	}
-	b.comments = map[string]*sshToolComment{}
-	b.bytes = 0
+	b.tmuxCovered.Store(false)
 }
 
-func (b *sshToolBridge) expireLocked(now time.Time) {
-	for id, comment := range b.comments {
-		if !now.Before(comment.expires) {
-			b.bytes -= len(comment.frame.Payload)
-			delete(b.comments, id)
-			b.client.AbandonTool(id)
-		}
-	}
-}
-
-func (b *sshToolBridge) accept(frame sshclient.Frame) error {
+func (b *sshToolBridge) acceptSnapshot(frame sshclient.Frame) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return errors.New("helper_unavailable")
 	}
-	b.expireLocked(time.Now())
-	switch frame.MessageKind {
-	case "event":
-		snapshot, err := sshclient.DecodeToolSnapshot(frame)
-		if err != nil || snapshot.Address != b.address {
-			return errors.New("invalid_tool_message")
-		}
-		if b.snapshot != nil && snapshot.Revision <= b.snapshot.Revision {
-			return nil
-		}
-		b.snapshot = &snapshot
-		b.receivedAt = time.Now()
-	case "request":
-		request, err := sshclient.DecodeToolComment(frame)
-		if err != nil || request.Address.SessionAddress != b.address {
-			return errors.New("invalid_tool_message")
-		}
-		if len(b.comments) >= 8 || b.bytes+len(frame.Payload) > 4*1024*1024 {
-			return errors.New("tool_busy")
-		}
-		if b.comments[frame.RequestID] != nil {
-			return errors.New("duplicate_request")
-		}
-		comment := &sshToolComment{frame: frame, expires: time.Now().Add(5 * time.Second)}
-		b.comments[frame.RequestID] = comment
-		b.bytes += len(frame.Payload)
-		time.AfterFunc(5*time.Second, func() { b.mu.Lock(); b.expireLocked(time.Now()); b.mu.Unlock() })
-	case "cancellation":
-		if comment := b.comments[frame.RequestID]; comment != nil {
-			b.bytes -= len(comment.frame.Payload)
-			delete(b.comments, frame.RequestID)
-		}
-	default:
+	snapshot, err := sshclient.DecodeToolSnapshot(frame)
+	if err != nil || snapshot.Address != b.address {
 		return errors.New("invalid_tool_message")
 	}
+	if b.snapshot == nil || snapshot.Revision > b.snapshot.Revision {
+		b.snapshot = &snapshot
+		b.receivedAt = time.Now()
+	}
 	return nil
+}
+
+func (b *sshToolBridge) replyToEditorRequest(frame sshclient.Frame, perform func(sshclient.ToolRequest) string, reply func(string, string) error) error {
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return reply(frame.RequestID, "helper_unavailable")
+	}
+	request, err := sshclient.DecodeToolEditorRequest(frame)
+	if err != nil || request.Address.SessionAddress != b.address || request.Address.ToolKind != "nvim" {
+		return reply(frame.RequestID, "invalid_tool_message")
+	}
+	if request.Comment != nil && (request.CWD == nil || !commentPathWithinRoot(request.Comment.Path, *request.CWD)) {
+		return reply(frame.RequestID, "stale_tool_context")
+	}
+	if request.Method == sshclient.ToolOpenInIbudoMethod {
+		// The preview can read from this connection before replying to the claim.
+		go func() { _ = reply(frame.RequestID, perform(request)) }()
+		return nil
+	}
+	return reply(frame.RequestID, perform(request))
 }
 
 func (b *sshToolBridge) read() (sshToolRead, string) {
@@ -108,72 +78,64 @@ func (b *sshToolBridge) read() (sshToolRead, string) {
 	if b.closed {
 		return sshToolRead{}, "helper_unavailable"
 	}
-	b.expireLocked(time.Now())
-	result := sshToolRead{Snapshot: b.snapshot, Comments: []string{}}
+	result := sshToolRead{Snapshot: b.snapshot}
 	if b.snapshot != nil {
 		received := b.receivedAt.UnixMilli()
 		age := time.Since(b.receivedAt).Milliseconds()
 		result.SnapshotReceivedAt = &received
 		result.SnapshotAgeMilliseconds = &age
 	}
-	for id, comment := range b.comments {
-		if comment.owner == "" {
-			result.Comments = append(result.Comments, id)
-		}
-	}
 	return result, ""
 }
 
-type sshToolClaim struct {
-	sshclient.Frame
-	ExpiresAt             int64 `json:"expiresAt"`
-	RemainingMilliseconds int64 `json:"remainingMilliseconds"`
-}
-
-// A claim never transfers between viewers. Losing the claiming viewer can lose
-// a comment, but cannot deliver that comment twice to different local panes.
-func (b *sshToolBridge) claim(id, owner string) (sshToolClaim, string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if owner == "" || len(owner) > 128 {
-		return sshToolClaim{}, "invalid_request"
+// An authenticated primary helper may report notifications only for its live
+// connection and helper session. Hold the server lock through recording so a
+// replacement cannot claim the terminal between validation and the write.
+func (b *sshToolBridge) accept(s *server, c *sshConnection, h *sshHelperSession, frame sshclient.Frame) error {
+	switch {
+	case strings.HasPrefix(frame.RequestID, sshclient.TmuxNotificationPrefix),
+		strings.HasPrefix(frame.RequestID, sshclient.TmuxNotificationCoveragePrefix):
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		resource := c.snapshot.Resource
+		if s.sshConnections[resource.ConnectionID] != c || c.helper != h || c.snapshot.State != sshConnected || c.snapshot.Helper == nil ||
+			c.snapshot.Helper.State != "ready" || c.snapshot.Helper.SessionID != b.address.RemoteCapabilitySessionID ||
+			resource.Generation != b.address.ConnectionGeneration {
+			return errors.New("stale_tool_identity")
+		}
+		t := s.terminals[resource.TerminalID]
+		if t == nil || t.managed == nil || *t.managed != (managedTerminalReference{resource.ConnectionID, resource.Generation}) || t.remoteTmuxNotifications.Load() != b {
+			return errors.New("stale_tool_identity")
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.closed {
+			return errors.New("helper_unavailable")
+		}
+		if strings.HasPrefix(frame.RequestID, sshclient.TmuxNotificationCoveragePrefix) {
+			event, err := sshclient.DecodeTmuxNotificationCoverage(frame)
+			if err != nil || event.Address != b.address {
+				return errors.New("invalid_tool_message")
+			}
+			b.tmuxCovered.Store(event.Covered)
+			return nil
+		}
+		event, err := sshclient.DecodeTmuxNotification(frame)
+		if err != nil || event.Address != b.address || !b.tmuxCovered.Load() {
+			return errors.New("invalid_tool_message")
+		}
+		id := ownerEventID("notification", t.id, event.OccurrenceID)
+		s.recordTerminalNotificationWithID(t, id, event.Title, event.Body, map[string]any{
+			"tmux_pane_id": event.TmuxPaneID, "active": event.Active,
+		})
+		return nil
+	default:
+		if err := b.acceptSnapshot(frame); err != nil {
+			return err
+		}
+		if s.host != nil {
+			s.host.invalidate(hostDomainSSHConnections)
+		}
+		return nil
 	}
-	if b.closed {
-		return sshToolClaim{}, "helper_unavailable"
-	}
-	b.expireLocked(time.Now())
-	comment := b.comments[id]
-	if comment == nil {
-		return sshToolClaim{}, "missing_operation"
-	}
-	if comment.owner != "" && comment.owner != owner {
-		return sshToolClaim{}, "already_claimed"
-	}
-	comment.owner = owner
-	return sshToolClaim{Frame: comment.frame, ExpiresAt: comment.expires.UnixMilli(), RemainingMilliseconds: time.Until(comment.expires).Milliseconds()}, ""
-}
-
-func (b *sshToolBridge) reply(id, owner, rejection string) string {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return "helper_unavailable"
-	}
-	b.expireLocked(time.Now())
-	comment := b.comments[id]
-	if comment == nil || comment.owner == "" || comment.owner != owner {
-		b.mu.Unlock()
-		return "missing_operation"
-	}
-	if len(rejection) > 128 {
-		b.mu.Unlock()
-		return "invalid_request"
-	}
-	delete(b.comments, id)
-	b.bytes -= len(comment.frame.Payload)
-	b.mu.Unlock()
-	if err := b.client.ReplyTool(id, rejection); err != nil {
-		return "unconfirmed"
-	}
-	return ""
 }

@@ -3,30 +3,37 @@ package main
 import (
 	"encoding/json"
 	"os/exec"
+	"time"
 
 	"ibudo-remote/hosttools"
 )
 
 type hostToolObservation struct {
-	TerminalID      string              `json:"terminalID"`
-	State           string              `json:"state"`
-	Incarnation     string              `json:"incarnation,omitempty"`
-	ExpiresAtUnixMS int64               `json:"expiresAtUnixMs,omitempty"`
-	Snapshot        *hosttools.Snapshot `json:"snapshot,omitempty"`
+	TerminalID  string              `json:"terminalID"`
+	State       string              `json:"state"`
+	Incarnation string              `json:"incarnation,omitempty"`
+	ExpiresInMS int64               `json:"expiresInMs,omitempty"`
+	Snapshot    *hosttools.Snapshot `json:"snapshot,omitempty"`
 }
 
 func discoverHostTools() map[string]string {
 	discovery := make(map[string]string, 2)
 	for _, name := range []string{"tmux", "nvim"} {
 		discovery[name] = "missing"
-		for _, executable := range []string{name, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name} {
-			if _, err := exec.LookPath(executable); err == nil {
-				discovery[name] = "found"
-				break
-			}
+		if findHostTool(name) != "" {
+			discovery[name] = "found"
 		}
 	}
 	return discovery
+}
+
+func findHostTool(name string) string {
+	for _, candidate := range []string{name, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name} {
+		if executable, err := exec.LookPath(candidate); err == nil {
+			return executable
+		}
+	}
+	return ""
 }
 
 func (h *hostServices) toolSession(id string) *hosttools.Session {
@@ -68,10 +75,10 @@ func (h *hostServices) executeTools(method string, payload json.RawMessage) (any
 		if tools := h.toolSession(request.TerminalID); tools != nil {
 			snapshot, until := tools.Observation()
 			result.Incarnation = snapshot.Address.RemoteCapabilitySessionID
-			if len(snapshot.Registrations) > 0 && !until.IsZero() {
+			if remaining := time.Until(until).Milliseconds(); len(snapshot.Registrations) > 0 && remaining > 0 {
 				result.State = "available"
 				result.Snapshot = &snapshot
-				result.ExpiresAtUnixMS = until.UnixMilli()
+				result.ExpiresInMS = remaining
 			}
 		}
 		return result, "", ""

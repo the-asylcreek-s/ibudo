@@ -175,7 +175,10 @@ import Testing
     let valid =
       #"{"method":"tool.nvim.comment","address":{"remoteCapabilitySessionID":"s","paneContentID":"p","connectionGeneration":"g","toolKind":"nvim","toolInstanceID":"i","toolGeneration":1},"registrationID":"r","registrationGeneration":1,"capabilityID":"c","sequence":1,"comment":{"comment_id":"id","path":"/remote/file","start_line":1,"end_line":2,"selected_text":"text","comment_text":"note"}}"#
     #expect(try RemoteNvimCommentRequest.decode(Data(valid.utf8)).comment.selectedText == "text")
+    let forwarded = valid.replacingOccurrences(of: #""comment":"#, with: #""cwd":"/remote","comment":"#)
+    #expect(try RemoteNvimCommentRequest.decode(Data(forwarded.utf8)).comment.path == "/remote/file")
     for invalid in [
+      forwarded.replacingOccurrences(of: #""cwd":"/remote""#, with: #""cwd":true"#),
       valid.replacingOccurrences(of: "tool.nvim.comment", with: "tool.other"),
       valid.replacingOccurrences(of: "\"start_line\":1", with: "\"start_line\":1.5"),
       valid.replacingOccurrences(of: "\"comment_id\":", with: "\"unknown\":true,\"comment_id\":"),

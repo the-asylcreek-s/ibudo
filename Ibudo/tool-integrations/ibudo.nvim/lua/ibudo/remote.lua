@@ -25,6 +25,12 @@ function M.helper()
       local options = { text = true, env = helper_environment() }
       local mode = vim.system({ helper, "internal-tool-route-mode" }, options):wait(2000)
       if mode.code == 0 then
+        if mode.stdout == "dual-comments-open" then
+          return helper, true, true, true
+        end
+        if mode.stdout == "dual-comments" then
+          return helper, true, true
+        end
         if mode.stdout == "dual" or mode.stdout == "remote" then
           return helper, mode.stdout == "dual"
         end
@@ -41,7 +47,7 @@ function M.helper()
     return nil
   end
   if dual_helper and dual_helper ~= "" then
-    return dual_helper, true
+    return dual_helper, true, vim.env.IBUDO_REMOTE_TOOL_COMMENTS == "1", vim.env.IBUDO_REMOTE_TOOL_OPEN == "1"
   end
   if helper and helper ~= "" then
     return helper
@@ -77,11 +83,12 @@ local function foreground_process()
   return candidate or 0
 end
 
-local function context(session)
-  local buffers = {}
+local function context(session, open_path)
+  -- Include an explicit open target even if it has no Neovim buffer.
+  local buffers = open_path and { open_path } or {}
   for _, buffer in ipairs(vim.api.nvim_list_bufs()) do
     local name = vim.api.nvim_buf_get_name(buffer)
-    if #buffers < 16 and vim.bo[buffer].buftype == "" and absolute_path(name) then
+    if #buffers < 16 and vim.bo[buffer].buftype == "" and absolute_path(name) and name ~= open_path then
       buffers[#buffers + 1] = name
     end
   end
@@ -120,11 +127,11 @@ local function reset_registration(session)
   session.sequence = 0
 end
 
-local function report(session)
+local function report(session, open_path)
   if active ~= session or session.job then
     return
   end
-  local request = context(session)
+  local request = context(session, open_path)
   local output = {}
   local started, job = pcall(vim.fn.jobstart, { session.helper, "internal-tool-report" }, {
     env = helper_environment(),
@@ -161,14 +168,14 @@ local function report(session)
   vim.fn.chanclose(job, "stdin")
 end
 
-function M.capture_comment_transport()
+local function capture_transport(open_path)
   local session = active
   if not session then return nil, "remote Neovim registration unavailable." end
   -- Finish the current report and publish this buffer before capturing its owner.
   if session.job and not vim.wait(2000, function() return not session.job end, 10) then
     return nil, "remote context report is still pending."
   end
-  report(session)
+  report(session, open_path)
   if not vim.wait(2000, function() return not session.job end, 10)
     or active ~= session or not session.registration then
     return nil, "remote Neovim registration unavailable."
@@ -181,16 +188,17 @@ function M.capture_comment_transport()
     end
     if active ~= session or not session.registration
       or session.registration.registrationID ~= registration.registrationID then
-      callback(false, "remote Neovim owner changed; capture the comment again.")
+      callback(false, "remote Neovim owner changed; retry the command.")
       return
     end
     session.sequence = session.sequence + 1
     local request = {
-      method = "tool.nvim.comment", address = registration.address,
+      method = open_path and "tool.nvim.open_in_ibudo" or "tool.nvim.comment",
+      address = registration.address,
       registrationID = registration.registrationID,
       registrationGeneration = registration.registrationGeneration,
       capabilityID = registration.capabilityID, sequence = session.sequence,
-      comment = payload,
+      comment = payload, absoluteRemotePath = open_path,
     }
     local output, errors = {}, {}
     local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, {
@@ -203,19 +211,33 @@ function M.capture_comment_transport()
           session.job = nil
           local ok, value = pcall(vim.json.decode, table.concat(output, "\n"))
           local accepted = code == 0 and ok and type(value) == "table" and value.status == "ok"
+          if open_path and active == session then report(session) end
           callback(accepted, accepted and nil or table.concat(errors, " "))
         end)
       end,
     })
     if job <= 0 then
       session.sequence = session.sequence - 1
-      callback(false, "remote comment helper could not start.")
+      callback(false, "remote tool helper could not start.")
       return
     end
     session.job = job
     vim.fn.chansend(job, vim.json.encode(request))
     vim.fn.chanclose(job, "stdin")
   end
+end
+
+function M.capture_comment_transport()
+  return capture_transport()
+end
+
+function M.open(path, callback)
+  local send, error_message = capture_transport(path)
+  if not send then
+    callback(false, error_message)
+    return
+  end
+  send(nil, callback)
 end
 
 function M.setup(helper)
@@ -229,7 +251,7 @@ function M.setup(helper)
   local session = {
     helper = helper,
     rpc_path = rpc_path,
-    instance = tostring(vim.fn.getpid()) .. "-" .. tostring(uv.hrtime()),
+    instance = tostring(vim.fn.getpid()) .. "-" .. ("%.0f"):format(uv.hrtime()),
     generation = 1,
     sequence = 0,
     timer = uv.new_timer(),

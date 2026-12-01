@@ -2,6 +2,36 @@ import Foundation
 import IbudoCore
 
 extension TerminalRuntimeRegistry {
+  public func bindManagedSSHHelperRetry(
+    _ retry: @escaping @Sendable (ServerSSHConnectionResource) async throws -> Void
+  ) {
+    managedSSHHelperRetry = retry
+  }
+
+  @discardableResult
+  public func retrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
+    guard canRetrySSHRemoteCapability(for: paneContentID) else { return false }
+    if let resource = managedSSHResource(for: paneContentID), let retry = managedSSHHelperRetry {
+      Task { try? await retry(resource) }
+      return true
+    }
+    return replaceSSHRemoteCapability(for: paneContentID)
+  }
+
+  public func canRetrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
+    guard let snapshot = sshRemoteCapabilitySnapshots[paneContentID],
+      snapshot.state == .unavailable || snapshot.state == .degraded,
+      let binding = sshRemoteCWDBindings[paneContentID],
+      let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
+      process.generation == binding.processGeneration,
+      process.state == .launching || process.state == .running
+    else { return false }
+    if binding.managedResource != nil {
+      return snapshot.state == .unavailable && managedSSHHelperRetry != nil
+    }
+    return true
+  }
+
   public func bindManagedSSHTransferRequest(
     _ request:
       @escaping @Sendable (
@@ -19,11 +49,6 @@ extension TerminalRuntimeRegistry {
     managedSSHFilesRequest = request
   }
 
-  /// Called when the user asks a pane whose managed SSH connection was lost to reconnect.
-  public func bindManagedSSHReconnectHandler(_ handler: (@MainActor (PaneContentID) -> Void)?) {
-    (adapter as? GhosttyTerminalRuntimeAdapter)?.managedSSHReconnectHandler = handler
-  }
-
   public func managedSSHResource(for paneContentID: PaneContentID) -> ServerSSHConnectionResource? {
     sshRemoteCWDBindings[paneContentID]?.managedResource
   }
@@ -38,17 +63,18 @@ extension TerminalRuntimeRegistry {
     entries[request.paneContentID] = Entry(
       paneContentID: request.paneContentID, state: .recorded,
       workspaceTabID: request.workspaceTabID, isSSH: true)
-    let process = sshProcessLifecycleStore.beginGeneration(for: request.paneContentID)
+    let generation = SSHProcessGeneration(managed: request.resource)
     let binding = SSHRemoteCWDProcessBinding(
-      processGeneration: process.generation, channel: nil, launchIdentity: request.launchIdentity,
+      processGeneration: generation, channel: nil, launchIdentity: request.launchIdentity,
       capabilityEnvironment: [:], managedResource: request.resource)
     sshRemoteCWDBindings[request.paneContentID] = binding
-    let capability = SSHCapabilityConnectionGeneration()
+    let capability = UUID(uuidString: request.resource.generation)
+      .map { SSHCapabilityConnectionGeneration(id: $0) } ?? SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[request.paneContentID] = capability
-    beginSSHStartupProgress(for: request.paneContentID, binding: binding)
-    attachSSHStartupCapability(for: request.paneContentID, generation: capability)
+    applySSHRemoteCapabilitySnapshot(
+      SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID, generation: capability))
     let adapterResult = (adapter as? ManagedSSHTerminalRuntimeAdapter)?.prepareManagedSSH(
-      request, generation: process.generation)
+      request, generation: generation)
     let result: TerminalPrepareResult
     switch adapterResult {
     case .running(let pane):
@@ -63,22 +89,8 @@ extension TerminalRuntimeRegistry {
     entries[request.paneContentID]?.state = result.state
     entries[request.paneContentID]?.failureCode = result.failureCode
     entries[request.paneContentID]?.prepareResult = result
-    if result.failureCode != nil {
-      sshProcessLifecycleStore.apply(
-        .launchFailed(.runtimeUnavailable), paneContentID: request.paneContentID,
-        generation: process.generation)
-    }
     recordSurfaceLifecycle(for: request.paneContentID)
     return result
-  }
-
-  public func recordManagedSSHPreparationFailure(for paneContentID: PaneContentID) {
-    if sshStartupProgressSnapshots[paneContentID] == nil {
-      sshStartupProgressSnapshots[paneContentID] = SSHStartupProgress(
-        paneContentID: paneContentID, processGeneration: SSHProcessGeneration())
-      applySSHStartupEvent(.stopped(.connectionFailed), for: paneContentID)
-    }
-    clearManagedSSHProjection(for: paneContentID)
   }
 
   public func clearManagedSSHProjection(
@@ -98,39 +110,30 @@ extension TerminalRuntimeRegistry {
   public func applyManagedSSHConnection(
     _ snapshot: ServerSSHConnectionSnapshot, for paneContentID: PaneContentID
   ) {
+    sshProcessLifecycleStore.publishManaged(snapshot, for: paneContentID)
+    let progress = SSHStartupProgress(paneContentID: paneContentID, managed: snapshot)
+    if sshStartupProgressSnapshots[paneContentID] != progress {
+      publishSSHStartupProgress(progress, reason: .started)
+    }
     guard let binding = sshRemoteCWDBindings[paneContentID],
       binding.managedResource == snapshot.resource,
       let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
       process.generation == binding.processGeneration,
-      let generation = sshRemoteCapabilityGenerations[paneContentID]
+      var generation = sshRemoteCapabilityGenerations[paneContentID]
     else { return }
-    switch snapshot.state {
-    case .authenticating, .connected:
-      if process.state == .launching {
-        sshProcessLifecycleStore.apply(
-          .execSucceeded, paneContentID: paneContentID, generation: process.generation)
-      }
-    case .disconnected, .failed, .lost:
-      clearManagedSSHProjection(
-        for: paneContentID,
-        reason: snapshot.state == .disconnected ? .connectionEnded : .remoteServicesUnavailable(nil)
-      )
-      if process.state == .launching {
-        sshProcessLifecycleStore.apply(
-          .launchFailed(.runtimeUnavailable), paneContentID: paneContentID,
-          generation: process.generation)
-      } else if process.state == .running {
-        sshProcessLifecycleStore.apply(
-          .exited(
-            status: .exited(code: Int32(clamping: snapshot.exitCode ?? 1)),
-            runtimeDurationNanos: nil),
-          paneContentID: paneContentID, generation: process.generation)
-      }
+    if snapshot.isDown || snapshot.state == .disconnecting {
+      clearManagedSSHProjection(for: paneContentID)
       return
-    case .disconnecting:
-      clearManagedSSHProjection(for: paneContentID, reason: .connectionCancelled)
-      return
-    case .accepted, .starting: break
+    }
+    if let helperID = snapshot.helper.flatMap({ UUID(uuidString: $0.sessionID) }) {
+      let helperGeneration = SSHCapabilityConnectionGeneration(id: helperID)
+      if generation != helperGeneration {
+        clearManagedSSHRemoteTools(for: paneContentID)
+        generation = helperGeneration
+        sshRemoteCapabilityGenerations[paneContentID] = generation
+        applySSHRemoteCapabilitySnapshot(
+          SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation))
+      }
     }
     let capability = SSHRemoteCapabilitySnapshot(
       ownerHelper: snapshot.helper, paneContentID: paneContentID, generation: generation)
@@ -150,8 +153,6 @@ extension TerminalRuntimeRegistry {
     if sshRemoteCWDSnapshots[paneContentID] != cwd {
       sshRemoteCWDTransitionRevisions[paneContentID, default: 0] &+= 1
       sshRemoteCWDSnapshots[paneContentID] = cwd
-      applySSHStartupEvent(
-        cwd == nil ? .directoryTrackingCleared : .directoryTrackingAccepted, for: paneContentID)
       sshRemoteCWDTransitionHandler?(paneContentID, cwd)
     }
   }

@@ -99,6 +99,7 @@ enum TerminalActivityEventRecorder {
       scopeType: .pane,
       scopeID: paneContentID.rawValue,
       metadata: ["replacement_pane_id": .string(replacementPaneContentID.rawValue)],
+      replacementPaneID: replacementPaneContentID,
       activityEventStore: activityEventStore,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
@@ -159,25 +160,27 @@ enum TerminalActivityEventRecorder {
       effectiveCWD: effectiveCWD
     )
     metadata["preservation_policy"] = .string("replace_last_terminal")
-    record(
-      eventType: "terminal.process_exit.preserved_last_workspace_tab",
-      severity: .warning,
-      status: .blocked,
-      summary: "Terminal process exit preserved last workspace tab",
-      message: nil,
-      actionID: nil,
-      diagnosticCode: "last_workspace_tab_preserved",
-      recovery: .autoRecovered,
-      context: tabContext(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContentID,
-        paneKind: paneKind,
-        effectiveCWD: effectiveCWD
-      ),
-      metadata: metadata,
-      activityEventStore: activityEventStore,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    )
+    TerminalExitActivity.record {
+      record(
+        eventType: "terminal.process_exit.preserved_last_workspace_tab",
+        severity: .warning,
+        status: .blocked,
+        summary: "Terminal process exit preserved last workspace tab",
+        message: nil,
+        actionID: nil,
+        diagnosticCode: "last_workspace_tab_preserved",
+        recovery: .autoRecovered,
+        context: tabContext(
+          workspaceTabID: workspaceTabID,
+          paneContentID: paneContentID,
+          paneKind: paneKind,
+          effectiveCWD: effectiveCWD
+        ),
+        metadata: metadata,
+        activityEventStore: activityEventStore,
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
+    }
   }
 
   static func recordSurfaceSyncFailed(
@@ -235,35 +238,38 @@ enum TerminalActivityEventRecorder {
     scopeType: ActivityEventScopeType,
     scopeID: String,
     metadata: [String: ActivityMetadataValue],
+    replacementPaneID: PaneContentID? = nil,
     activityEventStore: any ActivityEventSink,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    record(
-      eventType: eventType,
-      severity: .info,
-      status: .succeeded,
-      summary: summary,
-      message: nil,
-      actionID: nil,
-      diagnosticCode: diagnosticCode,
-      recovery: .autoRecovered,
-      context: ActivityEventContext(
-        workspaceTabID: workspaceTabID,
-        paneID: paneContentID,
-        paneKind: paneKind,
-        cwd: effectiveCWD,
-        scopeType: scopeType,
-        scopeID: scopeID
-      ),
-      metadata: processExitMetadata(
-        processReport,
-        requestedCWD: requestedCWD,
-        reportedCWD: reportedCWD,
-        effectiveCWD: effectiveCWD
-      ).merging(metadata) { _, new in new },
-      activityEventStore: activityEventStore,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    )
+    TerminalExitActivity.record(replacementPaneID: replacementPaneID) {
+      record(
+        eventType: eventType,
+        severity: .info,
+        status: .succeeded,
+        summary: summary,
+        message: nil,
+        actionID: nil,
+        diagnosticCode: diagnosticCode,
+        recovery: .autoRecovered,
+        context: ActivityEventContext(
+          workspaceTabID: workspaceTabID,
+          paneID: paneContentID,
+          paneKind: paneKind,
+          cwd: effectiveCWD,
+          scopeType: scopeType,
+          scopeID: scopeID
+        ),
+        metadata: processExitMetadata(
+          processReport,
+          requestedCWD: requestedCWD,
+          reportedCWD: reportedCWD,
+          effectiveCWD: effectiveCWD
+        ).merging(metadata) { _, new in new },
+        activityEventStore: activityEventStore,
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
+    }
   }
 
   private static func record(
@@ -448,6 +454,39 @@ enum TerminalActivityEventRecorder {
       .succeeded
     case .started, .failed, .blocked:
       .failed
+    }
+  }
+}
+
+// A layout conflict replaces the optimistic outcome with the outcome of the replay.
+@MainActor
+final class TerminalExitActivity {
+  @TaskLocal private static var current: TerminalExitActivity?
+  private var records: [() -> Void] = []
+  private(set) var replacementPaneID: PaneContentID?
+
+  static func record(replacementPaneID: PaneContentID? = nil, _ record: @escaping () -> Void) {
+    if let current {
+      if let replacementPaneID { current.replacementPaneID = replacementPaneID }
+      current.records.append(record)
+    } else {
+      record()
+    }
+  }
+
+  func capture(_ perform: () -> Void) {
+    Self.$current.withValue(self, operation: perform)
+  }
+
+  func reset() {
+    records.removeAll()
+    replacementPaneID = nil
+  }
+
+  func complete(_ result: Result<Void, Error>) {
+    defer { reset() }
+    if case .success = result {
+      for record in records { record() }
     }
   }
 }

@@ -129,14 +129,14 @@ local function run()
   vim.env.IBUDO_NVIM_REMOTE_TEST_ROUTE = "2"
   plugin.setup()
   wait_report(7)
-  assert(vim.fn.exists(":IbudoOpenCurrent") == 0, "ambiguous remote owner fell back to local lifecycle")
+  assert(vim.fn.exists(":IbudoRegister") == 0, "ambiguous remote owner fell back to local lifecycle")
   plugin.unload()
 
   vim.env.IBUDO_NVIM_REMOTE_TEST_ROUTE = "4"
   assert(remote.helper() == nil, "local tmux incorrectly selected remote helper")
   local before_local = #reports()
   plugin.setup()
-  assert(vim.fn.exists(":IbudoOpenCurrent") == 2, "local tmux did not select the local lifecycle")
+  assert(vim.fn.exists(":IbudoRegister") == 2, "local tmux did not select the local lifecycle")
   plugin.unload()
   assert(#reports() == before_local, "local tmux sent remote lifecycle reports")
 

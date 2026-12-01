@@ -14,6 +14,7 @@ const hostActivityPageBytes = hostPayloadLimit - 16*1024
 // Offset pages describe one requested prefix. Readers must replace that prefix on
 // refresh, since native inserts and retention can move offsets between requests.
 type hostActivityFilter struct {
+	EventType string `json:"eventType,omitempty"`
 	Category  string `json:"category,omitempty"`
 	Severity  string `json:"severity,omitempty"`
 	Status    string `json:"status,omitempty"`
@@ -143,7 +144,11 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 	page := hostActivityPage{Events: []hostActivityRecord{}, NextOffset: req.Offset}
 	err = a.storage.withDatabase(ctx, func(db *sql.DB) error {
 		args = append(args, req.Limit+1, req.Offset)
-		rows, err := db.QueryContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events"+where+" ORDER BY occurred_at DESC,id DESC LIMIT ? OFFSET ?", args...)
+		order := "occurred_at DESC,id DESC"
+		if req.Filter.EventType == terminalNotificationEvent {
+			order = "rowid DESC"
+		}
+		rows, err := db.QueryContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", args...)
 		if err != nil {
 			return err
 		}
@@ -200,7 +205,7 @@ func activityErrorCode(err error) string {
 func (f hostActivityFilter) query() (string, []any, error) {
 	clauses := []string{}
 	args := []any{}
-	for _, field := range []struct{ column, value string }{{"category", f.Category}, {"severity", f.Severity}, {"status", f.Status}, {"action_id", f.ActionID}, {"pane_id", f.PaneID}, {"repo_path", f.RepoPath}, {"host_alias", f.HostAlias}} {
+	for _, field := range []struct{ column, value string }{{"category", f.Category}, {"event_type", f.EventType}, {"severity", f.Severity}, {"status", f.Status}, {"action_id", f.ActionID}, {"pane_id", f.PaneID}, {"repo_path", f.RepoPath}, {"host_alias", f.HostAlias}} {
 		if len(field.value) > 8192 {
 			return "", nil, errors.New("invalid_filter")
 		}

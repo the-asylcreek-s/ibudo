@@ -14,6 +14,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     weak var store: WorkspaceTabStore?
   }
 
+  private var unreadNotificationCount: ((PaneContentID) -> Int)?
   private var installedTabStores: [WorkspaceTabID: InstalledTabStore] = [:]
   private var dispatchActionCallback:
     (@MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult)?
@@ -71,12 +72,23 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       )
   }
 
+  func bindNotificationBadges(_ unreadCount: @escaping (PaneContentID) -> Int) {
+    unreadNotificationCount = unreadCount
+    for surface in surfaces.values { refreshNotificationBadges(on: surface) }
+  }
+
+  private func refreshNotificationBadges(on surface: BonsplitWorkspaceTabSurface) {
+    guard let unreadNotificationCount else { return }
+    surface.refreshNotificationBadges { unreadNotificationCount($0) > 0 }
+  }
+
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {
     surfaces[tabID] = surface
     if let tab = installedTabStores[tabID]?.store?.tabs.first(where: { $0.id == tabID }) {
       surface.installRestoredTab(tab)
       surface.suppressUnchangedGeometryAfterInstall()
     }
+    refreshNotificationBadges(on: surface)
     surface.bindInteractionFocusRealizedHandler(interactionFocusRealizedCallback)
   }
 
@@ -105,6 +117,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       }
       surface.setActive(id == activeTabID)
       surface.installRestoredTab(entry.tab)
+      refreshNotificationBadges(on: surface)
     }
   }
 
@@ -331,7 +344,7 @@ public final class WorkspaceTabActionContextProjection {
   /// Lets transient pane state (such as a paste spinner) survive a surface being rebuilt.
   var onSurfaceCreated: @MainActor (BonsplitWorkspaceTabSurface, WorkspaceTabID) -> Void = { _, _ in }
   var composerCommentSourceIsAvailable: @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool = {
-    comment, _ in comment.location.remote == nil
+    comment, _ in comment.location.local != nil
   }
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
@@ -528,6 +541,13 @@ public final class WorkspaceTabActionContextProjection {
       workspace: workspace,
       terminalContextProviders: terminalContextProviders()
     )
+  }
+
+  func withComposerSourceAvailability(
+    _ sourceIsAvailable: @escaping @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool
+  ) -> Self {
+    composerCommentSourceIsAvailable = sourceIsAvailable
+    return self
   }
 
   public func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {

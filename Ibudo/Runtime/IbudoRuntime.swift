@@ -48,7 +48,13 @@ final class IbudoRuntime {
       remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
     }
   }
+  var ordinaryTerminalTools: ForwardedToolsRuntime?
+  var localControlSocketPath: String?
+  var localToolOpenService: ServerToolOpenService?
+  var openToolLocalPreview: FilePreviewActionHandlers?
+  var openToolSSHPreview: (@MainActor (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
   let localGraphID = UUID()
+  var composerCommentObserver: ComposerCommentObserver?
 
   var activeGraphID: UUID { remoteServers.activeGraph?.id ?? localGraphID }
   var workspaceServices: RemoteServersRuntime.WorkspaceServices { remoteServers.workspaceServices }
@@ -149,6 +155,7 @@ final class IbudoRuntime {
   let fileTreeRuntimeStore: FileTreeRuntimeStore
   let fileSearchRuntimeStore: FileSearchRuntimeStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
+  private var currentPullRequestRefresh: (targetID: String, task: Task<Void, Never>)?
   let gitHubRepositoryStore: GitHubRepositoryStore
   let gitHubOperationCoordinator: GitHubOperationCoordinator
   let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
@@ -501,12 +508,22 @@ final class IbudoRuntime {
     remoteServers.prepareUploadPicker = { [weak self] graph, request, context in
       self?.prepareUploadPicker(request, context: context, owner: graph)
     }
-    remoteServers.onLocalWorkspaceDisplayChanged = { [weak fileSearchRuntimeStore] displayed in
+    remoteServers.onLocalWorkspaceDisplayChanged = { [weak self, weak fileSearchRuntimeStore] displayed in
       fileSearchRuntimeStore?.setLocalWorkspaceDisplayed(displayed)
+      self?.observeOwnerComposerTabs()
     }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
-      // Readiness follows accepted context changes, not the polling queue becoming idle.
-      _ = self?.gitHubWorkflowCoordinator.captureLocalContext(context)
+      guard let self else { return }
+      let workflow = gitHubWorkflowCoordinator
+      let targetID = workflow.captureLocalContext(context)
+      guard currentPullRequestRefresh?.targetID != targetID else { return }
+      currentPullRequestRefresh?.task.cancel()
+      currentPullRequestRefresh = (targetID, Task { [weak self] in
+        guard await workflow.refreshCapturedCurrentPullRequest(targetID: targetID),
+          !Task.isCancelled, let self, remoteServers.routedActionTarget.isLocal
+        else { return }
+        self.commandPaletteController.refreshResultsIfOpen()
+      })
     }
   }
 }
@@ -596,6 +613,20 @@ extension IbudoRuntime {
       currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
       paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
     )
+  }
+
+  func configureSharedComposerComments(_ binding: ManagedSSHServerBootstrap) {
+    filesRuntimeCoordinator.configureSharedComments(binding.sharedComposerComments)
+    diffRuntimeCoordinator.sharedComments = { _ in binding.sharedComposerComments() }
+    if let service = binding.composerService {
+      composerCommentObserver = ComposerCommentObserver(
+        service: service, workspaceStore: workspaceStore,
+        didChange: { [weak self] in
+          self?.workspaceProjectionInvalidationObserver?()
+          self?.commandPaletteController.refreshResultsIfOpen()
+        })
+      observeOwnerComposerTabs()
+    }
   }
 
   func reconcileFileTreeRuntimes() async {

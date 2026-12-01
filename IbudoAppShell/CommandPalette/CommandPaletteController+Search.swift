@@ -39,6 +39,7 @@ final class CommandPaletteSearchState {
   var task: Task<Void, Never>?
   var generation = 0
   var hasUserSelection = false
+  var isSearching = false
   fileprivate var identity: CommandPaletteSearchIdentity?
   fileprivate var pendingPrimaryActivation = false
 
@@ -117,9 +118,10 @@ extension CommandPaletteController {
     let start = clock.now
     // The provider includes retained enrichment; the controller never merges prior-query rows.
     let ready = searchRows(query)
+    searchState.isSearching = searchState.searchRowsAsync != nil && !query.normalized.isEmpty
     publishSearchSections(
       ready, preservingSelection: retaining,
-      pending: searchState.searchRowsAsync != nil && !query.normalized.isEmpty)
+      pending: searchState.isSearching)
     searchState.trace(trigger, "ready", "published", flatRows.count, searchMilliseconds(start))
     if searchState.pendingPrimaryActivation, selectedRow != nil {
       searchState.pendingPrimaryActivation = false
@@ -155,10 +157,13 @@ extension CommandPaletteController {
       }
       guard let self, searchState.generation == generation else { return }
       searchState.task = nil
+      searchState.isSearching = !query.normalized.isEmpty && hasPendingSearchSource()
       if !query.normalized.isEmpty, flatRows.isEmpty,
         results.sections.allSatisfy({ $0.note == nil })
       {
         publishSearchSections([], preservingSelection: true)
+      } else {
+        syncRenderModel()
       }
       searchState.pendingPrimaryActivation = false
       searchState.trace(trigger, "complete", "completed", flatRows.count, searchMilliseconds(start))
@@ -198,6 +203,7 @@ extension CommandPaletteController {
   func cancelPendingSearch() {
     searchState.task?.cancel()
     searchState.task = nil
+    searchState.isSearching = false
     searchState.generation += 1
     searchState.identity = nil
     searchState.hasUserSelection = false

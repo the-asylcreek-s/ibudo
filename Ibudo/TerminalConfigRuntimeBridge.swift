@@ -37,13 +37,15 @@ struct TerminalConfigRuntimeBridge {
 
   func ownerPolicy(
     configuration: ConfigurationBootstrapResult?,
-    whenLastPaneExits: TerminalLastPaneExitPolicy? = nil
+    whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
+    controlSocketPath: String? = nil
   ) throws -> TerminalOwnerLaunchPolicy {
     let effective = resolve(profileID: nil, environment: [:], configuration: configuration)
     guard
       let policy = GhosttyTerminalRuntimeAdapter.ownerLaunchPolicy(
         for: effective,
-        whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default)
+        whenLastPaneExits: whenLastPaneExits ?? configuration?.config.terminal.whenLastPaneExits ?? .default,
+        controlSocketPath: controlSocketPath)
     else { throw ServerServiceError.invalidResponse }
     return policy
   }
@@ -51,9 +53,12 @@ struct TerminalConfigRuntimeBridge {
   func publishOwnerPolicy(
     configuration: ConfigurationBootstrapResult?,
     whenLastPaneExits: TerminalLastPaneExitPolicy? = nil,
+    controlSocketPath: String? = nil,
     to service: ServerSessionService
   ) async throws {
-    let policy = try ownerPolicy(configuration: configuration, whenLastPaneExits: whenLastPaneExits)
+    let policy = try ownerPolicy(
+      configuration: configuration, whenLastPaneExits: whenLastPaneExits,
+      controlSocketPath: controlSocketPath)
     let _: ServerServiceResult<PolicyReceipt> = try await service.client.execute(
       method: "terminal.policy.set", payload: policy, identity: service.identity)
   }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,20 +11,30 @@ import (
 
 type filesystemResult struct{ frame protocol.Frame }
 
-func serveFilesystem(reader *frameReaderTask, writer *outboundScheduler, state *protocol.TransportState, execute func([]byte) ([]byte, string)) error {
+func serveFilesystem(reader *frameReaderTask, writer *outboundScheduler, state *protocol.TransportState, execute func(context.Context, []byte) ([]byte, string)) error {
 	results := make(chan filesystemResult, protocol.MaximumOutstandingRequestsPerChannel)
 	done := make(chan struct{})
 	defer close(done)
-	pending := map[string]bool{}
+	type operation struct {
+		cancel    context.CancelFunc
+		cancelled bool
+	}
+	pending := map[string]operation{}
+	defer func() {
+		for _, op := range pending {
+			op.cancel()
+		}
+	}()
 	input := reader.results
 	for input != nil || len(pending) > 0 {
 		select {
 		case err := <-writer.failures():
 			return err
 		case result := <-results:
-			cancelled := pending[result.frame.RequestID]
+			op := pending[result.frame.RequestID]
+			op.cancel()
 			delete(pending, result.frame.RequestID)
-			if cancelled {
+			if op.cancelled {
 				continue
 			}
 			receipt, err := writer.enqueue(result.frame)
@@ -49,8 +60,10 @@ func serveFilesystem(reader *frameReaderTask, writer *outboundScheduler, state *
 				return err
 			}
 			if frame.MessageKind == protocol.CancellationKind {
-				if _, ok := pending[frame.RequestID]; ok {
-					pending[frame.RequestID] = true
+				if op, ok := pending[frame.RequestID]; ok {
+					op.cancel()
+					op.cancelled = true
+					pending[frame.RequestID] = op
 				}
 				continue
 			}
@@ -63,9 +76,10 @@ func serveFilesystem(reader *frameReaderTask, writer *outboundScheduler, state *
 				}
 				continue
 			}
-			pending[frame.RequestID] = false
+			ctx, cancel := context.WithCancel(context.Background())
+			pending[frame.RequestID] = operation{cancel: cancel}
 			go func() {
-				payload, code := execute(frame.Payload)
+				payload, code := execute(ctx, frame.Payload)
 				result := filesystemResult{filesystemResponse(frame, payload, code)}
 				select {
 				case results <- result:

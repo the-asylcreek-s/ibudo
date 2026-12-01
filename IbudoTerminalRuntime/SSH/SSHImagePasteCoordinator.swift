@@ -103,8 +103,13 @@ final class SSHImagePasteCoordinator {
     var onFailure: @MainActor () -> Void = {}
   }
   var observer: (@MainActor (SSHImagePasteEvent) -> Void)?
+  var loadingObserver: (@MainActor (PaneContentID, Bool) -> Void)?
   private var queues: [PaneContentID: [Operation]] = [:]
   private var active: [PaneContentID: (Operation, Task<Void, Never>)] = [:]
+
+  func isLoading(_ pane: PaneContentID) -> Bool {
+    active[pane] != nil || queues[pane]?.isEmpty == false
+  }
 
   func canCaptureImage(in pane: PaneContentID) -> Bool {
     (queues[pane]?.count ?? 0) < 4
@@ -140,7 +145,9 @@ final class SSHImagePasteCoordinator {
   func enqueue(_ operation: Operation) {
     let origin = operation.origin
     emit(operation, .captured)
+    let wasLoading = isLoading(origin.paneContentID)
     queues[origin.paneContentID, default: []].append(operation)
+    if !wasLoading { loadingObserver?(origin.paneContentID, true) }
     emit(operation, .queued)
     startNext(origin.paneContentID)
   }
@@ -207,6 +214,7 @@ final class SSHImagePasteCoordinator {
       }
       self.active.removeValue(forKey: pane)
       self.startNext(pane)
+      if !self.isLoading(pane) { self.loadingObserver?(pane, false) }
     }
     active[pane] = (operation, task)
   }

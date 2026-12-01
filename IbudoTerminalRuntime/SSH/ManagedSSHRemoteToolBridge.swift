@@ -66,19 +66,6 @@ struct ManagedSSHRemoteToolBridge {
     return data
   }
 
-  func viewerComment(_ frame: RemoteCapabilityFrame) throws -> RemoteNvimCommentRequest {
-    guard frame.channel == .remoteTool, frame.messageKind == .request else {
-      throw RemoteToolBridgeError.rejected
-    }
-    let request = try RemoteNvimCommentRequest.decode(frame.payload)
-    guard isFresh(), let snapshot = ownerBridge.snapshot,
-      request.address.session == ownerAddress,
-      snapshot.registrations.contains(where: request.matches)
-    else { throw RemoteToolBridgeError.staleRegistration }
-    return try RemoteNvimCommentRequest.decode(
-      Self.remap(frame.payload, from: ownerAddress, to: viewerAddress))
-  }
-
   private static func remap(
     _ payload: Data, from source: RemoteToolSessionAddress, to target: RemoteToolSessionAddress
   ) throws -> Data {
@@ -116,15 +103,7 @@ public final class ManagedSSHRemoteToolCoordinator {
     let resource: ServerSSHConnectionResource
     let sessionID: String
     var bridge: ManagedSSHRemoteToolBridge
-    var consumed: [String: Date] = [:]
     var refreshing = false
-
-    mutating func reserveComment(_ id: String, now: Date = Date()) -> Bool {
-      consumed = consumed.filter { now.timeIntervalSince($0.value) < 15 }
-      guard consumed[id] == nil else { return false }
-      consumed[id] = now
-      return true
-    }
   }
 
   public init() {}
@@ -132,30 +111,17 @@ public final class ManagedSSHRemoteToolCoordinator {
 
 public struct ManagedSSHRemoteToolOperations: Sendable {
   public let read: @Sendable (ServerSSHConnectionResource, String) async throws -> ServerSSHToolRead
-  public let claim:
-    @Sendable (ServerSSHConnectionResource, String, String, String) async throws ->
-      ServerSSHToolCommentClaim
-  public let reply:
-    @Sendable (ServerSSHConnectionResource, String, String, String, String?) async throws -> Void
   public let action:
     @Sendable (ServerSSHConnectionResource, String, Data) async throws -> RemoteCapabilityFrame
 
   public init(
     read:
       @escaping @Sendable (ServerSSHConnectionResource, String) async throws -> ServerSSHToolRead,
-    claim:
-      @escaping @Sendable (ServerSSHConnectionResource, String, String, String) async throws ->
-      ServerSSHToolCommentClaim,
-    reply:
-      @escaping @Sendable (ServerSSHConnectionResource, String, String, String, String?)
-      async throws -> Void,
     action:
       @escaping @Sendable (ServerSSHConnectionResource, String, Data) async throws ->
       RemoteCapabilityFrame
   ) {
     self.read = read
-    self.claim = claim
-    self.reply = reply
     self.action = action
   }
 }

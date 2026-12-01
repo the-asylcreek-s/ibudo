@@ -11,13 +11,16 @@ public struct RootSearchEngine: Sendable {
     rows: [RootSearchRow],
     usage: [ActionID: Int],
     context: RootSearchContext,
-    limit: Int
+    limit: Int,
+    separatelyRankedFiles: [RootSearchRow] = []
   ) -> RootSearchResult {
     guard limit > 0 else {
       return RootSearchResult(sections: [])
     }
 
     let normalizedQuery = query.normalized
+    let rows = Self.removingDuplicateBuffers(
+      rows, matching: normalizedQuery, separatelyRankedFiles: separatelyRankedFiles)
     let activeSurfaceContexts = currentSurfaceContexts(from: context)
     guard !normalizedQuery.isEmpty else {
       return RootSearchResult(
@@ -41,6 +44,48 @@ public struct RootSearchEngine: Sendable {
 
     return RootSearchResult(
       sections: matches.isEmpty ? [] : [RootSearchSection(title: "Results", rows: Array(matches))])
+  }
+
+  private static func removingDuplicateBuffers(
+    _ rows: [RootSearchRow], matching query: String, separatelyRankedFiles: [RootSearchRow]
+  ) -> [RootSearchRow] {
+    guard rows.contains(where: { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    else { return rows }
+
+    let filePaths = Set(
+      rows.compactMap { row -> String? in
+        guard let path = fileResultPath(row),
+          query.isEmpty || RootSearchFuzzy.match(query: query, row: row) != nil
+        else { return nil }
+        return path
+      }
+    ).union(separatelyRankedFiles.compactMap(fileResultPath))
+    return rows.filter { row in
+      guard row.primaryAction.actionID == RemoteToolActions.openNvim, !isIndexedFileRow(row),
+        case .string(let path) = row.primaryAction.payload?["remote_path"]
+      else { return true }
+      return !filePaths.contains(comparablePath(path))
+    }
+  }
+
+  public static func isIndexedFileRow(_ row: RootSearchRow) -> Bool {
+    fileResultPath(row) != nil
+  }
+
+  private static func fileResultPath(_ row: RootSearchRow) -> String? {
+    let preview = row.secondaryActions.first { $0.actionID == "file_preview.open" }
+    guard row.kind == .file,
+      case .string(let path) = row.primaryAction.payload?["path"] ?? preview?.payload?["path"],
+      path.hasPrefix("/")
+    else { return nil }
+    return comparablePath(path)
+  }
+
+  private static func comparablePath(_ path: String) -> String {
+    // These macOS aliases may exist only on the owner. Compare without consulting the viewer's disk.
+    let aliases = ["/private/tmp", "/private/var", "/private/etc"]
+    guard aliases.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return path }
+    return String(path.dropFirst("/private".count))
   }
 
   private func emptyQuerySections(

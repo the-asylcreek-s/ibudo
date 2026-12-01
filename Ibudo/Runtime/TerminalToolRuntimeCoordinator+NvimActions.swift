@@ -79,14 +79,16 @@ extension TerminalToolRuntimeCoordinator {
       return .unavailable(unavailable)
     }
     let traceTarget = nvimTraceTarget(for: target)
-    if let policyFailure = nvimOpenFilePolicyFailure(
-      request: request,
-      location: location,
-      target: target,
-      context: context,
-      traceTarget: traceTarget
-    ) {
-      return policyFailure
+    guard nvimSupportedOpenModes(for: target.provider).contains(request.mode) else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "invalid_request",
+        diagnosticCode: "invalid_nvim_open_mode"
+      )
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "invalid_nvim_open_mode")
+      )
     }
     guard let rpcAddress = target.provider.rpcAddress, !rpcAddress.isEmpty else {
       traceTarget?.recordOpenFailed(
@@ -127,47 +129,6 @@ extension TerminalToolRuntimeCoordinator {
       request: request,
       traceTarget: traceTarget
     )
-  }
-
-  private func nvimOpenFilePolicyFailure(
-    request: NvimOpenFileRequest,
-    location: LocalFileLocation,
-    target: NvimRuntimeTarget,
-    context: ActionContextSnapshot,
-    traceTarget: NvimRuntimeTraceTarget?
-  ) -> ActionDispatchResult? {
-    guard nvimSupportedOpenModes(for: target.provider).contains(request.mode) else {
-      traceTarget?.recordOpenFailed(
-        requestID: "tool.nvim.open_file",
-        openMode: request.mode,
-        controlErrorCode: "invalid_request",
-        diagnosticCode: "invalid_nvim_open_mode"
-      )
-      return .failed(
-        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "invalid_nvim_open_mode")
-      )
-    }
-    let policy = NvimTrustedFilePolicy(
-      registeredCWD: target.provider.workingDirectory,
-      acceptedWorkspaceRoots: context.repo.map { [$0.root] } ?? [],
-      currentFilePath: target.provider.currentFilePath,
-      bufferFilePaths: target.provider.bufferFilePaths
-    )
-    guard policy.accepts(location.path) else {
-      traceTarget?.recordOpenFailed(
-        requestID: "tool.nvim.open_file",
-        openMode: request.mode,
-        controlErrorCode: "invalid_request",
-        diagnosticCode: NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
-      )
-      return .failed(
-        nvimActionFailure(
-          "tool.nvim.open_file",
-          diagnosticCode: NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
-        )
-      )
-    }
-    return nil
   }
 
   private func nvimOpenFileResult(
@@ -273,7 +234,9 @@ extension TerminalToolRuntimeCoordinator {
       id: "file_preview.open",
       payload: ["path": .string(location.path)]
     )
-    let result = dispatchObservedAction(previewRequest, context: context)
+    let result = ToolOpenRuntime.$sourcePaneID.withValue(target.paneID) {
+      dispatchObservedAction(previewRequest, context: context)
+    }
     switch result {
     case .succeeded:
       return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo"))

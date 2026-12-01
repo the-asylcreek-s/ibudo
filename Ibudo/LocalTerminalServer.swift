@@ -21,7 +21,7 @@ enum LocalTerminalServer {
       .appendingPathComponent(namespace, isDirectory: true))
       .appendingPathComponent("server/server.sock")
       .path
-    return LocalServerService(socketPath: socketPath)
+    return LocalServerService(socketPath: socketPath, namespace: namespace)
   }
 
   /// Run before constructing terminal runtimes, which can start new panes.

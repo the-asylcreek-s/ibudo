@@ -45,7 +45,7 @@ final class ComposerSourceCommentProjectionTests: XCTestCase {
     let selectedProjection = projection.selectedComposerProjection
     let pane = PaneContentRecord(
       id: "preview", displayIndex: 1, kind: .filePreview,
-      filePreviewContext: FilePreviewPaneContext(location: first.location), fallbackTitle: "Source")
+      filePreviewContext: FilePreviewPaneContext(location: first.location.previewLocation), fallbackTitle: "Source")
     tab.paneContents = [pane]
     let runtimeStore = FilePreviewRuntimeStore(
       loader: { request in
@@ -104,6 +104,13 @@ final class ComposerSourceCommentProjectionTests: XCTestCase {
     XCTAssertEqual(editor.string, "saved A")
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-save-0", in: host))
       .performClick(nil)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while store.tabs.first(where: { $0.id == tabID })?
+      .composerState.composerDraft.sourceComments.first?.commentText != "saved A",
+      ContinuousClock.now < deadline
+    {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     drain(host)
     XCTAssertNil(descendants(FilePreviewSourceCommentTextView.self, in: host).first)
     try XCTUnwrap(container.gutterView.markerButtonsForTesting.first).accessibilityPerformPress()

@@ -6,18 +6,59 @@ import XCTest
 actor FilesOwnerFixture: ServerServiceTransport {
   let identity: ServerIdentity
   let session: SessionPersistenceTransport
+  private let sshOwner: OwnerPaneService?
+  private let sshGit: GitOwnerFixture?
   private var files: [String: String]
   private var paused: Set<String>
   private var pending: [CheckedContinuation<Void, Never>] = []
+  private(set) var composerAdds: [ServerComposerComment] = []
+  private var composerComments: [String: [ServerComposerComment]] = [:]
+  private var composerRevision: UInt64 = 1
+  private var composerRemoveFailures = 0
+  private(set) var composerWaitCancelled = false
+  var isComposerListPaused: Bool { !pending.isEmpty && paused.contains("composer.list") }
+  private(set) var composerRemovals: [[String]] = []
   private(set) var requests: [String] = []
   var fileRequests: [String] { requests.filter { $0.hasPrefix("files.") } }
   var snippetRequests: [String] { requests.filter { $0.hasPrefix("snippets.") } }
   private var watchRevision: UInt64 = 0
   private var searchPage: [[String: Any]] = []
   private var watchCancelled = false
+  private(set) var watchedFiles: [String] = []
   private var failFirstSearch: Bool
   private var toolSnapshots: [String: RemoteToolSnapshotEvent] = [:]
+  private var pendingToolOpen: [String: String]?
+  private var toolOpenDeadline: Date?
+  private var toolOpenSSH: (ServerSSHConnectionResource, String)?
+  private(set) var toolOpenReply: [String: String]?
+
+  func publishToolOpen(
+    tabID: String, paneID: String, path: String, root: String,
+    deadline: Date = Date().addingTimeInterval(4),
+    ssh: (ServerSSHConnectionResource, String)? = nil
+  ) {
+    toolOpenDeadline = deadline
+    toolOpenSSH = ssh
+    pendingToolOpen = [
+      "id": "request", "workspaceTabID": tabID, "paneContentID": paneID,
+      "path": path, "rootPath": root,
+    ]
+  }
+
+  private var toolReadsDisconnected = false
+  private(set) var failedToolReads = 0
+
+  func setToolReadsDisconnected(_ disconnected: Bool) {
+    toolReadsDisconnected = disconnected
+  }
+
+  func removeTools(for paneID: String) {
+    toolSnapshots.removeValue(forKey: paneID)
+  }
+
+  private var toolExpiryFixture: (ttl: Int, unixMillis: Int64)?
   private var toolReplyEpoch: String?
+  private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
   var toolRequests: [String] { requests.filter { $0.hasPrefix("tools.") } }
 
@@ -25,17 +66,25 @@ actor FilesOwnerFixture: ServerServiceTransport {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
   }
 
+  func setToolExpiryFixture(ttl: Int, unixMillis: Int64) {
+    toolExpiryFixture = (ttl, unixMillis)
+  }
+
+  func refuseToolOpen(_ path: String) { refusedToolPath = path }
+
   func replaceToolReplyEpoch(_ epoch: String) { toolReplyEpoch = epoch }
 
   init(
     replies: [SessionPersistenceTransport.Reply],
     identity: ServerIdentity = ServerIdentity(serverID: "owner", epoch: "epoch"),
     files: [String: String] = [:], paused: Set<String> = [], failFirstSearch: Bool = false,
-    snippetTitle: String? = nil
+    snippetTitle: String? = nil, sshOwner: OwnerPaneService? = nil, sshGit: GitOwnerFixture? = nil
   ) {
     self.identity = identity
     self.session = SessionPersistenceTransport(
       replies: replies, identity: identity, snippetTitle: snippetTitle)
+    self.sshOwner = sshOwner
+    self.sshGit = sshGit
     self.files = files
     self.paused = paused
     self.failFirstSearch = failFirstSearch
@@ -44,6 +93,14 @@ actor FilesOwnerFixture: ServerServiceTransport {
   func notifyFileChange() { watchRevision += 1 }
 
   func addFile(_ path: String) { files[path] = "owner" }
+
+  func pausePreviewRead() { paused.insert("files.read") }
+  var isPreviewReadPaused: Bool { !pending.isEmpty && paused.contains("files.read") }
+
+  func changeFile(_ path: String, to text: String) {
+    files[path] = text
+    notifyFileChange()
+  }
 
   func waitForRequests(_ methods: Set<String>) async throws -> Bool {
     for _ in 0..<200 {
@@ -61,6 +118,18 @@ actor FilesOwnerFixture: ServerServiceTransport {
     return false
   }
 
+  func waitForComposer(_ predicate: @Sendable (isolated FilesOwnerFixture) -> Bool) async throws {
+    for _ in 0..<250 {
+      if predicate(self) { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Timed out waiting for the fixture's composer request")
+  }
+
+  func pauseComposerList() { paused.insert("composer.list") }
+  func pauseComposerRemoval() { paused.insert("composer.remove") }
+  func failNextComposerRemoval() { composerRemoveFailures += 1 }
+
   func resumeRequests() {
     paused.removeAll()
     let requests = pending
@@ -73,15 +142,45 @@ actor FilesOwnerFixture: ServerServiceTransport {
     let call = try XCTUnwrap(envelope["service"] as? [String: Any])
     let method = try XCTUnwrap(call["method"] as? String)
     requests.append(method)
+    if method.hasPrefix("tools.open.") {
+      return try await exchangeToolOpen(method, call: call)
+    }
+    if let sshGit, method == "server.info" || method.hasPrefix("ssh.git.") {
+      return try await sshGit.exchange(request, timeout: timeout)
+    }
+    let waitsForSSH = method == "changes.wait"
+      && (call["payload"] as? [String: Any])?["domains"] as? [String] == ["sshConnections"]
+    if let sshOwner, method == "server.info" || method.hasPrefix("ssh.") || waitsForSSH {
+      return try await sshOwner.exchange(request, timeout: timeout)
+    }
     if method.hasPrefix("tools.") {
       return try exchangeTool(method, call: call)
+    }
+    if method.hasPrefix("composer.") {
+      return try await exchangeComposer(method, call: call)
+    }
+    if method == "changes.wait",
+      let payload = call["payload"] as? [String: Any],
+      payload["domains"] as? [String] == ["composer"]
+    {
+      let after = try XCTUnwrap(payload["after"] as? UInt64)
+      do {
+        while composerRevision <= after { try await Task.sleep(for: .milliseconds(10)) }
+      } catch {
+        composerWaitCancelled = true
+        throw error
+      }
+      return try composerReply(call, revision: composerRevision, result: [:])
     }
     guard method.hasPrefix("files.") else {
       return try await session.exchange(request, timeout: timeout)
     }
     let owner = try XCTUnwrap(call["identity"] as? [String: String])
     XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
-    if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
+    if paused.contains(method) {
+      await withCheckedContinuation { pending.append($0) }
+      if method == "files.read" { try Task.checkCancellation() }
+    }
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
     let root = try XCTUnwrap(payload["root"] as? String)
     let result: Any
@@ -114,6 +213,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
     case "files.page":
       result = searchPage
     case "files.watch":
+      if let path = payload["path"] as? String { watchedFiles.append(path) }
       do {
         guard watchRevision > 0 else {
           try await Task.sleep(for: .seconds(30))
@@ -148,17 +248,103 @@ actor FilesOwnerFixture: ServerServiceTransport {
     ])
   }
 
+  private func exchangeComposer(_ method: String, call: [String: Any]) async throws -> Data {
+    let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    let tabID = try XCTUnwrap(payload["workspaceTabID"] as? String)
+    switch method {
+    case "composer.list":
+      let snapshot = try composerComments[tabID, default: []].map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+      let revision = composerRevision
+      if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
+      return try composerReply(call, revision: revision, result: ["comments": snapshot])
+    case "composer.add":
+      let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
+      let comment = try JSONDecoder().decode(ServerComposerComment.self, from: data)
+      composerAdds.append(comment)
+      composerComments[tabID, default: []].append(comment)
+    case "composer.remove":
+      let ids = try XCTUnwrap(payload["commentIDs"] as? [String])
+      composerRemovals.append(ids)
+      if composerRemoveFailures > 0 {
+        composerRemoveFailures -= 1
+        throw ServerServiceError.disconnected
+      }
+      if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
+      composerComments[tabID, default: []].removeAll { ids.contains($0.id) }
+    default:
+      throw ServerServiceError.unsupported
+    }
+    composerRevision += 1
+    return try composerReply(call, revision: composerRevision, result: ["changed": true])
+  }
+
+  private func composerReply(
+    _ call: [String: Any], revision: UInt64, result: [String: Any]
+  ) throws -> Data {
+    let owner = ["serverID": identity.serverID, "epoch": identity.epoch]
+    XCTAssertEqual(call["identity"] as? [String: String], owner)
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service", "service": [
+        "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": revision,
+        "result": result, "identity": owner,
+      ],
+    ])
+  }
+
+  private func exchangeToolOpen(_ method: String, call: [String: Any]) async throws -> Data {
+    let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    XCTAssertEqual(
+      call["identity"] as? [String: String],
+      ["serverID": identity.serverID, "epoch": identity.epoch])
+    let result: [String: Any]
+    if method == "tools.open.claim" {
+      if let request = pendingToolOpen, let deadline = toolOpenDeadline {
+        XCTAssertEqual(
+          payload["workspaceTabIDs"] as? [String], request["workspaceTabID"].map { [$0] })
+        pendingToolOpen = nil
+        var payload: [String: Any] = request
+        if let (resource, sessionID) = toolOpenSSH {
+          payload["sshResource"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource))
+          payload["sshSessionID"] = sessionID
+        }
+        result = [
+          "request": payload, "claimToken": "claim",
+          "expiresInMs": Int64(deadline.timeIntervalSinceNow * 1_000),
+        ]
+      } else {
+        try await Task.sleep(for: .seconds(20))
+        result = [:]
+      }
+    } else {
+      toolOpenReply = try XCTUnwrap(payload as? [String: String])
+      result = [:]
+    }
+    return try JSONSerialization.data(withJSONObject: [
+      "type": "service",
+      "service": [
+        "id": try XCTUnwrap(call["id"] as? String), "version": 1, "revision": 1,
+        "result": result,
+        "identity": ["serverID": identity.serverID, "epoch": identity.epoch],
+      ],
+    ])
+  }
+
   private func exchangeTool(_ method: String, call: [String: Any]) throws -> Data {
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
     let terminal = try XCTUnwrap(payload["terminalID"] as? String)
     let result: [String: Any]
     switch method {
     case "tools.read":
+      if toolReadsDisconnected {
+        failedToolReads += 1
+        throw ServerServiceError.disconnected
+      }
       if let snapshot = toolSnapshots[terminal] {
         result = [
           "terminalID": terminal, "state": "available",
           "incarnation": snapshot.address.remoteCapabilitySessionID,
-          "expiresAtUnixMs": Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
+          "expiresInMs": toolExpiryFixture?.ttl ?? 15_000,
+          "expiresAtUnixMs": toolExpiryFixture?.unixMillis ?? Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
           "snapshot": try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)),
         ]
       } else {
@@ -170,6 +356,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
         RemoteToolActionRequest.self, from: JSONSerialization.data(withJSONObject: action))
       XCTAssertEqual(terminal, decoded.address.paneContentID)
       XCTAssertEqual(payload["incarnation"] as? String, decoded.address.remoteCapabilitySessionID)
+      if let refusedToolPath, decoded.absoluteRemotePath == refusedToolPath {
+        throw ServerServiceError.remote(code: "tool_action_failed", message: "")
+      }
       toolActions.append(decoded)
       result = [:]
     default:

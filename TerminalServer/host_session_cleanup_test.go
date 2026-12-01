@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -232,5 +234,137 @@ func TestSessionCleanupFencesFirstAttachDuringCommit(t *testing.T) {
 	}
 	if err := <-attached; err == nil || err.Error() != "terminal closed" {
 		t.Fatalf("racing attach was not fenced: %v", err)
+	}
+}
+
+func TestSSHSessionRemovalRetiresBinding(t *testing.T) {
+	s, before, next := sessionCleanupFixture(t)
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.PaneID = "ssh-pane"
+	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: {snapshot: snapshot}}
+	if _, _, code := sessionReplace(t, s.host, "stale", next); code != "session_conflict" || snapshot.Closed {
+		t.Fatal("uncommitted removal affected the process", code)
+	}
+	if _, _, code := sessionReplace(t, s.host, before.SessionRevision, next); code != "" {
+		t.Fatal(code)
+	}
+	if !snapshot.Closed || len(s.listSSHConnections().Connections) != 0 {
+		t.Fatal("committed removal left an open binding")
+	}
+}
+
+func TestSSHCommittedRemovalFencesPendingLaunchDuringCleanup(t *testing.T) {
+	s, _, _ := sessionCleanupFixture(t)
+	sessionSQL(t, s.host, "INSERT INTO session_pane_tabs VALUES ('pending', 'tab', 4, 'sshTerminal', '{}', 'now')")
+	before := sessionRead(t, s.host)
+	next := before.Snapshot
+	next.PaneTabs = next.PaneTabs[:1]
+
+	active := testSSHConnectionSnapshot()
+	active.PaneID, active.State = "ssh-pane", sshConnected
+	cleanup := make(chan struct{})
+	pending := testSSHConnectionSnapshot()
+	pending.PaneID, pending.State = "pending", sshAccepted
+	pending.Resource.ConnectionID = "aaaaaaaa-2222-3333-4444-555555555555"
+	pending.Resource.TerminalID = "ssh-pending"
+	connection := &sshConnection{snapshot: pending}
+	s.sshConnections = map[string]*sshConnection{
+		active.Resource.ConnectionID:  {snapshot: active, pasteCleanupDone: cleanup},
+		pending.Resource.ConnectionID: connection,
+	}
+	request := sessionReplaceRequest{ExpectedSessionRevision: before.SessionRevision, Snapshot: next}
+	input, _ := json.Marshal(request)
+	replaced := make(chan string, 1)
+	go func() {
+		_, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), io.Discard, "")
+		replaced <- code
+	}()
+	defer func() {
+		close(cleanup)
+		if code := <-replaced; code != "" {
+			t.Error(code)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		var count int
+		err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+			return db.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_pane_tabs WHERE id = 'pending'").Scan(&count)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.launchSSHConnection(connection, 80, 24)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pending.State == sshStarting || pending.State == sshAuthenticating || pending.State == sshFailed ||
+		s.terminals[pending.Resource.TerminalID] != nil {
+		t.Fatalf("launch ran after commit: %s", pending.State)
+	}
+}
+
+func TestCommittedOrdinaryRemovalClearsExitTombstone(t *testing.T) {
+	s, initial, next := sessionCleanupFixture(t)
+	s.host.terminalPolicyPath = filepath.Join(s.dir, "terminal-policy.json")
+	if err := saveTerminalPolicy(s.host.terminalPolicyPath, []byte(`{"version":1,"whenLastPaneExits":"close_workspace_tab"}`)); err != nil {
+		t.Fatal(err)
+	}
+	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "removed", Command: &launchCommand{
+		Kind: "direct", Arguments: []string{"/bin/sh", "-c", `printf '\033]7;file://localhost/tmp\007'; exit 17`},
+	}}
+	first := connectTest(t, s)
+	first.send(t, attach)
+	firstExit := first.kind(t, "exited")
+	first.conn.Close()
+
+	second := connectTest(t, s)
+	second.send(t, attach)
+	lateExit := second.kind(t, "exited")
+	for _, exit := range []event{firstExit, lateExit} {
+		if exit.ExitCode == nil || *exit.ExitCode != 17 {
+			t.Fatalf("viewer lost the exit status: %+v", exit)
+		}
+		var wire map[string]json.RawMessage
+		encoded, _ := json.Marshal(exit)
+		if err := json.Unmarshal(encoded, &wire); err != nil {
+			t.Fatal(err)
+		}
+		var ownerContext map[string]string
+		if err := json.Unmarshal(wire["exitContext"], &ownerContext); err != nil {
+			t.Fatalf("exit did not include owner inputs: %s", encoded)
+		}
+		if ownerContext["cwd"] != "/tmp" || ownerContext["policy"] != "close_workspace_tab" {
+			t.Fatalf("exit changed owner inputs: %+v", ownerContext)
+		}
+	}
+	restarted := &server{dir: s.dir, terminals: make(map[string]*terminal)}
+	if err := restarted.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	afterRestart := restarted.observeContext(attach)
+	if afterRestart.Type != "exited" || afterRestart.ExitContext == nil ||
+		afterRestart.ExitContext.CWD != "/tmp" || afterRestart.ExitContext.Policy != "close_workspace_tab" {
+		t.Fatalf("restart lost the exit context: %+v", afterRestart)
+	}
+	input := sessionCleanupInput(t, initial.SessionRevision, next, `["removed","managed"]`)
+	if _, code := s.host.writeSessionOperation(context.Background(), "replace", bytes.NewReader(input), io.Discard, ""); code != "" {
+		t.Fatal(code)
+	}
+	s.mu.Lock()
+	_, kept := s.ledger["removed"]
+	s.mu.Unlock()
+	if kept {
+		t.Fatal("committed removal kept the exit tombstone")
+	}
+	second.send(t, attach)
+	var reply event
+	if err := second.decoder.Decode(&reply); err != nil || reply.Type != "error" || reply.Message != "terminal closed" {
+		t.Fatalf("expected removed ID to be fenced, got %+v (%v)", reply, err)
 	}
 }

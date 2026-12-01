@@ -31,6 +31,17 @@ final class ForwardedFilesTree {
     self.service = service
     store = FileTreeRuntimeStore(loader: { await service.list($0) }, traceRecorder: nil)
     store.serverFiles = service
+    store.configureRemote(
+      loader: { [weak graph] target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { target, rpc in
+          guard let graph else { throw SSHRemoteFilesError.unavailable }
+          return try await graph.files.readSSHTree(target: target, request: rpc)
+        }
+      },
+      launchIdentity: { [weak graph] paneID in
+        graph?.workspaceStore.selectedTabStore.selectedTab?.paneContents
+          .first { $0.id == paneID }?.sshTerminalContext?.launchIdentity
+      })
     store.targetOverride = { [weak graph] context in
       graph.flatMap { Self.rootTarget(graph: $0, context: context) }
     }
@@ -38,18 +49,40 @@ final class ForwardedFilesTree {
 
   // The source is a pane record restored from the owner's layout.
   static func rootTarget(
-    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot
+    graph: ForwardedWorkspaceGraph, context: ActionContextSnapshot, includeSSH: Bool = true
   ) -> FileTreeRuntimeTarget? {
     guard let tab = graph.workspaceStore.selectedTabStore.selectedTab,
       let tabID = context.workspaceTab?.id, tabID == tab.id,
       let workspaceID = context.workspace?.id,
-      workspaceID == graph.workspaceStore.selectedWorkspaceID,
-      let sourceID = context.selectedPane?.kind == .terminal
-        ? context.selectedPane?.id
-        : context.lastTerminalLikePane?.id ?? context.selectedPane?.id
+      workspaceID == graph.workspaceStore.selectedWorkspaceID
+    else { return nil }
+    let selected = tab.paneContents.first { $0.id == context.selectedPane?.id }
+    let preview = includeSSH ? selected?.filePreviewContext?.location.remote : nil
+    let selectedIsSource = selected?.kind == .terminal || (includeSSH && selected?.kind == .sshTerminal)
+    guard let sourceID = preview?.sourcePaneContentID
+      ?? (selectedIsSource ? selected?.id : context.lastTerminalLikePane?.id ?? selected?.id)
     else { return nil }
     let source = tab.paneContents.first { $0.id == sourceID }
-    let directory = source.flatMap { graph.ownerDirectory(for: $0)?.path }
+    if includeSSH, preview != nil || source?.kind == .sshTerminal {
+      guard context.selectedPane?.id == sourceID || preview != nil,
+        let launch = source?.sshTerminalContext?.launchIdentity
+      else { return nil }
+      if let preview, let selected,
+        let target = graph.files.sshTreePreviewTarget(preview, paneID: selected.id)
+      {
+        return FileTreeRuntimeTarget(
+          workspaceID: workspaceID, workspaceTabID: tabID, sourcePaneContentID: sourceID,
+          sourcePaneTitle: "SSH", sourcePaneIndex: source?.displayIndex, rootPath: preview.rootPath,
+          remoteContext: target, launchIdentity: launch)
+      }
+      guard let resolved = graph.liveSSHContext(paneID: sourceID, tabID: tabID) else { return nil }
+      return FileTreeRuntimeTarget.ssh(
+        resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
+    }
+    let resolved = context.lastTerminalLikePane?.resolvedTerminalContext
+    let toolDirectory = resolved?.paneContentID == sourceID
+      ? resolved?.localCWD.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) } : nil
+    let directory = toolDirectory ?? source.flatMap { graph.ownerDirectory(for: $0)?.path }
     guard
       let path = (directory.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) })
         ?? (try? FileTreePolicy.validateLocalAbsolutePath(graph.handshake.info.home))
@@ -89,7 +122,8 @@ final class ForwardedFilesTree {
     let scope = try? LocalFileWatchScope.treeRoot(
       workspaceID: visible.workspaceID, workspaceTabID: visible.workspaceTabID,
       rootPath: visible.rootPath, sourcePaneContentID: visible.sourcePaneContentID)
-    let canWatch = graph.files.supports(ForwardedFilesRuntime.watchMethods)
+    let canWatch = visible.remoteContext == nil
+      && graph.files.supports(ForwardedFilesRuntime.watchMethods)
     watchTask = Task { [weak self, store, service] in
       guard !Task.isCancelled else { return }
       await store.reconcileSelectedTab(context: context, liveTabIDs: [visible.workspaceTabID])
@@ -206,9 +240,21 @@ final class ForwardedFilesTree {
             results: [])
       },
       searchWorkIdentities: [])
+    if let graph {
+      result.remoteHelperRetryAvailable = graph.remoteHelperRetryTarget(graph.actionContext()) != nil
+    }
     result.allowsViewerPaths = false
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
-    result.allowsSearch = graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
+    result.allowsSearch = target?.remoteContext == nil
+      && graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
+    if let graph, let root = result.state.rootContext, root.isRemote,
+      let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: root.sourcePaneContentID),
+      resource.owner == graph.handshake.cursor.identity,
+      let profileID = UUID(uuidString: resource.profileID),
+      graph.managedSSHCopyInventory.matches(root.sourcePaneContentID, profileID: profileID)
+    {
+      result.uploadProfileID = profileID
+    }
     return result
   }
 
@@ -216,7 +262,7 @@ final class ForwardedFilesTree {
 
   private var searchIdentity: FileTreePanelSearchIdentity? {
     guard graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
-      let root = model?.state.rootContext
+      let root = model?.state.rootContext, !root.isRemote
     else { return nil }
     return FileTreePanelSearchIdentity(
       workspaceID: root.workspaceID, workspaceTabID: root.workspaceTabID, rootPath: root.rootPath,
@@ -255,7 +301,7 @@ final class ForwardedFilesTree {
     for tabID: WorkspaceTabID, paletteSessionID: Int? = nil
   ) async -> LocalFileSearchIndexResult? {
     guard !Task.isCancelled, graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true,
-      let target, target.workspaceTabID == tabID
+      let target, target.workspaceTabID == tabID, target.remoteContext == nil
     else { return nil }
     if let paletteSessionID, lastPaletteSearchSession != paletteSessionID {
       if case .failed? = scan?.status {
@@ -312,7 +358,12 @@ final class ForwardedFilesTree {
           }
         }
         return store.performServerAction(target, context: context) { [weak graph] in
-          self.store.openPreview(target, context: context) { location, context in
+          self.store.openPreview(
+            target, context: context, openRemotePreview: { location, context in
+              graph?.files.openSSHFilePreview(location, context: context)
+                ?? .unavailable(ForwardedFilesRuntime.unavailable)
+            }
+          ) { location, context in
             guard let graph else { return .unavailable(ForwardedFilesRuntime.unavailable) }
             var payload: [String: ActionPayload] = ["path": .string(location.path)]
             if let root = location.rootPath { payload["root_path"] = .string(root) }

@@ -686,11 +686,15 @@ targets:
           - DeferredLocalPaneCloseTests.swift
           - ForwardedFilesOwnershipTests.swift
           - ForwardedFilesOwnerFixture.swift
+          - ToolOpenRuntimeTests.swift
           - ForwardedFilesOwnershipTests+Tools.swift
+          - ForwardedFilesOwnershipTests+Composer.swift
+          - ForwardedFilesOwnershipTests+ManagedSSH.swift
           - ForwardedPaletteActionsTests.swift
           - GitOwnerFixture.swift
           - ForwardedGitOwnershipTests.swift
           - ForwardedPaneOwnershipTests.swift
+          - ForwardedPaneOwnershipTests+ManagedSSH.swift
           - ForwardedPaneOwnershipTests+Support.swift
           - ForwardedPaneOwnershipTests+OwnerService.swift
           - LocalServerStartupTests.swift
@@ -1080,11 +1084,15 @@ targets:
       - IbudoTests/DeferredLocalPaneCloseTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests.swift
       - IbudoTests/ForwardedFilesOwnerFixture.swift
+      - IbudoTests/ToolOpenRuntimeTests.swift
       - IbudoTests/ForwardedFilesOwnershipTests+Tools.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+Composer.swift
+      - IbudoTests/ForwardedFilesOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaletteActionsTests.swift
       - IbudoTests/GitOwnerFixture.swift
       - IbudoTests/ForwardedGitOwnershipTests.swift
       - IbudoTests/ForwardedPaneOwnershipTests.swift
+      - IbudoTests/ForwardedPaneOwnershipTests+ManagedSSH.swift
       - IbudoTests/ForwardedPaneOwnershipTests+Support.swift
       - IbudoTests/ForwardedPaneOwnershipTests+OwnerService.swift
       - IbudoTests/LocalServerStartupTests.swift

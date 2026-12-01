@@ -70,6 +70,7 @@ extension CommandRoutingLaunchBootstrap {
     )
     localControlReads?.search = builder.addressedSearch
     let controller = builder.makeController()
+    controller.hasPendingSearchSource = builder.hasPendingFileIndex
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
       controller?.refreshResultsIfOpen()
@@ -307,8 +308,16 @@ extension CommandRoutingLaunchBootstrap {
         searchSourceIdentity: {
           if let runtime = inputs.runtimeReference.runtime, !runtime.workspaceServices.isLocal {
             // A queued Enter must not carry over to results from another directory.
+            guard case .forwarded(let graph) = runtime.workspaceServices else {
+              return runtime.paletteWorkspaceIdentity
+            }
+            let ssh = graph.files.sshPaletteTarget(in: graph.actionContext())
             return AnyHashable([
-              runtime.paletteWorkspaceIdentity, AnyHashable(runtime.forwardedFiles?.tree.rootPath),
+              runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
+              AnyHashable(graph.actionContext().repo?.repositoryID),
+              AnyHashable(ssh?.path), AnyHashable(ssh?.paneContentID),
+              AnyHashable(ssh?.remoteCapabilitySessionID),
+              AnyHashable(ssh?.remoteConnectionGeneration),
             ])
           }
           return sourceIdentity()
@@ -319,16 +328,16 @@ extension CommandRoutingLaunchBootstrap {
             request, context: context, confirmation: confirmation)
         },
         needsDispatchContextPreflight: { request, context in
-          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false {
-            return requiresAsyncDispatch(
-              request, target: trace.commandRoutingRuntime.captureWorkspaceActionTarget())
-          }
-          return trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
-            || (inputs.runtimeReference.runtime?
-              .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
+          let target = dispatchTarget()
+          return requiresAsyncDispatch(request, target: target)
+            || (target?.isLocal != false && inputs.runtimeReference.runtime?
+              .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) == true)
         },
         dispatchContextPreflight: { request, context in
-          if inputs.runtimeReference.runtime?.workspaceServices.isLocal == false { return context }
+          if dispatchTarget()?.isLocal == false { return context }
+          if request.payload["tool_binding_id"] != nil {
+            return inputs.runtimeReference.runtime?.ordinaryTerminalTools?.resolve(context) ?? context
+          }
           if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
           {
             guard let runtime = inputs.runtimeReference.runtime else {
@@ -417,7 +426,7 @@ extension CommandRoutingLaunchBootstrap {
 
     private func captureForwardedPaneCloseTarget(_ request: ActionRequest) -> ActionRequest {
       guard inputs.registry.canonicalID(for: request.id) == "pane.close",
-        case .forwarded(let graph) = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+        case .forwarded(let graph) = dispatchTarget()
       else { return request }
       let context = graph.actionContext()
       guard let tabID = context.workspaceTab?.id, let paneID = context.selectedOrCurrentPane?.id
@@ -452,7 +461,14 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
-      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let target = dispatchTarget()
+      if request.id == SSHPaletteFileSource.previewAction {
+        if case .forwarded(let graph) = target {
+          return graph.files.openSSHSearchPreview(request, focusedWindowID: context.focusedWindowID)
+        }
+        guard target?.isLocal != false else { return SSHPaletteFileSource.previewUnavailable }
+        return openSSHSearchPreview(request, context: context)
+      }
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
       let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
       let selectionSpan =
@@ -469,7 +485,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
       let result = RemoteServersRuntime.$actionTarget.withValue(target) {
         trace.commandRoutingRuntime
@@ -494,6 +510,10 @@ extension CommandRoutingLaunchBootstrap {
       return result
     }
 
+    private func dispatchTarget() -> RemoteServersRuntime.ActionTarget? {
+      trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+    }
+
     private func requiresAsyncDispatch(
       _ request: ActionRequest, target: RemoteServersRuntime.ActionTarget?
     ) -> Bool {
@@ -508,7 +528,7 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) async throws -> ActionDispatchResult? {
-      let target = trace.commandRoutingRuntime.captureWorkspaceActionTarget()
+      let target = dispatchTarget()
       guard requiresAsyncDispatch(request, target: target) else { return nil }
 
       let dispatchContext = actionContext(for: request, openedContext: context, target: target)
@@ -527,7 +547,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
           attributes: ComposerActionReporting.attributes(
-            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime),
+            request, context: dispatchContext, runtime: inputs.runtimeReference.runtime, target: target),
           appendActivity: recordDispatchActivity)
       let isAppWide = RemoteServersRuntime.appWideActionIDs.contains(
         inputs.registry.canonicalID(for: request.id))
@@ -542,8 +562,7 @@ extension CommandRoutingLaunchBootstrap {
             confirmation: confirmation,
             tracing: traceContext
           )
-          guard isAppWide || inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner
-          else {
+          guard isAppWide || inputs.runtimeReference.runtime?.workspaceServicesIdentity == owner else {
             throw CancellationError()
           }
           if !isSecretInsertion {
@@ -688,6 +707,7 @@ final class FileSearchPaletteObservation {
     let root: FileSearchRootIdentity?
     let records: [FileSearchRecord]
     let isLimited: Bool
+    let isAwaitingIndex: Bool
 
     func snapshotInputsDiffer(from other: Value) -> Bool {
       capturedTabID != other.capturedTabID
@@ -695,6 +715,7 @@ final class FileSearchPaletteObservation {
         || root != other.root
         || records != other.records
         || isLimited != other.isLimited
+        || isAwaitingIndex != other.isAwaitingIndex
     }
   }
 
@@ -720,9 +741,10 @@ final class FileSearchPaletteObservation {
       guard let controller else { return }
       _ = controller.isOpen
       _ = controller.openedContext
-      _ = trackedModel?.rootIdentity
-      _ = trackedModel?.rootSearchCandidateRecordCache
-      _ = trackedModel?.status
+      let model = currentModel()
+      _ = model?.rootIdentity
+      _ = model?.rootSearchCandidateRecordCache
+      _ = model?.status
     } onChange: {
       Task { @MainActor [self] in
         let currentValue = value(model: currentModel())
@@ -753,12 +775,20 @@ final class FileSearchPaletteObservation {
       modelID: model.map(ObjectIdentifier.init),
       root: model?.rootIdentity,
       records: model?.rootSearchCandidateRecordCache ?? [],
-      isLimited: model?.status.isLimited == true
+      isLimited: model?.status.isLimited == true,
+      isAwaitingIndex: model?.status.isAwaitingIndex == true
     )
   }
 }
 
 extension FileSearchIndexStatus {
+  var isAwaitingIndex: Bool {
+    switch self {
+    case .idle, .queued, .indexing: true
+    default: false
+    }
+  }
+
   var isLimited: Bool {
     if case .limited = self { return true }
     return false

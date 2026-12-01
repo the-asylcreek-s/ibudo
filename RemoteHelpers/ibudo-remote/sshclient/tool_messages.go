@@ -18,9 +18,12 @@ func DecodeToolSnapshot(frame Frame) (ToolSnapshot, error) {
 	}
 	return snapshot, nil
 }
-func DecodeToolComment(frame Frame) (ToolRequest, error) {
+
+const ToolOpenInIbudoMethod = remotetool.OpenInIbudoMethod
+
+func DecodeToolEditorRequest(frame Frame) (ToolRequest, error) {
 	var request ToolRequest
-	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.RequestKind || remotetool.Decode(frame.Payload, &request) != nil || request.Method != remotetool.CommentMethod || request.Comment == nil {
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.RequestKind || remotetool.DecodeForwardedEditorRequest(frame.Payload, &request) != nil || !remotetool.IsEditorRequest(request.Method) || (request.Method == remotetool.CommentMethod && request.Comment == nil) || (request.Method == ToolOpenInIbudoMethod && request.AbsoluteRemotePath == "") {
 		return request, ErrProtocol
 	}
 	return request, nil
@@ -54,4 +57,28 @@ func (c *Client) AbandonTool(id string) {
 	c.mu.Lock()
 	delete(c.incoming, id)
 	c.mu.Unlock()
+}
+
+type TmuxNotification = remotetool.TmuxNotification
+type TmuxNotificationCoverage = remotetool.TmuxNotificationCoverage
+
+const TmuxNotificationPrefix = remotetool.TmuxNotificationPrefix
+const TmuxNotificationCoveragePrefix = remotetool.TmuxNotificationCoveragePrefix
+
+func DecodeTmuxNotification(frame Frame) (TmuxNotification, error) {
+	var event TmuxNotification
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.EventKind || frame.Sequence != 0 ||
+		remotetool.Decode(frame.Payload, &event) != nil || !event.Valid() || frame.RequestID != TmuxNotificationPrefix+event.OccurrenceID {
+		return TmuxNotification{}, ErrProtocol
+	}
+	return event, nil
+}
+
+func DecodeTmuxNotificationCoverage(frame Frame) (TmuxNotificationCoverage, error) {
+	var event TmuxNotificationCoverage
+	if frame.Channel != RemoteToolChannel || frame.MessageKind != protocol.EventKind || frame.Sequence != 0 ||
+		remotetool.Decode(frame.Payload, &event) != nil || event.Method != remotetool.TmuxNotificationCoverageMethod {
+		return TmuxNotificationCoverage{}, ErrProtocol
+	}
+	return event, nil
 }

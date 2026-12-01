@@ -64,13 +64,13 @@ func (s *Service) Handle(c *net.UnixConn, line []byte, reader *bufio.Reader) boo
 		ClientProof []byte          `json:"clientProof"`
 		Request     json.RawMessage `json:"request"`
 	}
-	if Decode(line, &raw) != nil || validateKeys(raw.Request, submission.Request.Method) != nil {
+	if Decode(line, &raw) != nil || validateKeys(raw.Request, submission.Request.Method, false) != nil {
 		return true
 	}
 	if submission.Request.Address.SessionAddress != address {
 		return true
 	}
-	if submission.Request.Method == CommentMethod {
+	if IsEditorRequest(submission.Request.Method) {
 		_ = c.SetDeadline(time.Now().Add(6 * time.Second))
 	}
 	result, err := s.Apply(submission.Request)

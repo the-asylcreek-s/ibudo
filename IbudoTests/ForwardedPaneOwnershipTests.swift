@@ -19,6 +19,52 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   private let ids = PaneContentIDGenerator.deterministic(prefix: "shared")
   private let trace = RuntimeTraceRecorder(lineSink: { _ in })
 
+  func testForwardedNotificationBadgesSurviveOwnerReconnectWithoutReplay() async throws {
+    let rows = try SessionRestoreFixture.validTwoTabRows()
+    let owner = OwnerPaneService(rows: rows, advertisesActivity: true)
+    let graph = try makeGraph(await load(owner))
+    defer { graph.retire() }
+    graph.isDisplayed = true
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let selected = try XCTUnwrap(tab.focusState.selectedPaneContentID)
+    let pane = try XCTUnwrap(tab.paneContents.first { $0.id != selected }).id
+    let surface = try XCTUnwrap(graph.selectedSurface())
+    let tabID = try XCTUnwrap(surface.tabID(for: pane))
+    try await wait("activity baseline") { await owner.activityWaits >= 1 }
+    XCTAssertEqual(surface.controller.tab(tabID)?.showsNotificationBadge, false)
+
+    await owner.addNotification("first", terminal: pane.rawValue)
+    try await wait("forwarded pane badge") { surface.controller.tab(tabID)?.showsNotificationBadge == true }
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    graph.suspend()
+    try await wait("suspended activity observer to cancel") { await owner.pendingActivityWaits == 0 }
+
+    let replacementOwner = OwnerPaneService(
+      rows: rows, epoch: "replacement-epoch", advertisesActivity: true)
+    await replacementOwner.addNotification("first", terminal: pane.rawValue)
+    await replacementOwner.addNotification("while-offline", terminal: pane.rawValue)
+    let replacement = try makeGraph(await load(replacementOwner), replacing: graph)
+    defer { replacement.retire() }
+    replacement.isDisplayed = true
+    let replacementSurface = try XCTUnwrap(replacement.selectedSurface())
+    let replacementTab = try XCTUnwrap(replacementSurface.tabID(for: pane))
+    try await wait("replacement activity refresh") { await replacementOwner.activityWaits >= 1 }
+    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, true)
+    XCTAssertEqual(
+      replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 2)
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    _ = replacement.claimFocus(pane, in: tab.id)
+    try await wait("owner acknowledgement to refresh the replacement badge") {
+      replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge == false
+    }
+    XCTAssertEqual(replacementSurface.controller.tab(replacementTab)?.showsNotificationBadge, false)
+    XCTAssertEqual(
+      replacement.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 0)
+    XCTAssertEqual(graph.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.unreadCount, 1)
+    replacement.retire()
+    try await wait("retired activity observer to cancel") { await replacementOwner.pendingActivityWaits == 0 }
+  }
+
   func testLastPaneExitWithoutCWDRequestsForwardedServerHome() async throws {
     let rows = SessionRowSnapshot(
       windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: Date())
@@ -246,15 +292,15 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertNil(kept?.browserContext?.lastError)
   }
 
-  func testSwitcherDeletesWorkspaceAfterManagedSSHOwnerAcknowledgesClose() async throws {
+  func testSwitcherCommitsManagedSSHWorkspaceDeletionWithoutCloseRPC() async throws {
     try await checkSwitcherManagedDeletion(goOffline: false)
   }
 
-  func testSwitcherKeepsWorkspaceWhenOwnerGoesOfflineBeforeCloseAcknowledgment() async throws {
+  func testSwitcherKeepsManagedSSHWorkspaceWhenOwnerGoesOffline() async throws {
     try await checkSwitcherManagedDeletion(goOffline: true)
   }
 
-  func testManagedWorkspaceDeletionRefusesPeerTabAfterAcknowledgedClose() async throws {
+  func testManagedWorkspaceDeletionRefusesPeerTabOnCommitConflict() async throws {
     try await checkSwitcherManagedDeletion(goOffline: false, peerAddsTab: true)
   }
 
@@ -263,7 +309,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let viewer = ViewerPaneService()
     let local = try makeLocal(rows, service: viewer)
     let owner = OwnerPaneService(
-      rows: rows, pauseCloseReply: goOffline || peerAddsTab, liveLayout: peerAddsTab)
+      rows: rows, liveLayout: peerAddsTab)
     let socket = try TerminalAttachFixture(owner: owner.identity)
     let adapter = GhosttyTerminalRuntimeAdapter(
       serverConnection: .forwarded(
@@ -327,19 +373,23 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     var failure: String?
     if peerAddsTab {
       graph.sessionPersistenceCoordinator.onLayoutRetryRefused = { failure = $0 }
+      await owner.layout.pauseNextSubmit(for: "replace")
+    }
+    if goOffline {
+      servers.apply(try listing(online: false), identity: viewerIdentity)
+      let rejected = servers.dispatchSwitcherAction(action, confirmation: .confirmed(prompt.id))
+      guard case .unavailable = rejected else { return XCTFail("Offline close returned \(rejected)") }
+      XCTAssertTrue(graph.workspaceStore.workspaces.contains { $0.id == workspaceID })
+      let closes = await owner.closed
+      XCTAssertEqual(closes, 0)
+      return
     }
     XCTAssertSuccess(
       servers.dispatchSwitcherAction(
         action, confirmation: .confirmed(prompt.id), reportDeleteFailure: { failure = $0 }))
-    if goOffline {
-      try await wait("held close reply") { await owner.hasHeldCloseReply }
-      servers.apply(try listing(online: false), identity: viewerIdentity)
-      await owner.resumeCloseReply()
-      try await wait("offline deletion feedback") { failure != nil }
-      XCTAssertEqual(failure, ForwardedWorkspaceGraph.offlineAction.reason)
-    } else if peerAddsTab {
-      try await wait("held close reply") { await owner.hasHeldCloseReply }
-      let saved = await owner.layout.submissions.last?.snapshot
+    if peerAddsTab {
+      await owner.layout.waitForFirstSubmit()
+      let saved = await owner.layout.submissions.dropLast().last(where: { $0.snapshot != nil })?.snapshot
       let committed = try XCTUnwrap(saved).storageRows
       let plan = try SessionRestorePlanner(defaultTerminalCWD: "/owner")
         .plan(from: committed, restoreOnStartup: .lastSession)
@@ -351,16 +401,14 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       }
       let peerRows = try SessionSnapshotProjection().snapshot(
         from: peer, selectedWindowID: "main-window", now: committed.updatedAt)
-      await owner.layout.setReplies([
-        .conflict, .layout("peer", .init(rows: peerRows), resetCounter: 0)
-      ])
-      await owner.resumeCloseReply()
+      await owner.layout.shareLayout(.init(rows: peerRows), revision: "peer")
+      await owner.layout.resumeFirstSubmit()
       try await wait("changed target feedback") { failure != nil }
       XCTAssertEqual(failure, "The target gained a tab or pane. Confirm the close again.")
       XCTAssertNotNil(graph.workspaceStore.workspace(containingTabID: tab))
       let kept = graph.workspaceStore.workspace(containingPaneContentID: pane.id)?
         .tabStore.tabs.flatMap(\.paneContents).first { $0.id == pane.id }
-      XCTAssertEqual(kept?.sshTerminalContext?.closePending, true)
+      XCTAssertEqual(kept?.sshTerminalContext?.closePending, false)
     } else {
       try await wait("saved workspace deletion") {
         await owner.layout.submissions.last?.snapshot?.workspaces.contains {
@@ -372,7 +420,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     try await wait("managed viewer detached") { socket.detaches == 1 }
     let closes = await owner.closed
     let viewerRequests = await viewer.methods
-    XCTAssertEqual(closes, 1)
+    XCTAssertEqual(closes, 0)
     XCTAssertEqual(viewerRequests, [])
     XCTAssertEqual(graph.workspaceStore.workspaces.contains { $0.id == workspaceID }, goOffline || peerAddsTab)
     if peerAddsTab { return }
@@ -475,8 +523,10 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let savedPayloads = submissions.compactMap { submission in
       submission.snapshot?.paneTabs.first { $0.id == pane.id.rawValue }?.payload
     }
-    XCTAssertTrue(savedPayloads.contains { $0.contains("pendingServerConnection") })
-    XCTAssertTrue(savedPayloads.contains { $0.contains("serverResource") })
+    XCTAssertFalse(savedPayloads.isEmpty)
+    XCTAssertTrue(savedPayloads.allSatisfy {
+      !$0.contains("pendingServerConnection") && !$0.contains("serverResource")
+    })
     let remoteSnapshot = try XCTUnwrap(submissions.last?.snapshot)
     let remoteRevision = "layout-\(submissions.count - 1)"
 
@@ -508,7 +558,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     defer { restored.retire() }
     let restoredPane = restored.workspaceStore.selectedTabStore.tabs
       .flatMap(\.paneContents).first { $0.id == pane.id }
-    XCTAssertNotNil(restoredPane?.sshTerminalContext?.serverResource)
+    XCTAssertNil(restoredPane?.sshTerminalContext?.serverResource)
     restored.isDisplayed = true
     try await attach(pane.id, adapter: adapter, socket: socket, count: 3)
     restored.suspend()
@@ -568,60 +618,11 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     let closes = await owner.closed
     let connects = await owner.connected
     let localCalls = await localService.methods
-    XCTAssertEqual(closes, 1)
+    XCTAssertEqual(closes, 0)
     XCTAssertEqual(connects, 1)
     XCTAssertTrue(localCalls.isEmpty)
     XCTAssertEqual(local.workspaceTabStore.selectedTab?.paneContents, localPanes)
     XCTAssertFalse(socket.operations.contains("terminate"))
-  }
-
-  func testManagedSSHPaneReportsOwnerProgressCountsAndReconnects() async throws {
-    let owner = OwnerPaneService(
-      rows: try SessionRestoreFixture.validTwoTabRows(), listsProfiles: true, reportsCWD: true)
-    let socket = try TerminalAttachFixture(owner: owner.identity)
-    let adapter = GhosttyTerminalRuntimeAdapter(
-      serverConnection: .forwarded(
-        .init(
-          socketPath: socket.path, pinnedServerID: owner.identity.serverID,
-          expectedEpoch: owner.identity.epoch)),
-      makeServerStatusView: { _, _, _ in NSView() })
-    let graph = try makeGraph(try await load(owner), adapter: adapter)
-    defer { graph.retire() }
-    graph.isDisplayed = true
-    _ = graph.selectedSurface()
-    XCTAssertSuccess(
-      try await graph.dispatchAsync(
-        ActionRequest(
-          id: "ssh.connect_profile",
-          payload: ["profile_id": .string(OwnerPaneService.profileID.uuidString)])))
-    let sshPanes = {
-      graph.workspaceStore.selectedTabStore.tabs.flatMap(\.paneContents)
-        .filter { $0.kind == .sshTerminal }
-    }
-    let pane = try XCTUnwrap(sshPanes().first)
-    try await attach(pane.id, adapter: adapter, socket: socket, count: 1)
-
-    try await wait("owner directory makes the pane ready") {
-      sshPanes().first?.sshTerminalContext?.startupProgress?.phase == .ready
-    }
-    let counts = SSHProfilePaneAggregation.countsByProfile(graph.panels.profiles.paneProjection)
-    XCTAssertEqual(counts[OwnerPaneService.profileID]?.running, 1)
-    try await wait("the owner's launch time reaches the viewer's profile list") {
-      guard case .loaded(let profiles) = graph.panels.profiles.snapshot else { return false }
-      return profiles.validProfiles.contains { $0.lastLaunchAttemptAt != nil }
-    }
-
-    let reconnected = await graph.terminalBootstrap.reconnectSSHPane(pane.id)
-    XCTAssertTrue(reconnected)
-    try await wait("replacement pane ready on the owner") {
-      let panes = sshPanes()
-      return panes.count == 1 && panes[0].id != pane.id
-        && panes[0].sshTerminalContext?.startupProgress?.phase == .ready
-    }
-    let connects = await owner.connected
-    let closedIDs = await owner.closedConnectionIDs
-    XCTAssertEqual(connects, 2)
-    XCTAssertEqual(closedIDs, [OwnerPaneService.connectionID])
   }
 
   func testPaletteConnectOpensManagedSSHOnlyOnTheProfileOwner() async throws {
@@ -819,7 +820,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(uploads, calls + calls)
 
     graph.retire()
-    let replacement = OwnerPaneService(rows: rows, epoch: "new-epoch", readyHelper: true)
+    let replacement = OwnerPaneService(rows: rows, epoch: "new-epoch")
     let replacementGraph = try makeGraph(await load(replacement))
     defer { replacementGraph.retire() }
     XCTAssertEqual(replacementGraph.serverID, graph.serverID)
@@ -841,7 +842,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerCalls.filter { $0 != "server.info" }, [])
   }
 
-  private func makeLocal(
+  func makeLocal(
     _ rows: SessionRowSnapshot, service: ViewerPaneService = ViewerPaneService(),
     localServer: LocalServerService? = nil
   ) throws -> IbudoRuntime {
@@ -856,7 +857,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       paneContentIDGenerator: ids)
   }
 
-  private func load(_ owner: OwnerPaneService) async throws -> RemoteServersRuntime.LayoutLoad {
+  func load(_ owner: OwnerPaneService) async throws -> RemoteServersRuntime.LayoutLoad {
     let client = ServerServiceClient(transport: owner)
     let handshake = try await client.handshake()
     let loaded = try await ServerSessionService.loadForwarded(
@@ -864,11 +865,11 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     return (handshake, loaded.service, loaded.layout)
   }
 
-  private func makeGraph(
+  func makeGraph(
     _ loaded: RemoteServersRuntime.LayoutLoad,
     adapter: TerminalRuntimeAdapter = RecordingClosePolicyTerminalRuntimeAdapter(),
     browserFactory: any BrowserWebViewFactory = TestBrowserWebViewFactory(),
-    viewStateRoot: URL? = nil
+    viewStateRoot: URL? = nil, replacing previous: ForwardedWorkspaceGraph? = nil
   ) throws -> ForwardedWorkspaceGraph {
     return try ForwardedWorkspaceGraph(
       handshake: loaded.handshake, service: loaded.service, layout: loaded.layout.value,
@@ -876,7 +877,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
       configuration: nil, trace: trace, adapter: adapter,
       onWriteFailure: { XCTFail("Layout write failed: \($0)") },
       onReconnect: {}, browserWebViewFactory: browserFactory,
-      paneContentIDGenerator: ids)
+      paneContentIDGenerator: ids, replacing: previous)
   }
 
   private func makeViewStateRoot() -> URL {
@@ -885,7 +886,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     return root
   }
 
-  private func attach(
+  func attach(
     _ paneID: PaneContentID, adapter: GhosttyTerminalRuntimeAdapter,
     socket: TerminalAttachFixture, count: Int
   ) async throws {
@@ -910,7 +911,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     }
   }
 
-  private func wait(
+  func wait(
     _ description: String, _ predicate: () async -> Bool, file: StaticString = #filePath,
     line: UInt = #line
   ) async throws {
@@ -921,7 +922,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTFail("Fixture did not observe \(description)", file: file, line: line)
   }
 
-  private func XCTAssertSuccess(
+  func XCTAssertSuccess(
     _ result: ActionDispatchResult, file: StaticString = #filePath, line: UInt = #line
   ) {
     guard case .succeeded = result else {
@@ -930,7 +931,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
   }
 }
 
-private actor ViewerPaneService: ServerServiceTransport {
+actor ViewerPaneService: ServerServiceTransport {
   private(set) var methods: [String] = []
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {

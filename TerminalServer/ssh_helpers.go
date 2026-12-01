@@ -68,6 +68,13 @@ func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapsho
 func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnapshot) {
 	s.recordSSHHelperOwnerEvent(c, snapshot)
 	c.snapshot.Helper = &snapshot
+	switch snapshot.State {
+	case "bootstrapping":
+		c.snapshot.recordStartupMilestone("helperStarting")
+	case "ready":
+		c.snapshot.recordStartupMilestone("helperReady")
+		c.snapshot.recordStartupMilestone("connected")
+	}
 	// CWD and helper sessions are process-local observations, never restored as
 	// live capabilities from the terminal ledger.
 	if s.host != nil {
@@ -286,7 +293,7 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	cancel()
 	clear(configuration)
 	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation}
-	tools := newSSHToolBridge(primary, address)
+	tools := &sshToolBridge{address: address}
 	toolConfiguration, _ := json.Marshal(map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channelConfiguration})
 	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
 	toolResponse, toolError := primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
@@ -352,6 +359,9 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
 	s.publishSSHHelperLocked(c, snapshot)
+	if t := s.terminals[resource.TerminalID]; t != nil {
+		t.remoteTmuxNotifications.Store(tools)
+	}
 	s.mu.Unlock()
 	onReady()
 	started := time.Now()
@@ -393,11 +403,16 @@ func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snap
 				return newSSHHelperFailure("transport_exit", "transport_closed", started)
 			}
 			if frame.MessageKind != "event" || !strings.HasPrefix(frame.RequestID, "cwd-") {
-				if err := tools.accept(frame); err != nil && frame.MessageKind == "request" {
-					_ = primary.ReplyTool(frame.RequestID, "tool_unavailable")
-				}
-				if s.host != nil {
-					s.host.invalidate(hostDomainSSHConnections)
+				switch frame.MessageKind {
+				case "event":
+					_ = tools.accept(s, c, h, frame)
+				case "request":
+					_ = tools.replyToEditorRequest(frame, func(request sshclient.ToolRequest) string {
+						if request.Method == sshclient.ToolOpenInIbudoMethod {
+							return s.openSSHToolFile(c, h, request)
+						}
+						return s.appendSSHToolComment(c, h, request)
+					}, primary.ReplyTool)
 				}
 				continue
 			}

@@ -56,6 +56,21 @@ struct ComposerSourceCommentContractSwiftPMTests {
   }
 
   @Test
+  func ownerFilesKeepValidatedPathsAndRelativeLabels() throws {
+    let file = try LocalFileLocation(path: "Sources/App.swift", rootPath: "/owner")
+    let source = ComposerSourceLocation(capturing: .local(file))
+    let comment = try ComposerSourceComment(
+      id: .init("owner"), location: source, lineRange: .init(startLine: 3, endLine: 4),
+      selectedText: "lines", commentText: "Review")
+    #expect(comment.location == .ownerFile(file))
+    #expect(comment.displayLabel == "Sources/App.swift:L3-L4")
+    #expect(comment.serializedLabel == "/owner/Sources/App.swift:L3-L4")
+    #expect(throws: LocalFileLocationValidationError.self) {
+      try LocalFileLocation(path: "../elsewhere.swift", rootPath: "/owner")
+    }
+  }
+
+  @Test
   func selectedTextCaptureUsesUTF8ByteLimit() throws {
     let ascii = try makeComment(id: "ascii", selectedText: String(repeating: "a", count: 65_537))
     let exactMultibyte = try makeComment(

@@ -1,9 +1,12 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 
 extension IbudoRuntime {
-  func addRemoteNvimComment(_ wire: RemoteNvimCommentRequest) -> RemoteNvimCommentResult {
+  func addRemoteNvimComment(
+    _ wire: RemoteNvimCommentRequest, to comments: SharedComposerComments
+  ) async -> RemoteNvimCommentResult {
     let paneID = PaneContentID(wire.address.paneContentID)
     guard !Task.isCancelled,
       let owner = terminalToolRuntimeCoordinator.paneOwner(for: paneID),
@@ -32,14 +35,12 @@ extension IbudoRuntime {
         id: request.id, location: .remote(location), lineRange: request.lineRange,
         selectedText: request.selectedText, commentText: request.commentText,
         remoteTarget: capturedTarget)
-      if let existing = tab.composerState.composerDraft.sourceComments.first(where: {
-        $0.id == comment.id
-      }) {
-        guard existing == comment else { return .rejected("nvim_comment_id_collision") }
-      }
-      if !tab.composerState.composerDraft.sourceComments.contains(where: { $0.id == comment.id }) {
-        owner.tabStore.addComposerSourceComment(comment, for: tab.id)
-        workspaceProjectionInvalidationObserver?()
+      do {
+        try await comments.add(comment, tabID: tab.id)
+      } catch ServerServiceError.remote(let code, _) {
+        return .rejected(code)
+      } catch {
+        return .rejected("tool_unavailable")
       }
       return .accepted
     } catch { return .rejected("invalid_nvim_comment") }

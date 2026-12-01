@@ -62,6 +62,34 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     XCTAssertEqual(localResult.content, .empty)
   }
 
+  func testReopeningSameFileCapturesReplacementHelperSession() async throws {
+    let request = try request()
+    let location = try XCTUnwrap(request.identity.location.remote)
+    var currentSession = "helper"
+    var readSessions: [String] = []
+    let runtime = RemoteFilePreviewRuntime(
+      capture: { _, target in
+        let session = try XCTUnwrap(target.remoteCapabilitySessionID)
+        return .init(
+          reader: { _, _ in
+            readSessions.append(session)
+            return .read(
+              .init(
+                kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
+                data: Data("ok".utf8), revision: String(repeating: "a", count: 64)))
+          }, isCurrent: { session == currentSession })
+      }, restoredShellTarget: { _ in nil })
+    try runtime.capture(location, target: target())
+    let initial = await runtime.load(request)
+    XCTAssertEqual(initial.resolution, .text(.complete))
+
+    currentSession = "reconnected"
+    try runtime.capture(location, target: target(sessionID: currentSession))
+    let reopened = await runtime.load(request)
+    XCTAssertEqual(reopened.resolution, .text(.complete))
+    XCTAssertEqual(readSessions, ["helper", "reconnected"])
+  }
+
   func testRestoreAcceptsOnlyShellAtCapturedRoot() async throws {
     let request = try request()
     var captured = false
@@ -350,11 +378,13 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
       ))
   }
 
-  private func target(source: TerminalContextCWDSource = .sshRemote) -> TerminalContextTarget {
+  private func target(
+    source: TerminalContextCWDSource = .sshRemote, sessionID: String = "helper"
+  ) -> TerminalContextTarget {
     TerminalContextTarget(
       locality: .remote, paneContentID: "ssh", cwdSource: source,
       path: "/project", remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
-      remoteCapabilitySessionID: "helper", remoteSession: nil, remoteTool: nil,
+      remoteCapabilitySessionID: sessionID, remoteSession: nil, remoteTool: nil,
       registrationGeneration: nil, localToolInstanceID: nil)
   }
 }

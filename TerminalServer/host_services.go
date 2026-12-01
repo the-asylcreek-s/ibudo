@@ -22,6 +22,7 @@ type hostChangeDomain string
 
 const (
 	hostDomainSession        hostChangeDomain = "session"
+	hostDomainComposer       hostChangeDomain = "composer"
 	hostDomainSnippets       hostChangeDomain = "snippets"
 	hostDomainSSHProfiles    hostChangeDomain = "sshProfiles"
 	hostDomainSSHConnections hostChangeDomain = "sshConnections"
@@ -67,6 +68,8 @@ type hostInfo struct {
 	SessionCleanup     bool              `json:"sessionLayoutCleanup,omitempty"`
 	LargeFileChunks    bool              `json:"largeFileChunks"`
 	WhenLastPaneExits  string            `json:"whenLastPaneExits"`
+
+	InputAcknowledgements bool `json:"inputAcknowledgements"`
 }
 
 type hostServices struct {
@@ -83,6 +86,8 @@ type hostServices struct {
 	snippets           *hostExchanges
 	sessions           *hostExchanges
 	sessionMu          sync.Mutex
+	composerTabs       map[string]*composerTab // Guarded by sessionMu.
+	toolOpens          toolOpenQueue
 	sessionCounter     uint64
 	sessionResets      uint64
 	activity           *hostActivity
@@ -92,7 +97,8 @@ type hostServices struct {
 	domainRevisions    map[hostChangeDomain]uint64
 	changed            chan struct{}
 
-	remoteServers *remoteServers
+	sshLedgerReconcilePending bool // guarded by sessionMu after startup
+	remoteServers             *remoteServers
 }
 
 func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, error) {
@@ -104,6 +110,7 @@ func newHostServices(dir, epoch string, macStorage ...bool) (*hostServices, erro
 	h.deviceKind = hostDeviceKind()
 	h.terminalPolicyPath = filepath.Join(dir, "terminal-policy.json")
 	h.activity = newHostActivity(h.storage, h.identity)
+	h.activity.notificationCommitted = func() { h.invalidate(hostDomainActivity) }
 	h.trace = newHostTrace(dir, h.identity)
 	h.git.recordOwnerEvent = h.recordOwnerEvent
 	if h.storage.startupError == nil {
@@ -197,8 +204,10 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.close", "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
+		info := hostInfo{DeviceKind: h.deviceKind, Hostname: hostname, Home: home, OS: runtime.GOOS, Methods: []string{"server.info", "terminal.policy.set", "changes.wait", "storage.status", "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release", "activity.history", "activity.get", "activity.health", "activity.acknowledge_terminal_notifications", "activity.append", "activity.reclassify", "snippets.exchange.begin", "snippets.exchange.append", "snippets.exchange.submit", "snippets.exchange.status", "snippets.exchange.page", "snippets.exchange.release", "snippets.list", "snippets.read", "snippets.create", "snippets.update", "snippets.delete", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.connect", "ssh.reconnect", "ssh.retry_remote_helper", "ssh.close", "ssh.tools.read", "ssh.upload.status", "ssh.upload.append", "ssh.upload.commit", "ssh.upload.cancel", "ssh.upload.release", "ssh.git.capabilities", "ssh.git.command.start", "ssh.git.command.status", "ssh.git.command.input", "ssh.git.command.page", "ssh.git.command.cancel", "ssh.git.command.ack", "ssh.git.lease.acquire", "ssh.git.lease.renew", "ssh.git.lease.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, ServerOwnedStorage: true, DirectOwnerGUI: directOwnerGUI(ctx), HostDefaults: true, SessionCleanup: h.owner != nil}
 		info.LargeFileChunks = true
+		info.InputAcknowledgements = h.owner != nil
+		info.Methods = append(info.Methods, "composer.list", "composer.add", "composer.remove", "tools.open.claim", "tools.open.reply")
 		info.Methods = append(info.Methods, sshCredentialOwnerMethods...)
 		if h.githubReader() != nil {
 			info.Methods = append(info.Methods, hostGitHubReadMethods...)
@@ -270,7 +279,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code != "" {
 			return fail(code, invalidRequestMessage("Host tools: ", code, detail))
 		}
-	case "ssh.tools.read", "ssh.tools.claim", "ssh.tools.reply":
+	case "ssh.tools.read":
 		var code, detail string
 		result, code, detail = h.executeSSHToolsDetailed(ctx, req.Method, req.Payload)
 		if code != "" {
@@ -288,7 +297,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		if code != "" {
 			return fail(code, "SSH Git: "+code)
 		}
-	case "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation":
+	case "ssh.reconnect", "ssh.connections.list", "ssh.connections.read", "ssh.connections.operation", "ssh.retry_remote_helper":
 		var code, detail string
 		result, code, detail = h.executeSSHConnectionsDetailed(ctx, req.Method, req.Payload)
 		if code != "" {
@@ -355,6 +364,15 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 		response.Revision = h.invalidate(hostDomainActivity)
 		result = struct{}{}
+	case "activity.acknowledge_terminal_notifications":
+		changed, code := h.activity.acknowledgeTerminalNotifications(ctx, req.Payload)
+		if code != "" {
+			return fail(code, "Terminal notification acknowledgement: "+code)
+		}
+		if changed {
+			response.Revision = h.invalidate(hostDomainActivity)
+		}
+		result = struct{}{}
 	case "activity.history", "activity.get", "activity.health":
 		var code string
 		result, code = h.activity.execute(ctx, req.Method, req.Payload)
@@ -392,6 +410,18 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		result, code = h.executeFiles(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Files service: "+code)
+		}
+	case "tools.open.claim", "tools.open.reply":
+		var code string
+		result, code = h.executeToolOpen(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "File preview request: "+code)
+		}
+	case "composer.list", "composer.add", "composer.remove":
+		var code string
+		result, response.Revision, code = h.executeComposer(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Composer service: "+code)
 		}
 	case "changes.wait":
 		var payload struct {

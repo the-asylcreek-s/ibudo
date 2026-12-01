@@ -31,15 +31,17 @@ struct RemoteToolPaletteContextSwiftPMTests {
         current: refreshed, now: later) != nil)
   }
 
-  @Test func newlyAdvertisedFileWorksInRefreshedOpenedContextAndDispatchPreflight() throws {
+  @Test func newlyAdvertisedBufferKeepsCapturedActionValidThroughDispatchPreflight() throws {
     let captured = context(snapshot: snapshot(at: openedAt))
     let current = snapshot(at: later, paths: ["/remote/old", "/remote/new"])
     let request = openRequest("/remote/new")
-    #expect(RemoteToolActions.action(request, context: captured, now: openedAt) == nil)
+    #expect(
+      RemoteToolActions.action(request, context: captured, now: openedAt)?.absoluteRemotePath
+        == "/remote/new")
     let refreshed = RemoteToolPaletteContext.refreshing(captured, current: current, now: later)
     let dispatchContext = try #require(
       RemoteToolActions.refreshedContext(
-        for: request, captured: refreshed, current: refreshed, now: later))
+        for: request, captured: captured, current: refreshed, now: later))
     #expect(
       RemoteToolActions.action(request, context: dispatchContext, now: later)?.absoluteRemotePath
         == "/remote/new")
@@ -116,6 +118,20 @@ struct RemoteToolPaletteContextSwiftPMTests {
         == ActionContextSnapshot())
   }
 
+  @Test func unopenedFileIsAcceptedForHostAndSSHTerminals() {
+    let snapshot = snapshot(at: openedAt)
+    let request = openRequest("/remote/unopened")
+    let ssh = context(snapshot: snapshot)
+    let sshAction = RemoteToolActions.action(request, context: ssh, now: openedAt)
+    #expect(sshAction?.absoluteRemotePath == "/remote/unopened")
+
+    let host = context(snapshot: snapshot, paneKind: .terminal)
+    let action = RemoteToolActions.action(request, context: host, now: openedAt, paneKind: .terminal)
+    #expect(action?.absoluteRemotePath == "/remote/unopened")
+    #expect(action?.openMode == .currentWindow)
+    #expect(RemoteToolActions.action(openRequest("relative"), context: host, now: openedAt, paneKind: .terminal) == nil)
+  }
+
   private func openRequest(_ path: String) -> ActionRequest {
     ActionRequest(
       id: RemoteToolActions.openNvim,
@@ -143,10 +159,12 @@ struct RemoteToolPaletteContextSwiftPMTests {
       address: session, revision: revision, registrations: [registration], receivedAt: date)
   }
 
-  private func context(snapshot: RemoteToolProviderSnapshot) -> ActionContextSnapshot {
+  private func context(
+    snapshot: RemoteToolProviderSnapshot, paneKind: PaneKind = .sshTerminal
+  ) -> ActionContextSnapshot {
     let resolved = ResolvedTerminalContextSnapshot(
       workspaceID: "workspace", workspaceTabID: "tab",
-      paneContentID: "pane", paneKind: .sshTerminal, resolvedAt: openedAt, remoteTools: snapshot,
+      paneContentID: "pane", paneKind: paneKind, resolvedAt: openedAt, remoteTools: snapshot,
       cwdSource: .nvimPlugin)
     return ActionContextSnapshot(
       focusedWindowID: "captured-window",
@@ -156,7 +174,7 @@ struct RemoteToolPaletteContextSwiftPMTests {
         id: "browser", index: 1, kind: .browser, title: "browser"),
       selectedPane: PaneActionContext(id: "browser", index: 1, kind: .browser, title: "browser"),
       deliveryTargetPane: PaneActionContext(
-        id: "pane", index: 0, kind: .sshTerminal, title: "SSH",
+        id: "pane", index: 0, kind: paneKind, title: "Terminal",
         remoteCWD: "/captured-cwd", resolvedTerminalContext: resolved), composerFocused: true)
   }
 }

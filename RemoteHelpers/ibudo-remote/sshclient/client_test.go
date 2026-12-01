@@ -29,7 +29,7 @@ func TestClientAuthenticatesExistingHelperAndReceivesCWD(t *testing.T) {
 	clientSide, serverSide := net.Pipe()
 	defer serverSide.Close()
 	done := make(chan error, 1)
-	a := &Artifact{Platform: "darwin-arm64", SHA256: strings.Repeat("a", 64), Capabilities: []Capability{protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress}}
+	a := &Artifact{Platform: "darwin-arm64", SHA256: strings.Repeat("a", 64), Capabilities: []Capability{protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress, protocol.TmuxNotifications}}
 	go func() {
 		done <- server.Serve(serverSide, serverSide, server.Options{Transport: Primary, Platform: a.Platform, BuildDigest: a.SHA256, IngressBase: base, RemoteCWDNamespace: remotecwd.DefaultNamespace(home)})
 	}()
@@ -141,7 +141,7 @@ func TestClientChannelQueueCountsWireBytesAcrossRequests(t *testing.T) {
 func TestClientRejectsForgedHelperAuthentication(t *testing.T) {
 	clientSide, serverSide := net.Pipe()
 	defer serverSide.Close()
-	a := &Artifact{Platform: "darwin-arm64", SHA256: strings.Repeat("a", 64), Capabilities: []Capability{protocol.Control, protocol.RemoteToolIngress}}
+	a := &Artifact{Platform: "darwin-arm64", SHA256: strings.Repeat("a", 64), Capabilities: []Capability{protocol.Control, protocol.RemoteToolIngress, protocol.TmuxNotifications}}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -62,6 +62,111 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerRequests, 0)
   }
 
+  func testOwnerPreviewWatchReloadsFileAndStopsWhenFocusMoves() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    await owner.notifyFileChange()
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    let watching = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(watching)
+    for _ in 0..<200 {
+      if await owner.watchedFiles.count >= 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let watched = await owner.watchedFiles
+    XCTAssertEqual(watched, [path, path])
+    await owner.changeFile(path, to: "owner changed")
+    try await waitForFiles { text() == "owner changed" }
+    await owner.pausePreviewRead()
+    await owner.changeFile(path, to: "never displayed")
+    for _ in 0..<200 {
+      if await owner.isPreviewReadPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await owner.isPreviewReadPaused
+    XCTAssertTrue(reading)
+    _ = graph.claimFocus("files-terminal", in: tab.id)
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    await owner.resumeRequests()
+    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
+    try await waitForFiles { model.hasLoadedContent }
+    XCTAssertEqual(text(), "owner changed")
+    let viewerReads = await viewer.fileRequests
+    XCTAssertTrue(viewerReads.isEmpty)
+  }
+
+  func testOwnerFileCommentCaptureRevealAndRemoveUseForwardedFiles() async throws {
+    let path = "/repo/README.md"
+    let snapshot = ServerSessionSnapshot(rows: try Self.workspaceRows())
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", snapshot), .mutation("open"), .mutation("reopen")],
+      files: [path: "owner contents"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer"])
+    let (local, graph) = try await makeRuntime(
+      viewer: viewer, owner: owner, methods: Self.fileMethods.union(["composer.add", "composer.remove"]))
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Owner preview did not open") }
+    let store = graph.workspaceStore.selectedTabStore
+    let tabID = store.selectedTabID
+    let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: pane.id)?.content else { return false }
+      return content.text == "owner contents"
+    }
+    let location = try XCTUnwrap(pane.filePreviewContext?.location)
+    let bridge = graph.files.commentBridge
+    let add = FilePreviewSourceCommentAddRequest(
+      workspaceTabID: tabID, paneContentID: pane.id, location: location,
+      previewRequestID: graph.files.previews.model(for: pane.id)?.currentRequestID,
+      lineRange: try .init(startLine: 1, endLine: 1), selectedText: "owner contents", commentText: "Review")
+    let added = await bridge.addSourceComment(add)
+    XCTAssertEqual(added, .updated)
+    let wireComments = await owner.composerAdds
+    let comment = try XCTUnwrap(wireComments.first).sourceComment()
+    XCTAssertEqual(comment.location, .ownerFile(try XCTUnwrap(location.local)))
+    XCTAssertEqual(comment.selectedText, "owner contents")
+    XCTAssertTrue(store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
+
+    _ = store.addComposerSourceComment(comment, for: tabID)
+    _ = store.closePaneContent(pane.id, in: tabID)
+    let stale = await bridge.addSourceComment(add)
+    XCTAssertEqual(stale, .stalePreview)
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+    let revealed = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertNotEqual(revealed.id, pane.id)
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: revealed.id)?.content else { return false }
+      return content.text == "owner contents"
+    }
+    let removed = await bridge.deleteSourceComment(.init(
+      workspaceTabID: tabID, paneContentID: revealed.id, location: location,
+      previewRequestID: graph.files.previews.model(for: revealed.id)?.currentRequestID, commentID: comment.id))
+    XCTAssertEqual(removed, .updated)
+    let removals = await owner.composerRemovals
+    XCTAssertEqual(removals, [[comment.id.rawValue]])
+    let viewerRequests = await viewer.requests
+    XCTAssertFalse(viewerRequests.contains { $0.hasPrefix("composer.") || $0.hasPrefix("files.") })
+    local.remoteServers.activateLocal()
+    XCTAssertNotEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+  }
+
   func testRemoteFilesIgnoreTheViewerDecoy() async throws {
     let rows = try Self.workspaceRows()
     let root = "/Users/asyl/ibd5-fixture/repo"
@@ -69,15 +174,14 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     let owner = FilesOwnerFixture(
       replies: [
         .layout("remote", ServerSessionSnapshot(rows: rows), resetCounter: 0),
-        .mutation("new-tab"), .mutation("preview"), .mutation("directory"),
+        .mutation("new-tab"),
       ],
       files: [path: "owner contents"])
     let viewer = FilesOwnerFixture(
       replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"),
       files: [path: "viewer"])
-    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let (local, remote) = try await makeRuntime(
-      viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true, remoteAdapter: adapter)
+      viewer: viewer, owner: owner, methods: Self.fileMethods, liveLayout: true)
     XCTAssertTrue(remote.sessionPersistenceCoordinator.replaysLayoutAction("workspace_tab.create"))
     let invalidated = OSAllocatedUnfairLock(initialState: false)
     let filesOrigin = withObservationTracking {
@@ -95,7 +199,11 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertNotEqual(local.paletteWorkspaceIdentity, filesOrigin)
     _ = try XCTUnwrap(remote.selectedSurface())
     let paneID = try XCTUnwrap(remote.actionContext().selectedPane?.id)
-    adapter.emitMetadata(paneID, .workingDirectory("file://owner\(root)"))
+    try await waitForFiles { remote.sessionWriter.revision == "new-tab" }
+    let submissions = await owner.session.submissions
+    let committed = try XCTUnwrap(submissions.last { $0.method == "replace" }?.snapshot)
+    await owner.session.publishLayout(.layout(
+      "new-tab", committed, resetCounter: 0, terminalMetadata: [paneID.rawValue: ["cwd": root]]))
     let result = local.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_files_sidebar"), context: remote.actionContext())
     guard case .succeeded = result else { return XCTFail("Files refused: \(result)") }
@@ -118,6 +226,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       XCTAssertFalse(ownerRequests.contains("files.stat"))
       return XCTFail("New tab's Files row is visible, but the window's Files origin is still the old tab")
     }
+    await owner.session.enqueueReply(.mutation("preview"))
     let opened = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
       request, context: local.activeActionContext(focusedWindowID: "main-window"),
       runtime: local.commandRoutingRuntime, source: "workspace_tab_strip")
@@ -176,14 +285,7 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
       Set(row.secondaryActions.compactMap(\.actionID)),
       ["file_tree.copy_path", "file_tree.copy_relative_path"])
     let palette = local.commandPaletteController
-    if paneKind == .filePreview {
-      palette.runSelected()
-    } else {
-      palette.openActionList()
-      XCTAssertTrue(palette.isActionListOpen)
-      palette.updateActionListQuery("Open Preview")
-      palette.runActionListSelected()
-    }
+    palette.runSelected()
     guard palette.feedback == nil else { return XCTFail(palette.feedback ?? "") }
     XCTAssertFalse(palette.isOpen)
     await local.waitForPendingCommandUsageWrites()
@@ -798,7 +900,9 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     return (local, graph)
   }
 
-  func makeListing(_ owner: FilesOwnerFixture, id: UUID) throws -> RemoteServersSnapshot {
+  func makeListing(
+    _ owner: FilesOwnerFixture, id: UUID, socketPath: String = "/fixture/owner.sock"
+  ) throws -> RemoteServersSnapshot {
     try JSONDecoder().decode(
       RemoteServersSnapshot.self,
       from: JSONSerialization.data(withJSONObject: [
@@ -808,18 +912,20 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
             "id": id.uuidString, "profileID": UUID().uuidString,
             "displayName": "Owner", "installationID": owner.identity.serverID,
             "status": "connected",
-            "endpoint": ["socketPath": "/fixture/owner.sock", "epoch": owner.identity.epoch],
+            "endpoint": ["socketPath": socketPath, "epoch": owner.identity.epoch],
           ]
         ],
       ]))
   }
 
-  func waitForFiles(_ predicate: @escaping () -> Bool) async throws {
+  func waitForFiles(
+    file: StaticString = #filePath, line: UInt = #line, _ predicate: @escaping () -> Bool
+  ) async throws {
     for _ in 0..<200 {
       if predicate() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    XCTFail("Expected owner data to arrive")
+    XCTFail("Expected owner data to arrive", file: file, line: line)
   }
 }
 

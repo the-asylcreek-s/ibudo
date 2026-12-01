@@ -6,6 +6,47 @@ import Testing
 @MainActor
 @Suite("SSHStartupProjectionSwiftPMTests")
 struct SSHStartupProjectionSwiftPMTests {
+  @Test func managedConnectionProjectsOwnerStartupPhases() throws {
+    let registry = TerminalRuntimeRegistry(
+      adapter: CWDRecordingTerminalAdapter(),
+      sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime())
+    let request = try request()
+    _ = registry.prepareSSHTerminal(request)
+    let readyHelper = """
+      "generation":"helper","sessionID":"session","state":"ready",
+      "capabilities":["control","filesystem.transport"]
+      """
+    let cwd = """
+      "method":"shell.cwd.report","configurationGeneration":1,"reporterInstanceID":"reporter",
+      "reportSequence":1,"shell":"bash","path":"/remote"
+      """
+    let phases: [(state: String, helper: String, expected: SSHStartupPhase)] = [
+      ("accepted", "", .running(.connecting)),
+      ("starting", "", .running(.connecting)),
+      ("authenticating", "", .running(.authenticating)),
+      ("connected", "", .running(.startingServices)),
+      ("connected", #","helper":{"generation":"helper","sessionID":"session","state":"bootstrapping"}"#,
+        .running(.startingServices)),
+      ("connected", ",\"helper\":{\(readyHelper)}", .ready),
+      ("connected", ",\"helper\":{\(readyHelper),\"cwd\":{\(cwd)}}", .ready),
+      ("failed", "", .stopped(.connectionFailed)),
+      ("lost", "", .stopped(.connectionLost)),
+    ]
+    for (state, helper, expected) in phases {
+      let snapshot = try JSONDecoder().decode(
+        ServerSSHConnectionSnapshot.self,
+        from: Data(
+          """
+          {"resource":{"owner":{"serverID":"owner","epoch":"epoch"},"connectionID":"connection",
+          "generation":"generation","terminalID":"terminal","profileID":"profile","profileRevision":1},
+          "state":"\(state)","closed":false\(helper)}
+          """.utf8))
+      registry.sshRemoteCWDBindings[request.paneContentID]?.managedResource = snapshot.resource
+      registry.applyManagedSSHConnection(snapshot, for: request.paneContentID)
+      #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase == expected)
+    }
+  }
+
   @Test(arguments: ["disconnecting", "disconnected", "failed", "lost"])
   func managedCloseDoesNotEmitUnavailableWarning(state: String) throws {
     let adapter = CWDRecordingTerminalAdapter()
@@ -32,7 +73,8 @@ struct SSHStartupProjectionSwiftPMTests {
     let warned = traces.contains {
       $0.metadataAttributes["ssh_startup_reason"] == "remote_services_unavailable"
     }
-    #expect(warned == (state == "failed" || state == "lost"))
+    #expect(!warned)
+    #expect(registry.sshStartupProgress(for: request.paneContentID)?.canReconnect == (state != "disconnecting"))
     #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase != .ready)
   }
 

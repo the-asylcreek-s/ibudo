@@ -43,15 +43,17 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     let add = FilePreviewSourceCommentAddRequest(workspaceTabID: fixture.tabID,
       paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
       lineRange: try .init(startLine: 1, endLine: 2), selectedText: "first\nsecond", commentText: "Note")
-    XCTAssertEqual(bridge.addSourceComment(add), .updated)
+    let addition = await bridge.addSourceComment(add)
+    XCTAssertEqual(addition, .updated)
     let comment = try XCTUnwrap(store.selectedTabComposerState?.composerDraft.sourceComments.first)
     let edit = FilePreviewSourceCommentEditRequest(workspaceTabID: fixture.tabID,
       paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
       commentID: comment.id, commentText: "Edited")
     XCTAssertEqual(bridge.updateSourceComment(edit), .updated)
-    XCTAssertEqual(bridge.addSourceComment(.init(workspaceTabID: fixture.tabID,
+    let changedTextAddition = await bridge.addSourceComment(.init(workspaceTabID: fixture.tabID,
       paneContentID: paneID, location: .remote(location), remoteTarget: target, previewRequestID: previewRequestID,
-      lineRange: add.lineRange, selectedText: "changed", commentText: "Stale")), .stalePreview)
+      lineRange: add.lineRange, selectedText: "changed", commentText: "Stale"))
+    XCTAssertEqual(changedTextAddition, .stalePreview)
     _ = store.closePaneContent(paneID, in: fixture.tabID)
     await runtime.filePreviewRuntimeStore.reconcile(workspaces: runtime.workspaceStore.workspaces.map {
       .init(workspaceID: $0.id, tabs: $0.tabStore.tabs)
@@ -68,8 +70,9 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     XCTAssertFalse(runtime.composerCommentSourceIsAvailable(comment, tabID: fixture.tabID))
     let snapshot = try XCTUnwrap(store.selectedTabComposerState?.composerDraft)
     XCTAssertEqual(snapshot.renderableText, "Comments:\n- /project/file.swift:L1-L2\n  Edited")
-    XCTAssertEqual(bridge.addSourceComment(add), .stalePreview)
-    authority.target = self.target(pane: sourceID)
+    let staleAddition = await bridge.addSourceComment(add)
+    XCTAssertEqual(staleAddition, .stalePreview)
+    authority.target = self.target(pane: sourceID, sessionID: "reconnected")
     authority.current = true
     _ = remote.prepareRecovery(location)
     XCTAssertNotEqual(remote.commentTarget(for: location), target)
@@ -116,7 +119,7 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(model.commentMutationResult, .init(mutationID: "delete", succeeded: false))
     XCTAssertEqual(store.selectedTabComposerState?.composerDraft.sourceComments.count, 1)
     authority.current = true
-    authority.target = self.target(pane: "ssh")
+    authority.target = self.target(pane: "ssh", sessionID: "reconnected")
     XCTAssertTrue(model.projectedComments(in: document()).isEmpty)
     XCTAssertFalse(model.updateComment(.init(mutationID: "reconnected", commentID: "comment", commentText: "Wrong source"), identity: identity))
     model.cancel()
@@ -247,9 +250,9 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     XCTFail("Expected runtime transition")
   }
 
-  private func target(pane: PaneContentID) -> TerminalContextTarget {
+  private func target(pane: PaneContentID, sessionID: String = "session") -> TerminalContextTarget {
     TerminalContextTarget(locality: .remote, paneContentID: pane, cwdSource: .sshRemote,
-      path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "session",
+      path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: sessionID,
       remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
   }
 

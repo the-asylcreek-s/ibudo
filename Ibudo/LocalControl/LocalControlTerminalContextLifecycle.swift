@@ -6,6 +6,23 @@ import IbudoPaneRuntime
 
 @MainActor
 struct LocalControlNvimProviderLifecycle {
+  var acceptsRegistration = true
+
+  func exposes(_ intent: LocalControlEndpointIntent) -> Bool {
+    switch intent {
+    case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+      return acceptsRegistration
+    default:
+      return true
+    }
+  }
+
+  var endpointCapabilities: [String] {
+    LocalControlActionAllowlist.endpointCapabilityStrings.filter { capability in
+      LocalControlEndpointIntent(rawValue: capability).map(exposes) ?? true
+    }
+  }
+
   var commentFailure: @MainActor (LocalControlRequest, LocalControlResponse) -> Void = { _, _ in }
   var tmuxIdentityValidator = LocalControlNvimTmuxIdentityValidator()
   var register: @MainActor (NvimTerminalContextProviderSnapshot, PaneContentID) -> Bool = { _, _ in

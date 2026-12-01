@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 repo_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
-stage="$HOME/Library/Developer/Xcode/DerivedData/ibudo-dev/nvim-comment-acceptance-resources"
+mkdir -p "$repo_root/.build"
+stage="$(mktemp -d "$repo_root/.build/nvim-comment-acceptance.XXXXXX")"
 # Stage only generated helpers and bundled integrations. XCTest may lack Documents access.
 python3 - "$repo_root/Ibudo" "$stage" <<'PY'
 from pathlib import Path
@@ -11,7 +12,6 @@ import sys
 source, stage = map(Path, sys.argv[1:])
 for name in ('remote-helpers', 'tool-integrations'):
     destination = stage / name
-    if destination.exists(): shutil.rmtree(destination)
     shutil.copytree(source / name, destination)
 def digest(root):
     value = hashlib.sha256()
@@ -28,4 +28,4 @@ export IBUDO_NVIM_COMMENT_RESOURCE_ROOT="$stage"
 export IBUDO_NVIM_COMMENT_RESOURCE_DIGEST="$(cat "$stage/resource-digest")"
 export IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE=1
 cd "$repo_root"
-just focused-test IbudoEnvironmentTests IbudoEnvironmentTests/NvimRemoteSourceCommentAcceptanceTests
+just derived_data="$repo_root/.build/DerivedData" focused-test IbudoEnvironmentTests IbudoEnvironmentTests/NvimRemoteSourceCommentAcceptanceTests

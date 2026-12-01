@@ -11,6 +11,8 @@ struct CommandPaletteRootSearchSnapshot: Sendable {
   let fileRoot: FileSearchRootIdentity?
   let fileRecords: [FileSearchRecord]
   var allowsViewerPaths = true
+  var forwardedNvimPayload: [String: ActionPayload]?
+  var separatelyRankedFiles: [RootSearchRow] = []
 }
 
 struct CommandPaletteRootSearchEvaluation: Sendable {
@@ -26,12 +28,13 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
 
   static func rank(
     _ query: RootSearchQuery, rows: [RootSearchRow], usage: [ActionID: Int],
-    context: RootSearchContext, limit: Int
+    context: RootSearchContext, limit: Int, separatelyRankedFiles: [RootSearchRow] = []
   ) async throws -> [RootSearchSection] {
     let task = Task.detached(priority: Task.currentPriority) {
       try Task.checkCancellation()
       return RootSearchEngine().search(
-        query, rows: rows, usage: usage, context: context, limit: limit
+        query, rows: rows, usage: usage, context: context, limit: limit,
+        separatelyRankedFiles: separatelyRankedFiles
       ).sections
     }
     return try await withTaskCancellationHandler {
@@ -57,7 +60,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
       rows: snapshot.nonFileRows + fileRows,
       usage: snapshot.usage,
       context: snapshot.context,
-      limit: 50
+      limit: 50, separatelyRankedFiles: snapshot.separatelyRankedFiles
     ).sections
     let rankMilliseconds = milliseconds(from: rankStart, to: clock.now)
     try Task.checkCancellation()
@@ -96,7 +99,8 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     }
     try Task.checkCancellation()
     let rows = FileSearchRootSearchSource(
-      root: root, records: records, limit: records.count, allowsViewerPaths: snapshot.allowsViewerPaths)
+      root: root, records: records, limit: records.count,
+      allowsViewerPaths: snapshot.allowsViewerPaths, forwardedNvimPayload: snapshot.forwardedNvimPayload)
       .rows(context: snapshot.context)
     return RootSearchEngine().search(
       snapshot.query, rows: rows, usage: snapshot.usage, context: snapshot.context,

@@ -39,11 +39,14 @@ Request (single request per connection; server replies once and closes):
 
 - `ssh.profiles.list`: `{}`
 - `ssh.profiles.read`: `{"id":"<profile-uuid>"}` (field is `id`, not `profileID`)
-- `ssh.connect` (exchange only: stage it through `ssh.exchange.begin`, or use `ibudo.py` / `ts_exchange`; a direct call returns `unsupported_method` naming `ssh.exchange.begin`): `{"profileID":"<profile-uuid>","expectedRevision":<int>,"cols":120,"rows":40}` -> returns `{resource:{owner,connectionID,generation,terminalID,profileID,profileRevision},state,...}`
-- `ssh.connections.list`: `{}` -> `{"connections":[snapshot]}` for every managed SSH connection that is not closed. Snapshot: `{closed, resource:{connectionID, generation, terminalID, profileID, ...}, state, ...}`.
+- The server owns each SSH pane's session: one session per `paneID`, shared by every app viewing the pane. Prefer the app action `ssh.connect_profile` to open a pane; use these methods to inspect or recover one.
+- `ssh.connect` (exchange only: stage it through `ssh.exchange.begin`, or use `ibudo.py` / `ts_exchange`; a direct call returns `unsupported_method` naming `ssh.exchange.begin`): `{"paneID":"<pane-uuid>","profileID":"<profile-uuid>","expectedRevision":<int>,"cols":120,"rows":40}` -> returns a snapshot.
+- `ssh.reconnect` (direct): `{"paneID":"<pane-uuid>","profileID":"<profile-uuid>","expectedGeneration":"<current generation uuid>"|null}`. It starts a new session only when the pane's session is down (`failed`, `lost`, or `disconnected` with a non-zero exit) and `expectedGeneration` matches its current `resource.generation` from `ssh.connections.list`. Otherwise it returns the current snapshot unchanged, so a duplicate request from another app is harmless. Pass `null` only for a pane with no session.
+- `ssh.retry_remote_helper` (direct): `{"connectionID":"<uuid>","generation":"<uuid>"}`. Restarts the remote helper without reconnecting SSH.
+- `ssh.connections.list`: `{}` -> `{"connections":[snapshot]}` for every managed SSH connection that is not closed. Snapshot: `{paneID, closed, resource:{owner, connectionID, generation, terminalID, profileID, profileRevision}, state, error, exitCode, startupMilestones, helper, startedAt, endedAt}`. `state` is `accepted`, `starting`, `authenticating`, `connected`, `failed`, `lost` (`error: "server_restarted"`), `disconnecting`, or `disconnected`. `startupMilestones` lists reached stages in order: `connecting`, `authenticating`, `helperStarting`, `helperReady`, `connected`.
 - `ssh.connections.read`: `{"connectionID":"<uuid>","generation":"<uuid>"}`
 - `ssh.connections.operation`: `{"operationID":"<uuid>"}`
-- `ssh.close` (exchange only, like `ssh.connect`): `{"connectionID":"<uuid>","generation":"<uuid>"}`
+- `ssh.close` / `ssh.disconnect` (exchange only, like `ssh.connect`): `{"connectionID":"<uuid>","generation":"<uuid>"}`. A session bound to a pane returns `session_removal_required`; close the pane instead (`action pane.close`).
 - `ssh.tools.read`: `{"connectionID":"<uuid>","generation":"<uuid>","sessionID":"<id>"}`
 - `snippets.{list,read,create,update,delete}` directly: `{}` for list (-> `{"snippets":[...]}`), `{"id":"<id>"}` for read/delete, `{"id":"<id>","title":"...","body":"..."}` for create/update (-> `{"snippet":...,"deleted":bool}`). A retried direct create with the same `id` returns `duplicate_id` even if the first attempt succeeded.
 - `session.exchange.*` and `snippets.exchange.*` (staged binary/JSON transfer, handled by `scripts/ibudo.py session`):
@@ -59,7 +62,8 @@ Request (single request per connection; server replies once and closes):
 - Discovery & sync: `server.info`, `changes.wait` (`{"after":<rev>}`), `servers.list`
 - Files & uploads: `files.{list,stat,read,search,page,watch}`, `files.upload.{destination,begin,append,commit,status,cancel,release}`, `files.paste.{begin,finish}`
 - Ports & activity: `ports.scan`, `activity.{history,get,health}`
-- Ordinary terminal tools: `tools.read` (`{"terminalID":"..."}`), `tools.action`
+- Terminal notifications: the server records OSC 9/777 notifications as `terminal.notification` events with `attentionState` `unread` or `cleared`, shared by every app viewing the pane. Filter with `activity.history` `{"limit":5,"filter":{"eventType":"terminal.notification"}}`. Mark them read with `activity.acknowledge_terminal_notifications` `{"paneID":"<pane-uuid>","throughID":"<notification event id>"}` (clears that event and older unread ones on the pane). An app that shows the pane focused clears new notifications on arrival.
+- Ordinary terminal tools: `tools.read` (`{"terminalID":"..."}`), `tools.action`. Both apps read nvim/tmux registrations for ordinary terminals from here, whichever Mac created the shell.
 - Git & GitHub: `git.command.{start,status,input,page,cancel,ack}`, `git.lease.{acquire,renew,release}`, `git.watch`, `github.pr.{repository,list,current,detail,checks,head,createMetadata,mergeAuthority}`, `github.mutation.{begin,progress,complete,listUnfinished,recover}`
 - SSH profile mutations & helpers: `ssh.profiles.{create,update,favorite,duplicate,delete,recovery,invalidDeletionToken,recover,deleteInvalid}`, `ssh.exchange.*`, `ssh.upload.*`, `ssh.git.*`
 

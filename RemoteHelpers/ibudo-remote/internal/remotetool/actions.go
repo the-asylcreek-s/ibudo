@@ -52,7 +52,7 @@ func (s *Service) Action(r Request) error {
 			return errors.New("stale_tool_identity")
 		}
 	}
-	err := executeAction(&copy, r, "")
+	err := executeAction(&copy, r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.entries[r.RegistrationID] != e || !s.now().Before(e.expires) {
@@ -69,7 +69,7 @@ func (s *Service) actionEntry(r Request) *entry {
 	return e
 }
 
-func executeAction(e *entry, r Request, root string) error {
+func executeAction(e *entry, r Request) error {
 	if r.ClientID != "" || r.Sequence != 0 || r.CWD != nil || r.CurrentFile != nil || len(r.Buffers) > 0 || r.Tmux != nil || r.SocketPath != "" || r.RPCPath != "" {
 		return errors.New("invalid_tool_message")
 	}
@@ -92,19 +92,6 @@ func executeAction(e *entry, r Request, root string) error {
 	case "tool.nvim.open":
 		if r.Address.ToolKind != "nvim" || r.TargetKind != "" || r.TargetID != "" || !validPath(r.AbsoluteRemotePath) || !ownedSocket(e.rpcPath) {
 			return errors.New("invalid_tool_target")
-		}
-		trusted := e.registration.CurrentFile != nil && *e.registration.CurrentFile == r.AbsoluteRemotePath
-		for _, p := range e.registration.Buffers {
-			if p == r.AbsoluteRemotePath {
-				trusted = true
-			}
-		}
-		if !trusted {
-			canonical, ok := rootedFile(root, r.AbsoluteRemotePath)
-			if !ok {
-				return errors.New("untrusted_remote_path")
-			}
-			r.AbsoluteRemotePath = canonical
 		}
 		if r.OpenMode == "" {
 			r.OpenMode = "current_window"

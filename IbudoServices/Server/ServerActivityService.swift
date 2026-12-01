@@ -42,16 +42,20 @@ public actor ServerActivityService {
   }
 
   public func history(
-    limit: Int, filter: ActivityEventFilter = ActivityEventFilter(), includingEventID: String? = nil
+    limit: Int, filter: ActivityEventFilter = ActivityEventFilter(), includingEventID: String? = nil,
+    eventType: String? = nil
   ) async throws -> ServerServiceResult<[ActivityEventRecord]> {
     let identity = try await identity()
     return try await client.withLocalOwnerEpoch(identity) { current in
-      try await history(identity: current, limit: limit, filter: filter, includingEventID: includingEventID)
+      try await history(
+        identity: current, limit: limit, filter: filter, includingEventID: includingEventID,
+        eventType: eventType)
     }
   }
 
   private func history(
-    identity: ServerIdentity, limit: Int, filter: ActivityEventFilter, includingEventID: String?
+    identity: ServerIdentity, limit: Int, filter: ActivityEventFilter, includingEventID: String?,
+    eventType: String?
   ) async throws -> ServerServiceResult<[ActivityEventRecord]> {
     let generation = ownerGeneration
     let limit = max(1, min(10_000, limit))
@@ -63,7 +67,7 @@ public actor ServerActivityService {
       let requested = limit - records.count
       let result = try await client.execute(
         method: "activity.history",
-        payload: HistoryRequest(limit: requested, offset: offset, filter: Filter(filter)),
+        payload: HistoryRequest(limit: requested, offset: offset, filter: Filter(filter, eventType: eventType)),
         identity: identity, returning: Page.self)
       try checkOwner(identity, generation: generation)
       let page = result.value
@@ -77,7 +81,9 @@ public actor ServerActivityService {
         if records[record.draft.id] == nil { orderedIDs.append(record.draft.id) }
         records[record.draft.id] = record
       }
-      cursor = result.cursor
+      // Keep the first page's cursor for change-driven reads so commits during paging
+      // still wake the observer.
+      if offset == 0 || eventType == nil { cursor = result.cursor }
       offset = page.nextOffset
       if !page.hasMore { break }
     }
@@ -92,7 +98,7 @@ public actor ServerActivityService {
         guard event.id == id else { throw ServerServiceError.invalidResponse }
         snapshot.append(try event.record())
       }
-      cursor = result.cursor
+      if eventType == nil { cursor = result.cursor }
     }
     try checkOwner(identity, generation: generation)
     return ServerServiceResult(value: snapshot, cursor: cursor)
@@ -101,7 +107,7 @@ public actor ServerActivityService {
   /// The caller owns observation lifetime. Cancellation stops paging, delivery, and polling.
   public func observeHistory(
     limit: Int, filter: ActivityEventFilter = ActivityEventFilter(),
-    includingEventID: String? = nil,
+    includingEventID: String? = nil, eventType: String? = nil, includeUnchanged: Bool = false,
     receive: @Sendable ([ActivityEventRecord]) async -> Void
   ) async throws {
     var previous: [ActivityEventRecord]?
@@ -109,19 +115,29 @@ public actor ServerActivityService {
       try Task.checkCancellation()
       let result: ServerServiceResult<[ActivityEventRecord]>
       do {
-        result = try await history(limit: limit, filter: filter, includingEventID: includingEventID)
+        result = try await history(
+          limit: limit, filter: filter, includingEventID: includingEventID, eventType: eventType)
       } catch ServerServiceError.staleIdentity {
         // A process replacement can interrupt a page sequence. Restart the complete prefix once;
         // the pinned installation check still rejects a different owner.
-        result = try await history(limit: limit, filter: filter, includingEventID: includingEventID)
+        result = try await history(
+          limit: limit, filter: filter, includingEventID: includingEventID, eventType: eventType)
       }
       try Task.checkCancellation()
-      if previous != result.value {
+      if includeUnchanged || previous != result.value {
         await receive(result.value)
         previous = result.value
       }
       try Task.checkCancellation()
-      try await pauseBetweenPolls()
+      if eventType != nil {
+        while try await client.waitForChanges(after: result.cursor, domains: [.activity])
+          == result.cursor
+        {
+          try Task.checkCancellation()
+        }
+      } else {
+        try await pauseBetweenPolls()
+      }
     }
   }
 
@@ -159,6 +175,19 @@ public actor ServerActivityService {
     return try event.record()
   }
 
+  public func acknowledgeTerminalNotifications(paneID: PaneContentID, throughID: String) async throws {
+    let owner = try await identity()
+    let _: ServerServiceResult<WriteReply> = try await client.execute(
+      method: "activity.acknowledge_terminal_notifications",
+      payload: NotificationAcknowledgement(paneID: paneID.rawValue, throughID: throughID),
+      identity: owner)
+  }
+
+  private struct NotificationAcknowledgement: Encodable, Sendable {
+    let paneID: String
+    let throughID: String
+  }
+
   func write<Payload: Encodable & Sendable>(method: String, payload: Payload) async throws {
     guard let pinnedOwner else { throw ServerServiceError.staleIdentity }
     let _: ServerServiceResult<WriteReply> = try await client.executeForLocalOwner(
@@ -189,6 +218,7 @@ public actor ServerActivityService {
   }
 
   private struct Filter: Encodable, Sendable {
+    let eventType: String?
     let category: String?
     let severity: String?
     let status: String?
@@ -199,7 +229,8 @@ public actor ServerActivityService {
     let since: String?
     let until: String?
 
-    init(_ filter: ActivityEventFilter) {
+    init(_ filter: ActivityEventFilter, eventType: String?) {
+      self.eventType = eventType
       category = filter.category?.rawValue
       severity = filter.severity?.rawValue
       status = filter.status?.rawValue

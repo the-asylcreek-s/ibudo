@@ -3,7 +3,7 @@ import IbudoCore
 
 extension ServerSSHService {
   public func connect(
-    profileID: UUID, revision: SSHProfileRevision, cols: Int = 80, rows: Int = 24,
+    paneID: PaneContentID, profileID: UUID, revision: SSHProfileRevision, cols: Int = 80, rows: Int = 24,
     beforeSubmit: (@Sendable (ServerSSHPendingConnection) async throws -> Void)? = nil
   ) async throws -> ServerSSHConnectionSnapshot {
     let owner = try await identity()
@@ -11,17 +11,45 @@ extension ServerSSHService {
     let receipt = try await exchange.submit(
       method: "ssh.connect",
       payload: SSHConnectRequest(
-        profileID: profileID, expectedRevision: revision.rawValue, cols: cols, rows: rows),
+        paneID: paneID.rawValue, profileID: profileID, expectedRevision: revision.rawValue, cols: cols, rows: rows),
       beforeSubmit: { operationID in
         try await beforeSubmit?(ServerSSHPendingConnection(owner: owner, operationID: operationID))
       })
     let result = try await exchange.result(
       receipt, returning: ServerSSHConnectionSnapshot.self, releaseResult: beforeSubmit == nil)
     guard result.value.resource.owner == result.cursor.identity,
-      result.value.resource.profileID.caseInsensitiveCompare(profileID.uuidString) == .orderedSame,
-      result.value.resource.profileRevision == revision.rawValue
+      result.value.paneID == paneID.rawValue,
+      result.value.resource.profileID.caseInsensitiveCompare(profileID.uuidString) == .orderedSame
     else { throw ServerServiceError.invalidResponse }
     return result.value
+  }
+
+  public func reconnect(
+    paneID: PaneContentID, expectedGeneration: String?, profileID: UUID,
+    owner: ServerIdentity
+  ) async throws -> ServerSSHConnectionSnapshot {
+    let result = try await client.execute(
+      method: "ssh.reconnect",
+      payload: SSHReconnectRequest(
+        paneID: paneID.rawValue, expectedGeneration: expectedGeneration,
+        profileID: profileID),
+      identity: owner, returning: ServerSSHConnectionSnapshot.self)
+    guard result.value.paneID == paneID.rawValue,
+      result.value.resource.owner == owner,
+      result.value.resource.profileID.caseInsensitiveCompare(profileID.uuidString) == .orderedSame
+    else { throw ServerServiceError.invalidResponse }
+    return result.value
+  }
+
+  public func connections() async throws -> ServerServiceResult<[ServerSSHConnectionSnapshot]> {
+    struct Empty: Encodable, Sendable {}
+    struct Reply: Decodable, Sendable { let connections: [ServerSSHConnectionSnapshot] }
+    let owner = try await identity()
+    let result = try await client.execute(
+      method: "ssh.connections.list", payload: Empty(), identity: owner, returning: Reply.self)
+    guard result.value.connections.allSatisfy({ $0.resource.owner.serverID == owner.serverID })
+    else { throw ServerServiceError.invalidResponse }
+    return ServerServiceResult(value: result.value.connections, cursor: result.cursor)
   }
 
   public func pendingConnectionResult(_ operation: ServerSSHPendingConnection) async throws
@@ -81,6 +109,14 @@ extension ServerSSHService {
       method: "ssh.connections.read", payload: SSHConnectionReference(resource),
       identity: resource.owner, returning: ServerSSHConnectionSnapshot.self)
     return try validateConnection(result.value, resource: resource)
+  }
+
+  public func retryRemoteHelper(_ resource: ServerSSHConnectionResource) async throws {
+    try await requireOwner(resource)
+    let result = try await client.execute(
+      method: "ssh.retry_remote_helper", payload: SSHConnectionReference(resource),
+      identity: resource.owner, returning: ServerSSHConnectionSnapshot.self)
+    _ = try validateConnection(result.value, resource: resource)
   }
 
   public func closeConnection(_ resource: ServerSSHConnectionResource) async throws
@@ -182,6 +218,7 @@ struct SSHConnectionReference: Encodable, Sendable {
 }
 
 private struct SSHConnectRequest: Encodable, Sendable {
+  let paneID: String
   let profileID: UUID
   let expectedRevision: UInt64
   let cols: Int
@@ -193,4 +230,21 @@ private struct SSHFilesRequest: Encodable, Sendable {
   let generation: String
   let sessionID: String
   let payload: Data
+}
+
+private struct SSHReconnectRequest: Encodable, Sendable {
+  let paneID: String
+  let expectedGeneration: String?
+  let profileID: UUID
+
+  enum CodingKeys: String, CodingKey {
+    case paneID, expectedGeneration, profileID
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(paneID, forKey: .paneID)
+    try container.encode(expectedGeneration, forKey: .expectedGeneration)
+    try container.encode(profileID, forKey: .profileID)
+  }
 }

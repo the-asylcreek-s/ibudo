@@ -89,67 +89,64 @@ enum RemoteFilesRuntimeComposition {
         else { return nil }
         return runtimeReference.runtime?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
       })
+    let isPreviewVisible: @MainActor @Sendable (FilePreviewRequestIdentity) -> Bool = { identity in
+      let workspace = workspaceStore().selectedWorkspace
+      let tab = workspace?.tabStore.selectedTab
+      return workspace?.id == identity.workspaceID && tab?.id == identity.tabID
+        && tab?.isPaneVisible(identity.paneID) == true
+    }
     previewStore.remoteRuntime = RemoteFilePreviewRuntime(
       capture: { location, target in
         guard target.paneContentID == location.sourcePaneContentID,
           launchIdentity(location.sourcePaneContentID) == location.launchIdentity
         else { throw SSHRemoteFilesError.staleContext }
         let sourceIdentity = try registry.captureRemoteResourceSource(target: target, root: location.rootPath)
-        let makeReader: @MainActor (UInt64?) -> RemoteFilePreviewRuntime.Reader = {
-          pinnedRevision in
-          { request, rpc in
-            let currentFocusRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = { paneID in
+        return RemoteFilePreviewRuntime.Binding(
+          reader: { request, rpc in
+            let currentRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = { paneID in
               guard let runtime = runtimeReference.runtime,
-                rpc.method == .list || previewStore.model(for: paneID)?.accepts(request) == true,
-                runtime.currentActionContextSnapshot().selectedPane?.id == paneID,
                 let owner = workspaceStore().workspace(containingPaneContentID: paneID),
                 owner.workspaceID == request.identity.workspaceID,
                 owner.workspaceTabID == request.identity.tabID,
                 let tab = owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID }),
-                tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location
-                  == .remote(location),
+                tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location),
                 launchIdentity(location.sourcePaneContentID) == location.launchIdentity
               else { return nil }
-              return runtime.focusTransitionCoordinator.transitionRevision
+              if rpc.method == .list {
+                return runtime.currentActionContextSnapshot().selectedPane?.id == paneID
+                  ? runtime.focusTransitionCoordinator.transitionRevision : nil
+              }
+              guard isPreviewVisible(request.identity),
+                previewStore.model(for: paneID)?.accepts(request) == true
+              else { return nil }
+              return 0
             }
-            guard let focusRevision = currentFocusRevision(request.identity.paneID),
-              pinnedRevision == nil || pinnedRevision == focusRevision
-            else {
-              throw SSHRemoteFilesError.staleContext
-            }
+            guard let revision = currentRevision(request.identity.paneID)
+            else { throw SSHRemoteFilesError.staleContext }
             return try await registry.readCapturedRemotePreview(
               target: target, request: rpc,
               authorization: SSHCapturedPreviewReadAuthorization(
-                previewPaneContentID: request.identity.paneID,
-                sourceLaunchIdentity: location.launchIdentity,
-                sourceIdentity: sourceIdentity,
-                focusRevision: focusRevision,
-                currentFocusRevision: currentFocusRevision))
-          }
-        }
-        return RemoteFilePreviewRuntime.Binding(
-          reader: makeReader(nil),
+                previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
+                sourceIdentity: sourceIdentity, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list,
+                currentFocusRevision: currentRevision))
+          },
           isCurrent: {
             launchIdentity(location.sourcePaneContentID) == location.launchIdentity
               && registry.isCurrentRemotePreviewSource(sourceIdentity)
-          },
-          readerForLoad: { _ in
-            guard let runtime = runtimeReference.runtime else {
-              return { _, _ in throw SSHRemoteFilesError.unavailable }
-            }
-            return makeReader(runtime.focusTransitionCoordinator.transitionRevision)
           })
       },
       restoredShellTarget: { location in
         guard launchIdentity(location.sourcePaneContentID) == location.launchIdentity,
           let owner = workspaceStore().workspace(
             containingPaneContentID: location.sourcePaneContentID),
-          let tabID = owner.workspaceTabID,
-          let source = runtimeReference.runtime?.refreshedTerminalLikeContext(
-            paneID: location.sourcePaneContentID, tabID: tabID),
-          let resolved = source.resolvedTerminalContext
+          let tabID = owner.workspaceTabID
         else { return nil }
-        return resolved.contextTarget
+        if let resource = registry.managedSSHResource(for: location.sourcePaneContentID) {
+          return registry.managedSSHPreviewContext(
+            location, resource: resource, workspaceID: owner.workspaceID, tabID: tabID)?.contextTarget
+        }
+        return runtimeReference.runtime?.refreshedTerminalLikeContext(
+          paneID: location.sourcePaneContentID, tabID: tabID)?.resolvedTerminalContext?.contextTarget
       },
       recoveryCandidates: { location in
         workspaceStore().workspaces.flatMap { workspace in
@@ -166,6 +163,7 @@ enum RemoteFilesRuntimeComposition {
             }
           }
         }
-      })
+      },
+      isPreviewVisible: isPreviewVisible)
   }
 }

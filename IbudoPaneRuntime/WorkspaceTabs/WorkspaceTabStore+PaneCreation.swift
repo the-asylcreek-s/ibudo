@@ -59,7 +59,7 @@ extension WorkspaceTabStore {
   @discardableResult
   public func createSSHTerminalPane(
     launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID? = nil,
+    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabSSHTerminalCreateResult {
     let targetTabID = tabID ?? selectedTabID
@@ -67,7 +67,7 @@ extension WorkspaceTabStore {
       return .tabNotFound(targetTabID)
     }
 
-    let pane = makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
+    let pane = makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID, paneID: paneID)
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
@@ -100,6 +100,7 @@ extension WorkspaceTabStore {
   public func createOrFocusLocalFilePreviewPane(
     context: FilePreviewPaneContext,
     in tabID: WorkspaceTabID? = nil,
+    inSplitContaining sourcePaneID: PaneContentID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabLocalFilePreviewCreateResult {
     let targetTabID = tabID ?? selectedTabID
@@ -127,8 +128,14 @@ extension WorkspaceTabStore {
       }
     }
 
-    let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
     var snapshot = tab.layoutState
+    // The requesting pane may have closed since; then fall back to the selected slot.
+    if let sourcePaneID,
+      let slot = snapshot.slotRecords.first(where: { $0.contentIDs.contains(sourcePaneID) })
+    {
+      snapshot.selectedSlotID = slot.id
+    }
+    let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
     snapshot.appendContent(pane.id, now: now)
 
     switch applyBonsplitLayoutSnapshot(
@@ -299,13 +306,13 @@ extension WorkspaceTabStore {
 
   public func reserveSSHTerminalPaneContent(
     launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID? = nil
+    in tabID: WorkspaceTabID? = nil, paneID: PaneContentID? = nil
   ) -> PaneContentRecord? {
     let targetTabID = tabID ?? selectedTabID
     guard tabs.contains(where: { $0.id == targetTabID }) else {
       return nil
     }
-    return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
+    return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID, paneID: paneID)
   }
 
   public func reserveLocalTerminalPaneContent(
@@ -357,11 +364,11 @@ extension WorkspaceTabStore {
 
   private func makeSSHTerminalPaneContent(
     launchIdentity: SSHPaneLaunchIdentity,
-    in tabID: WorkspaceTabID
+    in tabID: WorkspaceTabID, paneID: PaneContentID?
   ) -> PaneContentRecord {
     let sshContext = SSHTerminalPaneContext(launchIdentity: launchIdentity)
     return PaneContentRecord(
-      id: nextFreshPaneContentID(),
+      id: paneID ?? nextFreshPaneContentID(),
       displayIndex: nextPaneDisplayIndex(for: tabID),
       kind: .sshTerminal,
       terminalContext: nil,

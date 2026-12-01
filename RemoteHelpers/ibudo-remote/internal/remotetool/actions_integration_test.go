@@ -50,8 +50,6 @@ func TestNvimOpenUsesRealRPCAndTypedSplit(t *testing.T) {
 	s, r := fixture(t)
 	r.RPCPath = socket
 	r.ProcessID = command.Process.Pid
-	r.CurrentFile = &file
-	r.Buffers = []string{file}
 	v, err := s.Apply(r)
 	if err != nil {
 		t.Fatal(err)

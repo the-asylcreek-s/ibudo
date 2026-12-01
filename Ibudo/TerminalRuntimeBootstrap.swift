@@ -187,6 +187,7 @@ public final class TerminalRuntimeBootstrap {
   private let isForwarded: Bool
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
+  var workspaceIDProvider: ((WorkspaceTabID) -> WorkspaceID?)?
   var configurationProvider: (() -> ConfigurationBootstrapResult?)?
   private let configResolver: TerminalRuntimeConfigResolver?
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -319,6 +320,9 @@ public final class TerminalRuntimeBootstrap {
       workspaceTabMutationObserver: inputs.workspaceTabMutationObserver,
       focusPane: inputs.focusPane
     )
+    inputs.bootstrap.managedSSHRuntime?.handleCleanExit = { [weak terminalExitRouter] paneID, resource in
+      terminalExitRouter?.handleManagedSSHExit(paneID, resource: resource)
+    }
     inputs.registry.bindProcessExitHandler { [weak terminalExitRouter] paneContentID, report in
       terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
     }
@@ -401,6 +405,17 @@ public final class TerminalRuntimeBootstrap {
     }
   }
 
+  func connectCommittedSSHPane(_ pane: PaneContentRecord, in tabID: WorkspaceTabID) {
+    guard let managedSSHRuntime else { return }
+    prepare(pane, in: tabID)
+    Task { await managedSSHRuntime.connect(pane.id) }
+  }
+
+  func prepareSyncedPane(_ pane: PaneContentRecord, in tabID: WorkspaceTabID) {
+    guard pane.kind != .sshTerminal || managedSSHRuntime != nil else { return }
+    prepare(pane, in: tabID)
+  }
+
   func prepare(_ paneContent: PaneContentRecord, in workspaceTabID: WorkspaceTabID) {
     prepare(paneContent, in: workspaceTabID, isRestoredLaunch: false)
   }
@@ -429,7 +444,8 @@ public final class TerminalRuntimeBootstrap {
     isRestoredLaunch: Bool
   ) {
     let environment = isForwarded ? [:] : terminalEnvironment(for: paneContent, in: workspaceTabID)
-    let requestedCWD = isForwarded
+    let workspaceID = workspaceIDProvider?(workspaceTabID)
+    let requestedCWD = isForwarded || workspaceID != nil
       ? paneContent.terminalContext?.effectiveCWD ?? defaultTerminalCWD
       : terminalCWD(for: paneContent, in: workspaceTabID)
     let remoteCWD = isForwarded && requestedCWD != defaultTerminalCWD ? requestedCWD : nil
@@ -445,7 +461,9 @@ public final class TerminalRuntimeBootstrap {
         profileID: paneContent.terminalContext?.terminalProfileID,
         effectiveConfiguration: configResolver?(
           paneContent, environment, configurationProvider?() ?? configuration),
-        remoteCWD: remoteCWD
+        remoteCWD: remoteCWD,
+        workspaceID: workspaceID,
+        environmentOverrides: isRestoredLaunch ? [:] : paneContent.terminalContext?.environmentOverrides ?? [:]
       )
     )
     if shouldRecordRestoredPreparation {
@@ -469,7 +487,7 @@ public final class TerminalRuntimeBootstrap {
     }
     if let managedSSHRuntime {
       managedSSHRuntime.prepare(
-        paneContent, in: workspaceTabID, isRestored: isRestoredLaunch,
+        paneContent,
         configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
       return
     }

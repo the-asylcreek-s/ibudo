@@ -142,7 +142,6 @@ final class IbudoAppLaunch {
         try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
           configuration: configurationBootstrap.result, to: service)
       } catch {
-        // Local terminals don't read the published policy, so a failed publish must not block launch.
         lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
       }
       let loaded = try await LocalTerminalServer.readSession(
@@ -162,6 +161,16 @@ final class IbudoAppLaunch {
         activityStore: activityStore, appDelegate: appDelegate, clientDatabase: clientDatabase,
         ownerService: service, status: status, loadedLayout: loaded,
         credentialService: credentialService)
+      let controlSocketPath = runtime?.localControlSocketPath
+      if let controlSocketPath {
+        do {
+          try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
+            configuration: configurationBootstrap.result, controlSocketPath: controlSocketPath,
+            to: service)
+        } catch {
+          lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
+        }
+      }
       if let owner = runtime?.settingsConfiguration {
         // Exit behavior is a restart setting. Publish the same effective value the local router uses.
         let exitPolicy = owner.startup.config.terminal.whenLastPaneExits
@@ -172,7 +181,8 @@ final class IbudoAppLaunch {
             await previous?.value
             do {
               try await TerminalConfigRuntimeBridge().publishOwnerPolicy(
-                configuration: configuration, whenLastPaneExits: exitPolicy, to: service)
+                configuration: configuration, whenLastPaneExits: exitPolicy,
+                controlSocketPath: controlSocketPath, to: service)
             } catch {
               lifecycleRecorder.record(.warning("server.terminal_policy.publish_failed"))
             }
@@ -488,6 +498,16 @@ final class IbudoAppLaunch {
       }
     }
     runtime = initializedRuntime
+    if let ownerService {
+      initializedRuntime.terminalMetadataCoordinator.observeNotifications(
+        service: ServerActivityService(client: ownerService.client, owner: ownerService.identity),
+        ownerID: ownerService.serverID, workspaceStore: initializedRuntime.workspaceStore,
+        surfaces: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
+        isDisplayed: { [weak initializedRuntime] in
+          guard let initializedRuntime else { return false }
+          return initializedRuntime.remoteServers.activeServerID == nil
+        })
+    }
     let gitBranchInputModalCoordinator = installGitBranchInputModal(
       runtime: initializedRuntime,
       recorder: lifecycleRecorder

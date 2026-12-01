@@ -89,6 +89,19 @@ enum RuntimeLaunchComposition {
         RuntimeLaunchFileActionInputs(
           inputs: inputs, foundation: foundation,
           filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
+      if let service = inputs.persistence.serverSessionPersistence?.service,
+        ForwardedToolsRuntime.ordinaryMethods.isSubset(of: service.client.pinnedLocalOwnerMethods)
+      {
+        let tools = ForwardedToolsRuntime(local: runtime, service: service)
+        tools.onChange = { [weak runtime] in
+          runtime?.commandPaletteController.refreshResultsIfOpen()
+        }
+        runtime.ordinaryTerminalTools = tools
+      }
+      runtime.localControlSocketPath = localControlEndpoint?.socketPath
+      runtime.localToolOpenService = inputs.persistence.serverSessionPersistence?.toolOpenService
+      runtime.openToolLocalPreview = actions.fileActions.previewActions
+      runtime.openToolSSHPreview = openRemotePreview
       let openGitFilePreview:
         (GitRepositoryID, PaneContentID, String, ActionContextSnapshot) -> String? = {
           [weak runtime] repository, sourcePaneID, path, context in
@@ -143,14 +156,20 @@ enum RuntimeLaunchComposition {
         else { return "The Changes pane is no longer available." }
         return openGitFilePreview(captured.repositoryID, sourcePaneID, path, context)
       }
+      let localBinding = inputs.core.localBinding
+      if let localBinding {
+        runtime.configureSharedComposerComments(localBinding)
+      }
       runtime.gitFocusedRepoRuntimeStore.sidebarCommentOwner = { [weak runtime] context in
         guard let runtime,
           let owner = runtime.workspaceStore.workspace(
             containingPaneContentID: context.sourcePaneContentID),
           owner.workspaceTabID == context.workspaceTabID, owner.workspaceID == context.workspaceID
         else { return nil }
+        let shared = localBinding?.sharedComposerComments()
+        guard localBinding == nil || shared != nil else { return nil }
         return ChangesPaneCommentOwner(
-          store: owner.tabStore, tabID: context.workspaceTabID,
+          store: owner.tabStore, tabID: context.workspaceTabID, shared: shared,
           didMutate: { [weak runtime] in runtime?.workspaceProjectionInvalidationObserver?() })
       }
       runtimeSpan.finish(status: .succeeded)

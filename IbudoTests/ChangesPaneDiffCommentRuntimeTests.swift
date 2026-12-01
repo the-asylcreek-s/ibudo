@@ -509,13 +509,16 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     let file = try XCTUnwrap(fixture.model.lastSafeDocument?.files.first)
     let session = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 43))
     guard case .requestCommentChip(let intent) = fixture.intent else { return XCTFail("Missing selection") }
-    XCTAssertEqual(session.mutate(.add(intent.range, "Native comment")), .updated)
+    let addition = await session.mutate(.add(intent.range, "Native comment"))
+    XCTAssertEqual(addition, .updated)
     let comment = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
     XCTAssertEqual(comment.diffProvenance?.sourceKey, fixture.model.lastSafeDocument?.sourceKey)
     XCTAssertEqual(comment.diffProvenance?.contextLines, 43)
     XCTAssertEqual(comment.diffProvenance?.changesContext?.capturedSource, fixture.model.context.capturedSource)
-    XCTAssertEqual(session.mutate(.update(comment.id, "Updated")), .updated)
-    XCTAssertEqual(session.mutate(.remove(comment.id)), .updated)
+    let edit = await session.mutate(.update(comment.id, "Updated"))
+    XCTAssertEqual(edit, .updated)
+    let removal = await session.mutate(.remove(comment.id))
+    XCTAssertEqual(removal, .updated)
     XCTAssertTrue(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
   }
 
@@ -531,16 +534,19 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
       let retained = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))
       XCTAssertNotNil(retained.source.project(comment))
       XCTAssertTrue(retained.canMutate)
-      XCTAssertEqual(retained.mutate(.add(intent.range, "While refreshing")), .updated)
+      let addition = await retained.mutate(.add(intent.range, "While refreshing"))
+      XCTAssertEqual(addition, .updated)
       let added = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
-      XCTAssertEqual(session.mutate(.remove(added.id)), .updated)
+      let removal = await session.mutate(.remove(added.id))
+      XCTAssertEqual(removal, .updated)
     }
     fixture.model.presentationState = .ready
     let document = try XCTUnwrap(fixture.model.lastSafeDocument)
     fixture.model.lastSafeDocument = DiffDocument(documentID: document.documentID, sourceKey: "replaced",
       generation: document.generation, files: document.files, summary: document.summary,
       renderPolicy: document.renderPolicy, capabilities: document.capabilities)
-    XCTAssertEqual(session.mutate(.add(intent.range, "Stale")), .stalePreview)
+    let staleAddition = await session.mutate(.add(intent.range, "Stale"))
+    XCTAssertEqual(staleAddition, .stalePreview)
     XCTAssertTrue(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
   }
 
@@ -560,15 +566,19 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     XCTAssertTrue(state.canComment)
     let pending = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))
     XCTAssertTrue(pending.canMutate)
-    XCTAssertEqual(session.mutate(.add(intent.range, "During mutation")), .updated)
+    let addition = await session.mutate(.add(intent.range, "During mutation"))
+    XCTAssertEqual(addition, .updated)
     let comment = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
-    XCTAssertEqual(pending.mutate(.update(comment.id, "Updated during mutation")), .updated)
-    XCTAssertEqual(pending.mutate(.remove(comment.id)), .updated)
+    let edit = await pending.mutate(.update(comment.id, "Updated during mutation"))
+    XCTAssertEqual(edit, .updated)
+    let removal = await pending.mutate(.remove(comment.id))
+    XCTAssertEqual(removal, .updated)
     XCTAssertTrue(fixture.model.consumeRendererIntent(fixture.intent, identity: fixture.identity))
     fixture.model.lastSafeDocument = DiffDocument(documentID: document.documentID, sourceKey: "changed",
       generation: document.generation, files: document.files, summary: document.summary,
       renderPolicy: document.renderPolicy, capabilities: document.capabilities)
-    XCTAssertEqual(pending.mutate(.add(intent.range, "Stale")), .stalePreview)
+    let staleAddition = await pending.mutate(.add(intent.range, "Stale"))
+    XCTAssertEqual(staleAddition, .stalePreview)
     state.release()
   }
 

@@ -59,12 +59,14 @@ public struct GitSidebarCommentSource: Equatable {
 public struct GitSidebarCommentSession {
   public let source: GitSidebarCommentSource
   public let canMutate: Bool
-  public let mutate: @MainActor (GitSidebarCommentMutation) -> FilePreviewSourceCommentMutationResult
+  public let canEdit: Bool
+  public let mutate: @MainActor (GitSidebarCommentMutation) async -> FilePreviewSourceCommentMutationResult
 
-  public init(source: GitSidebarCommentSource, canMutate: Bool = true,
-    mutate: @escaping @MainActor (GitSidebarCommentMutation) -> FilePreviewSourceCommentMutationResult) {
+  public init(source: GitSidebarCommentSource, canMutate: Bool = true, canEdit: Bool = true,
+    mutate: @escaping @MainActor (GitSidebarCommentMutation) async -> FilePreviewSourceCommentMutationResult) {
     self.source = source
     self.canMutate = canMutate
+    self.canEdit = canEdit
     self.mutate = mutate
   }
 }
@@ -184,8 +186,8 @@ struct GitSidebarCommentedDiff: View {
         && projection.endLine >= resolved.lineRange.startLine
     }
     let presentation: FilePreviewSourceCommentsPresentation = selection.opensExisting && !comments.isEmpty
-      ? .management(location: resolved.location, logicalLine: resolved.lineRange.startLine)
-      : .entry(location: resolved.location, entry: FilePreviewSourceCommentEntry(
+      ? .management(location: resolved.location.previewLocation, logicalLine: resolved.lineRange.startLine)
+      : .entry(location: resolved.location.previewLocation, entry: FilePreviewSourceCommentEntry(
         lineRange: resolved.lineRange, anchorY: 0, selectedText: resolved.selectedText))
     return FilePreviewSourceCommentsView(
       workspaceTabID: session.source.context.sourceWorkspaceTabID,
@@ -193,9 +195,9 @@ struct GitSidebarCommentedDiff: View {
       presentation: presentation, remoteTarget: session.source.remoteTarget,
       comments: comments,
       actions: FilePreviewSourceCommentActions(
-        add: { session.mutate(.add(selection.anchor, $0.commentText)) },
-        update: { session.mutate(.update($0.commentID, $0.commentText)) },
-        delete: { session.mutate(.remove($0.commentID)) }),
+        add: { await session.mutate(.add(selection.anchor, $0.commentText)) },
+        update: { await session.mutate(.update($0.commentID, $0.commentText)) },
+        delete: { await session.mutate(.remove($0.commentID)) }, canEdit: session.canEdit),
       close: { restoreFocus in
         self.selection = nil
         if restoreFocus { focusRequest += 1 }

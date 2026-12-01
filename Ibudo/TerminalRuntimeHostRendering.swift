@@ -19,13 +19,14 @@ func terminalHostView(
 ) -> some View {
   VStack(spacing: 0) {
     if let sshContext, case .profile = sshContext.launchIdentity,
-      sshContext.processState == .launchFailed,
-      registry.sshProcessSnapshot(for: paneContentID) == nil
+      sshContext.managedBindingState == .missing
+        || (sshContext.processState == .launchFailed && sshContext.startupProgress?.isManaged != true
+          && registry.sshProcessSnapshot(for: paneContentID) == nil)
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
       LocalServerPaneStatusView(
         message: allowsSSHReplacement
-          ? "This SSH connection is unavailable. Reconnect to replace it with a fresh connection to \(sshContext.resolvedDisplayLabel)."
+          ? "This SSH connection is unavailable. Reconnect to \(sshContext.resolvedDisplayLabel)."
           : "This SSH connection is unavailable on the workspace server.",
         actionTitle: allowsSSHReplacement ? "Reconnect" : nil,
         action: {
@@ -40,9 +41,12 @@ func terminalHostView(
         isVisible: isVisible
       )
     }
-    if let sshContext, case .profile = sshContext.launchIdentity {
+    if let sshContext, case .profile = sshContext.launchIdentity,
+      sshContext.managedBindingState != .missing
+    {
       SSHStartupProgressView(
         progress: sshContext.startupProgress, profileLabel: sshContext.resolvedDisplayLabel,
+        awaitingBinding: sshContext.managedBindingState == .awaiting,
         reconnect: { await reconnectSSHPane(paneContentID) })
     }
   }

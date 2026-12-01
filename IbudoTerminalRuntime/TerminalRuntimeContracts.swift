@@ -4,6 +4,8 @@ import Foundation
 import IbudoCore
 
 public struct LocalTerminalLaunchRequest: Equatable, Sendable {
+  public var workspaceID: WorkspaceID?
+  public var environmentOverrides: [String: String]
   public var workspaceTabID: WorkspaceTabID
   public var paneContentID: PaneContentID
   public var paneIndex: Int
@@ -22,8 +24,12 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     environment: [String: String] = [:],
     profileID: String? = nil,
     effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
-    remoteCWD: String? = nil
+    remoteCWD: String? = nil,
+    workspaceID: WorkspaceID? = nil,
+    environmentOverrides: [String: String] = [:]
   ) {
+    self.workspaceID = workspaceID
+    self.environmentOverrides = environmentOverrides
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.paneIndex = paneIndex
@@ -39,7 +45,6 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
 public enum ForwardedTerminalStatus: Equatable, Sendable {
   case offline
   case updateRequired
-  case shellLost
   case launchFailed(String)
   case snapshotTooLarge
 }
@@ -465,18 +470,30 @@ public enum TerminalProcessExitReportSource: String, Equatable, Sendable {
 }
 
 public struct TerminalProcessExitReport: Equatable, Sendable {
+  public struct OwnerContext: Equatable, Sendable {
+    public let cwd: String?
+    public let policy: TerminalLastPaneExitPolicy
+
+    public init(cwd: String?, policy: TerminalLastPaneExitPolicy) {
+      self.cwd = cwd
+      self.policy = policy
+    }
+  }
+
   public var status: TerminalProcessExitStatus
   public var runtimeDurationNanos: UInt64?
   public var source: TerminalProcessExitReportSource
+  public var ownerContext: OwnerContext?
 
   public init(
     status: TerminalProcessExitStatus,
     runtimeDurationNanos: UInt64? = nil,
-    source: TerminalProcessExitReportSource
+    source: TerminalProcessExitReportSource, ownerContext: OwnerContext? = nil
   ) {
     self.status = status
     self.runtimeDurationNanos = runtimeDurationNanos
     self.source = source
+    self.ownerContext = ownerContext
   }
 
   public static func statusOnly(_ status: TerminalProcessExitStatus) -> Self {
@@ -716,6 +733,23 @@ public protocol TerminalPasteboard: AnyObject {
 @MainActor
 public protocol TerminalClipboardPasteDeliveringAdapter: AnyObject {
   func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool
+}
+
+public enum TerminalPasteAcknowledgement: Sendable {
+  case delivered
+  case outcomeUnknown
+  case tooLarge
+}
+
+@MainActor
+public protocol TerminalAcknowledgedClipboardPasteDeliveringAdapter:
+  TerminalClipboardPasteDeliveringAdapter
+{
+  func canAcknowledgeClipboardPaste(to paneContentID: PaneContentID) -> Bool
+  func pasteFromClipboard(
+    to paneContentID: PaneContentID, onTimeout: @escaping () -> Void,
+    acknowledge: @escaping (TerminalPasteAcknowledgement) -> Void
+  ) -> Bool
 }
 
 @MainActor

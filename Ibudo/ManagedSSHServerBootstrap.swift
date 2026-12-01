@@ -8,6 +8,15 @@ final class ManagedSSHServerBootstrap {
   private var ownerClient: ServerServiceClient?
   var localOwnerIdentity: ServerIdentity? { ownerClient?.pinnedLocalOwnerIdentity }
 
+  var composerService: ServerComposerService? {
+    guard let ownerClient, let identity = ownerClient.pinnedLocalOwnerIdentity else { return nil }
+    return ServerComposerService(client: ownerClient, identity: identity)
+  }
+
+  func sharedComposerComments() -> SharedComposerComments? {
+    composerService.map(SharedComposerComments.init(service:))
+  }
+
   init(localServer: LocalServerService) {
     self.localServer = localServer
   }

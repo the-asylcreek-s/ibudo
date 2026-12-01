@@ -63,7 +63,8 @@ func MonitorTmux(home, socket, client string) error {
 	}
 	channel := route.Channel
 	key := sha256.Sum256([]byte(socket + "\x00" + client))
-	lock, err := os.OpenFile(filepath.Join(ttyRouteDirectory(toolRoot(home), route.Dual), fmt.Sprintf("monitor-%x", key)), os.O_CREATE|os.O_RDWR, 0600)
+	root := toolRoot(home)
+	lock, err := os.OpenFile(filepath.Join(ttyRouteDirectory(root, route.Dual), fmt.Sprintf("monitor-%x", key)), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
@@ -95,6 +96,7 @@ func MonitorTmux(home, socket, client string) error {
 		}
 	}()
 	var previous []byte
+	var ingress string
 	lastReport := time.Time{}
 	failures := 0
 	for failures < 12 {
@@ -110,9 +112,23 @@ func MonitorTmux(home, socket, client string) error {
 		if state == "inactive" {
 			return nil
 		}
-		currentChannel, err := channelForTTY(home, client, pid)
-		if err != nil || currentChannel != channel {
+		currentRoute, err := readTTYRouteIdentity(root, client, pid, route.Dual)
+		if err != nil || currentRoute.Channel != channel {
 			return nil
+		}
+		// The SSH TTY can outlive the primary helper. A replacement publishes
+		// a different socket and must receive a fresh registration.
+		nextIngress, err := resolveTTYIngress(root, channel)
+		if nextIngress != ingress && registration != nil {
+			registration = nil
+			generation++
+			sequence = 0
+		}
+		ingress = nextIngress
+		if err != nil {
+			failures++
+			time.Sleep(time.Second)
+			continue
 		}
 		r, err := tmuxContextAt(socket, client)
 		if err != nil {

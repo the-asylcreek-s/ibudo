@@ -1,17 +1,24 @@
 import Foundation
+import OSLog
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
 
 @MainActor
 final class ForwardedToolsRuntime {
-  private static let methods: Set<String> = ["tools.read", "tools.action"]
-  private static let scopeFields = [
+  static let ordinaryMethods: Set<String> = ["tools.read", "tools.action"]
+  // `ssh.tools.action` travels over the SSH exchange, so servers advertise only the exchange methods.
+  private static let sshMethods = CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods
+  static let scopeFields = [
     "forwarded_graph_id", "forwarded_pane_id", "pty_incarnation", "tool_binding_id",
+    "tool_connection_generation",
   ]
 
   private struct Target: Equatable {
     let tabID: WorkspaceTabID
     let paneID: PaneContentID
+    let kind: PaneKind
   }
 
   private struct Binding: Equatable {
@@ -23,25 +30,25 @@ final class ForwardedToolsRuntime {
     let terminalID: String
     let state: String
     let incarnation: String?
-    let expiresAtUnixMs: Int64?
+    let expiresInMs: Int64?
     let snapshot: RemoteToolSnapshotEvent?
 
-    func provider(for pane: PaneContentID, epoch: String, now: Date) -> RemoteToolProviderSnapshot?
-    {
+    func provider(
+      for pane: PaneContentID, epoch: String, requestedAt: ContinuousClock.Instant
+    ) -> RemoteToolProviderSnapshot? {
       guard terminalID == pane.rawValue, state == "available", let incarnation,
         !incarnation.isEmpty,
         let snapshot, snapshot.method == "tool.snapshot",
         snapshot.address.paneContentID == terminalID,
         snapshot.address.remoteCapabilitySessionID == incarnation,
-        snapshot.address.connectionGeneration == epoch, let expiresAtUnixMs,
-        expiresAtUnixMs > Int64(now.timeIntervalSince1970 * 1000)
+        snapshot.address.connectionGeneration == epoch, let expiresInMs, expiresInMs >= 0
       else { return nil }
       return .init(
         address: snapshot.address, revision: snapshot.revision,
         registrations: snapshot.registrations.filter {
           $0.isCurrent && $0.address.session == snapshot.address
         },
-        receivedAt: now)
+        receivedAt: Date(), expiresAt: requestedAt + .milliseconds(expiresInMs))
     }
   }
 
@@ -54,22 +61,44 @@ final class ForwardedToolsRuntime {
   private struct Receipt: Decodable, Sendable {}
 
   private weak var graph: ForwardedWorkspaceGraph?
+  private weak var local: IbudoRuntime?
+  private let localService: ServerSessionService?
+
+  private var ownerIdentity: ServerIdentity? {
+    graph?.handshake.cursor.identity ?? localService?.client.pinnedLocalOwnerIdentity
+  }
+  private var serviceClient: ServerServiceClient? { graph?.serviceClient ?? localService?.client }
+  private var workspaceStore: WorkspaceStore? { graph?.workspaceStore ?? local?.workspaceStore }
   private var binding: Binding?
-  private var observation: Read?
+  private var observation: RemoteToolProviderSnapshot?
+  private var managedSnapshot: RemoteToolProviderSnapshot?
   private var readTask: Task<Void, Never>?
   private var actions: [UUID: Task<Void, Error>] = [:]
+  private var lastPayloadMiss: String?
+  private static let logger = Logger(subsystem: "com.ibudo.app", category: "ForwardedTools")
   var onChange: (@MainActor () -> Void)?
 
-  init(graph: ForwardedWorkspaceGraph) { self.graph = graph }
+  init(graph: ForwardedWorkspaceGraph) {
+    self.graph = graph
+    localService = nil
+  }
 
-  private var isSupported: Bool {
-    graph.map { Self.methods.isSubset(of: $0.handshake.info.methods) } ?? false
+  init(local: IbudoRuntime, service: ServerSessionService) {
+    self.local = local
+    localService = service
+  }
+
+  private func supports(_ kind: PaneKind) -> Bool {
+    guard let graph else { return localService != nil && kind == .terminal }
+    let methods = kind == .sshTerminal ? Self.sshMethods : Self.ordinaryMethods
+    return methods.isSubset(of: graph.handshake.info.methods)
   }
 
   func descriptors() -> [ActionDescriptor] {
-    guard isSupported else { return [] }
+    let kinds = [PaneKind.terminal, .sshTerminal].filter { supports($0) }
+    guard !kinds.isEmpty else { return [] }
     return RemoteToolActions.descriptors(
-      paneKind: .terminal,
+      paneKinds: kinds,
       scopeFields: Dictionary(
         uniqueKeysWithValues: Self.scopeFields.map { ($0, ActionPayloadField(.string)) })
     ) { [weak self] request, action in
@@ -79,54 +108,165 @@ final class ForwardedToolsRuntime {
   }
 
   func rows(context: RootSearchContext) -> [RootSearchRow] {
-    guard let binding, target(in: context.capturedActionContext) == binding.target,
-      let snapshot = RemoteToolActions.snapshot(
-        in: context.capturedActionContext, paneKind: .terminal),
-      snapshot.address.paneContentID == binding.target.paneID.rawValue,
-      snapshot.address == observation?.snapshot?.address
+    guard let (binding, snapshot) = boundSnapshot(in: context.capturedActionContext).value
     else { return [] }
+    let endpoint = workspaceStore?.selectedTabStore.selectedTab?.paneContents
+      .first { $0.id == binding.target.paneID }?.sshTerminalContext?.launchIdentity
     return RemoteToolRootSearchSource(
-      paneKind: .terminal,
-      scopePayload: scope(binding, incarnation: snapshot.address.remoteCapabilitySessionID)
+      endpoint: endpoint.map { .ssh($0) }, paneKind: binding.target.kind,
+      scopePayload: scope(binding, address: snapshot.address)
     ).rows(context: context)
   }
 
+  func nvimFilePayload(
+    in context: ActionContextSnapshot, paneKind: PaneKind = .terminal
+  ) -> [String: ActionPayload]? {
+    guard let (binding, _, nvim) = nvimFileRegistration(in: context, paneKind: paneKind)
+    else { return nil }
+    var payload = scope(binding, address: nvim.address.session)
+    payload["registration_id"] = .string(nvim.registrationID)
+    return payload
+  }
+
+  func sshNvimFileRegistration(in context: ActionContextSnapshot)
+    -> (snapshot: RemoteToolProviderSnapshot, registration: RemoteToolRegistration)?
+  {
+    guard let (_, snapshot, nvim) = nvimFileRegistration(in: context, paneKind: .sshTerminal)
+    else { return nil }
+    return (snapshot, nvim)
+  }
+
+  private func nvimFileRegistration(in context: ActionContextSnapshot, paneKind: PaneKind)
+    -> (Binding, RemoteToolProviderSnapshot, RemoteToolRegistration)?
+  {
+    let bound = boundSnapshot(in: context)
+    guard let (binding, snapshot) = bound.value, binding.target.kind == paneKind else {
+      notePayloadMiss(bound.value == nil ? bound.miss : "pane_kind_mismatch")
+      return nil
+    }
+    let registrations = snapshot.registrations.filter {
+      $0.address.session == snapshot.address && $0.address.toolKind == .nvim
+        && $0.isCurrent && $0.capabilities.contains("nvim.open")
+    }
+    guard paneKind != .sshTerminal || registrations.count == 1, let nvim = registrations.first
+    else {
+      notePayloadMiss("no_nvim_registration")
+      return nil
+    }
+    notePayloadMiss(nil)
+    return (binding, snapshot, nvim)
+  }
+
+  /// IBD-328: logs which check hid the forwarded Neovim actions, once per change.
+  private func notePayloadMiss(_ reason: String?) {
+    guard reason != lastPayloadMiss else { return }
+    lastPayloadMiss = reason
+    Self.logger.info(
+      "forwarded nvim payload \(reason ?? "available", privacy: .public) binding=\(self.binding?.target.paneID.rawValue ?? "nil", privacy: .public) observation=\(self.observation == nil ? "nil" : "set", privacy: .public)"
+    )
+  }
+
+  private func boundSnapshot(in context: ActionContextSnapshot)
+    -> (value: (Binding, RemoteToolProviderSnapshot)?, miss: String)
+  {
+    guard let binding else { return (nil, "no_binding") }
+    guard target(in: context) == binding.target else { return (nil, "target_mismatch") }
+    guard let snapshot = RemoteToolActions.snapshot(in: context, paneKind: binding.target.kind)
+    else { return (nil, "no_context_snapshot") }
+    guard snapshot.address.paneContentID == binding.target.paneID.rawValue
+    else { return (nil, "pane_mismatch") }
+    guard snapshot.address == (binding.target.kind == .terminal
+        ? liveObservation?.address : managedSnapshot?.address)
+    else { return (nil, observation == nil ? "no_observation" : "address_mismatch") }
+    return ((binding, snapshot), "")
+  }
+
+  func managedSnapshotChanged(_ pane: PaneContentID, snapshot: RemoteToolProviderSnapshot?) {
+    guard let target = binding?.target, target.kind == .sshTerminal, target.paneID == pane
+    else { return }
+    let previous = managedSnapshot
+    managedSnapshot = snapshot
+    if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot)
+      || (previous?.isFresh(at: Date()) == false && snapshot != nil)
+    {
+      onChange?()
+    }
+  }
+
   func resolve(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
-    resolve(context, reading: nil)
+    if local != nil { reconcile() }
+    return resolve(context, reading: nil)
   }
 
   private func resolve(
-    _ context: ActionContextSnapshot, reading read: Read?
+    _ context: ActionContextSnapshot, reading read: RemoteToolProviderSnapshot?
   ) -> ActionContextSnapshot {
-    guard let graph, let workspace = context.workspace, let target = target(in: context),
-      let pane = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first(where: {
+    guard let workspace = context.workspace, let target = target(in: context),
+      let pane = workspaceStore?.selectedTabStore.selectedTab?.paneContents.first(where: {
         $0.id == target.paneID
-      }), let directory = graph.ownerDirectory(for: pane)
+      })
     else { return context }
+    if target.kind == .sshTerminal {
+      guard let resolved = graph?.liveSSHContext(paneID: pane.id, tabID: target.tabID) else {
+        return context
+      }
+      return applying(resolved, to: context, pane: pane)
+    }
+    let captured = context.lastTerminalLikePane?.resolvedTerminalContext
+    if local != nil && captured?.paneContentID != target.paneID { return context }
+    let directory = graph?.ownerDirectory(for: pane)
+    if graph != nil && directory == nil { return context }
     let now = Date()
-    let snapshot = (read ?? (binding?.target == target ? observation : nil))?.provider(
-      for: target.paneID, epoch: graph.handshake.cursor.identity.epoch, now: now)
-    let active = snapshot?.registrations.filter(\.isCurrent) ?? []
+    let candidate = read ?? (binding?.target == target ? liveObservation : nil)
+    let snapshot = candidate.flatMap { $0.isFresh(at: now) ? $0 : nil }
+    if local != nil && snapshot == nil && captured?.remoteTools == nil { return context }
+    let base =
+      if let local, captured?.remoteTools != nil {
+        local.refreshedTerminalLikeContext(paneID: target.paneID, tabID: target.tabID)?
+          .resolvedTerminalContext
+      } else {
+        captured
+      }
+    let active = snapshot?.registrations ?? []
     let toolDirectory = [RemoteToolKind.nvim, .tmux].compactMap { kind in
       active.first { $0.address.toolKind == kind && $0.cwd?.hasPrefix("/") == true }
     }.first
-    let cwd = toolDirectory?.cwd ?? directory.path
+    let cwd = toolDirectory?.cwd ?? directory?.path ?? base?.localCWD
     let source =
       toolDirectory.map {
         $0.address.toolKind == .nvim ? TerminalContextCWDSource.nvimPlugin : .tmuxActivePane
-      } ?? directory.source
-    let resolved = ResolvedTerminalContextSnapshot(
+      } ?? directory?.source ?? base?.cwdSource ?? .none
+    var resolved = (graph == nil ? base : nil) ?? ResolvedTerminalContextSnapshot(
       workspaceID: workspace.id, workspaceTabID: target.tabID, paneContentID: target.paneID,
-      paneKind: .terminal, resolvedAt: snapshot == nil ? .distantPast : now,
-      remoteTools: snapshot, localCWD: cwd, cwdSource: source)
+      paneKind: .terminal, resolvedAt: snapshot?.receivedAt ?? .distantPast)
+    resolved.resolvedAt = snapshot?.receivedAt ?? .distantPast
+    resolved.remoteTools = snapshot
+    resolved.localCWD = cwd
+    resolved.cwdSource = source
+    return applying(resolved, to: context, pane: pane)
+  }
+
+  private func applying(
+    _ resolved: ResolvedTerminalContextSnapshot, to context: ActionContextSnapshot,
+    pane: PaneContentRecord
+  ) -> ActionContextSnapshot {
     var result = context
     result.lastTerminalLikePane = TerminalLikeActionContext(
       id: pane.id, sourcePaneTitle: pane.effectiveTitle, sourcePaneIndex: pane.displayIndex,
-      localCWD: cwd, resolvedTerminalContext: resolved)
-    if snapshot != nil, let delivery = context.commandDeliveryTargetPane, delivery.id == pane.id {
-      result.deliveryTargetPane = PaneActionContext(
-        id: delivery.id, index: delivery.index, kind: delivery.kind, title: delivery.title,
-        localCWD: cwd, remoteCWD: delivery.remoteCWD, resolvedTerminalContext: resolved)
+      localCWD: resolved.localCWD, remoteCWD: resolved.remoteCWD?.path,
+      resolvedTerminalContext: resolved)
+    func updated(_ original: PaneActionContext?) -> PaneActionContext? {
+      guard let original, original.id == pane.id else { return original }
+      return PaneActionContext(
+        id: original.id, index: original.index, kind: original.kind, title: original.title,
+        localCWD: resolved.localCWD, remoteCWD: original.remoteCWD, resolvedTerminalContext: resolved)
+    }
+    if pane.kind == .terminal || resolved.remoteTools != nil {
+      result.deliveryTargetPane = updated(context.commandDeliveryTargetPane)
+    }
+    if pane.kind == .terminal {
+      result.selectedPane = updated(context.selectedPane)
+      result.keyboardOwnerPane = updated(context.keyboardOwnerPane)
     }
     return result
   }
@@ -137,19 +277,22 @@ final class ForwardedToolsRuntime {
   }
 
   private func target() -> Target? {
-    guard let tab = graph?.workspaceStore.selectedTabStore.selectedTab else { return nil }
+    guard let tab = workspaceStore?.selectedTabStore.selectedTab else { return nil }
     let selected = tab.paneContents.first { $0.id == tab.focusState.selectedPaneContentID }
     let paneID =
       selected?.kind.isTerminalLike == true
       ? selected?.id : tab.focusState.lastFocusedTerminalLikePaneContentID
-    guard let pane = tab.paneContents.first(where: { $0.id == paneID }), pane.kind == .terminal
+    guard let pane = tab.paneContents.first(where: { $0.id == paneID }), pane.kind.isTerminalLike
     else { return nil }
-    return Target(tabID: tab.id, paneID: pane.id)
+    return Target(tabID: tab.id, paneID: pane.id, kind: pane.kind)
   }
 
   private func activeTarget() -> Target? {
-    guard isSupported, let graph, graph.isDisplayed, graph.servicesAvailable else { return nil }
-    return target()
+    let displaysOwner = graph.map { $0.isDisplayed && $0.servicesAvailable }
+      ?? (local?.workspaceServices.isLocal == true)
+    guard displaysOwner, let target = target(), supports(target.kind)
+    else { return nil }
+    return target
   }
 
   func reconcile() {
@@ -159,8 +302,11 @@ final class ForwardedToolsRuntime {
     readTask = nil
     actions.values.forEach { $0.cancel() }
     observation = nil
+    managedSnapshot = target.flatMap { target in
+      graph?.terminalRuntimeRegistry.remoteToolSnapshot(for: target.paneID)
+    }
     binding = target.map { Binding(target: $0) }
-    if let binding {
+    if let binding, binding.target.kind == .terminal {
       readTask = Task { [weak self] in
         while !Task.isCancelled {
           guard await self?.update(binding) == true else { return }
@@ -168,7 +314,7 @@ final class ForwardedToolsRuntime {
         }
       }
     }
-    onChange?()
+    if local == nil { onChange?() }
   }
 
   private func update(_ binding: Binding) async -> Bool {
@@ -176,62 +322,96 @@ final class ForwardedToolsRuntime {
       reconcile()
       return false
     }
-    let read = try? await read(binding.target)
+    // A failed poll has no new observation. Keep the previous deadline.
+    let read: RemoteToolProviderSnapshot?
+    do {
+      read = try await self.read(binding.target)
+    } catch {
+      read = observation
+    }
     guard !Task.isCancelled, self.binding == binding, activeTarget() == binding.target else {
       reconcile()
       return false
     }
-    let epoch = graph?.handshake.cursor.identity.epoch ?? ""
     let now = Date()
-    let old = observation?.provider(for: binding.target.paneID, epoch: epoch, now: now)
-    let new = read?.provider(for: binding.target.paneID, epoch: epoch, now: now)
+    let old = liveObservation
+    let new = read.flatMap {
+      $0.address.connectionGeneration == ownerIdentity?.epoch && $0.isFresh(at: now) ? $0 : nil
+    }
     let expired = observation != nil && old == nil
-    observation = new == nil ? nil : read
+    observation = new
     if expired || RemoteToolPaletteContext.rowsChanged(previous: old, current: new) {
       onChange?()
     }
     return true
   }
 
-  private func read(_ target: Target) async throws -> Read {
-    guard let graph else { throw RemoteToolBridgeError.unavailable }
-    return try await graph.serviceClient.execute(
-      method: "tools.read", payload: ReadRequest(terminalID: target.paneID.rawValue),
-      identity: graph.handshake.cursor.identity, returning: Read.self
-    ).value
+  private var liveObservation: RemoteToolProviderSnapshot? {
+    guard let observation, observation.address.connectionGeneration == ownerIdentity?.epoch,
+      observation.isFresh(at: Date())
+    else { return nil }
+    return observation
   }
 
-  private func scope(_ binding: Binding, incarnation: String) -> [String: ActionPayload] {
-    guard let graph else { return [:] }
+  private func read(_ target: Target) async throws -> RemoteToolProviderSnapshot? {
+    guard let serviceClient, let identity = ownerIdentity else {
+      throw RemoteToolBridgeError.unavailable
+    }
+    let requestedAt = ContinuousClock.now
+    let read = try await serviceClient.execute(
+      method: "tools.read", payload: ReadRequest(terminalID: target.paneID.rawValue),
+      identity: identity, returning: Read.self
+    ).value
+    if read.terminalID == target.paneID.rawValue && read.state == "unavailable" { return nil }
+    guard let provider = read.provider(for: target.paneID, epoch: identity.epoch, requestedAt: requestedAt)
+    else { throw ServerServiceError.invalidResponse }
+    return provider
+  }
+
+  private func scope(_ binding: Binding, address: RemoteToolSessionAddress) -> [String: ActionPayload] {
+    guard let graphID = graph?.id ?? local?.localGraphID else { return [:] }
     return [
-      "forwarded_graph_id": .string(graph.id.uuidString),
+      "forwarded_graph_id": .string(graphID.uuidString),
       "forwarded_pane_id": .string(binding.target.paneID.rawValue),
-      "pty_incarnation": .string(incarnation),
+      "pty_incarnation": .string(address.remoteCapabilitySessionID),
+      "tool_connection_generation": .string(address.connectionGeneration),
       "tool_binding_id": .string(binding.id.uuidString),
     ]
   }
 
-  private func perform(_ request: ActionRequest, action: RemoteToolActionRequest) async throws {
+  func perform(_ request: ActionRequest, action: RemoteToolActionRequest) async throws {
     let incarnation = action.address.remoteCapabilitySessionID
     guard let binding, activeTarget() == binding.target,
-      scope(binding, incarnation: incarnation).allSatisfy({ request.payload[$0.key] == $0.value })
+      scope(binding, address: action.address.session).allSatisfy({ request.payload[$0.key] == $0.value })
     else { throw RemoteToolBridgeError.staleRegistration }
 
     let id = UUID()
     let task = Task { [weak self] in
-      guard let self, let graph else { throw RemoteToolBridgeError.unavailable }
-      let latest = try await read(binding.target)
-      guard self.binding == binding, activeTarget() == binding.target,
+      guard let self else { throw RemoteToolBridgeError.unavailable }
+      if binding.target.kind == .sshTerminal {
+        guard let graph, self.binding == binding, activeTarget() == binding.target,
+          graph.terminalRuntimeRegistry.managedSSHResource(for: binding.target.paneID) != nil,
+          RemoteToolActions.action(request, context: graph.actionContext(), paneKind: .sshTerminal)
+            == action
+        else { throw RemoteToolBridgeError.staleRegistration }
+        try Task.checkCancellation()
+        try await graph.terminalRuntimeRegistry.performRemoteToolAction(action)
+        return
+      }
+      guard let serviceClient, let identity = ownerIdentity,
+        let latest = try await read(binding.target),
+        self.binding == binding, activeTarget() == binding.target, ownerIdentity == identity,
+        let current = graph?.actionContext() ?? local?.currentActionContextSnapshot(),
         RemoteToolActions.action(
-          request, context: resolve(graph.actionContext(), reading: latest), paneKind: .terminal
+          request, context: resolve(current, reading: latest), paneKind: .terminal
         ) == action
       else { throw RemoteToolBridgeError.staleRegistration }
       try Task.checkCancellation()
-      _ = try await graph.serviceClient.execute(
+      _ = try await serviceClient.execute(
         method: "tools.action",
         payload: Dispatch(
           terminalID: binding.target.paneID.rawValue, incarnation: incarnation, action: action),
-        identity: graph.handshake.cursor.identity, returning: Receipt.self)
+        identity: identity, returning: Receipt.self)
     }
     actions[id] = task
     defer { actions[id] = nil }

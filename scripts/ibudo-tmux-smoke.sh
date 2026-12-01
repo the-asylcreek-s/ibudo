@@ -119,6 +119,42 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$tmp_dir"
 
+# A stale recovery route should try the namespace's replacement socket once.
+ruby -rjson -rsocket -e '
+  status, helper = ARGV
+  ENV.update(
+    "IBUDO_NAMESPACE" => "IbudoDebug", "IBUDO_SOCKET_PATH" => "/fixture/stale.sock",
+    "IBUDO_TMUX_RECOVERY" => "1", "IBUDO_APP_BOOT_ID" => "boot",
+    "IBUDO_WORKSPACE_ID" => "workspace", "IBUDO_WORKSPACE_TAB_ID" => "tab",
+    "IBUDO_PANE_ID" => "pane", "IBUDO_TMUX_STATUS_FILE" => status
+  )
+  File.open(status, File::WRONLY | File::CREAT | File::EXCL, 0o600).close
+  class << File
+    def read(path)
+      abort("wrong namespace: #{path}") unless path == "/tmp/ibudo-#{Process.uid}/IbudoDebug/endpoint.json"
+      JSON.generate("socket_path" => "/fixture/replacement.sock")
+    end
+  end
+  attempts = []
+  UNIXSocket.define_singleton_method(:new) do |path|
+    attempts << path
+    raise Errno::ENOENT if path == "/fixture/stale.sock"
+    Struct.new(:reply) do
+      def write(_); end
+      def close_write; end
+      def read; reply; end
+      def close; end
+    end.new(JSON.generate("ok" => true))
+  end
+  ARGV.replace(["heartbeat"])
+  begin
+    load helper
+  rescue SystemExit
+    abort("wrong socket attempts: #{attempts}") unless attempts == ["/fixture/stale.sock", "/fixture/replacement.sock"]
+    abort("recovery retry failed") unless File.open(status, &:read) == "ok:/fixture/replacement.sock"
+  end
+' "$tmp_dir/namespace-retry" "$helper"
+
 assert_executable "$plugin"
 assert_executable "$helper"
 assert_executable "$compat_helper"

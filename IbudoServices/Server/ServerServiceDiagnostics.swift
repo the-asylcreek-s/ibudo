@@ -45,7 +45,8 @@ public struct ServerServiceFailure: Sendable {
     "profile_missing", "host_key", "key_login_required", "ssh_failed", "ssh_config_forward_failed",
     "server_not_running",
     "version_mismatch", "identity_mismatch", "duplicate_server", "connection_lost",
-    "registry_unavailable",
+    "registry_unavailable", "tab_not_found", "id_conflict",
+    "stale_generation", "stale_session", "helper_unavailable",
     ServerWireVersionMismatch.viewerLower.rawValue, ServerWireVersionMismatch.remoteLower.rawValue,
   ]
 
@@ -60,13 +61,17 @@ public struct ServerServiceFailure: Sendable {
       ("git.lease", ["acquire", "renew", "release"]),
       ("ssh.connections", ["read", "operation"]),
       ("ssh.exchange", ["begin", "append", "submit", "status", "page", "release"]),
-      ("ssh.tools", ["read", "claim", "reply"]),
+      ("ssh.tools", ["read", "claim", "reply", "action"]),
+      ("ssh.files", ["request"]),
       ("ssh.upload", ["status", "append", "commit", "cancel", "release"]),
       ("ssh.git.command", ["start", "status", "input", "page", "cancel", "ack"]),
       ("ssh.git.lease", ["acquire", "renew", "release"]),
       ("ssh.git", ["capabilities"]),
       ("snippets.exchange", ["begin", "append", "submit", "status", "page", "release"]),
       ("activity", ["history", "get", "health"]),
+      ("tools", ["read", "action"]),
+      ("tools.open", ["claim", "reply"]),
+      ("composer", ["list", "add", "remove"]),
     ] {
       for suffix in suffixes { result.insert("\(prefix).\(suffix)") }
     }

@@ -63,6 +63,11 @@ enum RuntimePersistenceComposition {
       startsApplyingRestore: foundation.startupRestoreApplication.appliesRestore,
       startsPreservingStartupRows: foundation.startupRestoreApplication.preservesSavedRows
     )
+    if terminal.bootstrap.managedSSHRuntime != nil {
+      coordinator.didCommitSSHPaneCreation = { [weak bootstrap = terminal.bootstrap] pane, tabID in
+        bootstrap?.connectCommittedSSHPane(pane, in: tabID)
+      }
+    }
     foundation.persistenceSchedulingReference.coordinator = coordinator
     foundation.persistenceDiagnosticReference.coordinator = coordinator
     inputs.persistence.restoreApplicationCoordinatorHook?(coordinator)
@@ -179,7 +184,12 @@ extension RuntimePersistenceComposition {
   ) -> LocalControlEndpointLifecycle? {
     let runtimeReference = foundation.runtimeReference
     let tmuxLifecycle = makeTmuxLifecycle(runtimeReference: runtimeReference)
-    var nvimLifecycle = makeNvimLifecycle(runtimeReference: runtimeReference)
+    var nvimLifecycle =
+      if inputs.persistence.serverSessionPersistence == nil {
+        makeNvimLifecycle(runtimeReference: runtimeReference)
+      } else {
+        LocalControlNvimProviderLifecycle(acceptsRegistration: false)
+      }
     nvimLifecycle.commentFailure = { request, response in
       NvimCommentActivityRecorder.recordLocalFailure(
         request: request, response: response, workspaceStore: persistence.activeWorkspaceStore,

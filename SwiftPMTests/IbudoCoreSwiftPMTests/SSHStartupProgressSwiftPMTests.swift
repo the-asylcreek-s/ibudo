@@ -102,7 +102,9 @@ struct SSHStartupProgressSwiftPMTests {
     #expect(progress.elapsed(at: Date(timeIntervalSince1970: 40)) == 5)
   }
 
-  @Test(arguments: [SSHStartupFailure.connectionFailed, .connectionEnded, .connectionCancelled])
+  @Test(arguments: [
+    SSHStartupFailure.connectionFailed, .connectionLost, .connectionEnded, .connectionCancelled,
+  ])
   func transportEndFreezesElapsedExactlyOnce(reason: SSHStartupFailure) {
     var progress = fixture()
     apply(.stopped(reason), to: &progress, at: 10)

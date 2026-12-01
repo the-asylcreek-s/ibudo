@@ -64,7 +64,7 @@ func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cmd.Env) != 1 {
+	if !slices.Equal(cmd.Env, []string{"IBUDO_NAMESPACE=Ibudo", "PATH=/bin"}) {
 		t.Fatalf("env: %v", cmd.Env)
 	}
 }
@@ -80,8 +80,11 @@ func TestLaunchDefaultsAndFailures(t *testing.T) {
 		t.Fatalf("default launch: %+v", cmd)
 	}
 	empty, err := s.prepareTerminalLaunch(&request{Environment: map[string]string{}})
-	if err != nil || empty.Env == nil || len(empty.Env) != 0 {
-		t.Fatalf("empty requested environment must not inherit server environment: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(empty.Env, []string{"IBUDO_NAMESPACE=Ibudo"}) {
+		t.Fatalf("empty requested environment must only include the server namespace: %v", empty.Env)
 	}
 	for _, r := range []request{
 		{Command: &launchCommand{Kind: "direct"}},

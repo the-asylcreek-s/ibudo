@@ -5,14 +5,15 @@ import Testing
 @testable import IbudoTerminalRuntime
 
 @Suite struct SSHRemoteFilesStoreSwiftPMTests {
-  @Test(arguments: [SSHRemoteFilesMethod.list, .stat, .read])
+  @Test(arguments: [SSHRemoteFilesMethod.list, .stat, .read, .search])
   func authenticatedFilesystemTransportReturnsTypedPayload(method: SSHRemoteFilesMethod)
     async throws
   {
     let fixture = try await Fixture()
     let request = try SSHRemoteFilesRequest(
-      method: method, root: "/project", path: "/project/file",
-      offset: method == .read ? 0 : nil, maxBytes: method == .read ? 16 : nil)
+      method: method, root: "/project", path: method == .search ? "/project" : "/project/file",
+      offset: method == .read ? 0 : nil, maxBytes: method == .read ? 16 : nil,
+      query: method == .search ? "file" : nil)
     let task = Task {
       try await fixture.store.readRemoteFiles(
         target: fixture.target, request: request,
@@ -26,6 +27,9 @@ import Testing
     case .list:
       payload = "{\"entries\":[]}"
       expected = .list([])
+    case .search:
+      payload = #"{"paths":["/project/file"],"limited":false}"#
+      expected = .search(paths: ["/project/file"], limited: false)
     case .stat:
       payload = "{\"kind\":\"file\",\"size\":2}"
       expected = .stat(.init(kind: .file, size: 2))

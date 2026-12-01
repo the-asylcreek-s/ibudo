@@ -45,14 +45,26 @@ struct ComposerRemoteCommentSwiftPMTests {
     #expect(try location(host: "other") != remote)
   }
 
+  @Test func liveSSHSourceMatchesAcrossViewersOnlyForTheSameHelperSession() throws {
+    let captured = target()
+    let source = try ComposerSourceComment(
+      id: .init("ssh"), location: .remote(location()), lineRange: .init(startLine: 1, endLine: 1),
+      selectedText: "text", commentText: "Review", remoteTarget: captured)
+    let otherViewer = target()
+    #expect(captured.remoteConnectionGeneration != otherViewer.remoteConnectionGeneration)
+    #expect(source.matchesLiveRemoteTarget(otherViewer))
+    #expect(!source.matchesLiveRemoteTarget(target(sessionID: "new-helper")))
+    #expect(!source.matchesLiveRemoteTarget(target(pane: "other")))
+  }
+
   private func location(pane: PaneContentID = "ssh", host: String = "remote-host") throws -> RemoteFileLocation {
     try RemoteFileLocation(sourcePaneContentID: pane, launchIdentity: .testProfile(address: host),
       rootPath: "/project", path: "/project/file.swift", sourceName: "Remote source")
   }
 
-  private func target(pane: PaneContentID = "ssh") -> TerminalContextTarget {
+  private func target(pane: PaneContentID = "ssh", sessionID: String = "secret-session") -> TerminalContextTarget {
     TerminalContextTarget(locality: .remote, paneContentID: pane, cwdSource: .sshRemote,
-      path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "secret-session",
+      path: "/project", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: sessionID,
       remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
   }
 }

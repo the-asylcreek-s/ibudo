@@ -177,6 +177,39 @@ func TestSSHHelperRecovery(t *testing.T) {
 			if mode == "incompatible" && strings.Count(string(data), `"code":"protocol_mismatch"`) != 1 {
 				t.Fatalf("expected one handshake mismatch: %s", data)
 			}
+
+			if mode == "exhausted" {
+				retryStopped := make(chan struct{})
+				s.mu.Lock()
+				c.snapshot.PaneID = "pane"
+				c.startHelpers = func() {
+					defer close(retryStopped)
+					starts = 0
+					s.superviseSSHHelpers(ctx, c, root, run, launch, func(context.Context) bool { return true })
+				}
+				s.mu.Unlock()
+				after, changed, _ := s.host.changeWaitState(0, []hostChangeDomain{hostDomainSSHConnections})
+				response, code := sshConnectionRequest(t, s.host, "ssh.retry_remote_helper", ref)
+				if code != "" || response.Resource.Generation != ref.Generation {
+					t.Fatalf("retry changed the SSH connection: code=%s, snapshot=%+v", code, response)
+				}
+				defer func() {
+					cancel()
+					<-retryStopped
+				}()
+				select {
+				case <-changed:
+					if _, _, relevant := s.host.changeWaitState(after, []hostChangeDomain{hostDomainSSHConnections}); !relevant {
+						t.Fatal("helper retry did not invalidate SSH connections")
+					}
+				default:
+					t.Fatal("helper retry did not wake SSH observers")
+				}
+				retried := waitSSHHelper(t, s, c, "ready", unavailable.SessionID)
+				if retried.Generation == unavailable.Generation {
+					t.Fatal("retry kept the failed helper generation")
+				}
+			}
 		})
 	}
 }

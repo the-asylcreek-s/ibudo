@@ -1,4 +1,9 @@
 public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
+  public enum ManagedBindingState: Sendable, Equatable {
+    case awaiting, missing
+  }
+
+  public var managedBindingState: ManagedBindingState? = nil
   public var startupProgress: SSHStartupProgress? = nil
   public var pendingServerConnection: ServerSSHPendingConnection?
   public var serverResource: ServerSSHConnectionResource?

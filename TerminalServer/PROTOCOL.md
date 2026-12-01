@@ -34,19 +34,42 @@ detaches the viewer; it does not terminate the shell.
   `LANG` to the serving Mac's `AppleLocale` as an installed UTF-8 locale, with
   `en_US.UTF-8` as the fallback. The server resolves this default once per process.
   The shell starts in that home unless `cwd` is an absolute path to an
-  existing directory on the server. This flag can be combined with `recreate`.
+  existing directory the server can read and search. This flag can be combined with `recreate`.
+  Both app views use this flag for ordinary workspace terminals. They supply
+  `paneIdentity` with `workspaceID`, `workspaceTabID`, `paneID` equal to
+  `terminalID`, and a nonnegative `paneIndex`. The server sets the corresponding
+  `IBUDO_*` variables and sets `IBUDO_APP_BOOT_ID` to the server instance identifier
+  reported by `hello.serverID`. Ordinary launches also carry `IBUDO_NAMESPACE`
+  from the server's `--storage-namespace` argument, which defaults to `Ibudo`
+  for standalone starts. When the owner-published control socket exists,
+  the server also sets `IBUDO_SOCKET_PATH`. Otherwise, clients can discover the
+  endpoint in the same namespace when they need it. It provisions the owner tool helper independently.
+  For initial workspace launches, `environmentOverrides` merges into the
+  inherited environment before policy and server identity are applied. These
+  overrides are transient and are never written to the ledger or layout.
   Client `environment`, `command`, and managed attachments are rejected with
-  this flag before creating a terminal. Omitting the flag preserves existing
-  attach behavior.
+  `hostDefaults`. Omitting the flag preserves standalone attach behavior.
   The server records created IDs in `terminals.json` in its state directory
   until they are terminated, adding `exitCode` once a shell exits. A
   replacement server treats every recorded ID without an exit code as lost:
   attaching one returns `lost` (with `terminalID`) and spawns nothing, unless
   the request sets `recreate: true`, which starts a fresh shell under that ID.
+  Ibudo viewers automatically retry a lost ordinary pane with `recreate`
+  and `hostDefaults`. The last accepted owner cwd takes precedence over an
+  attach request's cwd. Concurrent retries share one new process for the pane ID.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
-  nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
+  nothing. For ordinary shells with host services, `exitContext` carries the
+  owner policy and latest accepted cwd at exit. These inputs are retained with
+  the tombstone. Its pane ID identifies the exit until committed layout removal. An invalid managed SSH record is reduced to a lost ID that cannot be
   recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY. Input leaves size ownership unchanged.
+  `server.info` and the attach snapshot advertise `inputAcknowledgements: true`.
+  On a supporting server, an input frame can carry a nonempty `inputID` of at most 64 bytes. The
+  server replies on the submitting connection with `{"type":"inputAck","inputID":"..."}`
+  after writing that frame's entire payload to the PTY. Earlier input frames on
+  the same connection are handled first. A write error carries the same ID
+  in an `error` event and may follow a partial write. IDs are correlations
+  for the current connection and are never persisted or replayed.
 - `resize`: `cols`, `rows`, optional `cellWidth`, `cellHeight`, and boolean `claim`.
   The server accepts resizes from the size owner or a viewer sending
   `claim: true`. While a claim is pending, its viewer can send further resizes
@@ -342,6 +365,9 @@ The optional `scrollbackLimit` and `scrollbackLimitLines` use the same units
 and defaults as their attach counterparts.
 The supported exit values are `new_terminal` and `close_workspace_tab`.
 
+The owning app may also publish `controlSocketPath`, its local automation
+socket. The server omits the route when the socket is absent.
+
 Changes apply to new processes. Removing the file restores the original
 host defaults. An invalid file prevents new host-default launches until
 replaced and leaves existing processes running.
@@ -422,11 +448,18 @@ are excluded and keep their existing close path. A set mismatch returns
 `session_removal_mismatch`. A stale revision still returns `session_conflict`.
 
 After committing, the server fences those IDs against attach for the current
-epoch and requests termination through the existing terminal close path before
+epoch, clears any exit tombstone, and requests termination through the existing terminal close path before
 publishing the layout change. The shell may still be exiting when the waiter wakes.
 A refused write leaves terminal state alone. Recovering or resubmitting the same
 exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
 replace behavior. Both modes return the same result and receipt shapes.
+
+Session reads may include a `terminalMetadata` object keyed by ordinary terminal
+pane ID. Its optional `cwd` and `title` fields are accepted PTY reports. They live
+in the terminal ledger and are independent of the layout snapshot and revision.
+A changed report wakes session waiters. Clients apply these fields locally and
+omit live reported metadata from layout replacements. Requested cwd and explicit
+title overrides remain layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns the same result shape as `replace`. It clears the layout and queues
@@ -438,6 +471,27 @@ The app derives keys and excludes re-adopted local terminals and managed or
 pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
+
+### Managed SSH helper retry
+
+`ssh.retry_remote_helper` accepts `{connectionID,generation}` and returns the
+connection snapshot. It restarts an unavailable helper for a live bound
+connection. The owner keeps the SSH connection generation and publishes helper
+state on `changes.wait(sshConnections)`. A retry while the helper is starting
+or ready returns the current snapshot.
+
+### Terminal notification acknowledgement
+
+`activity.acknowledge_terminal_notifications` takes `{paneID,throughID}`
+and returns `{}`. An authenticated viewer uses the current owner identity and
+the ID of a notification observed for that pane. The server clears unread
+server-produced notifications for that pane through that row in insertion
+order. A missing or mismatched row has no effect. Repeating a request is
+safe. Each change advances the activity revision.
+
+Server-produced terminal notifications start as `unread`. Filtered
+`activity.history` with event type `terminal.notification` returns newest
+insertions first. Clients use `attentionState` to project badges.
 
 ### Activity and storage status
 
@@ -662,24 +716,33 @@ and is absent from every payload.
 
 ### Managed SSH connections
 
-These methods require the serving owner; without one they return
-`unavailable`. A connection reference is `{connectionID,generation}`. The
-generation is a staleness guard for one SSH process: a reference from an
-earlier generation returns `stale_generation`. It is not an authorization
-secret; any host service caller can start, list, and close connections.
+These methods operate on the workspace's owning server. A connection reference
+is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID` |
-| `ssh.connections.read` | `{connectionID,generation}` | `snapshot` |
-| `ssh.connections.operation` | `{operationID}` | `snapshot` started by that `ssh.connect` exchange |
+| `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
+| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace an observed failed, lost, or non-clean disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer, still-live, or cleanly exited binding is returned as-is. If `expectedRevision` is omitted, the owner uses the current saved profile revision. |
+| `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
+| `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
+| `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
 
-A snapshot is `{closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,error?,exitCode?,startedAt?,endedAt?}`.
-`ssh.connect` (`{profileID,expectedRevision,cols?,rows?}`) and `ssh.close`
-(a connection reference) run through `ssh.exchange.begin`. Closed connections
-have released their terminal and accept no operation, so the list omits them.
-Use a listed reference to read or close a connection whose `ssh.connect`
-receipt was lost, or as the `managed` reference when attaching its `terminalID`.
+A snapshot is `{paneID,closed,resource:{operationID?,owner,connectionID,generation,terminalID,profileID,profileRevision},state,helper?,startupMilestones?,error?,exitCode?,startedAt?,endedAt?}`.
+Read the list and use its response cursor with `changes.wait` on
+`sshConnections`. Reconcile connections by pane ID and attach to
+`resource.terminalID` with the exact managed connection reference.
+`startupMilestones` records the ordered stages reached by the attempt:
+`connecting`, `authenticating`, `helperStarting`, `helperReady`, and
+`connected`. The SSH transport can be connected while the helper is starting
+or degraded. Use the current `state` and `helper` for the live presentation.
+
+The owner records the binding before launching the process. A successful
+`session.replace` or `session.reset` retires bindings for removed SSH panes.
+Viewer detach and application termination leave those bindings running.
+`ssh.close` and `ssh.disconnect` reject bound connections with
+`session_removal_required`. Closed records are omitted from the list.
+On startup, matching legacy pane references are migrated before unreferenced
+down connections from earlier epochs are pruned.
 
 ### Saved remote servers
 
@@ -860,8 +923,9 @@ and `tmux`. Discovery does not include executable paths.
 `tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
 `state`, and an opaque `incarnation` when a bridge exists for that PTY.
 `available` includes the existing tool snapshot with its original revision
-and `expiresAtUnixMs`, the earliest registration expiry. `unavailable`
-omits the snapshot and expiry. Reattaching preserves the incarnation. A
+and `expiresInMs`, the remaining time until the earliest registration expiry.
+Viewers use a monotonic clock to age this observation. `unavailable` omits the
+snapshot and TTL. Reattaching preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.
@@ -872,6 +936,6 @@ with `targetKind` and `targetID`, and `tool.nvim.open` with
 `vertical_split` or `horizontal_split`). Success returns an empty object.
 Before dispatch, the server verifies the host identity, PTY incarnation,
 registration lifetime, live foreground process or tmux client ownership,
-and action target. An unopened Neovim file must resolve to a regular file
-under the verified launch directory. Helper paths, IPC sockets, and channel
-secrets stay server-side.
+and action target. Neovim paths must be clean, absolute, and free of
+control characters. Helper paths, IPC sockets, and channel secrets stay
+server-side.

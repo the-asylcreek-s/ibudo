@@ -52,13 +52,7 @@ func removeAllMainWorkspaceTabComposerSourceComments(
   runtime: IbudoRuntime?,
   refresh: () -> Void
 ) {
-  guard let runtime else { return }
-  removeAllNativeWorkspaceTabComposerSourceComments(
-    requestedTabID: tabID,
-    detachedTabID: tabID,
-    store: runtime.tabStore(containing: tabID),
-    refresh: refresh
-  )
+  if case .updated = runtime?.removeComposerComments(tabID: tabID) { refresh() }
 }
 
 @MainActor
@@ -68,10 +62,9 @@ func removeWorkspaceTabComposerSourceComment(
   runtime: IbudoRuntime?,
   refresh: () -> Void
 ) {
-  guard let store = runtime?.tabStore(containing: tabID),
-    case .updated = store.removeComposerSourceComment(commentID, for: tabID)
-  else { return }
-  refresh()
+  if case .updated = runtime?.removeComposerComments(tabID: tabID, commentID: commentID) {
+    refresh()
+  }
 }
 
 @MainActor
@@ -82,10 +75,13 @@ func openWorkspaceTabComposerSourceComment(
   runtime: IbudoRuntime?,
   projection: WorkspaceTabActionContextProjection?
 ) -> ComposerActionUpdateResult {
-  guard let runtime,
-    let context = projection?.actionContext(tabID: tabID, focusedWindowID: nil)
-      ?? runtime.actionContext(tabID: tabID, focusedWindowID: nil),
-    context.workspaceTab?.id == tabID,
+  guard let runtime else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+  let actionContext = if let projection {
+    projection.actionContext(tabID: tabID, focusedWindowID: nil)
+  } else {
+    runtime.actionContext(tabID: tabID, focusedWindowID: nil)
+  }
+  guard let context = actionContext, context.workspaceTab?.id == tabID,
     let comment = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID })
   else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
@@ -103,6 +99,12 @@ func openWorkspaceTabComposerSourceComment(
           context: capturedContext, in: tabID, tabStore: store)
       },
       reveal: { paneID, comment in
+        let execution = runtime.gitFocusedRepoRuntimeStore.executionRuntime
+        if let bundle = execution?.commentBundle(for: comment) {
+          execution?.capture(bundle, paneID: paneID)
+        } else if let source = runtime.sshDiffCommentRecoverySource(comment, tabID: tabID) {
+          execution?.prepareCommentRecovery(source, paneID: paneID)
+        }
         _ = runtime.focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction)
         runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
@@ -111,26 +113,43 @@ func openWorkspaceTabComposerSourceComment(
     return opened ? .updated : .unavailable(ComposerCommentActionHandlers.missingSource)
   }
   let result: ComposerActionUpdateResult
-  if comment.location.remote != nil {
-    switch runtime.filePreviewRuntimeStore.openCapturedComment?(comment.location, context) {
+  if let file = comment.location.ownerFile ?? comment.location.local {
+    result = openHostFileComment(file) { request in
+      RemoteServersRuntime.$actionTarget.withValue(.local) {
+        let result = runtime.actionDispatcher.dispatch(request, context: context)
+        runtime.postDispatchObserver?(request, result)
+        return result
+      }
+    }
+  } else if let remote = comment.location.remote {
+    guard let target = runtime.liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID),
+      let remoteRuntime = runtime.filePreviewRuntimeStore.remoteRuntime,
+      (try? remoteRuntime.bindComment(remote, target: target)) != nil
+    else { return .unavailable(ComposerCommentActionHandlers.missingSource) }
+    switch runtime.filePreviewRuntimeStore.openCapturedComment?(comment.location.previewLocation, context) {
     case .succeeded: result = .updated
     case .unavailable, nil: result = .unavailable(ComposerCommentActionHandlers.missingSource)
     case .failed: result = .failed(composerSourceOpenFailure())
     }
   } else {
-    var payload: [String: ActionPayload] = ["path": .string(comment.location.path)]
-    if let root = comment.location.rootPath { payload["root_path"] = .string(root) }
-    let request = ActionRequest(id: "file_preview.open", payload: payload)
-    let dispatched = runtime.actionDispatcher.dispatch(request, context: context)
-    runtime.postDispatchObserver?(request, dispatched)
-    switch dispatched {
-    case .succeeded: result = .updated
-    case .failed: result = .failed(composerSourceOpenFailure())
-    case .unavailable, .requiresConfirmation: result = .unavailable(ComposerCommentActionHandlers.missingSource)
-    }
+    return .unavailable(ComposerCommentActionHandlers.missingSource)
   }
   projection?.refresh()
   return result
+}
+
+@MainActor
+private func openHostFileComment(
+  _ file: LocalFileLocation, dispatch: (ActionRequest) -> ActionDispatchResult
+) -> ComposerActionUpdateResult {
+  var payload: [String: ActionPayload] = ["path": .string(file.path)]
+  if let rootPath = file.rootPath { payload["root_path"] = .string(rootPath) }
+  let request = ActionRequest(id: "file_preview.open", payload: payload)
+  switch dispatch(request) {
+  case .succeeded: return .updated
+  case .failed: return .failed(composerSourceOpenFailure())
+  case .unavailable, .requiresConfirmation: return .unavailable(ComposerCommentActionHandlers.missingSource)
+  }
 }
 
 @MainActor
@@ -174,17 +193,167 @@ func openComposerDiffComment(
 
 @MainActor
 extension IbudoRuntime {
-  func composerCommentSourceIsAvailable(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> Bool {
-    guard let remote = comment.location.remote else { return true }
-    guard let target = comment.remoteTarget,
-      let tab = tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID }),
-      tab.paneContents.contains(where: { $0.id == remote.sourcePaneContentID && $0.kind == .sshTerminal })
-    else { return false }
-    if comment.diffSide != nil {
-      return gitRuntimeCoordinator.gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil
-    }
-    return filePreviewRuntimeStore.remoteRuntime?.commentTarget(for: remote) == target
+  func observeOwnerComposerTabs() {
+    composerCommentObserver?.observe(workspaceServices.isLocal ? [selectedWorkspaceTabStore.selectedTabID] : [])
   }
+
+  func removeComposerComments(
+    tabID: WorkspaceTabID, commentID: ComposerSourceCommentID? = nil
+  ) -> ComposerActionUpdateResult {
+    guard let store = tabStore(containing: tabID),
+      let tab = store.tabs.first(where: { $0.id == tabID })
+    else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+    if let observer = composerCommentObserver {
+      let ids = commentID.map { [$0] } ?? tab.composerState.composerDraft.sourceComments.map(\.id)
+      guard observer.remove(ids, tabID: tabID)
+      else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+    } else {
+      let result = if let commentID {
+        store.removeComposerSourceComment(commentID, for: tabID)
+      } else {
+        store.removeAllComposerSourceComments(for: tabID)
+      }
+      guard case .updated = result
+      else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+      refreshActionContextProjection()
+    }
+    return .updated
+  }
+
+  func composerCommentSourceIsAvailable(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> Bool {
+    guard let context = workspaceStore.workspace(containingTabID: tabID),
+      let tab = context.tabStore.tabs.first(where: { $0.id == tabID })
+    else { return false }
+    if comment.location.ownerFile != nil {
+      return comment.diffSide == nil || ownerFileDiffContext(comment, in: tab, workspaceID: context.workspaceID) != nil
+    }
+    guard let remote = comment.location.remote else { return true }
+    guard tab.paneContents.contains(where: {
+      $0.id == remote.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == remote.launchIdentity
+    }) else { return false }
+    if comment.diffSide != nil {
+      guard let captured = comment.diffProvenance?.changesContext,
+        captured.sourceWorkspaceID == context.workspaceID, captured.sourceWorkspaceTabID == tabID
+      else { return false }
+      if gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil { return true }
+      return sshDiffCommentRecoverySource(comment, tabID: tabID) != nil
+    }
+    return liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID) != nil
+  }
+
+  func sshDiffCommentRecoverySource(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) -> GitRepositoryExecutionRuntime.RemoteSource? {
+    guard let paneID = comment.location.remote?.sourcePaneContentID,
+      let live = refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)?.resolvedTerminalContext
+    else { return nil }
+    return GitRepositoryExecutionRuntime.RemoteSource.commentRecovery(
+      comment, live: live, registry: terminalRuntimeRegistry, trace: runtimeTraceRecorder)
+  }
+
+  func liveComposerCommentPreviewTarget(
+    _ comment: ComposerSourceComment, for remote: RemoteFileLocation, tabID: WorkspaceTabID
+  ) -> TerminalContextTarget? {
+    if let live = filePreviewRuntimeStore.remoteRuntime?.commentTarget(for: remote),
+      comment.matchesLiveRemoteTarget(live) { return live }
+    guard let live = refreshedTerminalLikeContext(paneID: remote.sourcePaneContentID, tabID: tabID)?
+      .resolvedTerminalContext?.contextTarget,
+      comment.matchesLiveRemoteTarget(live),
+      (try? terminalRuntimeRegistry.captureRemoteResourceSource(target: live, root: remote.rootPath)) != nil
+    else { return nil }
+    return live
+  }
+}
+
+@MainActor
+extension ForwardedWorkspaceGraph {
+  func composerCommentSourceIsAvailable(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> Bool {
+    guard isDisplayed, servicesAvailable,
+      let tab = workspaceStore.selectedTabStore.selectedTab, tab.id == tabID
+    else { return false }
+    if comment.location.ownerFile != nil {
+      if comment.diffSide == nil { return files.supports(ForwardedFilesRuntime.previewMethods) }
+      return git != nil && ownsDisplayedGit()
+        && ownerFileDiffContext(comment, in: tab, workspaceID: workspaceStore.selectedWorkspaceID) != nil
+    }
+    guard let remote = comment.location.remote else { return false }
+    if comment.diffSide == nil {
+      return files.liveCommentTarget(comment, location: remote, tabID: tabID) != nil
+    }
+    guard let git, ownsDisplayedGit(), let context = comment.diffProvenance?.changesContext,
+      context.sourceWorkspaceID == workspaceStore.selectedWorkspaceID, context.sourceWorkspaceTabID == tabID,
+      tab.paneContents.contains(where: {
+        $0.id == remote.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == remote.launchIdentity
+      })
+    else { return false }
+    if git.store.executionRuntime?.commentBundle(for: comment) != nil { return true }
+    return sshDiffCommentRecoverySource(comment, git: git, tabID: tabID) != nil
+  }
+
+  private func sshDiffCommentRecoverySource(
+    _ comment: ComposerSourceComment, git: ForwardedGitRuntime, tabID: WorkspaceTabID
+  ) -> GitRepositoryExecutionRuntime.RemoteSource? {
+    guard let paneID = comment.location.remote?.sourcePaneContentID,
+      let live = liveSSHContext(paneID: paneID, tabID: tabID)
+    else { return nil }
+    return git.commentRecoverySource(comment, live: live)
+  }
+
+  func openComposerSourceComment(
+    _ commentID: ComposerSourceCommentID, tabID: WorkspaceTabID
+  ) -> ComposerActionUpdateResult {
+    let store = workspaceStore.selectedTabStore
+    guard let tab = store.selectedTab, tab.id == tabID,
+      let comment = tab.composerState.composerDraft.sourceComments.first(where: { $0.id == commentID })
+    else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+    guard composerCommentSourceIsAvailable(comment, tabID: tabID)
+    else { return .unavailable(ComposerCommentActionHandlers.missingSource) }
+
+    let result: ComposerActionUpdateResult
+    if comment.diffSide != nil, let git {
+      let opened = openComposerDiffComment(
+        commentID: commentID, tabID: tabID, store: store,
+        openPane: { git.coordinator.createOrFocusChangesPane(context: $0, in: tabID, tabStore: store) },
+        reveal: { paneID, comment in
+          let execution = git.store.executionRuntime
+          if let bundle = execution?.commentBundle(for: comment) {
+            execution?.capture(bundle, paneID: paneID)
+          } else if let source = sshDiffCommentRecoverySource(comment, git: git, tabID: tabID) {
+            execution?.prepareCommentRecovery(source, paneID: paneID)
+          }
+          _ = claimFocus(paneID, in: tabID)
+          git.diff.revealComposerComment(comment, for: paneID)
+        })
+      if opened { sessionPersistenceCoordinator.writeNow(reason: "composer.comment.open") }
+      result = opened ? .updated : .unavailable(ComposerCommentActionHandlers.missingSource)
+    } else if let file = comment.location.ownerFile {
+      // The owner's file service needs a root even for a standalone absolute path.
+      guard let rootedFile = try? LocalFileLocation(
+        path: file.path, rootPath: file.rootPath ?? (file.path as NSString).deletingLastPathComponent)
+      else { return .unavailable(ComposerCommentActionHandlers.missingSource) }
+      result = openHostFileComment(rootedFile, dispatch: { dispatch($0) })
+    } else {
+      switch files.openSSHComment(comment, tabID: tabID) {
+      case .succeeded: result = .updated
+      case .failed: result = .failed(composerSourceOpenFailure())
+      case .unavailable: result = .unavailable(ComposerCommentActionHandlers.missingSource)
+      }
+    }
+    refreshProjection()
+    return result
+  }
+}
+
+private func ownerFileDiffContext(
+  _ comment: ComposerSourceComment, in tab: WorkspaceTabRecord, workspaceID: WorkspaceID
+) -> ChangesPaneContext? {
+  guard let file = comment.location.ownerFile, let context = comment.diffProvenance?.changesContext,
+    context.repositoryID.endpoint == .local, context.repoRoot == file.rootPath,
+    context.sourceWorkspaceID == workspaceID, context.sourceWorkspaceTabID == tab.id,
+    tab.paneContents.contains(where: { $0.id == context.sourcePaneContentID && $0.kind == .terminal }),
+    context.selectedFile != nil
+  else { return nil }
+  return context
 }
 
 private func composerSourceOpenFailure() -> ActionDispatchFailure {

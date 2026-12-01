@@ -337,9 +337,9 @@ public struct FilePreviewPaneView: View {
       syntaxHighlight: syntaxHighlight,
       sourceCommentMarkers: sourceCommentMarkers,
       pendingSourceCommentRange: pendingSourceCommentRange,
-      sourceCommentEntryEnabled: eligibleSourceLocation != nil,
+      sourceCommentEntryEnabled: sourceCommentActions.canAdd && eligibleSourceLocation != nil,
       onSourceCommentSelection: { selection in
-        guard let location = eligibleSourceLocation,
+        guard sourceCommentActions.canAdd, let location = eligibleSourceLocation,
           let selectedText = content.selectedText(in: selection.lineRange)
         else { return }
         sourceCommentsTarget = remoteCommentTarget
@@ -494,8 +494,8 @@ public struct FilePreviewPaneView: View {
       return []
     }
     return composerProjection?.composerDraft.sourceComments.filter {
-      $0.diffSide == nil && $0.location.matchesSameFile(location)
-        && $0.remoteTarget == remoteCommentTarget
+      $0.diffSide == nil && $0.location.matchesPreview(location)
+        && $0.matchesLiveRemoteTarget(remoteCommentTarget)
     } ?? []
   }
 

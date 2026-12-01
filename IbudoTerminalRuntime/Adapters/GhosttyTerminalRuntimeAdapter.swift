@@ -20,13 +20,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalMetadataReportingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
-  TerminalClipboardPasteDeliveringAdapter,
+  TerminalAcknowledgedClipboardPasteDeliveringAdapter,
   TerminalKeyInputDeliveringAdapter,
   TerminalRenderingVisibilityAdapter
 {
+  internal var confirmProgrammaticPaste: @MainActor (String) -> Bool = terminalConfirmUnsafePaste
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
   internal var forwardedPasteHandler: (@MainActor (PaneContentID, NSPasteboard) -> Bool)?
-  internal var managedSSHReconnectHandler: (@MainActor (PaneContentID) -> Void)?
   public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -141,21 +141,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     )
     // Constructing the controller above initializes Ghostty's process locale.
     let serverEnvironment =
-      local && managedResource == nil
+      local && managedResource == nil && request.workspaceID == nil
       ? LocalServerLaunchEnvironment.make(
         inherited: shellIntegrationProcessEnvironment,
         initializedLanguage: getenv("LANG").map { String(cString: $0) },
         overrides: launchEnvironment
       ) : [:]
     let viewerCWD = local ? request.requestedCWD : nil
+    let launchCWD = request.workspaceID == nil ? (local ? viewerCWD : request.remoteCWD) : request.requestedCWD
     let localServerSession = LocalServerTerminalSession(
       serverConnection: serverConnection,
       terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
-      cwd: managedResource == nil ? (local ? viewerCWD : request.remoteCWD) : nil,
+      cwd: managedResource == nil ? launchCWD : nil,
       environment: serverEnvironment,
       managedResource: managedResource.map {
         .init(connectionID: $0.connectionID, generation: $0.generation)
-      }
+      },
+      paneIdentity: request.workspaceID.map {
+        .init(workspaceID: $0, workspaceTabID: request.workspaceTabID, paneIndex: request.paneIndex)
+      },
+      environmentOverrides: GhosttyLaunchEnvironment.sanitized(request.environmentOverrides)
     )
     let options = TerminalSurfaceOptions(
       backend: .inMemory(localServerSession.memory),
@@ -200,6 +205,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       terminalView?.applyPaneFrame()
     }
     if !local, managedResource == nil {
+      localServerSession.recoveryDirectory = { [weak self] in
+        self?.forwardedShellCWDProvider?(request.paneContentID)
+      }
       // Ghostty's presentation callback filters OSC 7 by the viewer's hostname.
       localServerSession.onForwardedWorkingDirectory = { [weak self] uri in
         self?.emitMetadata(request.paneContentID, .workingDirectory(uri))
@@ -233,14 +241,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
             localServerSession?.retryAttach()
           })
       }
-      localServerSession.onManagedConnectionLost = {
-        [weak self, weak terminalView, paneContentID = request.paneContentID] in
-        let actionTitle = local || self?.managedSSHReconnectHandler != nil ? "Reconnect" : nil
-        terminalView?.showConnectionStatus(
-          makeStatusView("The managed SSH connection is no longer available.", actionTitle) {
-            self?.managedSSHReconnectHandler?(paneContentID)
-          })
-      }
+
     }
     localServerSession.onForwardedStatus = {
       [weak self, weak terminalView, weak localServerSession, paneID = request.paneContentID] status
@@ -252,10 +253,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         })
     }
     localServerSession.controller = viewState.controller
-    localServerSession.onExit = { [weak self, weak handle] code in
+    localServerSession.onExit = { [weak self, weak handle] report in
       guard let self, let handle, handle.isLive else { return }
-      handle.childExitReport = .statusOnly(
-        code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      handle.childExitReport = report
       self.emitProcessExitIfNeeded(for: handle)
     }
     handles[request.paneContentID] = handle
@@ -294,27 +294,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       }
     case .updateRequired:
       return makeStatusView(ForwardedTerminalError.updateRequired.localizedDescription, nil, nil)
-    case .shellLost, .launchFailed:
-      let message: String
-      if case .launchFailed(let error) = status {
-        message = "Couldn't start a remote shell.\n\(error)"
-      } else {
-        message = "The remote shell is no longer available."
-      }
-      guard session.canStartNewShell else {
-        guard case .launchFailed = status else { return makeStatusView(message, nil, nil) }
-        return makeStatusView(message, "Retry") { [weak view, weak session] in
-          view?.window?.makeFirstResponder(view)
-          session?.retryAttach()
-        }
-      }
-      return makeStatusView(message, "Start New Shell") { [weak self, weak view, weak session] in
+    case .launchFailed(let error):
+      return makeStatusView("Couldn't start a remote shell.\n\(error)", "Retry") { [weak view, weak session] in
         view?.window?.makeFirstResponder(view)
         guard let session else { return }
-        if let cwd = self?.forwardedShellCWDProvider?(paneContentID) {
-          session.cwd = cwd
-        }
-        session.startNewShell()
+        if session.canStartNewShell { session.startNewShell() } else { session.retryAttach() }
       }
     case .snapshotTooLarge:
       return makeStatusView(
@@ -562,18 +546,59 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
   }
 
+  public func canAcknowledgeClipboardPaste(to paneContentID: PaneContentID) -> Bool {
+    handles[paneContentID]?.localServerSession?.canTrackPaste == true
+  }
+
+  public func pasteFromClipboard(
+    to paneContentID: PaneContentID, onTimeout: @escaping () -> Void,
+    acknowledge: @escaping (TerminalPasteAcknowledgement) -> Void
+  ) -> Bool {
+    guard let session = handles[paneContentID]?.localServerSession else { return false }
+    return session.trackPaste(start: { id in
+      pasteFromClipboard(to: paneContentID, trackedBy: (session.memory, id))
+    }, onTimeout: onTimeout, finish: acknowledge)
+  }
+
   public func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
+    pasteFromClipboard(to: paneContentID, trackedBy: nil)
+  }
+
+  private func pasteFromClipboard(
+    to paneContentID: PaneContentID, trackedBy tracking: (memory: InMemoryTerminalSession, id: UInt64)?
+  ) -> Bool {
     guard let handle = handles[paneContentID], handle.state == .running,
       serverConnection.isLocal || handle.localServerSession?.acceptsInput == true
     else {
       return false
     }
 
+    guard let delegate = handle.delegate, delegate.capturePasteConfirmation == nil else { return false }
+    var confirmation: TerminalClipboardConfirmationRequest?
+    delegate.capturePasteConfirmation = { confirmation = $0 }
+    defer { delegate.capturePasteConfirmation = nil }
     handle.localServerSession?.claimSizeForUserInput()
-    return Self.deliverClipboardPaste(
-      to: paneContentID,
-      invokeBinding: handle.view.performBindingAction
-    )
+    let invoke = {
+      Self.deliverClipboardPaste(to: paneContentID, invokeBinding: handle.view.performBindingAction)
+    }
+    let started = if let tracking {
+      tracking.memory.withTrackedPaste(id: tracking.id, perform: invoke) ?? false
+    } else {
+      invoke()
+    }
+    guard let confirmation else { return started }
+    // A started clipboard request may still be waiting for approval. Prompt after the binding returns.
+    let allowed = started && confirmProgrammaticPaste(confirmation.contents)
+      && handles[paneContentID] === handle && handle.state == .running
+      && (serverConnection.isLocal || handle.localServerSession?.acceptsInput == true)
+    if allowed, let tracking {
+      return tracking.memory.withTrackedPaste(id: tracking.id) {
+        confirmation.respond(allow: true)
+        return true
+      } ?? false
+    }
+    confirmation.respond(allow: allowed)
+    return allowed
   }
 
   static func deliverClipboardPaste(

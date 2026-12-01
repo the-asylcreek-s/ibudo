@@ -417,6 +417,7 @@ extension GitHubWorkflowCoordinator {
     case .repository:
       return nil
     case .current:
+      guard accepted(repository.current, runtimeRequired: true) else { return nil }
       return repository.current.value ?? nil
     case .list(let selection):
       guard repository.selectedList == selection,

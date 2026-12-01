@@ -9,7 +9,15 @@ final class LocalServerTerminalSession {
     let generation: String
   }
 
+  struct PaneIdentity {
+    let workspaceID: WorkspaceID
+    let workspaceTabID: WorkspaceTabID
+    let paneIndex: Int
+  }
+
   let managedResource: ManagedResource?
+  private let paneIdentity: PaneIdentity?
+  private var environmentOverrides: [String: String]
   let serverConnection: ServerConnection
   let terminalID: String
   private(set) var transferIdentity = SSHProcessGeneration()
@@ -18,6 +26,7 @@ final class LocalServerTerminalSession {
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  var recoveryDirectory: (() -> String?)?
   var onForwardedWorkingDirectory: ((String) -> Void)?
   var onForwardedStatus: ((ForwardedTerminalStatus?) -> Void)?
   private(set) var forwardedStatus: ForwardedTerminalStatus? {
@@ -33,7 +42,7 @@ final class LocalServerTerminalSession {
   var onManagedConnectionLost: (() -> Void)?
   /// The server refused to send a snapshot over the size limit. Nothing reattaches until `retryAttach()`.
   var onSnapshotTooLarge: (() -> Void)?
-  var onExit: ((Int32) -> Void)?
+  var onExit: ((TerminalProcessExitReport) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
   private var connection: LocalServerConnection?
@@ -65,6 +74,16 @@ final class LocalServerTerminalSession {
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
   private var receivedSnapshot = false
+  private var supportsInputAcknowledgements = false
+  private var startingPaste = false
+  private var nextPasteID: UInt64 = 0
+  private var pendingPaste: (
+    id: UInt64, timeout: Task<Void, Never>, finish: (TerminalPasteAcknowledgement) -> Void
+  )?
+
+  var canTrackPaste: Bool {
+    acceptsInput && supportsInputAcknowledgements && !startingPaste && pendingPaste == nil
+  }
 
   struct Grid: Equatable {
     let columns: Int
@@ -80,7 +99,8 @@ final class LocalServerTerminalSession {
 
   lazy var memory = InMemoryTerminalSession(
     write: { [weak self] data in
-      Task { @MainActor [weak self] in
+      // Preserve the Ghostty IO mailbox order for ordinary and tagged writes.
+      DispatchQueue.main.async { [weak self] in
         guard let self, acceptsInput else { return }
         busy = true
         connection?.send(["op": "input", "data": data.base64EncodedString()])
@@ -90,14 +110,61 @@ final class LocalServerTerminalSession {
       Task { @MainActor [weak self] in
         self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows))
       }
+    },
+    trackedPaste: { [weak self] id, bytes in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, pendingPaste?.id == id, acceptsInput, let connection else { return }
+        switch connection.send(
+          ["op": "input", "data": bytes.base64EncodedString(), "inputID": String(id)],
+          rejectOversizedFrame: true
+        ) {
+        case .queued:
+          busy = true
+        case .tooLarge:
+          finishPaste(.tooLarge)
+        case .unavailable:
+          finishPaste(.outcomeUnknown)
+        }
+      }
     }
   )
+
+  func trackPaste(
+    start: (UInt64) -> Bool, onTimeout: @escaping () -> Void,
+    finish: @escaping (TerminalPasteAcknowledgement) -> Void
+  ) -> Bool {
+    guard canTrackPaste, let stream = connection else { return false }
+    startingPaste = true
+    defer { startingPaste = false }
+    nextPasteID += 1
+    let id = nextPasteID
+    guard start(id), connection === stream, acceptsInput else { return false }
+    let timeout = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(5))
+      guard !Task.isCancelled else { return }
+      // The owner can still acknowledge this write on the current stream.
+      onTimeout()
+    }
+    pendingPaste = (id, timeout, finish)
+    return true
+  }
+
+  private func finishPaste(_ acknowledgement: TerminalPasteAcknowledgement) {
+    guard let pendingPaste else { return }
+    self.pendingPaste = nil
+    pendingPaste.timeout.cancel()
+    pendingPaste.finish(acknowledgement)
+  }
 
   init(
     serverConnection: ServerConnection, terminalID: String, cwd: String?,
     environment: [String: String],
-    managedResource: ManagedResource? = nil
+    managedResource: ManagedResource? = nil,
+    paneIdentity: PaneIdentity? = nil,
+    environmentOverrides: [String: String] = [:]
   ) {
+    self.paneIdentity = paneIdentity
+    self.environmentOverrides = environmentOverrides
     self.managedResource = managedResource
     self.serverConnection = serverConnection
     self.terminalID = terminalID
@@ -247,7 +314,7 @@ final class LocalServerTerminalSession {
   }
 
   func terminate() {
-    // Managed connection teardown is an explicit service operation owned by its coordinator.
+    // A committed layout removal retires the managed connection on the server.
     guard managedResource == nil else {
       retire()
       return
@@ -331,7 +398,7 @@ final class LocalServerTerminalSession {
 
   private func connectToServer(token: UUID) async {
     do {
-      let client = try await serverConnection.openTerminalStream()
+      let (client, supportsAcknowledgements) = try await serverConnection.openTerminalStream()
       guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached,
         connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid
       else {
@@ -348,6 +415,7 @@ final class LocalServerTerminalSession {
       generation += 1
       let expectedGeneration = generation
       connection = client
+      supportsInputAcknowledgements = supportsAcknowledgements
       queryFilter = LocalServerQueryFilter()
       receivedSnapshot = false
       client.start(
@@ -375,6 +443,7 @@ final class LocalServerTerminalSession {
             statusTask = nil
             busy = true
             receivedSnapshot = false
+            finishPaste(.outcomeUnknown)
             resetSizeOwnership()
             onConnectionStatus?(reconnectingMessage)
             retryConnection()
@@ -385,7 +454,7 @@ final class LocalServerTerminalSession {
         "cols": requestedGrid.columns, "rows": requestedGrid.rows,
         "cellWidth": cellSize.width, "cellHeight": cellSize.height,
       ]
-      if serverConnection.isLocal {
+      if serverConnection.isLocal, paneIdentity == nil || managedResource != nil {
         request["scrollbackLimit"] = hostConfiguration.scrollbackLimit
         if let lines = hostConfiguration.scrollbackLimitLines {
           request["scrollbackLimitLines"] = lines
@@ -395,7 +464,21 @@ final class LocalServerTerminalSession {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
         ]
-      } else if serverConnection.isLocal {
+      } else if let paneIdentity {
+        request["hostDefaults"] = true
+        request["cwd"] = cwd
+        request["paneIdentity"] = [
+          "workspaceID": paneIdentity.workspaceID.rawValue,
+          "workspaceTabID": paneIdentity.workspaceTabID.rawValue,
+          "paneID": terminalID,
+          "paneIndex": paneIdentity.paneIndex,
+        ]
+        if recreate {
+          request["recreate"] = true
+        } else if !environmentOverrides.isEmpty {
+          request["environmentOverrides"] = environmentOverrides
+        }
+      } else if serverConnection.isLocal && !recreate {
         request["environment"] = environment.merging(hostConfiguration.environment) {
           _, configured in configured
         }
@@ -405,7 +488,6 @@ final class LocalServerTerminalSession {
         {
           request["command"] = object
         }
-        if recreate { request["recreate"] = true }
         // Like production launches, start in the home directory when the pane's directory is gone.
         var isDirectory: ObjCBool = false
         if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory),
@@ -503,6 +585,7 @@ final class LocalServerTerminalSession {
     connection = nil
     busy = !terminating && !lost
     receivedSnapshot = false
+    finishPaste(.outcomeUnknown)
     resetSizeOwnership()
   }
 
@@ -535,6 +618,12 @@ final class LocalServerTerminalSession {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
+    if type == "inputAck" || (type == "error" && event["inputID"] != nil) {
+      if let pendingPaste, event["inputID"] as? String == String(pendingPaste.id) {
+        finishPaste(type == "inputAck" ? .delivered : .outcomeUnknown)
+      }
+      return
+    }
     if type == "snapshot", let id = event["resizeSnapshotID"] as? String {
       if sizeOwner == false {
         guard let grid = presentationGrid, event["sizeOwner"] as? Bool == false,
@@ -558,15 +647,9 @@ final class LocalServerTerminalSession {
     }
     if type == "lost" {
       disconnect()
-      guard serverConnection.isLocal else {
-        lost = true
-        busy = false
-        forwardedStatus = .shellLost
-        return
-      }
-      // Like a production relaunch, replace the shell that ended with a previous server.
-      recreate = true
-      connectWhenReady()
+      if let directory = recoveryDirectory?() { cwd = directory }
+      lost = true
+      startNewShell()
       return
     }
     if type == "status", receivedSnapshot, !serverConnection.isLocal {
@@ -577,20 +660,25 @@ final class LocalServerTerminalSession {
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
     if type == "exited" {
-      // The exit policy closes or replaces this pane, so release the server's tombstone.
-      // A pane close already sent terminate.
-      if !terminating, managedResource == nil {
-        connection?.send(["op": "terminate", "terminalID": terminalID])
-      }
+      // Committed layout removal clears the ordinary terminal's exit record.
       terminating = true
+      finishPaste(.outcomeUnknown)
       if serverConnection.isLocal {
         onConnectionStatus?(nil)
       } else {
-        // Leave the ordered terminate write queued ahead of disconnect.
         disconnect()
         forwardedStatus = nil
       }
-      onExit?(Int32(event["exitCode"] as? Int ?? 0))
+      let code = Int32(event["exitCode"] as? Int ?? 0)
+      var report = TerminalProcessExitReport.statusOnly(
+        code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      if let context = event["exitContext"] as? [String: Any],
+        let rawPolicy = context["policy"] as? String,
+        let policy = TerminalLastPaneExitPolicy(rawValue: rawPolicy)
+      {
+        report.ownerContext = .init(cwd: context["cwd"] as? String, policy: policy)
+      }
+      onExit?(report)
       return
     }
     if type == "error" {
@@ -722,7 +810,12 @@ final class LocalServerTerminalSession {
       if !receivedSnapshot, !serverConnection.isLocal {
         forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
       }
+      if !receivedSnapshot {
+        supportsInputAcknowledgements =
+          supportsInputAcknowledgements && (event["inputAcknowledgements"] as? Bool == true)
+      }
       receivedSnapshot = true
+      environmentOverrides.removeAll()
       recreate = false
       retryCount = 0
       if serverConnection.isLocal {

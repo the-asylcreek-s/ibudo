@@ -320,10 +320,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(
       harness.adapter.prepareRequests.map(\.workspaceTabID), ["tab-a", "tab-a", "tab-b"])
     XCTAssertEqual(
-      harness.adapter.prepareRequests.map(\.requestedCWD),
-      [
-        "/Users/example", "/Users/example", "/Users/example",
-      ])
+      harness.adapter.prepareRequests.map(\.requestedCWD), ["/repo", "/repo", "/repo"])
     XCTAssertEqual(
       harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a")?.state, .running)
     XCTAssertEqual(

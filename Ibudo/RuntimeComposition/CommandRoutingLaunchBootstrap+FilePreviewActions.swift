@@ -96,15 +96,29 @@ extension CommandRoutingLaunchBootstrap {
         let owner = builderInputs.resolvedWorkspaceStore().workspace(
           containingPaneContentID: location.sourcePaneContentID),
         let sourceTabID = owner.workspaceTabID,
-        let source = builderInputs.runtimeReference.runtime?.refreshedTerminalLikeContext(
-          paneID: location.sourcePaneContentID, tabID: sourceTabID),
-        let target = source.resolvedTerminalContext?.contextTarget,
+        let runtime = builderInputs.runtimeReference.runtime,
         let remoteRuntime = builderInputs.runtimeStore.remoteRuntime
       else {
         return .unavailable(
           ActionUnavailable(
             reason: "Remote preview is unavailable.",
             diagnosticCode: "remote_preview_unavailable"))
+      }
+      let target: TerminalContextTarget?
+      if ToolOpenRuntime.sourcePaneID == location.sourcePaneContentID,
+        let resource = runtime.terminalRuntimeRegistry.managedSSHResource(for: location.sourcePaneContentID)
+      {
+        target = runtime.terminalRuntimeRegistry.managedSSHPreviewContext(
+          location, resource: resource, workspaceID: owner.workspaceID, tabID: sourceTabID)?.contextTarget
+      } else {
+        target = runtime.refreshedTerminalLikeContext(
+          paneID: location.sourcePaneContentID, tabID: sourceTabID)?.resolvedTerminalContext?.contextTarget
+      }
+      guard let target else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Remote preview context changed. Retry from Files.",
+            diagnosticCode: "remote_preview_stale_context"))
       }
       let liveLocations = Set(
         builderInputs.resolvedWorkspaceStore().workspaces
@@ -220,7 +234,9 @@ extension CommandRoutingLaunchBootstrap {
           context: previewContext,
           in: targetTabID
         ) {
-          switch surface.performAppendPaneContent(paneContent) {
+          switch surface.performAppendPaneContent(
+            paneContent, inSplitContaining: ToolOpenRuntime.sourcePaneID)
+          {
           case .succeeded:
             result = .created(paneContent.id)
           case .unavailable(let reason), .rejected(let reason):
@@ -232,7 +248,8 @@ extension CommandRoutingLaunchBootstrap {
       } else {
         result = store.createOrFocusLocalFilePreviewPane(
           context: previewContext,
-          in: targetTabID
+          in: targetTabID,
+          inSplitContaining: ToolOpenRuntime.sourcePaneID
         )
       }
       switch result {
@@ -325,11 +342,7 @@ extension CommandRoutingLaunchBootstrap {
     workspaceStore: WorkspaceStore
   ) {
     Task { @MainActor in
-      await runtimeStore.reconcile(
-        workspaces: workspaceStore.workspaces.map {
-          FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
-        }
-      )
+      await runtimeStore.reconcile(workspaceStore: workspaceStore)
     }
   }
 

@@ -18,7 +18,7 @@ public enum ComposerSourceLineRangeValidationError: Error, Equatable, Sendable {
   case descendingRange
 }
 
-public struct ComposerSourceLineRange: Equatable, Hashable, Sendable {
+public struct ComposerSourceLineRange: Codable, Equatable, Hashable, Sendable {
   public let startLine: Int
   public let endLine: Int
 
@@ -37,6 +37,13 @@ public struct ComposerSourceLineRange: Equatable, Hashable, Sendable {
     self.endLine = endLine
   }
 
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    try self.init(
+      startLine: values.decode(Int.self, forKey: .startLine),
+      endLine: values.decode(Int.self, forKey: .endLine))
+  }
+
   public var label: String {
     if startLine == endLine {
       return "L\(startLine)"
@@ -51,7 +58,7 @@ public enum ComposerSourceCommentValidationError: Error, Equatable, Sendable {
   case invalidSource
 }
 
-public struct ComposerDiffProvenance: Equatable, Sendable {
+public struct ComposerDiffProvenance: Codable, Equatable, Sendable {
   public let sourceKey: String
   public let anchor: DiffSelectionAnchor
   public let selectedTextDigest: String
@@ -72,11 +79,49 @@ public struct ComposerDiffProvenance: Equatable, Sendable {
   }
 }
 
+public enum ComposerSourceLocation: Equatable, Sendable {
+  case local(LocalFileLocation)
+  case ownerFile(LocalFileLocation)
+  case remote(RemoteFileLocation)
+
+  public init(capturing location: FilePreviewLocation) {
+    switch location {
+    case .local(let file): self = .ownerFile(file)
+    case .remote(let file): self = .remote(file)
+    }
+  }
+
+  public var local: LocalFileLocation? {
+    guard case .local(let file) = self else { return nil }
+    return file
+  }
+
+  public var ownerFile: LocalFileLocation? {
+    guard case .ownerFile(let file) = self else { return nil }
+    return file
+  }
+
+  public var remote: RemoteFileLocation? { previewLocation.remote }
+  public var path: String { previewLocation.path }
+  public var rootPath: String? { previewLocation.rootPath }
+
+  public var previewLocation: FilePreviewLocation {
+    switch self {
+    case .local(let file), .ownerFile(let file): .local(file)
+    case .remote(let file): .remote(file)
+    }
+  }
+
+  public func matchesPreview(_ location: FilePreviewLocation) -> Bool {
+    previewLocation.matchesSameFile(location)
+  }
+}
+
 public struct ComposerSourceComment: Equatable, Sendable {
   public static let selectedTextUTF8ByteLimit = 65_536
 
   public let id: ComposerSourceCommentID
-  public let location: FilePreviewLocation
+  public let location: ComposerSourceLocation
   public let remoteTarget: TerminalContextTarget?
   public let lineRange: ComposerSourceLineRange
   public let selectedText: String
@@ -87,16 +132,17 @@ public struct ComposerSourceComment: Equatable, Sendable {
 
   public init(
     id: ComposerSourceCommentID,
-    location: FilePreviewLocation,
+    location: ComposerSourceLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
+    selectedTextWasTruncated: Bool = false,
     commentText: String,
     diffSide: DiffLineSide? = nil,
     diffProvenance: ComposerDiffProvenance? = nil,
     remoteTarget: TerminalContextTarget? = nil
   ) throws {
     switch location {
-    case .local:
+    case .local, .ownerFile:
       guard remoteTarget == nil else { throw ComposerSourceCommentValidationError.invalidSource }
     case .remote(let remote):
       guard let remoteTarget, remoteTarget.locality == .remote,
@@ -110,7 +156,8 @@ public struct ComposerSourceComment: Equatable, Sendable {
         }
       } else {
         guard let context = diffProvenance?.changesContext,
-          context.repositoryID == GitRepositoryID(root: remote.rootPath, endpoint: .ssh(remote.launchIdentity)),
+          context.repositoryID
+            == GitRepositoryID(root: remote.rootPath, endpoint: .ssh(remote.launchIdentity)),
           context.sourcePaneContentID == remote.sourcePaneContentID
         else { throw ComposerSourceCommentValidationError.invalidSource }
       }
@@ -123,7 +170,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
       location: location,
       lineRange: lineRange,
       selectedText: selectedTextCapture.text,
-      selectedTextWasTruncated: selectedTextCapture.wasTruncated,
+      capturedTruncation: selectedTextWasTruncated || selectedTextCapture.wasTruncated,
       commentText: validatedCommentText,
       diffSide: diffSide,
       diffProvenance: diffProvenance,
@@ -136,9 +183,23 @@ public struct ComposerSourceComment: Equatable, Sendable {
     lineRange: ComposerSourceLineRange, selectedText: String, commentText: String,
     diffSide: DiffLineSide? = nil, diffProvenance: ComposerDiffProvenance? = nil
   ) throws {
-    try self.init(id: id, location: .local(location), lineRange: lineRange,
+    try self.init(
+      id: id, location: .local(location), lineRange: lineRange,
       selectedText: selectedText, commentText: commentText, diffSide: diffSide,
       diffProvenance: diffProvenance)
+  }
+
+  public func matchesLiveRemoteTarget(_ live: TerminalContextTarget?) -> Bool {
+    if remoteTarget == live { return true }
+    guard let captured = remoteTarget, let live, live.locality == .remote,
+      live.remoteConnectionGeneration != nil,
+      let sessionID = captured.remoteCapabilitySessionID, !sessionID.isEmpty
+    else { return false }
+    // Managed SSH viewers assign their own capability generation to the same owner helper.
+    return live.remoteCapabilitySessionID == sessionID
+      && live.paneContentID == captured.paneContentID && live.path == captured.path
+      && live.cwdSource == captured.cwdSource && live.remoteSession == captured.remoteSession
+      && live.remoteTool == captured.remoteTool && live.registrationGeneration == captured.registrationGeneration
   }
 
   public func updatingCommentText(_ commentText: String) throws -> ComposerSourceComment {
@@ -147,7 +208,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
       location: location,
       lineRange: lineRange,
       selectedText: selectedText,
-      selectedTextWasTruncated: selectedTextWasTruncated,
+      capturedTruncation: selectedTextWasTruncated,
       commentText: try Self.validatedCommentText(commentText),
       diffSide: diffSide,
       diffProvenance: diffProvenance,
@@ -157,10 +218,10 @@ public struct ComposerSourceComment: Equatable, Sendable {
 
   private init(
     id: ComposerSourceCommentID,
-    location: FilePreviewLocation,
+    location: ComposerSourceLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
-    selectedTextWasTruncated: Bool,
+    capturedTruncation: Bool,
     commentText: String,
     diffSide: DiffLineSide?,
     diffProvenance: ComposerDiffProvenance?,
@@ -171,7 +232,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     self.remoteTarget = remoteTarget
     self.lineRange = lineRange
     self.selectedText = selectedText
-    self.selectedTextWasTruncated = selectedTextWasTruncated
+    self.selectedTextWasTruncated = capturedTruncation
     self.commentText = commentText
     self.diffSide = diffSide
     self.diffProvenance = diffProvenance
@@ -185,7 +246,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
     displayPath(for: .local(location))
   }
 
-  public static func displayPath(for location: FilePreviewLocation) -> String {
+  public static func displayPath(for location: ComposerSourceLocation) -> String {
     guard let rootPath = location.rootPath,
       rootPath == "/" || location.path == rootPath || location.path.hasPrefix(rootPath + "/")
     else {

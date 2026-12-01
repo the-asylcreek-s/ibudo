@@ -65,6 +65,8 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
         ]))
     let source = try #require(rows.first { $0.subtitle == "Remote · /work/src" })
     #expect(source.title == "one.txt")
+    #expect(source.kind == .file)
+    #expect(source.typeLabel == "File")
     #expect(source.primaryAction.title == "Open in nvim - Current Window")
     #expect(source.primaryAction.payload?["remote_path"] == .string("/work/src/one.txt"))
     #expect(
@@ -76,6 +78,34 @@ struct RemoteToolRootSearchSourceSwiftPMTests {
     for term in ["remote", "neovim", "nvim", "/work/src/one.txt"] {
       #expect(source.searchableHaystack.contains(term))
     }
+  }
+
+  @Test func fileResultsReplaceMatchingBuffersIncludingPrivateAlias() {
+    let context = context(
+      targets: [],
+      files: [
+        "/private/tmp/repo/notes.txt", "/tmp/repo/other-notes.txt", "/elsewhere/notes.txt",
+      ])
+    let buffers = RemoteToolRootSearchSource().rows(context: context)
+    let files = ["/tmp/repo/notes.txt", "/tmp/repo/other-notes.txt"].map { path in
+      RootSearchRow(
+        id: path, kind: .file, title: (path as NSString).lastPathComponent,
+        subtitle: path, category: "Files", typeLabel: "File", actionID: nil, shortcutLabel: nil,
+        primaryAction: RootSearchAction(
+          title: "Open Preview", actionID: "file_preview.open", payload: ["path": .string(path)],
+          enabled: true),
+        secondaryActions: [])
+    }
+    let rows = RootSearchEngine().search(
+      "notes", rows: buffers + files, usage: [:], context: context, limit: 10
+    ).sections.flatMap(\.rows)
+    #expect(
+      Set(rows.map(\.id))
+        == Set(
+          files.map(\.id)
+            + buffers.filter {
+              $0.subtitle == "Remote · /elsewhere"
+            }.map(\.id)))
   }
 
   @Test func bufferUsageSurvivesReconnectAndIsolatesHosts() throws {

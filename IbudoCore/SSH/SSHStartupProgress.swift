@@ -2,14 +2,20 @@ import Foundation
 
 public enum SSHStartupStage: Int, Sendable, Equatable, CaseIterable {
   case connecting
+  case startingSSH
+  case authenticating
+  case connected
   case checkingEnvironment
   case installingIntegration
   case startingServices
   case enablingDirectoryTracking
+  case helperReady
 }
 
 public enum SSHStartupFailure: Sendable, Equatable {
   case connectionFailed
+  /// The owning server restarted, which ended a session that had been running.
+  case connectionLost
   case connectionEnded
   case connectionCancelled
   case remoteServicesUnavailable(SSHRemoteCapabilityDiagnostic?)
@@ -32,6 +38,9 @@ public enum SSHToolIntegrationStatus: Sendable, Equatable {
 }
 
 public enum SSHStartupEvent: Sendable, Equatable {
+  case startingSSH
+  case authenticating
+  case connected
   case checkingEnvironment
   case environmentChecked
   case installingIntegration
@@ -56,6 +65,10 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public private(set) var phase: SSHStartupPhase = .running(.connecting)
   public private(set) var completedStages: [SSHStartupStage] = []
   public private(set) var hasReportedDirectory = false
+  public private(set) var isManaged = false
+  public private(set) var canReconnect = false
+  public private(set) var serverError: String?
+  public private(set) var managedMilestones: [ServerSSHConnectionSnapshot.StartupMilestone] = []
   public private(set) var toolIntegrationStatus: SSHToolIntegrationStatus?
 
   public init(
@@ -68,6 +81,45 @@ public struct SSHStartupProgress: Sendable, Equatable {
     self.processGeneration = processGeneration
     self.capabilityGeneration = capabilityGeneration
     self.startedAt = startedAt
+  }
+
+  public init(
+    paneContentID: PaneContentID, managed snapshot: ServerSSHConnectionSnapshot
+  ) {
+    self.init(
+      paneContentID: paneContentID, processGeneration: SSHProcessGeneration(managed: snapshot.resource),
+      capabilityGeneration: snapshot.helper.flatMap { UUID(uuidString: $0.sessionID) }
+        .map { SSHCapabilityConnectionGeneration(id: $0) },
+      startedAt: .distantPast)
+    isManaged = true
+    hasReportedDirectory = snapshot.helper?.cwd?.path != nil
+    managedMilestones = snapshot.startupMilestones ?? []
+    canReconnect = snapshot.isDown && !snapshot.exitedCleanly
+    serverError = snapshot.error
+    switch snapshot.state {
+    case .accepted, .starting: phase = .running(.connecting)
+    case .authenticating: phase = .running(.authenticating)
+    case .connected:
+      switch snapshot.helper?.state {
+      case "ready": phase = .ready
+      case nil, "bootstrapping": phase = .running(.startingServices)
+      default: phase = .stopped(.remoteServicesDegraded(nil))
+      }
+    case .failed: phase = .stopped(.connectionFailed)
+    case .lost: phase = .stopped(.connectionLost)
+    case .disconnecting, .disconnected: phase = .stopped(.connectionEnded)
+    }
+    completedStages = managedMilestones.dropLast().map(Self.stage(for:))
+  }
+
+  private static func stage(for milestone: ServerSSHConnectionSnapshot.StartupMilestone) -> SSHStartupStage {
+    switch milestone {
+    case .connecting: .connecting
+    case .authenticating: .authenticating
+    case .helperStarting: .startingServices
+    case .helperReady: .helperReady
+    case .connected: .connected
+    }
   }
 
   public var isRunning: Bool {
@@ -103,13 +155,15 @@ public struct SSHStartupProgress: Sendable, Equatable {
       self.capabilityGeneration == capabilityGeneration
     else { return }
     switch phase {
-    case .stopped(.connectionFailed), .stopped(.connectionEnded), .stopped(.connectionCancelled):
+    case .stopped(.connectionFailed), .stopped(.connectionLost), .stopped(.connectionEnded),
+      .stopped(.connectionCancelled):
       return
     default: break
     }
     if case .stopped = phase {
       if case .stopped(let reason) = event,
-        reason == .connectionFailed || reason == .connectionEnded || reason == .connectionCancelled
+        reason == .connectionFailed || reason == .connectionLost || reason == .connectionEnded
+          || reason == .connectionCancelled
       {
         phase = .stopped(reason)
         settledAt = settledAt ?? now
@@ -117,6 +171,13 @@ public struct SSHStartupProgress: Sendable, Equatable {
       return
     }
     switch event {
+    case .startingSSH:
+      advance(to: .startingSSH)
+    case .authenticating:
+      advance(to: .authenticating)
+    case .connected:
+      complete(.connecting)
+      advance(to: .connected)
     case .checkingEnvironment:
       advance(to: .checkingEnvironment)
     case .environmentChecked:

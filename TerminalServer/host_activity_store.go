@@ -15,7 +15,7 @@ import (
 const hostActivityPendingLimit = 256
 
 // Server producers use this API. Direct GUI writes use the separate typed RPCs.
-// Summaries use operation labels and bounded display context, never commands or output.
+// Notifications are the only events with caller-supplied display text.
 type hostActivityEvent struct {
 	ID             string
 	OperationID    string
@@ -24,6 +24,8 @@ type hostActivityEvent struct {
 	Severity       string
 	Status         string
 	DiagnosticCode string
+	Summary        string
+	Message        string
 	OccurredAt     time.Time
 	DurationMS     *int64
 	Metadata       map[string]any
@@ -38,15 +40,16 @@ type hostActivityHealth struct {
 }
 
 type hostActivity struct {
-	storage      *hostStorage
-	identity     hostIdentity
-	mu           sync.Mutex
-	pending      []hostActivityEvent
-	failureCount uint64
-	lastCode     string
-	dropped      uint64
-	retryTimer   *time.Timer
-	retryAttempt int
+	storage               *hostStorage
+	identity              hostIdentity
+	mu                    sync.Mutex
+	pending               []hostActivityEvent
+	failureCount          uint64
+	lastCode              string
+	dropped               uint64
+	retryTimer            *time.Timer
+	retryAttempt          int
+	notificationCommitted func()
 }
 
 func newHostActivity(storage *hostStorage, identity hostIdentity) *hostActivity {
@@ -62,6 +65,7 @@ func (a *hostActivity) health() hostActivityHealth {
 var errActivityConflict = errors.New("activity_conflict")
 var errActivityInvalid = errors.New("activity_invalid")
 var activityCode = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,192}$`)
+var activityTmuxPaneID = regexp.MustCompile(`^%[0-9]{1,10}$`)
 
 func (a *hostActivity) recordFailure(err error) {
 	a.failureCount++
@@ -202,7 +206,19 @@ func sanitizeHostActivityEvent(event hostActivityEvent) (hostActivityEvent, erro
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = time.Now()
 	}
+	paneID := event.Context.PaneID
 	event.Context = safeHostActivityContext(event.Context)
+	if event.EventType == terminalNotificationEvent {
+		if paneID == nil || !validTerminalID(*paneID) {
+			return event, errActivityInvalid
+		}
+		// Terminal IDs are opaque; apply display sanitization only to display fields.
+		event.Context.PaneID, event.Context.ScopeID = paneID, paneID
+		event.Summary = activityDisplayText(event.Summary)
+		event.Message = boundedActivityDisplayText(event.Message, 2048)
+	} else {
+		event.Summary, event.Message = "", ""
+	}
 	event.Metadata = safeHostActivityMetadata(event.Metadata)
 	event.Metadata["operation_id"] = event.OperationID
 	return event, nil
@@ -228,6 +244,10 @@ func safeHostActivityMetadata(input map[string]any) map[string]any {
 			if text, ok := value.(string); ok && activityCode.MatchString(text) {
 				output[key] = text
 			}
+		case "tmux_pane_id":
+			if text, ok := value.(string); ok && activityTmuxPaneID.MatchString(text) {
+				output[key] = text
+			}
 		case "exit_code", "signal", "bytes", "byte_count", "file_count", "count", "limit", "duration_ms", "http_status":
 			switch number := value.(type) {
 			case int:
@@ -239,7 +259,7 @@ func safeHostActivityMetadata(input map[string]any) map[string]any {
 					output[key] = number
 				}
 			}
-		case "did_start", "dispatched", "cancelled", "timed_out", "uncertain":
+		case "did_start", "dispatched", "cancelled", "timed_out", "uncertain", "active":
 			if flag, ok := value.(bool); ok {
 				output[key] = flag
 			}
@@ -317,6 +337,7 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 		return marshalErr
 	}
 	summary := hostActivitySummary(event)
+	message := activityText(event.Message)
 	if err == nil {
 		m := existing.Metadata
 		if m["producer_kind"] != "server" || m["owning_server"] != a.identity.ServerID || m["epoch"] != a.identity.Epoch || m["producer_instance"] != a.identity.Epoch || m["operation_id"] != event.OperationID || existing.Category != event.Category {
@@ -332,14 +353,21 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 			if existing.DiagnosticCode != nil {
 				code = *existing.DiagnosticCode
 			}
+			if event.EventType == terminalNotificationEvent && (existing.Summary != summary || !reflect.DeepEqual(existing.Message, message)) {
+				return errActivityConflict
+			}
 			if existing.EventType == event.EventType && existing.Severity == event.Severity && existing.Status == event.Status && code == event.DiagnosticCode && string(encoded) == string(raw) && reflect.DeepEqual(existing.DurationMS, event.DurationMS) && reflect.DeepEqual(existing.Context, event.Context) {
 				return nil
 			}
 			return errActivityConflict
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE activity_events SET event_type=?,severity=?,status=?,summary=?,diagnostic_code=?,duration_ms=?,metadata=?,pane_id=?,pane_index_at_creation=?,pane_kind=?,pane_title=?,cwd=?,repo_path=?,host_alias=?,remote_context=?,scope_type=?,scope_id=? WHERE id=?`, event.EventType, event.Severity, event.Status, summary, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID, event.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE activity_events SET event_type=?,severity=?,status=?,summary=?,message=?,diagnostic_code=?,duration_ms=?,metadata=?,pane_id=?,pane_index_at_creation=?,pane_kind=?,pane_title=?,cwd=?,repo_path=?,host_alias=?,remote_context=?,scope_type=?,scope_id=? WHERE id=?`, event.EventType, event.Severity, event.Status, summary, message, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID, event.ID)
 	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,diagnostic_code,duration_ms,attention_state,metadata,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id) VALUES(?,?,?,?,?,?,?,?,?,'none',?,?,?,?,?,?,?,?,?,?,?)`, event.ID, activityTimestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID)
+		attention := "none"
+		if event.EventType == terminalNotificationEvent {
+			attention = "unread"
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,message,diagnostic_code,duration_ms,attention_state,metadata,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, event.ID, activityTimestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, message, activityNullable(event.DiagnosticCode), event.DurationMS, attention, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID)
 		if err == nil {
 			err = pruneHostActivity(ctx, tx, time.Now())
 		}
@@ -347,7 +375,13 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if event.EventType == terminalNotificationEvent && a.notificationCommitted != nil {
+		a.notificationCommitted()
+	}
+	return nil
 }
 
 func activityNullable(value string) any {

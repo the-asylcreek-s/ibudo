@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public struct ComposerDiffSelection: Equatable, Sendable {
-  public let location: FilePreviewLocation
+  public let location: ComposerSourceLocation
   public let lineRange: ComposerSourceLineRange
   public let side: DiffLineSide
   public let selectedText: String
@@ -75,14 +75,14 @@ public struct ComposerDiffSelection: Equatable, Sendable {
   static func location(
     path: String, repoRoot: String, repositoryID: GitRepositoryID?,
     remoteTarget: TerminalContextTarget?
-  ) -> FilePreviewLocation? {
+  ) -> ComposerSourceLocation? {
     guard repositoryID == nil || repositoryID?.root == repoRoot,
       let path = RepositoryRelativePath(rawValue: path)?.rawValue else { return nil }
     switch repositoryID?.endpoint ?? .local {
     case .local:
       guard remoteTarget == nil, let local = try? LocalFileLocation(path: path, rootPath: repoRoot)
       else { return nil }
-      return .local(local)
+      return .ownerFile(local)
     case .ssh(let launch):
       guard let target = remoteTarget, target.locality == .remote,
         target.remoteConnectionGeneration != nil, target.remoteCapabilitySessionID != nil,

@@ -102,7 +102,8 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       let comments = try XCTUnwrap(retained.provider.commentSession(context, initial.files[0], 3))
       XCTAssertNotNil(comments.source.project(comment))
       XCTAssertFalse(comments.canMutate)
-      XCTAssertEqual(comments.mutate(.remove(comment.id)), .stalePreview)
+      let removal = await comments.mutate(.remove(comment.id))
+      XCTAssertEqual(removal, .stalePreview)
       XCTAssertEqual(retained.sourceComments, [comment])
     }
     XCTAssertEqual(mutations, 0)

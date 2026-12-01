@@ -26,6 +26,7 @@ final class RemoteFilePreviewRuntime {
   private let contentLoader: RemoteFilePreviewContentLoader
   private let capture: Capture
   private let restoredShellTarget: @MainActor (RemoteFileLocation) -> TerminalContextTarget?
+  private let isPreviewVisible: @MainActor (FilePreviewRequestIdentity) -> Bool
   private let recoveryCandidates: @MainActor (RemoteFileLocation) -> [RecoveryCandidate]
 
   init(
@@ -33,6 +34,7 @@ final class RemoteFilePreviewRuntime {
     restoredShellTarget: @escaping @MainActor (RemoteFileLocation) -> TerminalContextTarget?,
     recoveryCandidates: @escaping @MainActor (RemoteFileLocation) -> [RecoveryCandidate] = { _ in []
     },
+    isPreviewVisible: @escaping @MainActor (FilePreviewRequestIdentity) -> Bool = { _ in true },
     limits: LocalFilePreviewLimits = LocalFilePreviewLimits(),
     cacheRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent(
       "IbudoRemotePreviews")
@@ -41,11 +43,19 @@ final class RemoteFilePreviewRuntime {
     self.capture = capture
     self.restoredShellTarget = restoredShellTarget
     self.recoveryCandidates = recoveryCandidates
+    self.isPreviewVisible = isPreviewVisible
   }
 
   func capture(_ location: RemoteFileLocation, target: TerminalContextTarget) throws {
-    guard readers[location] == nil else { return }
+    guard !isCurrent(location) else { return }
     readers[location] = (target, try capture(location, target))
+  }
+
+  func bindComment(_ location: RemoteFileLocation, target: TerminalContextTarget) throws {
+    if commentTarget(for: location) == target { return }
+    let binding = try capture(location, target)
+    guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
+    readers[location] = (target, binding)
   }
 
   func retainLocations(_ locations: Set<RemoteFileLocation>) {
@@ -143,6 +153,13 @@ final class RemoteFilePreviewRuntime {
           reader: binding.readerForLoad?(request) ?? binding.reader, isCurrent: binding.isCurrent))
       return result(request, resolution: resolution, byteCount: byteCount, content: content)
     } catch {
+      if error as? SSHRemoteFilesError == .staleContext,
+        isCurrent(location), !isPreviewVisible(request.identity)
+      {
+        var interrupted = result(request, resolution: .remoteUnavailable)
+        interrupted.interrupted = true
+        return interrupted
+      }
       let resolution: FilePreviewResolution
       switch error as? SSHRemoteFilesError {
       case .unavailable, .staleContext, .cancelled: resolution = .remoteUnavailable

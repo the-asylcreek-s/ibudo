@@ -1,9 +1,12 @@
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import XCTest
 
+@testable import IbudoAppShell
 @testable import IbudoTerminalRuntime
 
 @MainActor
@@ -109,6 +112,145 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     XCTAssertNil(try sshContext(first.store, paneID: first.pane.id).reportedRemoteCWD)
     XCTAssertEqual(actionContextRefreshes, 1)
     XCTAssertEqual(sshProjectionRefreshes, 1)
+  }
+
+  func testSSHFilesGitAndPaletteUseNeovimDirectory() async throws {
+    let client = ServerServiceClient(transport: FilesOwnerFixture(replies: []))
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .server(ServerFilesService(client: client)), configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+    let pane = try replaceSelectedPaneWithSSH(in: runtime, host: "first.example").pane
+    let authority = try authoritativeBinding(for: pane.id)
+    let registry = runtime.terminalRuntimeRegistry
+    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane.id)
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    let binding = SSHRemoteCWDProcessBinding(
+      processGeneration: process.generation, channel: authority.binding.channel,
+      launchIdentity: authority.binding.launchIdentity, capabilityEnvironment: [:],
+      managedResource: resource)
+    registry.sshRemoteCWDBindings[pane.id] = binding
+    registry.sshRemoteCapabilityGenerations[pane.id] = authority.capabilityGeneration
+    registry.applySSHRemoteCapabilitySnapshot(authority.ready)
+
+    func report(_ root: String, revision: UInt64) throws {
+      let cwd = try cwdSnapshot(
+        paneContentID: pane.id, binding: binding, capabilityGeneration: authority.capabilityGeneration,
+        sessionID: authority.sessionID, path: root)
+      registry.applySSHRemoteCWDSnapshot(
+        transition(
+          paneContentID: pane.id, binding: binding, capabilityGeneration: authority.capabilityGeneration,
+          sessionID: authority.sessionID, revision: revision, snapshot: cwd),
+        paneContentID: pane.id, binding: binding, generation: authority.capabilityGeneration)
+    }
+    try report("/srv/first", revision: 1)
+    let address = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: authority.sessionID, paneContentID: pane.id.rawValue,
+      connectionGeneration: "generation")
+    func publishNvim(cwd: String, revision: UInt64) {
+      let registration = RemoteToolRegistration(
+        address: RemoteToolContextAddress(
+          session: address, toolKind: .nvim, toolInstanceID: "nvim", toolGeneration: 1),
+        registrationID: "registered-nvim", registrationGeneration: 1, capabilityID: "capability",
+        cwd: cwd, capabilities: ["nvim.open"], buffers: [cwd + "/notes.txt"])
+      registry.applyRemoteToolSnapshot(
+        RemoteToolProviderSnapshot(
+          address: address, revision: revision, registrations: [registration], receivedAt: Date()),
+        revision: revision, for: pane.id, generation: authority.capabilityGeneration)
+    }
+    let firstRead = expectation(description: "SSH search arrived at first nvim CWD")
+    firstRead.assertForOverFulfill = false
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    let sessionID = authority.sessionID
+    registry.bindManagedSSHFilesRequest { owner, session, payload in
+      XCTAssertEqual(owner, resource)
+      XCTAssertEqual(session, sessionID)
+      let request = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: String])
+      if request["method"] == "fs.list" {
+        return RemoteCapabilityFrame(
+          protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "list"), sequence: 1,
+          messageKind: .response, payload: Data(#"{"entries":[]}"#.utf8))
+      }
+      XCTAssertEqual(request["method"], "fs.search")
+      XCTAssertEqual(request["query"], "notes.txt")
+      let root = try XCTUnwrap(request["root"])
+      XCTAssertEqual(request["path"], root)
+      if root == "/nvim/first" {
+        firstRead.fulfill()
+        for await _ in gate.stream {}
+      }
+      let data = try JSONSerialization.data(
+        withJSONObject: ["paths": [root + "/notes.txt"], "limited": root == "/nvim/second"])
+      return RemoteCapabilityFrame(
+        protocolVersion: 1, channel: .filesystem, requestID: .init(rawValue: "search"), sequence: 1,
+        messageKind: .response, payload: data)
+    }
+    let palette = runtime.commandPaletteController
+    palette.open(context: runtime.currentActionContextSnapshot())
+    palette.updateQuery("notes.txt")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/first/notes.txt"])
+    try report("/srv/second", revision: 2)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.flatRows.map(\.subtitle), ["/srv/second/notes.txt"])
+
+    publishNvim(cwd: "/nvim/first", revision: 1)
+    XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
+    await fulfillment(of: [firstRead], timeout: 2)
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Searching…")
+    publishNvim(cwd: "/nvim/second", revision: 2)
+    gate.continuation.finish()
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.results.sections.map(\.title), ["Files"])
+    XCTAssertEqual(
+      palette.renderModel.feedback, "Index limited in /nvim/second. Some files were not searched.")
+    let gitService = ServerSSHService(client: client)
+    registry.bindManagedSSHGitTransport { resource, sessionID, receipt in
+      ServerSSHGitTransport(
+        service: gitService, connection: .init(resource: resource, sessionID: sessionID), receipt: receipt)
+    }
+    let context = runtime.currentActionContextSnapshot()
+    let workspaceID = try XCTUnwrap(context.workspace?.id)
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let gitTarget = runtime.gitFocusedRepoRuntimeStore.target(
+      from: context, workspaceID: workspaceID, workspaceTabID: tabID)
+    XCTAssertEqual(gitTarget?.localCWD, "/nvim/second")
+    XCTAssertEqual(gitTarget?.cwdSource, .nvimPlugin)
+
+    _ = runtime.selectedWorkspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    let root = runtime.fileTreePanelPresentation().state.rootContext
+    XCTAssertEqual(root?.rootPath, "/nvim/second")
+    XCTAssertEqual(root?.isRemote, true)
+
+    let row = try XCTUnwrap(palette.flatRows.first)
+    let path = "/nvim/second/notes.txt"
+    XCTAssertEqual(palette.flatRows.map(\.title), ["notes.txt"])
+    XCTAssertEqual(row.subtitle, path)
+    XCTAssertEqual(row.primaryAction.title, "Open Preview")
+    XCTAssertEqual(
+      row.secondaryActions.map(\.title),
+      ["Open in nvim - Current Window", "Open in nvim - Vertical Split"])
+    for (action, mode) in zip(row.secondaryActions, [RemoteNvimOpenMode.currentWindow, .verticalSplit]) {
+      XCTAssertEqual(action.actionID, RemoteToolActions.openNvim)
+      XCTAssertEqual(action.payload?["registration_id"], .string("registered-nvim"))
+      XCTAssertEqual(action.payload?["remote_path"], .string(path))
+      XCTAssertEqual(action.payload?["open_mode"], .string(mode.rawValue))
+    }
+    var openedPreview: RemoteFileLocation?
+    runtime.openToolSSHPreview = { location, _ in
+      openedPreview = location
+      return .succeeded
+    }
+    palette.runSelected()
+    XCTAssertEqual(openedPreview?.path, path)
+    XCTAssertEqual(openedPreview?.rootPath, "/nvim/second")
+    XCTAssertEqual(openedPreview?.sourcePaneContentID, pane.id)
   }
 
   private func replaceSelectedPaneWithSSH(

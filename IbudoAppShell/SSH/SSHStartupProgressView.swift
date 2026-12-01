@@ -5,24 +5,26 @@ import SwiftUI
 public struct SSHStartupProgressView: View {
   private let progress: SSHStartupProgress?
   private let profileLabel: String
+  private let awaitingBinding: Bool
   private let reconnect: @MainActor () async -> Bool
   @State private var detailsExpanded = false
   @State private var openingConnection = false
   @State private var reconnectFailed = false
 
   public init(
-    progress: SSHStartupProgress?, profileLabel: String,
+    progress: SSHStartupProgress?, profileLabel: String, awaitingBinding: Bool = false,
     reconnect: @escaping @MainActor () async -> Bool
   ) {
     self.progress = progress
     self.profileLabel = profileLabel
+    self.awaitingBinding = awaitingBinding
     self.reconnect = reconnect
   }
 
   public var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
-        if progress?.isRunning == true {
+        if openingConnection || awaitingBinding || progress?.isRunning == true {
           ProgressView().controlSize(.mini).frame(width: 12, height: 12)
         } else {
           Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
@@ -30,7 +32,7 @@ public struct SSHStartupProgressView: View {
         }
         Text(title).lineLimit(1).help(title)
         Spacer(minLength: 4)
-        if let progress {
+        if let progress, !progress.isManaged, !openingConnection {
           if progress.settledAt == nil {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
               elapsed(progress, at: timeline.date)
@@ -52,7 +54,10 @@ public struct SSHStartupProgressView: View {
             Label(status.title, systemImage: status.symbol).foregroundStyle(.secondary)
           }
           Text(guidance).fixedSize(horizontal: false, vertical: true)
-          if !connectionIsOver {
+          if let error = progress?.serverError {
+            Text(error).foregroundStyle(.secondary)
+          }
+          if let progress, !progress.isManaged, !connectionIsOver {
             HStack(spacing: 8) {
               reconnectButton
               Text("Replaces this terminal with a fresh connection.")
@@ -78,8 +83,10 @@ public struct SSHStartupProgressView: View {
 
   /// The SSH process itself is gone, so Reconnect is the next step rather than a detail.
   private var connectionIsOver: Bool {
-    switch progress?.phase {
-    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionCancelled): true
+    if let progress, progress.isManaged { return progress.canReconnect }
+    return switch progress?.phase {
+    case .stopped(.connectionEnded), .stopped(.connectionFailed), .stopped(.connectionLost),
+      .stopped(.connectionCancelled): true
     default: false
     }
   }
@@ -94,15 +101,16 @@ public struct SSHStartupProgressView: View {
       }
     }
     .disabled(openingConnection)
-    .help("Close this terminal and open a fresh connection to this saved profile.")
+    .help("Reconnect this SSH pane to its saved profile.")
   }
 
   private var title: String {
+    if awaitingBinding || (openingConnection && progress?.isManaged != true) { return "Connecting to \(profileLabel)…" }
     guard let progress else { return "Connection not started" }
     switch progress.phase {
     case .running(.connecting): return "Connecting to \(profileLabel)…"
     case .running(let stage): return stage.title
-    case .ready: return "Ready"
+    case .ready: return progress.isManaged ? "Connected" : "Ready"
     case .directoryTrackingInactive:
       return progress.hasReportedDirectory
         ? "Directory tracking is unavailable" : "Directory tracking hasn’t started"
@@ -117,6 +125,8 @@ public struct SSHStartupProgressView: View {
       "No current directory report is available. Check the terminal for prompts that may need attention."
     case .stopped(.connectionFailed):
       "SSH could not start. Review the connection settings and terminal output."
+    case .stopped(.connectionLost):
+      "The Ibudo server restarted and this SSH session ended."
     case .stopped(.connectionEnded), .stopped(.connectionCancelled):
       "This SSH connection has ended."
     case .stopped:
@@ -142,9 +152,13 @@ extension SSHStartupStage {
   fileprivate var title: String {
     switch self {
     case .connecting: "Connecting…"
+    case .startingSSH: "Starting SSH…"
+    case .authenticating: "Authenticating SSH…"
+    case .connected: "SSH connected"
     case .checkingEnvironment: "Checking remote environment…"
     case .installingIntegration: "Installing/updating Ibudo integration…"
     case .startingServices: "Starting remote services…"
+    case .helperReady: "Remote helper ready"
     case .enablingDirectoryTracking: "Enabling directory tracking…"
     }
   }
@@ -152,9 +166,13 @@ extension SSHStartupStage {
   fileprivate var completedTitle: String {
     switch self {
     case .connecting: "Remote connection established"
+    case .startingSSH: "SSH started"
+    case .authenticating: "SSH authenticated"
+    case .connected: "SSH connected"
     case .checkingEnvironment: "Remote environment checked"
     case .installingIntegration: "Shell integration ready"
     case .startingServices: "Remote services started"
+    case .helperReady: "Remote helper ready"
     case .enablingDirectoryTracking: "Directory tracking enabled"
     }
   }
@@ -164,6 +182,7 @@ extension SSHStartupFailure {
   fileprivate var title: String {
     switch self {
     case .connectionFailed: "Connection failed"
+    case .connectionLost: "Connection lost"
     case .connectionEnded: "Connection ended"
     case .connectionCancelled: "Connection cancelled"
     case .remoteServicesUnavailable(.deadline), .remoteServicesDegraded(.deadline):

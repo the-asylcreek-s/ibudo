@@ -292,6 +292,55 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     XCTAssertEqual(fromSecond?.value, secondMetadata)
   }
 
+  func testForwardedDiffCommentCapturesAndRevealsThroughOwnerGit() async throws {
+    let fixture = try await makeLocalGitFixture(viewerFile: "owner.txt")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    let tabID: WorkspaceTabID = "tab-a"
+    try await waitUntil {
+      git.store.model(for: tabID)?.state.resolvedContext?.snapshot?.workingTree.changedFiles
+        .contains { $0.path == "owner.txt" } == true
+    }
+    let repo = try XCTUnwrap(git.store.model(for: tabID)?.state.resolvedContext)
+    let sidebar = git.store.sidebarDiffProvider
+    let path = try XCTUnwrap(RepositoryRelativePath(rawValue: "owner.txt"))
+    let file = try await sidebar.file(repo, path, .unstaged)
+    let line = try XCTUnwrap(file.hunks?.flatMap(\.lines).first { $0.kind == .addition })
+    let anchor = DiffSelectionAnchor(
+      start: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: 0),
+      end: .init(fileID: file.fileID, lineID: line.lineID, side: .new, offset: line.content.utf16.count))
+    let session = try XCTUnwrap(sidebar.commentSession(repo, file, 3))
+    let added = await session.mutate(.add(anchor, "Review owner diff"))
+    XCTAssertEqual(added, .updated)
+    let ownerComments = await fixture.remote.composerAdds
+    let comment = try XCTUnwrap(ownerComments.first).sourceComment()
+    XCTAssertEqual(comment.location, .ownerFile(try LocalFileLocation(path: "/repo/owner.txt", rootPath: "/repo")))
+    XCTAssertEqual(comment.selectedText, "only-on-\(fixture.owner.serverID)")
+    let store = graph.workspaceStore.selectedTabStore
+    _ = store.addComposerSourceComment(comment, for: tabID)
+    let viewerCallsBeforeReveal = await fixture.local.gitRequests
+    let ownerCallsBeforeReveal = await fixture.remote.gitRequests
+    XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .changes })
+    XCTAssertEqual(changes.changesContext?.selectedFile, "owner.txt")
+    _ = git.renderChanges(.init(
+      workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
+      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+    try await waitUntil { await fixture.remote.gitRequests > ownerCallsBeforeReveal }
+    let viewerCallsAfterReveal = await fixture.local.gitRequests
+    let viewerComments = await fixture.local.composerAdds
+    XCTAssertEqual(viewerCallsAfterReveal, viewerCallsBeforeReveal)
+    XCTAssertTrue(viewerComments.isEmpty)
+
+    fixture.servers.activateLocal()
+    let stale = await session.mutate(.add(anchor, "Stale"))
+    XCTAssertEqual(stale, .stalePreview)
+    XCTAssertNotEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
+    let finalOwnerComments = await fixture.remote.composerAdds
+    XCTAssertEqual(finalOwnerComments.count, 1)
+  }
+
   func testGitAndChangesOpenPreviewsUsingOwnerBytes() async throws {
     let processState = FilesFixtureProcessState()
     addTeardownBlock { @MainActor in processState.restore() }
@@ -556,6 +605,101 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     XCTAssertFalse(methods.contains("github.http"))
   }
 
+  func testForwardedPaletteUsesOwnerGitBranches() async throws {
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.setPaletteBranch("owner-topic")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    try await waitUntil {
+      git.store.model(for: "tab-a")?.repositoryModel?.currentSnapshot.branches.contains {
+        $0.displayName == "owner-topic"
+      } == true
+    }
+    let palette = fixture.runtime.commandPaletteController
+    defer { palette.close() }
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("owner-topic")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" })
+  }
+
+  func testFreshOwnerPaletteShowsCurrentPullRequestWithoutSync() async throws {
+    let owner = GitOwnerFixture(
+      identity: .init(serverID: "owner", epoch: "owner-epoch"), file: "owner.txt")
+    await owner.publishTrackingBranch()
+    let client = ServerServiceClient(transport: owner)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(), defaultTerminalCWD: "/repo",
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    addTeardownBlock { @MainActor in await runtime.gitRuntimeCoordinator.stopRefreshRuntime() }
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let summary = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: repository, headRefName: "topic")
+    let reads = GitHubRepositoryStore(readers: GitHubRepositoryReaders(
+      metadata: { _ in try GitHubRepositoryMetadata(
+        repositoryID: repository, url: URL(string: "https://github.com/owner/repository")!,
+        defaultBranch: "main") },
+      current: { _ in summary }, list: { _ in [] }))
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    runtime.gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
+      repositoryStore: reads, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+      operationCoordinator: operations, restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: runtime.activityEventStore, traceRecorder: runtime.runtimeTraceRecorder,
+      resolveRepository: { _ in try GitHubResolvedRepository(
+        id: repository, url: URL(string: "https://github.com/owner/repository")!,
+        defaultBranch: "main", allowedMergeMethods: [.mergeCommit], defaultMergeMethod: .mergeCommit) },
+      resolvePublishedHead: { _, upstream in try GitHubHeadRefIdentity(
+        repositoryID: repository, fullRef: upstream.headFullRef, objectID: upstream.remoteTrackingObjectID) },
+      executorReference: try boundGitHubExecutorReference(),
+      browserHandoff: { GitHubBrowserHandoff(
+        destination: .systemBrowser, externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in true }) })
+    runtime.restoreSelectedSessionFocus()
+    assertSuccess(runtime.actionDispatcher.dispatch(
+      .init(id: "workspace_tab.toggle_git_sidebar"), context: runtime.currentActionContextSnapshot()))
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(runtime.currentActionContextSnapshot().activePanelMode, .git)
+    let palette = runtime.commandPaletteController
+    defer { palette.close() }
+    palette.open(context: runtime.currentActionContextSnapshot())
+    palette.updateQuery("Open Current Pull Request")
+    do {
+      try await waitUntil { palette.flatRows.contains { $0.title == "Open Current Pull Request" } }
+    } catch {
+      let context = runtime.currentActionContextSnapshot()
+      let target = runtime.gitFocusedRepoRuntimeStore.currentActionGitHubProjection(context: context)?
+        .currentPullRequestTargetID
+      XCTFail("Missing current PR row. Target: \(target ?? "none"), focus: \(String(describing: palette.openedCapturedOwner))")
+    }
+  }
+
+  func testForwardedPaletteOpensCurrentPullRequestFromOwner() async throws {
+    let fixture = try await makeLocalGitFixture(githubMethods: ServerGitHubService.listMethods)
+    await fixture.remote.publishTrackingBranch()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil {
+      graph.git?.store.currentActionGitHubProjection(context: graph.actionContext())?
+        .currentPullRequestTargetID != nil
+    }
+    let palette = fixture.runtime.commandPaletteController
+    defer { palette.close() }
+    var opened: [URL] = []
+    graph.openGitHubURL = { opened.append($0); return true }
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("Open Current Pull Request")
+    await palette.waitForPendingSearchForTesting()
+    let row = try XCTUnwrap(palette.flatRows.firstIndex { $0.title == "Open Current Pull Request" })
+    palette.runRow(at: row, renderedRowID: palette.flatRows[row].id)
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/mini/fixture/pull/7"])
+    let calls = await fixture.remote.githubRequests
+    XCTAssertTrue(calls.contains("github.pr.current"))
+  }
+
   func testForwardedGitHubPaletteAndTypedCloseUseThePinnedOwner() async throws {
     let lines = OSAllocatedUnfairLock(initialState: [String]())
     let fixture = try await makeLocalGitFixture(
@@ -655,7 +799,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
   fileprivate func makeLocalGitFixture(
     ownerAdvertisesGit: Bool = true, ownerPreviewText: String? = nil, ownerReportsDirectory: Bool = false,
     ownerID: String = "mini", githubMethods: Set<String> = [], runtimeTrace: RuntimeTraceRecorder? = nil,
-    clientDatabase: AppDatabase? = nil
+    clientDatabase: AppDatabase? = nil, viewerFile: String = "viewer.txt"
   ) async throws -> LocalGitFixture {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = ServerIdentity(serverID: ownerID, epoch: "owner-process")
@@ -668,7 +812,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     let remote = GitOwnerFixture(
       identity: owner, file: "owner.txt", session: session, advertisesGit: ownerAdvertisesGit,
       previewText: ownerPreviewText, githubMethods: githubMethods)
-    let local = GitOwnerFixture(identity: viewer, file: "viewer.txt")
+    let local = GitOwnerFixture(identity: viewer, file: viewerFile)
     let client = ServerServiceClient(transport: local)
     let database = try clientDatabase ?? StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -704,7 +848,7 @@ class ForwardedGitWorkspaceTestCase: XCTestCase {
     assertSuccess(runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.toggle_git_sidebar"), context: runtime.currentActionContextSnapshot()))
     await runtime.reconcileGitFocusedRepoRuntime()
-    try await waitUntil { fixture.files.map(\.path) == ["viewer.txt"] }
+    try await waitUntil { fixture.files.map(\.path) == [viewerFile] }
     try await local.waitForWatch()
     return fixture
   }

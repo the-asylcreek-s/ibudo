@@ -267,6 +267,7 @@ extension TerminalRuntimeRegistry {
   public func detachFromLayout(_ paneContentID: PaneContentID) {
     guard entries[paneContentID] != nil else {
       cancelPendingFocus(for: paneContentID)
+      sshStartupProgressSnapshots[paneContentID] = nil
       return
     }
     let hostedView = hostViews[paneContentID]

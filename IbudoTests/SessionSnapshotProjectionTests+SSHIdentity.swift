@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 extension SessionSnapshotProjectionTests {
-  func testManagedResourceSurvivesSessionPayloadSanitization() throws {
+  func testManagedResourceStaysOutOfSessionPayload() throws {
     var context = SessionRestoreFixture.sshTerminalContext(rawHost: "saved")
     let resource = ServerSSHConnectionResource(
       owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
@@ -18,13 +18,13 @@ extension SessionSnapshotProjectionTests {
       terminalContext: nil, sshTerminalContext: context)
     let data = try JSONEncoder().encode(payload)
     let restored = try JSONDecoder().decode(SessionPanePayloadV1.self, from: data)
-    XCTAssertEqual(restored.sshTerminalContext?.serverResource, resource)
-    XCTAssertEqual(restored.sshTerminalContext?.closePending, true)
+    XCTAssertNil(restored.sshTerminalContext?.serverResource)
+    XCTAssertEqual(restored.sshTerminalContext?.closePending, false)
     XCTAssertNil(restored.sshTerminalContext?.remoteCapabilitySessionID)
     XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("live-helper-session"))
   }
 
-  func testPendingCloseSurvivesSessionPayloadSanitization() throws {
+  func testPendingCloseStaysOutOfSessionPayload() throws {
     var context = SessionRestoreFixture.sshTerminalContext(rawHost: "saved")
     let operation = ServerSSHPendingConnection(
       owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
@@ -35,8 +35,8 @@ extension SessionSnapshotProjectionTests {
       terminalContext: nil, sshTerminalContext: context)
     let restored = try JSONDecoder().decode(
       SessionPanePayloadV1.self, from: JSONEncoder().encode(payload))
-    XCTAssertEqual(restored.sshTerminalContext?.pendingServerConnection, operation)
-    XCTAssertEqual(restored.sshTerminalContext?.closePending, true)
+    XCTAssertNil(restored.sshTerminalContext?.pendingServerConnection)
+    XCTAssertEqual(restored.sshTerminalContext?.closePending, false)
     XCTAssertNil(restored.sshTerminalContext?.serverResource)
   }
 

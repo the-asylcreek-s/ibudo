@@ -88,6 +88,8 @@ struct SessionPersistenceWriteSnapshot {
 final class SessionPersistenceCoordinator {
   @TaskLocal private static var replayRequest: ActionRequest?
   @TaskLocal static var selectCreatedTabOnReplay = true
+  private var terminalExit: (retry: ServerSessionPersistence.Retry?, activity: TerminalExitActivity)?
+  @TaskLocal static var replayingTerminalExit = false
   var onLayoutRetryRefused: ((String) -> Void)?
 
   static var isReplayingAction: Bool { replayRequest != nil }
@@ -104,7 +106,7 @@ final class SessionPersistenceCoordinator {
   }
 
   private let sessionStore: SessionPersistenceStore?
-  private let serverSessionPersistence: ServerSessionPersistence?
+  let serverSessionPersistence: ServerSessionPersistence?
   private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
@@ -234,7 +236,7 @@ final class SessionPersistenceCoordinator {
     var retry: ServerSessionPersistence.Retry?
     if SessionLayoutActionReplay.editsTitle(receipt.actionID) {
       // Dispatches outside the layout recorder can still save surviving titles.
-      retry = .init(prepare: {}, shouldPerform: { _ in true }, perform: { [weak self] in
+      retry = .init(prepare: {}, shouldPerform: { _, _ in true }, perform: { [weak self] in
         guard let snapshot = self?.captureSnapshot(reason: reason) else { throw CancellationError() }
         return snapshot
       })
@@ -247,6 +249,8 @@ final class SessionPersistenceCoordinator {
     }
   }
 
+  var didCommitSSHPaneCreation: ((PaneContentRecord, WorkspaceTabID) -> Void)?
+
   func replaysLayoutAction(_ id: ActionID) -> Bool {
     serverSessionPersistence?.canReplayActions == true
       && SessionLayoutActionReplay.supports(id)
@@ -254,9 +258,10 @@ final class SessionPersistenceCoordinator {
 
   func dispatchLayoutAction(
     _ request: ActionRequest, context: ActionContextSnapshot,
+    onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
     perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> ActionDispatchResult {
-    let record = layoutActionRecorder(request, context: context, replay: perform)
+    let record = layoutActionRecorder(request, context: context, onComplete: onComplete, replay: perform)
     let result = withActionMediatedObservationSuppression(for: request) { perform(request, context) }
     record(result)
     return result
@@ -264,6 +269,7 @@ final class SessionPersistenceCoordinator {
 
   func layoutActionRecorder(
     _ request: ActionRequest, context: ActionContextSnapshot, acknowledgedClose: Bool = false,
+    onComplete: ((ActionDispatchResult, Bool) -> Void)? = nil,
     replay perform: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> (ActionDispatchResult) -> Void {
     let workspaceStore = writeSnapshotProvider().workspaceStore
@@ -276,12 +282,15 @@ final class SessionPersistenceCoordinator {
     let destinationPanes = SessionLayoutActionReplay.destinationPanes(in: request, store: workspaceStore)
     let targetedRequest = SessionLayoutActionReplay.pinTitleTarget(request, context: context, store: workspaceStore)
     return { [weak self] result in
-      guard let self else { return }
-      guard case .succeeded = result,
+      guard let self, case .succeeded(let receipt) = result,
         let snapshot = captureSnapshot(reason: request.id.rawValue)
-      else { return }
+      else {
+        onComplete?(result, false)
+        return
+      }
       var replayRequest = SessionLayoutActionReplay.addCreationIDs(
-        to: request, previousPanes: previousPanes, store: workspaceStore)
+        to: request, receipt: receipt, previousPanes: previousPanes, store: workspaceStore)
+      let sshCreation = SessionLayoutActionReplay.createdSSHPane(replayRequest, store: workspaceStore)
       if acknowledgedClose, confirmed != nil {
         var payload = replayRequest.payload
         payload["managed_close_acknowledged"] = .bool(true)
@@ -298,7 +307,7 @@ final class SessionPersistenceCoordinator {
         guard let tabStore else { return }
         selectCreatedTab = workspaceStore?.selectedWorkspaceID == workspaceSelection
           && tabStore.selectedTabID == tabSelection
-      }, shouldPerform: { installedRows in
+      }, shouldPerform: { _, installedRows in
         if SessionLayoutActionReplay.editsTitle(request.id) {
           dispatchContext = try SessionLayoutActionReplay.titleReplayContext(
             targetedRequest, context: context, store: workspaceStore, installedRows: installedRows)
@@ -329,7 +338,11 @@ final class SessionPersistenceCoordinator {
         let replay = Self.$replayRequest.withValue(replayRequest) {
           Self.$selectCreatedTabOnReplay.withValue(selectCreatedTab) {
             withActionMediatedObservationSuppression(for: dispatchRequest) {
-              perform(dispatchRequest, dispatchContext)
+              if let (pane, tabID) = sshCreation {
+                return SessionLayoutActionReplay.replaySSHCreation(
+                  pane, tabID: tabID, store: workspaceStore, surfaceForTab: surfaceForTab)
+              }
+              return perform(dispatchRequest, dispatchContext)
             }
           }
         }
@@ -347,8 +360,14 @@ final class SessionPersistenceCoordinator {
             code: "session_retry_refused", message: "The layout changed. Confirm the edit again.")
         }
       })
-      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] result in
-        guard case .failure(ServerServiceError.remote(let code, let message)) = result,
+      let saved = write(reason: request.id.rawValue, snapshot: snapshot, retry: retry, complete: { [weak self] writeResult in
+        switch writeResult {
+        case .success:
+          if let (pane, tabID) = sshCreation { self?.didCommitSSHPaneCreation?(pane, tabID) }
+          onComplete?(result, true)
+        case .failure: onComplete?(result, false)
+        }
+        guard case .failure(ServerServiceError.remote(let code, let message)) = writeResult,
           ["session_conflict", "session_retry_refused"].contains(code)
         else { return }
         self?.onLayoutRetryRefused?(message)
@@ -356,9 +375,11 @@ final class SessionPersistenceCoordinator {
         Task { await ImagePasteNotificationService.shared.notifyCloseFailure(message: message) }
       })
       if saved {
-        suppressNextSessionMutationWrite(actionID: request.id)
+        // Direct callers awaiting completion do not report the dispatch again.
+        if onComplete == nil { suppressNextSessionMutationWrite(actionID: request.id) }
         cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
       }
+      if serverSessionPersistence == nil { onComplete?(result, saved) }
     }
   }
 
@@ -477,49 +498,6 @@ final class SessionPersistenceCoordinator {
     }
   }
 
-  func observeLayout(
-    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
-    isCurrent: @escaping @MainActor () -> Bool = { true },
-    install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
-    reload: (@MainActor (Error) -> Void)? = nil
-  ) {
-    serverSessionPersistence?.observeLayout(
-      loaded: loaded, coordinator: self, isCurrent: isCurrent, install: install, reload: reload)
-  }
-
-  var observedLayoutRevision: String? {
-    guard let writer = serverSessionPersistence, writer.canObserveLayout else { return nil }
-    return writer.revision
-  }
-
-  func reconcileObservedLayout(
-    _ read: ServerSessionService.ReadResult, previousRevision: String,
-    isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
-  ) async throws -> Bool {
-    guard let writer = serverSessionPersistence, writer.canObserveLayout else {
-      throw CancellationError()
-    }
-    return try await writer.reconcileObservedLayout(
-      read, previousRevision: previousRevision, isCurrent: isCurrent
-    ) { rows in
-      try installSessionLayout(rows, perform: install)
-    }
-  }
-
-  func installSessionLayout(
-    _ rows: SessionRowSnapshot, perform install: (SessionRowSnapshot) throws -> Void
-  ) throws {
-    try withApplyingRestore(when: true) {
-      cancelPendingDebouncedWrite(supersededBy: "observed_layout")
-      try install(rows)
-    }
-    if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
-      writer.seedSharedBaseline(snapshot, layoutStateFrom: rows)
-      writer.captureViewerState(snapshot)
-      if !writer.matchesSharedBaseline(snapshot) { scheduleDebouncedWrite(reason: "observed_layout") }
-    }
-  }
-
   func failObservedLayout(_ error: Error) {
     serverSessionPersistence?.fail(error)
     traceWriteFailure(reason: "observe_layout", error: error)
@@ -633,6 +611,38 @@ final class SessionPersistenceCoordinator {
     return perform()
   }
 
+  func performReplayableTerminalExit(
+    _ paneID: PaneContentID, kind: PaneKind = .terminal,
+    isCurrent: @escaping () -> Bool = { true }, perform: @escaping () -> Void
+  ) {
+    guard isCurrent() else { return }
+    guard let serverSessionPersistence else {
+      perform()
+      return
+    }
+    let activity = TerminalExitActivity()
+    let retry = serverSessionPersistence.terminalExitRetry(
+      paneID, kind: kind, isCurrent: isCurrent, activity: activity
+    ) { [weak self] in
+      guard let self else { throw CancellationError() }
+      return try Self.$replayingTerminalExit.withValue(true) {
+        activity.capture(perform)
+        guard let snapshot = captureSnapshot(reason: "terminal.process_exit") else {
+          throw CancellationError()
+        }
+        return snapshot
+      }
+    }
+    let previousExit = terminalExit
+    terminalExit = (serverSessionPersistence.canReplayActions ? retry : nil, activity)
+    defer { terminalExit = previousExit }
+    activity.capture(perform)
+  }
+
+  func serverReportedTerminalDirectory(_ paneID: PaneContentID) -> String? {
+    serverSessionPersistence?.terminalMetadata[paneID.rawValue]?.cwd
+  }
+
   func recordWorkspaceTabStoreMutation(_ notification: WorkspaceTabStoreMutationNotification) {
     guard case .succeeded(let receipt) = notification.result else {
       return
@@ -643,7 +653,11 @@ final class SessionPersistenceCoordinator {
     for id in notification.removedTerminalPaneIDs {
       serverSessionPersistence?.recordOrdinaryRemoval(id)
     }
-    switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
+    guard !Self.replayingTerminalExit else { return }
+    switch writeDurableReplacement(
+      reason: notification.workspaceTabAction.id.rawValue, retry: terminalExit?.retry,
+      complete: terminalExit?.activity.complete
+    ) {
     case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
     case .skippedNonBaseSnapshot, .skipped:
@@ -656,7 +670,7 @@ final class SessionPersistenceCoordinator {
   }
 
   private func shouldWriteOrTraceSkip(reason: String) -> Bool {
-    guard !layoutUnsaved else { return false }
+    guard !layoutUnsaved, terminalExit == nil, !Self.replayingTerminalExit else { return false }
     if applyingRestore {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
       return false
@@ -674,7 +688,8 @@ final class SessionPersistenceCoordinator {
 
   @discardableResult
   private func writeDurableReplacement(
-    reason: String, retry: ServerSessionPersistence.Retry? = nil
+    reason: String, retry: ServerSessionPersistence.Retry? = nil,
+    complete: (@MainActor (Result<Void, Error>) -> Void)? = nil
   ) -> DurableReplacementWriteResult {
     guard !layoutUnsaved else { return .skipped }
     guard !applyingRestore else {
@@ -694,7 +709,7 @@ final class SessionPersistenceCoordinator {
     {
       return .skipped
     }
-    guard write(reason: reason, snapshot: rowSnapshot, retry: retry) else {
+    guard write(reason: reason, snapshot: rowSnapshot, retry: retry, complete: complete) else {
       return .skipped
     }
     finishStartupPreservation()
@@ -715,7 +730,7 @@ final class SessionPersistenceCoordinator {
     actionRegistry.descriptor(for: actionID)?.sideEffects.contains(.mutatesSession) == true
   }
 
-  private func cancelPendingDebouncedWrite(supersededBy reason: String) {
+  func cancelPendingDebouncedWrite(supersededBy reason: String) {
     guard let pendingDebouncedWrite else {
       return
     }
@@ -727,7 +742,7 @@ final class SessionPersistenceCoordinator {
   }
 
   @discardableResult
-  private func captureSnapshot(reason: String) -> SessionRowSnapshot? {
+  func captureSnapshot(reason: String) -> SessionRowSnapshot? {
     captureSnapshot(reason: reason, from: writeSnapshotProvider())
   }
 

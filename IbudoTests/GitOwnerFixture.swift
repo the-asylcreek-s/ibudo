@@ -7,6 +7,11 @@ actor GitOwnerFixture: ServerServiceTransport {
   private let identity: ServerIdentity
   private var file: String
   private var branchName = "main"
+  private var paletteBranch: String?
+  private var hasPublishedBranch = false
+
+  func setPaletteBranch(_ branch: String) { paletteBranch = branch }
+  func publishTrackingBranch() { hasPublishedBranch = true }
   private var staged = false
   private var watchRevision = 1
   private var pauseStage = false
@@ -29,6 +34,7 @@ actor GitOwnerFixture: ServerServiceTransport {
   func requireConcurrentGitHubHTTP() { requireConcurrentHTTP = true }
   func seedRecovery() { recoveryPending = true }
   func finishRecovery() { recoveryPending = false }
+  private(set) var composerAdds: [ServerComposerComment] = []
   private(set) var fileRequests: [String] = []
   private var pages: [String: Data] = [:]
   private var pauseStatus = false
@@ -45,11 +51,13 @@ actor GitOwnerFixture: ServerServiceTransport {
   private var cancelledWatch = false
   private(set) var discoveryPaths: [String] = []
   private let root = "/repo"
+  private let ssh: ServerSSHGitConnection?
   private let oid = String(repeating: "a", count: 40)
 
   init(
     identity: ServerIdentity, file: String, session: SessionPersistenceTransport? = nil,
-    advertisesGit: Bool = true, previewText: String? = nil, githubMethods: Set<String> = []
+    advertisesGit: Bool = true, previewText: String? = nil, githubMethods: Set<String> = [],
+    ssh: ServerSSHGitConnection? = nil
   ) {
     self.identity = identity
     self.file = file
@@ -57,6 +65,7 @@ actor GitOwnerFixture: ServerServiceTransport {
     self.advertisesGit = advertisesGit
     self.previewText = previewText
     self.githubMethods = githubMethods
+    self.ssh = ssh
   }
 
   func changeFile(to file: String) {
@@ -114,11 +123,19 @@ actor GitOwnerFixture: ServerServiceTransport {
   func exchange(_ data: Data, timeout: TimeInterval) async throws -> Data {
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let frame = try XCTUnwrap(object["service"] as? [String: Any])
-    let method = try XCTUnwrap(frame["method"] as? String)
+    var method = try XCTUnwrap(frame["method"] as? String)
     if method.hasPrefix("session.exchange."), let session {
       return try await session.exchange(data, timeout: timeout)
     }
-    let payload = try XCTUnwrap(frame["payload"] as? [String: Any])
+    var payload = try XCTUnwrap(frame["payload"] as? [String: Any])
+    if let ssh, method != "server.info" {
+      XCTAssertTrue(method.hasPrefix("ssh.git."))
+      XCTAssertEqual(payload["connectionID"] as? String, ssh.resource.connectionID)
+      XCTAssertEqual(payload["generation"] as? String, ssh.resource.generation)
+      XCTAssertEqual(payload["sessionID"] as? String, ssh.sessionID)
+      payload = try XCTUnwrap(payload["operation"] as? [String: Any])
+      method = String(method.dropFirst("ssh.".count))
+    }
     if method.hasPrefix("git.") {
       gitRequests += 1
       XCTAssertEqual(
@@ -134,9 +151,15 @@ actor GitOwnerFixture: ServerServiceTransport {
           "git.command.start", "git.command.status", "git.command.input", "git.command.page",
           "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew",
           "git.lease.release", "git.watch",
-        ] : []) + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
+        ].map { ssh == nil ? $0 : "ssh." + $0 } : []) + ["composer.add", "composer.remove"] + (previewText == nil ? [] : ["files.stat", "files.read"]) + githubMethods.sorted(),
         "hostDefaults": true,
       ]
+    case "composer.add":
+      XCTAssertEqual(frame["identity"] as? [String: String], ["serverID": identity.serverID, "epoch": identity.epoch])
+      XCTAssertEqual(payload["workspaceTabID"] as? String, "tab-a")
+      let data = try JSONSerialization.data(withJSONObject: XCTUnwrap(payload["comment"]))
+      composerAdds.append(try JSONDecoder().decode(ServerComposerComment.self, from: data))
+      result = ["changed": true]
     case "files.stat", "files.read":
       fileRequests.append(method)
       XCTAssertEqual(
@@ -161,6 +184,8 @@ actor GitOwnerFixture: ServerServiceTransport {
       XCTAssertEqual(payload["repository"] as? String, identity.serverID + "-repo")
       githubRequests.append(method)
       result = try githubResponse(method, payload: payload)
+    case "git.capabilities":
+      result = ["capabilities": ["git.transport"]]
     case "git.command.start":
       result = try await start(payload)
     case "git.command.input":
@@ -241,6 +266,13 @@ actor GitOwnerFixture: ServerServiceTransport {
         ["commit": ["oid": oid, "statusCheckRollup": NSNull()]],
       ]]]]]
     case "github.pr.current":
+      if hasPublishedBranch {
+        return [
+          "repository": ["host": "github.com", "nameWithOwner": slug],
+          "headRepository": ["host": "github.com", "nameWithOwner": slug],
+          "headRef": "refs/heads/topic", "data": summary,
+        ]
+      }
       data = NSNull()
     case "github.pr.head":
       XCTAssertEqual(payload["remote"] as? String, "origin")
@@ -338,7 +370,8 @@ actor GitOwnerFixture: ServerServiceTransport {
       case "status":
         let xy = staged ? "M." : ".M"
         output = "# branch.oid \(oid)\0# branch.head \(branchName)\0"
-          + "1 \(xy) N... 100644 100644 100644 \(oid) \(oid) \(file)\0"
+        if hasPublishedBranch { output += "# branch.upstream origin/topic\0# branch.ab +0 -0\0" }
+        output += "1 \(xy) N... 100644 100644 100644 \(oid) \(oid) \(file)\0"
         if pauseStatus {
           pauseStatus = false
           delayedStatusID = id
@@ -370,6 +403,12 @@ actor GitOwnerFixture: ServerServiceTransport {
         }
       case "symbolic-ref":
         output = args.contains("--short") ? branchName + "\n" : "refs/heads/\(branchName)\n"
+      case "for-each-ref" where args.contains("refs/heads"):
+        if let paletteBranch { output = "refs/heads/\(paletteBranch)\0\(oid)\0\0 \0\0\0\n" }
+        if hasPublishedBranch {
+          output += "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0*\0\0\0\n"
+          output += "refs/remotes/origin/topic\0\(oid)\0\0 \0\0\0\n"
+        }
       case "for-each-ref" where args.last == "refs/heads/\(branchName)":
         output = "refs/heads/\(branchName)\0\(oid)\0\0\0\0\n"
       case "check-ref-format":
@@ -396,6 +435,7 @@ actor GitOwnerFixture: ServerServiceTransport {
         }
       case "remote" where args.contains("get-url"):
         output = createRemoteURL.map { $0 + "\n" } ?? ""
+      case "remote" where hasPublishedBranch: output = "origin\n"
       case "rev-list": output = "0\t0\n"
       default: break
       }

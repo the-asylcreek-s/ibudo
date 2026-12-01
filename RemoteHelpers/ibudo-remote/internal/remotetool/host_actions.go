@@ -2,7 +2,6 @@ package remotetool
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,7 +13,6 @@ type HostPTY struct {
 	TTY       string
 	RouteRoot string
 	Dual      bool
-	Workspace string
 }
 
 var staleToolIdentity = errors.New("stale_tool_identity")
@@ -42,7 +40,7 @@ func (s *Service) HostAction(r Request, pty HostPTY) error {
 	if !s.now().Before(e.expires) {
 		return staleToolIdentity
 	}
-	return executeAction(e, r, pty.Workspace)
+	return executeAction(e, r)
 }
 
 func (s *Service) hostTmuxClient(e *entry, pty HostPTY) bool {
@@ -112,20 +110,4 @@ func processHasTTY(pid int, tty string) bool {
 	fields := strings.Fields(result)
 	return err == nil && len(fields) == 2 && filepath.Join("/dev", fields[0]) == tty &&
 		strings.Contains(fields[1], "+") && !strings.ContainsAny(fields[1], "TZ")
-}
-
-func rootedFile(root, path string) (string, bool) {
-	if root == "" {
-		return "", false
-	}
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", false
-	}
-	relative, err := filepath.Rel(root, target)
-	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	info, err := os.Stat(target)
-	return target, err == nil && info.Mode().IsRegular()
 }

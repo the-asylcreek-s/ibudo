@@ -223,6 +223,18 @@ extension GitHubWorkflowCoordinator {
         headObjectID: upstream.remoteTrackingObjectID))
   }
 
+  func refreshCapturedCurrentPullRequest(targetID: String) async -> Bool {
+    guard targets[targetID]?.publishedUpstream != nil,
+      await waitUntilTargetReady(targetID), !Task.isCancelled, !isTerminating,
+      let target = targets[targetID],
+      let (prepared, binding) = try? await preparePullRequestListTarget(
+        targetID: targetID, target: target),
+      !Task.isCancelled
+    else { return false }
+    return await refreshCurrentAuthority(
+      targetID: targetID, target: prepared, binding: binding, skipIfPending: true) != nil
+  }
+
   func preparePullRequestListTarget(
     targetID: String, target: Target
   ) async throws -> (Target, GitHubRepositoryBinding) {
@@ -247,7 +259,7 @@ extension GitHubWorkflowCoordinator {
       }
       throw error
     }
-    guard isCurrentRepositoryTarget(targetID, target: target) else {
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
       throw GitHubServiceError.cancelled
     }
     let binding = try GitHubRepositoryBinding(
@@ -262,6 +274,9 @@ extension GitHubWorkflowCoordinator {
         for: token, source: .runtime)
     else { throw GitHubServiceError.malformedOutput }
     await repositoryStore.persistBinding(binding)
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
+      throw GitHubServiceError.cancelled
+    }
     let prepared = Target(
       id: target.id, localRepositoryID: target.localRepositoryID,
       contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
@@ -276,11 +291,12 @@ extension GitHubWorkflowCoordinator {
   }
 
   func refreshCurrentAuthority(
-    targetID: String, target: Target, binding: GitHubRepositoryBinding
+    targetID: String, target: Target, binding: GitHubRepositoryBinding, skipIfPending: Bool = false
   ) async -> Target? {
     if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
       return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
-        await self.refreshCurrentAuthority(targetID: targetID, target: target, binding: binding)
+        await self.refreshCurrentAuthority(
+          targetID: targetID, target: target, binding: binding, skipIfPending: skipIfPending)
       }
     }
     guard let upstream = target.publishedUpstream else { return target }
@@ -297,11 +313,12 @@ extension GitHubWorkflowCoordinator {
     } catch {
       return nil
     }
-    guard isCurrentRepositoryTarget(targetID, target: target),
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target),
       (try? await trackedRead {
-        await self.repositoryStore.refreshCurrent(binding: binding, query: query)
+        await self.repositoryStore.refreshCurrent(
+          binding: binding, query: query, skipIfPending: skipIfPending)
       }) == true,
-      isCurrentRepositoryTarget(targetID, target: target)
+      !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target)
     else { return nil }
     let refreshedTarget = Target(
       id: target.id, localRepositoryID: target.localRepositoryID,
@@ -317,4 +334,18 @@ extension GitHubWorkflowCoordinator {
     await reproject(targetID: targetID)
     return refreshedTarget
   }
+
+  func currentPullRequestTarget(
+    _ target: Target, repository: GitHubRepositoryModel?, query: GitHubCurrentBranchQueryIdentity?
+  ) -> String? {
+    guard let repository, let query, Self.accepted(repository.current, runtimeRequired: true),
+      let summary = repository.current.value.flatMap({ $0 })
+    else { return nil }
+    return captureTarget(
+      binding: repository.binding, currentQuery: query, pullRequest: summary,
+      workspaceTabID: target.workspaceTabID, localFullRef: target.localFullRef,
+      localHeadObjectID: target.localHeadObjectID, workingTreeDirty: target.workingTreeDirty,
+      publishedUpstream: target.publishedUpstream, slice: .current)
+  }
+
 }

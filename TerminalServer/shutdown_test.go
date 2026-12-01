@@ -24,6 +24,9 @@ func TestShutdownServerProcess(t *testing.T) {
 	}
 	flag.CommandLine = flag.NewFlagSet("terminal-server", flag.ExitOnError)
 	os.Args = []string{"terminal-server", "--socket", socket, "--state-dir", filepath.Dir(socket)}
+	if namespace := os.Getenv("IBUDO_TEST_STORAGE_NAMESPACE"); namespace != "" {
+		os.Args = append(os.Args, "--storage-namespace", namespace)
+	}
 	main()
 }
 
@@ -53,6 +56,23 @@ func serverProcessTestDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+func TestServerLaunchUsesExplicitNamespaceDespiteStateDirectory(t *testing.T) {
+	dir := filepath.Join(serverProcessTestDir(t), "Ibudo", "server")
+	socket := filepath.Join(dir, "s")
+	t.Setenv("IBUDO_TEST_STORAGE_NAMESPACE", "IbudoDebug")
+	startShutdownServer(t, socket)
+	client := shutdownClient(t, socket)
+	client.send(t, request{
+		Op: "attach", Backend: "ghostty", TerminalID: "namespace",
+		Command: &launchCommand{Kind: "direct", Arguments: []string{
+			"/bin/sh", "-c", "read line; /usr/bin/printenv IBUDO_NAMESPACE",
+		}},
+	})
+	client.kind(t, "snapshot")
+	client.send(t, request{Op: "input", Data: []byte("ready\r")})
+	client.output(t, "IbudoDebug")
 }
 
 func TestSecondServerOwnerLeavesLedgerAndSocketUntouched(t *testing.T) {
@@ -125,9 +145,8 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 	}
 	ref := managedTerminalReference{ConnectionID: valid.Resource.ConnectionID, Generation: valid.Resource.Generation}
 	reply, err := resetHostCall(socket, &hello.Identity, "ssh.connections.read", ref)
-	var got sshConnectionSnapshot
-	if err != nil || json.Unmarshal(reply.Result, &got) != nil || got.Resource != valid.Resource || got.State != sshLost {
-		t.Fatalf("valid connection did not restore: %s, %v", reply.Result, err)
+	if reply.Error == nil || reply.Error.Code != "missing_connection" {
+		t.Fatalf("unreferenced connection was not pruned: %s, %v", reply.Result, err)
 	}
 	data, err = os.ReadFile(ledger)
 	if err != nil {
@@ -137,7 +156,7 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 	if err := json.Unmarshal(data, &rewritten); err != nil {
 		t.Fatal(err)
 	}
-	if len(rewritten) != 2 {
+	if len(rewritten) != 1 {
 		t.Fatalf("rewritten ledger: %s", data)
 	}
 	if e := rewritten[0]; e.ID != "ssh-invalid" || !e.Lost || !e.InvalidManaged || e.Managed != nil || e.ExitCode != nil {

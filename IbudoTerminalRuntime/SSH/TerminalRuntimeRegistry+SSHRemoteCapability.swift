@@ -843,23 +843,6 @@ extension TerminalRuntimeRegistry {
   }
 
   @discardableResult
-  public func retrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
-    guard canRetrySSHRemoteCapability(for: paneContentID) else { return false }
-    return replaceSSHRemoteCapability(for: paneContentID)
-  }
-
-  public func canRetrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
-    guard let snapshot = sshRemoteCapabilitySnapshots[paneContentID],
-      snapshot.state == .unavailable || snapshot.state == .degraded,
-      let binding = sshRemoteCWDBindings[paneContentID],
-      let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
-      process.generation == binding.processGeneration,
-      process.state == .launching || process.state == .running
-    else { return false }
-    return true
-  }
-
-  @discardableResult
   internal func replaceSSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
     guard let binding = sshRemoteCWDBindings[paneContentID],
       let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
@@ -885,8 +868,11 @@ extension TerminalRuntimeRegistry {
     guard let generation = sshRemoteCapabilityGenerations.removeValue(forKey: paneContentID) else {
       return
     }
-    guard let runtime = sshRemoteCapabilityRuntime else { return }
-    let ended = runtime.end(paneContentID: paneContentID, generation: generation)
+    let current = SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation)
+    let ended = sshRemoteCapabilityRuntime?.end(paneContentID: paneContentID, generation: generation)
+      ?? SSHRemoteCapabilityReducer.reduce(current, event: .owningEnded(paneContentID: paneContentID, generation: generation))
+      ?? current
+    generation.markEnded()
     sshRemoteCapabilitySnapshots[paneContentID] = ended
     updateSSHStartupCapability(ended)
     sshRemoteCapabilityTransitionHandler?(paneContentID, ended)

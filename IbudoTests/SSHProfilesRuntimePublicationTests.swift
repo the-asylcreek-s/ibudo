@@ -443,32 +443,35 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     XCTAssertEqual(panePublications, 1)
     XCTAssertEqual(scheduler.pendingCount, 1)
     let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
+    try await waitForPaletteStartup(in: runtime)
+    await runtime.waitForPendingCommandUsageWrites()
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
-    await runtime.waitForPendingCommandUsageLoad()
-    let baselineSearches = try traceLines.records(named: "palette.search.initial").count
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
+    func readySearchCount() throws -> Int {
+      try traceLines.records(named: "palette.search.publication").count {
+        ($0["attributes"] as? [String: Any])?["search.phase"] as? String == "ready"
+      }
+    }
+    let baselineSearches = try readySearchCount()
 
     adapter.startHostManagedSSH(for: request.paneContentID)
     XCTAssertEqual(panePublications, 2)
-    XCTAssertEqual(
-      try traceLines.records(named: "palette.search.initial").count,
-      baselineSearches
-    )
+    XCTAssertEqual(try readySearchCount(), baselineSearches)
     adapter.simulateSSHExit(
       request.paneContentID,
       report: .statusOnly(.exited(code: 42))
     )
-    await Task.yield()
-    await runtime.commandPaletteController.waitForPendingSearchForTesting()
+    // Closing the pane refreshes the palette context synchronously. The local file
+    // index can refresh it again once the remaining pane's search root is available.
+    XCTAssertEqual(try readySearchCount(), baselineSearches + 1)
+    // Let any database reload the exit started finish before asserting there was none.
+    await profileRuntime.waitForAllPendingLoadsForTesting()
 
     XCTAssertEqual(panePublications, 4)
     XCTAssertEqual(databasePublications, 0)
     XCTAssertEqual(loader.callCount, baselineLoads)
     XCTAssertEqual(scheduler.pendingCount, 1)
-    XCTAssertEqual(
-      try traceLines.records(named: "palette.search.initial").count,
-      baselineSearches + 1
-    )
     withExtendedLifetime([databaseObservation, paneObservation]) {}
   }
 

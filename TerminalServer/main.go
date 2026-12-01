@@ -29,21 +29,31 @@ import (
 
 	"github.com/creack/pty"
 	"ibudo-remote/hosttools"
+	"ibudo-remote/terminalnotification"
 )
 
+type workspacePaneIdentity struct {
+	WorkspaceID    string `json:"workspaceID"`
+	WorkspaceTabID string `json:"workspaceTabID"`
+	PaneID         string `json:"paneID"`
+	PaneIndex      int    `json:"paneIndex"`
+}
+
 type request struct {
-	Managed     *managedTerminalReference `json:"managed,omitempty"`
-	Service     *hostRequest              `json:"service,omitempty"`
-	Op          string                    `json:"op"`
-	Backend     string                    `json:"backend"`
-	TerminalID  string                    `json:"terminalID"`
-	Data        []byte                    `json:"data"`
-	Cols        int                       `json:"cols"`
-	Rows        int                       `json:"rows"`
-	CWD         string                    `json:"cwd"`
-	Environment map[string]string         `json:"environment"`
-	Command     *launchCommand            `json:"command"`
-	Appearance  *appearance               `json:"appearance"`
+	Managed              *managedTerminalReference `json:"managed,omitempty"`
+	Service              *hostRequest              `json:"service,omitempty"`
+	Op                   string                    `json:"op"`
+	Backend              string                    `json:"backend"`
+	TerminalID           string                    `json:"terminalID"`
+	Data                 []byte                    `json:"data"`
+	Cols                 int                       `json:"cols"`
+	Rows                 int                       `json:"rows"`
+	CWD                  string                    `json:"cwd"`
+	Environment          map[string]string         `json:"environment"`
+	EnvironmentOverrides map[string]string         `json:"environmentOverrides,omitempty"`
+	PaneIdentity         *workspacePaneIdentity    `json:"paneIdentity,omitempty"`
+	Command              *launchCommand            `json:"command"`
+	Appearance           *appearance               `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
@@ -56,33 +66,38 @@ type request struct {
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
+
+	InputID string `json:"inputID,omitempty"`
 }
 type event struct {
-	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
-	Type               string           `json:"type"`
-	Data               []byte           `json:"data,omitempty"`
-	TerminalID         string           `json:"terminalID,omitempty"`
-	Backend            string           `json:"backend,omitempty"`
-	PID                int              `json:"pid,omitempty"`
-	ServerPID          int              `json:"serverPID,omitempty"`
-	ServerID           string           `json:"serverID,omitempty"`
-	Build              string           `json:"build,omitempty"`
-	ServerOwnedStorage bool             `json:"serverOwnedStorage,omitempty"`
-	Replaced           bool             `json:"replaced,omitempty"`
-	Sequence           uint64           `json:"sequence"`
-	Cols               int              `json:"cols,omitempty"`
-	Rows               int              `json:"rows,omitempty"`
-	SizeOwner          *bool            `json:"sizeOwner,omitempty"`
-	Code               string           `json:"code,omitempty"`
-	Message            string           `json:"message,omitempty"`
-	Busy               bool             `json:"busy"`
-	Exited             bool             `json:"exited"`
-	ExitCode           *int             `json:"exitCode,omitempty"`
-	Terminals          []event          `json:"terminals,omitempty"`
-	Context            *terminalContext `json:"context,omitempty"`
+	ProtocolVersion    int                  `json:"protocolVersion,omitempty"`
+	Type               string               `json:"type"`
+	Data               []byte               `json:"data,omitempty"`
+	TerminalID         string               `json:"terminalID,omitempty"`
+	Backend            string               `json:"backend,omitempty"`
+	PID                int                  `json:"pid,omitempty"`
+	ServerPID          int                  `json:"serverPID,omitempty"`
+	ServerID           string               `json:"serverID,omitempty"`
+	Build              string               `json:"build,omitempty"`
+	ServerOwnedStorage bool                 `json:"serverOwnedStorage,omitempty"`
+	Replaced           bool                 `json:"replaced,omitempty"`
+	Sequence           uint64               `json:"sequence"`
+	Cols               int                  `json:"cols,omitempty"`
+	Rows               int                  `json:"rows,omitempty"`
+	SizeOwner          *bool                `json:"sizeOwner,omitempty"`
+	Code               string               `json:"code,omitempty"`
+	Message            string               `json:"message,omitempty"`
+	Busy               bool                 `json:"busy"`
+	Exited             bool                 `json:"exited"`
+	ExitCode           *int                 `json:"exitCode,omitempty"`
+	ExitContext        *terminalExitContext `json:"exitContext,omitempty"`
+	Terminals          []event              `json:"terminals,omitempty"`
+	Context            *terminalContext     `json:"context,omitempty"`
 	snapshotCause      string
 
-	ResizeSnapshotID string `json:"resizeSnapshotID,omitempty"`
+	ResizeSnapshotID      string `json:"resizeSnapshotID,omitempty"`
+	InputID               string `json:"inputID,omitempty"`
+	InputAcknowledgements bool   `json:"inputAcknowledgements,omitempty"`
 }
 
 const (
@@ -199,24 +214,27 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
-	tools           *hosttools.Session
-	toolsReady      chan struct{}
-	toolSlave       *os.File
-	activityContext hostActivityContext
-	protectedInput  sshProtectedInputGate
-	managed         *managedTerminalReference
-	mu              sync.Mutex
-	id              string
-	exitCode        *int
-	pid, cols, rows int
-	sequence        uint64
-	master          *os.File
-	cmd             *exec.Cmd
-	emu             *emulator
-	viewers         map[*viewer]bool
-	sizeOwner       *viewer
-	pendingResize   *pendingResize
-	exited          bool
+	tmuxNotificationCovered atomic.Bool
+	remoteTmuxNotifications atomic.Pointer[sshToolBridge]
+	tools                   *hosttools.Session
+	toolsReady              chan struct{}
+	toolSlave               *os.File
+	activityContext         hostActivityContext
+	protectedInput          sshProtectedInputGate
+	managed                 *managedTerminalReference
+	mu                      sync.Mutex
+	id                      string
+	exitCode                *int
+	exitContext             *terminalExitContext
+	pid, cols, rows         int
+	sequence                uint64
+	master                  *os.File
+	cmd                     *exec.Cmd
+	emu                     *emulator
+	viewers                 map[*viewer]bool
+	sizeOwner               *viewer
+	pendingResize           *pendingResize
+	exited                  bool
 	// closed means the app closed this terminal's pane, so nothing reattaches.
 	closed bool
 }
@@ -234,7 +252,7 @@ func (t *terminal) release() {
 }
 
 func (t *terminal) event(kind string, data []byte) event {
-	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, ExitContext: t.exitContext, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
 // Requires t.mu. Size ownership is relative to the receiving viewer.
@@ -246,7 +264,9 @@ func (t *terminal) status(v *viewer) event {
 
 type server struct {
 	hostToolInstallation hostToolInstallation
+	tmuxNotifications    tmuxNotifications
 	debugTools           bool
+	namespace            string
 	mu                   sync.Mutex
 	host                 *hostServices
 	helperRoot           string
@@ -266,11 +286,13 @@ type server struct {
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
-	ledger         map[string]*int
-	managedLedger  map[string]*sshConnectionSnapshot
-	sshConnections map[string]*sshConnection
-	lost           map[string]bool
-	invalidManaged map[string]bool
+	ledger           map[string]*int
+	terminalMetadata map[string]terminalMetadata
+	exitContexts     map[string]*terminalExitContext
+	managedLedger    map[string]*sshConnectionSnapshot
+	sshConnections   map[string]*sshConnection
+	lost             map[string]bool
+	invalidManaged   map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -294,6 +316,9 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	}
 	s.mu.Lock()
 	existing, err := s.existingTerminalLocked(r)
+	if cwd := s.terminalMetadata[id].CWD; r.Recreate && r.HostDefaults && s.lost[id] && cwd != "" {
+		r.CWD = cwd
+	}
 	s.mu.Unlock()
 	if existing != nil || err != nil {
 		if existing != nil && existing.toolsReady != nil {
@@ -320,8 +345,13 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		return existing, err
 	}
-	delete(s.lost, id)
 	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil, tools)
+	if err == nil && s.lost[id] {
+		delete(s.lost, id)
+		if err := s.saveLedger(); err != nil {
+			log.Printf("terminal ledger write failed: %v", err)
+		}
+	}
 	s.mu.Unlock()
 	if err != nil {
 		if tools != nil {
@@ -332,8 +362,11 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	}
 	if tools != nil {
 		// Keep the slave open until publication so its device cannot be reused.
-		if err := tools.PublishTTY(t.toolSlave.Name(), t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
+		tty := t.toolSlave.Name()
+		if err := tools.PublishTTY(tty, t.pid); err != nil && !errors.Is(err, net.ErrClosed) {
 			log.Printf("owner tool TTY discovery unavailable: %v", err)
+		} else if err == nil && s.host != nil {
+			tools.ObserveTmuxClients(tty, s.observeTerminalTmux(t))
 		}
 		t.toolSlave.Close()
 		close(t.toolsReady)
@@ -361,7 +394,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 		return nil, fmt.Errorf("terminal closed")
 	}
 	if code := s.ledger[id]; code != nil {
-		return nil, exitedError{*code}
+		return nil, exitedError{code: *code, context: s.exitContexts[id]}
 	}
 	if s.lost[id] && !r.Recreate {
 		return nil, errLost
@@ -386,7 +419,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	}
 	created := false
 	defer func() {
-		if !created && managed == nil {
+		if !created && managed == nil && !s.lost[id] {
 			s.forget(id)
 		}
 	}()
@@ -469,22 +502,41 @@ func (t *terminal) sendOutput(b []byte) {
 }
 
 func (s *server) read(t *terminal) {
+	var notifications terminalnotification.Parser
+	var lastMetadata terminalMetadata
 	readPTYOutput(t.master, func(b []byte) {
+		if s.host != nil {
+			notifications.Consume(b, func(title, body string) {
+				s.recordPTYNotification(t, title, body)
+			})
+		}
 		t.mu.Lock()
 		t.emu.write(b)
+		var metadata terminalMetadata
+		if s.host != nil && t.managed == nil {
+			metadata = terminalMetadata{CWD: t.emu.pwdReport(), Title: t.emu.titleReport()}
+		}
 		t.sendOutput(b)
 		t.mu.Unlock()
+		if metadata != lastMetadata {
+			lastMetadata = metadata
+			s.recordTerminalMetadata(t, metadata)
+		}
 	})
 	t.cmd.Wait()
 	if t.tools != nil {
 		t.tools.Close()
 	}
-	t.mu.Lock()
-	t.master.Close()
 	code := t.cmd.ProcessState.ExitCode()
 	if status, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		code = -int(status.Signal())
 	}
+	s.mu.Lock()
+	exitContext := s.recordTerminalExitContext(t)
+	s.recordExit(t.id, code)
+	t.mu.Lock()
+	t.master.Close()
+	t.exitContext = exitContext
 	t.exitCode = &code
 	t.exited = true
 	for v := range t.viewers {
@@ -492,7 +544,6 @@ func (s *server) read(t *terminal) {
 	}
 	t.release()
 	t.mu.Unlock()
-	s.mu.Lock()
 	delete(s.children, t)
 	// A pane the app closed exits through SIGHUP; that is not a failure.
 	intentional := s.cancelledIDs[t.id]
@@ -502,7 +553,6 @@ func (s *server) read(t *terminal) {
 		}
 	}
 	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional, t.activityContext)
-	s.recordExit(t.id, code)
 	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()
 }
@@ -870,6 +920,16 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: "hostDefaults cannot be combined with environment, command, or managed attachment"})
 				continue
 			}
+			if identity := r.PaneIdentity; identity != nil &&
+				(!r.HostDefaults || identity.PaneID != r.TerminalID || !validTerminalID(identity.WorkspaceID) ||
+					!validTerminalID(identity.WorkspaceTabID) || identity.PaneIndex < 0) {
+				v.send(event{Type: "error", Message: "invalid paneIdentity"})
+				continue
+			}
+			if r.EnvironmentOverrides != nil && (r.PaneIdentity == nil || r.Recreate) {
+				v.send(event{Type: "error", Message: "environmentOverrides require a new workspace terminal launch"})
+				continue
+			}
 			cols, rows := dimensions(r.Cols, r.Rows)
 			target, err := s.get(r, cols, rows)
 			if errors.Is(err, errLost) {
@@ -878,7 +938,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 			var exited exitedError
 			if errors.As(err, &exited) {
-				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code})
+				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code, ExitContext: exited.context})
 				continue
 			}
 			if err != nil {
@@ -938,12 +998,22 @@ func (s *server) handle(conn net.Conn) {
 		// PTY writes may block until the child drains input. Keep the state lock
 		// available so the output reader can keep draining the child's output.
 		if r.Op == "input" {
+			// Tagged input is acknowledged only after this entire write completes.
+			// The scanner processes input serially, so earlier frames cannot be overtaken.
+			if len(r.InputID) > 64 {
+				v.send(event{Type: "error", Message: "invalid inputID"})
+				continue
+			}
 			var err error
-			if t.master != nil {
+			if r.InputID != "" && (t.master == nil || len(r.Data) == 0) {
+				err = io.ErrShortWrite
+			} else if t.master != nil {
 				err = s.writeSSHOrdinaryInput(t, r.Data)
 			}
 			if err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
+				v.send(event{Type: "error", InputID: r.InputID, Message: err.Error()})
+			} else if r.InputID != "" {
+				v.send(event{Type: "inputAck", InputID: r.InputID})
 			}
 			continue
 		}
@@ -1005,8 +1075,8 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
-func runServerEnsure(socket, dir string, restart, macStorage bool) {
-	id, outdated, err := ensureServer(socket, dir, restart, macStorage)
+func runServerEnsure(socket, dir, namespace string, restart, macStorage bool) {
+	id, outdated, err := ensureServer(socket, dir, namespace, restart, macStorage)
 	if errors.Is(err, errIncompatible) || errors.Is(err, errStorageUpgradeRequired) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)
@@ -1020,13 +1090,15 @@ func runServerEnsure(socket, dir string, restart, macStorage bool) {
 	}
 }
 
+const defaultStorageNamespace = "Ibudo"
+
 func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server at login")
 	macStorage := flag.Bool("mac-storage", false, "store the Mac namespace database beside the server state directory")
-	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
+	namespace := flag.String("storage-namespace", "", "app storage namespace (required for --ensure-at-login)")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
@@ -1057,8 +1129,11 @@ func main() {
 		}
 		return
 	}
+	if *namespace == "" {
+		*namespace = defaultStorageNamespace
+	}
 	if *ensure || *restart {
-		runServerEnsure(*socket, *dir, *restart, *macStorage)
+		runServerEnsure(*socket, *dir, *namespace, *restart, *macStorage)
 		return
 	}
 	if *socket == "" || *dir == "" {
@@ -1094,7 +1169,7 @@ func main() {
 		log.Fatal(err)
 	}
 	root := sshHelperRoot(*helperRoot)
-	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, namespace: *namespace, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)

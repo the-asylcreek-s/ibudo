@@ -23,6 +23,7 @@ final class TerminalExitRouter {
   private let activityEventStore: (any ActivityEventSink)?
   private let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   private let focusPane: PaneFocusHandler
+  weak var sessionPersistence: SessionPersistenceCoordinator?
 
   init(
     store: WorkspaceTabStore,
@@ -68,6 +69,10 @@ final class TerminalExitRouter {
     for paneID: PaneContentID, report: TerminalProcessExitReport, service: ServerSessionService,
     handshake: ServerHandshake, perform: @escaping @MainActor (TerminalLastPaneExitPolicy?) -> Void
   ) {
+    if let owner = report.ownerContext {
+      perform(owner.policy)
+      return
+    }
     guard handshake.info.methods.contains("terminal.policy.set"),
       let exit = context(for: paneID), exit.paneCount == 1, !exit.closePending,
       !(exit.isSavedSSHProfile && report.status == .exited(code: 255))
@@ -105,6 +110,22 @@ final class TerminalExitRouter {
     paneContentID: PaneContentID, report: TerminalProcessExitReport,
     policy: TerminalLastPaneExitPolicy? = nil
   ) {
+    guard bootstrap.managedSSHPaneIDs(in: [paneContentID]).isEmpty,
+      registry.managedSSHResource(for: paneContentID) == nil
+    else { return }
+    if let sessionPersistence, context(for: paneContentID)?.paneKind == .terminal {
+      sessionPersistence.performReplayableTerminalExit(paneContentID) { [weak self] in
+        self?.applyExit(paneContentID: paneContentID, report: report, policy: policy)
+      }
+    } else {
+      applyExit(paneContentID: paneContentID, report: report, policy: policy)
+    }
+  }
+
+  private func applyExit(
+    paneContentID: PaneContentID, report: TerminalProcessExitReport,
+    policy: TerminalLastPaneExitPolicy?
+  ) {
     registry.recordSSHProcessExit(paneContentID, report: report)
     guard let exitContext = context(for: paneContentID) else {
       registry.processExited(paneContentID, report: report)
@@ -124,12 +145,36 @@ final class TerminalExitRouter {
       return
     }
 
+    applyExitPolicy(exitContext, report: report, policy: policy)
+  }
+
+  func handleManagedSSHExit(
+    _ paneID: PaneContentID, resource: ServerSSHConnectionResource,
+    policy: TerminalLastPaneExitPolicy? = nil
+  ) {
+    let isCurrent = { [weak bootstrap] in
+      bootstrap?.managedSSHRuntime?.isCurrentCleanExit(paneID, resource: resource) == true
+    }
+    let perform = { [weak self] in
+      guard let self, let exit = context(for: paneID) else { return }
+      applyExitPolicy(exit, report: .statusOnly(.exited(code: 0)), policy: policy)
+    }
+    if let sessionPersistence {
+      sessionPersistence.performReplayableTerminalExit(paneID, kind: .sshTerminal, isCurrent: isCurrent, perform: perform)
+    } else if isCurrent() {
+      perform()
+    }
+  }
+
+  private func applyExitPolicy(
+    _ exitContext: ExitContext, report: TerminalProcessExitReport, policy: TerminalLastPaneExitPolicy?
+  ) {
     if exitContext.paneCount > 1 {
       closeExitedPane(exitContext, report: report)
       return
     }
 
-    switch policy ?? lastPaneExitPolicy {
+    switch report.ownerContext?.policy ?? policy ?? lastPaneExitPolicy {
     case .newTerminal:
       replaceExitedPane(exitContext, report: report)
     case .closeWorkspaceTab:
@@ -292,9 +337,18 @@ final class TerminalExitRouter {
     report: TerminalProcessExitReport
   ) {
     let ownerStore = exitContext.store
+    let cwd: String?
+    if let owner = report.ownerContext {
+      cwd = owner.cwd ?? exitContext.requestedCWD
+    } else if exitContext.paneKind == .terminal, let sessionPersistence, sessionPersistence.usesServerTerminalMetadata {
+      cwd = sessionPersistence.serverReportedTerminalDirectory(exitContext.paneContentID)
+        ?? exitContext.requestedCWD
+    } else {
+      cwd = exitContext.effectiveCWD
+    }
     switch ownerStore.replaceExitedTerminalWithFreshTerminal(
       paneContentID: exitContext.paneContentID,
-      requestedCWD: exitContext.effectiveCWD ?? fallbackCWD
+      requestedCWD: cwd ?? fallbackCWD
     ) {
     case .replaced(_, let newPaneContentID):
       TerminalActivityEventRecorder.recordProcessExitReplacedPane(

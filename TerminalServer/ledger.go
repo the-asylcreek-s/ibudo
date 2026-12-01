@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +19,15 @@ var errLost = errors.New("terminal session was lost when the local server stoppe
 
 // exitedError marks a terminal whose shell exited before a previous server
 // stopped. The app applies its exit policy instead of seeing a lost session.
-type exitedError struct{ code int }
+type exitedError struct {
+	code    int
+	context *terminalExitContext
+}
+
+type terminalExitContext struct {
+	CWD    string `json:"cwd,omitempty"`
+	Policy string `json:"policy"`
+}
 
 func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with code %d", e.code) }
 
@@ -29,6 +39,8 @@ type ledgerEntry struct {
 	ID             string                 `json:"id"`
 	ExitCode       *int                   `json:"exitCode,omitempty"`
 	Managed        *sshConnectionSnapshot `json:"managed,omitempty"`
+	Metadata       *terminalMetadata      `json:"metadata,omitempty"`
+	ExitContext    *terminalExitContext   `json:"exitContext,omitempty"`
 }
 
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
@@ -38,6 +50,8 @@ func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.js
 func (s *server) loadLedger() error {
 	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
 	s.invalidManaged = make(map[string]bool)
+	s.terminalMetadata = make(map[string]terminalMetadata)
+	s.exitContexts = make(map[string]*terminalExitContext)
 	s.managedLedger = make(map[string]*sshConnectionSnapshot)
 	s.sshConnections = make(map[string]*sshConnection)
 	entries, parseErr, err := readLedger(s.ledgerPath())
@@ -62,6 +76,12 @@ func (s *server) loadLedger() error {
 			continue
 		}
 		s.ledger[entry.ID] = entry.ExitCode
+		if entry.ExitContext != nil && entry.ExitCode != nil {
+			s.exitContexts[entry.ID] = entry.ExitContext
+		}
+		if entry.Metadata != nil && entry.Managed == nil && !entry.InvalidManaged {
+			s.terminalMetadata[entry.ID] = *entry.Metadata
+		}
 		if entry.Managed != nil {
 			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
 				log.Printf("discarding invalid managed ledger record for terminal %q: %v", entry.ID, err)
@@ -80,6 +100,21 @@ func (s *server) loadLedger() error {
 				s.recordTerminalOwnerEvent(entry.ID, "lost", nil, false)
 				changed = true
 			}
+		}
+	}
+	if s.host != nil && s.host.storage != nil {
+		reconciled, err := s.reconcileManagedLedger(context.Background())
+		if err != nil {
+			log.Printf("SSH ledger reconciliation deferred: %v", err)
+			s.host.sshLedgerReconcilePending = true
+		}
+		if reconciled {
+			// Pane rows may be rewritten once the owner starts. Save the migrated
+			// association before letting a viewer remove its legacy reference.
+			if err := s.saveLedger(); err != nil {
+				return fmt.Errorf("persist migrated SSH ledger: %w", err)
+			}
+			changed = false
 		}
 	}
 	if changed {
@@ -117,9 +152,14 @@ func (s *server) remember(id string) error {
 	if s.ledger == nil {
 		s.ledger = make(map[string]*int)
 	}
+	previous, existed := s.ledger[id]
 	s.ledger[id] = nil
 	if err := s.saveLedger(); err != nil {
-		delete(s.ledger, id)
+		if existed {
+			s.ledger[id] = previous
+		} else {
+			delete(s.ledger, id)
+		}
 		return fmt.Errorf("record terminal: %w", err)
 	}
 	return nil
@@ -139,6 +179,8 @@ func (s *server) recordExit(id string, code int) {
 
 func (s *server) forget(id string) {
 	delete(s.lost, id)
+	delete(s.terminalMetadata, id)
+	delete(s.exitContexts, id)
 	delete(s.invalidManaged, id)
 	if _, ok := s.ledger[id]; ok {
 		delete(s.ledger, id)
@@ -155,7 +197,11 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id]})
+		entry := ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id], ExitContext: s.exitContexts[id]}
+		if metadata, ok := s.terminalMetadata[id]; ok {
+			entry.Metadata = &metadata
+		}
+		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)
@@ -175,4 +221,124 @@ func (s *server) saveLedger() error {
 		return err
 	}
 	return os.Rename(temp, s.ledgerPath())
+}
+
+// Read every pane before pruning. An unavailable database cannot establish that
+// an old connection is unreferenced.
+func (s *server) reconcileManagedLedger(ctx context.Context) (bool, error) {
+	if len(s.managedLedger) == 0 {
+		return false, nil
+	}
+	var panes []sessionPaneTab
+	err := s.host.storage.withDatabase(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		panes, err = sessionRows(ctx, tx,
+			"SELECT id, payload FROM session_pane_tabs WHERE kind = 'sshTerminal'",
+			func(row *sessionPaneTab) []any { return []any{&row.ID, &row.Payload} })
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	unreadablePane := false
+	referenced := make(map[string]bool, len(panes))
+	legacy := make(map[string]legacySSHPane, len(panes))
+	for _, pane := range panes {
+		var payload struct {
+			Context legacySSHPane `json:"sshTerminalContext"`
+		}
+		referenced[pane.ID] = true
+		if err := json.Unmarshal([]byte(pane.Payload), &payload); err != nil {
+			unreadablePane = true
+			continue
+		}
+		legacy[pane.ID] = payload.Context
+	}
+	changed := false
+	for _, pane := range panes {
+		context := legacy[pane.ID]
+		if s.sshConnectionForPaneLocked(pane.ID) == nil {
+			for _, snapshot := range s.managedLedger {
+				if snapshot.PaneID != "" {
+					continue
+				}
+				if context.matches(snapshot.Resource) {
+					snapshot.PaneID = pane.ID
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	for terminalID, snapshot := range s.managedLedger {
+		context := legacy[snapshot.PaneID]
+		legacyClose := context.ClosePending && context.matches(snapshot.Resource)
+		if snapshot.Resource.Owner.Epoch == s.host.identity.Epoch || !snapshot.isDown() ||
+			(referenced[snapshot.PaneID] && !legacyClose) ||
+			(snapshot.PaneID == "" && unreadablePane) {
+			continue
+		}
+		delete(s.managedLedger, terminalID)
+		delete(s.sshConnections, snapshot.Resource.ConnectionID)
+		delete(s.ledger, terminalID)
+		delete(s.lost, terminalID)
+		changed = true
+	}
+	return changed, nil
+}
+
+type legacySSHPane struct {
+	sessionResetSSHContext
+	ClosePending bool `json:"closePending"`
+}
+
+func (pane legacySSHPane) matches(resource sshConnectionResource) bool {
+	if ref := pane.ServerResource; ref != nil {
+		return ref.Owner == resource.Owner && ref.ConnectionID == resource.ConnectionID &&
+			ref.Generation == resource.Generation && ref.TerminalID == resource.TerminalID
+	}
+	pending := pane.PendingServerConnection
+	return pending != nil && pending.OperationID != "" &&
+		pending.Owner == resource.Owner && pending.OperationID == resource.OperationID
+}
+
+// Requires sessionMu. A storage recovery must migrate bindings before a client
+// reads or rewrites the legacy session rows.
+func (h *hostServices) reconcilePendingSSHLedger(ctx context.Context) error {
+	if !h.sshLedgerReconcilePending {
+		return nil
+	}
+	s := h.owner
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.reconcileManagedLedger(ctx); err != nil {
+		return err
+	}
+	if err := s.saveLedger(); err != nil {
+		return err
+	}
+	h.sshLedgerReconcilePending = false
+	h.invalidate(hostDomainSSHConnections)
+	return nil
+}
+
+// Requires s.mu. The last accepted report and owner policy are fixed for this exit.
+func (s *server) recordTerminalExitContext(t *terminal) *terminalExitContext {
+	if s.host == nil || t.managed != nil || s.cancelledIDs[t.id] {
+		return nil
+	}
+	policy, _ := loadTerminalPolicy(s.host.terminalPolicyPath)
+	if policy.WhenLastPaneExits == "" {
+		policy.WhenLastPaneExits = defaultLastPaneExit
+	}
+	result := &terminalExitContext{CWD: s.terminalMetadata[t.id].CWD, Policy: policy.WhenLastPaneExits}
+	if s.exitContexts == nil {
+		s.exitContexts = make(map[string]*terminalExitContext)
+	}
+	s.exitContexts[t.id] = result
+	return result
 }

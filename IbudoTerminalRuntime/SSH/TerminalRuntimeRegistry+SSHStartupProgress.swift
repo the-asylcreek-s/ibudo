@@ -13,7 +13,7 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func beginSSHStartupProgress(
-    for paneContentID: PaneContentID, binding: SSHRemoteCWDProcessBinding
+    for paneContentID: PaneContentID, binding: SSHRemoteCWDProcessBinding, startedAt: Date? = nil
   ) {
     sshStartupDeadlineTasks.removeValue(forKey: paneContentID)?.cancel()
     guard case .profile = binding.launchIdentity else {
@@ -22,7 +22,8 @@ extension TerminalRuntimeRegistry {
     }
     publishSSHStartupProgress(
       SSHStartupProgress(
-        paneContentID: paneContentID, processGeneration: binding.processGeneration),
+        paneContentID: paneContentID, processGeneration: binding.processGeneration,
+        startedAt: startedAt ?? Date()),
       reason: .started)
     // A managed connection's owner runs the helper and reports its state; no local runtime needed.
     if sshRemoteCapabilityRuntime == nil, binding.managedResource == nil {
@@ -33,7 +34,7 @@ extension TerminalRuntimeRegistry {
   internal func attachSSHStartupCapability(
     for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration
   ) {
-    guard var progress = sshStartupProgressSnapshots[paneContentID] else { return }
+    guard var progress = sshStartupProgressSnapshots[paneContentID], !progress.isManaged else { return }
     sshStartupDeadlineTasks.removeValue(forKey: paneContentID)?.cancel()
     progress.attachCapabilityGeneration(generation)
     publishSSHStartupProgress(progress, reason: .capabilityRestarted)
@@ -97,7 +98,7 @@ extension TerminalRuntimeRegistry {
   internal func applySSHStartupEvent(
     _ event: SSHStartupEvent, for paneContentID: PaneContentID, at now: Date = Date()
   ) {
-    guard var progress = sshStartupProgressSnapshots[paneContentID] else { return }
+    guard var progress = sshStartupProgressSnapshots[paneContentID], !progress.isManaged else { return }
     let previous = progress
     progress.apply(
       event, processGeneration: progress.processGeneration,
@@ -123,7 +124,7 @@ extension TerminalRuntimeRegistry {
     }
   }
 
-  private func publishSSHStartupProgress(
+  internal func publishSSHStartupProgress(
     _ progress: SSHStartupProgress, reason: SSHStartupDiagnosticReason, at now: Date = Date()
   ) {
     let previous = sshStartupProgressSnapshots[progress.paneContentID]

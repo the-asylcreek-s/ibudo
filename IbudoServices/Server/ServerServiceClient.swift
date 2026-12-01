@@ -8,6 +8,7 @@ public protocol ServerServiceTransport: Sendable {
 
 public enum ServerChangeDomain: String, Encodable, Sendable {
   case session
+  case composer
   case snippets
   case sshProfiles
   case sshConnections
@@ -22,6 +23,7 @@ public struct ServerServiceClient: Sendable {
   private static let protocolVersion = 1
   private let transport: any ServerServiceTransport
   private var localOwner: LocalOwnerEpoch?
+  public private(set) var pinnedLocalOwnerMethods: Set<String> = []
   private let boundIdentity: ServerIdentity?
   private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
@@ -42,6 +44,7 @@ public struct ServerServiceClient: Sendable {
     else { throw ServerServiceError.unsupported }
     var client = self
     client.localOwner = LocalOwnerEpoch(handshake.cursor.identity)
+    client.pinnedLocalOwnerMethods = Set(handshake.info.methods)
     return client
   }
 
@@ -64,6 +67,15 @@ public struct ServerServiceClient: Sendable {
         throw ServerServiceError.staleIdentity
       }
     }
+  }
+
+  func reconnectLocalOwner(after identity: ServerIdentity) async throws -> ServerIdentity? {
+    guard let localOwner, localOwner.serverID == identity.serverID else { return nil }
+    if localOwner.identity != identity { return localOwner.identity }
+    let refreshed = try await handshake(expectedServerID: identity.serverID).cursor.identity
+    guard refreshed != identity else { return nil }
+    localOwner.update(refreshed, replacing: identity)
+    return localOwner.identity
   }
 
   func executeForLocalOwner<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
@@ -175,8 +187,12 @@ public struct ServerServiceClient: Sendable {
     // Escaping "/" can inflate base64 beyond the frame cap.
     encoder.outputFormatting = .withoutEscapingSlashes
     let encoded = try encoder.encode(request)
-    let limit = method == "files.upload.append"
-      ? UnixServerServiceTransport.uploadRequestLimit : 64 * 1024
+    let limit: Int
+    switch method {
+    case "files.upload.append": limit = UnixServerServiceTransport.uploadRequestLimit
+    case "composer.add": limit = 1_024 * 1_024
+    default: limit = 64 * 1_024
+    }
     guard encoded.count <= limit else { throw ServerServiceError.tooLarge }
     if method == "github.mutation.begin", let begin = payload as? ServerGitHubBeginPayload,
       case .merge = begin.intent, let operationID = begin.scope.operationID
@@ -264,7 +280,6 @@ public struct ServerServiceClient: Sendable {
     var cursor: ServerChangeCursor { ServerChangeCursor(identity: identity, revision: revision) }
   }
 }
-
 
 struct RejectedOwnerEpoch: Error {}
 struct RejectedExchangeSubmit: Error {}

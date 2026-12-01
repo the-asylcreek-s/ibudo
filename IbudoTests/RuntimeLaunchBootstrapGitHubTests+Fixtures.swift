@@ -52,7 +52,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     state: GitHubPullRequestState = .open,
     includeHeadRepository: Bool = true,
     headRepositoryID: GitHubRepositoryID? = nil,
-    headObjectID: GitObjectID? = nil
+    headObjectID: GitObjectID? = nil, headRefName: String = "feature"
   ) throws -> GitHubPullRequestSummary {
     let resolvedHeadRepositoryID =
       includeHeadRepository ? (headRepositoryID ?? repositoryID) : nil
@@ -60,7 +60,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     return try GitHubPullRequestSummary(
       id: GitHubPullRequestID(repositoryID: repositoryID, number: number),
       title: "Pull request", state: state, isDraft: false,
-      baseRefName: "main", headRefName: "feature",
+      baseRefName: "main", headRefName: headRefName,
       headObjectID: resolvedHeadObjectID,
       headRepositoryID: resolvedHeadRepositoryID,
       crossRepository: resolvedHeadRepositoryID == repositoryID ? .no : .yes,

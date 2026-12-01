@@ -33,8 +33,20 @@ extension ForwardedWorkspaceGraph {
       pane = created
     }
     terminalBootstrap.prepare(pane, in: tabID)
+    sessionPersistenceCoordinator.connectCreatedSSHPane(pane, tabID: tabID)
     _ = claimFocus(pane.id, in: tabID)
-    return .succeeded
+    return .created(pane.id)
+  }
+
+  func remoteHelperRetryTarget(_ context: ActionContextSnapshot) -> PaneContentID? {
+    guard isDisplayed, servicesAvailable,
+      let pane = context.selectedPane, pane.kind == .sshTerminal,
+      let owner = workspaceStore.workspace(containingPaneContentID: pane.id),
+      owner.workspaceID == context.workspace?.id, owner.workspaceTabID == context.workspaceTab?.id,
+      terminalRuntimeRegistry.managedSSHResource(for: pane.id)?.owner == handshake.cursor.identity,
+      terminalRuntimeRegistry.canRetrySSHRemoteCapability(for: pane.id)
+    else { return nil }
+    return pane.id
   }
 
   func bindManagedSSH() {
@@ -43,19 +55,40 @@ extension ForwardedWorkspaceGraph {
     else { return }
     let service = managedSSHService
     terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
+    if handshake.info.methods.contains("ssh.retry_remote_helper") {
+      terminalRuntimeRegistry.bindManagedSSHHelperRetry { try await service.retryRemoteHelper($0) }
+    }
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
+    terminalRuntimeRegistry.bindRemoteToolTransitionHandler { [weak self] pane, snapshot in
+      self?.tools.managedSnapshotChanged(pane, snapshot: snapshot)
+      self?.sshFileAndGitContextChanged(pane)
+    }
+    terminalRuntimeRegistry.bindSSHRemoteCapabilityTransitionHandler { [weak self] paneID, snapshot in
+      guard let self else { return }
+      updateSSHPane(paneID) { $0.updateSSHTerminalRemoteCapability(snapshot, for: paneID) }
+      sshFileAndGitContextChanged(paneID)
+    }
+    terminalRuntimeRegistry.bindSSHRemoteCWDTransitionHandler { [weak self] paneID, snapshot in
+      guard let self else { return }
+      updateSSHPane(paneID) { $0.updateSSHTerminalReportedRemoteCWD(snapshot?.location, for: paneID) }
+      guard isDisplayed else { return }
+      sshFileAndGitContextChanged(paneID)
+      if workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID == paneID {
+        files.onSSHSearchContextChanged?()
+      }
+    }
     terminalBootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
       service: service, registry: terminalRuntimeRegistry, workspaceStore: { [workspaceStore] in
         workspaceStore
       },
-      persist: { [weak self] in
-        guard let self, servicesAvailable else { return false }
-        return await sessionPersistenceCoordinator.writeNowAndWait(reason: "ssh.connection")
-      },
       didUpdate: { [weak self] pane, tabID in
         guard let self, !retired else { return }
         surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
-        if isDisplayed { refreshProjection() }
+        if isDisplayed {
+          refreshProjection()
+        } else {
+          retryPendingTerminalNotifications()
+        }
       },
       didPrepare: { [weak self] paneID in
         guard let self, isDisplayed else { return }
@@ -64,7 +97,11 @@ extension ForwardedWorkspaceGraph {
           terminalRuntimeRegistry.focus(paneID)
         }
       }, didConnect: { [weak self] in self?.panels.refreshProfiles() },
-      deliversToolComments: false, supportsClose: handshake.info.methods.contains("ssh.close"))
+      supportsClose: handshake.info.methods.contains("ssh.close"))
+    sessionPersistenceCoordinator.didCommitSSHPaneCreation = { [weak self] pane, tabID in
+      guard let self, servicesAvailable, !retired else { return }
+      terminalBootstrap.connectCommittedSSHPane(pane, in: tabID)
+    }
     terminalRuntimeRegistry.bindSSHStartupProgressHandler { [weak self] paneID, progress in
       self?.updateSSHPane(paneID) { $0.updateSSHStartupProgress(progress, for: paneID) }
     }
@@ -72,11 +109,53 @@ extension ForwardedWorkspaceGraph {
       self?.updateSSHPane(paneID) { $0.updateSSHTerminalProcessState(snapshot.state, for: paneID) }
     }
     terminalBootstrap.reconnectSSHPane = { [weak self] paneID in
-      await self?.reconnectSSHPane(paneID) ?? false
+      guard let self, isDisplayed, servicesAvailable, !retired,
+        handshake.info.methods.contains("ssh.reconnect")
+      else { return false }
+      return await terminalBootstrap.managedSSHRuntime?.reconnect(paneID) ?? false
     }
-    terminalRuntimeRegistry.bindManagedSSHReconnectHandler { [weak self] paneID in
-      Task { @MainActor in _ = await self?.reconnectSSHPane(paneID) }
+  }
+
+  func dispatchSurfaceAction(
+    _ request: ActionRequest, confirmation: ActionDispatchConfirmation
+  ) -> ActionDispatchResult {
+    guard request.id == "pane.close", case .string(let rawID)? = request.payload["pane_id"],
+      !terminalBootstrap.managedSSHPaneIDs(in: [PaneContentID(rawID)]).isEmpty
+    else { return dispatch(request, confirmation: confirmation) }
+    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
+    let context = actionContext()
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
+      let message: String
+      do {
+        var result = try await dispatchAsync(request, context: context, confirmation: confirmation)
+        if case .requiresConfirmation(let prompt) = result, isDisplayed,
+          RuntimeLaunchBootstrap.confirmAction(prompt)
+        {
+          result = try await dispatchAsync(
+            request, context: context, confirmation: .confirmed(prompt.id))
+        }
+        switch result {
+        case .unavailable(let reason): message = reason.reason
+        case .failed(let failure): message = failure.message
+        default: return
+        }
+      } catch {
+        message = "The close could not be confirmed. Try again."
+      }
+      guard isStillShown() else { return }
+      await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
     }
+    return .succeeded(ActionDispatchReceipt(actionID: request.id))
+  }
+
+  private func sshFileAndGitContextChanged(_ paneID: PaneContentID) {
+    guard isDisplayed, let tab = workspaceStore.selectedTabStore.selectedTab,
+      tab.paneContents.contains(where: { $0.id == paneID })
+    else { return }
+    files.reconcile()
+    git?.scheduleReconcile()
   }
 
   private func updateSSHPane(_ paneID: PaneContentID, _ update: (WorkspaceTabStore) -> Bool) {
@@ -89,31 +168,4 @@ extension ForwardedWorkspaceGraph {
     if isDisplayed { refreshProjection() }
   }
 
-  private func reconnectSSHPane(_ paneID: PaneContentID) async -> Bool {
-    await SSHPaneReconnect.run(
-      paneID, owner: workspaceStore.workspace(containingPaneContentID: paneID)
-    ) { [weak self] request, confirmation in
-      guard let self, isDisplayed, !retired else { return nil }
-      let result = try? await dispatchAsync(request, confirmation: confirmation)
-      if request.id == "pane.close" { await reportReconnectCloseFailure(result) }
-      return result
-    }
-  }
-
-  /// The replacement is already open, so a failed close leaves both panes; say why, as a close does.
-  private func reportReconnectCloseFailure(_ result: ActionDispatchResult?) async {
-    let message: String
-    switch result {
-    case .unavailable(let reason): message = reason.reason
-    case .failed(let failure): message = failure.message
-    case nil: message = "The close could not be confirmed. Try again."
-    default: return
-    }
-    let isStillShown: @MainActor () -> Bool = { [weak self] in
-      self.map { $0.isDisplayed && !$0.retired } ?? false
-    }
-    guard isStillShown() else { return }
-    await ImagePasteNotificationService.shared.notifyCloseFailure(
-      message: message, isStillShown: isStillShown)
-  }
 }
