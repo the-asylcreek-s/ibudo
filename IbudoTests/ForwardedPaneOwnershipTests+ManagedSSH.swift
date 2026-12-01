@@ -250,6 +250,10 @@ extension ForwardedPaneOwnershipTests {
     var localUpdates: [SSHStartupProgress] = []
     var forwardedUpdates: [SSHStartupProgress] = []
     if coalesced {
+      await owner.holdSSHWaits()
+      try await wait("both SSH observers are waiting at the accepted revision") {
+        await owner.pendingSSHWaits == 2
+      }
       let localTabs = local.workspaceTabStore
       let forwardedTabs = graph.workspaceStore.selectedTabStore
       local.terminalRuntimeRegistry.bindSSHStartupProgressHandler { paneID, progress in
@@ -261,21 +265,29 @@ extension ForwardedPaneOwnershipTests {
         forwardedTabs.updateSSHStartupProgress(progress, for: paneID)
       }
     }
-    if !coalesced {
-      await owner.publishSSH(state: "authenticating", milestones: ["connecting", "authenticating"])
-      try await expect(.running(.authenticating), false)
-      await owner.publishSSH(state: "connected", helper: "bootstrapping",
-                             milestones: ["connecting", "authenticating", "helperStarting"])
-      try await expect(.running(.startingServices), false)
-    }
+    let waitsBeforeProgress = await owner.completedSSHWaits
+    await owner.publishSSH(state: "authenticating", milestones: ["connecting", "authenticating"])
+    if !coalesced { try await expect(.running(.authenticating), false) }
+    await owner.publishSSH(state: "connected", helper: "bootstrapping",
+                           milestones: ["connecting", "authenticating", "helperStarting"])
+    if !coalesced { try await expect(.running(.startingServices), false) }
     await owner.publishSSH(state: "connected",
                            milestones: ["connecting", "authenticating", "helperStarting", "helperReady", "connected"])
+    if coalesced {
+      let waitsWhileHeld = await owner.completedSSHWaits
+      XCTAssertEqual(waitsWhileHeld, waitsBeforeProgress)
+      XCTAssertEqual(contexts().map { $0.startupProgress?.phase }, [.running(.connecting), .running(.connecting)])
+      XCTAssertFalse((localUpdates + forwardedUpdates).contains { $0.canReconnect })
+      await owner.releaseSSHWaits()
+    }
     try await expect(.ready, false)
     XCTAssertTrue(contexts().allSatisfy {
       $0.startupProgress?.managedMilestones == [.connecting, .authenticating, .helperStarting, .helperReady, .connected]
         && $0.startupProgress?.completedStages.contains(.helperReady) == true
     })
     if coalesced {
+      let waitsAfterWake = await owner.completedSSHWaits
+      XCTAssertEqual(waitsAfterWake, waitsBeforeProgress + 2)
       XCTAssertEqual(localUpdates.map(\.phase), [.ready])
       XCTAssertEqual(forwardedUpdates.map(\.phase), [.ready])
       XCTAssertFalse((localUpdates + forwardedUpdates).contains { $0.canReconnect })

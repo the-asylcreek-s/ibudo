@@ -36,6 +36,9 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var closedConnectionIDs: Set<String> = []
   private var simulatedClose = false
   private var sshRevision: UInt64 = 1
+  private var holdsSSHWaits = false
+  private(set) var pendingSSHWaits = 0
+  private(set) var completedSSHWaits = 0
   private var paneBindings: [String: ServerSSHConnectionResource] = [:]
   private var connectionState = "connected"
   private var helperState = "ready"
@@ -56,6 +59,9 @@ actor OwnerPaneService: ServerServiceTransport {
   }
 
   func driveReconnectProgress() { holdReconnectProgress = true }
+
+  func holdSSHWaits() { holdsSSHWaits = true }
+  func releaseSSHWaits() { holdsSSHWaits = false }
 
   func publishSSH(state: String, helper: String = "ready", milestones: [String], exitCode: Int? = nil) {
     self.exitCode = exitCode
@@ -232,7 +238,10 @@ actor OwnerPaneService: ServerServiceTransport {
     }
     if method == "changes.wait", payload["domains"] as? [String] == ["sshConnections"] {
       let after = try XCTUnwrap(payload["after"] as? UInt64)
-      while sshRevision == after { try await Task.sleep(for: .milliseconds(10)) }
+      pendingSSHWaits += 1
+      defer { pendingSSHWaits -= 1 }
+      while holdsSSHWaits || sshRevision == after { try await Task.sleep(for: .milliseconds(10)) }
+      completedSSHWaits += 1
       return try serviceResponse(call, owner: identity, result: [:], revision: sshRevision)
     }
     if method == "ssh.connections.list" {
