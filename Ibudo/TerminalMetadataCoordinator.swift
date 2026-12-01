@@ -71,6 +71,7 @@ final class TerminalMetadataCoordinator {
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
   private var notificationRows: [ActivityEventDraft] = []
   private var unreadNotifications: [PaneContentID: ActivityEventDraft] = [:]
+  private var acknowledgingNotifications: Set<String> = []
   private var retryNotificationRows: (() -> Void)?
   private var notificationObservation: Task<Void, Never>?
   private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
@@ -367,18 +368,15 @@ final class TerminalMetadataCoordinator {
       notificationRows = previous.notificationRows
     }
     terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
-      guard isDisplayed(), let notification = self?.unreadNotifications[paneID],
-        let terminalID = notification.context.paneID
-      else { return }
-      Task {
-        try? await service.acknowledgeTerminalNotifications(
-          paneID: terminalID, throughID: notification.id)
-      }
+      guard isDisplayed(), let self, let notification = unreadNotifications[paneID] else { return }
+      acknowledge(notification, using: service)
     }
     surfaces.bindNotificationBadges { [weak self] in self?.unreadNotificationCount(for: $0) ?? 0 }
     retryNotificationRows = { [weak self, weak workspaceStore, weak surfaces] in
       guard let self, let workspaceStore, let surfaces else { return }
-      projectNotifications(ownerID: ownerID, workspaceStore: workspaceStore, surfaces: surfaces)
+      projectNotifications(
+        ownerID: ownerID, workspaceStore: workspaceStore, surfaces: surfaces,
+        service: service, isDisplayed: isDisplayed())
     }
     retryPendingNotifications()
     notificationObservation = Task { [weak self] in
@@ -401,8 +399,18 @@ final class TerminalMetadataCoordinator {
     }
   }
 
+  private func acknowledge(_ notification: ActivityEventDraft, using service: ServerActivityService) {
+    guard let paneID = notification.context.paneID,
+      acknowledgingNotifications.insert(notification.id).inserted else { return }
+    Task { [weak self] in
+      defer { self?.acknowledgingNotifications.remove(notification.id) }
+      try? await service.acknowledgeTerminalNotifications(paneID: paneID, throughID: notification.id)
+    }
+  }
+
   private func projectNotifications(
-    ownerID: String, workspaceStore: WorkspaceStore, surfaces: BonsplitWorkspaceTabSurfaceRegistry
+    ownerID: String, workspaceStore: WorkspaceStore, surfaces: BonsplitWorkspaceTabSurfaceRegistry,
+    service: ServerActivityService, isDisplayed: Bool
   ) {
     unreadNotifications.removeAll(keepingCapacity: true)
     let rowsByTerminal = Dictionary(grouping: notificationRows) { $0.context.paneID }
@@ -414,13 +422,23 @@ final class TerminalMetadataCoordinator {
       projectedPanes.insert(pane.id)
       let unread = rows.filter { $0.attentionState == .unread }
       unreadNotifications[pane.id] = unread.first
+      let unreadCount: Int
+      if isDisplayed, terminalRuntimeRegistry.focusedPaneID == pane.id, isSelected(pane.store),
+        pane.store.selectedTabID == pane.tab.id,
+        let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) })
+      {
+        acknowledge(unread[through], using: service)
+        unreadCount = through
+      } else {
+        unreadCount = unread.count
+      }
       let metadata = TerminalNotificationMetadata(
         title: policy.sanitizeNotificationText(latest.summary),
         body: policy.sanitizeNotificationText(latest.message ?? ""),
-        deliveredAt: latest.occurredAt, unreadCount: unread.count)
+        deliveredAt: latest.occurredAt, unreadCount: unreadCount)
       if notifications[pane.id] != metadata {
         updateNotificationMetadata(metadata, for: pane.id, in: pane.tab.id, surfaces: surfaces)
-        var attributes = ["terminal_notification_unread_count": String(unread.count)]
+        var attributes = ["terminal_notification_unread_count": String(unreadCount)]
         if case .string(let tmuxPaneID) = latest.metadata["tmux_pane_id"] {
           attributes["tmux.pane.id"] = tmuxPaneID
         }

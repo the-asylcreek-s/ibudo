@@ -404,6 +404,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let owner = OwnerPaneService(rows: try SessionRestoreFixture.validTwoTabRows(), serverID: "local")
     let coordinator = runtime.terminalMetadataCoordinator
     let client = ServerServiceClient(transport: owner)
+    runtime.restoreSelectedSessionFocus()
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.focusedPaneID, pane)
     await owner.addNotification("historical", terminal: pane.rawValue, active: false)
     coordinator.observeNotifications(
       service: ServerActivityService(client: client, owner: owner.identity),
@@ -414,15 +416,15 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
 
     await owner.addNotification("focused", terminal: pane.rawValue, active: true)
-    try await waitForActivity(owner, 2)
-    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 2)
+    try await waitForActivity(owner, 3)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 0)
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.title, "Done")
 
     await owner.addNotification(
       "inactive", terminal: pane.rawValue, active: false, body: "token=secret-value")
-    try await waitForActivity(owner, 3)
-    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 3)
+    try await waitForActivity(owner, 4)
+    XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.debugSnapshot(for: pane)?.notificationMetadata.body,
       "token=[redacted]")
@@ -435,7 +437,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let paneTab = try XCTUnwrap(surface.tabID(for: pane))
     XCTAssertEqual(surface.controller.tab(paneTab)?.showsNotificationBadge, true)
     runtime.restoreSelectedSessionFocus()
-    try await waitForActivity(owner, 4)
+    try await waitForActivity(owner, 5)
     XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 0)
     XCTAssertEqual(surface.controller.tab(paneTab)?.showsNotificationBadge, false)
     XCTAssertEqual(
@@ -443,7 +445,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
 
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     await owner.addNotification("hidden", terminal: pane.rawValue)
-    try await waitForActivity(owner, 5)
+    try await waitForActivity(owner, 6)
     XCTAssertEqual(coordinator.unreadNotificationCount(for: pane), 1)
 
     let store = runtime.selectedWorkspaceTabStore
@@ -453,7 +455,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let resource = OwnerPaneService.persistedResource(owner: owner.identity)
     XCTAssertNotEqual(sshPane.rawValue, resource.terminalID)
     await owner.addNotification("managed", terminal: resource.terminalID, active: false)
-    try await waitForActivity(owner, 6)
+    try await waitForActivity(owner, 7)
     XCTAssertEqual(coordinator.unreadNotificationCount(for: sshPane), 0)
     XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: sshPane))
     runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
@@ -461,11 +463,11 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
 
     let latePane: PaneContentID = "late-activity-pane"
     await owner.addNotification("early-local", terminal: latePane.rawValue, active: false)
-    try await waitForActivity(owner, 7)
+    try await waitForActivity(owner, 8)
     XCTAssertEqual(store.createLocalTerminalPane(paneID: latePane), .created(latePane))
     XCTAssertEqual(coordinator.unreadNotificationCount(for: latePane), 0)
     await owner.invalidateActivity()
-    try await waitForActivity(owner, 8)
+    try await waitForActivity(owner, 9)
     XCTAssertEqual(coordinator.unreadNotificationCount(for: latePane), 1)
 
     let rows = try runtime.activityEventStore.recent(limit: 10)
