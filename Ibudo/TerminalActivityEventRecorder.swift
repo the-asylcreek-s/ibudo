@@ -159,25 +159,27 @@ enum TerminalActivityEventRecorder {
       effectiveCWD: effectiveCWD
     )
     metadata["preservation_policy"] = .string("replace_last_terminal")
-    record(
-      eventType: "terminal.process_exit.preserved_last_workspace_tab",
-      severity: .warning,
-      status: .blocked,
-      summary: "Terminal process exit preserved last workspace tab",
-      message: nil,
-      actionID: nil,
-      diagnosticCode: "last_workspace_tab_preserved",
-      recovery: .autoRecovered,
-      context: tabContext(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContentID,
-        paneKind: paneKind,
-        effectiveCWD: effectiveCWD
-      ),
-      metadata: metadata,
-      activityEventStore: activityEventStore,
-      runtimeTraceRecorder: runtimeTraceRecorder
-    )
+    TerminalExitActivity.record {
+      record(
+        eventType: "terminal.process_exit.preserved_last_workspace_tab",
+        severity: .warning,
+        status: .blocked,
+        summary: "Terminal process exit preserved last workspace tab",
+        message: nil,
+        actionID: nil,
+        diagnosticCode: "last_workspace_tab_preserved",
+        recovery: .autoRecovered,
+        context: tabContext(
+          workspaceTabID: workspaceTabID,
+          paneContentID: paneContentID,
+          paneKind: paneKind,
+          effectiveCWD: effectiveCWD
+        ),
+        metadata: metadata,
+        activityEventStore: activityEventStore,
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
+    }
   }
 
   static func recordSurfaceSyncFailed(

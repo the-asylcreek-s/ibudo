@@ -74,6 +74,41 @@ extension LiveSessionLayoutTests {
     XCTAssertEqual(try outcomes(), ["terminal.process_exit.closed_pane"])
   }
 
+  func testLastWorkspaceTabPreservationIsRecordedOnlyAfterReplayCommits() async throws {
+    let model = WorkspaceStore(defaultTerminalCWD: "/repo")
+    let tab = try XCTUnwrap(model.selectedTabStore.selectedTab)
+    let paneID = try XCTUnwrap(tab.paneContents.first?.id)
+    let rows = try SessionSnapshotProjection().snapshot(
+      from: model, selectedWindowID: SessionRestoreFixture.windowID, now: .now)
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let fixture = try await Fixture(forwarded: false, adapter: adapter, initialRows: rows)
+    let peer = try fixture.peerStore()
+    _ = peer.selectedTabStore.renameTab(tab.id, title: "Peer rename")
+    await fixture.transport.pauseNextSubmit(for: "replace")
+    await fixture.transport.enqueueReply(.conflict)
+    await fixture.transport.enqueueReply(.layout("peer", try fixture.peerSnapshot(peer), resetCounter: 0))
+    await fixture.transport.enqueueReply(.mutation("committed"))
+
+    func preservationCount() throws -> Int {
+      try fixture.viewer.activityEventStore.recent(limit: 30).filter {
+        $0.draft.eventType == "terminal.process_exit.preserved_last_workspace_tab"
+      }.count
+    }
+    adapter.emitProcessExit(paneID, report: .init(
+      status: .exited(code: 0), source: .runtimeStatusOnly,
+      ownerContext: .init(cwd: nil, policy: .closeWorkspaceTab)))
+    await fixture.transport.waitForFirstSubmit()
+    XCTAssertEqual(try preservationCount(), 0)
+    await fixture.transport.pauseNextSubmit(for: "replace")
+    await fixture.transport.resumeFirstSubmit()
+    await fixture.transport.waitForFirstSubmit()
+    XCTAssertEqual(try preservationCount(), 0)
+    await fixture.transport.resumeFirstSubmit()
+    try await eventually { fixture.writer.revision == "committed" }
+    try await fixture.stop()
+    XCTAssertEqual(try preservationCount(), 1)
+  }
+
   func testOrdinaryExitReplaysOverPeerLayoutEdit() async throws {
     for forwarded in [false, true] {
       let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
