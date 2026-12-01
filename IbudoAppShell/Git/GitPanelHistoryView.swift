@@ -70,6 +70,10 @@ struct GitPanelHistory: View {
     .onChange(of: model.stashPickerOwnerID) { _, _ in
       presentsStashPicker = false
     }
+    // A refusal to open the Create sheet belongs to the repository target it was asked for.
+    .onChange(of: model.pullRequests?.repositoryTargetID) { _, _ in
+      createFailure = nil
+    }
   }
 
   var stashSupplementaryItems: [GitPanelStashSupplementaryItem] {

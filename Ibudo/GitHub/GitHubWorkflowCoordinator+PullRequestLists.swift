@@ -320,14 +320,16 @@ extension GitHubWorkflowCoordinator {
     guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
       throw GitHubServiceError.cancelled
     }
+    // A concurrent refresh may have updated the target while the repository resolved; keep its state.
+    let live = targets[targetID] ?? target
     let prepared = Target(
-      id: target.id, localRepositoryID: target.localRepositoryID,
-      contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
-      binding: binding, currentQuery: target.currentQuery,
-      pullRequest: target.pullRequest, localFullRef: target.localFullRef,
-      localHeadObjectID: target.localHeadObjectID,
-      workingTreeDirty: target.workingTreeDirty,
-      publishedUpstream: target.publishedUpstream, slice: target.slice)
+      id: live.id, localRepositoryID: live.localRepositoryID,
+      contextGeneration: live.contextGeneration, workspaceTabID: live.workspaceTabID,
+      binding: binding, currentQuery: live.currentQuery,
+      pullRequest: live.pullRequest, localFullRef: live.localFullRef,
+      localHeadObjectID: live.localHeadObjectID,
+      workingTreeDirty: live.workingTreeDirty,
+      publishedUpstream: live.publishedUpstream, slice: live.slice)
     targets[targetID] = prepared
     accessFailures.removeValue(forKey: target.localRepositoryID)
     return (prepared, binding)

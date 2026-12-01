@@ -55,7 +55,8 @@ extension GitHubWorkflowCoordinator {
         live.currentQuery != nil
         && currentModel.map { Self.accepted($0.current, runtimeRequired: true) } == true
       if !currentIsFresh {
-        _ = await refreshCurrentAuthority(targetID: targetID, target: live, binding: binding)
+        _ = await refreshCurrentAuthority(
+          targetID: targetID, target: live, binding: live.binding ?? binding)
       }
     }
     guard !Task.isCancelled, !isTerminating, isCurrentRepositoryTarget(targetID, target: target)
