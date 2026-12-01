@@ -567,6 +567,7 @@ targets:
           - FileTreePanelViewTests+Search.swift
           - ChipSearchFieldTests.swift
           - GitHubCreatePullRequestKeyboardTests.swift
+          - GitHubCreatePullRequestFormStateTests.swift
           - GitFoundationProcessExecutorEnvironmentTests.swift
           - LocalControlSSHProfileDispatchTests.swift
           - LocalControlTransferApprovalTests.swift
@@ -908,6 +909,7 @@ targets:
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/ChipSearchFieldTests.swift
       - IbudoTests/GitHubCreatePullRequestKeyboardTests.swift
+      - IbudoTests/GitHubCreatePullRequestFormStateTests.swift
       - IbudoTests/ComposerRemoteCommentRuntimeTests.swift
       - IbudoTests/ComposerSendNotificationTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTests.swift
