@@ -15,7 +15,7 @@ let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("MemberImportVisibility"),
     .enableUpcomingFeature("ExistentialAny"),
 ]
-// Ibudo's local GhosttyKit carries ghostty_config_host_configuration (vendor patch 0023).
+// Ibudo's local GhosttyKit carries ghostty_config_host_configuration (vendor patch 0024).
 let hostConfigurationSettings: [SwiftSetting] = useLocalFramework ? [.define("GHOSTTY_HOST_CONFIGURATION")] : []
 
 let package = Package(
@@ -73,8 +73,8 @@ let package = Package(
         ),
         useLocalFramework ? .binaryTarget(name: "libghostty", path: localFramework) : .binaryTarget(
             name: "libghostty",
-            url: "https://github.com/Lakr233/libghostty-spm/releases/download/upstream.5ebe501a6342/GhosttyKit.xcframework.zip",
-            checksum: "219749b57f4677c8a6bc6b18f3a9684a92fb7a35a0509dd32e6caff4b9e78450"
+            url: "https://github.com/Lakr233/libghostty-spm/releases/download/upstream.4344d66ff2b8/GhosttyKit.xcframework.zip",
+            checksum: "113a9d384005f5c6e9ab36e6cda1994ea98d28d3fb0712153b11584156f16ada"
         ),
         .testTarget(
             name: "GhosttyKitTest",
