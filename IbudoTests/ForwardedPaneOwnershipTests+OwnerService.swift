@@ -306,6 +306,11 @@ actor OwnerPaneService: ServerServiceTransport {
         connectionState = holdReconnectProgress ? "accepted" : "connected"
         milestones = ["connecting"]
         result = try createSSHConnection(paneID: paneID, operationID: nil)
+      case "ssh.retry_remote_helper":
+        let resource = try knownConnection(payload)
+        XCTAssertEqual(helperState, "unavailable")
+        publishSSH(state: "connected", milestones: [])
+        result = try snapshot(of: resource)
       case "ssh.connections.read":
         connectionReads += 1
         result = try snapshot(of: knownConnection(payload))

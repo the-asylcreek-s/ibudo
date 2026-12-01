@@ -472,6 +472,14 @@ pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
 
+### Managed SSH helper retry
+
+`ssh.retry_remote_helper` accepts `{connectionID,generation}` and returns the
+connection snapshot. It restarts an unavailable helper for a live bound
+connection. The owner keeps the SSH connection generation and publishes helper
+state on `changes.wait(sshConnections)`. A retry while the helper is starting
+or ready returns the current snapshot.
+
 ### Terminal notification acknowledgement
 
 `activity.acknowledge_terminal_notifications` takes `{paneID,throughID}`

@@ -240,6 +240,9 @@ final class ForwardedFilesTree {
             results: [])
       },
       searchWorkIdentities: [])
+    if let graph {
+      result.remoteHelperRetryAvailable = graph.remoteHelperRetryTarget(graph.actionContext()) != nil
+    }
     result.allowsViewerPaths = false
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
     result.allowsSearch = target?.remoteContext == nil

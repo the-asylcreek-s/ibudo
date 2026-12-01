@@ -38,12 +38,26 @@ extension ForwardedWorkspaceGraph {
     return .created(pane.id)
   }
 
+  func remoteHelperRetryTarget(_ context: ActionContextSnapshot) -> PaneContentID? {
+    guard isDisplayed, servicesAvailable,
+      let pane = context.selectedPane, pane.kind == .sshTerminal,
+      let owner = workspaceStore.workspace(containingPaneContentID: pane.id),
+      owner.workspaceID == context.workspace?.id, owner.workspaceTabID == context.workspaceTab?.id,
+      terminalRuntimeRegistry.managedSSHResource(for: pane.id)?.owner == handshake.cursor.identity,
+      terminalRuntimeRegistry.canRetrySSHRemoteCapability(for: pane.id)
+    else { return nil }
+    return pane.id
+  }
+
   func bindManagedSSH() {
     guard CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods.isSubset(
       of: handshake.info.methods)
     else { return }
     let service = managedSSHService
     terminalRuntimeRegistry.bindManagedSSHFileTransfers(to: service)
+    if handshake.info.methods.contains("ssh.retry_remote_helper") {
+      terminalRuntimeRegistry.bindManagedSSHHelperRetry { try await service.retryRemoteHelper($0) }
+    }
     terminalRuntimeRegistry.bindManagedSSHTools(managedSSHTools(service))
     terminalRuntimeRegistry.bindRemoteToolTransitionHandler { [weak self] pane, snapshot in
       self?.tools.managedSnapshotChanged(pane, snapshot: snapshot)

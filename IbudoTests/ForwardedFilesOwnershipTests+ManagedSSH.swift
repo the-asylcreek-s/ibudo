@@ -46,6 +46,31 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(graph.files.previews.model(for: paneID))
   }
 
+  func testForwardedFilesRetriesTheOwnersHelperWithoutReconnecting() async throws {
+    let (owner, ssh, resource) = try nestedToolOwner(reportsCWD: true)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods)
+        .union(["ssh.retry_remote_helper"]))
+    let paneID: PaneContentID = "nested-pane"
+    try await waitForFiles { graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ready }
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.isRemote == true }
+    await ssh.publishSSH(state: "connected", helper: "unavailable", milestones: [])
+    try await waitForFiles {
+      graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .unavailable
+    }
+    let model = FileTreePanelModel(presentation: graph.files.tree.presentation())
+    let request = try XCTUnwrap(model.remoteRecoveryRequest)
+    guard case .succeeded = graph.dispatch(request) else { return XCTFail("Could not retry the helper") }
+    try await waitForFiles { graph.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ready }
+    XCTAssertEqual(graph.terminalRuntimeRegistry.managedSSHResource(for: paneID), resource)
+    let methods = await ssh.methods
+    XCTAssertEqual(methods.filter { $0 == "ssh.retry_remote_helper" }, ["ssh.retry_remote_helper"])
+    XCTAssertFalse(methods.contains("ssh.reconnect"))
+  }
+
   func testForwardedFilesUploadUsesManagedOwnerPaneAndFolder() async throws {
     let (owner, _, _) = try nestedToolOwner(reportsCWD: true)
     let (_, graph) = try await makeRuntime(

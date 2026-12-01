@@ -124,6 +124,19 @@ func (s *server) applySSHConnectionMethodLocked(method string, ref managedTermin
 	if c.snapshot.Resource.Generation != ref.Generation {
 		return nil, "stale_generation"
 	}
+	if method == "ssh.retry_remote_helper" {
+		if c.snapshot.Closed || c.snapshot.PaneID == "" || c.snapshot.State != sshConnected ||
+			c.startHelpers == nil || c.snapshot.Helper == nil {
+			return nil, "helper_unavailable"
+		}
+		if c.snapshot.Helper.State == "unavailable" {
+			pending := *c.snapshot.Helper
+			pending.State, pending.Diagnostic = "bootstrapping", ""
+			s.publishSSHHelperLocked(c, pending)
+			go c.startHelpers()
+		}
+		return *c.snapshot, ""
+	}
 	if method == "ssh.disconnect" || method == "ssh.close" {
 		switch c.snapshot.State {
 		case sshAccepted:
