@@ -28,19 +28,21 @@ public struct SSHCapturedPreviewReadAuthorization: Sendable {
   public let sourceIdentity: SSHCapturedPreviewSourceIdentity
   public let previewPaneContentID: PaneContentID
   public let sourceLaunchIdentity: SSHPaneLaunchIdentity
+  let requiresStableTerminalFocus: Bool
   public let focusRevision: UInt64
   public let currentFocusRevision: @MainActor @Sendable (PaneContentID) -> UInt64?
 
   public init(
     previewPaneContentID: PaneContentID, sourceLaunchIdentity: SSHPaneLaunchIdentity,
     sourceIdentity: SSHCapturedPreviewSourceIdentity,
-    focusRevision: UInt64,
+    focusRevision: UInt64, requiresStableTerminalFocus: Bool = true,
     currentFocusRevision: @escaping @MainActor @Sendable (PaneContentID) -> UInt64?
   ) {
     self.sourceIdentity = sourceIdentity
     self.previewPaneContentID = previewPaneContentID
     self.sourceLaunchIdentity = sourceLaunchIdentity
     self.focusRevision = focusRevision
+    self.requiresStableTerminalFocus = requiresStableTerminalFocus
     self.currentFocusRevision = currentFocusRevision
   }
 }
@@ -243,7 +245,8 @@ extension TerminalRuntimeRegistry {
     }
     guard target.locality == .remote,
       (savedRoot ?? target.path).map { SSHRemoteFilesRequest.pathsEqual($0, request.root) } == true,
-      selectedSource != nil || capturedPreview != nil || remoteFilesFocusRevision == focusRevision,
+      selectedSource != nil || capturedPreview?.requiresStableTerminalFocus == false
+        || remoteFilesFocusRevision == focusRevision,
       let current = sshRemoteCWDBindings[paneID],
       current.processGeneration == binding.processGeneration,
       current.launchIdentity == binding.launchIdentity,

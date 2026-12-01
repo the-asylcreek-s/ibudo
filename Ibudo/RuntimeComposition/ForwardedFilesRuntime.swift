@@ -85,7 +85,8 @@ final class ForwardedFilesRuntime {
             return try await registry.readCapturedRemotePreview(target: target, request: rpc,
               authorization: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
-                sourceIdentity: source, focusRevision: revision, currentFocusRevision: current))
+                sourceIdentity: source, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list,
+                currentFocusRevision: current))
           },
           isCurrent: { [weak self] in
             self?.presentationGeneration == generation && registry.isCurrentRemotePreviewSource(source)
