@@ -437,20 +437,26 @@ final class SplitViewController {
             case .left, .right:
                 // Vertical overlap for horizontal movement
                 overlap = max(0, min(currentBounds.maxY, c.bounds.maxY) - max(currentBounds.minY, c.bounds.minY))
-                distance = direction == .left ? (currentBounds.minX - c.bounds.maxX) : (c.bounds.minX - currentBounds.maxX)
+                distance = max(0, direction == .left ? (currentBounds.minX - c.bounds.maxX) : (c.bounds.minX - currentBounds.maxX))
             case .up, .down:
                 // Horizontal overlap for vertical movement
                 overlap = max(0, min(currentBounds.maxX, c.bounds.maxX) - max(currentBounds.minX, c.bounds.minX))
-                distance = direction == .up ? (currentBounds.minY - c.bounds.maxY) : (c.bounds.minY - currentBounds.maxY)
+                distance = max(0, direction == .up ? (currentBounds.minY - c.bounds.maxY) : (c.bounds.minY - currentBounds.maxY))
             }
 
             return (c.paneId, overlap, distance)
         }
 
-        // Sort: prefer more overlap, then closer distance
-        let sorted = scored.sorted { a, b in
-            if abs(a.1 - b.1) > epsilon { return a.1 > b.1 }
-            return a.2 < b.2
+        // Only consider panes beside the current one (perpendicular overlap) when any
+        // exist, so a pane across a nearly aligned divider can't win on distance.
+        let overlapping = scored.filter { $0.1 > epsilon }
+        let pool = overlapping.isEmpty ? scored : overlapping
+
+        // Prefer the nearest pane along the requested axis. Perpendicular overlap
+        // breaks ties when several panes share the same boundary.
+        let sorted = pool.sorted { a, b in
+            if abs(a.2 - b.2) > epsilon { return a.2 < b.2 }
+            return a.1 > b.1
         }
 
         return sorted.first?.0
