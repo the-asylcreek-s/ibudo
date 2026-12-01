@@ -71,6 +71,13 @@ scripts/ibudo.py service ssh.profiles.list     # saved SSH profiles
 scripts/ibudo.py service files.list '{"root":"/Users/asyl","path":"/Users/asyl"}'
 ```
 
+Managed SSH sessions belong to the server, one per pane, and every app viewing the pane shows the same session. To recover a pane whose session is down, read its `resource.generation` from `ssh.connections.list`, then reconnect it (see `references/protocol.md` for the rules):
+
+```sh
+scripts/ibudo.py service ssh.connections.list
+scripts/ibudo.py service ssh.reconnect '{"paneID":"<pane-uuid>","profileID":"<profile-uuid>","expectedGeneration":"<generation>"}'
+```
+
 ## App local control commands (requires running `Ibudo.app`)
 
 Inspect UI state and available actions:
