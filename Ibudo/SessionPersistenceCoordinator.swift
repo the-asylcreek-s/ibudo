@@ -621,22 +621,18 @@ final class SessionPersistenceCoordinator {
       return
     }
     let activity = TerminalExitActivity()
-    let retry = ServerSessionPersistence.Retry(
-      prepare: {},
-      shouldPerform: { rows, _ in
-        activity.reset()
-        return isCurrent() && rows.paneTabs.contains { $0.id == paneID.rawValue && $0.kind == kind.rawValue }
-      },
-      perform: { [weak self] in
-        guard let self else { throw CancellationError() }
-        return try Self.$replayingTerminalExit.withValue(true) {
-          activity.capture(perform)
-          guard let snapshot = captureSnapshot(reason: "terminal.process_exit") else {
-            throw CancellationError()
-          }
-          return snapshot
+    let retry = serverSessionPersistence.terminalExitRetry(
+      paneID, kind: kind, isCurrent: isCurrent, activity: activity
+    ) { [weak self] in
+      guard let self else { throw CancellationError() }
+      return try Self.$replayingTerminalExit.withValue(true) {
+        activity.capture(perform)
+        guard let snapshot = captureSnapshot(reason: "terminal.process_exit") else {
+          throw CancellationError()
         }
-      }, retriesConflicts: true)
+        return snapshot
+      }
+    }
     let previousExit = terminalExit
     terminalExit = (serverSessionPersistence.canReplayActions ? retry : nil, activity)
     defer { terminalExit = previousExit }

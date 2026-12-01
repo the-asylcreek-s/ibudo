@@ -133,7 +133,9 @@ extension ForwardedPaneOwnershipTests {
   }
 
   func testManagedSSHCleanExitRecordsOnlyTheCommittedActivity() async throws {
-    try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0, checkExitActivity: true)
+    for forwardedWins in [true, false] {
+      try await verifySyncedManagedSSH(ownerActs: true, earlyExit: 0, forwardedWinsExit: forwardedWins)
+    }
   }
 
   func testSyncedSSHRowAwaitsBindingWithoutReconnectFlash() async throws {
@@ -147,7 +149,7 @@ extension ForwardedPaneOwnershipTests {
   private func verifySyncedManagedSSH(
     ownerActs: Bool, checkReconnect: Bool = false, earlyExit: Int32? = nil,
     waitForBinding: Bool = false, coalesced: Bool = false,
-    conflictOnExit: Bool = false, checkExitActivity: Bool = false
+    conflictOnExit: Bool = false, forwardedWinsExit: Bool? = nil
   ) async throws {
     let rows = try SessionRestoreFixture.validTwoTabRows()
     let owner = OwnerPaneService(rows: rows, liveLayout: true, listsProfiles: true, reportsCWD: true)
@@ -156,7 +158,18 @@ extension ForwardedPaneOwnershipTests {
     let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let database = try StorageTestFixture.migratedDatabase()
     let exitActivity = ActivityEventStore(database: database)
-    let graph = try makeGraph(loaded, adapter: forwardedAdapter, managedSSHExitActivity: exitActivity)
+    let forwardedApp: LiveSessionLayoutTests.Fixture?
+    let graph: ForwardedWorkspaceGraph
+    if forwardedWinsExit != nil {
+      let fixture = try await LiveSessionLayoutTests.Fixture(
+        forwarded: true, adapter: forwardedAdapter, initialRows: rows, sharedTransport: owner.layout,
+        loadLayout: { _, _ in loaded })
+      forwardedApp = fixture
+      graph = try XCTUnwrap(fixture.remote?.graph(for: owner.identity.serverID))
+    } else {
+      forwardedApp = nil
+      graph = try makeGraph(loaded, adapter: forwardedAdapter)
+    }
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
@@ -234,9 +247,15 @@ extension ForwardedPaneOwnershipTests {
       localAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
       XCTAssertEqual(contexts().count, 2)
       if earlyExit == 0 {
-        try await verifyCleanManagedSSHExit(
-          pane: pane.id, owner: owner, session: session, local: local, writer: writer, graph: graph,
-          activity: exitActivity, conflict: conflictOnExit, checkActivity: checkExitActivity)
+        if let forwardedWinsExit, let forwardedApp {
+          try await verifyManagedSSHExitActivity(
+            pane: pane, owner: owner, local: local, writer: writer, viewer: forwardedApp,
+            forwardedWins: forwardedWinsExit)
+        } else {
+          try await verifyCleanManagedSSHExit(
+            pane: pane.id, owner: owner, session: session, local: local, writer: writer, graph: graph,
+            conflict: conflictOnExit)
+        }
         forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
         localAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
         let saved = await owner.layout.sharedCommitCount
@@ -319,32 +338,24 @@ extension ForwardedPaneOwnershipTests {
 
   private func verifyCleanManagedSSHExit(
     pane: PaneContentID, owner: OwnerPaneService, session: ServerSessionService, local: IbudoRuntime,
-    writer: ServerSessionPersistence, graph: ForwardedWorkspaceGraph, activity: ActivityEventStore,
-    conflict: Bool, checkActivity: Bool
+    writer: ServerSessionPersistence, graph: ForwardedWorkspaceGraph, conflict: Bool
   ) async throws {
-    func outcomes() throws -> [String] {
-      try activity.recent(limit: 30).filter { $0.draft.context.paneID == pane }
-        .map(\.draft.eventType).filter { $0.hasPrefix("terminal.process_exit.") }
-    }
-    if conflict || checkActivity {
+    if conflict {
       await owner.layout.holdSharedReplaces()
     }
     await owner.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
-    if conflict || checkActivity {
+    if conflict {
       do {
         try await wait("both apps submit their exit drafts") {
           await owner.layout.submissions.filter { $0.method == "replace" }.count == 3
         }
-        if checkActivity { XCTAssertEqual(try outcomes(), []) }
-        if conflict {
-          let shared = try await session.read().value.snapshot.storageRows
-          let peer = try makeLocal(shared)
-          XCTAssertEqual(peer.workspaceTabStore.renameTab("tab-b", title: "Concurrent rename"), .renamed("tab-b"))
-          let windowID = try XCTUnwrap(shared.windows.first?.id)
-          let rows = try SessionSnapshotProjection().snapshot(
-            from: peer.workspaceStore, selectedWindowID: windowID, now: shared.updatedAt)
-          await owner.layout.publishLayout(.layout("peer-rename", .init(rows: rows), resetCounter: 0))
-        }
+        let shared = try await session.read().value.snapshot.storageRows
+        let peer = try makeLocal(shared)
+        XCTAssertEqual(peer.workspaceTabStore.renameTab("tab-b", title: "Concurrent rename"), .renamed("tab-b"))
+        let windowID = try XCTUnwrap(shared.windows.first?.id)
+        let rows = try SessionSnapshotProjection().snapshot(
+          from: peer.workspaceStore, selectedWindowID: windowID, now: shared.updatedAt)
+        await owner.layout.publishLayout(.layout("peer-rename", .init(rows: rows), resetCounter: 0))
       } catch {
         await owner.layout.releaseSharedReplaces()
         throw error
@@ -364,6 +375,36 @@ extension ForwardedPaneOwnershipTests {
       let revisions = await owner.layout.submissions.filter { $0.method == "replace" }.compactMap(\.revision)
       XCTAssertTrue(revisions.contains("peer-rename"), "The exit must replay on the winning revision")
     }
-    if checkActivity { XCTAssertEqual(try outcomes(), ["terminal.process_exit.closed_pane"]) }
+  }
+
+  private func verifyManagedSSHExitActivity(
+    pane: PaneContentRecord, owner: OwnerPaneService, local: IbudoRuntime, writer: ServerSessionPersistence,
+    viewer: LiveSessionLayoutTests.Fixture, forwardedWins: Bool
+  ) async throws {
+    let graph = try XCTUnwrap(viewer.remote?.graph(for: owner.identity.serverID))
+    let winner = forwardedWins ? graph.terminalBootstrap : local.terminalRuntimeBootstrap
+    let tabs = forwardedWins ? viewer.store.selectedTabStore : local.workspaceTabStore
+    let tabID = try XCTUnwrap(tabs.tabs.first { $0.paneContents.contains { $0.id == pane.id } }?.id)
+    winner.managedSSHRuntime?.cancelPreparations()
+    await owner.layout.pauseNextSubmit(for: "replace")
+    await owner.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
+    await owner.layout.waitForFirstSubmit()
+    winner.prepareSyncedPane(pane, in: tabID)
+    do {
+      try await wait("the second exit draft wins") { await owner.layout.sharedCommitCount == 2 }
+    } catch {
+      await owner.layout.resumeFirstSubmit()
+      throw error
+    }
+    await owner.layout.resumeFirstSubmit()
+    try await wait("both apps observe the committed exit") { writer.revision == viewer.writer.revision }
+    try await writer.finishSaving()
+    try await viewer.stop()
+    func outcomes(_ runtime: IbudoRuntime) throws -> [String] {
+      try runtime.activityEventStore.recent(limit: 30).filter { $0.draft.context.paneID == pane.id }
+        .map(\.draft.eventType).filter { $0.hasPrefix("terminal.process_exit.") }
+    }
+    XCTAssertEqual(try outcomes(local), ["terminal.process_exit.closed_pane"], "Forwarded wins: \(forwardedWins)")
+    XCTAssertTrue(try outcomes(viewer.viewer).isEmpty)
   }
 }

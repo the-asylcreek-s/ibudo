@@ -171,7 +171,6 @@ final class RemoteServersRuntime {
   }
 
   private let loadLayout: LayoutLoader
-  private let managedSSHExitActivity: (any ActivityEventSink)?
   private var graphConfiguration:
     (
       viewStateRoot: URL, configuration: ConfigurationBootstrapResult?,
@@ -486,11 +485,9 @@ final class RemoteServersRuntime {
 
   init(
     client: ServerServiceClient, displayedFlag: OSAllocatedUnfairLock<Bool>? = nil,
-    managedSSHExitActivity: (any ActivityEventSink)? = nil,
     loadLayout: @escaping LayoutLoader = { try await $0.loadSession(expectedEpoch: $1) }
   ) {
     self.displayedFlag = displayedFlag
-    self.managedSSHExitActivity = managedSSHExitActivity
     self.loadLayout = loadLayout
     service = RemoteServersService(client: client)
     profilesService = ServerSSHService(client: client)
@@ -705,8 +702,7 @@ final class RemoteServersRuntime {
           onReconnect: { [weak self] in
             Task { try? await self?.retry(serverID: row.installationID) }
           }, serverConnection: .forwarded(forwarded), clientDatabase: config.clientDatabase,
-          composerRemovalQueue: composerRemovals, managedSSHExitActivity: managedSSHExitActivity,
-          replacing: previous)
+          composerRemovalQueue: composerRemovals, replacing: previous)
         if let previous {
           graph.inheritComposerDrafts(from: previous)
           previous.retire()

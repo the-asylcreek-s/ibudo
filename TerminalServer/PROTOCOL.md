@@ -687,7 +687,7 @@ is `{connectionID,generation}`. Its generation identifies one SSH attempt.
 | Method | Payload | Result |
 | --- | --- | --- |
 | `ssh.connect` via `ssh.exchange.begin` | `{paneID,profileID,expectedRevision,cols?,rows?}` | Create the binding for a committed SSH pane or return its current snapshot. |
-| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace the observed failed, lost, or disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer or still-live binding is returned as-is. When omitted, the owner uses the current saved profile revision. |
+| `ssh.reconnect` | `{paneID,expectedGeneration,profileID,expectedRevision?,cols?,rows?}` | Replace an observed failed, lost, or non-clean disconnected attempt in the same pane. Pass `null` for an unbound pane. A newer, still-live, or cleanly exited binding is returned as-is. If `expectedRevision` is omitted, the owner uses the current saved profile revision. |
 | `ssh.connections.list` | `{}` | `{connections: [snapshot]}` for every unclosed connection, ordered by `connectionID`. |
 | `ssh.connections.read` | `{connectionID,generation}` | Current snapshot for the exact attempt. |
 | `ssh.connections.operation` | `{operationID}` | Snapshot started by that `ssh.connect` exchange. |
