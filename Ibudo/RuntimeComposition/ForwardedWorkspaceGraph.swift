@@ -938,40 +938,6 @@ final class ForwardedWorkspaceGraph {
     }
   }
 
-  private func dispatchSurfaceAction(
-    _ request: ActionRequest, confirmation: ActionDispatchConfirmation
-  ) -> ActionDispatchResult {
-    guard request.id == "pane.close", case .string(let rawID)? = request.payload["pane_id"],
-      !terminalBootstrap.managedSSHPaneIDs(in: [PaneContentID(rawID)]).isEmpty
-    else { return dispatch(request, confirmation: confirmation) }
-    if let refusal = actionRefusal(request.id) { return .unavailable(refusal) }
-    let context = actionContext()
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let isStillShown: @MainActor () -> Bool = { self.isDisplayed && !self.retired }
-      let message: String
-      do {
-        var result = try await dispatchAsync(request, context: context, confirmation: confirmation)
-        if case .requiresConfirmation(let prompt) = result, isDisplayed,
-          RuntimeLaunchBootstrap.confirmAction(prompt)
-        {
-          result = try await dispatchAsync(
-            request, context: context, confirmation: .confirmed(prompt.id))
-        }
-        switch result {
-        case .unavailable(let reason): message = reason.reason
-        case .failed(let failure): message = failure.message
-        default: return
-        }
-      } catch {
-        message = "The close could not be confirmed. Try again."
-      }
-      guard isStillShown() else { return }
-      await ImagePasteNotificationService.shared.notifyCloseFailure(message: message, isStillShown: isStillShown)
-    }
-    return .succeeded(ActionDispatchReceipt(actionID: request.id))
-  }
-
   private func browserRenderer() -> (PaneContentRenderRequest) -> AnyView {
     browserCoordinator.paneContentRenderer(
       dispatch: { [weak self] request, windowID in
