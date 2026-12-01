@@ -51,7 +51,17 @@ final class ForwardedWorkspaceGraph {
       }, report: { [weak self] message in self?.notifyComposerFailure(message) }) : nil
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
-  lazy var tools = ForwardedToolsRuntime(graph: self)
+  var toolsDidChange: @MainActor () -> Void = {}
+  lazy var tools: ForwardedToolsRuntime = {
+    let runtime = ForwardedToolsRuntime(graph: self)
+    runtime.onChange = { [weak self] in
+      guard let self else { return }
+      files.reconcile()
+      git?.scheduleReconcile()
+      toolsDidChange()
+    }
+    return runtime
+  }()
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   var prepareUploadPicker: @MainActor (ActionRequest, ActionContextSnapshot) -> (@MainActor () -> Void)? = {

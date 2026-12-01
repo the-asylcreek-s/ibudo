@@ -128,6 +128,35 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testForwardedFilesAndPaletteFollowOwnerToolDirectoryAndExpiry() async throws {
+    let owner = try hostToolOwner()
+    await owner.addFile("/nvim-root/needle-tool.txt")
+    await owner.addFile("/repo/needle-shell.txt")
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
+    await owner.setToolExpiryFixture(ttl: 1_500, unixMillis: .max)
+    await owner.publishTools(hostToolSnapshot(cwd: "/nvim-root"))
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/nvim-root" }
+
+    let palette = local.commandPaletteController
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("needle")
+    try await waitForFiles { palette.flatRows.contains { $0.title == "needle-tool.txt" } }
+    XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-shell.txt" })
+    await owner.setToolReadsDisconnected(true)
+    for _ in 0..<350 {
+      if palette.flatRows.contains(where: { $0.title == "needle-shell.txt" }) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(graph.files.tree.presentation().state.rootContext?.rootPath, "/repo")
+    XCTAssertTrue(palette.flatRows.contains { $0.title == "needle-shell.txt" })
+    XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-tool.txt" })
+  }
+
   func testForwardedPaletteOffersAndDispatchesHostTools() async throws {
     let owner = try hostToolOwner(paused: ["files.search"])
     await owner.publishTools(hostToolSnapshot())

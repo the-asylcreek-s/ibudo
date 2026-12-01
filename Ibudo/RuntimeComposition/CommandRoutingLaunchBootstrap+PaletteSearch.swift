@@ -14,7 +14,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.files.onSSHSearchContextChanged = graph.files.tree.onRootChanged
-    graph.tools.onChange = { [weak controller = inputs.controllerReference.controller] in
+    graph.toolsDidChange = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
     graph.tools.reconcile()

@@ -79,7 +79,10 @@ final class ForwardedFilesTree {
       return FileTreeRuntimeTarget.ssh(
         resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
     }
-    let directory = source.flatMap { graph.ownerDirectory(for: $0)?.path }
+    let resolved = context.lastTerminalLikePane?.resolvedTerminalContext
+    let toolDirectory = resolved?.paneContentID == sourceID
+      ? resolved?.localCWD.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) } : nil
+    let directory = toolDirectory ?? source.flatMap { graph.ownerDirectory(for: $0)?.path }
     guard
       let path = (directory.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) })
         ?? (try? FileTreePolicy.validateLocalAbsolutePath(graph.handshake.info.home))
