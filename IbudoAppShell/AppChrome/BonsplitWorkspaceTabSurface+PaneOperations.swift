@@ -165,6 +165,9 @@ extension BonsplitWorkspaceTabSurface {
     guard let sourcePaneID = paneID(for: paneContentID) else {
       return .unavailable("pane_not_found")
     }
+    if let neighbour = neighbourPaneContentIDInSlot(direction: direction, from: paneContentID) {
+      return .succeeded(neighbour)
+    }
     guard let targetPaneID = controller.adjacentPane(to: sourcePaneID, direction: direction) else {
       return .unavailable("pane_adjacent_target_missing")
     }
@@ -174,6 +177,28 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("pane_not_found")
     }
     return .succeeded(targetContentID)
+  }
+
+  /// Left and right step through the slot's tab order before crossing into a neighbouring slot.
+  private func neighbourPaneContentIDInSlot(
+    direction: NavigationDirection,
+    from paneContentID: PaneContentID
+  ) -> PaneContentID? {
+    guard direction == .left || direction == .right,
+      let slotPaneID = paneID(for: paneContentID),
+      let sourceTabID = tabID(for: paneContentID)
+    else {
+      return nil
+    }
+    let tabs = controller.tabs(inPane: slotPaneID)
+    guard let sourceIndex = tabs.firstIndex(where: { $0.id == sourceTabID }) else {
+      return nil
+    }
+    let neighbourIndex = direction == .left ? sourceIndex - 1 : sourceIndex + 1
+    guard tabs.indices.contains(neighbourIndex) else {
+      return nil
+    }
+    return tabIDMap[tabs[neighbourIndex].id]
   }
 
   public func performAppendPaneContent(
@@ -218,10 +243,10 @@ extension BonsplitWorkspaceTabSurface {
   public func hasAdjacentPane(direction: NavigationDirection, from paneContentID: PaneContentID)
     -> Bool
   {
-    guard let sourcePaneID = paneID(for: paneContentID) else {
-      return false
+    if case .succeeded = focusAdjacentTarget(direction: direction, from: paneContentID) {
+      return true
     }
-    return controller.adjacentPane(to: sourcePaneID, direction: direction) != nil
+    return false
   }
 
   public func performMove(direction: NavigationDirection, paneContentID: PaneContentID)
