@@ -363,6 +363,36 @@ extension UploadPickerCoordinatorTests {
     await coordinator.shutdown()
   }
 
+  func testRetryingAManagedSSHPaneRestartsAnUnavailableHelper() async throws {
+    let (mac, _, ssh) = try await makeSSHOwner("mac")
+    defer { mac.retire() }
+    await ssh.publishSSH(state: "connected", helper: "unavailable", milestones: [])
+    let inventory = ManagedSSHCopyInventory(
+      service: ServerSSHService(client: mac.serviceClient), workspaceStore: mac.workspaceStore,
+      isCurrent: { mac.servicesAvailable })
+    let (coordinator, parent, model) = try await presentHosts([], localSSH: inventory)
+    defer { parent.orderOut(nil) }
+    let pane = CopyPickerEndpoint.remote("ssh-copy-pane")
+    XCTAssertNil(model.endpoints.disabledReason(for: pane, asSource: false))
+    let folder = try makeCopyFolder()
+    try hostBytes.write(to: folder.appendingPathComponent("file.bin"))
+    model.source.navigate(folder.path)
+
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.error != nil && model.target.error != "Loading home…" }
+    XCTAssertEqual(model.target.error, SSHFileUploadError.helperUnavailable.uploadPickerMessage)
+    XCTAssertFalse(model.canUpload)
+    let retries = await ssh.helperRetries
+    XCTAssertEqual(retries, 1)
+
+    // The owner restarted the helper, so the dialog's Retry now reaches it.
+    model.chooseDestination(pane)
+    try await selectFile(in: model, from: folder.path, to: "/ssh-home")
+    XCTAssertNil(model.target.error)
+    XCTAssertTrue(model.canUpload)
+    await coordinator.shutdown()
+  }
+
   func testInvokingCopyOnForwardedSSHDefaultsToThatSessionAndFolder() async throws {
     let (x, _, _) = try await makeSSHOwner("x")
     defer { x.retire() }

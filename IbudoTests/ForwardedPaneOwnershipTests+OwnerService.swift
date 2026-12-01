@@ -20,6 +20,7 @@ actor OwnerPaneService: ServerServiceTransport {
   private(set) var connected = 0
   private(set) var closed = 0
   private(set) var connectionReads = 0
+  private(set) var helperRetries = 0
   private(set) var profileReads = 0
   private let listsProfiles: Bool
   private var omittedMethods: Set<String>
@@ -312,8 +313,9 @@ actor OwnerPaneService: ServerServiceTransport {
         result = try createSSHConnection(paneID: paneID, operationID: nil)
       case "ssh.retry_remote_helper":
         let resource = try knownConnection(payload)
-        XCTAssertEqual(helperState, "unavailable")
-        publishSSH(state: "connected", milestones: [])
+        helperRetries += 1
+        // Like the owner: only a helper that gave up restarts.
+        if helperState == "unavailable" { publishSSH(state: "connected", milestones: []) }
         result = try snapshot(of: resource)
       case "ssh.connections.read":
         connectionReads += 1
