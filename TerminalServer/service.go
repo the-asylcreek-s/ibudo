@@ -182,7 +182,7 @@ func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
 // ensureServer returns the ID of the server it found or started, and whether that
 // server was built from other sources than this helper or its executable was replaced.
 // A restart replaces outdated servers, incompatible servers, and servers from another app bundle.
-func ensureServer(socketPath, stateDir string, restart, macStorage bool) (string, bool, error) {
+func ensureServer(socketPath, stateDir, namespace string, restart, macStorage bool) (string, bool, error) {
 	executable, executableErr := os.Executable()
 	return ensureServerWith(socketPath, stateDir, executable, restart, func(dir string, deadline time.Time) error {
 		if executableErr != nil {
@@ -194,7 +194,7 @@ func ensureServer(socketPath, stateDir string, restart, macStorage bool) (string
 		}
 		return runServerSelfCheck(executable, dir, deadline)
 	}, func(socketPath, stateDir string, deadline time.Time) (string, bool, error) {
-		return launchServer(socketPath, stateDir, deadline, macStorage)
+		return launchServer(socketPath, stateDir, namespace, deadline, macStorage)
 	}, macStorage)
 }
 
@@ -280,7 +280,7 @@ func ensureServerWith(socketPath, stateDir, executable string, restart bool, che
 	return launch(socketPath, stateDir, deadline)
 }
 
-func launchServer(socketPath, stateDir string, deadline time.Time, macStorage bool) (string, bool, error) {
+func launchServer(socketPath, stateDir, namespace string, deadline time.Time, macStorage bool) (string, bool, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return "", false, err
@@ -298,7 +298,7 @@ func launchServer(socketPath, stateDir string, deadline time.Time, macStorage bo
 	defer output.Close()
 	// -W keeps open running for as long as the server does, which is how a failed start shows.
 	args := []string{"-W", "-g", "-j", "-n", "--stdout", logPath, "--stderr", logPath, bundle,
-		"--args", "--socket", socketPath, "--state-dir", stateDir}
+		"--args", "--socket", socketPath, "--state-dir", stateDir, "--storage-namespace", namespace}
 	if macStorage {
 		args = append(args, "--mac-storage")
 	}

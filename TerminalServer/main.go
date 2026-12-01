@@ -32,19 +32,28 @@ import (
 	"ibudo-remote/terminalnotification"
 )
 
+type workspacePaneIdentity struct {
+	WorkspaceID    string `json:"workspaceID"`
+	WorkspaceTabID string `json:"workspaceTabID"`
+	PaneID         string `json:"paneID"`
+	PaneIndex      int    `json:"paneIndex"`
+}
+
 type request struct {
-	Managed     *managedTerminalReference `json:"managed,omitempty"`
-	Service     *hostRequest              `json:"service,omitempty"`
-	Op          string                    `json:"op"`
-	Backend     string                    `json:"backend"`
-	TerminalID  string                    `json:"terminalID"`
-	Data        []byte                    `json:"data"`
-	Cols        int                       `json:"cols"`
-	Rows        int                       `json:"rows"`
-	CWD         string                    `json:"cwd"`
-	Environment map[string]string         `json:"environment"`
-	Command     *launchCommand            `json:"command"`
-	Appearance  *appearance               `json:"appearance"`
+	Managed              *managedTerminalReference `json:"managed,omitempty"`
+	Service              *hostRequest              `json:"service,omitempty"`
+	Op                   string                    `json:"op"`
+	Backend              string                    `json:"backend"`
+	TerminalID           string                    `json:"terminalID"`
+	Data                 []byte                    `json:"data"`
+	Cols                 int                       `json:"cols"`
+	Rows                 int                       `json:"rows"`
+	CWD                  string                    `json:"cwd"`
+	Environment          map[string]string         `json:"environment"`
+	EnvironmentOverrides map[string]string         `json:"environmentOverrides,omitempty"`
+	PaneIdentity         *workspacePaneIdentity    `json:"paneIdentity,omitempty"`
+	Command              *launchCommand            `json:"command"`
+	Appearance           *appearance               `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
@@ -257,6 +266,7 @@ type server struct {
 	hostToolInstallation hostToolInstallation
 	tmuxNotifications    tmuxNotifications
 	debugTools           bool
+	namespace            string
 	mu                   sync.Mutex
 	host                 *hostServices
 	helperRoot           string
@@ -910,6 +920,16 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: "hostDefaults cannot be combined with environment, command, or managed attachment"})
 				continue
 			}
+			if identity := r.PaneIdentity; identity != nil &&
+				(!r.HostDefaults || identity.PaneID != r.TerminalID || !validTerminalID(identity.WorkspaceID) ||
+					!validTerminalID(identity.WorkspaceTabID) || identity.PaneIndex < 0) {
+				v.send(event{Type: "error", Message: "invalid paneIdentity"})
+				continue
+			}
+			if r.EnvironmentOverrides != nil && (r.PaneIdentity == nil || r.Recreate) {
+				v.send(event{Type: "error", Message: "environmentOverrides require a new workspace terminal launch"})
+				continue
+			}
 			cols, rows := dimensions(r.Cols, r.Rows)
 			target, err := s.get(r, cols, rows)
 			if errors.Is(err, errLost) {
@@ -1055,8 +1075,8 @@ func (s *server) handle(conn net.Conn) {
 		t.mu.Unlock()
 	}
 }
-func runServerEnsure(socket, dir string, restart, macStorage bool) {
-	id, outdated, err := ensureServer(socket, dir, restart, macStorage)
+func runServerEnsure(socket, dir, namespace string, restart, macStorage bool) {
+	id, outdated, err := ensureServer(socket, dir, namespace, restart, macStorage)
 	if errors.Is(err, errIncompatible) || errors.Is(err, errStorageUpgradeRequired) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(3)
@@ -1070,13 +1090,15 @@ func runServerEnsure(socket, dir string, restart, macStorage bool) {
 	}
 }
 
+const defaultStorageNamespace = "Ibudo"
+
 func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	ensureAtLogin := flag.Bool("ensure-at-login", false, "start or reuse the detached server at login")
 	macStorage := flag.Bool("mac-storage", false, "store the Mac namespace database beside the server state directory")
-	namespace := flag.String("storage-namespace", "", "app storage namespace for --ensure-at-login")
+	namespace := flag.String("storage-namespace", "", "app storage namespace (required for --ensure-at-login)")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
@@ -1107,8 +1129,11 @@ func main() {
 		}
 		return
 	}
+	if *namespace == "" {
+		*namespace = defaultStorageNamespace
+	}
 	if *ensure || *restart {
-		runServerEnsure(*socket, *dir, *restart, *macStorage)
+		runServerEnsure(*socket, *dir, *namespace, *restart, *macStorage)
 		return
 	}
 	if *socket == "" || *dir == "" {
@@ -1144,7 +1169,7 @@ func main() {
 		log.Fatal(err)
 	}
 	root := sshHelperRoot(*helperRoot)
-	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, namespace: *namespace, helperRoot: root, helperDigests: sshHelperDigests(root), terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id, *macStorage)
 	if err != nil {
 		log.Fatal(err)

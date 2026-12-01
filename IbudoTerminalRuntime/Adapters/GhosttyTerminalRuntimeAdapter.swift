@@ -141,21 +141,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     )
     // Constructing the controller above initializes Ghostty's process locale.
     let serverEnvironment =
-      local && managedResource == nil
+      local && managedResource == nil && request.workspaceID == nil
       ? LocalServerLaunchEnvironment.make(
         inherited: shellIntegrationProcessEnvironment,
         initializedLanguage: getenv("LANG").map { String(cString: $0) },
         overrides: launchEnvironment
       ) : [:]
     let viewerCWD = local ? request.requestedCWD : nil
+    let launchCWD = request.workspaceID == nil ? (local ? viewerCWD : request.remoteCWD) : request.requestedCWD
     let localServerSession = LocalServerTerminalSession(
       serverConnection: serverConnection,
       terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
-      cwd: managedResource == nil ? (local ? viewerCWD : request.remoteCWD) : nil,
+      cwd: managedResource == nil ? launchCWD : nil,
       environment: serverEnvironment,
       managedResource: managedResource.map {
         .init(connectionID: $0.connectionID, generation: $0.generation)
-      }
+      },
+      paneIdentity: request.workspaceID.map {
+        .init(workspaceID: $0, workspaceTabID: request.workspaceTabID, paneIndex: request.paneIndex)
+      },
+      environmentOverrides: GhosttyLaunchEnvironment.sanitized(request.environmentOverrides)
     )
     let options = TerminalSurfaceOptions(
       backend: .inMemory(localServerSession.memory),

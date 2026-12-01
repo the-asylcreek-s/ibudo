@@ -80,6 +80,9 @@ extension TerminalRuntimeBootstrap {
         }
       )
     )
+    launchAssembly.bootstrap.workspaceIDProvider = { [workspaceReference] tabID in
+      workspaceReference.resolved().workspace(containingTabID: tabID)?.workspaceID
+    }
     inputs.persistence.serverSessionPersistence?.bindTerminalLifecycle(
       bootstrap: launchAssembly.bootstrap, registry: launchAssembly.registryAssembly.registry,
       connection: workspaceStoreReference.connection)

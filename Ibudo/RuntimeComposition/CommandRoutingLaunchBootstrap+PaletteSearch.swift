@@ -292,7 +292,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       && (fileSnapshot != nil || SSHPaletteFileSource.target(in: captured) != nil)
     let snapshot = CommandPaletteRootSearchSnapshot(
       query: query, context: context, nonFileRows: [], usage: usage,
-      fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [])
+      fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [],
+      forwardedNvimPayload: inputs.runtimeReference.runtime?.ordinaryTerminalTools?.nvimFilePayload(
+        in: captured))
     let snapshotMilliseconds = milliseconds(from: start, to: clock.now)
     let preparationCount = branchCache.preparationCount
     var finalSections: [RootSearchSection] = []
@@ -397,8 +399,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         finalSections = materialized
         searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
           $0.kind == .gitBranch
-            || ($0.kind == .file && $0.primaryAction.actionID != RemoteToolActions.openNvim
-              && !searchesSSH)
+            || (!searchesSSH && RootSearchEngine.isIndexedFileRow($0))
         }
       } else {
         outcome = "discarded"
@@ -421,11 +422,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
     -> ActionContextSnapshot
   {
+    let runtime = inputs.runtimeReference.runtime
     guard let paneID = RemoteToolPaletteContext.owningPaneID(in: captured) else {
-      return captured
+      return runtime?.ordinaryTerminalTools?.resolve(captured) ?? captured
     }
-    let current = inputs.runtimeReference.runtime?.terminalContextProviderSnapshot()
-      .remoteToolProvider(for: paneID)
+    let current = runtime?.terminalContextProviderSnapshot().remoteToolProvider(for: paneID)
     return RemoteToolPaletteContext.refreshing(captured, current: current)
   }
 
@@ -527,6 +528,11 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
 
   func remoteToolRows(context: RootSearchContext) -> [RootSearchRow] {
     let captured = context.capturedActionContext
+    if let ordinary = inputs.runtimeReference.runtime?.ordinaryTerminalTools?.rows(context: context),
+      !ordinary.isEmpty
+    {
+      return ordinary
+    }
     let paneID = RemoteToolPaletteContext.owningPaneID(in: captured)
     let tab = captured.workspaceTab.flatMap { tabContext in
       inputs.runtimeReference.runtime?.tabStore(containing: tabContext.id)?.tabs

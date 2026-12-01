@@ -3,11 +3,131 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
 
 extension ForwardedFilesOwnershipTests {
+  func testOwnerAppOpeningLaterReadsAndDispatchesTheViewersNeovimTools() async throws {
+    let server = try hostToolOwner()
+    let (_, graph) = try await makeRuntime(
+      owner: server, methods: ["tools.read", "tools.action"])
+    await server.publishTools(hostToolSnapshot())
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil
+    }
+
+    let rows = try Self.workspaceRows()
+    let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
+      #"{"hostname":"owner","home":"/repo","os":"darwin","methods":["tools.read","tools.action"],"directOwnerGUI":true,"serverOwnedStorage":true}"#.utf8))
+    let handshake = ServerHandshake(info: info, cursor: .init(identity: server.identity, revision: 1))
+    let client = try ServerServiceClient(transport: server).pinLocalOwner(handshake)
+    let service = ServerSessionService(client: client, identity: server.identity)
+    let owner = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture, configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
+        .plan(from: rows, restoreOnStartup: .lastSession),
+      serverSessionPersistence: ServerSessionPersistence(
+        service: service, revision: "remote", owner: .local(clientDatabase: nil)),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let palette = owner.commandPaletteController
+    palette.open(context: owner.currentActionContextSnapshot())
+    palette.updateQuery("tool-buffer")
+    try await waitForFiles { palette.selectedRow?.title.contains("tool-buffer") == true }
+    let remote = try XCTUnwrap(graph.actionContext().lastTerminalLikePane?
+      .resolvedTerminalContext?.remoteTools)
+    let local = try XCTUnwrap(owner.currentActionContextSnapshot().lastTerminalLikePane?
+      .resolvedTerminalContext?.remoteTools)
+    XCTAssertEqual(local.address, remote.address)
+    XCTAssertEqual(local.registrations, remote.registrations)
+    palette.close()
+
+    let root = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("LocalNeedle.swift")
+    try "test".write(to: file, atomically: true, encoding: .utf8)
+    let context = owner.currentActionContextSnapshot()
+    let tabID = try XCTUnwrap(context.workspaceTab?.id)
+    let searchRoot = try FileTreeRootContext(
+      workspaceID: try XCTUnwrap(context.workspace?.id), workspaceTabID: tabID,
+      rootPath: root.path, sourcePaneContentID: "files-terminal")
+    await owner.fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context, fileTreePanelState: FileTreePanelState(rootContext: searchRoot),
+      liveTabIDs: [tabID])
+    let index = await waitForCommandPaletteFileSearchSnapshot(runtime: owner, tabID: tabID)
+    XCTAssertNotNil(index)
+    palette.open(context: context)
+    palette.updateQuery("LocalNeedle")
+    await palette.waitForPendingSearchForTesting()
+    let fileRow = try XCTUnwrap(palette.selectedRow)
+    XCTAssertEqual(fileRow.kind, .file)
+    XCTAssertEqual(fileRow.primaryAction.actionID, RemoteToolActions.openNvim)
+    XCTAssertTrue(fileRow.secondaryActions.contains { $0.actionID == "file_preview.open" })
+    palette.updateQuery("LocalNeedle.swift")
+    XCTAssertEqual(palette.selectedRow?.id, fileRow.id)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.id, fileRow.id)
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let actions = await server.toolActions
+    XCTAssertEqual(actions.map(\.method), [.openNvim])
+    XCTAssertEqual(actions.map(\.absoluteRemotePath), [file.path])
+    XCTAssertEqual(actions.map(\.openMode), [.currentWindow])
+    palette.close()
+  }
+
+  func testToolReadDisconnectKeepsRegistrationUntilExpiry() async throws {
+    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 2_500)
+    XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    }
+    let failures = await server.failedToolReads
+    XCTAssertGreaterThanOrEqual(failures, 1)
+  }
+
+  func testAuthoritativeToolUnavailabilityClearsFreshRegistration() async throws {
+    let (server, graph) = try await showToolsBeforeDisconnect(ttl: 15_000)
+    XCTAssertNotNil(graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools)
+    await server.removeTools(for: "files-terminal")
+    await server.setToolReadsDisconnected(false)
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    }
+  }
+
+  private func showToolsBeforeDisconnect(ttl: Int) async throws -> (FilesOwnerFixture, ForwardedWorkspaceGraph) {
+    let server = try hostToolOwner()
+    await server.setToolExpiryFixture(ttl: ttl, unixMillis: 1)
+    await server.publishTools(hostToolSnapshot())
+    let (viewer, graph) = try await makeRuntime(
+      owner: server, methods: ["tools.read", "tools.action"])
+    try await waitForHostToolRow("tool-buffer", local: viewer, graph: graph)
+    await server.setToolReadsDisconnected(true)
+    for _ in 0..<150 {
+      if await server.failedToolReads > 0 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let failures = await server.failedToolReads
+    XCTAssertGreaterThan(failures, 0)
+    await Task.yield()
+    return (server, graph)
+  }
+
+  func testOrdinaryToolExpiryUsesMonotonicTimeUnderClockSkew() async throws {
+    let owner = try hostToolOwner()
+    await owner.publishTools(hostToolSnapshot())
+    await owner.setToolExpiryFixture(ttl: 15_000, unixMillis: 1)
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: ["tools.read", "tools.action"])
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    await owner.setToolExpiryFixture(ttl: 0, unixMillis: .max)
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    }
+  }
+
   func testForwardedPaletteOffersAndDispatchesHostTools() async throws {
     let owner = try hostToolOwner(paused: ["files.search"])
     await owner.publishTools(hostToolSnapshot())
@@ -194,7 +314,8 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertFalse(palette.flatRows.contains { $0.primaryAction.actionID == RemoteToolActions.openNvim })
     await palette.waitForPendingSearchForTesting()
     let notes = palette.flatRows.filter { $0.title == "notes.txt" }
-    XCTAssertEqual(notes.map(\.primaryAction.actionID), ["file_preview.open"])
+    XCTAssertEqual(notes.map(\.kind), [.file])
+    XCTAssertEqual(notes.map(\.primaryAction.actionID), [RemoteToolActions.openNvim])
   }
 
   func testForwardedOwnerFileOffersNeovimActionsAndDispatchesToHost() async throws {
@@ -213,21 +334,22 @@ extension ForwardedFilesOwnershipTests {
     await palette.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(palette.selectedRow)
     XCTAssertEqual(row.kind, .file)
-    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
-    let actions = row.secondaryActions.filter { $0.actionID == RemoteToolActions.openNvim }
+    XCTAssertEqual(row.primaryAction.actionID, RemoteToolActions.openNvim)
+    XCTAssertTrue(row.secondaryActions.contains { $0.actionID == "file_preview.open" })
+    let actions = [row.primaryAction] + row.secondaryActions.filter {
+      $0.actionID == RemoteToolActions.openNvim
+    }
     XCTAssertEqual(actions.compactMap { $0.payload?["open_mode"] }, [
       .string("current_window"), .string("vertical_split"), .string("horizontal_split"),
     ])
     XCTAssertEqual(
       actions.compactMap { $0.payload?["remote_path"] }, Array(repeating: .string(path), count: 3))
 
-    palette.openActionList()
-    palette.updateActionListQuery("Vertical Split")
-    palette.runActionListSelected()
+    palette.runSelected()
     await palette.waitForPendingDispatchForTesting()
     let sent = await owner.toolActions
     XCTAssertEqual(sent.map(\.absoluteRemotePath), [path])
-    XCTAssertEqual(sent.map(\.openMode), [.verticalSplit])
+    XCTAssertEqual(sent.map(\.openMode), [.currentWindow])
 
     var outsidePayload = try XCTUnwrap(actions.first?.payload)
     let outsidePath = "/outside/unopened.txt"
@@ -270,8 +392,8 @@ extension ForwardedFilesOwnershipTests {
     palette.updateQuery("other.txt")
     await palette.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(palette.selectedRow)
-    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
-    XCTAssertTrue(row.secondaryActions.contains { $0.actionID == RemoteToolActions.openNvim })
+    XCTAssertEqual(row.primaryAction.actionID, RemoteToolActions.openNvim)
+    XCTAssertTrue(row.secondaryActions.contains { $0.actionID == "file_preview.open" })
     palette.openActionList()
     XCTAssertTrue(palette.isActionListOpen)
     palette.updateActionListQuery("Open Preview")

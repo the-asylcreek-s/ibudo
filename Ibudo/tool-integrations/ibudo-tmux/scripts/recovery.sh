@@ -178,6 +178,10 @@ process_environment_get() {
 
 current_client_route() {
   current_ibudo_socket="$(process_environment_get "$current_client_pid" IBUDO_SOCKET_PATH)"
+  client_namespace="$(process_environment_get "$current_client_pid" IBUDO_NAMESPACE)"
+  if [ -z "$current_ibudo_socket" ]; then
+    current_ibudo_socket="$("$plugin_root/bin/ibudo-tmux" discovery-socket "$client_namespace")" || return 1
+  fi
   current_app_boot_id="$(process_environment_get "$current_client_pid" IBUDO_APP_BOOT_ID)"
   current_workspace_id="$(process_environment_get "$current_client_pid" IBUDO_WORKSPACE_ID)"
   current_workspace_tab_id="$(process_environment_get "$current_client_pid" IBUDO_WORKSPACE_TAB_ID)"
@@ -468,6 +472,7 @@ tick() {
   current_client_route || { clear_lease_if_owner "$proof" "$lease" "$observed_epoch"; tick_complete=1; mark_suspended "$proof"; exit 0; }
   ensure_recovery_metadata "$proof"
   result_file="$(secure_result_file)" || exit 1
+  IBUDO_NAMESPACE="$client_namespace" \
   IBUDO_TMUX_RECOVERY=1 \
   IBUDO_TMUX_RECOVERY_REASON="$(option_get "@ibudo-tmux-recovery-reason-$proof")" \
   IBUDO_TMUX_RECOVERY_ATTEMPT="$(option_get "@ibudo-tmux-recovery-attempt-$proof")" \

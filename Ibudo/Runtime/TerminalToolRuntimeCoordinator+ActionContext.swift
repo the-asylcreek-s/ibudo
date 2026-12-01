@@ -10,7 +10,8 @@ import IbudoTerminalRuntime
 
 extension IbudoRuntime {
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    terminalToolRuntimeCoordinator.currentActionContext(focusedWindowID: focusedWindowID)
+    let context = terminalToolRuntimeCoordinator.currentActionContext(focusedWindowID: focusedWindowID)
+    return ordinaryTerminalTools?.resolve(context) ?? context
   }
 
   func actionContext(
@@ -20,15 +21,15 @@ extension IbudoRuntime {
     terminalToolRuntimeCoordinator.actionContext(
       tabID: tabID,
       focusedWindowID: focusedWindowID
-    )
+    ).map { ordinaryTerminalTools?.resolve($0) ?? $0 }
   }
 
   func currentActionContextSnapshot(
     focusedWindowID: String? = nil
   ) -> ActionContextSnapshot {
-    terminalToolRuntimeCoordinator.currentActionContextSnapshot(
-      focusedWindowID: focusedWindowID
-    )
+    let context = terminalToolRuntimeCoordinator.currentActionContextSnapshot(
+      focusedWindowID: focusedWindowID)
+    return ordinaryTerminalTools?.resolve(context) ?? context
   }
 
   func isKeyboardFocusedBrowserPane(_ paneID: PaneContentID) -> Bool {
@@ -55,15 +56,16 @@ extension IbudoRuntime {
   func contextForCwdSensitiveAction(
     focusedWindowID: String? = nil
   ) async -> ActionContextSnapshot {
-    await terminalToolRuntimeCoordinator.contextForCwdSensitiveAction(
-      focusedWindowID: focusedWindowID
-    )
+    let context = await terminalToolRuntimeCoordinator.contextForCwdSensitiveAction(
+      focusedWindowID: focusedWindowID)
+    return ordinaryTerminalTools?.resolve(context) ?? context
   }
 
   func contextForCwdSensitiveAction(
     from context: ActionContextSnapshot
   ) async -> ActionContextSnapshot {
-    await terminalToolRuntimeCoordinator.contextForCwdSensitiveAction(from: context)
+    let refreshed = await terminalToolRuntimeCoordinator.contextForCwdSensitiveAction(from: context)
+    return ordinaryTerminalTools?.resolve(refreshed) ?? refreshed
   }
 
   func refreshLocalPorts(

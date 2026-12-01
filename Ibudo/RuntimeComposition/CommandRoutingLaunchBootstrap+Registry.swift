@@ -72,9 +72,21 @@ extension CommandRoutingLaunchBootstrap {
       let focusTabActionContextProvider = FocusTabActionContextProvider()
       let registry = try ActionRegistry.builtIns(
         shellActions: foundation.shellActions,
-        remoteToolDescriptors: RemoteToolActions.descriptors {
-          [registry = terminal.registryAssembly.registry] action in
-          try await registry.performRemoteToolAction(action)
+        remoteToolDescriptors: RemoteToolActions.descriptors(
+          paneKinds: [.terminal, .sshTerminal],
+          scopeFields: Dictionary(uniqueKeysWithValues: ForwardedToolsRuntime.scopeFields.map {
+            ($0, ActionPayloadField(.string, required: false))
+          })
+        ) { [reference = foundation.runtimeReference, registry = terminal.registryAssembly.registry]
+          request, action in
+          if request.payload["tool_binding_id"] != nil {
+            guard let tools = reference.runtime?.ordinaryTerminalTools else {
+              throw RemoteToolBridgeError.unavailable
+            }
+            try await tools.perform(request, action: action)
+          } else {
+            try await registry.performRemoteToolAction(action)
+          }
         },
         workspaceActions: makeWorkspaceActions(),
         workspaceTabActions: makeWorkspaceTabActions(),

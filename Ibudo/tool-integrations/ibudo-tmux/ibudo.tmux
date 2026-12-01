@@ -131,6 +131,7 @@ update_environment_include() {
 
 include_ibudo_update_environment() {
   update_environment_include IBUDO_SOCKET_PATH
+  update_environment_include IBUDO_NAMESPACE
   update_environment_include IBUDO_APP_BOOT_ID
   update_environment_include IBUDO_WORKSPACE_ID
   update_environment_include IBUDO_WORKSPACE_TAB_ID
@@ -311,10 +312,20 @@ identity_commit() {
   ibudo_pane_id="$identity_pane"
 }
 
+control_socket() {
+  if [ -n "$1" ]; then
+    bounded_env "$1"
+  elif [ -n "$2" ]; then
+    bounded_env "$("$plugin_root/bin/ibudo-tmux" discovery-socket "$2")"
+  else
+    return 1
+  fi
+}
+
 identity_from_process() {
   pid="$1"
   [ -n "$pid" ] || return 1
-  identity_socket="$(bounded_env "$(process_environment_get "$pid" IBUDO_SOCKET_PATH)")" || return 1
+  identity_socket="$(control_socket "$(process_environment_get "$pid" IBUDO_SOCKET_PATH)" "$2")" || return 1
   identity_app_boot="$(bounded_env "$(process_environment_get "$pid" IBUDO_APP_BOOT_ID)")" || return 1
   identity_workspace="$(bounded_env "$(process_environment_get "$pid" IBUDO_WORKSPACE_ID)")" || return 1
   identity_workspace_tab="$(bounded_env "$(process_environment_get "$pid" IBUDO_WORKSPACE_TAB_ID)")" || return 1
@@ -325,7 +336,7 @@ identity_from_process() {
 identity_from_session() {
   target="$1"
   [ -n "$target" ] || return 1
-  identity_socket="$(bounded_env "$(environment_get IBUDO_SOCKET_PATH "$target")")" || return 1
+  identity_socket="$(control_socket "$(environment_get IBUDO_SOCKET_PATH "$target")" "$2")" || return 1
   identity_app_boot="$(bounded_env "$(environment_get IBUDO_APP_BOOT_ID "$target")")" || return 1
   identity_workspace="$(bounded_env "$(environment_get IBUDO_WORKSPACE_ID "$target")")" || return 1
   identity_workspace_tab="$(bounded_env "$(environment_get IBUDO_WORKSPACE_TAB_ID "$target")")" || return 1
@@ -334,12 +345,11 @@ identity_from_session() {
 }
 
 identity_from_caller() {
-  [ -n "${IBUDO_SOCKET_PATH+x}" ] || return 1
   [ -n "${IBUDO_APP_BOOT_ID+x}" ] || return 1
   [ -n "${IBUDO_WORKSPACE_ID+x}" ] || return 1
   [ -n "${IBUDO_WORKSPACE_TAB_ID+x}" ] || return 1
   [ -n "${IBUDO_PANE_ID+x}" ] || return 1
-  identity_socket="$(bounded_env "${IBUDO_SOCKET_PATH:-}")" || return 1
+  identity_socket="$(control_socket "${IBUDO_SOCKET_PATH:-}" "${IBUDO_NAMESPACE:-}")" || return 1
   identity_app_boot="$(bounded_env "${IBUDO_APP_BOOT_ID:-}")" || return 1
   identity_workspace="$(bounded_env "${IBUDO_WORKSPACE_ID:-}")" || return 1
   identity_workspace_tab="$(bounded_env "${IBUDO_WORKSPACE_TAB_ID:-}")" || return 1
@@ -348,7 +358,7 @@ identity_from_caller() {
 }
 
 identity_from_global() {
-  identity_socket="$(bounded_env "$(environment_get IBUDO_SOCKET_PATH)")" || return 1
+  identity_socket="$(control_socket "$(environment_get IBUDO_SOCKET_PATH)" "$(environment_get IBUDO_NAMESPACE)")" || return 1
   identity_app_boot="$(bounded_env "$(environment_get IBUDO_APP_BOOT_ID)")" || return 1
   identity_workspace="$(bounded_env "$(environment_get IBUDO_WORKSPACE_ID)")" || return 1
   identity_workspace_tab="$(bounded_env "$(environment_get IBUDO_WORKSPACE_TAB_ID)")" || return 1
@@ -360,10 +370,15 @@ resolve_identity_bundle() {
   pid="$1"
   fallback="${2:-global}"
   target_session="$3"
-  identity_from_process "$pid" && return 0
+  process_namespace="$(process_environment_get "$pid" IBUDO_NAMESPACE || true)"
+  identity_from_process "$pid" "$process_namespace" && return 0
+  [ -z "$process_namespace" ] || return 1
   [ "$fallback" = "global" ] || return 1
   identity_from_caller && return 0
-  identity_from_session "$target_session" && return 0
+  [ -z "${IBUDO_NAMESPACE:-}" ] || return 1
+  session_namespace="$(environment_get IBUDO_NAMESPACE "$target_session")"
+  identity_from_session "$target_session" "$session_namespace" && return 0
+  [ -z "$session_namespace" ] || return 1
   identity_from_global && return 0
   return 1
 }

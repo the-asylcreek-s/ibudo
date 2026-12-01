@@ -47,7 +47,7 @@ final class ServerSessionPersistence {
     case forwarded(onWriteFailure: (Error) -> Void)
   }
 
-  private let service: ServerSessionService
+  let service: ServerSessionService
   private let owner: Owner
   private let viewState: SessionViewStateStore?
   private(set) var revision: String
