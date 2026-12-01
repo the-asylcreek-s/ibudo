@@ -465,6 +465,8 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     // Closing the pane refreshes the palette context synchronously. The local file
     // index can refresh it again once the remaining pane's search root is available.
     XCTAssertEqual(try readySearchCount(), baselineSearches + 1)
+    // Let any database reload the exit started finish before asserting there was none.
+    await profileRuntime.waitForAllPendingLoadsForTesting()
 
     XCTAssertEqual(panePublications, 4)
     XCTAssertEqual(databasePublications, 0)
