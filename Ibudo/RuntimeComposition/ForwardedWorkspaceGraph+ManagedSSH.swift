@@ -114,6 +114,12 @@ extension ForwardedWorkspaceGraph {
       else { return false }
       return await terminalBootstrap.managedSSHRuntime?.reconnect(paneID) ?? false
     }
+    terminalBootstrap.canReconnectSSHPane = { [weak self] paneID in
+      guard let self, isDisplayed, servicesAvailable, !retired,
+        handshake.info.methods.contains("ssh.reconnect")
+      else { return false }
+      return terminalBootstrap.managedSSHRuntime?.canReconnect(paneID) ?? false
+    }
   }
 
   func dispatchSurfaceAction(

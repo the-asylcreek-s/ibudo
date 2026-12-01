@@ -30,6 +30,8 @@ public final class UploadPickerBrowser {
   public var expanded: Set<String> = []
   public var errors: [String: String] = [:]
   public var error: String?
+  /// True while `choose` is still resolving the endpoint's home, so the view does not offer a second Retry.
+  public private(set) var isLoadingHome = false
   private var generation = UUID()
   private var requests: [String: UUID] = [:]
   private let home: @MainActor (UploadPickerEndpoint) async throws -> String
@@ -60,17 +62,20 @@ public final class UploadPickerBrowser {
     root = ""
     folder = ""
     error = "Loading home…"
+    isLoadingHome = true
     let request = generation
     Task {
       guard generation == request else { return }
       do {
         let path = try await home(endpoint)
         guard generation == request, self.endpoint == endpoint else { return }
+        isLoadingHome = false
         error = nil
         navigate(initialFolder ?? path)
         if requiresSelection { folder = "" }
       } catch {
         guard generation == request, self.endpoint == endpoint else { return }
+        isLoadingHome = false
         self.error = Self.message(error)
       }
     }

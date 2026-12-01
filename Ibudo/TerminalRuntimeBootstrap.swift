@@ -183,6 +183,8 @@ public final class TerminalRuntimeBootstrap {
   var managedSSHRuntime: ManagedSSHConnectionRuntime?
   /// Replaces an SSH pane with a fresh connection to its saved profile.
   var reconnectSSHPane: @MainActor (PaneContentID) async -> Bool = { _ in false }
+  /// Whether `reconnectSSHPane` could replace the pane's connection now, without starting it.
+  var canReconnectSSHPane: @MainActor (PaneContentID) -> Bool = { _ in false }
   private let defaultTerminalCWD: String
   private let isForwarded: Bool
   private let cwdResolver: TerminalLaunchCWDResolver

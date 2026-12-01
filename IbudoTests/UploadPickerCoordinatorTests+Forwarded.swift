@@ -452,6 +452,79 @@ extension UploadPickerCoordinatorTests {
     await coordinator.shutdown()
   }
 
+  func testRetryingAPaneLostToAServerRestartReconnectsDespiteItsOlderEpoch() async throws {
+    let (mac, _, ssh) = try await makeSSHOwner("mac")
+    defer { mac.retire() }
+    mac.isDisplayed = true
+    _ = mac.selectedSurface()
+    await ssh.publishLostByRestart()
+    try await waitUntil { mac.terminalBootstrap.canReconnectSSHPane("ssh-copy-pane") }
+    let inventory = mac.managedSSHCopyInventory
+    let (coordinator, parent, model) = try await presentHosts([], localSSH: inventory)
+    defer { parent.orderOut(nil) }
+    let pane = CopyPickerEndpoint.remote("ssh-copy-pane")
+    XCTAssertNil(model.endpoints.disabledReason(for: pane, asSource: false))
+
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.error != "Loading home…" }
+    XCTAssertEqual(model.target.error, SSHFileUploadError.connectionEnded.uploadPickerMessage)
+
+    model.chooseDestination(pane)
+    try await waitUntil { model.target.children["/ssh-home"] != nil }
+    XCTAssertNil(model.target.error)
+    let connects = await ssh.connected
+    XCTAssertEqual(connects, 1)
+    await coordinator.shutdown()
+  }
+
+  func testAPaneTheRuntimeCannotReconnectIsStaleRatherThanRetryable() async throws {
+    let (shown, _, shownSSH) = try await makeSSHOwner("mac")
+    defer { shown.retire() }
+    _ = try await observeEndedPane(of: shown, owner: shownSSH)
+    var undecided = shown.managedSSHCopyInventory
+    undecided.canReconnect = { _ in false }
+    try await assertStale(undecided)
+
+    let (hidden, _, hiddenSSH) = try await makeSSHOwner("other")
+    defer { hidden.retire() }
+    _ = try await observeEndedPane(of: hidden, owner: hiddenSSH)
+    hidden.isDisplayed = false
+    try await assertStale(hidden.managedSSHCopyInventory)
+  }
+
+  private func assertStale(_ inventory: ManagedSSHCopyInventory) async throws {
+    let listed = try await inventory.endpoints()
+    XCTAssertTrue(listed.isEmpty)
+    do {
+      _ = try await inventory.capture("ssh-copy-pane", onReconnect: {})
+      XCTFail("Captured a pane that cannot reconnect")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .staleSession)
+    }
+  }
+
+  func testBrowserOffersNoRetryWhileItsHomeIsResolving() async throws {
+    var release: CheckedContinuation<String, Error>?
+    let browser = UploadPickerBrowser(
+      home: { _ in try await withCheckedThrowingContinuation { release = $0 } },
+      list: { _, _ in [] })
+    XCTAssertFalse(browser.isLoadingHome)
+    browser.choose(.remote("pane"))
+    XCTAssertTrue(browser.isLoadingHome)
+    try await waitUntil { release != nil }
+    release?.resume(throwing: SSHFileUploadError.reconnectFailed)
+    release = nil
+    try await waitUntil { !browser.isLoadingHome }
+    XCTAssertEqual(browser.error, SSHFileUploadError.reconnectFailed.uploadPickerMessage)
+
+    browser.choose(.remote("pane"))
+    XCTAssertTrue(browser.isLoadingHome)
+    try await waitUntil { release != nil }
+    release?.resume(returning: "/home")
+    try await waitUntil { !browser.isLoadingHome }
+    XCTAssertNil(browser.error)
+  }
+
   /// A pane whose connection failed, as the owner reports it and the pane's Reconnect needs it.
   private func observeEndedPane(
     of graph: ForwardedWorkspaceGraph, owner: OwnerPaneService

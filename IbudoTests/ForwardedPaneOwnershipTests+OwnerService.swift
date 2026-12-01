@@ -49,6 +49,13 @@ actor OwnerPaneService: ServerServiceTransport {
   private var missingReconnectProfile = false
 
   func setMissingReconnectProfile(_ missing: Bool) { missingReconnectProfile = missing }
+
+  /// After a server restart a pane's connection is lost but still names the epoch that created it.
+  private var previousEpoch: (connectionID: String, owner: ServerIdentity)?
+  func publishLostByRestart() {
+    previousEpoch = (Self.connectionID, ServerIdentity(serverID: identity.serverID, epoch: "previous-epoch"))
+    publishSSH(state: "lost", milestones: [])
+  }
   private var holdsConnect = false
   private var pendingConnect: CheckedContinuation<Void, Never>?
 
@@ -476,8 +483,15 @@ actor OwnerPaneService: ServerServiceTransport {
 
   private func snapshot(of resource: ServerSSHConnectionResource) throws -> [String: Any] {
     let isClosed = simulatedClose || closedConnectionIDs.contains(resource.connectionID)
+    var shown = resource
+    if let previousEpoch, resource.connectionID == previousEpoch.connectionID {
+      shown = ServerSSHConnectionResource(
+        owner: previousEpoch.owner, connectionID: resource.connectionID,
+        generation: resource.generation, terminalID: resource.terminalID,
+        profileID: resource.profileID, profileRevision: resource.profileRevision)
+    }
     var value: [String: Any] = [
-      "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource)),
+      "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown)),
       "state": isClosed ? "disconnected" : connectionState,
       "closed": closedConnectionIDs.contains(resource.connectionID),
       "startupMilestones": milestones,

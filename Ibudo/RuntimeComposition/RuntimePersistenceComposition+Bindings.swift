@@ -33,6 +33,10 @@ extension RuntimePersistenceComposition {
       guard runtimeReference.runtime?.remoteServers.activeGraph == nil else { return false }
       return await bootstrap?.managedSSHRuntime?.reconnect(paneID) ?? false
     }
+    bootstrap.canReconnectSSHPane = { [weak bootstrap] paneID in
+      guard runtimeReference.runtime?.remoteServers.activeGraph == nil else { return false }
+      return bootstrap?.managedSSHRuntime?.canReconnect(paneID) ?? false
+    }
     registry.bindSSHStartupProgressHandler { paneContentID, progress in
       guard
         let owner = inputs.activeWorkspaceStore.workspace(containingPaneContentID: paneContentID),

@@ -21,6 +21,8 @@ struct ManagedSSHCopyInventory {
   var isCurrent: @MainActor @Sendable () -> Bool
   /// The pane's own Reconnect action (false when it declines or fails), or nil when none can run now.
   var reconnect: (@MainActor @Sendable (PaneContentID) async -> Bool)? = nil
+  /// Whether `reconnect` could run for the pane now; nil when the pane never can.
+  var canReconnect: (@MainActor @Sendable (PaneContentID) -> Bool)? = nil
 
   private static let settlePolls = 40
   private static let settleInterval = Duration.milliseconds(500)
@@ -34,12 +36,13 @@ struct ManagedSSHCopyInventory {
     let listing = try await service.connections()
     try validateOwner()
     var endpoints: [Endpoint] = []
-    for snapshot in listing.value
-    where snapshot.resource.owner == owner
-      && (Self.isLive(snapshot) || (reconnect != nil && Self.isReconnectable(snapshot)))
-    {
+    for snapshot in listing.value {
       guard let paneID = snapshot.paneID.map({ PaneContentID($0) }),
         let context = Self.managedContext(for: paneID, in: workspaceStore)
+      else { continue }
+      // A connection lost to a server restart still names the previous epoch, but its pane can reconnect.
+      guard (snapshot.resource.owner == owner && Self.isLive(snapshot))
+        || (!snapshot.closed && canReconnect?(paneID) == true)
       else { continue }
       endpoints.append(Endpoint(
         label: context.resolvedDisplayLabel, owner: owner, paneID: paneID,
@@ -95,6 +98,7 @@ struct ManagedSSHCopyInventory {
     if let live = try await liveSnapshot(paneID) {
       snapshot = live
     } else {
+      guard canReconnect?(paneID) == true else { throw SSHFileUploadError.staleSession }
       guard let onReconnect else { throw SSHFileUploadError.connectionEnded }
       snapshot = try await reconnected(paneID, onReconnect: onReconnect)
     }
@@ -158,11 +162,6 @@ struct ManagedSSHCopyInventory {
     return context.serverResource.map { $0 == resource } ?? true
   }
 
-  /// A failed or lost connection the pane's Reconnect can replace; a clean exit closes the pane instead.
-  private static func isReconnectable(_ snapshot: ServerSSHConnectionSnapshot) -> Bool {
-    !snapshot.closed && snapshot.isDown && !snapshot.exitedCleanly
-  }
-
   private static func isSettled(
     _ snapshot: ServerSSHConnectionSnapshot, in store: WorkspaceStore, paneID: PaneContentID
   ) -> Bool {
@@ -193,7 +192,8 @@ extension IbudoRuntime {
     ManagedSSHCopyInventory(
       service: ServerSSHService(client: localServer.client), workspaceStore: workspaceStore,
       isCurrent: { [weak self] in self != nil },
-      reconnect: { [weak self] in await self?.terminalRuntimeBootstrap.reconnectSSHPane($0) ?? false })
+      reconnect: { [weak self] in await self?.terminalRuntimeBootstrap.reconnectSSHPane($0) ?? false },
+      canReconnect: { [weak self] in self?.terminalRuntimeBootstrap.canReconnectSSHPane($0) ?? false })
   }
 }
 
@@ -204,6 +204,7 @@ extension ForwardedWorkspaceGraph {
       isCurrent: { [weak self] in self?.servicesAvailable == true })
     if isDisplayed, servicesAvailable, handshake.info.methods.contains("ssh.reconnect") {
       inventory.reconnect = { [weak self] in await self?.terminalBootstrap.reconnectSSHPane($0) ?? false }
+      inventory.canReconnect = { [weak self] in self?.terminalBootstrap.canReconnectSSHPane($0) ?? false }
     }
     return inventory
   }

@@ -94,8 +94,10 @@ public struct UploadPickerView: View {
         VStack(alignment: .leading, spacing: 1) {
           if let error = model.source.error {
             Text(error).foregroundStyle(.orange)
-            Button { model.chooseSource(model.source.endpoint) } label: {
-              Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+            if !model.source.isLoadingHome {
+              Button { model.chooseSource(model.source.endpoint) } label: {
+                Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+              }
             }
           } else {
             sourceRows(model.source.root, depth: 0)
@@ -116,8 +118,10 @@ public struct UploadPickerView: View {
         VStack(alignment: .leading, spacing: 1) {
           if let error = model.target.error {
             Text(error).foregroundStyle(.orange)
-            Button { model.chooseDestination(model.target.endpoint) } label: {
-              Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+            if !model.target.isLoadingHome {
+              Button { model.chooseDestination(model.target.endpoint) } label: {
+                Text("Retry").font(IbudoTheme.swiftUIFont(size: 12))
+              }
             }
           } else {
             destinationRows(model.target.root, depth: 0)
