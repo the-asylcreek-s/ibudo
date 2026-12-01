@@ -71,6 +71,10 @@ final class ForwardedGitRuntime {
     if diffCreated { diff.cancelPendingFocus() }
   }
 
+  func releaseDiffRuntime(for paneID: PaneContentID) {
+    if diffCreated { diff.releaseRuntime(for: paneID) }
+  }
+
   lazy var diff: DiffRuntimeCoordinator = {
     diffCreated = true
     let sessions = NativeChangesPaneSessionFactory(

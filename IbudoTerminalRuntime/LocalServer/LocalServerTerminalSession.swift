@@ -18,6 +18,7 @@ final class LocalServerTerminalSession {
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  var recoveryDirectory: (() -> String?)?
   var onForwardedWorkingDirectory: ((String) -> Void)?
   var onForwardedStatus: ((ForwardedTerminalStatus?) -> Void)?
   private(set) var forwardedStatus: ForwardedTerminalStatus? {
@@ -33,7 +34,7 @@ final class LocalServerTerminalSession {
   var onManagedConnectionLost: (() -> Void)?
   /// The server refused to send a snapshot over the size limit. Nothing reattaches until `retryAttach()`.
   var onSnapshotTooLarge: (() -> Void)?
-  var onExit: ((Int32) -> Void)?
+  var onExit: ((TerminalProcessExitReport) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
   private var connection: LocalServerConnection?
@@ -451,7 +452,7 @@ final class LocalServerTerminalSession {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
         ]
-      } else if serverConnection.isLocal {
+      } else if serverConnection.isLocal && !recreate {
         request["environment"] = environment.merging(hostConfiguration.environment) {
           _, configured in configured
         }
@@ -461,7 +462,6 @@ final class LocalServerTerminalSession {
         {
           request["command"] = object
         }
-        if recreate { request["recreate"] = true }
         // Like production launches, start in the home directory when the pane's directory is gone.
         var isDirectory: ObjCBool = false
         if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory),
@@ -621,15 +621,9 @@ final class LocalServerTerminalSession {
     }
     if type == "lost" {
       disconnect()
-      guard serverConnection.isLocal else {
-        lost = true
-        busy = false
-        forwardedStatus = .shellLost
-        return
-      }
-      // Like a production relaunch, replace the shell that ended with a previous server.
-      recreate = true
-      connectWhenReady()
+      if let directory = recoveryDirectory?() { cwd = directory }
+      lost = true
+      startNewShell()
       return
     }
     if type == "status", receivedSnapshot, !serverConnection.isLocal {
@@ -640,21 +634,25 @@ final class LocalServerTerminalSession {
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
     if type == "exited" {
-      // The exit policy closes or replaces this pane, so release the server's tombstone.
-      // A pane close already sent terminate.
-      if !terminating, managedResource == nil {
-        connection?.send(["op": "terminate", "terminalID": terminalID])
-      }
+      // Committed layout removal clears the ordinary terminal's exit record.
       terminating = true
       finishPaste(.outcomeUnknown)
       if serverConnection.isLocal {
         onConnectionStatus?(nil)
       } else {
-        // Leave the ordered terminate write queued ahead of disconnect.
         disconnect()
         forwardedStatus = nil
       }
-      onExit?(Int32(event["exitCode"] as? Int ?? 0))
+      let code = Int32(event["exitCode"] as? Int ?? 0)
+      var report = TerminalProcessExitReport.statusOnly(
+        code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      if let context = event["exitContext"] as? [String: Any],
+        let rawPolicy = context["policy"] as? String,
+        let policy = TerminalLastPaneExitPolicy(rawValue: rawPolicy)
+      {
+        report.ownerContext = .init(cwd: context["cwd"] as? String, policy: policy)
+      }
+      onExit?(report)
       return
     }
     if type == "error" {

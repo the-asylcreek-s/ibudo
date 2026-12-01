@@ -809,11 +809,12 @@ final class LiveSessionLayoutTests: XCTestCase {
       serverExitPolicy: TerminalLastPaneExitPolicy? = nil,
       localConfiguration: ConfigurationBootstrapResult? = nil,
       localScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
-      forwardedAdapter: (@MainActor (ServerConnection) -> TerminalRuntimeAdapter)? = nil
+      forwardedAdapter: (@MainActor (ServerConnection) -> TerminalRuntimeAdapter)? = nil,
+      sharedTransport: SessionPersistenceTransport? = nil
     ) async throws {
       let rows = try initialRows ?? liveLayoutRows()
       self.rows = rows
-      let transport = SessionPersistenceTransport(
+      let transport = sharedTransport ?? SessionPersistenceTransport(
         replies: [.layout("initial", ServerSessionSnapshot(rows: rows),
                           resetCounter: liveLayout ? 0 : nil)])
       self.transport = transport

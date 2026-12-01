@@ -18,6 +18,7 @@ enum SessionLayoutObserver {
     service: ServerSessionService, cursor initialCursor: ServerChangeCursor,
     lineage: ServerSessionService.Lineage, coordinator: SessionPersistenceCoordinator,
     isCurrent: @escaping @MainActor () -> Bool,
+    applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void,
     install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
     reload: (@MainActor (Error) -> Void)?
   ) -> Task<Void, Never> {
@@ -45,6 +46,7 @@ enum SessionLayoutObserver {
           if try await coordinator.reconcileObservedLayout(
             read.value, previousRevision: previousRevision, isCurrent: isCurrent, install: install
           ) {
+            applyMetadata(read.value.terminalMetadata ?? [:])
             cursor = read.cursor
             currentLineage = nextLineage
           }
@@ -69,6 +71,55 @@ enum SessionLayoutObserver {
 }
 
 @MainActor
+extension SessionPersistenceCoordinator {
+  func observeLayout(
+    loaded: ServerServiceResult<ServerSessionService.ReadResult>,
+    isCurrent: @escaping @MainActor () -> Bool = { true },
+    applyMetadata: @escaping @MainActor ([String: ServerSessionService.TerminalMetadata]) -> Void = { _ in },
+    install: @escaping @MainActor (SessionRowSnapshot) throws -> Void,
+    reload: (@MainActor (Error) -> Void)? = nil
+  ) {
+    serverSessionPersistence?.observeLayout(
+      loaded: loaded, coordinator: self, isCurrent: isCurrent, applyMetadata: applyMetadata,
+      install: install, reload: reload)
+  }
+
+  var usesServerTerminalMetadata: Bool { serverSessionPersistence?.usesServerTerminalMetadata == true }
+
+  var observedLayoutRevision: String? {
+    guard let writer = serverSessionPersistence, writer.canObserveLayout else { return nil }
+    return writer.revision
+  }
+
+  func reconcileObservedLayout(
+    _ read: ServerSessionService.ReadResult, previousRevision: String,
+    isCurrent: () -> Bool, install: (SessionRowSnapshot) throws -> Void
+  ) async throws -> Bool {
+    guard let writer = serverSessionPersistence, writer.canObserveLayout else {
+      throw CancellationError()
+    }
+    return try await writer.reconcileObservedLayout(
+      read, previousRevision: previousRevision, isCurrent: isCurrent
+    ) { rows in
+      try installSessionLayout(rows, perform: install)
+    }
+  }
+
+  func installSessionLayout(
+    _ rows: SessionRowSnapshot, perform install: (SessionRowSnapshot) throws -> Void
+  ) throws {
+    try withApplyingRestore(when: true) {
+      cancelPendingDebouncedWrite(supersededBy: "observed_layout")
+      try install(rows)
+    }
+    if let snapshot = captureSnapshot(reason: "observed_layout"), let writer = serverSessionPersistence {
+      writer.seedSharedBaseline(snapshot, layoutStateFrom: rows)
+      writer.captureViewerState(snapshot)
+    }
+  }
+}
+
+@MainActor
 extension IbudoRuntime {
   func observeLocalSessionLayout(
     _ loaded: ServerServiceResult<ServerSessionService.ReadResult>,
@@ -76,7 +127,9 @@ extension IbudoRuntime {
     isCurrent: @escaping @MainActor () -> Bool = { true }
   ) {
     sessionPersistenceCoordinator?.observeLayout(
-      loaded: loaded, isCurrent: isCurrent, install: { [weak self, weak projection] rows in
+      loaded: loaded, isCurrent: isCurrent,
+      applyMetadata: { [weak self] in self?.terminalMetadataCoordinator.applyServerMetadata($0) },
+      install: { [weak self, weak projection] rows in
         guard let self, let projection else { throw CancellationError() }
         let installed = try AppShellRestorer.installAuthoritativeLayout(
           rows, in: workspaceStore, projection: projection, terminalRegistry: terminalRuntimeRegistry,

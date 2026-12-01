@@ -61,28 +61,29 @@ type request struct {
 	InputID string `json:"inputID,omitempty"`
 }
 type event struct {
-	ProtocolVersion    int              `json:"protocolVersion,omitempty"`
-	Type               string           `json:"type"`
-	Data               []byte           `json:"data,omitempty"`
-	TerminalID         string           `json:"terminalID,omitempty"`
-	Backend            string           `json:"backend,omitempty"`
-	PID                int              `json:"pid,omitempty"`
-	ServerPID          int              `json:"serverPID,omitempty"`
-	ServerID           string           `json:"serverID,omitempty"`
-	Build              string           `json:"build,omitempty"`
-	ServerOwnedStorage bool             `json:"serverOwnedStorage,omitempty"`
-	Replaced           bool             `json:"replaced,omitempty"`
-	Sequence           uint64           `json:"sequence"`
-	Cols               int              `json:"cols,omitempty"`
-	Rows               int              `json:"rows,omitempty"`
-	SizeOwner          *bool            `json:"sizeOwner,omitempty"`
-	Code               string           `json:"code,omitempty"`
-	Message            string           `json:"message,omitempty"`
-	Busy               bool             `json:"busy"`
-	Exited             bool             `json:"exited"`
-	ExitCode           *int             `json:"exitCode,omitempty"`
-	Terminals          []event          `json:"terminals,omitempty"`
-	Context            *terminalContext `json:"context,omitempty"`
+	ProtocolVersion    int                  `json:"protocolVersion,omitempty"`
+	Type               string               `json:"type"`
+	Data               []byte               `json:"data,omitempty"`
+	TerminalID         string               `json:"terminalID,omitempty"`
+	Backend            string               `json:"backend,omitempty"`
+	PID                int                  `json:"pid,omitempty"`
+	ServerPID          int                  `json:"serverPID,omitempty"`
+	ServerID           string               `json:"serverID,omitempty"`
+	Build              string               `json:"build,omitempty"`
+	ServerOwnedStorage bool                 `json:"serverOwnedStorage,omitempty"`
+	Replaced           bool                 `json:"replaced,omitempty"`
+	Sequence           uint64               `json:"sequence"`
+	Cols               int                  `json:"cols,omitempty"`
+	Rows               int                  `json:"rows,omitempty"`
+	SizeOwner          *bool                `json:"sizeOwner,omitempty"`
+	Code               string               `json:"code,omitempty"`
+	Message            string               `json:"message,omitempty"`
+	Busy               bool                 `json:"busy"`
+	Exited             bool                 `json:"exited"`
+	ExitCode           *int                 `json:"exitCode,omitempty"`
+	ExitContext        *terminalExitContext `json:"exitContext,omitempty"`
+	Terminals          []event              `json:"terminals,omitempty"`
+	Context            *terminalContext     `json:"context,omitempty"`
 	snapshotCause      string
 
 	ResizeSnapshotID      string `json:"resizeSnapshotID,omitempty"`
@@ -215,6 +216,7 @@ type terminal struct {
 	mu                      sync.Mutex
 	id                      string
 	exitCode                *int
+	exitContext             *terminalExitContext
 	pid, cols, rows         int
 	sequence                uint64
 	master                  *os.File
@@ -241,7 +243,7 @@ func (t *terminal) release() {
 }
 
 func (t *terminal) event(kind string, data []byte) event {
-	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, ExitContext: t.exitContext, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
 // Requires t.mu. Size ownership is relative to the receiving viewer.
@@ -274,11 +276,13 @@ type server struct {
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
-	ledger         map[string]*int
-	managedLedger  map[string]*sshConnectionSnapshot
-	sshConnections map[string]*sshConnection
-	lost           map[string]bool
-	invalidManaged map[string]bool
+	ledger           map[string]*int
+	terminalMetadata map[string]terminalMetadata
+	exitContexts     map[string]*terminalExitContext
+	managedLedger    map[string]*sshConnectionSnapshot
+	sshConnections   map[string]*sshConnection
+	lost             map[string]bool
+	invalidManaged   map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -302,6 +306,9 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	}
 	s.mu.Lock()
 	existing, err := s.existingTerminalLocked(r)
+	if cwd := s.terminalMetadata[id].CWD; r.Recreate && r.HostDefaults && s.lost[id] && cwd != "" {
+		r.CWD = cwd
+	}
 	s.mu.Unlock()
 	if existing != nil || err != nil {
 		if existing != nil && existing.toolsReady != nil {
@@ -328,8 +335,13 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		return existing, err
 	}
-	delete(s.lost, id)
 	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil, tools)
+	if err == nil && s.lost[id] {
+		delete(s.lost, id)
+		if err := s.saveLedger(); err != nil {
+			log.Printf("terminal ledger write failed: %v", err)
+		}
+	}
 	s.mu.Unlock()
 	if err != nil {
 		if tools != nil {
@@ -372,7 +384,7 @@ func (s *server) existingTerminalLocked(r request) (*terminal, error) {
 		return nil, fmt.Errorf("terminal closed")
 	}
 	if code := s.ledger[id]; code != nil {
-		return nil, exitedError{*code}
+		return nil, exitedError{code: *code, context: s.exitContexts[id]}
 	}
 	if s.lost[id] && !r.Recreate {
 		return nil, errLost
@@ -397,7 +409,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	}
 	created := false
 	defer func() {
-		if !created && managed == nil {
+		if !created && managed == nil && !s.lost[id] {
 			s.forget(id)
 		}
 	}()
@@ -481,6 +493,7 @@ func (t *terminal) sendOutput(b []byte) {
 
 func (s *server) read(t *terminal) {
 	var notifications terminalnotification.Parser
+	var lastMetadata terminalMetadata
 	readPTYOutput(t.master, func(b []byte) {
 		if s.host != nil {
 			notifications.Consume(b, func(title, body string) {
@@ -489,19 +502,31 @@ func (s *server) read(t *terminal) {
 		}
 		t.mu.Lock()
 		t.emu.write(b)
+		var metadata terminalMetadata
+		if s.host != nil && t.managed == nil {
+			metadata = terminalMetadata{CWD: t.emu.pwdReport(), Title: t.emu.titleReport()}
+		}
 		t.sendOutput(b)
 		t.mu.Unlock()
+		if metadata != lastMetadata {
+			lastMetadata = metadata
+			s.recordTerminalMetadata(t, metadata)
+		}
 	})
 	t.cmd.Wait()
 	if t.tools != nil {
 		t.tools.Close()
 	}
-	t.mu.Lock()
-	t.master.Close()
 	code := t.cmd.ProcessState.ExitCode()
 	if status, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		code = -int(status.Signal())
 	}
+	s.mu.Lock()
+	exitContext := s.recordTerminalExitContext(t)
+	s.recordExit(t.id, code)
+	t.mu.Lock()
+	t.master.Close()
+	t.exitContext = exitContext
 	t.exitCode = &code
 	t.exited = true
 	for v := range t.viewers {
@@ -509,7 +534,6 @@ func (s *server) read(t *terminal) {
 	}
 	t.release()
 	t.mu.Unlock()
-	s.mu.Lock()
 	delete(s.children, t)
 	// A pane the app closed exits through SIGHUP; that is not a failure.
 	intentional := s.cancelledIDs[t.id]
@@ -519,7 +543,6 @@ func (s *server) read(t *terminal) {
 		}
 	}
 	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional, t.activityContext)
-	s.recordExit(t.id, code)
 	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()
 }
@@ -895,7 +918,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 			var exited exitedError
 			if errors.As(err, &exited) {
-				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code})
+				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code, ExitContext: exited.context})
 				continue
 			}
 			if err != nil {

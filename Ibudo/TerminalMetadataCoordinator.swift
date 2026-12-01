@@ -117,8 +117,13 @@ final class TerminalMetadataCoordinator {
     self.syncVisiblePaneContent = syncVisiblePaneContent
   }
 
+  var serverOwnsOrdinaryMetadata = false
+
   func handle(_ signal: TerminalMetadataSignal, for paneContentID: PaneContentID) {
     switch signal {
+    case .workingDirectory where receivesServerMetadata(for: paneContentID),
+      .title where receivesServerMetadata(for: paneContentID):
+      return
     case .workingDirectory(let cwd):
       handleWorkingDirectory(cwd, for: paneContentID)
     case .title(let title):
@@ -131,6 +136,26 @@ final class TerminalMetadataCoordinator {
       handleCommandFinished(report, for: paneContentID)
     case .shellIntegrationStatus(let status):
       handleShellIntegrationStatus(status, for: paneContentID)
+    }
+  }
+
+  private func receivesServerMetadata(for paneID: PaneContentID) -> Bool {
+    serverOwnsOrdinaryMetadata && store(for: paneID).terminalPaneLocation(for: paneID) != nil
+  }
+
+  func applyServerMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
+    for (id, report) in metadata {
+      let paneID = PaneContentID(id)
+      let ownerStore = store(for: paneID)
+      guard let location = ownerStore.terminalPaneLocation(for: paneID) else { continue }
+      if let cwd = report.cwd, cwd != location.reportedCWD {
+        recordAcceptedWorkingDirectory(cwd, for: paneID, persist: false)
+      }
+      if let title = report.title,
+        title != ownerStore.terminalMetadataSnapshot(for: paneID)?.titleMetadata.programTitle
+      {
+        applyTitle(title, for: paneID, in: ownerStore, persist: false)
+      }
     }
   }
 
@@ -177,12 +202,14 @@ final class TerminalMetadataCoordinator {
     }
   }
 
-  func recordAcceptedWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
+  func recordAcceptedWorkingDirectory(
+    _ cwd: String, for paneContentID: PaneContentID, persist: Bool = true
+  ) {
     let didMutateStore = store(for: paneContentID).recordTerminalReportedCWD(cwd, for: paneContentID)
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.reportedCWD = cwd
     }
-    if didMutateStore {
+    if didMutateStore && persist {
       onSessionMetadataChanged()
     }
     onTerminalWorkingDirectoryReported(paneContentID, cwd, didMutateStore)
@@ -231,23 +258,31 @@ final class TerminalMetadataCoordinator {
       return
     }
 
+    applyTitle(pending.title, for: paneContentID, in: ownerStore)
+  }
+
+  private func applyTitle(
+    _ title: String, for paneContentID: PaneContentID, in ownerStore: WorkspaceTabStore,
+    persist: Bool = true
+  ) {
+    let sshPane = sshPaneRecord(for: paneContentID, in: ownerStore)
     let acceptedAt = Date()
     let didMutateStore =
       sshPane != nil
       ? ownerStore.recordSSHTerminalProgramTitle(
-        pending.title,
+        title,
         for: paneContentID,
         acceptedAt: acceptedAt
       )
       : ownerStore.recordTerminalProgramTitle(
-        pending.title,
+        title,
         for: paneContentID,
         acceptedAt: acceptedAt
       )
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.titleMetadata = TerminalTitleMetadata(
-        programTitle: pending.title,
-        lastReportedTitle: pending.title,
+        programTitle: title,
+        lastReportedTitle: title,
         lastAcceptedAt: acceptedAt
       )
       snapshot.titleSource = .program
@@ -265,7 +300,7 @@ final class TerminalMetadataCoordinator {
     if let paneContent, isSelected(ownerStore) {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
     }
-    if didMutateStore {
+    if didMutateStore && persist {
       onSessionMetadataChanged()
     }
     if isSelected(ownerStore) {
