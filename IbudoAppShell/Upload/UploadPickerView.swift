@@ -149,7 +149,7 @@ public struct UploadPickerView: View {
         IbudoPopUpButton(
           selection: browser.endpoint,
           options: model.endpoints.groups.flatMap { group in
-            [.sectionHeader(group.label)]
+            (model.endpoints.hasRemoteServers ? [.sectionHeader(group.label)] : [])
               + group.options.map { option in
                 let reason = model.endpoints.disabledReason(for: option.id, asSource: isSource)
                 return IbudoPopUpOption.option(

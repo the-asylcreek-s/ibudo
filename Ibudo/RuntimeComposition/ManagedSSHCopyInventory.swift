@@ -7,12 +7,9 @@ import IbudoTerminalRuntime
 @MainActor
 struct ManagedSSHCopyInventory {
   struct Endpoint: Equatable, Sendable {
-    enum State: Sendable { case ready, helperUnavailable }
-
     let label: String
     let owner: ServerIdentity
     let paneID: PaneContentID
-    let state: State
     let resource: ServerSSHConnectionResource
 
     var profileID: UUID? { UUID(uuidString: resource.profileID) }
@@ -36,9 +33,8 @@ struct ManagedSSHCopyInventory {
       guard let paneID = snapshot.paneID.map({ PaneContentID($0) }),
         let context = Self.managedContext(for: paneID, in: workspaceStore)
       else { continue }
-      let state: Endpoint.State = Self.readySession(snapshot) == nil ? .helperUnavailable : .ready
       endpoints.append(Endpoint(
-        label: context.resolvedDisplayLabel, owner: owner, paneID: paneID, state: state,
+        label: context.resolvedDisplayLabel, owner: owner, paneID: paneID,
         resource: snapshot.resource))
     }
     return endpoints.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
