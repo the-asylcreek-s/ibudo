@@ -48,7 +48,9 @@ final class GitHubWorkflowCoordinator {
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
-  var listLoadStarts: [GitRepositoryID: [GitHubPullRequestListSelection: Date]] = [:]
+  var listLoadStarts: [GitRepositoryID: [ListLoadKey: Date]] = [:]
+  /// Targets whose Sync or workspace refresh already loads the shown list.
+  var refreshingTargetIDs: Set<String> = []
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
   var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] =
     [:]

@@ -361,6 +361,16 @@ extension GitPanelViewTests {
     XCTAssertNil(model(.notLoaded, hasNoRemotes: true).loadOnOpenRequest)
   }
 
+  func testPullRequestsLoadOnOpenFallsBackToRepositoryListWithoutUpstream() {
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
+        showsCurrentBranch: true, supportsCurrentBranchFilter: false),
+      isAttached: true)
+
+    XCTAssertEqual(model.loadOnOpenRequest, model.filterRequest(.open, showsCurrentBranch: false))
+  }
+
   func testPullRequestRefreshRetainsEmptyState() {
     let model = GitPanelPullRequestModel(
       projection: GitPanelPullRequestsProjection(

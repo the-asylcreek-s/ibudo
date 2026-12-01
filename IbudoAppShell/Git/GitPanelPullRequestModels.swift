@@ -359,8 +359,11 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   }
 
   /// Loads the shown list when the section opens; the coordinator limits it to once per cache TTL.
+  /// A branch without an upstream falls back to the repository-wide list.
   var loadOnOpenRequest: ActionRequest? {
-    canLoadAutomatically ? filterRequest(selectedFilter) : nil
+    guard canLoadAutomatically else { return nil }
+    return filterRequest(
+      selectedFilter, showsCurrentBranch: showsCurrentBranch && showsCurrentBranchFilter)
   }
 
   var createRequest: ActionRequest? {

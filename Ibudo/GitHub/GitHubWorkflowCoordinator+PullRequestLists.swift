@@ -5,6 +5,17 @@ import IbudoServices
 import IbudoStorage
 
 extension GitHubWorkflowCoordinator {
+  /// Branch head object IDs stay out of the key so it does not grow with every commit.
+  struct ListLoadKey: Hashable {
+    let filter: GitHubPullRequestFilter
+    let currentBranch: Bool
+
+    init(_ selection: GitHubPullRequestListSelection) {
+      filter = selection.filter
+      currentBranch = selection.currentBranch != nil
+    }
+  }
+
   func refresh(targetID: String, recoverUnfinished: Bool = true) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID] else {
@@ -20,6 +31,8 @@ extension GitHubWorkflowCoordinator {
     guard readyTargetIDs.contains(targetID) else {
       return .unavailable(Self.staleAuthorityReason())
     }
+    refreshingTargetIDs.insert(targetID)
+    defer { refreshingTargetIDs.remove(targetID) }
     mergeAuthorities[target.localRepositoryID] = [:]
     createPresentationOptions[target.localRepositoryID] = [:]
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
@@ -58,7 +71,7 @@ extension GitHubWorkflowCoordinator {
       let listQuery = try GitHubPullRequestListQuery(
         repositoryID: binding.repositoryID, selection: selection,
         generation: refreshedTarget.contextGeneration)
-      listLoadStarts[refreshedTarget.localRepositoryID, default: [:]][selection] = Date()
+      listLoadStarts[refreshedTarget.localRepositoryID, default: [:]][ListLoadKey(selection)] = Date()
       let refresh = await repositoryStore.beginListRefresh(
         binding: binding, query: listQuery)
       let token: GitHubRepositoryReadToken
@@ -141,15 +154,18 @@ extension GitHubWorkflowCoordinator {
     let selectionChanged = await repositoryStore.selectList(
       selection, for: target.localRepositoryID)
     await reproject(targetID: targetID)
-    // Re-selecting the shown list is the panel's load-on-open request. Shown rows refresh at most once
-    // per cache TTL; a list with no rows always loads.
-    if !selectionChanged,
-      await repositoryStore.model(for: target.localRepositoryID)?.lists[selection]?.value != nil,
-      await listWasStartedWithinCacheTTL(selection, in: target.localRepositoryID)
-    {
-      return .succeeded
+    // Re-selecting the shown list is the panel's load-on-open request. A list that loaded or failed
+    // reloads at most once per cache TTL; Sync retries at any time.
+    if !selectionChanged {
+      if refreshingTargetIDs.contains(targetID) { return .succeeded }
+      let list = await repositoryStore.model(for: target.localRepositoryID)?.lists[selection]
+      if list?.value != nil || list?.lastError != nil,
+        await listWasStartedWithinCacheTTL(selection, in: target.localRepositoryID)
+      {
+        return .succeeded
+      }
     }
-    listLoadStarts[target.localRepositoryID, default: [:]][selection] = Date()
+    listLoadStarts[target.localRepositoryID, default: [:]][ListLoadKey(selection)] = Date()
     let cache = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
     switch cache {
@@ -173,7 +189,7 @@ extension GitHubWorkflowCoordinator {
   private func listWasStartedWithinCacheTTL(
     _ selection: GitHubPullRequestListSelection, in repository: GitRepositoryID
   ) async -> Bool {
-    guard let started = listLoadStarts[repository]?[selection] else { return false }
+    guard let started = listLoadStarts[repository]?[ListLoadKey(selection)] else { return false }
     let ttl =
       await repositoryStore.configuredCacheTTL
       ?? TimeInterval(IbudoConfig.defaults.storage.githubCacheTTLMinutes * 60)

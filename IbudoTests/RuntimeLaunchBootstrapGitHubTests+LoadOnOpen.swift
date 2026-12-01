@@ -70,10 +70,22 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(listReads, 0)
   }
 
+  func testFailedListWithoutRowsDoesNotRetryOnReopen() async throws {
+    let fixture = try await makeLoadOnOpenFixture(
+      savedBinding: true, cached: nil, freshList: [], listError: .malformedOutput)
+
+    _ = await fixture.open()
+    await fixture.waitForList { $0?.lastError != nil }
+    _ = await fixture.open()
+
+    let listReads = await fixture.listProbe.readCount()
+    XCTAssertEqual(listReads, 1)
+  }
+
   private func makeLoadOnOpenFixture(
     savedBinding: Bool, cached: GitHubCachedProjection<[GitHubPullRequestSummary]>?,
     freshList: [GitHubPullRequestSummary], suspendsList: Bool = false,
-    resolveError: GitHubServiceError? = nil
+    resolveError: GitHubServiceError? = nil, listError: GitHubServiceError? = nil
   ) async throws -> LoadOnOpenFixture {
     let directory = try runtimeTemporaryDirectory()
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -102,7 +114,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
             url: URL(string: "https://github.com/owner/repository")!, defaultBranch: "main")
         },
         current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
-        list: { query in await listProbe.read(query) }),
+        list: { query in
+          let rows = await listProbe.read(query)
+          if let listError { throw listError }
+          return rows
+        }),
       persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved, saveUnresolved: persistence.saveUnresolved,
@@ -161,9 +177,15 @@ struct LoadOnOpenFixture {
   }
 
   func waitForAcceptedList() async {
+    await waitForList { $0?.refreshState == .accepted }
+  }
+
+  func waitForList(
+    _ condition: (GitHubProjection<[GitHubPullRequestSummary]>?) -> Bool
+  ) async {
     for _ in 0..<200 {
       let list = await store.model(for: localRepositoryID)?.lists[.initial]
-      if list?.refreshState == .accepted { return }
+      if condition(list) { return }
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
   }
