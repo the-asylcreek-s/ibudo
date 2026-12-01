@@ -145,7 +145,10 @@ final class ForwardedGitRuntime {
       github = ForwardedGitHubRuntime(
         graph: graph, server: server, store: store, runner: assembly.commandRunner,
         queue: assembly.operationQueue, trace: trace)
-      store.didUpdateResolvedContext = { [weak self] context in self?.github?.capture(context) }
+    }
+    store.didUpdateResolvedContext = { [weak self, weak graph] context in
+      self?.github?.capture(context)
+      graph?.githubDidChange()
     }
     if graph.files.supports(ForwardedFilesRuntime.previewMethods) {
       store.openSidebarFilePreview = { [weak self] captured, path in

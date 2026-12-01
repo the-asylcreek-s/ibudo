@@ -314,6 +314,7 @@ extension CommandRoutingLaunchBootstrap {
             let ssh = graph.files.sshPaletteTarget(in: graph.actionContext())
             return AnyHashable([
               runtime.paletteWorkspaceIdentity, AnyHashable(graph.files.tree.rootPath),
+              AnyHashable(graph.actionContext().repo?.repositoryID),
               AnyHashable(ssh?.path), AnyHashable(ssh?.paneContentID),
               AnyHashable(ssh?.remoteCapabilitySessionID),
               AnyHashable(ssh?.remoteConnectionGeneration),

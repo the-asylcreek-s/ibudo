@@ -141,6 +141,11 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         .gitHubProjection.pullRequestTargetIDs[summary.id] != nil
     }
     XCTAssertTrue(projected)
+    let currentTarget = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
+      .gitHubProjection.currentPullRequestTargetID)
+    XCTAssertEqual(runtime.gitHubWorkflowCoordinator.availability(
+      .init(id: "github.open_pull_request", payload: ["target_id": .string(currentTarget)]),
+      context: Self.actionContext(prepared.context)), .available)
     let pullRequestTargetID = try projectedPullRequestTargetID(
       summary, runtime: runtime, tabID: prepared.context.workspaceTabID)
     let pullRequestRequests: [ActionRequest] = [
@@ -582,7 +587,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection)
     XCTAssertEqual(existingProjection.repository?.current.value.flatMap { $0 }?.id.number, 12)
-    XCTAssertNil(existingProjection.currentPullRequestTargetID)
+    XCTAssertNotNil(existingProjection.currentPullRequestTargetID)
     XCTAssertFalse(existingProjection.requiresRemoteSelection)
   }
 

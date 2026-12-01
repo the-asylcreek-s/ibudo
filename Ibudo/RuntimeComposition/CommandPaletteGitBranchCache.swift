@@ -14,10 +14,15 @@ struct CommandPaletteGitBranchInput: Equatable, Sendable {
   }
 
   @MainActor
+  static func capture(runtime: IbudoRuntime?, context: ActionContextSnapshot) -> Self? {
+    capture(store: runtime?.gitFocusedRepoRuntimeStore, context: context)
+  }
+
+  @MainActor
   static func capture(
-    runtime: IbudoRuntime?, context: ActionContextSnapshot
+    store: GitFocusedRepoRuntimeStore?, context: ActionContextSnapshot
   ) -> Self? {
-    guard let model = runtime?.gitFocusedRepoRuntimeStore.currentActionModel(context: context),
+    guard let model = store?.currentActionModel(context: context),
       let resolved = model.state.resolvedContext,
       let repository = model.repositoryModel,
       repository.repoRoot == resolved.repoRoot,

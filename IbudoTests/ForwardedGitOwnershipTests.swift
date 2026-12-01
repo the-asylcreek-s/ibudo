@@ -605,6 +605,49 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     XCTAssertFalse(methods.contains("github.http"))
   }
 
+  func testForwardedPaletteUsesOwnerGitBranches() async throws {
+    let fixture = try await makeLocalGitFixture()
+    await fixture.remote.setPaletteBranch("owner-topic")
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    let git = try XCTUnwrap(graph.git)
+    try await waitUntil {
+      git.store.model(for: "tab-a")?.repositoryModel?.currentSnapshot.branches.contains {
+        $0.displayName == "owner-topic"
+      } == true
+    }
+    let palette = fixture.runtime.commandPaletteController
+    defer { palette.close() }
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("owner-topic")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" })
+  }
+
+  func testForwardedPaletteOpensCurrentPullRequestFromOwner() async throws {
+    let fixture = try await makeLocalGitFixture(githubMethods: ServerGitHubService.listMethods)
+    await fixture.remote.publishTrackingBranch()
+    let graph = try fixture.activateRemote()
+    assertSuccess(graph.dispatch(.init(id: "workspace_tab.toggle_git_sidebar")))
+    try await waitUntil {
+      graph.git?.store.currentActionGitHubProjection(context: graph.actionContext())?
+        .currentPullRequestTargetID != nil
+    }
+    let palette = fixture.runtime.commandPaletteController
+    defer { palette.close() }
+    var opened: [URL] = []
+    graph.openGitHubURL = { opened.append($0); return true }
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("Open Current Pull Request")
+    await palette.waitForPendingSearchForTesting()
+    let row = try XCTUnwrap(palette.flatRows.firstIndex { $0.title == "Open Current Pull Request" })
+    palette.runRow(at: row, renderedRowID: palette.flatRows[row].id)
+    await palette.waitForPendingDispatchForTesting()
+    XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/mini/fixture/pull/7"])
+    let calls = await fixture.remote.githubRequests
+    XCTAssertTrue(calls.contains("github.pr.current"))
+  }
+
   func testForwardedGitHubPaletteAndTypedCloseUseThePinnedOwner() async throws {
     let lines = OSAllocatedUnfairLock(initialState: [String]())
     let fixture = try await makeLocalGitFixture(

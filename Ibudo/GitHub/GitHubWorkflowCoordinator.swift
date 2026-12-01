@@ -534,7 +534,7 @@ final class GitHubWorkflowCoordinator {
     _ = await repositoryStore.projectCache(binding: binding, currentQuery: query)
   }
 
-  private func captureTarget(
+  func captureTarget(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity?,
     pullRequest: GitHubPullRequestSummary, workspaceTabID: WorkspaceTabID,
     localFullRef: String?, localHeadObjectID: GitObjectID?,
@@ -882,7 +882,7 @@ final class GitHubWorkflowCoordinator {
       localRepositoryID: target.localRepositoryID,
       contextGeneration: target.contextGeneration,
       repository: repository, repositoryTargetID: targetID,
-      currentPullRequestTargetID: nil,
+      currentPullRequestTargetID: currentPullRequestTarget(target, repository: repository, query: currentQuery),
       pullRequestTargetIDs: pullRequestTargetIDs,
       operationOwnership: ownership, checkoutProgress: checkoutProgress[target.localRepositoryID],
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,

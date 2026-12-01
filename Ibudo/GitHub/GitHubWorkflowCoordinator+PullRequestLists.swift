@@ -317,4 +317,18 @@ extension GitHubWorkflowCoordinator {
     await reproject(targetID: targetID)
     return refreshedTarget
   }
+
+  func currentPullRequestTarget(
+    _ target: Target, repository: GitHubRepositoryModel?, query: GitHubCurrentBranchQueryIdentity?
+  ) -> String? {
+    guard let repository, let query, Self.accepted(repository.current, runtimeRequired: true),
+      let summary = repository.current.value.flatMap({ $0 })
+    else { return nil }
+    return captureTarget(
+      binding: repository.binding, currentQuery: query, pullRequest: summary,
+      workspaceTabID: target.workspaceTabID, localFullRef: target.localFullRef,
+      localHeadObjectID: target.localHeadObjectID, workingTreeDirty: target.workingTreeDirty,
+      publishedUpstream: target.publishedUpstream, slice: .current)
+  }
+
 }
