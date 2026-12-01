@@ -175,6 +175,19 @@ public actor ServerActivityService {
     return try event.record()
   }
 
+  public func acknowledgeTerminalNotifications(paneID: PaneContentID, throughID: String) async throws {
+    let owner = try await identity()
+    let _: ServerServiceResult<WriteReply> = try await client.execute(
+      method: "activity.acknowledge_terminal_notifications",
+      payload: NotificationAcknowledgement(paneID: paneID.rawValue, throughID: throughID),
+      identity: owner)
+  }
+
+  private struct NotificationAcknowledgement: Encodable, Sendable {
+    let paneID: String
+    let throughID: String
+  }
+
   func write<Payload: Encodable & Sendable>(method: String, payload: Payload) async throws {
     guard let pinnedOwner else { throw ServerServiceError.staleIdentity }
     let _: ServerServiceResult<WriteReply> = try await client.executeForLocalOwner(
