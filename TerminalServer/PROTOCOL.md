@@ -879,8 +879,9 @@ and `tmux`. Discovery does not include executable paths.
 `tools.read` accepts `{"terminalID":"pane-id"}` and returns the terminal ID,
 `state`, and an opaque `incarnation` when a bridge exists for that PTY.
 `available` includes the existing tool snapshot with its original revision
-and `expiresAtUnixMs`, the earliest registration expiry. `unavailable`
-omits the snapshot and expiry. Reattaching preserves the incarnation. A
+and `expiresInMs`, the remaining time until the earliest registration expiry.
+Viewers use a monotonic clock to age this observation. `unavailable` omits the
+snapshot and TTL. Reattaching preserves the incarnation. A
 replacement PTY has a new one. Managed SSH continues to use its SSH exchange.
 
 `tools.action` accepts `{"terminalID":"pane-id","incarnation":"opaque","action":{...}}`.

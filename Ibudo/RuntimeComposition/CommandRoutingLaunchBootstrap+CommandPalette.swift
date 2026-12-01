@@ -334,6 +334,9 @@ extension CommandRoutingLaunchBootstrap {
         },
         dispatchContextPreflight: { request, context in
           if dispatchTarget()?.isLocal == false { return context }
+          if request.payload["tool_binding_id"] != nil {
+            return inputs.runtimeReference.runtime?.ordinaryTerminalTools?.resolve(context) ?? context
+          }
           if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
           {
             guard let runtime = inputs.runtimeReference.runtime else {

@@ -44,6 +44,7 @@ actor FilesOwnerFixture: ServerServiceTransport {
     ]
   }
 
+  private var toolExpiryFixture: (ttl: Int, unixMillis: Int64)?
   private var toolReplyEpoch: String?
   private var refusedToolPath: String?
   private(set) var toolActions: [RemoteToolActionRequest] = []
@@ -51,6 +52,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   func publishTools(_ snapshot: RemoteToolSnapshotEvent) {
     toolSnapshots[snapshot.address.paneContentID] = snapshot
+  }
+
+  func setToolExpiryFixture(ttl: Int, unixMillis: Int64) {
+    toolExpiryFixture = (ttl, unixMillis)
   }
 
   func refuseToolOpen(_ path: String) { refusedToolPath = path }
@@ -308,7 +313,8 @@ actor FilesOwnerFixture: ServerServiceTransport {
         result = [
           "terminalID": terminal, "state": "available",
           "incarnation": snapshot.address.remoteCapabilitySessionID,
-          "expiresAtUnixMs": Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
+          "expiresInMs": toolExpiryFixture?.ttl ?? 15_000,
+          "expiresAtUnixMs": toolExpiryFixture?.unixMillis ?? Int64(Date().addingTimeInterval(15).timeIntervalSince1970 * 1000),
           "snapshot": try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)),
         ]
       } else {

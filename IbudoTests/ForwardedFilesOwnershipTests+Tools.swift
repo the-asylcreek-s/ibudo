@@ -3,11 +3,64 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
 
 extension ForwardedFilesOwnershipTests {
+  func testOwnerAppOpeningLaterReadsAndDispatchesTheViewersNeovimTools() async throws {
+    let server = try hostToolOwner()
+    let (_, graph) = try await makeRuntime(
+      owner: server, methods: ["tools.read", "tools.action"])
+    await server.publishTools(hostToolSnapshot())
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools != nil
+    }
+
+    let rows = try Self.workspaceRows()
+    let info = try JSONDecoder().decode(ServerInfo.self, from: Data(
+      #"{"hostname":"owner","home":"/repo","os":"darwin","methods":["tools.read","tools.action"],"directOwnerGUI":true,"serverOwnedStorage":true}"#.utf8))
+    let handshake = ServerHandshake(info: info, cursor: .init(identity: server.identity, revision: 1))
+    let client = try ServerServiceClient(transport: server).pinLocalOwner(handshake)
+    let service = ServerSessionService(client: client, identity: server.identity)
+    let owner = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      restorePlan: SessionRestorePlanner(defaultTerminalCWD: "/repo")
+        .plan(from: rows, restoreOnStartup: .lastSession),
+      serverSessionPersistence: ServerSessionPersistence(
+        service: service, revision: "remote", owner: .local(clientDatabase: nil)),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    let palette = owner.commandPaletteController
+    palette.open(context: owner.currentActionContextSnapshot())
+    palette.updateQuery("tool-buffer")
+    try await waitForFiles { palette.selectedRow?.title.contains("tool-buffer") == true }
+    let remote = try XCTUnwrap(graph.actionContext().lastTerminalLikePane?
+      .resolvedTerminalContext?.remoteTools)
+    let local = try XCTUnwrap(owner.currentActionContextSnapshot().lastTerminalLikePane?
+      .resolvedTerminalContext?.remoteTools)
+    XCTAssertEqual(local.address, remote.address)
+    XCTAssertEqual(local.registrations, remote.registrations)
+    palette.runSelected()
+    await palette.waitForPendingDispatchForTesting()
+    let actions = await server.toolActions
+    XCTAssertEqual(actions.map(\.method), [.openNvim])
+    palette.close()
+  }
+
+  func testOrdinaryToolExpiryUsesMonotonicTimeUnderClockSkew() async throws {
+    let owner = try hostToolOwner()
+    await owner.publishTools(hostToolSnapshot())
+    await owner.setToolExpiryFixture(ttl: 15_000, unixMillis: 1)
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: ["tools.read", "tools.action"])
+    try await waitForHostToolRow("tool-buffer", local: local, graph: graph)
+    await owner.setToolExpiryFixture(ttl: 0, unixMillis: .max)
+    try await waitForFiles {
+      graph.actionContext().lastTerminalLikePane?.resolvedTerminalContext?.remoteTools == nil
+    }
+  }
+
   func testForwardedPaletteOffersAndDispatchesHostTools() async throws {
     let owner = try hostToolOwner(paused: ["files.search"])
     await owner.publishTools(hostToolSnapshot())

@@ -48,6 +48,7 @@ final class IbudoRuntime {
       remoteServers.prepareUploadPicker = oldValue.prepareUploadPicker
     }
   }
+  var ordinaryTerminalTools: ForwardedToolsRuntime?
   var localToolOpenService: ServerToolOpenService?
   var openToolLocalPreview: FilePreviewActionHandlers?
   var openToolSSHPreview: (@MainActor (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
