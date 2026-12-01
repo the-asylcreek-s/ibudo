@@ -128,6 +128,35 @@ extension ForwardedFilesOwnershipTests {
     }
   }
 
+  func testForwardedFilesAndPaletteFollowOwnerToolDirectoryAndExpiry() async throws {
+    let owner = try hostToolOwner()
+    await owner.addFile("/nvim-root/needle-tool.txt")
+    await owner.addFile("/repo/needle-shell.txt")
+    let (local, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(["tools.read", "tools.action"]))
+    guard case .succeeded = graph.dispatch(.init(id: "workspace_tab.toggle_files_sidebar")) else {
+      return XCTFail("Could not open Files")
+    }
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/repo" }
+    await owner.setToolExpiryFixture(ttl: 1_500, unixMillis: .max)
+    await owner.publishTools(hostToolSnapshot(cwd: "/nvim-root"))
+    try await waitForFiles { graph.files.tree.presentation().state.rootContext?.rootPath == "/nvim-root" }
+
+    let palette = local.commandPaletteController
+    palette.open(context: graph.actionContext())
+    palette.updateQuery("needle")
+    try await waitForFiles { palette.flatRows.contains { $0.title == "needle-tool.txt" } }
+    XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-shell.txt" })
+    await owner.setToolReadsDisconnected(true)
+    for _ in 0..<350 {
+      if palette.flatRows.contains(where: { $0.title == "needle-shell.txt" }) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(graph.files.tree.presentation().state.rootContext?.rootPath, "/repo")
+    XCTAssertTrue(palette.flatRows.contains { $0.title == "needle-shell.txt" })
+    XCTAssertFalse(palette.flatRows.contains { $0.title == "needle-tool.txt" })
+  }
+
   func testForwardedPaletteOffersAndDispatchesHostTools() async throws {
     let owner = try hostToolOwner(paused: ["files.search"])
     await owner.publishTools(hostToolSnapshot())
@@ -622,7 +651,7 @@ extension ForwardedFilesOwnershipTests {
 
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
-    snippetTitle: String? = nil
+    snippetTitle: String? = nil, previewRoot: String? = nil, initialOtherTab: Bool = false
   ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
@@ -635,19 +664,33 @@ extension ForwardedFilesOwnershipTests {
       address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
     let context = SSHTerminalPaneContext(
       launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
+    let previewID: PaneContentID = "ssh-preview"
+    let preview = try previewRoot.map { root in
+      SessionRestoreFixture.panePayload(
+        id: previewID, tabID: tab, kind: .filePreview, terminalContext: nil,
+        filePreviewContext: .init(location: .remote(try RemoteFileLocation(
+          sourcePaneContentID: pane, launchIdentity: context.launchIdentity,
+          rootPath: root, path: root + "/notes.txt"))))
+    }
+    let initialTab: WorkspaceTabID = "initial-tab"
+    let initialPane: PaneContentID = "initial-pane"
     let rows = try SessionRestoreFixture.rows(
-      selectedTabID: tab,
+      selectedTabID: initialOtherTab ? initialTab : tab,
       tabs: [SessionRestoreFixture.tabPayload(
-        id: tab, focusedPaneID: otherSplit ? "other-terminal" : pane)],
+        id: tab, focusedPaneID: otherSplit ? "other-terminal" : pane)]
+        + (initialOtherTab ? [SessionRestoreFixture.tabPayload(id: initialTab, focusedPaneID: initialPane)] : []),
       panes: [
         SessionRestoreFixture.panePayload(
           id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context),
-      ] + (otherSplit ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : []),
+      ] + (otherSplit ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : [])
+        + [preview].compactMap { $0 }
+        + (initialOtherTab ? [SessionRestoreFixture.panePayload(id: initialPane, tabID: initialTab)] : []),
       layouts: [
         SessionRestoreFixture.layoutPayload(
-          tabID: tab, paneIDs: otherSplit ? ["other-terminal", pane] : [pane],
-          slotIDs: otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]),
-      ])
+          tabID: tab, paneIDs: (otherSplit ? ["other-terminal", pane] : [pane]) + (preview == nil ? [] : [previewID]),
+          slotIDs: (otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]) + (preview == nil ? [] : ["preview-slot"])),
+      ] + (initialOtherTab ? [SessionRestoreFixture.layoutPayload(
+        tabID: initialTab, paneIDs: [initialPane], slotIDs: ["initial-slot"])] : []))
     let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(
       replies: [.layout("remote", ServerSessionSnapshot(rows: rows))]

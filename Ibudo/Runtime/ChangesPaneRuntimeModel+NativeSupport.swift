@@ -210,7 +210,7 @@ extension ChangesPaneRuntimeModel {
     action: GitSidebarFileAction, allowsOwnerFilePreview: Bool,
     openPreview: @MainActor (ChangesPaneContext, PaneContentID, String) -> String?) -> String? {
     guard dependencies.allowsViewerFiles || action.isPathCopy
-      || (action == .openPreview && allowsOwnerFilePreview && capturedRepositoryID.endpoint == .local)
+      || (action == .openPreview && allowsOwnerFilePreview)
     else {
       return "This file action is unavailable in a remote workspace."
     }

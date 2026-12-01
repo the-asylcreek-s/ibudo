@@ -144,7 +144,11 @@ func (a *hostActivity) execute(ctx context.Context, method string, payload json.
 	page := hostActivityPage{Events: []hostActivityRecord{}, NextOffset: req.Offset}
 	err = a.storage.withDatabase(ctx, func(db *sql.DB) error {
 		args = append(args, req.Limit+1, req.Offset)
-		rows, err := db.QueryContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events"+where+" ORDER BY occurred_at DESC,id DESC LIMIT ? OFFSET ?", args...)
+		order := "occurred_at DESC,id DESC"
+		if req.Filter.EventType == terminalNotificationEvent {
+			order = "rowid DESC"
+		}
+		rows, err := db.QueryContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", args...)
 		if err != nil {
 			return err
 		}

@@ -79,7 +79,10 @@ final class ForwardedFilesTree {
       return FileTreeRuntimeTarget.ssh(
         resolved, launchIdentity: launch, sourcePaneIndex: source?.displayIndex, preview: nil)
     }
-    let directory = source.flatMap { graph.ownerDirectory(for: $0)?.path }
+    let resolved = context.lastTerminalLikePane?.resolvedTerminalContext
+    let toolDirectory = resolved?.paneContentID == sourceID
+      ? resolved?.localCWD.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) } : nil
+    let directory = toolDirectory ?? source.flatMap { graph.ownerDirectory(for: $0)?.path }
     guard
       let path = (directory.flatMap { try? FileTreePolicy.validateLocalAbsolutePath($0) })
         ?? (try? FileTreePolicy.validateLocalAbsolutePath(graph.handshake.info.home))
@@ -237,10 +240,21 @@ final class ForwardedFilesTree {
             results: [])
       },
       searchWorkIdentities: [])
+    if let graph {
+      result.remoteHelperRetryAvailable = graph.remoteHelperRetryTarget(graph.actionContext()) != nil
+    }
     result.allowsViewerPaths = false
     result.allowsPreview = graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true
     result.allowsSearch = target?.remoteContext == nil
       && graph?.files.supports(ForwardedFilesRuntime.searchMethods) == true
+    if let graph, let root = result.state.rootContext, root.isRemote,
+      let resource = graph.terminalRuntimeRegistry.managedSSHResource(for: root.sourcePaneContentID),
+      resource.owner == graph.handshake.cursor.identity,
+      let profileID = UUID(uuidString: resource.profileID),
+      graph.managedSSHCopyInventory.matches(root.sourcePaneContentID, profileID: profileID)
+    {
+      result.uploadProfileID = profileID
+    }
     return result
   }
 
@@ -346,7 +360,7 @@ final class ForwardedFilesTree {
         return store.performServerAction(target, context: context) { [weak graph] in
           self.store.openPreview(
             target, context: context, openRemotePreview: { location, context in
-              graph?.files.openSSHTreePreview(location, context: context)
+              graph?.files.openSSHFilePreview(location, context: context)
                 ?? .unavailable(ForwardedFilesRuntime.unavailable)
             }
           ) { location, context in

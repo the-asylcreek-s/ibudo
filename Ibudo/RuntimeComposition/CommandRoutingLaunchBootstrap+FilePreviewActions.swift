@@ -342,11 +342,7 @@ extension CommandRoutingLaunchBootstrap {
     workspaceStore: WorkspaceStore
   ) {
     Task { @MainActor in
-      await runtimeStore.reconcile(
-        workspaces: workspaceStore.workspaces.map {
-          FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
-        }
-      )
+      await runtimeStore.reconcile(workspaceStore: workspaceStore)
     }
   }
 

@@ -113,6 +113,7 @@ struct FilePreviewRuntimeLoadResult: Equatable, Sendable {
   var resolution: FilePreviewResolution
   var metadata: FilePreviewPersistedMetadata
   var content: LocalFilePreviewContent
+  var interrupted = false
 }
 
 struct LocalFilePreviewService: @unchecked Sendable {

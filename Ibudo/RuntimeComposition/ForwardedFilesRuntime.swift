@@ -35,10 +35,13 @@ final class ForwardedFilesRuntime {
   private(set) var presentationGeneration = UUID()
   @ObservationIgnored var onSSHSearchContextChanged: (() -> Void)?
   @ObservationIgnored private var previewTask: Task<Void, Never>?
+  @ObservationIgnored private var previewWatchTask: Task<Void, Never>?
+  @ObservationIgnored private var previewWatchSubscription: (any LocalFileWatchSubscription)?
+  private var previewWatchScope: LocalFileWatchScope?
   private var previewTabID: WorkspaceTabID?
   private var previewPanes: [PaneContentRecord] = []
-  private var selectedSSHPreview: PaneContentID?
-  private var selectedSSHPreviewTarget: TerminalContextTarget?
+  private var visibleSSHPreviews: Set<PaneContentID> = []
+  private var sshPreviewTargets: [PaneContentID: TerminalContextTarget] = [:]
 
   init(graph: ForwardedWorkspaceGraph) {
     self.graph = graph
@@ -69,18 +72,21 @@ final class ForwardedFilesRuntime {
                 graph.isDisplayed, graph.servicesAvailable,
                 graph.workspaceStore.selectedWorkspaceID == request.identity.workspaceID,
                 let tab = graph.workspaceStore.selectedTabStore.selectedTab, tab.id == request.identity.tabID,
-                tab.focusState.selectedPaneContentID == paneID,
-                tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location),
-                rpc.method == .list || self.previews.model(for: paneID)?.accepts(request) == true
+                tab.isPaneVisible(paneID),
+                tab.paneContents.first(where: { $0.id == paneID })?.filePreviewContext?.location == .remote(location)
               else { return nil }
-              return graph.focusRevision
+              if rpc.method == .list {
+                return tab.focusState.selectedPaneContentID == paneID ? graph.focusRevision : nil
+              }
+              return self.previews.model(for: paneID)?.accepts(request) == true ? 0 : nil
             }
             guard let revision = current(request.identity.paneID)
             else { throw SSHRemoteFilesError.staleContext }
             return try await registry.readCapturedRemotePreview(target: target, request: rpc,
               authorization: SSHCapturedPreviewReadAuthorization(
                 previewPaneContentID: request.identity.paneID, sourceLaunchIdentity: location.launchIdentity,
-                sourceIdentity: source, focusRevision: revision, currentFocusRevision: current))
+                sourceIdentity: source, focusRevision: revision, requiresStableTerminalFocus: rpc.method == .list,
+                currentFocusRevision: current))
           },
           isCurrent: { [weak self] in
             self?.presentationGeneration == generation && registry.isCurrentRemotePreviewSource(source)
@@ -117,15 +123,20 @@ final class ForwardedFilesRuntime {
       return
     }
     if previewTabID != tab.id { clearPreviews() }
+    reconcilePreviewWatch(tab: tab, graph: graph)
     let panes = tab.paneContents.filter { $0.kind == .filePreview }
-    let selected = panes.first { $0.id == tab.focusState.selectedPaneContentID }
-    let location = selected?.filePreviewContext?.location.remote
-    let selectedSSH = location == nil ? nil : selected?.id
-    let target = location.flatMap(sshPreviewTarget)
-    let sshContextChanged = selectedSSH != selectedSSHPreview || target != selectedSSHPreviewTarget
-    guard panes != previewPanes || sshContextChanged else { return }
-    selectedSSHPreview = selectedSSH
-    selectedSSHPreviewTarget = target
+    let visible = panes.filter {
+      $0.filePreviewContext?.location.remote != nil && tab.isPaneVisible($0.id)
+    }
+    let visibleIDs = Set(visible.map(\.id))
+    let targets = Dictionary(uniqueKeysWithValues: visible.compactMap { pane in
+      pane.filePreviewContext?.location.remote.flatMap(sshPreviewTarget).map { (pane.id, $0) }
+    })
+    guard panes != previewPanes || visibleIDs != visibleSSHPreviews || targets != sshPreviewTargets
+    else { return }
+    let recovered = targets.keys.filter { targets[$0] != sshPreviewTargets[$0] }
+    visibleSSHPreviews = visibleIDs
+    sshPreviewTargets = targets
     previewTabID = tab.id
     previewPanes = panes
     let snapshot = FilePreviewRuntimeWorkspaceSnapshot(
@@ -135,15 +146,54 @@ final class ForwardedFilesRuntime {
       guard !Task.isCancelled else { return }
       await previews.reconcile(
         workspaces: [snapshot], reloadInterrupted: true,
-        canLoadRemotePreview: { $0 == selectedSSH })
-      guard !Task.isCancelled else { return }
-      if sshContextChanged, target != nil, let selectedSSH,
-        case .failed(.remoteUnavailable, _) = previews.model(for: selectedSSH)?.state
-      {
-        _ = await previews.refresh(paneID: selectedSSH)
+        canLoadRemotePreview: { visibleIDs.contains($0) })
+      for id in recovered {
+        guard !Task.isCancelled else { return }
+        if case .failed(.remoteUnavailable, _) = previews.model(for: id)?.state {
+          _ = await previews.refresh(paneID: id)
+        }
       }
+      guard !Task.isCancelled else { return }
       self?.tree.reconcile()
     }
+  }
+
+  private func reconcilePreviewWatch(tab: WorkspaceTabRecord, graph: ForwardedWorkspaceGraph) {
+    let next: LocalFileWatchScope? = {
+      guard supports(Self.watchMethods),
+        let pane = tab.paneContents.first(where: { $0.id == tab.focusState.selectedPaneContentID }),
+        let context = pane.filePreviewContext, let file = context.location.local
+      else { return nil }
+      return try? .previewPane(
+        workspaceID: graph.workspaceStore.selectedWorkspaceID, workspaceTabID: tab.id,
+        paneID: pane.id, context: context,
+        recoveryRootPath: file.rootPath ?? (file.path as NSString).deletingLastPathComponent)
+    }()
+    guard next != previewWatchScope else { return }
+    stopPreviewWatch()
+    guard let next, case .previewPane(let preview) = next else { return }
+    previewWatchScope = next
+    let service = LocalFileWatchService(
+      source: ServerFilesWatchSource(service: ServerFilesService(client: graph.serviceClient)))
+    previewWatchTask = Task { [weak self, previews] in
+      let subscription = await service.startWatching(next)
+      defer { subscription.stop() }
+      guard !Task.isCancelled, self?.previewWatchScope == next else { return }
+      self?.previewWatchSubscription = subscription
+      for await item in subscription.items {
+        guard !Task.isCancelled, self?.previewWatchScope == next else { return }
+        guard case .event = item else { continue }
+        _ = await previews.refresh(paneID: preview.paneID)
+      }
+    }
+  }
+
+  private func stopPreviewWatch() {
+    previewWatchTask?.cancel()
+    previewWatchTask = nil
+    previewWatchSubscription?.stop()
+    previewWatchSubscription = nil
+    previewWatchScope = nil
   }
 
   func invalidate() {
@@ -153,9 +203,10 @@ final class ForwardedFilesRuntime {
   }
 
   private func clearPreviews() {
+    stopPreviewWatch()
     previewPanes = []
-    selectedSSHPreview = nil
-    selectedSSHPreviewTarget = nil
+    visibleSSHPreviews = []
+    sshPreviewTargets = [:]
     previewTask?.cancel()
     previewTask = nil
     previewTabID = nil
@@ -275,13 +326,14 @@ final class ForwardedFilesRuntime {
         selectionRevision: graph.focusRevision, currentSelectionRevision: currentRevision))
   }
 
-  func openSSHTreePreview(
+  func openSSHFilePreview(
     _ location: RemoteFileLocation, context: ActionContextSnapshot
   ) -> FilePreviewActionResult {
     guard let graph, let tabID = context.workspaceTab?.id,
       let source = graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first(where: {
         $0.id == location.sourcePaneContentID
       }),
+      source.sshTerminalContext?.launchIdentity == location.launchIdentity,
       let resource = source.sshTerminalContext?.serverResource,
       let sessionID = graph.liveSSHContext(paneID: source.id, tabID: tabID)?.remoteCapabilitySessionID
     else { return .unavailable(Self.unavailable) }

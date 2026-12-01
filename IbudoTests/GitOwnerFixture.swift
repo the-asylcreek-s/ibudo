@@ -7,6 +7,11 @@ actor GitOwnerFixture: ServerServiceTransport {
   private let identity: ServerIdentity
   private var file: String
   private var branchName = "main"
+  private var paletteBranch: String?
+  private var hasPublishedBranch = false
+
+  func setPaletteBranch(_ branch: String) { paletteBranch = branch }
+  func publishTrackingBranch() { hasPublishedBranch = true }
   private var staged = false
   private var watchRevision = 1
   private var pauseStage = false
@@ -261,6 +266,13 @@ actor GitOwnerFixture: ServerServiceTransport {
         ["commit": ["oid": oid, "statusCheckRollup": NSNull()]],
       ]]]]]
     case "github.pr.current":
+      if hasPublishedBranch {
+        return [
+          "repository": ["host": "github.com", "nameWithOwner": slug],
+          "headRepository": ["host": "github.com", "nameWithOwner": slug],
+          "headRef": "refs/heads/topic", "data": summary,
+        ]
+      }
       data = NSNull()
     case "github.pr.head":
       XCTAssertEqual(payload["remote"] as? String, "origin")
@@ -358,7 +370,8 @@ actor GitOwnerFixture: ServerServiceTransport {
       case "status":
         let xy = staged ? "M." : ".M"
         output = "# branch.oid \(oid)\0# branch.head \(branchName)\0"
-          + "1 \(xy) N... 100644 100644 100644 \(oid) \(oid) \(file)\0"
+        if hasPublishedBranch { output += "# branch.upstream origin/topic\0# branch.ab +0 -0\0" }
+        output += "1 \(xy) N... 100644 100644 100644 \(oid) \(oid) \(file)\0"
         if pauseStatus {
           pauseStatus = false
           delayedStatusID = id
@@ -390,6 +403,12 @@ actor GitOwnerFixture: ServerServiceTransport {
         }
       case "symbolic-ref":
         output = args.contains("--short") ? branchName + "\n" : "refs/heads/\(branchName)\n"
+      case "for-each-ref" where args.contains("refs/heads"):
+        if let paletteBranch { output = "refs/heads/\(paletteBranch)\0\(oid)\0\0 \0\0\0\n" }
+        if hasPublishedBranch {
+          output += "refs/heads/\(branchName)\0\(oid)\0refs/remotes/origin/topic\0*\0\0\0\n"
+          output += "refs/remotes/origin/topic\0\(oid)\0\0 \0\0\0\n"
+        }
       case "for-each-ref" where args.last == "refs/heads/\(branchName)":
         output = "refs/heads/\(branchName)\0\(oid)\0\0\0\0\n"
       case "check-ref-format":
@@ -416,6 +435,7 @@ actor GitOwnerFixture: ServerServiceTransport {
         }
       case "remote" where args.contains("get-url"):
         output = createRemoteURL.map { $0 + "\n" } ?? ""
+      case "remote" where hasPublishedBranch: output = "origin\n"
       case "rev-list": output = "0\t0\n"
       default: break
       }

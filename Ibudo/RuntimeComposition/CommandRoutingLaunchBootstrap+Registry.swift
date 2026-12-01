@@ -681,6 +681,20 @@ extension CommandRoutingLaunchBootstrap {
         guard case .valid(let profile) = try await ssh.profile(id: profileID) else { return nil }
         return try SSHPaneLaunchIdentity(profile: profile)
       },
+      retryRemoteHelperAvailability: { [weak graph] _, context in
+        MainActor.assumeIsolated {
+          graph?.remoteHelperRetryTarget(context) == nil
+            ? .unavailable(remoteHelperRetryUnavailable) : .available
+        }
+      },
+      retryRemoteHelper: { [weak graph] request, context, _ in
+        MainActor.assumeIsolated {
+          guard let graph, let paneID = graph.remoteHelperRetryTarget(context),
+            graph.terminalRuntimeRegistry.retrySSHRemoteCapability(for: paneID)
+          else { return .unavailable(remoteHelperRetryUnavailable) }
+          return .succeeded(.init(actionID: request.id))
+        }
+      },
       uploadFilesAvailability: { [weak graph] request, context in
         MainActor.assumeIsolated {
           graph?.prepareUploadPicker(request, context) == nil
@@ -792,6 +806,7 @@ extension CommandRoutingLaunchBootstrap {
       case .snippets: ForwardedWorkspacePanels.snippetsActions.contains($0.id)
       case .ssh:
         $0.id == "ssh.connect_profile" || $0.id == "ssh.upload_files"
+          || $0.id == "ssh.retry_remote_helper"
           || ForwardedWorkspacePanels.profilesActions.contains($0.id)
       case .browser, .composer: true
       case .system: $0.id == "input.send_key"

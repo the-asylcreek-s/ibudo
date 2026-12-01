@@ -60,6 +60,21 @@ actor GitHubCurrentQueryProbe {
   private var captured: GitHubCurrentBranchQueryIdentity?
   private var result: GitHubPullRequestSummary?
   private var reads = 0
+  private var holdingNextRead = false
+  private var heldRead: CheckedContinuation<Void, Never>?
+  private var waitingForHeldRead: CheckedContinuation<Void, Never>?
+
+  func holdNextRead() { holdingNextRead = true }
+
+  func waitForHeldRead() async {
+    if heldRead != nil { return }
+    await withCheckedContinuation { waitingForHeldRead = $0 }
+  }
+
+  func releaseHeldRead() {
+    heldRead?.resume()
+    heldRead = nil
+  }
 
   func record(_ query: GitHubCurrentBranchQueryIdentity) {
     captured = query
@@ -69,9 +84,17 @@ actor GitHubCurrentQueryProbe {
     captured
   }
 
-  func read(_ query: GitHubCurrentBranchQueryIdentity) -> GitHubPullRequestSummary? {
+  func read(_ query: GitHubCurrentBranchQueryIdentity) async -> GitHubPullRequestSummary? {
     captured = query
     reads += 1
+    if holdingNextRead {
+      holdingNextRead = false
+      await withCheckedContinuation {
+        heldRead = $0
+        waitingForHeldRead?.resume()
+        waitingForHeldRead = nil
+      }
+    }
     return result
   }
 

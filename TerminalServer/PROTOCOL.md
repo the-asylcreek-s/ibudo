@@ -472,6 +472,27 @@ pending SSH resources. It closes resources through the existing helper before
 acknowledging successfully cleaned or obsolete keys. The server treats keys
 as opaque text and leaves terminal closing to the app.
 
+### Managed SSH helper retry
+
+`ssh.retry_remote_helper` accepts `{connectionID,generation}` and returns the
+connection snapshot. It restarts an unavailable helper for a live bound
+connection. The owner keeps the SSH connection generation and publishes helper
+state on `changes.wait(sshConnections)`. A retry while the helper is starting
+or ready returns the current snapshot.
+
+### Terminal notification acknowledgement
+
+`activity.acknowledge_terminal_notifications` takes `{paneID,throughID}`
+and returns `{}`. An authenticated viewer uses the current owner identity and
+the ID of a notification observed for that pane. The server clears unread
+server-produced notifications for that pane through that row in insertion
+order. A missing or mismatched row has no effect. Repeating a request is
+safe. Each change advances the activity revision.
+
+Server-produced terminal notifications start as `unread`. Filtered
+`activity.history` with event type `terminal.notification` returns newest
+insertions first. Clients use `attentionState` to project badges.
+
 ### Activity and storage status
 
 `server.info.methods` advertises `activity.append`, `activity.reclassify`,

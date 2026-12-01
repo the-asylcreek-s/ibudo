@@ -2,6 +2,36 @@ import Foundation
 import IbudoCore
 
 extension TerminalRuntimeRegistry {
+  public func bindManagedSSHHelperRetry(
+    _ retry: @escaping @Sendable (ServerSSHConnectionResource) async throws -> Void
+  ) {
+    managedSSHHelperRetry = retry
+  }
+
+  @discardableResult
+  public func retrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
+    guard canRetrySSHRemoteCapability(for: paneContentID) else { return false }
+    if let resource = managedSSHResource(for: paneContentID), let retry = managedSSHHelperRetry {
+      Task { try? await retry(resource) }
+      return true
+    }
+    return replaceSSHRemoteCapability(for: paneContentID)
+  }
+
+  public func canRetrySSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
+    guard let snapshot = sshRemoteCapabilitySnapshots[paneContentID],
+      snapshot.state == .unavailable || snapshot.state == .degraded,
+      let binding = sshRemoteCWDBindings[paneContentID],
+      let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
+      process.generation == binding.processGeneration,
+      process.state == .launching || process.state == .running
+    else { return false }
+    if binding.managedResource != nil {
+      return snapshot.state == .unavailable && managedSSHHelperRetry != nil
+    }
+    return true
+  }
+
   public func bindManagedSSHTransferRequest(
     _ request:
       @escaping @Sendable (

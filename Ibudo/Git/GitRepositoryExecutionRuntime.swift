@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoDiagnostics
 import IbudoServices
 import IbudoTerminalRuntime
 
@@ -26,6 +27,20 @@ final class GitRepositoryExecutionRuntime {
       self.githubTransport = githubTransport ?? (transport as? any GitHubRemoteTransporting)
       self.isCurrent = isCurrent
     }
+    @MainActor static func commentRecovery(
+      _ comment: ComposerSourceComment, live: ResolvedTerminalContextSnapshot,
+      registry: TerminalRuntimeRegistry, trace: RuntimeTraceRecorder
+    ) -> Self? {
+      guard let context = comment.diffProvenance?.changesContext,
+        let target = comment.remoteTarget?.rebindingManagedSSHConnection(to: live.contextTarget),
+        let (receipt, transport, isCurrent) = try? registry.captureGitExecution(target: target),
+        receipt.endpoint == context.repositoryID.endpoint
+      else { return nil }
+      return .init(
+        receipt: receipt, transport: GitObservedRemoteTransport(transport: transport, recorder: trace),
+        isCurrent: isCurrent)
+    }
+
   }
 
   private struct RetainedDiscovery {
@@ -51,6 +66,7 @@ final class GitRepositoryExecutionRuntime {
   private var captured: [PaneContentID: GitRepositoryServiceBundle] = [:]
   private var activeCapturedPaneIDs: Set<PaneContentID> = []
   private var capturedContexts: [PaneContentID: ChangesPaneContext] = [:]
+  private var commentRecoverySources: [PaneContentID: RemoteSource] = [:]
   var didRecoverCapturedSource: @MainActor (PaneContentID, GitRepositoryID, PaneContentID) -> Void =
     { _, _, _ in }
   var currentRemoteContext: @MainActor (PaneContentID) -> ResolvedTerminalContextSnapshot? = { _ in
@@ -106,6 +122,9 @@ final class GitRepositoryExecutionRuntime {
     guard isActive() else { return false }
     if let binding = bundle.serverBinding { return server?.isCurrent(binding) == true }
     guard let receipt = bundle.receipt else { return server == nil }
+    if commentRecoverySources.contains(where: { paneID, source in
+      captured[paneID] === bundle && source.receipt.terminalTarget == receipt.terminalTarget && source.isCurrent()
+    }) { return true }
     guard let source = sources[receipt.terminalTarget.paneContentID]?.1,
       source.receipt.hasSameConnection(as: receipt)
     else { return false }
@@ -516,10 +535,17 @@ final class GitRepositoryExecutionRuntime {
     return bundle
   }
 
+  func prepareCommentRecovery(_ source: RemoteSource, paneID: PaneContentID) {
+    commentRecoverySources[paneID] = source
+  }
+
   func resolveCapturedBundle(for paneID: PaneContentID) async -> GitRepositoryServiceBundle? {
     guard isActive(), activeCapturedPaneIDs.contains(paneID) else { return nil }
     let original = captured[paneID]
-    if let original, isCurrent(original) { return original }
+    let commentSource = commentRecoverySources[paneID]
+    if let original, isCurrent(original),
+      commentSource == nil || commentSource?.receipt.terminalTarget == original.receipt?.terminalTarget
+    { return original }
     if let server, let id = original?.repositoryID ?? capturedContexts[paneID]?.repositoryID,
       id.endpoint == .local
     {
@@ -538,35 +564,40 @@ final class GitRepositoryExecutionRuntime {
       let sourcePaneID = original?.receipt?.terminalTarget.paneContentID
         ?? capturedContexts[paneID]?.sourcePaneContentID
     else { return nil }
-    let originalContext = currentRemoteContext(sourcePaneID)
-    var candidates = remoteRecoveryContexts(repositoryID.endpoint).filter {
-      $0.paneContentID != sourcePaneID && $0.contextTarget.locality == .remote
-        && $0.contextTarget.remoteTool == nil && $0.cwdSource == .sshRemote
-    }
-    if let originalContext { candidates.insert(originalContext, at: 0) }
-    let sources = candidates.compactMap {
-      context -> (ResolvedTerminalContextSnapshot, String, RemoteSource)? in
-      guard let (id, endpoint) = try? remoteSource(for: context), endpoint == repositoryID.endpoint,
-        let source = self.sources[context.paneContentID]?.1, source.isCurrent(),
-        context.contextTarget.path != nil
+    let candidates: [(source: RemoteSource, discoveryID: String?)]
+    if let commentSource {
+      guard commentSource.receipt.endpoint == repositoryID.endpoint, commentSource.isCurrent()
       else { return nil }
-      return (context, id, source)
-    }
-    let ordered = sources.sorted {
-      if ($0.0.paneContentID == sourcePaneID) != ($1.0.paneContentID == sourcePaneID) {
-        return $0.0.paneContentID == sourcePaneID
+      candidates = [(commentSource, nil)]
+    } else {
+      var contexts = remoteRecoveryContexts(repositoryID.endpoint).filter {
+        $0.paneContentID != sourcePaneID && $0.contextTarget.locality == .remote
+          && $0.contextTarget.remoteTool == nil && $0.cwdSource == .sshRemote
+      }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
+      if let context = currentRemoteContext(sourcePaneID) { contexts.insert(context, at: 0) }
+      candidates = contexts.compactMap { context in
+        guard let (id, endpoint) = try? remoteSource(for: context), endpoint == repositoryID.endpoint,
+          let source = sources[context.paneContentID]?.1, source.isCurrent(),
+          context.contextTarget.path != nil
+        else { return nil }
+        return (source, id)
       }
-      return $0.0.paneContentID.rawValue < $1.0.paneContentID.rawValue
     }
-    for (context, sourceID, source) in ordered {
+    for (source, discoveryID) in candidates {
+      let sourcePane = source.receipt.terminalTarget.paneContentID
       do {
         let backend = GitRemoteRepositoryDiscoveryBackend(
           receipt: source.receipt, transport: source.transport)
         guard
           let binding = try await backend.bindCapturedRepository(
-            repositoryID, requestID: GitRequestID(UUID().uuidString)), source.isCurrent(),
-          self.sources[context.paneContentID]?.0 == sourceID
+            repositoryID, requestID: GitRequestID(UUID().uuidString)), source.isCurrent()
         else { continue }
+        if let discoveryID {
+          guard sources[sourcePane]?.0 == discoveryID, commentRecoverySources[paneID] == nil
+          else { continue }
+        } else {
+          guard commentRecoverySources[paneID]?.receipt == source.receipt else { continue }
+        }
         guard isActive(), activeCapturedPaneIDs.contains(paneID) else { return nil }
         let current = captured[paneID]
         if current !== original { return current.flatMap { isCurrent($0) ? $0 : nil } }
@@ -579,7 +610,7 @@ final class GitRepositoryExecutionRuntime {
           repositoryStore: repositoryStore, operationQueue: operationQueue,
           contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
         captured[paneID] = bundle
-        didRecoverCapturedSource(paneID, repositoryID, context.paneContentID)
+        didRecoverCapturedSource(paneID, repositoryID, sourcePane)
         return bundle
       } catch { continue }
     }
@@ -652,6 +683,7 @@ final class GitRepositoryExecutionRuntime {
     }
     sources = sources.filter { panes.contains($0.key) }
     capturedContexts = capturedContexts.filter { panes.contains($0.key) }
+    commentRecoverySources = commentRecoverySources.filter { panes.contains($0.key) }
     activeCapturedPaneIDs.formIntersection(panes)
     captured = captured.filter {
       panes.contains($0.key)

@@ -100,7 +100,11 @@ func openWorkspaceTabComposerSourceComment(
       },
       reveal: { paneID, comment in
         let execution = runtime.gitFocusedRepoRuntimeStore.executionRuntime
-        if let bundle = execution?.commentBundle(for: comment) { execution?.capture(bundle, paneID: paneID) }
+        if let bundle = execution?.commentBundle(for: comment) {
+          execution?.capture(bundle, paneID: paneID)
+        } else if let source = runtime.sshDiffCommentRecoverySource(comment, tabID: tabID) {
+          execution?.prepareCommentRecovery(source, paneID: paneID)
+        }
         _ = runtime.focusPaneKeyboardOwner(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction)
         runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
@@ -232,12 +236,19 @@ extension IbudoRuntime {
         captured.sourceWorkspaceID == context.workspaceID, captured.sourceWorkspaceTabID == tabID
       else { return false }
       if gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil { return true }
-      guard let live = refreshedTerminalLikeContext(paneID: remote.sourcePaneContentID, tabID: tabID)?
-        .resolvedTerminalContext, comment.matchesLiveRemoteTarget(live.contextTarget)
-      else { return false }
-      return (try? terminalRuntimeRegistry.captureGitExecution(context: live)) != nil
+      return sshDiffCommentRecoverySource(comment, tabID: tabID) != nil
     }
     return liveComposerCommentPreviewTarget(comment, for: remote, tabID: tabID) != nil
+  }
+
+  func sshDiffCommentRecoverySource(
+    _ comment: ComposerSourceComment, tabID: WorkspaceTabID
+  ) -> GitRepositoryExecutionRuntime.RemoteSource? {
+    guard let paneID = comment.location.remote?.sourcePaneContentID,
+      let live = refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)?.resolvedTerminalContext
+    else { return nil }
+    return GitRepositoryExecutionRuntime.RemoteSource.commentRecovery(
+      comment, live: live, registry: terminalRuntimeRegistry, trace: runtimeTraceRecorder)
   }
 
   func liveComposerCommentPreviewTarget(
@@ -269,15 +280,23 @@ extension ForwardedWorkspaceGraph {
     if comment.diffSide == nil {
       return files.liveCommentTarget(comment, location: remote, tabID: tabID) != nil
     }
-    guard git != nil, ownsDisplayedGit(), let context = comment.diffProvenance?.changesContext,
+    guard let git, ownsDisplayedGit(), let context = comment.diffProvenance?.changesContext,
       context.sourceWorkspaceID == workspaceStore.selectedWorkspaceID, context.sourceWorkspaceTabID == tabID,
       tab.paneContents.contains(where: {
         $0.id == remote.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == remote.launchIdentity
-      }),
-      let live = liveSSHContext(paneID: remote.sourcePaneContentID, tabID: tabID),
-      comment.matchesLiveRemoteTarget(live.contextTarget)
+      })
     else { return false }
-    return (try? terminalRuntimeRegistry.captureGitExecution(context: live)) != nil
+    if git.store.executionRuntime?.commentBundle(for: comment) != nil { return true }
+    return sshDiffCommentRecoverySource(comment, git: git, tabID: tabID) != nil
+  }
+
+  private func sshDiffCommentRecoverySource(
+    _ comment: ComposerSourceComment, git: ForwardedGitRuntime, tabID: WorkspaceTabID
+  ) -> GitRepositoryExecutionRuntime.RemoteSource? {
+    guard let paneID = comment.location.remote?.sourcePaneContentID,
+      let live = liveSSHContext(paneID: paneID, tabID: tabID)
+    else { return nil }
+    return git.commentRecoverySource(comment, live: live)
   }
 
   func openComposerSourceComment(
@@ -297,7 +316,11 @@ extension ForwardedWorkspaceGraph {
         openPane: { git.coordinator.createOrFocusChangesPane(context: $0, in: tabID, tabStore: store) },
         reveal: { paneID, comment in
           let execution = git.store.executionRuntime
-          if let bundle = execution?.commentBundle(for: comment) { execution?.capture(bundle, paneID: paneID) }
+          if let bundle = execution?.commentBundle(for: comment) {
+            execution?.capture(bundle, paneID: paneID)
+          } else if let source = sshDiffCommentRecoverySource(comment, git: git, tabID: tabID) {
+            execution?.prepareCommentRecovery(source, paneID: paneID)
+          }
           _ = claimFocus(paneID, in: tabID)
           git.diff.revealComposerComment(comment, for: paneID)
         })

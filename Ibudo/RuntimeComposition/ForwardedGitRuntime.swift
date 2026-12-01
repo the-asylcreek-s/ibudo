@@ -96,11 +96,13 @@ final class ForwardedGitRuntime {
     coordinator.sharedComments = { [weak graph] tabID in graph?.sharedComposerComments(for: tabID) }
     coordinator.nativeConflictStore = store
     if graph?.files.supports(ForwardedFilesRuntime.previewMethods) == true {
-      coordinator.openNativeFilePreview = { [weak self] paneID, captured, _, path in
+      coordinator.openNativeFilePreview = { [weak self] paneID, captured, sourcePaneID, path in
         guard let self, let owner = workspaceStore.workspace(containingPaneContentID: paneID),
           let tabID = owner.workspaceTabID
         else { return "The Changes pane is no longer available." }
-        return openPreview(captured.repositoryID, path: path, workspaceID: owner.workspaceID, tabID: tabID)
+        return openPreview(
+          captured.repositoryID, sourcePaneID: sourcePaneID, path: path,
+          workspaceID: owner.workspaceID, tabID: tabID)
       }
     }
     return coordinator
@@ -143,13 +145,16 @@ final class ForwardedGitRuntime {
       github = ForwardedGitHubRuntime(
         graph: graph, server: server, store: store, runner: assembly.commandRunner,
         queue: assembly.operationQueue, trace: trace)
-      store.didUpdateResolvedContext = { [weak self] context in self?.github?.capture(context) }
+    }
+    store.didUpdateResolvedContext = { [weak self, weak graph] context in
+      self?.github?.capture(context)
+      graph?.githubDidChange()
     }
     if graph.files.supports(ForwardedFilesRuntime.previewMethods) {
       store.openSidebarFilePreview = { [weak self] captured, path in
         guard let self else { return "The repository context is unavailable." }
         return openPreview(
-          captured.repositoryID, path: path, workspaceID: captured.workspaceID,
+          captured.repositoryID, sourcePaneID: captured.sourcePaneContentID, path: path, workspaceID: captured.workspaceID,
           tabID: captured.workspaceTabID)
       }
     }
@@ -226,6 +231,14 @@ final class ForwardedGitRuntime {
     }
   }
 
+  func commentRecoverySource(
+    _ comment: ComposerSourceComment, live: ResolvedTerminalContextSnapshot
+  ) -> GitRepositoryExecutionRuntime.RemoteSource? {
+    guard isCurrent else { return nil }
+    return GitRepositoryExecutionRuntime.RemoteSource.commentRecovery(
+      comment, live: live, registry: terminalRegistry, trace: trace)
+  }
+
   func renderChanges(_ request: PaneContentRenderRequest) -> AnyView {
     diff.paneContentRenderer { [weak graph] paneID in
       guard let graph else { return false }
@@ -248,14 +261,26 @@ final class ForwardedGitRuntime {
   }
 
   private func openPreview(
-    _ repository: GitRepositoryID, path: String, workspaceID: WorkspaceID, tabID: WorkspaceTabID
+    _ repository: GitRepositoryID, sourcePaneID: PaneContentID, path: String,
+    workspaceID: WorkspaceID, tabID: WorkspaceTabID
   ) -> String? {
-    guard let graph, isCurrent, repository.endpoint == .local else {
+    guard let graph, isCurrent, graph.sessionWriter.acceptsStructuralActions else {
       return "File preview is unavailable."
     }
     let context = graph.actionContext()
     guard context.workspace?.id == workspaceID, context.workspaceTab?.id == tabID else {
       return "The workspace context changed. Retry from the current file list."
+    }
+    if case .ssh(let launch) = repository.endpoint {
+      guard let location = try? RemoteFileLocation(
+        sourcePaneContentID: sourcePaneID, launchIdentity: launch,
+        rootPath: repository.root, path: path)
+      else { return "The remote file path is invalid." }
+      switch graph.files.openSSHFilePreview(location, context: context) {
+      case .succeeded: return nil
+      case .unavailable(let error): return error.reason
+      case .failed(let error): return error.message
+      }
     }
     let result = graph.dispatch(
       ActionRequest(id: "file_preview.open", payload: [

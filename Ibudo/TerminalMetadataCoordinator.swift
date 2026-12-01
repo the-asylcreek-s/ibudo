@@ -69,9 +69,10 @@ final class TerminalMetadataCoordinator {
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
   private var pendingTitles: [PaneContentID: PendingTitle] = [:]
   private var notifications: [PaneContentID: TerminalNotificationMetadata] = [:]
-  // Server installation ID stays stable across process epochs.
-  private var seenNotificationIDs: [String: Set<String>] = [:]
-  private var pendingNotificationRows: [String: [ActivityEventDraft]] = [:]
+  private var notificationRows: [ActivityEventDraft] = []
+  private var unreadNotifications: [PaneContentID: ActivityEventDraft] = [:]
+  private var acknowledgingNotifications: Set<String> = []
+  private var failedNotificationAcknowledgements: Set<String> = []
   private var retryNotificationRows: (() -> Void)?
   private var notificationObservation: Task<Void, Never>?
   private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
@@ -350,6 +351,7 @@ final class TerminalMetadataCoordinator {
     notificationObservation?.cancel()
     notificationObservation = nil
     retryNotificationRows = nil
+    terminalRuntimeRegistry.bindPaneFocusedHandler(nil)
   }
 
   func retryPendingNotifications() {
@@ -364,30 +366,20 @@ final class TerminalMetadataCoordinator {
     stopObservingNotifications()
     if let previous {
       previous.stopObservingNotifications()
-      seenNotificationIDs[ownerID] = previous.seenNotificationIDs[ownerID]
-      pendingNotificationRows[ownerID] = previous.pendingNotificationRows[ownerID]
-      notifications = previous.notifications
-      for (paneID, metadata) in notifications {
-        terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneID) {
-          $0.notificationMetadata = metadata
-        }
-      }
+      notificationRows = previous.notificationRows
     }
-    terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self, weak surfaces] paneID in
-      guard isDisplayed(), let self, let surfaces,
-        let tabID = paneOwnerProvider(paneID)?.workspaceTabID,
-        var metadata = notifications[paneID], metadata.unreadCount > 0
-      else { return }
-      metadata.unreadCount = 0
-      updateNotificationMetadata(metadata, for: paneID, in: tabID, surfaces: surfaces)
+    terminalRuntimeRegistry.bindPaneFocusedHandler { [weak self] paneID in
+      guard isDisplayed(), let self, let notification = unreadNotifications[paneID] else { return }
+      acknowledge(notification, using: service)
     }
     surfaces.bindNotificationBadges { [weak self] in self?.unreadNotificationCount(for: $0) ?? 0 }
     retryNotificationRows = { [weak self, weak workspaceStore, weak surfaces] in
       guard let self, let workspaceStore, let surfaces else { return }
-      applyPendingNotifications(
-        ownerID: ownerID, workspaceStore: workspaceStore,
-        surfaces: surfaces, isDisplayed: isDisplayed())
+      projectNotifications(
+        ownerID: ownerID, workspaceStore: workspaceStore, surfaces: surfaces,
+        service: service, isDisplayed: isDisplayed())
     }
+    retryPendingNotifications()
     notificationObservation = Task { [weak self] in
       while !Task.isCancelled {
         do {
@@ -396,7 +388,14 @@ final class TerminalMetadataCoordinator {
             includeUnchanged: true
           ) { @MainActor [weak self] records in
             guard !Task.isCancelled else { return }
-            self?.receiveNotificationHistory(records, ownerID: ownerID)
+            self?.notificationRows = records.map(\.draft).filter {
+              $0.eventType == "terminal.notification" && $0.metadata["producer_kind"] == .string("server")
+            }
+            if let self {
+              failedNotificationAcknowledgements.formIntersection(
+                notificationRows.lazy.filter { $0.attentionState == .unread }.map(\.id))
+              retryPendingNotifications()
+            }
           }
         } catch {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -405,58 +404,65 @@ final class TerminalMetadataCoordinator {
     }
   }
 
-  private func receiveNotificationHistory(_ records: [ActivityEventRecord], ownerID: String) {
-    guard let seen = seenNotificationIDs[ownerID] else {
-      seenNotificationIDs[ownerID] = Set(records.map(\.draft.id))
-      return
+  private func acknowledge(_ notification: ActivityEventDraft, using service: ServerActivityService) {
+    guard let paneID = notification.context.paneID,
+      acknowledgingNotifications.insert(notification.id).inserted else { return }
+    Task { [weak self] in
+      do {
+        try await service.acknowledgeTerminalNotifications(paneID: paneID, throughID: notification.id)
+        self?.acknowledgingNotifications.remove(notification.id)
+      } catch {
+        guard let self else { return }
+        acknowledgingNotifications.remove(notification.id)
+        failedNotificationAcknowledgements.insert(notification.id)
+        retryPendingNotifications()
+      }
     }
-    var pending = pendingNotificationRows[ownerID, default: []]
-    var pendingIDs = Set(pending.map(\.id))
-    for record in records.reversed() {
-      let row = record.draft
-      guard row.eventType == "terminal.notification", row.metadata["producer_kind"] == .string("server"),
-        row.context.paneID != nil, !seen.contains(row.id), pendingIDs.insert(row.id).inserted
-      else { continue }
-      pending.append(row)
-    }
-    pendingNotificationRows[ownerID] = pending
-    retryPendingNotifications()
   }
 
-  private func applyPendingNotifications(
-    ownerID: String, workspaceStore: WorkspaceStore,
-    surfaces: BonsplitWorkspaceTabSurfaceRegistry, isDisplayed: Bool
+  private func projectNotifications(
+    ownerID: String, workspaceStore: WorkspaceStore, surfaces: BonsplitWorkspaceTabSurfaceRegistry,
+    service: ServerActivityService, isDisplayed: Bool
   ) {
-    guard let pending = pendingNotificationRows.removeValue(forKey: ownerID), !pending.isEmpty
-    else { return }
-    var unresolved: [ActivityEventDraft] = []
-    for row in pending {
-      guard let terminalID = row.context.paneID,
+    unreadNotifications.removeAll(keepingCapacity: true)
+    let rowsByTerminal = Dictionary(grouping: notificationRows) { $0.context.paneID }
+    var projectedPanes: Set<PaneContentID> = []
+    for (terminalID, rows) in rowsByTerminal {
+      guard let terminalID, let latest = rows.first,
         let pane = notificationPane(terminalID, ownerID: ownerID, workspaceStore: workspaceStore)
-      else {
-        unresolved.append(row)
-        continue
+      else { continue }
+      projectedPanes.insert(pane.id)
+      let unread = rows.filter { $0.attentionState == .unread }
+      unreadNotifications[pane.id] = unread.first
+      let unreadCount: Int
+      if isDisplayed, terminalRuntimeRegistry.focusedPaneID == pane.id, isSelected(pane.store),
+        pane.store.selectedTabID == pane.tab.id,
+        let through = unread.firstIndex(where: { $0.metadata["active"] != .bool(false) }),
+        !failedNotificationAcknowledgements.contains(unread[through].id)
+      {
+        acknowledge(unread[through], using: service)
+        unreadCount = through
+      } else {
+        unreadCount = unread.count
       }
-      let isSelected = isDisplayed && self.isSelected(pane.store)
-        && pane.store.selectedTabID == pane.tab.id
-        && pane.tab.focusState.selectedPaneContentID == pane.id
-        && row.metadata["active"] != .bool(false)
-      let unreadCount = unreadNotificationCount(for: pane.id) + (isSelected ? 0 : 1)
       let metadata = TerminalNotificationMetadata(
-        title: policy.sanitizeNotificationText(row.summary),
-        body: policy.sanitizeNotificationText(row.message ?? ""),
-        deliveredAt: row.occurredAt, unreadCount: unreadCount)
-      updateNotificationMetadata(metadata, for: pane.id, in: pane.tab.id, surfaces: surfaces)
-      seenNotificationIDs[ownerID]?.insert(row.id)
-      var attributes = ["terminal_notification_unread_count": String(unreadCount)]
-      if case .string(let tmuxPaneID) = row.metadata["tmux_pane_id"] {
-        attributes["tmux.pane.id"] = tmuxPaneID
+        title: policy.sanitizeNotificationText(latest.summary),
+        body: policy.sanitizeNotificationText(latest.message ?? ""),
+        deliveredAt: latest.occurredAt, unreadCount: unreadCount)
+      if notifications[pane.id] != metadata {
+        updateNotificationMetadata(metadata, for: pane.id, in: pane.tab.id, surfaces: surfaces)
+        var attributes = ["terminal_notification_unread_count": String(unreadCount)]
+        if case .string(let tmuxPaneID) = latest.metadata["tmux_pane_id"] {
+          attributes["tmux.pane.id"] = tmuxPaneID
+        }
+        recordTrace("terminal.metadata.notification", paneContentID: pane.id, metadataAttributes: attributes)
       }
-      recordTrace("terminal.metadata.notification", paneContentID: pane.id, metadataAttributes: attributes)
     }
-    if !unresolved.isEmpty {
-      pendingNotificationRows[ownerID] = Array(
-        unresolved.suffix(ActivityRetentionPolicy.default.maxEvents))
+    for paneID in Set(notifications.keys).subtracting(projectedPanes) {
+      if let tabID = paneOwnerProvider(paneID)?.workspaceTabID {
+        updateNotificationMetadata(.init(), for: paneID, in: tabID, surfaces: surfaces)
+      }
+      notifications[paneID] = nil
     }
   }
 

@@ -62,6 +62,54 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(viewerRequests, 0)
   }
 
+  func testOwnerPreviewWatchReloadsFileAndStopsWhenFocusMoves() async throws {
+    let path = "/repo/watch.txt"
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())), .mutation("preview")],
+      files: [path: "before"])
+    let viewer = FilesOwnerFixture(
+      replies: [], identity: .init(serverID: "viewer", epoch: "viewer-run"), files: [path: "viewer bytes"])
+    let (_, graph) = try await makeRuntime(viewer: viewer, owner: owner, methods: Self.fileMethods)
+    await owner.notifyFileChange()
+    guard case .succeeded = graph.dispatch(.init(id: "file_preview.open", payload: [
+      "path": .string(path), "root_path": .string("/repo"),
+    ])) else { return XCTFail("Could not open the owner preview") }
+    let tab = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab)
+    let preview = try XCTUnwrap(tab.paneContents.first { $0.kind == .filePreview })
+    func text() -> String? {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return nil }
+      return content.text
+    }
+    try await waitForFiles { text() == "before" }
+    let watching = try await owner.waitForRequests(["files.watch"])
+    XCTAssertTrue(watching)
+    for _ in 0..<200 {
+      if await owner.watchedFiles.count >= 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let watched = await owner.watchedFiles
+    XCTAssertEqual(watched, [path, path])
+    await owner.changeFile(path, to: "owner changed")
+    try await waitForFiles { text() == "owner changed" }
+    await owner.pausePreviewRead()
+    await owner.changeFile(path, to: "never displayed")
+    for _ in 0..<200 {
+      if await owner.isPreviewReadPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await owner.isPreviewReadPaused
+    XCTAssertTrue(reading)
+    _ = graph.claimFocus("files-terminal", in: tab.id)
+    let cancelled = try await owner.waitForWatchCancellation()
+    XCTAssertTrue(cancelled)
+    await owner.resumeRequests()
+    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
+    try await waitForFiles { model.hasLoadedContent }
+    XCTAssertEqual(text(), "owner changed")
+    let viewerReads = await viewer.fileRequests
+    XCTAssertTrue(viewerReads.isEmpty)
+  }
+
   func testOwnerFileCommentCaptureRevealAndRemoveUseForwardedFiles() async throws {
     let path = "/repo/README.md"
     let snapshot = ServerSessionSnapshot(rows: try Self.workspaceRows())

@@ -73,6 +73,7 @@ type sshConnection struct {
 	directory                                     string
 	cancel                                        context.CancelFunc
 	cwdChannel                                    *sshclient.CWDChannel
+	startHelpers                                  func()
 	helper                                        *sshHelperSession
 	git                                           *hostGit
 	gitSessionID                                  string
@@ -239,7 +240,8 @@ func (s *server) observeSSHAuthentication(ctx context.Context, c *sshConnection,
 			if c.snapshot.State == sshAuthenticating {
 				c.snapshot.State = sshConnected
 				s.sshChangedLocked(c)
-				go s.startSSHHelpers(ctx, c, directory)
+				c.startHelpers = func() { s.startSSHHelpers(ctx, c, directory) }
+				go c.startHelpers()
 			}
 			s.mu.Unlock()
 			return

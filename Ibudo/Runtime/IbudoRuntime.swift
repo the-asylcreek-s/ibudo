@@ -155,6 +155,7 @@ final class IbudoRuntime {
   let fileTreeRuntimeStore: FileTreeRuntimeStore
   let fileSearchRuntimeStore: FileSearchRuntimeStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
+  private var currentPullRequestRefresh: (targetID: String, task: Task<Void, Never>)?
   let gitHubRepositoryStore: GitHubRepositoryStore
   let gitHubOperationCoordinator: GitHubOperationCoordinator
   let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
@@ -512,8 +513,17 @@ final class IbudoRuntime {
       self?.observeOwnerComposerTabs()
     }
     gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
-      // Readiness follows accepted context changes, not the polling queue becoming idle.
-      _ = self?.gitHubWorkflowCoordinator.captureLocalContext(context)
+      guard let self else { return }
+      let workflow = gitHubWorkflowCoordinator
+      let targetID = workflow.captureLocalContext(context)
+      guard currentPullRequestRefresh?.targetID != targetID else { return }
+      currentPullRequestRefresh?.task.cancel()
+      currentPullRequestRefresh = (targetID, Task { [weak self] in
+        guard await workflow.refreshCapturedCurrentPullRequest(targetID: targetID),
+          !Task.isCancelled, let self, remoteServers.routedActionTarget.isLocal
+        else { return }
+        self.commandPaletteController.refreshResultsIfOpen()
+      })
     }
   }
 }

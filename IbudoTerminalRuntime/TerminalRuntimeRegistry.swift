@@ -56,6 +56,7 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
+  internal var managedSSHHelperRetry: (@Sendable (ServerSSHConnectionResource) async throws -> Void)?
   internal var managedSSHFilesRequest:
     (@Sendable (ServerSSHConnectionResource, String, Data) async throws -> RemoteCapabilityFrame)?
   internal var managedSSHGitTransport:

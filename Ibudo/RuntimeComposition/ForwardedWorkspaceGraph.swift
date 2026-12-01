@@ -51,7 +51,17 @@ final class ForwardedWorkspaceGraph {
       }, report: { [weak self] message in self?.notifyComposerFailure(message) }) : nil
   lazy var panels = ForwardedWorkspacePanels(graph: self)
   lazy var files = ForwardedFilesRuntime(graph: self)
-  lazy var tools = ForwardedToolsRuntime(graph: self)
+  var toolsDidChange: @MainActor () -> Void = {}
+  lazy var tools: ForwardedToolsRuntime = {
+    let runtime = ForwardedToolsRuntime(graph: self)
+    runtime.onChange = { [weak self] in
+      guard let self else { return }
+      files.reconcile()
+      git?.scheduleReconcile()
+      toolsDidChange()
+    }
+    return runtime
+  }()
   let workspaceStore: WorkspaceStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   var prepareUploadPicker: @MainActor (ActionRequest, ActionContextSnapshot) -> (@MainActor () -> Void)? = {
@@ -247,6 +257,7 @@ final class ForwardedWorkspaceGraph {
     actionRegistry = try ActionRegistry(descriptors: [])
     actionRegistry = try CommandRoutingLaunchBootstrap.makeForwardedRegistry(for: self, trace: trace)
     bindManagedSSH()
+    bindForwardedPasteLoading()
     terminalRuntimeRegistry.bindForwardedPaste(
       client: serviceClient, identity: handshake.cursor.identity, methods: Set(handshake.info.methods),
       isCurrent: { [weak self] pane in
@@ -787,6 +798,7 @@ final class ForwardedWorkspaceGraph {
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
     surfaceRegistry.register(surface, for: tabID)
+    restoreForwardedPasteLoading(in: tab, surface: surface)
     surface.setActive(true)
     surface.setKeyboardFocusedPaneContentID(
       composerFocus?.tabID == tabID ? nil : focus.paneID(in: tabID))

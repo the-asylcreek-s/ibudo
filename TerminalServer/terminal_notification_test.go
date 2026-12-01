@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -84,5 +85,65 @@ func TestTerminalNotificationActivityWithoutViewer(t *testing.T) {
 	}
 	if builds != 2 || deploys != 1 {
 		t.Fatalf("build notifications = %d, deploy notifications = %d", builds, deploys)
+	}
+}
+
+func TestTerminalNotificationAcknowledgement(t *testing.T) {
+	s := testServer(t)
+	h, err := newHostServices(s.dir, "notification-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.host = h
+	now := time.Now()
+	record := func(pane, id string) {
+		t.Helper()
+		event := ownerEvent(id, "", "terminal", terminalNotificationEvent, "succeeded", nil)
+		event.Context.PaneID = &pane
+		event.OccurredAt = now
+		if err := h.activity.write(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("notification-pane", "first")
+	record("notification-pane", "observed")
+	record("other-pane", "unrelated")
+
+	history := func() map[string]string {
+		t.Helper()
+		page := activityRead(t, h.activity, "activity.history", `{"limit":10,"filter":{"eventType":"terminal.notification"}}`).(hostActivityPage)
+		states := make(map[string]string)
+		for _, row := range page.Events {
+			states[row.ID] = row.AttentionState
+		}
+		return states
+	}
+	if got := history(); got["first"] != "unread" || got["observed"] != "unread" || got["unrelated"] != "unread" {
+		t.Fatalf("late observer history: %v", got)
+	}
+
+	// Sorts before the observed ID in a tied timestamp, but was inserted later.
+	record("notification-pane", "a-newer")
+	after, changed, _ := h.changeWaitState(0, []hostChangeDomain{hostDomainActivity})
+	request := hostRequest{Version: hostProtocolVersion, ID: "ack", Identity: &h.identity,
+		Method:  "activity.acknowledge_terminal_notifications",
+		Payload: []byte(`{"paneID":"notification-pane","throughID":"observed"}`)}
+	if reply := h.execute(context.Background(), request); reply.Error != nil {
+		t.Fatalf("viewer acknowledgement: %+v", reply.Error)
+	}
+	select {
+	case <-changed:
+		if _, _, relevant := h.changeWaitState(after, []hostChangeDomain{hostDomainActivity}); !relevant {
+			t.Fatal("acknowledgement did not invalidate activity")
+		}
+	default:
+		t.Fatal("acknowledgement did not wake activity observers")
+	}
+	if reply := h.execute(context.Background(), request); reply.Error != nil {
+		t.Fatalf("repeated acknowledgement: %+v", reply.Error)
+	}
+	if got := history(); got["first"] != "cleared" || got["observed"] != "cleared" ||
+		got["a-newer"] != "unread" || got["unrelated"] != "unread" {
+		t.Fatalf("shared history after acknowledgement: %v", got)
 	}
 }

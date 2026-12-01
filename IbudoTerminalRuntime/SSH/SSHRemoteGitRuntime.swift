@@ -160,7 +160,12 @@ extension TerminalRuntimeRegistry {
   public func captureGitExecution(
     context: ResolvedTerminalContextSnapshot
   ) throws -> (GitRemoteExecutionReceipt, any GitRemoteTransporting, @MainActor () -> Bool) {
-    let target = context.contextTarget
+    try captureGitExecution(target: context.contextTarget)
+  }
+
+  public func captureGitExecution(
+    target: TerminalContextTarget
+  ) throws -> (GitRemoteExecutionReceipt, any GitRemoteTransporting, @MainActor () -> Bool) {
     let source = try captureRemoteResourceSource(target: target, root: target.path ?? "/")
     guard let binding = sshRemoteCWDBindings[target.paneContentID],
       let receipt = GitRemoteExecutionReceipt(

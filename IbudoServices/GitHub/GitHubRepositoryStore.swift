@@ -429,9 +429,12 @@ public actor GitHubRepositoryStore {
   }
 
   public func refreshCurrent(
-    binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity
+    binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity,
+    skipIfPending: Bool = false
   ) async -> Bool {
-    guard let token = beginCurrentRead(binding: binding, query: query) else { return false }
+    guard !skipIfPending || acceptedState(binding)?.model.current.refreshState != .pending,
+      let token = beginCurrentRead(binding: binding, query: query)
+    else { return false }
     return await acquireCurrent(
       binding: binding, query: query, token: token,
       forceRuntime: true, projectCache: false)

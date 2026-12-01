@@ -111,6 +111,14 @@ extension ServerSSHService {
     return try validateConnection(result.value, resource: resource)
   }
 
+  public func retryRemoteHelper(_ resource: ServerSSHConnectionResource) async throws {
+    try await requireOwner(resource)
+    let result = try await client.execute(
+      method: "ssh.retry_remote_helper", payload: SSHConnectionReference(resource),
+      identity: resource.owner, returning: ServerSSHConnectionSnapshot.self)
+    _ = try validateConnection(result.value, resource: resource)
+  }
+
   public func closeConnection(_ resource: ServerSSHConnectionResource) async throws
     -> ServerSSHConnectionSnapshot
   {

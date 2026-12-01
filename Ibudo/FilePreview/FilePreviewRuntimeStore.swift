@@ -67,6 +67,16 @@ final class FilePreviewRuntimeStore {
     models.removeAll()
   }
 
+  func reconcile(workspaceStore: WorkspaceStore) async {
+    await reconcile(
+      workspaces: workspaceStore.workspaces.map {
+        FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+      },
+      canLoadRemotePreview: { paneID in
+        workspaceStore.selectedWorkspace?.tabStore.selectedTab?.isPaneVisible(paneID) == true
+      })
+  }
+
   func reconcile(
     workspaces: [FilePreviewRuntimeWorkspaceSnapshot], reloadInterrupted: Bool = false,
     canLoadRemotePreview: (PaneContentID) -> Bool = { _ in true }
@@ -94,11 +104,10 @@ final class FilePreviewRuntimeStore {
               modelsToLoad.append(model)
             } else {
               model.updateContextWithoutReload(context)
-              if reloadInterrupted {
-                switch model.state {
-                case .idle, .loading: modelsToLoad.append(model)
-                case .ready, .failed: break
-                }
+              switch model.state {
+              case .idle: modelsToLoad.append(model)
+              case .loading where reloadInterrupted: modelsToLoad.append(model)
+              default: break
               }
               if let location = context.location.remote,
                 remoteRuntime?.hasInvalidBinding(location) == true
@@ -137,7 +146,8 @@ final class FilePreviewRuntimeStore {
     }
 
     for model in modelsToLoad {
-      if reloadInterrupted, model.isClosed || Task.isCancelled { continue }
+      guard !model.isClosed, !Task.isCancelled, reloadInterrupted || model.state == .idle
+      else { continue }
       if model.context.location.remote != nil, !canLoadRemotePreview(model.paneID) { continue }
       if await model.load() {
         emitContextUpdate(for: model)

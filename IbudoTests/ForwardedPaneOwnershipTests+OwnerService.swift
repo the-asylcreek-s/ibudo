@@ -195,6 +195,9 @@ actor OwnerPaneService: ServerServiceTransport {
 
   func invalidateActivity() { activityRevision += 1 }
 
+  private var rejectNotificationAcknowledgements = false
+  func refuseNotificationAcknowledgements() { rejectNotificationAcknowledgements = true }
+
   func addNotification(
     _ id: String, terminal: String, active: Bool? = nil, body: String = "Finished"
   ) {
@@ -206,7 +209,7 @@ actor OwnerPaneService: ServerServiceTransport {
     notifications.insert([
       "id": id, "occurredAt": "2026-11-29T00:00:00.000Z", "category": "terminal",
       "eventType": "terminal.notification", "severity": "info", "status": "succeeded",
-      "summary": "Done", "message": body, "attentionState": "none",
+      "summary": "Done", "message": body, "attentionState": "unread",
       "context": ["paneID": terminal, "scopeID": terminal, "paneKind": "terminal", "scopeType": "pane"],
       "metadata": metadata,
     ], at: 0)
@@ -218,6 +221,23 @@ actor OwnerPaneService: ServerServiceTransport {
     let method = try XCTUnwrap(call["method"] as? String)
     methods.append(method)
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+    if method == "activity.acknowledge_terminal_notifications" {
+      if rejectNotificationAcknowledgements { throw ServerServiceError.disconnected }
+      XCTAssertEqual(call["identity"] as? [String: String],
+        ["serverID": identity.serverID, "epoch": identity.epoch])
+      let pane = try XCTUnwrap(payload["paneID"] as? String)
+      let through = try XCTUnwrap(payload["throughID"] as? String)
+      if let index = notifications.firstIndex(where: {
+        $0["id"] as? String == through && ($0["context"] as? [String: String])?["paneID"] == pane
+      }) {
+        for i in index..<notifications.count
+        where (notifications[i]["context"] as? [String: String])?["paneID"] == pane {
+          notifications[i]["attentionState"] = "cleared"
+        }
+        activityRevision += 1
+      }
+      return try serviceResponse(call, owner: identity, result: [:], revision: activityRevision)
+    }
     if method == "activity.history" {
       let offset = try XCTUnwrap(payload["offset"] as? Int)
       let limit = try XCTUnwrap(payload["limit"] as? Int)
@@ -290,6 +310,11 @@ actor OwnerPaneService: ServerServiceTransport {
         connectionState = holdReconnectProgress ? "accepted" : "connected"
         milestones = ["connecting"]
         result = try createSSHConnection(paneID: paneID, operationID: nil)
+      case "ssh.retry_remote_helper":
+        let resource = try knownConnection(payload)
+        XCTAssertEqual(helperState, "unavailable")
+        publishSSH(state: "connected", milestones: [])
+        result = try snapshot(of: resource)
       case "ssh.connections.read":
         connectionReads += 1
         result = try snapshot(of: knownConnection(payload))

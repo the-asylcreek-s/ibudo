@@ -107,6 +107,14 @@ enum SSHImagePasteClipboard: Equatable {
 }
 
 extension TerminalRuntimeRegistry {
+  public func bindImagePasteLoadingObserver(_ observer: (@MainActor (PaneContentID, Bool) -> Void)?) {
+    imagePasteCoordinator.loadingObserver = observer
+  }
+
+  public func isImagePasteLoading(for pane: PaneContentID) -> Bool {
+    imagePasteCoordinator.isLoading(pane)
+  }
+
   public func bindImagePasteObserver(_ observer: (@MainActor (SSHImagePasteEvent) -> Void)?) {
     imagePasteCoordinator.observer = observer
   }

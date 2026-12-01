@@ -166,7 +166,7 @@ extension CommandRoutingLaunchBootstrap {
     diagnosticCode: "copy_picker_endpoint_unavailable"
   )
 
-  private nonisolated static let remoteHelperRetryUnavailable = ActionUnavailable(
+  nonisolated static let remoteHelperRetryUnavailable = ActionUnavailable(
     reason: "Select an SSH pane whose remote helper needs retrying.",
     diagnosticCode: "ssh_remote_helper_retry_unavailable"
   )

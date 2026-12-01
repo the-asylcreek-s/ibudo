@@ -14,7 +14,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       controller?.refreshResultsIfOpen()
     }
     graph.files.onSSHSearchContextChanged = graph.files.tree.onRootChanged
-    graph.tools.onChange = { [weak controller = inputs.controllerReference.controller] in
+    graph.toolsDidChange = { [weak controller = inputs.controllerReference.controller] in
       controller?.refreshResultsIfOpen()
     }
     graph.tools.reconcile()
@@ -72,23 +72,31 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
             && graph.files.sshPaletteTarget(in: current) == sshTarget))
     }
 
-    guard index != nil || searchesSSH || graph.git?.github != nil, isCurrent() else { return }
-
+    let branchInput = CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured)
+    guard index != nil || searchesSSH || graph.git?.github != nil || branchInput != nil,
+      isCurrent()
+    else { return }
+    let branches = try? await branchCache.snapshot(for: branchInput)
     let context = rootSearchContext(captured, forwarded: true)
     let snapshot = CommandPaletteRootSearchSnapshot(
-      query: query, context: context, nonFileRows: forwardedRows(graph, context: context),
+      query: query, context: context,
+      nonFileRows: forwardedRows(graph, context: context) + (branches?.candidates ?? []),
       usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
       fileRecords: index?.records ?? [], allowsViewerPaths: false,
       forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
       separatelyRankedFiles: remoteSection?.rows ?? [])
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
-      isCurrent()
+      isCurrent(),
+      CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
     else { return }
+    let materialized = CommandPaletteGitBranchCache.materialize(
+      result.sections, snapshot: branches, context: captured,
+      availability: ActionDispatcher(registry: graph.actionRegistry).availability)
     var sections = addingFileSearchNote(
-      to: result.sections, query: query, status: index?.status,
+      to: materialized, query: query, status: index?.status,
       rootPath: index?.rootIdentity?.rootPath)
     if let remoteSection { sections.append(remoteSection) }
-    _ = publish(sections, index != nil || searchesSSH ? "files" : "github")
+    _ = publish(sections, index != nil || searchesSSH ? "files" : graph.git?.github != nil ? "github" : "git")
   }
 
   private func forwardedIndexTabID(
@@ -146,7 +154,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     else { return [] }
     let dispatcher = ActionDispatcher(registry: graph.actionRegistry)
     let actions = GitHubActionRootSearchSource(
-      repositoryTargetID: projection.repositoryTargetID, currentPullRequestTargetID: nil,
+      repositoryTargetID: projection.repositoryTargetID,
+      currentPullRequestTargetID: projection.currentPullRequestTargetID,
       availability: dispatcher.availability)
     let list = projection.repository.flatMap { $0.lists[$0.selectedList]?.value } ?? []
     let pullRequests: [RootSearchRow] = list.compactMap { summary in
@@ -282,7 +291,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let github = githubRows(capturedContext: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores
     let branchInput = CommandPaletteGitBranchInput.capture(
-      runtime: inputs.runtimeReference.runtime, context: captured)
+      store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
     let searchesSSH = isSSHFileSearchContext(captured)
     let fileTabID = paletteFileSearchTabID(captured)
     let fileSnapshot = fileTabID.flatMap {
@@ -339,7 +348,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         guard
           branchInput
             == CommandPaletteGitBranchInput.capture(
-              runtime: inputs.runtimeReference.runtime, context: captured)
+              store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
         else {
           discard()
           return true
@@ -371,7 +380,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         sourceIsCurrent =
           branchInput
           == CommandPaletteGitBranchInput.capture(
-            runtime: inputs.runtimeReference.runtime, context: captured)
+            store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
       } else {
         sourceIsCurrent =
           fileTabID.flatMap {
