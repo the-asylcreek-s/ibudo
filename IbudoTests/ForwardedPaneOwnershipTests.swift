@@ -793,7 +793,16 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     XCTAssertEqual(endpoints.map(\.paneID), [paneB])
     XCTAssertEqual(endpoints.first?.owner, identity)
     XCTAssertEqual(endpoints.first?.label, "Fixture owner")
-    XCTAssertEqual(endpoints.first?.state, .ready)
+    await owner.publishSSH(state: "connected", helper: "starting", milestones: [])
+    let helperStarting = try await graph.managedSSHCopyInventory.endpoints()
+    XCTAssertEqual(helperStarting.map(\.paneID), [paneB])
+    do {
+      _ = try await graph.managedSSHCopyInventory.capture(paneB)
+      XCTFail("Captured a pane whose helper is not ready")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
+    }
+    await owner.publishSSH(state: "connected", milestones: [])
     let capture = try await graph.managedSSHCopyInventory.capture(paneB)
     let data = Data((0..<71_000).map { UInt8(truncatingIfNeeded: $0) })
     let root = makeViewStateRoot()
@@ -825,7 +834,7 @@ final class ForwardedPaneOwnershipTests: XCTestCase {
     defer { replacementGraph.retire() }
     XCTAssertEqual(replacementGraph.serverID, graph.serverID)
     let replacedEndpoints = try await replacementGraph.managedSSHCopyInventory.endpoints()
-    XCTAssertFalse(replacedEndpoints.contains { $0.paneID == paneB && $0.state == .ready })
+    XCTAssertFalse(replacedEndpoints.contains { $0.paneID == paneB })
     let replacementBefore = await replacement.methods
     let retiredBefore = await owner.methods
     do {

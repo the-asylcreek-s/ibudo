@@ -311,7 +311,6 @@ extension UploadPickerCoordinatorTests {
       let localPane: PaneContentID = "ssh-copy-pane"
       let entries = try await localInventory.endpoints()
       XCTAssertEqual(entries.first?.paneID, localPane)
-      XCTAssertEqual(entries.first?.state, .ready)
       XCTAssertTrue(localInventory.matches(localPane, profileID: OwnerPaneService.profileID))
       let (coordinator, parent, model) = try await presentHosts([x], localSSH: localInventory)
       defer { parent.orderOut(nil) }

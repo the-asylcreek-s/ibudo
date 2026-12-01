@@ -27,14 +27,9 @@ struct UploadPickerManagedSession {
     let canRead = methods.map { readMethods.isSubset(of: $0) } ?? true
     let canWrite = methods.map { writeMethods.isSubset(of: $0) } ?? true
     return entries.map { entry in
-      let reason: String?
-      switch entry.state {
-      case .ready: reason = nil
-      case .helperUnavailable: reason = "The SSH file helper is unavailable."
-      }
       let option = CopyPickerEndpointOption(
         id: .ssh(owner, entry.paneID), label: entry.label, profileID: entry.profileID,
-        disabledReason: canRead ? reason : update,
+        disabledReason: canRead ? nil : update,
         destinationDisabledReason: canWrite ? nil : update)
       return Self(option: option, inventory: inventory, entry: entry)
     }
