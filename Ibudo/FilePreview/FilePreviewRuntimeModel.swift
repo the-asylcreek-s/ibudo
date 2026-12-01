@@ -89,10 +89,11 @@ final class FilePreviewRuntimeModel {
   func load() async -> Bool {
     let request = beginLoad()
     let result = await loader(request)
-    if Task.isCancelled, request.identity.location.local != nil {
+    if result.interrupted || (Task.isCancelled && request.identity.location.local != nil) {
       if accepts(request) {
-        state = completedLoad?.state ?? .idle
-        currentRequestID = completedLoad?.id
+        let previous = result.interrupted ? nil : completedLoad
+        state = previous?.state ?? .idle
+        currentRequestID = previous?.id
       }
       return false
     }

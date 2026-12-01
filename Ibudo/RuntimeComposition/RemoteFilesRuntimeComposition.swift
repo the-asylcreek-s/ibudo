@@ -89,6 +89,12 @@ enum RemoteFilesRuntimeComposition {
         else { return nil }
         return runtimeReference.runtime?.refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
       })
+    let isPreviewVisible: @MainActor @Sendable (FilePreviewRequestIdentity) -> Bool = { identity in
+      let workspace = workspaceStore().selectedWorkspace
+      let tab = workspace?.tabStore.selectedTab
+      return workspace?.id == identity.workspaceID && tab?.id == identity.tabID
+        && tab?.isPaneVisible(identity.paneID) == true
+    }
     previewStore.remoteRuntime = RemoteFilePreviewRuntime(
       capture: { location, target in
         guard target.paneContentID == location.sourcePaneContentID,
@@ -110,8 +116,7 @@ enum RemoteFilesRuntimeComposition {
                 return runtime.currentActionContextSnapshot().selectedPane?.id == paneID
                   ? runtime.focusTransitionCoordinator.transitionRevision : nil
               }
-              guard workspaceStore().selectedWorkspaceID == owner.workspaceID,
-                owner.tabStore.selectedTabID == tab.id, tab.isPaneVisible(paneID),
+              guard isPreviewVisible(request.identity),
                 previewStore.model(for: paneID)?.accepts(request) == true
               else { return nil }
               return 0
@@ -158,6 +163,7 @@ enum RemoteFilesRuntimeComposition {
             }
           }
         }
-      })
+      },
+      isPreviewVisible: isPreviewVisible)
   }
 }

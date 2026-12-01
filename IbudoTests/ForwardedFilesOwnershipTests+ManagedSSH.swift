@@ -46,7 +46,7 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNil(graph.files.previews.model(for: paneID))
   }
 
-  func testRestoredOwnerSSHPreviewLoadsWhenItsTabBecomesVisible() async throws {
+  func testRestoredOwnerSSHPreviewRetriesAfterReadFinishesInHiddenTab() async throws {
     let (owner, ssh, _) = try nestedToolOwner(
       reportsCWD: true, previewRoot: "/repo", initialOtherTab: true)
     await ssh.allowCapturedFileReads(root: "/repo")
@@ -72,12 +72,30 @@ extension ForwardedFilesOwnershipTests {
     let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: "ssh-preview"))
     XCTAssertEqual(model.state, .idle)
 
-    let selectTab = ActionRequest(
-      id: "workspace_tab.select", payload: ["workspace_tab_id": .string("files-tab")])
-    XCTAssertEqual(
-      runtime.terminalToolRuntimeCoordinator.dispatchObservedAction(
-        selectTab, context: runtime.currentActionContextSnapshot()),
-      .succeeded(ActionDispatchReceipt(actionID: selectTab.id)))
+    func selectTab(_ id: String) {
+      let request = ActionRequest(
+        id: "workspace_tab.select", payload: ["workspace_tab_id": .string(id)])
+      XCTAssertEqual(
+        runtime.terminalToolRuntimeCoordinator.dispatchObservedAction(
+          request, context: runtime.currentActionContextSnapshot()),
+        .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    }
+
+    await ssh.holdPreviewRead(root: "/repo")
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    selectTab("files-tab")
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await ssh.isFileSearchPaused
+    XCTAssertTrue(reading)
+    selectTab("initial-tab")
+    await ssh.resumeFileSearch()
+    await runtime.reconcileFilePreviewRuntimes()
+    XCTAssertEqual(model.state, .idle)
+
+    selectTab("files-tab")
     try await waitForFiles { model.hasLoadedContent }
     guard case .text(let contents) = model.content else {
       return XCTFail("Restored SSH preview did not load when its tab became visible")
