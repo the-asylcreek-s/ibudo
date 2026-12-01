@@ -123,7 +123,7 @@ final class TerminalMetadataCoordinator {
   func handle(_ signal: TerminalMetadataSignal, for paneContentID: PaneContentID) {
     switch signal {
     case .workingDirectory where receivesServerMetadata(for: paneContentID),
-      .title where receivesServerMetadata(for: paneContentID):
+      .title where receivesServerMetadata(for: paneContentID, includesSSH: true):
       return
     case .workingDirectory(let cwd):
       handleWorkingDirectory(cwd, for: paneContentID)
@@ -140,21 +140,29 @@ final class TerminalMetadataCoordinator {
     }
   }
 
-  private func receivesServerMetadata(for paneID: PaneContentID) -> Bool {
-    serverOwnsOrdinaryMetadata && store(for: paneID).terminalPaneLocation(for: paneID) != nil
+  private func receivesServerMetadata(
+    for paneID: PaneContentID, includesSSH: Bool = false
+  ) -> Bool {
+    guard serverOwnsOrdinaryMetadata else { return false }
+    let ownerStore = store(for: paneID)
+    return ownerStore.terminalPaneLocation(for: paneID) != nil
+      || (includesSSH && sshPaneRecord(for: paneID, in: ownerStore) != nil)
   }
 
   func applyServerMetadata(_ metadata: [String: ServerSessionService.TerminalMetadata]) {
     for (id, report) in metadata {
       let paneID = PaneContentID(id)
       let ownerStore = store(for: paneID)
-      guard let location = ownerStore.terminalPaneLocation(for: paneID) else { continue }
-      if let cwd = report.cwd, cwd != location.reportedCWD {
+      let location = ownerStore.terminalPaneLocation(for: paneID)
+      let sshContext = sshPaneRecord(for: paneID, in: ownerStore)?.pane.sshTerminalContext
+      guard location != nil || sshContext != nil else { continue }
+      if let location, let cwd = report.cwd, cwd != location.reportedCWD {
         recordAcceptedWorkingDirectory(cwd, for: paneID, persist: false)
       }
-      if let title = report.title,
-        title != ownerStore.terminalMetadataSnapshot(for: paneID)?.titleMetadata.programTitle
-      {
+      let previousTitle =
+        sshContext?.titleMetadata.programTitle
+        ?? ownerStore.terminalMetadataSnapshot(for: paneID)?.titleMetadata.programTitle
+      if let title = report.title, title != previousTitle {
         applyTitle(title, for: paneID, in: ownerStore, persist: false)
       }
     }

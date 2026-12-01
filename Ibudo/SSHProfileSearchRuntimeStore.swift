@@ -128,9 +128,10 @@ final class SSHProfileRuntimeStore {
     pendingLoadTasks[loadID] = task
   }
 
-  func cancelLoads() {
+  func cancelLoads(preservingSnapshot: Bool = false) {
     generation += 1
     for task in pendingLoadTasks.values { task.cancel() }
+    guard !preservingSnapshot else { return }
     snapshot = .initialLoading
     publish(.databaseSnapshot)
   }

@@ -454,12 +454,14 @@ A refused write leaves terminal state alone. Recovering or resubmitting the same
 exchange receipt does not repeat cleanup. Omit `removedTerminalIDs` for legacy
 replace behavior. Both modes return the same result and receipt shapes.
 
-Session reads may include a `terminalMetadata` object keyed by ordinary terminal
-pane ID. Its optional `cwd` and `title` fields are accepted PTY reports. They live
-in the terminal ledger and are independent of the layout snapshot and revision.
-A changed report wakes session waiters. Clients apply these fields locally and
-omit live reported metadata from layout replacements. Requested cwd and explicit
-title overrides remain layout fields.
+Session reads may include a `terminalMetadata` object keyed by pane ID. For ordinary
+terminals it contains optional `cwd` and `title` fields. For managed SSH terminals
+it contains only `title`. The last SSH title survives reconnects until a new one
+arrives and is cleared when the pane is removed. Accepted PTY reports live in the
+terminal ledger and are independent of the layout snapshot and revision.
+A changed report wakes `changes.wait` for the session domain. Clients apply these
+fields locally and omit live reported metadata from layout replacements. Requested
+cwd and explicit title overrides remain layout fields.
 
 The staged `reset` command accepts `{expectedSessionRevision,resetTerminals}`
 and returns the same result shape as `replace`. It clears the layout and queues

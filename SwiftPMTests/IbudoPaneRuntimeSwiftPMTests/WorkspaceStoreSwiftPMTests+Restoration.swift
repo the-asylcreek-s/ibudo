@@ -438,6 +438,24 @@ extension WorkspaceStoreSwiftPMTests {
     #expect(store.selectedWorkspace === workspace)
   }
 
+  @Test func passiveInstallKeepsLiveProgramTitleWhenRowsCarryNone() throws {
+    let now = Date(timeIntervalSince1970: 1)
+    let workspace = layoutWorkspace("base", index: 1, selected: "tab", tabs: ["tab"])
+    let store = WorkspaceStore(restoredWorkspaces: [workspace], selectedWorkspaceID: workspace.id)
+    let tabStore = try #require(store.selectedWorkspace).tabStore
+    tabStore.recordTerminalProgramTitle("asyl@asyl:~/Documents/ibudo", for: "pane-tab")
+
+    // Server-owned metadata is stripped from rows; the title returns in a later metadata apply.
+    store.installRestoredWorkspaces([workspace], now: now)
+    #expect(tabStore.selectedTab?.paneContents.first?.effectiveTitle == "ibudo")
+
+    var retitled = workspace
+    retitled.tabs[0].paneContents[0].terminalContext?.titleMetadata =
+      TerminalTitleMetadata(programTitle: "vim", lastReportedTitle: "vim", lastAcceptedAt: now)
+    store.installRestoredWorkspaces([retitled], now: now)
+    #expect(tabStore.selectedTab?.paneContents.first?.effectiveTitle == "vim")
+  }
+
   private func layoutWorkspace(
     _ id: WorkspaceID, index: Int, selected: WorkspaceTabID, tabs: [WorkspaceTabID]
   ) -> RestoredWorkspaceRecord {

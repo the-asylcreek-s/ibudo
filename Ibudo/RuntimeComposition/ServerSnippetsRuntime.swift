@@ -33,13 +33,13 @@ final class ServerSnippetsRuntime {
 
   deinit { observation?.cancel() }
 
-  func stopObserving() {
+  func stopObserving(preservingSnapshot: Bool = false) {
     observationSuspended = true
     generation += 1
     observation?.cancel()
     observation = nil
-    identity = nil
-    snippets = []
+    guard !preservingSnapshot else { return }
+    clearSnapshot()
     loadState = .loading
   }
 
@@ -48,8 +48,10 @@ final class ServerSnippetsRuntime {
     generation += 1
     let generation = generation
     observation?.cancel()
-    loadState = .loading
-    didChange?()
+    if identity == nil {
+      loadState = .loading
+      didChange?()
+    }
     observation = Task { [weak self, service] in
       while !Task.isCancelled {
         do {
@@ -59,18 +61,26 @@ final class ServerSnippetsRuntime {
           while !Task.isCancelled {
             let next = try await service.waitForChanges(after: cursor)
             guard self?.generation == generation else { return }
+            guard next.identity == cursor.identity else { throw ServerServiceError.staleIdentity }
             if next != cursor { break }
             cursor = next
           }
         } catch {
           guard let self, self.generation == generation, !Task.isCancelled else { return }
-          self.snippets = []
-          self.loadState = .failed("Could not load snippets. Reconnecting to the server…")
-          self.didChange?()
+          if case ServerServiceError.staleIdentity = error { self.clearSnapshot() }
+          if self.identity == nil {
+            self.loadState = .failed("Could not load snippets. Reconnecting to the server…")
+            self.didChange?()
+          }
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
         }
       }
     }
+  }
+
+  private func clearSnapshot() {
+    identity = nil
+    snippets = []
   }
 
   private func apply(_ result: ServerServiceResult<[Snippet]>, generation: Int) -> Bool {

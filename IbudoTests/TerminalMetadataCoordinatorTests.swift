@@ -84,6 +84,44 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(metadataChanges.count, 1)
   }
 
+  func testServerOwnedSSHTitleSignalDoesNotScheduleSessionWrite() throws {
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      paneKind: .sshTerminal,
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
+    harness.coordinator.serverOwnsOrdinaryMetadata = true
+
+    harness.coordinator.handle(.title("viewer title"), for: "pane-1")
+    harness.scheduler.run()
+
+    XCTAssertNil(
+      harness.store.tabs.first?.paneContents.first?.sshTerminalContext?.titleMetadata.programTitle)
+    XCTAssertEqual(metadataChanges.count, 0)
+  }
+
+  func testServerMetadataSetsSSHTitleWithoutSchedulingSessionWrite() throws {
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      paneKind: .sshTerminal,
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
+    harness.coordinator.serverOwnsOrdinaryMetadata = true
+    let metadata = try JSONDecoder().decode(
+      [String: ServerSessionService.TerminalMetadata].self,
+      from: Data(#"{"pane-1":{"title":"server editor","cwd":"/ignored"}}"#.utf8))
+
+    harness.coordinator.applyServerMetadata(metadata)
+
+    XCTAssertEqual(
+      harness.store.tabs.first?.paneContents.first?.sshTerminalContext?.titleMetadata.programTitle,
+      "server editor")
+    XCTAssertEqual(
+      harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle, "server editor")
+    XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD)
+    XCTAssertEqual(metadataChanges.count, 0)
+  }
+
   func testTitleDebounceAppliesLatestAcceptedTitleOnlyAfterSchedulerRun() throws {
     let metadataChanges = TerminalMetadataChangeCollector()
     let harness = try TerminalMetadataCoordinatorHarness.make(

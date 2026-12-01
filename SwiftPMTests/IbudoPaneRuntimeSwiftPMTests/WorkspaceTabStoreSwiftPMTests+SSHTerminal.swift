@@ -1,7 +1,8 @@
 import Foundation
 import IbudoCore
-import IbudoPaneRuntime
 import Testing
+
+@testable import IbudoPaneRuntime
 
 @MainActor
 struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
@@ -44,6 +45,35 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     #expect(tab.layoutState.slotRecords.flatMap(\.contentIDs).contains(paneID))
     #expect(tab.focusState.selectedPaneContentID == paneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == paneID)
+  }
+
+  @Test func layoutInstallKeepsSSHTitleWhenIncomingTitleIsMissing() throws {
+    let store = WorkspaceTabStore()
+    guard
+      case .created(let paneID) = store.createSSHTerminalPane(
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "build-box"))
+    else {
+      Issue.record("Expected SSH pane creation")
+      return
+    }
+    var incoming = try #require(store.selectedTab)
+    let paneIndex = try #require(incoming.paneContents.firstIndex { $0.id == paneID })
+    #expect(store.recordSSHTerminalProgramTitle("editor", for: paneID))
+
+    store.installRestoredTabs(
+      [incoming], savedTerminalDirectories: [:], savedPaneTitles: [:],
+      savedWorkspaceTabTitles: [:])
+    #expect(
+      store.selectedTab?.paneContents[paneIndex].sshTerminalContext?
+        .titleMetadata.programTitle == "editor")
+
+    incoming.paneContents[paneIndex].sshTerminalContext?.titleMetadata.programTitle = "explicit"
+    store.installRestoredTabs(
+      [incoming], savedTerminalDirectories: [:], savedPaneTitles: [:],
+      savedWorkspaceTabTitles: [:])
+    #expect(
+      store.selectedTab?.paneContents[paneIndex].sshTerminalContext?
+        .titleMetadata.programTitle == "explicit")
   }
 
   @Test func projectsSSHProcessStateOnlyToTheOwnedSSHPane() throws {

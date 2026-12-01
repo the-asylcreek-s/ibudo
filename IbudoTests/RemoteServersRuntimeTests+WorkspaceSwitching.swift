@@ -6,6 +6,96 @@ import IbudoServices
 import XCTest
 
 extension RemoteServersRuntimeTests {
+  func testRemotePanelsKeepSnapshotsOnSwitchAndClearOnSuspension() async throws {
+    let transport = SessionPersistenceTransport(replies: [
+      .layout("remote", ServerSessionSnapshot(rows: try twoWorkspaceRows()))
+    ], snippetTitle: "Owner snippet")
+    let profile = try SSHProfile(
+      id: UUID(), displayName: "Owner profile", address: "fixture.invalid",
+      createdAt: .distantPast, updatedAt: .distantPast)
+    await transport.setPanelProfile(profile)
+    let methods = ForwardedWorkspacePanels.snippetsMethods
+      .union(ForwardedWorkspacePanels.profileListMethods)
+      .union(ForwardedWorkspacePanels.portsMethods)
+      .union(ForwardedWorkspacePanels.activityMethods)
+    let (local, remote, _) = try await localControlFixture(remoteTransport: transport, methods: methods)
+    let panels = remote.panels
+    defer { remote.retire() }
+    let history = Task { await panels.activity.watchEvents() }
+    defer { history.cancel() }
+    await panels.ports.activate()
+    await panels.activity.refreshOwnerHealth()
+    await panels.profiles.waitForPendingLoadForTesting()
+    try await waitUntil { panels.snippets.loadState == .idle && !panels.activity.events.isEmpty }
+    XCTAssertEqual(panels.snippets.snippets.map(\.title), ["Owner snippet"])
+    XCTAssertEqual(panels.profiles.validProfiles, [profile])
+    XCTAssertEqual(panels.activity.events.map(\.id), ["owner-event"])
+    XCTAssertEqual(panels.ports.snapshot.listeners.map(\.port), [43210])
+    guard case .available = panels.activity.ownerHealth else { return XCTFail("Missing owner health") }
+    panels.activity.setEventExpanded(true, id: "owner-event")
+
+    local.remoteServers.activateLocal()
+    history.cancel()
+    let updatedProfile = try SSHProfile(
+      id: profile.id, displayName: "Updated profile", address: profile.address,
+      createdAt: profile.createdAt, updatedAt: profile.updatedAt)
+    await transport.setPanelProfile(updatedProfile)
+    let selection = local.remoteServers.dispatchSwitcherAction(
+      .select(.init(serverID: remote.serverID, resourceID: "project")), confirmation: .none)
+    guard case .succeeded = selection else { return XCTFail("Could not return to the owner") }
+    XCTAssertEqual(panels.snippets.loadState, .idle)
+    XCTAssertEqual(panels.snippets.snippets.map(\.title), ["Owner snippet"])
+    XCTAssertEqual(panels.profiles.validProfiles, [profile])
+    XCTAssertEqual(panels.activity.events.map(\.id), ["owner-event"])
+    XCTAssertEqual(panels.activity.expandedEventIDs, ["owner-event"])
+    if case .available = panels.activity.ownerHealth {} else { XCTFail("Owner health was cleared") }
+    XCTAssertEqual(panels.ports.snapshot.listeners.map(\.port), [43210])
+    await panels.profiles.waitForPendingLoadForTesting()
+    XCTAssertEqual(panels.profiles.validProfiles, [updatedProfile])
+
+    local.remoteServers.activateLocal()
+    remote.suspend()
+    XCTAssertTrue(panels.snippets.snippets.isEmpty)
+    XCTAssertNil(panels.profiles.panelProjection)
+    XCTAssertTrue(panels.activity.events.isEmpty)
+    XCTAssertEqual(panels.activity.ownerHealth, .unknown)
+    XCTAssertEqual(panels.ports.snapshot.status, .unavailable)
+  }
+
+  func testSnippetListStaysVisibleDuringTransportRetry() async throws {
+    let transport = SessionPersistenceTransport(replies: [], snippetTitle: "Owner snippet")
+    let runtime = ServerSnippetsRuntime(
+      service: ServerSnippetsService(client: .init(transport: transport)))
+    defer { runtime.stopObserving() }
+    XCTAssertEqual(runtime.loadState, .loading)
+    runtime.refresh()
+    await transport.waitForSnippetObservation()
+    XCTAssertEqual(runtime.snippets.map(\.title), ["Owner snippet"])
+    await transport.failNextServerInfo(with: ServerServiceError.disconnected)
+    await transport.dropConnection()
+    for _ in 0..<200 {
+      if await transport.serverInfoFailures.isEmpty { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let pendingFailures = await transport.serverInfoFailures.count
+    XCTAssertEqual(pendingFailures, 0, "The observer should have started retrying")
+    XCTAssertEqual(runtime.loadState, .idle)
+    XCTAssertEqual(runtime.snippets.map(\.title), ["Owner snippet"])
+  }
+
+  func testSnippetListClearsWhenObservationDetectsNewEpoch() async throws {
+    let transport = SessionPersistenceTransport(replies: [], snippetTitle: "Old epoch snippet")
+    let runtime = ServerSnippetsRuntime(
+      service: ServerSnippetsService(client: .init(transport: transport)))
+    defer { runtime.stopObserving() }
+    runtime.refresh()
+    await transport.waitForSnippetObservation()
+    XCTAssertEqual(runtime.snippets.map(\.title), ["Old epoch snippet"])
+    await transport.replaceEpoch()
+    await transport.finishWait()
+    try await waitUntil { runtime.snippets.isEmpty }
+  }
+
   func testPaletteFindsWorkspacesAcrossMachinesAndSelectsTheRemoteWorkspace() async throws {
     let (local, mini, _) = try await localControlFixture()
     local.remoteServers.activateLocal()
