@@ -319,6 +319,27 @@ to move back.
   (ghostty-org/ghostty#14400's overscan API is "the first step"); once it
   has a renderer offset of its own, drop this patch and keep only the
   views' settling on top of upstream's.
+- `0023-smooth-scroll-presented.sh` — tells the host when the frame that
+  holds a smooth scroll has been handed to the layer. iOS system scrolling
+  moves the viewport from the scroll view's per-frame callback on the main
+  thread; the render thread draws the step and its completion handler
+  queues the present on the main queue, after the callback has returned
+  and UIKit has committed the frame, so the picture reached the glass one
+  refresh behind the scroll view's own content (34.0 ms against 25.7 on a
+  120 Hz iPhone). `ghostty_surface_smooth_scroll_by_tracked` is 0022's
+  `ghostty_surface_smooth_scroll_by` with a sequence number, written in
+  the critical section that moves the viewport
+  (`renderer.State.scroll_seq`); `updateFrame` reads it where it reads the
+  position, the frame drawn from that update carries it into Metal's
+  completion block, and the block records it after presenting
+  (`scroll_presented`, an atomic max).
+  `ghostty_surface_smooth_scroll_presented` compares the two without a
+  lock. The view waits on it inside the callback, so the present is queued
+  behind the callback and committed in the same run loop turn. Purely
+  additive, and nothing inside what 0022 inserts is edited: an anchored
+  edit recognises itself by finding its text intact, and `build.sh` runs
+  the whole stack again for every target. OpenGL has no completion
+  callback and is left alone.
 
 Dropped once upstream carried them: `0014-free-text-signature.patch`
 (`ghostty_surface_free_text` taking the surface, upstream `4803d58b`). A
@@ -338,9 +359,9 @@ upstream marker in `apply-patches.sh`, never an edit to the older one.
 
 ## Ibudo patches
 
-Ibudo carries two patches on top of upstream's stack.
+Ibudo carries five patches (0024–0028) on top of upstream's stack.
 
-`0023-host-configuration.patch` adds
+`0024-host-configuration.patch` adds
 `ghostty_string_s ghostty_config_host_configuration(ghostty_config_t)`.
 Call after `ghostty_config_finalize`; release the returned bytes with
 `ghostty_string_free`. Allocation failure returns an empty string.
@@ -355,7 +376,7 @@ process environment. Each cursor field is null, `"#rrggbb"`,
 `"cell-foreground"`, or `"cell-background"`. `scrollbackLimit` is Ghostty's
 `scrollback-limit-bytes` (the maximum integer when unlimited).
 
-`0024-hidden-render-targets.patch` keeps upstream's release of a hidden
+`0025-hidden-render-targets.patch` keeps upstream's release of a hidden
 surface's swap chain but never waits on GPU completion under `draw_mutex`:
 completion can block on a full surface mailbox, which the host stops draining
 while the surface is hidden or while the main thread waits on that lock. It
@@ -364,8 +385,22 @@ swap chain if they don't finish. It also skips draws while hidden, since AppKit
 can draw directly, and restores renderer visibility before the first resumed
 draw.
 
-Ibudo builds Ghostty `5ebe501a63425b13d9952e8c54682c046386e5af` (the
-libghostty-spm 2.2.2026111701 pin) with Zig 0.17.1 through
+`0026-surface-grid-padding.patch` adds
+`ghostty_surface_grid_padding(ghostty_surface_t, uint32_t*, uint32_t*)`, the
+configured horizontal and vertical padding in pixels, excluding balancing.
+
+`0027-suppress-file-export-paste.patch` adds
+`ghostty_surface_set_suppress_file_export_paste(ghostty_surface_t, bool)`.
+When set, bindings don't insert the paths of locally exported files into
+terminal input, because the shell may run on another machine.
+
+`0028-track-programmatic-paste.patch` adds
+`ghostty_surface_set_tracked_paste`. During one host clipboard invocation or
+its synchronous confirmation, the callback receives the complete encoded paste
+with its sequence number, in IO mailbox order.
+
+Ibudo builds Ghostty `4344d66ff2b8c9d865bc648d5ae4f96abed3757a` (the
+libghostty-spm 2.2.2026113001 pin) with Zig 0.17.1 through
 `just ghosttykit-build` (`scripts/build-ghosttykit.sh`). The script owns the
 disposable `.build/ghosttykit/ghostty` checkout and resets it before a rebuild.
 `just ghosttykit-verify-fresh` fails when the artifact is missing or older than
@@ -377,7 +412,7 @@ The generated arm64 framework lives at `BinaryTarget/GhosttyKit.xcframework`.
 Its presence selects the local SwiftPM binary and enables
 `GHOSTTY_HOST_CONFIGURATION` for GhosttyTerminal and its tests. Without that
 artifact, the manifest retains the published remote binary, which lacks
-0023 and 0024; the `IbudoServerLab` build fails in that case. Remove the local
+0024–0028; the `IbudoServerLab` build fails in that case. Remove the local
 framework to return to the remote binary.
 
 The native build uses Zig's LLVM archiver to combine static libraries. Apple's

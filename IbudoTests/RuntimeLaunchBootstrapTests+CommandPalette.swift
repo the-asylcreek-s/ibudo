@@ -389,7 +389,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("NeedleFile")
-    _ = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
+    _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let nvimRow = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
 
@@ -409,7 +409,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(closed, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("NeedleFile")
-    _ = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
+    _ = await settleCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.openActionList()
     let actionTitles = runtime.commandPaletteController.actionListRenderModel?.rows.map(\.title)

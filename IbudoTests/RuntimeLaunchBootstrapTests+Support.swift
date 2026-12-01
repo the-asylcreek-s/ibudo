@@ -516,6 +516,17 @@ actor PendingFileSnapshotPaletteSearch {
   }
 }
 
+/// Settles the reconcile scheduled by an earlier selection or cwd change before waiting; otherwise
+/// the previous root's published records satisfy the poll while the retargeted root re-indexes.
+@MainActor
+func settleCommandPaletteFileSearchSnapshot(
+  runtime: IbudoRuntime,
+  tabID: WorkspaceTabID
+) async -> FileSearchRuntimeSnapshot? {
+  await runtime.reconcileFileTreeRuntimes()
+  return await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: tabID)
+}
+
 @MainActor
 func waitForCommandPaletteFileSearchSnapshot(
   runtime: IbudoRuntime,

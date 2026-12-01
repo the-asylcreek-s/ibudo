@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Ghostty 5ebe501a (the libghostty-spm 2.2.2026111701 pin) with the vendor patches into vendor/libghostty-spm/BinaryTarget.
+# Builds Ghostty 4344d66f (the libghostty-spm 2.2.2026113001 pin) with the vendor patches into vendor/libghostty-spm/BinaryTarget.
 #   build-ghosttykit.sh          build (skipped when the artifact matches its inputs)
 #   build-ghosttykit.sh --check  fail unless the local artifact matches its inputs
 set -euo pipefail
@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/.build/ghosttykit"
 SOURCE="$BUILD/ghostty"
 VENDOR="$ROOT/vendor/libghostty-spm"
-REV=5ebe501a63425b13d9952e8c54682c046386e5af
+REV=4344d66ff2b8c9d865bc648d5ae4f96abed3757a
 ARTIFACT="$VENDOR/BinaryTarget/GhosttyKit.xcframework"
 STAMP="$VENDOR/BinaryTarget/GhosttyKit.fingerprint"
 MODE="${1:-build}"
@@ -22,7 +22,7 @@ if [[ -d "$ARTIFACT" && "$(cat "$STAMP" 2>/dev/null)" == "$FINGERPRINT" ]]; then
   exit 0
 fi
 if [[ "$MODE" == --check ]]; then
-  echo "The local GhosttyKit (vendor patches 0023 and 0024) is missing or stale. Run just ghosttykit-build." >&2
+  echo "The local GhosttyKit (Ibudo patches 0024–0028) is missing or stale. Run just ghosttykit-build." >&2
   exit 1
 fi
 
@@ -32,6 +32,13 @@ xcrun metal --version >/dev/null 2>&1 || {
 }
 ZIG="$("$ROOT/scripts/zig-toolchain.sh")"
 mkdir -p "$BUILD" "$VENDOR/BinaryTarget"
+# Concurrent builds share the checkout below and wipe each other's tree.
+LOCK="$BUILD/build.lock"
+mkdir "$LOCK" 2>/dev/null || {
+  echo "Another GhosttyKit build is running in this checkout. If none is, remove $LOCK." >&2
+  exit 1
+}
+trap 'rmdir "$LOCK"' EXIT
 # The pinned commit hash verifies the fetched tree. Later patches overlap earlier
 # contexts, so each rebuild starts from it; this checkout is owned by this script.
 if [[ ! -d "$SOURCE/.git" ]]; then

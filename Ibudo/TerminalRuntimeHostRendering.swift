@@ -87,6 +87,19 @@ final class TerminalHostRepairCoordinator {
     container(for: paneContentID)?.repairHost()
   }
 
+  /// A copy SwiftUI mounts mid-update can take the terminal and then leave the window still
+  /// holding it. Give the terminal back to a container for the same pane that's still on screen.
+  func scheduleHandBack(from leaving: TerminalHostContainerView) {
+    let paneContentID = leaving.currentPaneContentID
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      pruneContainers()
+      containers.compactMap(\.value)
+        .first { $0 !== leaving && $0.window != nil && $0.currentPaneContentID == paneContentID }?
+        .repairHost()
+    }
+  }
+
   private func container(for paneContentID: PaneContentID) -> TerminalHostContainerView? {
     let matches = containers.compactMap(\.value).filter { $0.currentPaneContentID == paneContentID }
     return matches.first(where: { $0.window != nil }) ?? matches.first
@@ -235,6 +248,8 @@ final class TerminalHostContainerView: NSView, SplitDividerResizeObserver {
     logHost("window")
     if window != nil {
       ensureHostedViewAttached(takingOwnership: true)
+    } else if hostedViewIsAttached {
+      repairCoordinator.scheduleHandBack(from: self)
     }
     routeResizeIfNeeded()
     routeRenderingVisibility()

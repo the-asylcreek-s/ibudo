@@ -66,10 +66,20 @@
             )
         }
 
-        func beginTouchSelection(at point: CGPoint, selectAll: Bool, selectLine: Bool = false) {
+        func beginTouchSelection(
+            at point: CGPoint,
+            selectAll: Bool,
+            selectLine: Bool = false,
+            fromLongPress: Bool = false,
+        ) {
             guard usesInlineTextSelection, window != nil, let surface, let grid = touchSelectionGrid() else { return }
-            stopMomentumScrolling()
-            let cell = grid.cell(at: point, viewportOffset: touchViewportOffset)
+            stopMomentumScrolling(settle: .none)
+            let point = settleScrollNow(keeping: point)
+            // A settle that went on to the next row has moved the engine;
+            // the scrollbar report that says so arrives a frame later.
+            let viewportOffset = surface.smoothScrollPosition().flatMap { $0.isAvailable ? $0.row : nil }
+                ?? touchViewportOffset
+            let cell = grid.cell(at: point, viewportOffset: viewportOffset)
             let total = max(grid.rows, Int(core.bridge.scrollbar?.total ?? UInt64(grid.rows)))
             let range: ClosedRange<Int>
             if selectAll {
@@ -84,8 +94,12 @@
                    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
                     range = word
+                } else if fromLongPress {
+                    dismissTouchSelection(restoringViewport: false)
+                    presentTouchMenu(at: point)
+                    return
                 } else {
-                    let visibleRows = touchViewportOffset ..< min(total, touchViewportOffset + grid.rows)
+                    let visibleRows = viewportOffset ..< min(total, viewportOffset + grid.rows)
                     guard let row = surface.nearestTextRow(
                         to: cell / grid.columns, in: visibleRows, columns: grid.columns,
                     ), let textCells = surface.textCells(inRow: row, columns: grid.columns) else { return }
@@ -98,8 +112,8 @@
             // A new selection over the old one's scrolled viewport still
             // belongs to the place the first one started from.
             let viewportBefore = touchSelection.autoscrolledOffset == nil
-                ? currentTouchViewport(rows: grid.rows)
-                : touchSelection.viewportBeforeSelection ?? currentTouchViewport(rows: grid.rows)
+                ? currentTouchViewport(rows: grid.rows, offset: viewportOffset)
+                : touchSelection.viewportBeforeSelection ?? currentTouchViewport(rows: grid.rows, offset: viewportOffset)
             let autoscrolled = touchSelection.autoscrolledOffset
             dismissTouchSelection(restoringViewport: false)
             touchSelection.viewportBeforeSelection = viewportBefore
@@ -111,15 +125,20 @@
             touchSelection.grid = grid
             touchSelection.surface = surface
             touchSelection.text = text
-            touchSelection.pivot = surface.glyphCells(at: range.lowerBound, columns: grid.columns)
+            touchSelection.pivot = fromLongPress ? range : surface.glyphCells(at: range.lowerBound, columns: grid.columns)
             touchSelection.selectsRows = selectLine
             touchSelection.menuPoint = point
             let overlay = TerminalTouchSelectionOverlay(frame: bounds)
             overlay.onDrag = { [weak self] endpoint, gesture in self?.dragTouchSelection(endpoint, gesture: gesture) }
             touchSelection.overlay = overlay
             addSubview(overlay)
-            overlay.update(grid: grid, range: range, offset: touchViewportOffset, textCells: touchSelectionTextCells)
-            presentTouchSelectionMenu(at: point)
+            overlay.update(grid: grid, range: range, offset: viewportOffset, textCells: touchSelectionTextCells)
+            if fromLongPress {
+                touchSelection.endpoint = .end
+                beginTouchSelectionLoupe(at: point, from: nil)
+            } else {
+                presentTouchSelectionMenu(at: point)
+            }
         }
 
         /// Takes the selection down. With `restoringViewport`, a viewport a
@@ -161,8 +180,7 @@
             }
         }
 
-        private func currentTouchViewport(rows: Int) -> (offset: Int, atBottom: Bool) {
-            let offset = touchViewportOffset
+        private func currentTouchViewport(rows: Int, offset: Int) -> (offset: Int, atBottom: Bool) {
             let total = Int(core.bridge.scrollbar?.total ?? UInt64(rows))
             return (offset, offset + rows >= total)
         }

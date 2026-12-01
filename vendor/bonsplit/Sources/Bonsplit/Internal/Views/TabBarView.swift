@@ -293,7 +293,10 @@ struct TabBarView: View {
       },
       onContextAction: { action in
         controller.requestTabContextAction(action, for: TabID(id: tab.id), inPane: pane.id)
-      }
+      },
+      dragTransfer: TabTransferData(tab: tab, sourcePaneId: pane.id.id),
+      onDragBegan: { beginTabDrag(tab) },
+      onDragEnded: { endTabDrag() }
     )
     .background(
       GeometryReader { geometry in
@@ -305,11 +308,6 @@ struct TabBarView: View {
         )
       }
     )
-    .onDrag {
-      createItemProvider(for: tab)
-    } preview: {
-      TabDragPreview(tab: tab, appearance: appearance)
-    }
     .onDrop(
       of: [.tabTransfer],
       delegate: TabDropDelegate(
@@ -358,12 +356,10 @@ struct TabBarView: View {
     )
   }
 
-  // MARK: - Item Provider
+  // MARK: - Tab Drag State
 
-  private func createItemProvider(for tab: TabItem) -> NSItemProvider {
-    #if DEBUG
-      NSLog("[Bonsplit Drag] createItemProvider for tab: \(tab.title)")
-    #endif
+  /// Called by the tab's `TabDragHandle` when its `NSDraggingSession` starts.
+  private func beginTabDrag(_ tab: TabItem) {
     #if DEBUG
       dlog(
         "tab.dragStart pane=\(pane.id.id.uuidString.prefix(5)) tab=\(tab.id.uuidString.prefix(5)) title=\"\(tab.title)\""
@@ -379,55 +375,20 @@ struct TabBarView: View {
     splitViewController.dragSourcePaneId = pane.id
     splitViewController.activeDragTab = tab
     splitViewController.activeDragSourcePaneId = pane.id
+  }
 
-    // Install a one-shot mouse-up monitor to clear stale drag state if the drag is
-    // cancelled (dropped outside any valid target). SwiftUI's onDrag doesn't provide
-    // a drag-cancelled callback, so performDrop never fires and draggingTab stays set,
-    // which disables hit testing on all content views.
-    let controller = splitViewController
-    let dragGen = controller.dragGeneration
-    var monitorRef: Any?
-    monitorRef = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { event in
-      // One-shot: remove ourselves, then clean up stale drag state.
-      if let m = monitorRef {
-        NSEvent.removeMonitor(m)
-        monitorRef = nil
-      }
-      // Use async to avoid mutating @Observable state during event dispatch.
-      DispatchQueue.main.async {
-        guard controller.dragGeneration == dragGen else { return }
-        if controller.draggingTab != nil || controller.activeDragTab != nil {
-          #if DEBUG
-            dlog("tab.dragCancel (stale draggingTab cleared)")
-          #endif
-          controller.draggingTab = nil
-          controller.dragSourcePaneId = nil
-          controller.activeDragTab = nil
-          controller.activeDragSourcePaneId = nil
-        }
-      }
-      return event
-    }
-
-    let transfer = TabTransferData(tab: tab, sourcePaneId: pane.id.id)
-    if let data = try? JSONEncoder().encode(transfer) {
-      let provider = NSItemProvider()
-      provider.registerDataRepresentation(
-        forTypeIdentifier: UTType.tabTransfer.identifier,
-        visibility: .ownProcess
-      ) { completion in
-        completion(data, nil)
-        return nil
-      }
-      #if DEBUG
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
-          let types = NSPasteboard(name: .drag).types?.map(\.rawValue).joined(separator: ",") ?? "-"
-          dlog("tab.dragPasteboard types=\(types)")
-        }
-      #endif
-      return provider
-    }
-    return NSItemProvider()
+  /// Called when the drag session ends, whether it dropped, was cancelled, or landed nowhere.
+  /// A successful drop has already cleared this state; clearing again is harmless.
+  private func endTabDrag() {
+    #if DEBUG
+      dlog("tab.dragEnd pane=\(pane.id.id.uuidString.prefix(5))")
+    #endif
+    splitViewController.draggingTab = nil
+    splitViewController.dragSourcePaneId = nil
+    splitViewController.activeDragTab = nil
+    splitViewController.activeDragSourcePaneId = nil
+    dropTargetIndex = nil
+    dropLifecycle = .idle
   }
 
   private func tabControlShortcutDigit(for index: Int, tabCount: Int) -> Int? {
@@ -747,24 +708,40 @@ private struct TabBarDragAndHoverView: NSViewRepresentable {
     }
 
     override func mouseDown(with event: NSEvent) {
-      guard isMinimalMode, let window else {
+      guard let window, isMinimalMode || window.isTitlebarRow(event) else {
         super.mouseDown(with: event)
         return
       }
       if event.clickCount >= 2 {
-        let action =
-          UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[
-            "AppleActionOnDoubleClick"] as? String
-        switch action {
-        case "Minimize": window.miniaturize(nil)
-        default: window.zoom(nil)
-        }
+        window.performTitlebarDoubleClickAction()
         return
       }
       let wasMovable = window.isMovable
       window.isMovable = true
       window.performDrag(with: event)
       window.isMovable = wasMovable
+    }
+  }
+}
+
+extension NSWindow {
+  /// Whether the event landed in the titlebar row, above the content layout area.
+  ///
+  /// Tabs own their presses through `TabDragHandle`, so empty tab-bar space in that row has to
+  /// start the window drag itself.
+  fileprivate func isTitlebarRow(_ event: NSEvent) -> Bool {
+    event.locationInWindow.y > contentLayoutRect.maxY
+  }
+
+  /// Applies the system "double-click a window's title bar" setting.
+  fileprivate func performTitlebarDoubleClickAction() {
+    let action =
+      UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[
+        "AppleActionOnDoubleClick"] as? String
+    switch action {
+    case "Minimize": miniaturize(nil)
+    case "None": break
+    default: zoom(nil)
     }
   }
 }
@@ -802,14 +779,10 @@ private struct TabBarDragZoneView: NSViewRepresentable {
       }
 
       if event.clickCount >= 2 {
-        if UserDefaults.standard.string(forKey: "workspacePresentationMode") == "minimal" {
-          let action =
-            UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[
-              "AppleActionOnDoubleClick"] as? String
-          switch action {
-          case "Minimize": window.miniaturize(nil)
-          default: window.zoom(nil)
-          }
+        if UserDefaults.standard.string(forKey: "workspacePresentationMode") == "minimal"
+          || window.isTitlebarRow(event)
+        {
+          window.performTitlebarDoubleClickAction()
           return
         } else {
           if onDoubleClick?() == true {
@@ -818,7 +791,9 @@ private struct TabBarDragZoneView: NSViewRepresentable {
         }
       }
 
-      if UserDefaults.standard.string(forKey: "workspacePresentationMode") == "minimal" {
+      if UserDefaults.standard.string(forKey: "workspacePresentationMode") == "minimal"
+        || window.isTitlebarRow(event)
+      {
         let wasMovable = window.isMovable
         window.isMovable = true
         window.performDrag(with: event)
