@@ -805,7 +805,9 @@ final class LocalServerTerminalSession {
     }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
-    feed(queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory))
+    feed(
+      queryFilter.receive(data, reportWorkingDirectory: onForwardedWorkingDirectory),
+      isSnapshot: type == "snapshot")
     if type == "snapshot" {
       if !receivedSnapshot, !serverConnection.isLocal {
         forwardedDeadline = ContinuousClock.now + Self.forwardedReplyTimeout
@@ -826,11 +828,14 @@ final class LocalServerTerminalSession {
     }
   }
 
-  private func feed(_ data: Data) {
+  /// One write per server message keeps a redraw from being drawn half-done. A full app mailbox
+  /// parks the session's output queue, not the main thread, until the wakeup tick drains it.
+  private func feed(_ data: Data, isSnapshot: Bool = false) {
     guard surfaceAttached else { return }
-    // One call is one parse under the terminal lock, so a snapshot's reset never draws before its cells.
-    // Parsing runs on the session's output queue; a full app mailbox parks that queue until the
-    // wakeup-driven main tick drains it, so the main thread never blocks here.
-    memory.receive(data)
+    if isSnapshot {
+      memory.receiveReplay(data)
+    } else {
+      memory.receive(data)
+    }
   }
 }

@@ -136,7 +136,7 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	// Synchronized output keeps the viewer from drawing the reset before the cells arrive.
 	prefix := append([]byte("\x1bc\x1b[?2026h"), e.cursorSequence()...)
 	// When the program holds frames itself, the formatter re-emits mode 2026 and the
-	// program's own reset ends the hold.
+	// program's own ?2026l ends the hold.
 	var syncEnd []byte
 	if !e.synchronizedOutput() {
 		syncEnd = []byte("\x1b[?2026l")
