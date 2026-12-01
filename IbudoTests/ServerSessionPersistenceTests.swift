@@ -572,7 +572,6 @@ actor SessionPersistenceTransport: ServerServiceTransport {
   private var pausedPage: CheckedContinuation<Void, Never>?
   private var publishOwnWrite = false
   private(set) var sharedCommitCount = 0
-  private var sharedExitActivity: [[String: Any]] = []
   private var holdsSharedReplaces = false
 
   func holdSharedReplaces() { holdsSharedReplaces = true }
@@ -813,7 +812,6 @@ actor SessionPersistenceTransport: ServerServiceTransport {
           let committed = "shared-\(revision + 1)"
           reply = .mutation(committed)
           sharedCommitCount += 1
-          sharedExitActivity += body["exitActivity"] as? [[String: Any]] ?? []
           publishLayout(.layout(committed, snapshot, resetCounter: counter, terminalMetadata: metadata))
         } else {
           reply = .conflict
@@ -826,14 +824,6 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         publishLayout(.layout(committed, snapshot, resetCounter: 0))
       }
       exchange.output = try reply.encoded()
-      if case .layout = reply {
-        var read = try XCTUnwrap(JSONSerialization.jsonObject(with: exchange.output) as? [String: Any])
-        read["exitActivityCursor"] = sharedExitActivity.count
-        if let after = body["afterExitActivity"] as? Int {
-          read["exitActivity"] = Array(sharedExitActivity.dropFirst(after))
-        }
-        exchange.output = try JSONSerialization.data(withJSONObject: read)
-      }
       exchange.failure = reply.error
       exchange.state = "completed"
       exchange.revision = revision

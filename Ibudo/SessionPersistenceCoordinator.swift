@@ -620,7 +620,7 @@ final class SessionPersistenceCoordinator {
       perform()
       return
     }
-    let activity = TerminalExitActivity(isForwarded: serverSessionPersistence.isForwarded)
+    let activity = TerminalExitActivity()
     let retry = ServerSessionPersistence.Retry(
       prepare: {},
       shouldPerform: { rows, _ in
@@ -789,7 +789,7 @@ final class SessionPersistenceCoordinator {
   ) -> Bool {
     let startedAt = Date()
     if let serverSessionPersistence {
-      return serverSessionPersistence.enqueue(snapshot, retry: retry, exitActivity: terminalExit?.activity) { [weak self] result in
+      return serverSessionPersistence.enqueue(snapshot, retry: retry) { [weak self] result in
         switch result {
         case .success:
           self?.traceWriteSuccess(reason: reason, snapshot: snapshot, startedAt: startedAt)

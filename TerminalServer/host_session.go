@@ -127,13 +127,11 @@ func (h *hostServices) sessionRevision(generation string, snapshot sessionSnapsh
 }
 
 type sessionReadResult struct {
-	SessionRevision    string                      `json:"sessionRevision"`
-	Snapshot           sessionSnapshot             `json:"snapshot"`
-	ResetTerminals     []string                    `json:"resetTerminals"`
-	Lineage            *sessionLineage             `json:"lineage,omitempty"`
-	TerminalMetadata   map[string]terminalMetadata `json:"terminalMetadata,omitempty"`
-	ExitActivityCursor *uint64                     `json:"exitActivityCursor,omitempty"`
-	ExitActivity       []hostActivityRecord        `json:"exitActivity,omitempty"`
+	SessionRevision  string                      `json:"sessionRevision"`
+	Snapshot         sessionSnapshot             `json:"snapshot"`
+	ResetTerminals   []string                    `json:"resetTerminals"`
+	Lineage          *sessionLineage             `json:"lineage,omitempty"`
+	TerminalMetadata map[string]terminalMetadata `json:"terminalMetadata,omitempty"`
 }
 
 type sessionLineage struct {
@@ -142,8 +140,7 @@ type sessionLineage struct {
 }
 
 type sessionReadRequest struct {
-	IncludeLineage    bool    `json:"includeLineage"`
-	AfterExitActivity *uint64 `json:"afterExitActivity,omitempty"`
+	IncludeLineage bool `json:"includeLineage"`
 }
 
 func decodeSessionRequest[T any](input io.Reader) *T {
@@ -244,20 +241,6 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 				return err
 			}
 			result := sessionReadResult{SessionRevision: token, Snapshot: snapshot, ResetTerminals: keys}
-			if directOwnerGUI(ctx) {
-				counter := h.sessionCounter
-				result.ExitActivityCursor = &counter
-				if read.AfterExitActivity != nil && *read.AfterExitActivity <= counter {
-					// The next read acknowledges records from the previous response.
-					for len(h.sessionExitActivity) > 0 && h.sessionExitActivity[0].revision <= *read.AfterExitActivity {
-						h.sessionExitActivity[0] = committedExitActivity{}
-						h.sessionExitActivity = h.sessionExitActivity[1:]
-					}
-					for _, exit := range h.sessionExitActivity {
-						result.ExitActivity = append(result.ExitActivity, exit.records...)
-					}
-				}
-			}
 			if len(metadata) != 0 {
 				result.TerminalMetadata = make(map[string]terminalMetadata)
 				for _, pane := range snapshot.PaneTabs {
@@ -294,9 +277,6 @@ func (h *hostServices) writeSessionOperation(ctx context.Context, method string,
 		if h.owner != nil {
 			switch {
 			case replacement != nil:
-				if records := h.owner.committedExitRecords(snapshot, replacement.Snapshot, replacement.ExitActivity); len(records) > 0 {
-					h.sessionExitActivity = append(h.sessionExitActivity, committedExitActivity{h.sessionCounter + 1, records})
-				}
 				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, replacement.Snapshot.PaneTabs)
 			case reset != nil:
 				removedSSH = h.owner.retireRemovedSSHBindingsLocked(snapshot.PaneTabs, nil)

@@ -156,8 +156,7 @@ extension ForwardedPaneOwnershipTests {
     let localAdapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let database = try StorageTestFixture.migratedDatabase()
     let exitActivity = ActivityEventStore(database: database)
-    let viewerActivity = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
-    let graph = try makeGraph(loaded, adapter: forwardedAdapter)
+    let graph = try makeGraph(loaded, adapter: forwardedAdapter, managedSSHExitActivity: exitActivity)
     defer { graph.retire() }
     graph.isDisplayed = true
     _ = graph.selectedSurface()
@@ -235,17 +234,9 @@ extension ForwardedPaneOwnershipTests {
       localAdapter.emitProcessExit(pane.id, status: .exited(code: earlyExit))
       XCTAssertEqual(contexts().count, 2)
       if earlyExit == 0 {
-        if checkExitActivity {
-          local.terminalRuntimeBootstrap.managedSSHRuntime?.cancelPreparations()
-        }
         try await verifyCleanManagedSSHExit(
           pane: pane.id, owner: owner, session: session, local: local, writer: writer, graph: graph,
           activity: exitActivity, conflict: conflictOnExit, checkActivity: checkExitActivity)
-        if checkExitActivity {
-          XCTAssertFalse(try viewerActivity.recent(limit: 30).contains {
-            $0.draft.eventType.hasPrefix("terminal.process_exit.")
-          })
-        }
         forwardedAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
         localAdapter.emitProcessExit(pane.id, status: .exited(code: 0))
         let saved = await owner.layout.sharedCommitCount
@@ -341,8 +332,8 @@ extension ForwardedPaneOwnershipTests {
     await owner.publishSSH(state: "disconnected", milestones: [], exitCode: 0)
     if conflict || checkActivity {
       do {
-        try await wait("apps submit their exit drafts") {
-          await owner.layout.submissions.filter { $0.method == "replace" }.count == (conflict ? 3 : 2)
+        try await wait("both apps submit their exit drafts") {
+          await owner.layout.submissions.filter { $0.method == "replace" }.count == 3
         }
         if checkActivity { XCTAssertEqual(try outcomes(), []) }
         if conflict {

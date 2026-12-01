@@ -65,16 +65,10 @@ public struct ServerSessionService: Sendable {
     }
   }
 
-  public func read(
-    afterExitActivity: UInt64? = nil, exitActivityEpoch: String? = nil
-  ) async throws -> ServerServiceResult<ReadResult> {
+  public func read() async throws -> ServerServiceResult<ReadResult> {
     let result = try await withExchange { exchange in
       try await exchange.execute(
-        "read", payload: Read(
-          includeLineage: supportsLiveLayout ? true : nil,
-          afterExitActivity: afterExitActivity.map {
-            exitActivityEpoch == nil || exitActivityEpoch == exchange.identity.epoch ? $0 : 0
-          }),
+        "read", payload: Read(includeLineage: supportsLiveLayout ? true : nil),
         mutation: false, returning: ReadResult.self)
     }
     guard !supportsLiveLayout || result.value.lineage != nil else {
@@ -84,20 +78,12 @@ public struct ServerSessionService: Sendable {
   }
 
   public func replace(
-    _ snapshot: ServerSessionSnapshot, expectedRevision: String, removedTerminalIDs: [String]? = nil,
-    exitActivity: [ActivityEventDraft] = []
+    _ snapshot: ServerSessionSnapshot, expectedRevision: String, removedTerminalIDs: [String]? = nil
   ) async throws -> MutationResult {
-    let redactor = ActivityEventRedactor()
-    let records = exitActivity.compactMap { draft -> ServerActivityRecord? in
-      guard let draft = try? redactor.sanitize(draft),
-        let metadata = try? ServerActivityRecord.Metadata(draft.metadata, byteLimit: redactor.limits.metadataJSONBytes)
-      else { return nil }
-      return ServerActivityRecord(draft: draft, metadata: metadata)
-    }
-    return try await mutate(
+    try await mutate(
       "replace", request: Replace(
         expectedSessionRevision: expectedRevision, snapshot: snapshot,
-        removedTerminalIDs: removedTerminalIDs, exitActivity: records.isEmpty ? nil : records),
+        removedTerminalIDs: removedTerminalIDs),
       returning: MutationResult.self)
   }
 
@@ -154,12 +140,6 @@ public struct ServerSessionService: Sendable {
     public let resetTerminals: [String]
     public let lineage: Lineage?
     public let terminalMetadata: [String: TerminalMetadata]?
-    public let exitActivityCursor: UInt64?
-    private let exitActivity: [ServerActivityRecord]?
-
-    public var committedExitActivity: [ActivityEventDraft] {
-      exitActivity?.compactMap { try? $0.record().draft } ?? []
-    }
   }
 
   public struct Lineage: Decodable, Equatable, Sendable {
@@ -178,15 +158,11 @@ public struct ServerSessionService: Sendable {
   }
 
   private struct Empty: Codable, Sendable {}
-  private struct Read: Encodable, Sendable {
-    let includeLineage: Bool?
-    let afterExitActivity: UInt64?
-  }
+  private struct Read: Encodable, Sendable { let includeLineage: Bool? }
   private struct Replace: Encodable, Sendable {
     let expectedSessionRevision: String
     let snapshot: ServerSessionSnapshot
     let removedTerminalIDs: [String]?
-    let exitActivity: [ServerActivityRecord]?
   }
   private struct Reset: Encodable, Sendable {
     let expectedSessionRevision: String

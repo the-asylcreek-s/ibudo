@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,8 +97,7 @@ type hostServices struct {
 	domainRevisions    map[hostChangeDomain]uint64
 	changed            chan struct{}
 
-	sessionExitActivity       []committedExitActivity // guarded by sessionMu
-	sshLedgerReconcilePending bool                    // guarded by sessionMu after startup
+	sshLedgerReconcilePending bool // guarded by sessionMu after startup
 	remoteServers             *remoteServers
 }
 
@@ -338,12 +336,8 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		response.Revision = revision
 	case "session.exchange.begin", "session.exchange.append", "session.exchange.submit", "session.exchange.status", "session.exchange.page", "session.exchange.release":
 		var code, detail string
-		direct := directOwnerGUI(ctx)
-		result, code, detail = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, direct,
-			[]string{"read", "replace", "reset", "acknowledgeReset"}, func(ctx context.Context, method string, input io.Reader, output io.Writer, id string) (uint64, string) {
-				ctx = context.WithValue(ctx, hostPeerKey{}, hostPeerAuthorization{directOwnerGUI: direct})
-				return h.writeSessionOperation(ctx, method, input, output, id)
-			})
+		result, code, detail = h.sessions.execute(strings.TrimPrefix(req.Method, "session.exchange."), req.Payload, directOwnerGUI(ctx),
+			[]string{"read", "replace", "reset", "acknowledgeReset"}, h.writeSessionOperation)
 		if code != "" {
 			return fail(code, invalidRequestMessage("Session exchange: ", code, detail))
 		}
