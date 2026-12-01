@@ -13,7 +13,7 @@ APP="$BUILD/IbudoTerminalServer.app"
 BINARY="$APP/Contents/MacOS/terminal-server"
 DEBUG_BINARY="$APP/Contents/MacOS/terminal-server-debug"
 HOST_HELPER="$APP/Contents/Resources/host-tool-helper"
-REV=108cacb17ed8990840cd14abfce43d8ed8503ca1 # libghostty-vt 1.0.1
+REV=573c4a21e02311ae87844af26b6a7a179f82858e # libghostty-vt 1.0.2
 MODE="${1:-build}"
 case "$MODE" in build|--check) [[ $# -le 1 ]] ;; go) ;; *) echo "Usage: $0 [--check | go <args>]" >&2; exit 2 ;; esac
 
@@ -57,7 +57,7 @@ fi
 mkdir -p "$BUILD"
 VT_FINGERPRINT="$(vt_fingerprint)"
 if [[ ! -f "$BUILD/vt/lib/libghostty-vt.dylib" || "$(cat "$BUILD/vt.fingerprint" 2>/dev/null)" != "$VT_FINGERPRINT" ]]; then
-  ZIG="$("$ROOT/scripts/zig-toolchain.sh" 0.17.0)"
+  ZIG="$("$ROOT/scripts/zig-toolchain.sh" 0.17.1)"
   # The pinned commit hash verifies the fetched tree; patches always start from it.
   if [[ ! -d "$SOURCE/.git" ]]; then
     git init -q "$SOURCE"
