@@ -767,13 +767,17 @@ actor SessionPersistenceTransport: ServerServiceTransport {
         snippetTitle = title
         snippetWrites.append(title)
       }
-      let title = try XCTUnwrap(snippetTitle)
-      let snippet = ["id": "same-snippet", "title": title, "body": "body",
-                     "createdAt": "2026-11-23T00:00:00Z", "updatedAt": "2026-11-23T00:00:00Z"]
-      if exchange.method == "list" {
-        exchange.output = try JSONSerialization.data(withJSONObject: snippet) + Data([10])
+      if exchange.method == "list", snippetTitle == nil {
+        exchange.output = Data()
       } else {
-        exchange.output = try JSONSerialization.data(withJSONObject: ["snippet": snippet, "deleted": false])
+        let title = try XCTUnwrap(snippetTitle)
+        let snippet = ["id": "same-snippet", "title": title, "body": "body",
+                       "createdAt": "2026-11-23T00:00:00Z", "updatedAt": "2026-11-23T00:00:00Z"]
+        if exchange.method == "list" {
+          exchange.output = try JSONSerialization.data(withJSONObject: snippet) + Data([10])
+        } else {
+          exchange.output = try JSONSerialization.data(withJSONObject: ["snippet": snippet, "deleted": false])
+        }
       }
       exchange.state = "completed"
       exchange.revision = revision
