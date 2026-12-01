@@ -279,6 +279,42 @@ func TestSSHReconnectReplacesOnlyObservedDownGeneration(t *testing.T) {
 	}
 }
 
+func TestSSHReconnectKeepsCleanExit(t *testing.T) {
+	h := nativeSSHHost(t)
+	s := testServer(t)
+	s.host, h.owner = h, s
+	created, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create",
+		json.RawMessage(`{"draft":{"displayName":"test","address":"example.invalid","proxyCommand":"exec /bin/sleep 60"}}`))
+	if code != "" {
+		t.Fatal(code)
+	}
+	profile := created.(sshProfileMutationResult).Profile
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.PaneID = "clean-exit"
+	snapshot.Resource.Owner = h.identity
+	snapshot.Resource.ProfileID = profile.ID
+	codeZero := 0
+	snapshot.State, snapshot.ExitCode = sshDisconnected, &codeZero
+	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: {snapshot: snapshot}}
+	seedSSHPane(t, h, snapshot.PaneID, profile.ID)
+	payload, _ := json.Marshal(map[string]string{
+		"paneID": snapshot.PaneID, "profileID": profile.ID, "expectedGeneration": snapshot.Resource.Generation,
+	})
+	value, code := h.executeSSHConnections(context.Background(), "ssh.reconnect", payload)
+	if code != "" {
+		t.Fatal(code)
+	}
+	got := value.(sshConnectionSnapshot)
+	if got.Resource != snapshot.Resource || got.State != sshDisconnected {
+		t.Fatalf("clean exit was replaced: %+v", got)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.sshConnections) != 1 || len(s.terminals) != 0 || snapshot.Closed {
+		t.Fatal("reconnect started a replacement for the clean exit")
+	}
+}
+
 func TestSSHStartupMigratesAndPrunesLedger(t *testing.T) {
 	s, _, _ := sessionCleanupFixture(t)
 	bound := testSSHConnectionSnapshot()

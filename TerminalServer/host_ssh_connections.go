@@ -248,7 +248,7 @@ func (h *hostServices) connectSSHRequest(ctx context.Context, request sshConnect
 		}
 		if len(request.ExpectedGeneration) == 0 ||
 			current.snapshot.Resource.Generation != request.generation ||
-			!current.snapshot.isDown() {
+			!current.snapshot.isDown() || current.snapshot.exitedCleanly() {
 			return *current.snapshot, ""
 		}
 	} else if request.generation != "" {

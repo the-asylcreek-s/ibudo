@@ -58,6 +58,10 @@ func (snapshot sshConnectionSnapshot) isDown() bool {
 	return snapshot.State == sshFailed || snapshot.State == sshLost || snapshot.State == sshDisconnected
 }
 
+func (snapshot sshConnectionSnapshot) exitedCleanly() bool {
+	return snapshot.State == sshDisconnected && snapshot.ExitCode != nil && *snapshot.ExitCode == 0
+}
+
 // Mutable connection state belongs to server.mu, like terminal registration.
 // A viewer owns neither the lifetime context nor the private master directory.
 type sshConnection struct {
