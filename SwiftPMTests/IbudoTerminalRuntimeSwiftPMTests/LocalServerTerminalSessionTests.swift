@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import GhosttyTerminal
 import IbudoCore
 import Testing
 
+@testable import GhosttyTerminal
 @testable import IbudoTerminalRuntime
 
 @MainActor
@@ -109,6 +109,44 @@ struct LocalServerTerminalSessionTests {
     // No surface is attached, so these bytes stay queued as an unparsed backlog.
     session.receive(Data(#"{"type":"output","sequence":12,"data":"eA=="}"#.utf8))
     #expect(try await resizeFrame(to: 50)?.outputSequence == nil)
+  }
+
+  @Test(requiresPatchedGhosttyKit, .timeLimit(.minutes(1)))
+  func resizeReportsTheSequenceParsedWhenTheSurfaceResizedNotWhenTheMainActorRuns() async throws {
+    let peer = try ForwardedPeer()
+    let controller = TerminalController()
+    let session = LocalServerTerminalSession(
+      serverConnection: .forwarded(peer.endpoint), terminalID: "shared", cwd: nil, environment: [:])
+    session.controller = controller
+    defer {
+      session.retire()
+      withExtendedLifetime(controller) {}
+    }
+    try await peer.finishDetachedList()
+    session.attachSurface()
+    session.resizeRequested(
+      TerminalGridMetrics(
+        columns: 80, rows: 24, widthPixels: 800, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.acknowledge(columns: 80, rows: 24)
+    try await peer.answerInfo()
+    let fd = try await peer.accept()
+    defer { close(fd) }
+    try await peer.answerHello(fd)
+    try #require(try await readFrame(fd)?.op == "attach")
+    session.receive(
+      Data(#"{"type":"snapshot","sizeOwner":true,"cols":80,"rows":24,"sequence":4,"data":""}"#.utf8))
+
+    // The surface resizes, then output 9 arrives before the main actor handles the callback.
+    session.memory.updateViewport(
+      TerminalGridMetrics(
+        columns: 70, rows: 24, widthPixels: 700, heightPixels: 480,
+        cellWidthPixels: 10, cellHeightPixels: 20))
+    session.receive(Data(#"{"type":"output","sequence":9,"data":""}"#.utf8))
+    session.memory.sendInput(Data("x".utf8))
+    let frames = try await readUntilTerminalInput(fd)
+    #expect(frames.first?.op == "resize" && frames.first?.cols == 70)
+    #expect(frames.first?.outputSequence == 4)
   }
 
   @Test func resizeSnapshotReplaysOnlyOnTheCurrentFollowerGrid() throws {
