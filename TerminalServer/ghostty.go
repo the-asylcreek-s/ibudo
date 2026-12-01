@@ -133,7 +133,14 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	}
 	// The formatter omits dynamic cursor color; reset stale replay RGB when absent.
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
-	prefix := append([]byte("\x1bc"), e.cursorSequence()...)
+	// Synchronized output keeps the viewer from drawing the reset before the cells arrive.
+	prefix := append([]byte("\x1bc\x1b[?2026h"), e.cursorSequence()...)
+	// When the program holds frames itself, the formatter re-emits mode 2026 and the
+	// program's own reset ends the hold.
+	var syncEnd []byte
+	if !e.synchronizedOutput() {
+		syncEnd = []byte("\x1b[?2026l")
+	}
 	// The formatter reconstructs screen state and PWD, but omits window title.
 	var titleSequence string
 	if text := e.titleReport(); text != "" {
@@ -154,7 +161,7 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	defer C.ghostty_free(nil, continuation, length)
 	// Size first, then write directly into Go storage. Native growable buffers
 	// leave empty malloc regions resident after large snapshots on macOS.
-	size := len(prefix) + int(n) + len(titleSequence) + int(length)
+	size := len(prefix) + int(n) + len(syncEnd) + len(titleSequence) + int(length)
 	if size > maxBytes {
 		return nil, errSnapshotTooLarge
 	}
@@ -170,9 +177,15 @@ func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 		}
 		offset += int(written)
 	}
+	offset += copy(result[offset:], syncEnd)
 	offset += copy(result[offset:], titleSequence)
 	offset += copy(result[offset:], unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length)))
 	return result[:offset], nil
+}
+
+func (e *emulator) synchronizedOutput() bool {
+	config := C.GhosttyTerminalModeConfig{mode: C.GHOSTTY_MODE_SYNCHRONIZED_OUTPUT}
+	return C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_MODE, unsafe.Pointer(&config)) == C.GHOSTTY_SUCCESS && bool(config.value)
 }
 
 // titleReport copies the program title while the caller holds the terminal lock.

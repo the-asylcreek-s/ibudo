@@ -91,8 +91,10 @@ func TestSnapshotRestoresCurrentCursorInsteadOfRendererResetDefault(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.HasSuffix(snapshot, []byte(tc.want)) {
-				t.Fatalf("missing cursor restoration %q, suffix %q", tc.want, snapshot[len(snapshot)-20:])
+			// The cursor shape is the last reconstruction output; only the hold's end follows it.
+			wantSuffix := tc.want + "\x1b[?2026l"
+			if !bytes.HasSuffix(snapshot, []byte(wantSuffix)) {
+				t.Fatalf("missing cursor restoration %q, suffix %q", wantSuffix, snapshot[len(snapshot)-30:])
 			}
 			target, err := newEmulator(80, 24, -1)
 			if err != nil {
@@ -104,8 +106,8 @@ func TestSnapshotRestoresCurrentCursorInsteadOfRendererResetDefault(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.HasSuffix(restored, []byte(tc.want)) {
-				t.Fatalf("roundtrip cursor suffix %q want %q", restored[len(restored)-20:], tc.want)
+			if !bytes.HasSuffix(restored, []byte(wantSuffix)) {
+				t.Fatalf("roundtrip cursor suffix %q want %q", restored[len(restored)-30:], wantSuffix)
 			}
 		})
 	}
