@@ -493,6 +493,41 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
   }
 
+  /// Moving a pane's last tab into another slot's edge: SwiftUI mounts a copy of a surviving
+  /// host, the copy takes the terminal on entering the window, then leaves still holding it.
+  func testHostLeavingTheWindowHandsTerminalBackToMountedHost() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let repairCoordinator = TerminalHostRepairCoordinator()
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: "pane-1"))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let root = NSView()
+    window.contentView = root
+    let mounted = TerminalHostContainerView(
+      registry: registry, repairCoordinator: repairCoordinator, paneContentID: "pane-1",
+      isFocused: false)
+    root.addSubview(mounted)
+    let copy = TerminalHostContainerView(
+      registry: registry, repairCoordinator: repairCoordinator, paneContentID: "pane-1",
+      isFocused: false)
+    root.addSubview(copy)
+    let terminal = adapter.hostView(for: "pane-1")
+    XCTAssertIdentical(terminal.superview, copy)
+
+    copy.removeFromSuperview()
+
+    let handedBack = expectation(description: "terminal back in the mounted host")
+    Task { @MainActor in
+      if terminal.superview === mounted { handedBack.fulfill() }
+    }
+    wait(for: [handedBack], timeout: 2)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+  }
+
   func testTerminalHostContainerRoutesResizeThroughRegistry() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
