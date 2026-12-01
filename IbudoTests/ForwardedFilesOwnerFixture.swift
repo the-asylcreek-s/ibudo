@@ -78,6 +78,9 @@ actor FilesOwnerFixture: ServerServiceTransport {
 
   func addFile(_ path: String) { files[path] = "owner" }
 
+  func pausePreviewRead() { paused.insert("files.read") }
+  var isPreviewReadPaused: Bool { !pending.isEmpty && paused.contains("files.read") }
+
   func changeFile(_ path: String, to text: String) {
     files[path] = text
     notifyFileChange()
@@ -158,7 +161,10 @@ actor FilesOwnerFixture: ServerServiceTransport {
     }
     let owner = try XCTUnwrap(call["identity"] as? [String: String])
     XCTAssertEqual(owner, ["serverID": identity.serverID, "epoch": identity.epoch])
-    if paused.contains(method) { await withCheckedContinuation { pending.append($0) } }
+    if paused.contains(method) {
+      await withCheckedContinuation { pending.append($0) }
+      if method == "files.read" { try Task.checkCancellation() }
+    }
     let payload = try XCTUnwrap(call["payload"] as? [String: Any])
     let root = try XCTUnwrap(payload["root"] as? String)
     let result: Any

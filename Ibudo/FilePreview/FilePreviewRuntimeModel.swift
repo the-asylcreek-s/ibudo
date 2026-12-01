@@ -27,6 +27,7 @@ final class FilePreviewRuntimeModel {
 
   // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
   @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
+  @ObservationIgnored private var completedLoad: (state: FilePreviewLoadState, id: String)?
   @ObservationIgnored let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
 
@@ -87,7 +88,15 @@ final class FilePreviewRuntimeModel {
   @discardableResult
   func load() async -> Bool {
     let request = beginLoad()
-    return apply(await loader(request))
+    let result = await loader(request)
+    if Task.isCancelled, request.identity.location.local != nil {
+      if accepts(request) {
+        state = completedLoad?.state ?? .idle
+        currentRequestID = completedLoad?.id
+      }
+      return false
+    }
+    return apply(result)
   }
 
   @discardableResult
@@ -103,6 +112,7 @@ final class FilePreviewRuntimeModel {
     self.context = context
     generation = generation.next()
     currentRequestID = nil
+    completedLoad = nil
     state = .idle
     content = .empty
     readyResolutionForPendingRefresh = nil
@@ -139,6 +149,7 @@ final class FilePreviewRuntimeModel {
   func close() {
     isClosed = true
     currentRequestID = nil
+    completedLoad = nil
     state = .idle
     content = .empty
     readyResolutionForPendingRefresh = nil
@@ -167,6 +178,7 @@ final class FilePreviewRuntimeModel {
       readyResolutionForPendingRefresh = nil
     }
 
+    completedLoad = (state, result.request.requestID)
     return true
   }
 

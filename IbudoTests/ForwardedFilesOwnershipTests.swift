@@ -91,9 +91,21 @@ final class ForwardedFilesOwnershipTests: XCTestCase {
     XCTAssertEqual(watched, [path, path])
     await owner.changeFile(path, to: "owner changed")
     try await waitForFiles { text() == "owner changed" }
+    await owner.pausePreviewRead()
+    await owner.changeFile(path, to: "never displayed")
+    for _ in 0..<200 {
+      if await owner.isPreviewReadPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await owner.isPreviewReadPaused
+    XCTAssertTrue(reading)
     _ = graph.claimFocus("files-terminal", in: tab.id)
     let cancelled = try await owner.waitForWatchCancellation()
     XCTAssertTrue(cancelled)
+    await owner.resumeRequests()
+    let model = try XCTUnwrap(graph.files.previews.model(for: preview.id))
+    try await waitForFiles { model.hasLoadedContent }
+    XCTAssertEqual(text(), "owner changed")
     let viewerReads = await viewer.fileRequests
     XCTAssertTrue(viewerReads.isEmpty)
   }
