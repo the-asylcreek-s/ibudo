@@ -223,6 +223,17 @@ extension GitHubWorkflowCoordinator {
         headObjectID: upstream.remoteTrackingObjectID))
   }
 
+  func refreshCapturedCurrentPullRequest(targetID: String) async {
+    guard targets[targetID]?.publishedUpstream != nil,
+      await waitUntilTargetReady(targetID), !Task.isCancelled, !isTerminating,
+      let target = targets[targetID],
+      let (prepared, binding) = try? await preparePullRequestListTarget(
+        targetID: targetID, target: target),
+      !Task.isCancelled
+    else { return }
+    _ = await refreshCurrentAuthority(targetID: targetID, target: prepared, binding: binding)
+  }
+
   func preparePullRequestListTarget(
     targetID: String, target: Target
   ) async throws -> (Target, GitHubRepositoryBinding) {
@@ -247,7 +258,7 @@ extension GitHubWorkflowCoordinator {
       }
       throw error
     }
-    guard isCurrentRepositoryTarget(targetID, target: target) else {
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
       throw GitHubServiceError.cancelled
     }
     let binding = try GitHubRepositoryBinding(
@@ -262,6 +273,9 @@ extension GitHubWorkflowCoordinator {
         for: token, source: .runtime)
     else { throw GitHubServiceError.malformedOutput }
     await repositoryStore.persistBinding(binding)
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target) else {
+      throw GitHubServiceError.cancelled
+    }
     let prepared = Target(
       id: target.id, localRepositoryID: target.localRepositoryID,
       contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
@@ -297,11 +311,11 @@ extension GitHubWorkflowCoordinator {
     } catch {
       return nil
     }
-    guard isCurrentRepositoryTarget(targetID, target: target),
+    guard !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target),
       (try? await trackedRead {
         await self.repositoryStore.refreshCurrent(binding: binding, query: query)
       }) == true,
-      isCurrentRepositoryTarget(targetID, target: target)
+      !Task.isCancelled, isCurrentRepositoryTarget(targetID, target: target)
     else { return nil }
     let refreshedTarget = Target(
       id: target.id, localRepositoryID: target.localRepositoryID,

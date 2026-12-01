@@ -624,6 +624,58 @@ final class ForwardedPaletteActionsTests: ForwardedGitWorkspaceTestCase {
     XCTAssertTrue(palette.flatRows.contains { $0.kind == .gitBranch && $0.title == "owner-topic" })
   }
 
+  func testFreshOwnerPaletteShowsCurrentPullRequestWithoutSync() async throws {
+    let owner = GitOwnerFixture(
+      identity: .init(serverID: "owner", epoch: "owner-epoch"), file: "owner.txt")
+    await owner.publishTrackingBranch()
+    let client = ServerServiceClient(transport: owner)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      localServer: LocalServerService(socketPath: "/fixture/local.sock", client: client),
+      filesServices: .localFixture, configuration: nil,
+      database: StorageTestFixture.migratedDatabase(), defaultTerminalCWD: "/repo",
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingClosePolicyTerminalRuntimeAdapter() })
+    addTeardownBlock { @MainActor in await runtime.gitRuntimeCoordinator.stopRefreshRuntime() }
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repository")
+    let summary = try RuntimeLaunchBootstrapGitHubTests.pullRequest(
+      repositoryID: repository, headRefName: "topic")
+    let reads = GitHubRepositoryStore(readers: GitHubRepositoryReaders(
+      metadata: { _ in try GitHubRepositoryMetadata(
+        repositoryID: repository, url: URL(string: "https://github.com/owner/repository")!,
+        defaultBranch: "main") },
+      current: { _ in summary }, list: { _ in [] }))
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    runtime.gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
+      repositoryStore: reads, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+      operationCoordinator: operations, restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: runtime.activityEventStore, traceRecorder: runtime.runtimeTraceRecorder,
+      resolveRepository: { _ in try GitHubResolvedRepository(
+        id: repository, url: URL(string: "https://github.com/owner/repository")!,
+        defaultBranch: "main", allowedMergeMethods: [.mergeCommit], defaultMergeMethod: .mergeCommit) },
+      resolvePublishedHead: { _, upstream in try GitHubHeadRefIdentity(
+        repositoryID: repository, fullRef: upstream.headFullRef, objectID: upstream.remoteTrackingObjectID) },
+      executorReference: try boundGitHubExecutorReference(),
+      browserHandoff: { GitHubBrowserHandoff(
+        destination: .systemBrowser, externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in true }) })
+    runtime.restoreSelectedSessionFocus()
+    assertSuccess(runtime.actionDispatcher.dispatch(
+      .init(id: "workspace_tab.toggle_git_sidebar"), context: runtime.currentActionContextSnapshot()))
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(runtime.currentActionContextSnapshot().activePanelMode, .git)
+    let palette = runtime.commandPaletteController
+    defer { palette.close() }
+    palette.open(context: runtime.currentActionContextSnapshot())
+    palette.updateQuery("Open Current Pull Request")
+    do {
+      try await waitUntil { palette.flatRows.contains { $0.title == "Open Current Pull Request" } }
+    } catch {
+      let context = runtime.currentActionContextSnapshot()
+      let target = runtime.gitFocusedRepoRuntimeStore.currentActionGitHubProjection(context: context)?
+        .currentPullRequestTargetID
+      XCTFail("Missing current PR row. Target: \(target ?? "none"), focus: \(String(describing: palette.openedCapturedOwner))")
+    }
+  }
+
   func testForwardedPaletteOpensCurrentPullRequestFromOwner() async throws {
     let fixture = try await makeLocalGitFixture(githubMethods: ServerGitHubService.listMethods)
     await fixture.remote.publishTrackingBranch()

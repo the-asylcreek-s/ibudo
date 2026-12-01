@@ -968,7 +968,11 @@ final class GitHubWorkflowCoordinator {
       cancel: { task.cancel() },
       wait: { _ = try? await task.value })
     defer { activeReads.removeValue(forKey: id) }
-    return try await task.value
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
   }
 
   private func consumeConfirmation(
