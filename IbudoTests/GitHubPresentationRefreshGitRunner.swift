@@ -8,10 +8,21 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
   private var requests = 0
   private var refreshContinuation: CheckedContinuation<Void, Never>?
   private var refreshIsPaused = true
+  private var remoteListingContinuation: CheckedContinuation<Void, Never>?
+  private var remoteListingIsPaused: Bool
 
-  init(fullRef: String, objectID: GitObjectID) {
+  init(fullRef: String, objectID: GitObjectID, pausesRemoteListing: Bool = false) {
     self.fullRef = fullRef
     self.objectID = objectID
+    remoteListingIsPaused = pausesRemoteListing
+  }
+
+  func isWaitingForRemoteListing() -> Bool { remoteListingContinuation != nil }
+
+  func resumeRemoteListing() {
+    remoteListingIsPaused = false
+    remoteListingContinuation?.resume()
+    remoteListingContinuation = nil
   }
 
   func requestCount() -> Int { requests }
@@ -30,6 +41,9 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
       ]
     {
       await withCheckedContinuation { refreshContinuation = $0 }
+    }
+    if remoteListingIsPaused, request.arguments == ["remote"] {
+      await withCheckedContinuation { remoteListingContinuation = $0 }
     }
     switch request.arguments {
     case [

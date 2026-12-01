@@ -10,135 +10,6 @@ import IbudoServices
 import XCTest
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testProductionCreatePresentationOpensBeforeRefreshAndSelectsOnlyRemote() async throws {
-    _ = NSApplication.shared
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let runner = GitHubProductionModalTerminationRunner()
-    let runtime = try makeProductionReconciliationRuntime(
-      database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner)
-    await runtime.reconcileGitFocusedRepoRuntime()
-    let context = try resolvedContext(in: runtime)
-    let actionContext = Self.actionContext(context)
-    let originWindow = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    originWindow.isReleasedWhenClosed = false
-    let originResponder = NSView(frame: .zero)
-    originWindow.contentView?.addSubview(originResponder)
-    originWindow.makeKeyAndOrderFront(nil)
-    _ = originWindow.makeFirstResponder(originResponder)
-    AppShellRouteContextProvider.registerActionContext(for: originWindow) { actionContext }
-    defer { originWindow.close() }
-    let repositoryID = try GitHubRepositoryID(
-      host: "github.com", nameWithOwner: "owner/repository")
-    let prepared = try await prepareAuthority(
-      runtime: runtime, context: context, repositoryID: repositoryID, current: nil)
-    let remote = GitHubCreateRemoteObservation(
-      remoteName: "team", repositoryID: repositoryID,
-      remoteTrackingFullRef: "refs/remotes/team/main", objectID: nil)
-    let input = try GitHubCreatePolicyInput(
-      localRepositoryID: prepared.binding.localRepositoryID,
-      contextGeneration: prepared.binding.contextGeneration,
-      localFullRef: prepared.query.localFullRef,
-      localHeadObjectID: prepared.query.localHeadObjectID,
-      baseRepositoryID: repositoryID, baseRefName: "main",
-      headRepositoryID: repositoryID, headFullRef: prepared.query.head.fullRef,
-      existingPullRequest: false, upstream: nil, selectedRemote: remote)
-    let liveHead = try GitHubCreateHeadObservation(
-      repositoryID: repositoryID, fullRef: prepared.query.head.fullRef,
-      objectID: nil, ownerKind: .user, ownerLogin: "owner")
-    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
-      binding: prepared.binding, currentQuery: nil,
-      pullRequest: nil,
-      createCapability: .requiresPublishedHeadSelection(
-        localFullRef: prepared.query.localFullRef,
-        localHeadObjectID: prepared.query.localHeadObjectID),
-      metadata: try GitHubRepositoryMetadata(
-        repositoryID: repositoryID,
-        url: URL(string: "https://github.com/owner/repository")!,
-        defaultBranch: "main"),
-      workspaceTabID: prepared.context.workspaceTabID,
-      localFullRef: prepared.query.localFullRef,
-      localHeadObjectID: prepared.query.localHeadObjectID,
-      publishedUpstream: nil,
-      createPresentationOptions: [
-        "team": .init(input: input, liveHead: liveHead)
-      ])
-    let gitRunner = GitHubPresentationRefreshGitRunner(
-      fullRef: prepared.query.localFullRef,
-      objectID: prepared.query.localHeadObjectID)
-    let production = GitHubProductionWorkflowCoordinator(
-      executor: runner, gitRunner: gitRunner,
-      operationQueue: runtime.gitOperationQueue,
-      operationCoordinator: runtime.gitHubOperationCoordinator,
-      runCleanup: runtime.gitHubRunCleanup,
-      focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
-      runtimeProvider: { runtime })
-    let runtimeModel = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID))
-    runtimeModel.branchPaletteValue = GitBranchPaletteValue(
-      workspaceID: context.workspaceID,
-      workspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID,
-      repositoryID: context.repositoryID,
-      repoRoot: context.repositoryID.root,
-      contextGeneration: context.contextGeneration,
-      branches: [
-        GitBranchEntry(
-          fullRefName: "refs/heads/topic", displayName: "topic", kind: .local,
-          objectID: prepared.query.localHeadObjectID, isCurrent: true),
-        GitBranchEntry(
-          fullRefName: "refs/remotes/team/main", displayName: "main",
-          kind: .remoteTracking,
-          objectID: try GitObjectID(String(repeating: "a", count: 40)),
-          remoteName: "team"),
-      ],
-      acceptedBranchValueAt: Date())
-    let githubBaseline = await runner.requestCount()
-
-    XCTAssertEqual(
-      production.openCreate(
-        .init(
-          targetID: prepared.targetID, authority: authority,
-          context: actionContext)),
-      .succeeded)
-    while production.modalCoordinator.windowForTesting == nil { await Task.yield() }
-    XCTAssertEqual(
-      production.modalCoordinator.createStateForTesting?.headBranches.map(\.fullRefName),
-      ["refs/heads/topic", "refs/remotes/team/main"])
-    XCTAssertEqual(
-      production.modalCoordinator.createStateForTesting?.baseBranches.map(\.fullRefName),
-      ["refs/remotes/team/main"])
-    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.remoteName, "team")
-    XCTAssertFalse(production.modalCoordinator.createStateForTesting?.showsRemotePicker == true)
-    XCTAssertEqual(
-      production.modalCoordinator.createStateForTesting?.presentation.remoteNames, ["team"])
-    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.title, "Feature title")
-    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.body, "Detailed body")
-    production.modalCoordinator.createStateForTesting?.title = "Exact title"
-    production.modalCoordinator.createFormDidChange()
-    await gitRunner.resumeRefresh()
-    while production.modalCoordinator.createStateForTesting?.submitTitle != "Create PR" {
-      await Task.yield()
-    }
-
-    XCTAssertTrue(production.modalCoordinator.createStateForTesting?.canSubmit == true)
-    let githubAfterRefresh = await runner.requestCount()
-    let gitAfterRefresh = await gitRunner.requestCount()
-    XCTAssertGreaterThan(githubAfterRefresh, githubBaseline)
-    XCTAssertGreaterThan(gitAfterRefresh, 1)
-    production.modalCoordinator.createStateForTesting?.title = "Updated title"
-    production.modalCoordinator.createFormDidChange()
-    for _ in 0..<20 { await Task.yield() }
-    let githubAfterTyping = await runner.requestCount()
-    let gitAfterTyping = await gitRunner.requestCount()
-    XCTAssertEqual(githubAfterTyping, githubAfterRefresh)
-    XCTAssertEqual(gitAfterTyping, gitAfterRefresh)
-    production.modalCoordinator.cancelForTesting()
-    while !production.presentationTasks.isEmpty { await Task.yield() }
-  }
-
   func testProductionCleanCheckoutCancelsDuringTermination() async throws {
     let fixture = try await productionCheckoutTerminationFixture(workingTreeDirty: false)
     defer { try? FileManager.default.removeItem(at: fixture.directory) }
@@ -833,7 +704,7 @@ private actor GitHubCheckoutCancellationProbe {
   func wasCancelled() -> Bool { cancelled }
 }
 
-private actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
+actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   typealias CancellationObservation = @Sendable () async -> GitHubSyncDisposition
 
   private var closeStarted = false
@@ -948,7 +819,7 @@ private actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
 
 }
 
-private actor GitHubModalMutationStartGate {
+actor GitHubModalMutationStartGate {
   private var entered = false
   private var entryWaiters: [CheckedContinuation<Void, Never>] = []
   private var release: CheckedContinuation<Void, Never>?

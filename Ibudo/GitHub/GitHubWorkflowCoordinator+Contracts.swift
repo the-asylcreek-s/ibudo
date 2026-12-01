@@ -119,6 +119,10 @@ extension GitHubWorkflowCoordinator {
     let mergeAuthority: GitHubPullRequestMergeAuthority?
     let checks: GitHubCheckSummary?
 
+    var createRemoteRepositories: [String: GitHubRepositoryID] {
+      createPresentationOptions.mapValues(\.input.headRepositoryID)
+    }
+
     init(
       binding: GitHubRepositoryBinding,
       currentQuery: GitHubCurrentBranchQueryIdentity?,

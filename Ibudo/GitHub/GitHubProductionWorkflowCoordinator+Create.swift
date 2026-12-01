@@ -11,59 +11,34 @@ extension GitHubProductionWorkflowCoordinator {
     guard let context = invocation.context,
       let metadata = invocation.authority.metadata
     else { return Self.unavailable() }
+    guard let branchValue = createBranchValue(invocation.authority) else {
+      return .unavailable(Self.createBranchesUnavailable())
+    }
     let formID = UUID().uuidString
     let origin = origin(for: context)
+    // Sync's remotes open the sheet complete; without them the sheet opens loading.
+    let remoteRepositories = invocation.authority.createRemoteRepositories
+    let choices = createChoices(
+      branchValue, metadata: metadata, remoteRepositories: remoteRepositories)
     schedule { [weak self] in
       guard let self else { return }
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
-      let repositories = try? await GitHubEnvironmentScope.withRepository(
-        invocation.authority.binding.localRepositoryID,
-        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
-          try await GitHubCreateRemoteResolver(runner: self.gitRunner).repositories(
-            localRepositoryID: invocation.authority.binding.localRepositoryID,
-            host: metadata.repositoryID.host,
-            headFullRef: invocation.authority.localFullRef ?? "refs/heads/\(metadata.defaultBranch)")
-        }
-      guard let branchValue = self.createBranchValue(invocation.authority), let repositories else { return }
-      let choices = GitHubCreateBranchSelectionPolicy.choices(
-        branches: branchValue.branches, remoteRepositories: repositories,
-        baseRepositoryID: metadata.repositoryID,
-        defaultBaseRefName: metadata.defaultBranch,
-        currentLocalFullRef: branchValue.branches.first(where: { $0.isCurrent })?.fullRefName)
-      guard
-        let selectedHeadFullRef = choices.selectedHeadFullRef,
-        let selectedBaseFullRef = choices.selectedBaseFullRef,
-        let selectedHead = choices.heads.first(where: { $0.fullRefName == selectedHeadFullRef }),
-        let selectedBase = choices.bases.first(where: { $0.fullRefName == selectedBaseFullRef })
-      else {
-        return
-      }
-      let suggestion = await GitHubEnvironmentScope.withRepository(
-        invocation.authority.binding.localRepositoryID,
-        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
-          await GitHubCreateBranchComparisonService(runner: self.gitRunner).suggestedDescription(
-            repositoryID: invocation.authority.binding.localRepositoryID,
-            base: selectedBase, head: selectedHead)
-        }
-      guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
-      let remoteNames = repositories.keys.sorted()
       self.createSessions[formID] = CreateSession(
         targetID: invocation.targetID, authority: invocation.authority,
-        choices: choices, remoteRepositories: repositories, validation: nil)
+        choices: choices, remoteRepositories: remoteRepositories, validation: nil)
       _ = await self.modalCoordinator.presentCreate(
         GitHubCreateModalRequest(
           targetID: invocation.targetID, formID: formID, context: context,
-          presentation: GitHubCreatePullRequestFormPresentation(
-            repositoryTitle: metadata.repositoryID.nameWithOwner,
-            headTitle: self.createHeadTitle(invocation.authority),
-            defaultBaseRefName: metadata.defaultBranch,
-            initialTitle: suggestion?.title ?? "",
-            initialBody: suggestion?.body ?? "",
-            remoteNames: remoteNames,
-            consequenceTitle: remoteNames.isEmpty ? "Create PR" : "Select Remote",
-            headBranches: choices.heads, baseBranches: choices.bases,
-            selectedHeadFullRef: selectedHeadFullRef,
-            selectedBaseFullRef: selectedBaseFullRef),
+          presentation: self.createPresentation(
+            invocation.authority, metadata: metadata, choices: choices,
+            remoteNames: remoteRepositories.keys.sorted()),
+          isLoading: true,
+          didPresent: { [weak self] in
+            self?.schedule { [weak self] in
+              await self?.refreshCreatePresentation(
+                invocation, branchValue: branchValue, formID: formID, context: context)
+            }
+          },
           revalidate: { [weak self] form in
             guard let self else {
               return GitHubCreatePullRequestFormValidation(
@@ -77,7 +52,10 @@ extension GitHubProductionWorkflowCoordinator {
             guard let self, self.contextIsCurrent(context) else {
               throw GitHubServiceError.cancelled
             }
-            return try await GitHubEnvironmentScope.withRepository(invocation.authority.binding.localRepositoryID, backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+            return try await GitHubEnvironmentScope.withRepository(
+              invocation.authority.binding.localRepositoryID,
+              backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)
+            ) {
               try await GitHubCreateMetadataService(executor: self.executor)
                 .search(repository: metadata.repositoryID, field: field, query: query)
             }
@@ -88,6 +66,116 @@ extension GitHubProductionWorkflowCoordinator {
       }
     }
     return .succeeded
+  }
+
+  func refreshCreatePresentation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation,
+    branchValue: GitBranchPaletteValue, formID: String, context: ActionContextSnapshot
+  ) async {
+    guard let metadata = invocation.authority.metadata,
+      let session = createSessions[formID]
+    else { return }
+    let repositoryID = invocation.authority.binding.localRepositoryID
+    let loaded = await GitHubEnvironmentScope.withRepository(
+      repositoryID, backend: await backendProvider(repositoryID)
+    ) {
+      await loadCreatePresentation(
+        invocation.authority, metadata: metadata, branchValue: branchValue, session: session)
+    }
+    guard !Task.isCancelled, contextIsCurrent(context) else { return }
+    switch loaded {
+    case .failed(let message):
+      modalCoordinator.failCreateLoading(formID: formID, message: message)
+    case .loaded(let choices, let remoteRepositories, let presentation):
+      createSessions[formID]?.choices = choices
+      createSessions[formID]?.remoteRepositories = remoteRepositories
+      guard modalCoordinator.updateCreate(formID: formID, presentation: presentation) else {
+        createSessions.removeValue(forKey: formID)
+        return
+      }
+      modalCoordinator.revalidateCreate(formID: formID)
+    }
+  }
+
+  private enum CreateLoad {
+    case loaded(
+      choices: GitHubCreateBranchChoices, remoteRepositories: [String: GitHubRepositoryID],
+      presentation: GitHubCreatePullRequestFormPresentation)
+    case failed(String)
+  }
+
+  private func loadCreatePresentation(
+    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority,
+    metadata: GitHubRepositoryMetadata, branchValue: GitBranchPaletteValue,
+    session: CreateSession
+  ) async -> CreateLoad {
+    var choices = session.choices
+    var remoteRepositories = session.remoteRepositories
+    if choices.selectedBaseFullRef == nil || choices.selectedHeadFullRef == nil {
+      guard
+        let resolved = try? await GitHubCreateRemoteResolver(runner: gitRunner).repositories(
+          localRepositoryID: authority.binding.localRepositoryID,
+          host: metadata.repositoryID.host,
+          headFullRef: authority.localFullRef ?? "refs/heads/\(metadata.defaultBranch)")
+      else {
+        return .failed(
+          "The repository's remotes could not be read. Close this dialog and try again.")
+      }
+      remoteRepositories = resolved
+      choices = createChoices(branchValue, metadata: metadata, remoteRepositories: resolved)
+    }
+    guard let headFullRef = choices.selectedHeadFullRef,
+      let baseFullRef = choices.selectedBaseFullRef,
+      let head = choices.heads.first(where: { $0.fullRefName == headFullRef }),
+      let base = choices.bases.first(where: { $0.fullRefName == baseFullRef })
+    else {
+      return .failed(
+        "Creating a pull request needs a head branch and a remote-tracking \(metadata.defaultBranch) branch from a \(metadata.repositoryID.nameWithOwner) remote. Fetch the remote and try again."
+      )
+    }
+    let suggestion = await GitHubCreateBranchComparisonService(runner: gitRunner)
+      .suggestedDescription(
+        repositoryID: authority.binding.localRepositoryID, base: base, head: head)
+    return .loaded(
+      choices: choices, remoteRepositories: remoteRepositories,
+      presentation: createPresentation(
+        authority, metadata: metadata, choices: choices,
+        remoteNames: remoteRepositories.keys.sorted(), suggestion: suggestion))
+  }
+
+  private func createChoices(
+    _ branchValue: GitBranchPaletteValue, metadata: GitHubRepositoryMetadata,
+    remoteRepositories: [String: GitHubRepositoryID]
+  ) -> GitHubCreateBranchChoices {
+    GitHubCreateBranchSelectionPolicy.choices(
+      branches: branchValue.branches, remoteRepositories: remoteRepositories,
+      baseRepositoryID: metadata.repositoryID,
+      defaultBaseRefName: metadata.defaultBranch,
+      currentLocalFullRef: branchValue.branches.first(where: { $0.isCurrent })?.fullRefName)
+  }
+
+  private func createPresentation(
+    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority,
+    metadata: GitHubRepositoryMetadata, choices: GitHubCreateBranchChoices,
+    remoteNames: [String], suggestion: GitHubCreateSuggestedDescription? = nil
+  ) -> GitHubCreatePullRequestFormPresentation {
+    GitHubCreatePullRequestFormPresentation(
+      repositoryTitle: metadata.repositoryID.nameWithOwner,
+      headTitle: createHeadTitle(authority),
+      defaultBaseRefName: metadata.defaultBranch,
+      initialTitle: suggestion?.title ?? "",
+      initialBody: suggestion?.body ?? "",
+      remoteNames: remoteNames,
+      consequenceTitle: remoteNames.isEmpty ? "Create PR" : "Select Remote",
+      headBranches: choices.heads, baseBranches: choices.bases,
+      selectedHeadFullRef: choices.selectedHeadFullRef,
+      selectedBaseFullRef: choices.selectedBaseFullRef)
+  }
+
+  static func createBranchesUnavailable() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Branches are still loading. Try again in a moment.",
+      diagnosticCode: "github_create_branches_unavailable")
   }
 
   func resolveCreateSubmission(

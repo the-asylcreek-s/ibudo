@@ -4,7 +4,8 @@ import SwiftUI
 
 extension GitHubModalCoordinator {
   func makeCreatePanel(_ request: GitHubCreateModalRequest) -> NSPanel {
-    let state = GitHubCreatePullRequestFormState(presentation: request.presentation)
+    let state = GitHubCreatePullRequestFormState(
+      presentation: request.presentation, isLoading: request.isLoading)
     createStateForTesting = state
     let view = GitHubCreatePullRequestFormView(
       state: state,
