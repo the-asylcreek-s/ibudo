@@ -500,7 +500,7 @@ extension ForwardedFilesOwnershipTests {
 
   func nestedToolOwner(
     reportsCWD: Bool = false, otherSplit: Bool = false, git: GitOwnerFixture? = nil,
-    snippetTitle: String? = nil
+    snippetTitle: String? = nil, previewRoot: String? = nil
   ) throws -> (
     FilesOwnerFixture, OwnerPaneService, ServerSSHConnectionResource
   ) {
@@ -513,6 +513,14 @@ extension ForwardedFilesOwnershipTests {
       address: "fixture.invalid", createdAt: Date(), updatedAt: Date())
     let context = SSHTerminalPaneContext(
       launchIdentity: try SSHPaneLaunchIdentity(profile: profile), serverResource: resource)
+    let previewID: PaneContentID = "ssh-preview"
+    let preview = try previewRoot.map { root in
+      SessionRestoreFixture.panePayload(
+        id: previewID, tabID: tab, kind: .filePreview, terminalContext: nil,
+        filePreviewContext: .init(location: .remote(try RemoteFileLocation(
+          sourcePaneContentID: pane, launchIdentity: context.launchIdentity,
+          rootPath: root, path: root + "/notes.txt"))))
+    }
     let rows = try SessionRestoreFixture.rows(
       selectedTabID: tab,
       tabs: [SessionRestoreFixture.tabPayload(
@@ -520,11 +528,12 @@ extension ForwardedFilesOwnershipTests {
       panes: [
         SessionRestoreFixture.panePayload(
           id: pane, tabID: tab, kind: .sshTerminal, terminalContext: nil, sshTerminalContext: context),
-      ] + (otherSplit ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : []),
+      ] + (otherSplit ? [SessionRestoreFixture.panePayload(id: "other-terminal", tabID: tab)] : [])
+        + [preview].compactMap { $0 },
       layouts: [
         SessionRestoreFixture.layoutPayload(
-          tabID: tab, paneIDs: otherSplit ? ["other-terminal", pane] : [pane],
-          slotIDs: otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]),
+          tabID: tab, paneIDs: (otherSplit ? ["other-terminal", pane] : [pane]) + (preview == nil ? [] : [previewID]),
+          slotIDs: (otherSplit ? ["other-slot", "nested-slot"] : ["nested-slot"]) + (preview == nil ? [] : ["preview-slot"])),
       ])
     let ssh = OwnerPaneService(rows: rows, readyHelper: true, reportsCWD: reportsCWD)
     let owner = FilesOwnerFixture(

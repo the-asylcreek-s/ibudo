@@ -243,7 +243,7 @@ extension TerminalRuntimeRegistry {
     }
     guard target.locality == .remote,
       (savedRoot ?? target.path).map { SSHRemoteFilesRequest.pathsEqual($0, request.root) } == true,
-      selectedSource != nil || remoteFilesFocusRevision == focusRevision,
+      selectedSource != nil || capturedPreview != nil || remoteFilesFocusRevision == focusRevision,
       let current = sshRemoteCWDBindings[paneID],
       current.processGeneration == binding.processGeneration,
       current.launchIdentity == binding.launchIdentity,

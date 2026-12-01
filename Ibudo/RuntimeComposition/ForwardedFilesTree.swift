@@ -346,7 +346,7 @@ final class ForwardedFilesTree {
         return store.performServerAction(target, context: context) { [weak graph] in
           self.store.openPreview(
             target, context: context, openRemotePreview: { location, context in
-              graph?.files.openSSHTreePreview(location, context: context)
+              graph?.files.openSSHFilePreview(location, context: context)
                 ?? .unavailable(ForwardedFilesRuntime.unavailable)
             }
           ) { location, context in

@@ -10,6 +10,42 @@ import XCTest
 @testable import IbudoTerminalRuntime
 
 extension ForwardedFilesOwnershipTests {
+  func testVisibleSSHPreviewLoadsWithoutFocusAndDropsReadAfterClose() async throws {
+    let root = "/repo"
+    let (owner, ssh, _) = try nestedToolOwner(reportsCWD: true, otherSplit: true, previewRoot: root)
+    await ssh.allowCapturedFileReads(root: root)
+    let (_, graph) = try await makeRuntime(
+      owner: owner, methods: Self.fileMethods.union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+    let tabID = graph.workspaceStore.selectedTabStore.selectedTabID
+    let paneID: PaneContentID = "ssh-preview"
+    XCTAssertEqual(graph.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID, "other-terminal")
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: paneID)?.content else { return false }
+      return content.text == "owner preview"
+    }
+
+    await ssh.holdPreviewRead(root: root)
+    addTeardownBlock { await ssh.resumeFileSearch() }
+    let model = try XCTUnwrap(graph.files.previews.model(for: paneID))
+    let read = Task { await graph.files.previews.refresh(paneID: paneID) }
+    for _ in 0..<200 {
+      if await ssh.isFileSearchPaused { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let reading = await ssh.isFileSearchPaused
+    XCTAssertTrue(reading)
+    _ = try XCTUnwrap(graph.selectedSurface())
+    let close = graph.dispatch(.init(id: "pane.close", payload: [
+      "workspace_tab_id": .string(tabID.rawValue), "pane_id": .string(paneID.rawValue),
+    ]))
+    guard case .succeeded = close else { return XCTFail("Could not close the preview: \(close)") }
+    try await waitForFiles { model.isClosed }
+    await ssh.resumeFileSearch()
+    let published = await read.value
+    XCTAssertFalse(published)
+    XCTAssertNil(graph.files.previews.model(for: paneID))
+  }
+
   func testOwnerSSHClaimRestoresPreviewAndAcceptsViewerComment() async throws {
     let (owner, ssh, resource) = try nestedToolOwner(
       reportsCWD: true, otherSplit: true, snippetTitle: "SSH fixture")
@@ -207,7 +243,7 @@ extension ForwardedFilesOwnershipTests {
     let (viewer, graph) = try await makeRuntime(
       owner: owner,
       methods: ForwardedGitRuntime.requiredMethods.union(["ssh.git.capabilities"])
-        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods))
+        .union(CommandRoutingLaunchBootstrap.forwardedManagedSSHMethods).union(Self.fileMethods))
     let tab = graph.workspaceStore.selectedTabStore.selectedTabID
     let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
     let launch = try XCTUnwrap(pane.sshTerminalContext?.launchIdentity)
@@ -257,6 +293,22 @@ extension ForwardedFilesOwnershipTests {
       String(decoding: try JSONEncoder().encode(document), as: UTF8.self).contains(
         "only-on-remote-owner"))
 
+    await ssh.allowCapturedFileReads(root: "/repo")
+    let repo = try XCTUnwrap(git.store.model(for: tab)?.state.resolvedContext)
+    let changesIdentity = try XCTUnwrap(git.diff.changesNativeActionIdentity(for: changes.id))
+    let native = try XCTUnwrap(git.diff.nativeChangesSupport(identity: changesIdentity))
+    XCTAssertNil(native.provider.performFileAction(native.context, "a.txt", .openPreview))
+    let preview = try XCTUnwrap(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
+    XCTAssertEqual(preview.filePreviewContext?.location.remote?.path, "/repo/a.txt")
+    try await waitForFiles {
+      guard case .text(let content) = graph.files.previews.model(for: preview.id)?.content else { return false }
+      return content.text == "owner preview"
+    }
+    XCTAssertNil(git.store.sidebarDiffProvider.performFileAction(repo, "a.txt", .openPreview))
+    let hostFiles = await owner.fileRequests
+    XCTAssertFalse(hostFiles.contains("files.read"))
+
     XCTAssertEqual(
       viewer.actionDispatcher.dispatch(
         .init(id: "git.stage_file", payload: ["path": .string("a.txt")]),
@@ -269,6 +321,8 @@ extension ForwardedFilesOwnershipTests {
       git.store.model(for: tab)?.state.resolvedContext?.snapshot?.workingTree.changedFiles
         .first?.stagedState == .modified
     }
+
+
   }
 
   func testLocalManagedSSHGitUsesOwnerHelper() async throws {
