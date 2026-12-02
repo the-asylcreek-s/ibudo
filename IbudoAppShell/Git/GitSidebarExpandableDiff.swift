@@ -69,7 +69,7 @@ struct GitSidebarExpandableDiff: View {
       guard isActive else { return }
       await restoreCommentContext()
     }
-    .task(id: isActive ? GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context)) : nil) {
+    .task(id: isActive ? GitSidebarSyntaxRequest(file: file, context: context) : nil) {
       guard isActive else { return }
       await syntax.load(file: file, context: context, provider: provider)
     }

@@ -5,6 +5,14 @@ import Observation
 struct GitSidebarSyntaxRequest: Equatable {
   let file: DiffFile
   let revision: GitSidebarDiffRevision
+  /// Native providers reject reads for any other request, so a load they rejected must rerun under the next one.
+  let requestID: GitRequestID
+
+  init(file: DiffFile, context: GitFocusedRepoContext) {
+    self.file = file
+    revision = GitSidebarDiffRevision(context)
+    requestID = context.requestID
+  }
 }
 
 @MainActor @Observable
@@ -17,7 +25,7 @@ final class GitSidebarSyntaxState {
   private var hasReportedFailure = false
 
   func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
-    let next = GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))
+    let next = GitSidebarSyntaxRequest(file: file, context: context)
     if request?.file != file || request?.revision.presentation != next.revision.presentation {
       highlights = nil
       highlightedSource = nil

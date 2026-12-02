@@ -106,4 +106,40 @@ final class CapturedDiffPaneRevalidationTests: XCTestCase {
     XCTAssertEqual(model.lastSafeDocument?.files.map(\.displayPath), ["Current.swift"])
     XCTAssertFalse(model.ownsPresentation(identity: identity))
   }
+
+  func testUnchangedCapturedRefreshRerunsSyntaxRejectedByTheReplacedProvider() async throws {
+    let harness = DiffPaneRuntimeHarness()
+    let model = harness.makeModel(
+      repoRoot: "/captured/repo",
+      capturedSource: .commit(objectID: try GitObjectID(String(repeating: "d", count: 40))))
+    defer { model.cancel(); harness.cancelAll() }
+    model.load()
+    try await harness.waitForCapturedAcquisitionCount(1)
+    harness.completeNextCaptured(
+      with: harness.capturedSnapshot(generation: 1, paths: ["Retained.swift"]))
+    await harness.waitUntil { model.presentationState == .ready }
+    let file = try XCTUnwrap(model.lastSafeDocument?.files.first)
+    let restored = try XCTUnwrap(model.nativeSupport(
+      identity: XCTUnwrap(model.presentedCapturedProjectionIdentity)) { _, _, _ in nil })
+
+    // Restore settles with a second, unchanged acquisition: same document and generation, new request.
+    model.refresh()
+    try await harness.waitForCapturedAcquisitionCount(2)
+    let request = try XCTUnwrap(harness.capturedAcquisitionRequests.last)
+    harness.completeNextCaptured(
+      with: harness.capturedSnapshot(generation: request.generation, paths: ["Retained.swift"]))
+    await harness.waitUntil { model.capturedRefreshRequestID == nil }
+    let settled = try XCTUnwrap(model.nativeSupport(
+      identity: XCTUnwrap(model.presentedCapturedProjectionIdentity)) { _, _, _ in nil })
+
+    let expand = try XCTUnwrap(restored.provider.contextFile)
+    do {
+      _ = try await expand(restored.context, RepositoryRelativePath("Retained.swift"), .unstaged, 10_000)
+      XCTFail("The replaced provider must reject the syntax source read")
+    } catch is CancellationError {}
+    XCTAssertNotEqual(
+      GitSidebarSyntaxRequest(file: file, context: restored.context),
+      GitSidebarSyntaxRequest(file: file, context: settled.context),
+      "A load the replaced provider rejected must run again with the settled provider")
+  }
 }
