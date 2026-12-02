@@ -111,6 +111,59 @@ struct GitBranchComparisonServiceSwiftPMTests {
     }
   }
 
+  @Test
+  func originIsPreferredOverEarlierRemotes() async throws {
+    let upstream = try RefreshTemporaryGitRepository()
+    defer { try? upstream.remove() }
+    try upstream.git(["branch", "develop"])
+    let repo = try RefreshTemporaryGitRepository(commitInitial: false)
+    defer { try? repo.remove() }
+    try repo.git(["remote", "add", "aaa", upstream.root.path])
+    try repo.git(["remote", "add", "origin", upstream.root.path])
+    try repo.git(["fetch", "--all"])
+    try repo.git(["remote", "set-head", "origin", "develop"])
+
+    #expect(
+      try await service.automaticAgainstRef(repositoryID: id(repo))?.displayName == "origin/develop"
+    )
+  }
+
+  @Test
+  func danglingRemoteHeadFallsBack() async throws {
+    let upstream = try RefreshTemporaryGitRepository()
+    defer { try? upstream.remove() }
+    let repo = try RefreshTemporaryGitRepository(commitInitial: false)
+    defer { try? repo.remove() }
+    try repo.git(["remote", "add", "origin", upstream.root.path])
+    try repo.git(["fetch", "origin"])
+    try repo.git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone"])
+
+    #expect(
+      try await service.automaticAgainstRef(repositoryID: id(repo))?.displayName == "origin/main")
+  }
+
+  @Test
+  func optionLikeRefIsNotParsedAsAnOption() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    await #expect(throws: GitBranchComparisonError.self) {
+      try await service.mergeBase(repositoryID: id(repo), "--independent", "main")
+    }
+  }
+
+  @Test
+  func cancelledAndTimedOutCommandsAreNotGitFailures() async throws {
+    let repoID = GitRepositoryID(root: "/repo")
+    let cancelled = GitBranchComparisonService(runner: FixedResultRunner(cancelled: true))
+    await #expect(throws: CancellationError.self) {
+      try await cancelled.mergeBase(repositoryID: repoID, "main", "feature")
+    }
+    let timedOut = GitBranchComparisonService(runner: FixedResultRunner(timedOut: true))
+    await #expect(throws: GitBranchComparisonError.timedOut) {
+      try await timedOut.automaticAgainstRef(repositoryID: repoID)
+    }
+  }
+
   private func headObjectID(_ repo: RefreshTemporaryGitRepository) async throws -> GitObjectID {
     let result = await GitProcessCommandRunner().run(
       GitCommandRequest(
@@ -124,5 +177,17 @@ struct GitBranchComparisonServiceSwiftPMTests {
 
   private func id(_ repo: RefreshTemporaryGitRepository) -> GitRepositoryID {
     GitRepositoryID(root: repo.canonicalRoot)
+  }
+}
+
+/// Answers every command with exit 1 and the given interruption flags.
+private struct FixedResultRunner: GitCommandRunning {
+  var cancelled = false
+  var timedOut = false
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    GitCommandResult(
+      stdout: Data(), stderr: Data(), exitCode: 1, commandSummary: "git",
+      timedOut: timedOut, cancelled: cancelled)
   }
 }

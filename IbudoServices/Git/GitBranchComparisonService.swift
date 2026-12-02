@@ -20,6 +20,7 @@ public enum GitMergeBaseResult: Sendable, Equatable {
 
 public enum GitBranchComparisonError: Error, Sendable, Equatable {
   case commandFailed(exitCode: Int32, message: String)
+  case timedOut
   case invalidOutput
 }
 
@@ -53,8 +54,9 @@ public struct GitBranchComparisonService: Sendable {
       candidates += ["refs/remotes/\(remote)/main", "refs/remotes/\(remote)/master"]
     }
     candidates += ["refs/heads/main", "refs/heads/master"]
-    for candidate in candidates where try await exists(candidate, repositoryID: repositoryID) {
-      return Self.ref(candidate)
+    var probed: Set<String> = []
+    for candidate in candidates where probed.insert(candidate).inserted {
+      if try await exists(candidate, repositoryID: repositoryID) { return Self.ref(candidate) }
     }
     return nil
   }
@@ -62,7 +64,7 @@ public struct GitBranchComparisonService: Sendable {
   public func mergeBase(
     repositoryID: GitRepositoryID, _ first: String, _ second: String
   ) async throws -> GitMergeBaseResult {
-    let result = await run(["merge-base", first, second], repositoryID: repositoryID)
+    let result = try await run(["merge-base", "--", first, second], repositoryID: repositoryID)
     // merge-base exits 1 with no output when the commits share no history.
     if Self.completed(result), result.exitCode == 1, result.stdout.isEmpty {
       return .noCommonHistory
@@ -75,14 +77,14 @@ public struct GitBranchComparisonService: Sendable {
   }
 
   private func primaryRemote(_ repositoryID: GitRepositoryID) async throws -> String? {
-    let result = await run(["remote"], repositoryID: repositoryID)
+    let result = try await run(["remote"], repositoryID: repositoryID)
     try Self.requireSuccess(result)
     let remotes = Self.trimmed(result.stdout).split(separator: "\n").map(String.init)
     return remotes.contains("origin") ? "origin" : remotes.first
   }
 
   private func remoteHead(_ remote: String, repositoryID: GitRepositoryID) async throws -> String? {
-    let result = await run(
+    let result = try await run(
       ["symbolic-ref", "--quiet", "refs/remotes/\(remote)/HEAD"], repositoryID: repositoryID)
     if Self.completed(result), result.exitCode == 1 { return nil }
     try Self.requireSuccess(result)
@@ -92,26 +94,31 @@ public struct GitBranchComparisonService: Sendable {
   }
 
   private func exists(_ fullRefName: String, repositoryID: GitRepositoryID) async throws -> Bool {
-    let result = await run(
+    let result = try await run(
       ["show-ref", "--verify", "--quiet", fullRefName], repositoryID: repositoryID)
     if Self.completed(result), result.exitCode == 1 { return false }
     try Self.requireSuccess(result)
     return true
   }
 
-  private func run(_ arguments: [String], repositoryID: GitRepositoryID) async -> GitCommandResult {
-    await runner.run(
+  private func run(_ arguments: [String], repositoryID: GitRepositoryID) async throws
+    -> GitCommandResult
+  {
+    try Task.checkCancellation()
+    let result = await runner.run(
       GitCommandRequest(
         repoRoot: repositoryID.root, repositoryID: repositoryID, arguments: arguments,
         timeout: timeout, requestID: GitRequestID("git-branch-comparison"),
         stdoutLimit: 65_536, stderrLimit: 4_096))
+    if Task.isCancelled || result.cancelled { throw CancellationError() }
+    if result.timedOut { throw GitBranchComparisonError.timedOut }
+    return result
   }
 
   private static func ref(_ fullRefName: String) -> GitComparisonRef {
     let displayName =
-      fullRefName.hasPrefix("refs/remotes/")
-      ? String(fullRefName.dropFirst("refs/remotes/".count))
-      : String(fullRefName.dropFirst("refs/heads/".count))
+      ["refs/remotes/", "refs/heads/", "refs/"].first(where: fullRefName.hasPrefix)
+      .map { String(fullRefName.dropFirst($0.count)) } ?? fullRefName
     return GitComparisonRef(displayName: displayName, fullRefName: fullRefName)
   }
 
@@ -121,7 +128,7 @@ public struct GitBranchComparisonService: Sendable {
   }
 
   private static func requireSuccess(_ result: GitCommandResult) throws {
-    guard result.succeeded, !result.stdoutTruncated else {
+    guard result.didStart, result.succeeded, !result.stdoutTruncated else {
       throw GitBranchComparisonError.commandFailed(
         exitCode: result.exitCode, message: result.stderrPreview)
     }
