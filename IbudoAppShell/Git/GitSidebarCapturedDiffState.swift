@@ -38,18 +38,29 @@ final class GitSidebarCapturedDiffState {
     failure = nil
     // Only the view's own cancellation discards the result; the view reruns the task then. A
     // `reset()` while reading (the list disappeared and came straight back) still wants this
-    // source, and a provider that gave up while this task is alive must not leave the spinner.
-    do {
-      let loaded = try await read(context, source)
-      guard !Task.isCancelled, key == next || key == nil else { return }
-      key = next
-      document = loaded
-    } catch {
-      guard !Task.isCancelled, key == next || key == nil else { return }
-      key = next
-      failure = "Could not load this commit."
+    // source. A provider that gives up while this task is alive (a brief retarget) is retried,
+    // because commit scope has no Refresh button to recover from a failure.
+    for attempt in 1...Self.abandonedReadAttempts {
+      do {
+        let loaded = try await read(context, source)
+        guard !Task.isCancelled, key == next || key == nil else { return }
+        key = next
+        document = loaded
+        return
+      } catch is CancellationError where attempt < Self.abandonedReadAttempts {
+        try? await Task.sleep(for: Self.abandonedReadRetryDelay)
+        guard !Task.isCancelled, key == next || key == nil else { return }
+      } catch {
+        guard !Task.isCancelled, key == next || key == nil else { return }
+        key = next
+        failure = "Could not load this commit."
+        return
+      }
     }
   }
+
+  private static let abandonedReadAttempts = 3
+  private static let abandonedReadRetryDelay: Duration = .milliseconds(250)
 
   /// Drops the document and everything derived from it: expansion, viewed marks, highlighting.
   func reset() {
