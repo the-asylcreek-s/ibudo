@@ -485,7 +485,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var browserContext: SessionBrowserPaneContextPayloadV1?
   var browserContextDecodeFailed: Bool
   var filePreviewContext: FilePreviewPaneContext?
-  var changesContext: ChangesPaneContext?
+  var diffContext: DiffPaneContext?
   var capturedPanelContext: EmptySessionPaneContextPayloadV1?
   var createdAt: Date
   var updatedAt: Date
@@ -503,7 +503,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     sanitizedEnvironmentOverrides: [String: String],
     browserContext: SessionBrowserPaneContextPayloadV1?,
     filePreviewContext: FilePreviewPaneContext?,
-    changesContext: ChangesPaneContext?,
+    diffContext: DiffPaneContext?,
     capturedPanelContext: EmptySessionPaneContextPayloadV1?,
     createdAt: Date,
     updatedAt: Date
@@ -522,7 +522,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     self.browserContext = browserContext
     browserContextDecodeFailed = false
     self.filePreviewContext = filePreviewContext
-    self.changesContext = changesContext
+    self.diffContext = diffContext
     self.capturedPanelContext = capturedPanelContext
     self.createdAt = createdAt
     self.updatedAt = updatedAt
@@ -556,7 +556,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
       filePreviewContext: pane.kind == .filePreview
         ? pane.filePreviewContext.map(FilePreviewSessionContextSanitizer.sanitized)
         : nil,
-      changesContext: pane.kind == .diff ? pane.changesContext : nil,
+      diffContext: pane.kind == .diff ? pane.diffContext : nil,
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)
@@ -576,7 +576,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     case sanitizedEnvironmentOverrides
     case browserContext
     case filePreviewContext
-    case changesContext = "diffContext"
+    case diffContext
     case capturedPanelContext
     case createdAt
     case updatedAt
@@ -641,9 +641,9 @@ struct SessionPanePayloadV1: Codable, Equatable {
       FilePreviewPaneContext.self,
       forKey: .filePreviewContext
     )
-    changesContext =
-      try Self.decodeChangesContext(from: container, forKey: .changesContext)
-      ?? Self.decodeChangesContext(
+    diffContext =
+      try Self.decodeDiffContext(from: container, forKey: .diffContext)
+      ?? Self.decodeDiffContext(
         from: decoder.container(keyedBy: LegacyCodingKeys.self), forKey: .changesContext)
     capturedPanelContext = try container.decodeIfPresent(
       EmptySessionPaneContextPayloadV1.self,
@@ -670,15 +670,15 @@ struct SessionPanePayloadV1: Codable, Equatable {
     try container.encode(sanitizedEnvironmentOverrides, forKey: .sanitizedEnvironmentOverrides)
     try container.encodeIfPresent(browserContext, forKey: .browserContext)
     try container.encodeIfPresent(filePreviewContext, forKey: .filePreviewContext)
-    try container.encodeIfPresent(changesContext, forKey: .changesContext)
+    try container.encodeIfPresent(diffContext, forKey: .diffContext)
     try container.encodeIfPresent(capturedPanelContext, forKey: .capturedPanelContext)
     try container.encode(createdAt, forKey: .createdAt)
     try container.encode(updatedAt, forKey: .updatedAt)
   }
 
-  private static func decodeChangesContext<Key: CodingKey>(
+  private static func decodeDiffContext<Key: CodingKey>(
     from container: KeyedDecodingContainer<Key>, forKey key: Key
-  ) throws -> ChangesPaneContext? {
+  ) throws -> DiffPaneContext? {
     guard container.contains(key),
       !(try container.decodeNil(forKey: key))
     else {
@@ -695,7 +695,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     guard !legacyContainer.allKeys.isEmpty else {
       return nil
     }
-    return try? container.decode(ChangesPaneContext.self, forKey: key)
+    return try? container.decode(DiffPaneContext.self, forKey: key)
   }
 }
 

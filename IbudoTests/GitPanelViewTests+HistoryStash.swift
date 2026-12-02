@@ -30,7 +30,7 @@ extension GitPanelViewTests {
     let state = GitFocusedRepoPanelState.resolved(historyStashContext(latestCommit: commit))
     let model = GitPanelModel(state: state,
       transient: GitPanelTransientState(latestCommitTargetID: "latest-target"))
-    XCTAssertEqual(model.selectedTab, .changes)
+    XCTAssertEqual(model.selectedTab, .diff)
     XCTAssertTrue(model.historyRows.isEmpty)
     XCTAssertEqual(model.latestCommitRequest,
       ActionRequest(id: "git.open_commit_diff", payload: ["target_id": .string("latest-target")]))

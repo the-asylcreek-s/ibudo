@@ -6,11 +6,11 @@ import IbudoCore
 final class GitSidebarGutterSelection {
   private let views = NSHashTable<GitSidebarDiffTextView>.weakObjects()
   private var file: DiffFile?
-  private var context: ChangesPaneContext?
+  private var context: DiffPaneContext?
   private var start: DiffLine?
   private(set) var isDragging = false
 
-  func register(_ view: GitSidebarDiffTextView, file: DiffFile, context: ChangesPaneContext?) {
+  func register(_ view: GitSidebarDiffTextView, file: DiffFile, context: DiffPaneContext?) {
     if self.file != file || self.context != context {
       clear()
       self.file = file

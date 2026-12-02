@@ -23,7 +23,7 @@ final class GitSidebarCapturedDiffState {
   private var reviewed: [String: String] = [:]
   @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
 
-  var paths: [String] { NativeChangesPaneState.orderedPaths(in: document) }
+  var paths: [String] { NativeDiffPaneState.orderedPaths(in: document) }
 
   func files(at path: String) -> [DiffFile] {
     (document?.files ?? []).filter { $0.displayPath == path }

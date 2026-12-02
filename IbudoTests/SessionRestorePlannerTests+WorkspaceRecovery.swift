@@ -744,7 +744,7 @@ extension SessionRestorePlannerTests {
           sanitizedEnvironmentOverrides: [:],
           browserContext: nil,
           filePreviewContext: nil,
-          changesContext: nil,
+          diffContext: nil,
           capturedPanelContext: nil,
           createdAt: SessionRestoreFixture.now,
           updatedAt: SessionRestoreFixture.now

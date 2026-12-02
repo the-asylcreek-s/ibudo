@@ -208,7 +208,7 @@ struct SessionRestorePlanner {
         id: pane.id,
         displayIndex: pane.position,
         kind: .diff,
-        changesContext: context,
+        diffContext: context,
         titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.generatedTitle
       )
@@ -276,7 +276,7 @@ struct SessionRestorePlanner {
       sanitizedEnvironmentOverrides: [:],
       browserContext: nil,
       filePreviewContext: nil,
-      changesContext: nil,
+      diffContext: nil,
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)

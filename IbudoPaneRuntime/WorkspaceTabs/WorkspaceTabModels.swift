@@ -70,7 +70,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var sshTerminalContext: SSHTerminalPaneContext?
   public var filePreviewContext: FilePreviewPaneContext?
   public var browserContext: BrowserPaneContext?
-  public var changesContext: ChangesPaneContext?
+  public var diffContext: DiffPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
 
@@ -87,7 +87,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
       ?? (terminalContext?.titleMetadata.programTitle).map(ShellTitleFormatter.displayTitle)
       ?? (sshTerminalContext?.titleMetadata.programTitle).map(ShellTitleFormatter.displayTitle)
       ?? filePreviewDefaultTitle
-      ?? changesDefaultTitle
+      ?? diffDefaultTitle
       ?? (kind.isTerminalLike ? ShellTitleFormatter.displayTitle(fallbackTitle) : fallbackTitle)
   }
 
@@ -100,14 +100,14 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     return basename.isEmpty ? nil : basename
   }
 
-  private var changesDefaultTitle: String? {
-    guard kind == .diff, let changesContext else {
+  private var diffDefaultTitle: String? {
+    guard kind == .diff, let diffContext else {
       return nil
     }
 
-    let basename = (changesContext.repoRoot as NSString).lastPathComponent
+    let basename = (diffContext.repoRoot as NSString).lastPathComponent
     let folder = basename.isEmpty ? "Changes" : basename
-    if case .commit(let objectID) = changesContext.capturedSource {
+    if case .commit(let objectID) = diffContext.capturedSource {
       return "\(objectID.rawValue.prefix(7)) · \(folder)"
     }
     return folder
@@ -121,7 +121,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     sshTerminalContext: SSHTerminalPaneContext? = nil,
     filePreviewContext: FilePreviewPaneContext? = nil,
     browserContext: BrowserPaneContext? = nil,
-    changesContext: ChangesPaneContext? = nil,
+    diffContext: DiffPaneContext? = nil,
     titleOverride: String? = nil,
     fallbackTitle: String
   ) {
@@ -132,7 +132,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     self.sshTerminalContext = sshTerminalContext
     self.filePreviewContext = filePreviewContext
     self.browserContext = browserContext
-    self.changesContext = changesContext
+    self.diffContext = diffContext
     self.titleOverride = titleOverride
     self.fallbackTitle = fallbackTitle
   }
@@ -166,7 +166,7 @@ public enum WorkspaceTabBrowserCreateResult: Equatable, Sendable {
   case layoutRejected(String)
 }
 
-public enum WorkspaceTabChangesPaneCreateResult: Equatable, Sendable {
+public enum WorkspaceTabDiffPaneCreateResult: Equatable, Sendable {
   case created(PaneContentID)
   case focusedExisting(PaneContentID)
   case tabNotFound(WorkspaceTabID)

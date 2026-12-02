@@ -450,7 +450,7 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
       hasUnstagedChanges: true
     )
     let handlers = GitActionHandlers(
-      openChanges: { _, _, _ in .succeeded },
+      openDiffPane: { _, _, _ in .succeeded },
       refresh: { repo, context in
         XCTAssertEqual(repo.root, "/repo")
         XCTAssertEqual(context.workspaceTab?.id, "tab-1")

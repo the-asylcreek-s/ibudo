@@ -39,12 +39,12 @@ struct SessionViewState: Codable {
     var selection: FilePreviewSelection?
   }
 
-  struct Changes: Codable {
+  struct DiffPane: Codable {
     var tabID: String
     var selectedFile: String?
-    var displayMode: ChangesPaneDisplayMode
-    var fileRail: ChangesPaneFileRailState
-    var renderer: ChangesPaneRendererRestoreState
+    var displayMode: DiffPaneDisplayMode
+    var fileRail: DiffPaneFileRailState
+    var renderer: DiffPaneRendererRestoreState
   }
 
   var version = 1
@@ -53,11 +53,11 @@ struct SessionViewState: Codable {
   var tabs: [String: Tab] = [:]
   var layouts: [String: Layout] = [:]
   var previews: [String: Preview] = [:]
-  var changes: [String: Changes] = [:]
+  var diffPanes: [String: DiffPane] = [:]
 
   private enum CodingKeys: String, CodingKey {
     case version, windows, workspaces, tabs, layouts, previews
-    case changes = "diff"
+    case diffPanes = "diff"
   }
 
   /// Files written before IBD-361 keep Diff pane state under its old name.
@@ -75,9 +75,9 @@ extension SessionViewState {
     tabs = try container.decode([String: Tab].self, forKey: .tabs)
     layouts = try container.decode([String: Layout].self, forKey: .layouts)
     previews = try container.decode([String: Preview].self, forKey: .previews)
-    changes =
-      try container.decodeIfPresent([String: Changes].self, forKey: .changes)
-      ?? decoder.container(keyedBy: LegacyCodingKeys.self).decode([String: Changes].self, forKey: .changes)
+    diffPanes =
+      try container.decodeIfPresent([String: DiffPane].self, forKey: .diffPanes)
+      ?? decoder.container(keyedBy: LegacyCodingKeys.self).decode([String: DiffPane].self, forKey: .changes)
   }
 }
 
@@ -143,7 +143,7 @@ enum SessionViewStateRows {
           tabID: pane.workspaceTabID.rawValue, scroll: context.scroll, selection: context.selection)
       }
       if case .diff(let context?) = pane.context {
-        result.changes[pane.id.rawValue] = SessionViewState.Changes(
+        result.diffPanes[pane.id.rawValue] = SessionViewState.DiffPane(
           tabID: pane.workspaceTabID.rawValue, selectedFile: context.selectedFile,
           displayMode: context.displayMode, fileRail: context.fileRailState,
           renderer: context.rendererRestoreState)
@@ -342,14 +342,14 @@ enum SessionViewStateRows {
         let diffContextKey =
           json["diffContext"] == nil && json["changesContext"] != nil ? "changesContext" : "diffContext"
         if var changes = json[diffContextKey] as? JSON {
-          let view = state?.changes[row.id].flatMap {
+          let view = state?.diffPanes[row.id].flatMap {
             $0.tabID == row.workspaceTabID && PaneKind(persistedRawValue: row.kind) == .diff ? $0 : nil
           }
           changes["selectedFile"] = view?.selectedFile
           changes["displayMode"] = (view?.displayMode ?? .unified).rawValue
           changes["fileRailState"] = try view.map { try fragment($0.fileRail) }
           changes["rendererRestoreState"] = try fragment(
-            view?.renderer ?? ChangesPaneRendererRestoreState())
+            view?.renderer ?? DiffPaneRendererRestoreState())
           json[diffContextKey] = changes
         }
       }

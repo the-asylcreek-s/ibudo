@@ -44,7 +44,7 @@ final class DiffRendererNativeHostTests: XCTestCase {
     )
   }
 
-  func testWebContentTextInputRemainsOwnedByChangesPane() {
+  func testWebContentTextInputRemainsOwnedByDiffPane() {
     let container = DiffRendererHostContainerView()
     let textInput = NSTextView()
     container.addSubview(textInput)

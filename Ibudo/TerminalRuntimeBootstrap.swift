@@ -556,7 +556,7 @@ public final class TerminalRuntimeBootstrap {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       )
     },
-    renderChanges: @escaping (PaneContentRenderRequest) -> AnyView = { request in
+    renderDiff: @escaping (PaneContentRenderRequest) -> AnyView = { request in
       AnyView(
         Text("\(request.title) is unavailable.")
           .font(IbudoTheme.swiftUIFont(size: 12))
@@ -588,7 +588,7 @@ public final class TerminalRuntimeBootstrap {
       },
       renderFilePreview: renderFilePreview,
       renderBrowser: renderBrowser,
-      renderChanges: renderChanges,
+      renderDiff: renderDiff,
       repairVisibleContent: { [hostRepairCoordinator] requests in
         hostRepairCoordinator.schedulePostLayoutRepair(for: requests)
       }

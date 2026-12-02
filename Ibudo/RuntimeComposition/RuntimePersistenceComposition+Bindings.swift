@@ -50,7 +50,7 @@ extension RuntimePersistenceComposition {
       if let runtime = runtimeReference.runtime {
         runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
         if !progress.isRunning {
-          runtime.diffRuntimeCoordinator.resumeChangesAfterExecutionStartup(for: paneContentID)
+          runtime.diffRuntimeCoordinator.resumeDiffAfterExecutionStartup(for: paneContentID)
         }
       } else {
         projectionInvalidationObserver?()

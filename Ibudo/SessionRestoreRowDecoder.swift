@@ -318,7 +318,7 @@ extension SessionRestoreRowDecoder {
       }
       return .browser(result)
     case .diff:
-      guard let context = payload.changesContext else {
+      guard let context = payload.diffContext else {
         warn(
           "missing_diff_context",
           "Changes pane payload is missing captured repo context",
@@ -744,7 +744,7 @@ enum DecodedSessionPaneContext {
   case sshTerminal(SSHTerminalPaneContext?)
   case filePreview(FilePreviewPaneContext?)
   case browser(DecodedSessionBrowserContext)
-  case diff(ChangesPaneContext?)
+  case diff(DiffPaneContext?)
   case unsupported
 }
 

@@ -9,7 +9,7 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapGitSSHPrivacyTests: XCTestCase {
-  func testOpenChangesUnavailableActivityOmitsSSHIdentityAndPathFromSQLite() async throws {
+  func testOpenDiffPaneUnavailableActivityOmitsSSHIdentityAndPathFromSQLite() async throws {
     let directory = try runtimeTemporaryDirectory()
     let databaseURL = directory.appendingPathComponent("activity.sqlite")
     let database = try AppDatabase.open(at: databaseURL)

@@ -131,7 +131,7 @@ struct AppShellComposerModel: Equatable {
           ? "\($0.rangeLabel) · Source unavailable" : $0.rangeLabel,
         commentText: $0.commentText,
         canOpen: !projection.unavailableSourceCommentIDs.contains($0.id)
-          && ($0.diffSide == nil || $0.diffProvenance?.changesContext != nil)
+          && ($0.diffSide == nil || $0.diffProvenance?.diffContext != nil)
       )
     }
 

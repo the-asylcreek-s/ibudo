@@ -626,7 +626,7 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
         lastCommittedURL: try XCTUnwrap(URL(string: "https://example.com/home"))
       ),
       filePreviewContext: nil,
-      changesContext: nil,
+      diffContext: nil,
       capturedPanelContext: nil,
       createdAt: SessionRestoreFixture.now,
       updatedAt: SessionRestoreFixture.now

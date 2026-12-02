@@ -8,7 +8,7 @@ public enum GitActionResult: Equatable, Sendable {
 }
 
 /// What `git.open_diff_pane` should show: an optional file in the Uncommitted scope.
-public struct GitOpenChangesTarget: Equatable, Sendable {
+public struct GitOpenDiffTarget: Equatable, Sendable {
   public let path: String?
 
   public init(path: String? = nil) {
@@ -17,8 +17,8 @@ public struct GitOpenChangesTarget: Equatable, Sendable {
 }
 
 public struct GitActionHandlers: Sendable {
-  public let openChangesAvailability: ActionAvailabilityEvaluator
-  public let openChanges: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let openDiffPaneAvailability: ActionAvailabilityEvaluator
+  public let openDiffPane: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let refreshAvailability: ActionAvailabilityEvaluator
   public let refresh: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let stageAllAvailability: ActionAvailabilityEvaluator
@@ -45,9 +45,9 @@ public struct GitActionHandlers: Sendable {
   public let stashAction: AsyncActionHandler
 
   public init(
-    openChangesAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
-    openChanges:
-      @escaping @MainActor @Sendable (RepoActionContext, GitOpenChangesTarget, ActionContextSnapshot) ->
+    openDiffPaneAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
+    openDiffPane:
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) ->
       GitActionResult,
     refreshAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
     refresh:
@@ -109,8 +109,8 @@ public struct GitActionHandlers: Sendable {
         .unavailable(unavailableRuntime())
       }
   ) {
-    self.openChangesAvailability = openChangesAvailability
-    self.openChanges = Self.openChangesAction(openChangesAvailability, openChanges)
+    self.openDiffPaneAvailability = openDiffPaneAvailability
+    self.openDiffPane = Self.openDiffPaneAction(openDiffPaneAvailability, openDiffPane)
     self.refreshAvailability = refreshAvailability
     self.refresh = Self.repositoryAction(refreshAvailability, refresh)
     self.stageAllAvailability = stageAllAvailability
@@ -219,21 +219,21 @@ public struct GitActionHandlers: Sendable {
     )
   }
 
-  private static func openChangesAction(
+  private static func openDiffPaneAction(
     _ availability: @escaping ActionAvailabilityEvaluator,
     _ operation:
-      @escaping @MainActor @Sendable (RepoActionContext, GitOpenChangesTarget, ActionContextSnapshot) ->
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) ->
       GitActionResult
   ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
     action(
       availability,
-      payload: { request -> PayloadResolution<GitOpenChangesTarget> in
+      payload: { request -> PayloadResolution<GitOpenDiffTarget> in
         var path: String?
         if request.payload["path"] != nil {
           guard let value = stringPayload("path", in: request) else { return .invalid(missingGitPath()) }
           path = value
         }
-        return .valid(GitOpenChangesTarget(path: path))
+        return .valid(GitOpenDiffTarget(path: path))
       },
       operation: operation
     )
@@ -348,8 +348,8 @@ public struct GitActionHandlers: Sendable {
   }
 
   public static let unavailable = GitActionHandlers(
-    openChangesAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
-    openChanges: { _, _, _ in .unavailable(unavailableRuntime()) },
+    openDiffPaneAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
+    openDiffPane: { _, _, _ in .unavailable(unavailableRuntime()) },
     refreshAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
     stageAllAvailability: unavailableRuntimeAvailability(Self.stageAllAvailability),
     unstageAllAvailability: unavailableRuntimeAvailability(Self.unstageAllAvailability),

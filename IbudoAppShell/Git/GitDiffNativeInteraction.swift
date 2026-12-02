@@ -11,7 +11,7 @@ struct GitDiffNativeInteraction {
 
   func selection(in file: DiffFile, hunks: [DiffHunk]) -> DiffSelectionAnchor? {
     guard let hunk = hunks.first else { return nil }
-    return NativeChangesSelection.clipped(hints.selection, to: hunk, in: file)
+    return NativeDiffSelection.clipped(hints.selection, to: hunk, in: file)
   }
 
   func shouldScroll(hunks: [DiffHunk]) -> Bool {

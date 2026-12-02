@@ -254,7 +254,7 @@ enum RuntimeLaunchBootstrap {
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
     gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
     gitCapturedDiffAcquisition:
-      ChangesPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
+      DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
     gitWatchLayoutResolver:
       (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
     gitWatchStarter:

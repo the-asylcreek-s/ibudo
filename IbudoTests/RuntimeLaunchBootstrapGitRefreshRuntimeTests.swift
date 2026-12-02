@@ -35,10 +35,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
       dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
       let sidebarReady = await harness.waitForAcquisitionCount(1)
       XCTAssertTrue(sidebarReady)
-      try realizeVisibleChanges(path: file.path, in: runtime)
-      let changesReady = await harness.waitForChangesReceiptCount(1)
+      try realizeVisibleDiff(path: file.path, in: runtime)
+      let changesReady = await harness.waitForDiffReceiptCount(1)
       XCTAssertTrue(changesReady)
-      let initialGeneration = await harness.latestChangesGeneration()
+      let initialGeneration = await harness.latestDiffGeneration()
       let actionID: ActionID = isStage ? "git.stage_file" : "git.unstage_file"
       XCTAssertEqual(
         runtime.actionDispatcher.dispatch(
@@ -92,9 +92,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
       XCTAssertEqual(request.effect.operationFamilies, [isStage ? .stage : .unstage])
       XCTAssertEqual(request.effect.triggers, [.mutation, .watcher])
       XCTAssertTrue(request.hasSidebarReceipt)
-      XCTAssertTrue(request.hasChangesReceipt)
+      XCTAssertTrue(request.hasDiffReceipt)
       XCTAssertGreaterThanOrEqual(
-        try XCTUnwrap(request.latestChangesGeneration),
+        try XCTUnwrap(request.latestDiffGeneration),
         try XCTUnwrap(initialGeneration)
       )
       let emittedSignalCount = await harness.emittedSignalCount()
@@ -135,10 +135,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
     runtime.selectGitPanelTab(.history, context: runtime.currentActionContext())
-    try realizeVisibleChanges(path: file.path, in: runtime)
-    let changesReady = await harness.waitForChangesReceiptCount(1)
+    try realizeVisibleDiff(path: file.path, in: runtime)
+    let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
-    let initialGeneration = await harness.latestChangesGeneration()
+    let initialGeneration = await harness.latestDiffGeneration()
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
         ActionRequest(id: "git.commit", payload: ["message": .string("ship it")]),
@@ -165,8 +165,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(request.effect.operationFamilies, [.commit])
     XCTAssertEqual(request.effect.triggers, [.mutation])
     XCTAssertTrue(request.hasSidebarReceipt)
-    XCTAssertTrue(request.hasChangesReceipt)
-    XCTAssertGreaterThanOrEqual(try XCTUnwrap(request.latestChangesGeneration), try XCTUnwrap(initialGeneration))
+    XCTAssertTrue(request.hasDiffReceipt)
+    XCTAssertGreaterThanOrEqual(try XCTUnwrap(request.latestDiffGeneration), try XCTUnwrap(initialGeneration))
     let emittedSignalCount = await harness.emittedSignalCount()
     XCTAssertEqual(emittedSignalCount, 0)
     XCTAssertTrue(
@@ -217,11 +217,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(completedPresentedEvent)
     XCTAssertEqual(presentedEventSlices, Set(GitRepositoryRefreshSlice.allCases))
 
-    runtime.selectGitPanelTab(.changes, context: runtime.currentActionContext())
-    let changesSelectionCount = await harness.acquisitionCount()
+    runtime.selectGitPanelTab(.diff, context: runtime.currentActionContext())
+    let diffSelectionCount = await harness.acquisitionCount()
     await harness.emit(.headReplacement)
     await harness.emit(.stashRefChanged)
-    let completedHiddenEvent = await harness.waitForAcquisitionCount(changesSelectionCount + 1)
+    let completedHiddenEvent = await harness.waitForAcquisitionCount(diffSelectionCount + 1)
     let hiddenEventSlices = await harness.requestedSlices().last
     let hiddenInvalidations = await harness.storeModel(repoRoot: repoRoot)?.invalidatedSlices
     XCTAssertTrue(completedHiddenEvent)
@@ -268,7 +268,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
-    try renderVisibleChangesPane(in: runtime)
+    try renderVisibleDiffPane(in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()
     let branchBeforeRefresh = try resolvedContext(in: runtime).snapshot?.branch.currentName
     let acquisitionCount = await harness.acquisitionCount()
@@ -408,10 +408,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatch("git.open_diff_pane", in: runtime)
     let acquisitionCountBeforeChanges = await harness.acquisitionCount()
-    try renderVisibleChangesPane(in: runtime)
-    let changesDemandRegistered = await harness.waitForAcquisitionCount(
+    try renderVisibleDiffPane(in: runtime)
+    let diffDemandRegistered = await harness.waitForAcquisitionCount(
       acquisitionCountBeforeChanges + 1)
-    XCTAssertTrue(changesDemandRegistered)
+    XCTAssertTrue(diffDemandRegistered)
     await runtime.reconcileGitFocusedRepoRuntime()
 
     let terminal = try XCTUnwrap(
@@ -617,7 +617,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
   }
 
-  func realizeVisibleChanges(path: String, in runtime: IbudoRuntime) throws {
+  func realizeVisibleDiff(path: String, in runtime: IbudoRuntime) throws {
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
@@ -630,11 +630,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       payload: path.isEmpty ? [:] : ["path": .string(path)],
       in: runtime
     )
-    try renderVisibleChangesPane(in: runtime)
+    try renderVisibleDiffPane(in: runtime)
   }
 
   @discardableResult
-  func renderVisibleChangesPane(in runtime: IbudoRuntime) throws -> PaneContentID {
+  func renderVisibleDiffPane(in runtime: IbudoRuntime) throws -> PaneContentID {
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
     let surface = try XCTUnwrap(
@@ -847,24 +847,24 @@ actor RuntimeGitRefreshHarness {
     return requests.count >= count
   }
 
-  func waitForChangesReceiptCount(
+  func waitForDiffReceiptCount(
     _ count: Int,
     timeout: Duration = .seconds(2)
   ) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
-    while changesReceiptCount < count, clock.now < deadline {
+    while diffReceiptCount < count, clock.now < deadline {
       try? await Task.sleep(for: .milliseconds(10))
     }
-    return changesReceiptCount >= count
+    return diffReceiptCount >= count
   }
 
-  func changesReceiptCountValue() -> Int {
-    changesReceiptCount
+  func diffReceiptCountValue() -> Int {
+    diffReceiptCount
   }
 
-  func latestChangesGeneration() -> Int? {
-    requests.compactMap(\.latestChangesGeneration).max()
+  func latestDiffGeneration() -> Int? {
+    requests.compactMap(\.latestDiffGeneration).max()
   }
 
   func waitForRequest(
@@ -883,10 +883,10 @@ actor RuntimeGitRefreshHarness {
     requests.first { $0.effect.operationIDs == [operationID] }
   }
 
-  private var changesReceiptCount: Int {
+  private var diffReceiptCount: Int {
     requests.filter { request in
       request.consumerReceipts.contains {
-        if case .changesPane = $0 { return true }
+        if case .diffPane = $0 { return true }
         return false
       }
     }.count
@@ -935,16 +935,16 @@ extension GitCoalescedRefreshRequest {
     }
   }
 
-  var hasChangesReceipt: Bool {
+  var hasDiffReceipt: Bool {
     consumerReceipts.contains {
-      if case .changesPane = $0 { return true }
+      if case .diffPane = $0 { return true }
       return false
     }
   }
 
-  var latestChangesGeneration: Int? {
+  var latestDiffGeneration: Int? {
     consumerReceipts.compactMap { receipt in
-      guard case .changesPane(let changes) = receipt else { return nil }
+      guard case .diffPane(let changes) = receipt else { return nil }
       return changes.paneAcquisitionGeneration
     }.max()
   }

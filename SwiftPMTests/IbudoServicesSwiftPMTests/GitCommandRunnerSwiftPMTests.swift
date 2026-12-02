@@ -113,13 +113,13 @@ struct GitCommandRunnerSwiftPMTests {
     let outcome = await GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
       .refresh(repoRoot: repo.root.path)
     let snapshot = try #require(outcome.snapshot)
-    let request = GitChangesDiffRequest(
+    let request = GitWorkingTreeDiffRequest(
       repoRoot: repo.root.path, paneContentID: "sidebar",
       requestID: GitRequestID("filtered-sidebar"), documentID: "sidebar", generation: 1,
       workingTree: snapshot.workingTree,
-      statusIdentity: GitChangesStatusIdentity("status"))
+      statusIdentity: GitWorkingTreeStatusIdentity("status"))
     let path = try #require(RepositoryRelativePath(rawValue: "tracked.txt"))
-    let patch = try await GitChangesDiffService().acquireSidebarFile(request, path: path, lane: .unstaged)
+    let patch = try await GitWorkingTreeDiffService().acquireSidebarFile(request, path: path, lane: .unstaged)
 
     #expect(patch.stats.additions == 1)
     #expect(patch.stats.deletions == 1)

@@ -63,16 +63,16 @@ enum DiffRuntimeComposition {
     if let supplied = inputs.sessionFactory {
       sessionFactory = supplied
     } else {
-      sessionFactory = NativeChangesPaneSessionFactory(
+      sessionFactory = NativeDiffPaneSessionFactory(
         intentConsumer: RuntimeDiffRendererIntentConsumer(
           runtimeReference: foundation.runtimeReference,
           fallback: inputs.intentConsumer),
         supportProvider: { identity in
-          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesSupport(identity: identity)
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffSupport(identity: identity)
         }, connectionProvider: { paneID in
-          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesConnection(paneID: paneID)
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffConnection(paneID: paneID)
         }, scopeProvider: { paneID in
-          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesScope(paneID: paneID)
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffScope(paneID: paneID)
         })
     }
     let store = DiffRendererRuntimeStore { paneID, provider in
@@ -116,7 +116,7 @@ enum DiffRuntimeComposition {
     let owner = runtime?.paneOwner(for: paneID)
     let pane = owner?.tabStore.tabs.first { $0.id == owner?.workspaceTabID }?
       .paneContents.first { $0.id == paneID }
-    let changes = runtime?.diffRuntimeCoordinator.changesContext(for: paneID) ?? pane?.changesContext
+    let changes = runtime?.diffRuntimeCoordinator.diffContext(for: paneID) ?? pane?.diffContext
     let isLocal = changes?.repositoryID.endpoint == .local
     let hostAlias: String?
     if case .ssh(let identity) = changes?.repositoryID.endpoint { hostAlias = identity.displayLabel }
@@ -139,7 +139,7 @@ private struct RuntimeDiffRendererIntentConsumer: DiffRendererIntentConsuming {
   func consume(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) async {
     let routed = await MainActor.run {
       guard let runtime = runtimeReference.runtime else { return nil as Bool? }
-      return runtime.consumeChangesRendererIntent(intent, identity: identity)
+      return runtime.consumeDiffRendererIntent(intent, identity: identity)
     }
     if routed == nil { await fallback.consume(intent, identity: identity) }
   }

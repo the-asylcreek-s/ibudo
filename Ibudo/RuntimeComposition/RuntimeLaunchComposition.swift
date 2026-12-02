@@ -168,7 +168,7 @@ enum RuntimeLaunchComposition {
         else { return nil }
         let shared = localBinding?.sharedComposerComments()
         guard localBinding == nil || shared != nil else { return nil }
-        return ChangesPaneCommentOwner(
+        return DiffPaneCommentOwner(
           store: owner.tabStore, tabID: context.workspaceTabID, shared: shared,
           didMutate: { [weak runtime] in runtime?.workspaceProjectionInvalidationObserver?() })
       }
@@ -241,7 +241,7 @@ enum RuntimeLaunchComposition {
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
-      changesPaneRuntimeDependencies: git.workspace.changesRuntimeDependencies,
+      diffPaneRuntimeDependencies: git.workspace.diffPaneRuntimeDependencies,
       snippetStore: foundation.snippetStore,
       serverSnippets: foundation.serverSnippets,
       snippetLoader: foundation.snippetLoader,

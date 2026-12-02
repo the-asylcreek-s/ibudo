@@ -15,7 +15,7 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored var openSidebarFilePreview:
     (@MainActor (GitFocusedRepoContext, String) -> String?)?
   @ObservationIgnored var sidebarCommentOwner:
-    ((GitFocusedRepoContext) -> ChangesPaneCommentOwner?)?
+    ((GitFocusedRepoContext) -> DiffPaneCommentOwner?)?
   @ObservationIgnored var didUpdateResolvedContext: ((GitFocusedRepoContext) -> Void)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var conflictSession = GitConflictSessionState()
@@ -436,7 +436,7 @@ final class GitFocusedRepoRuntimeStore {
       }
       let evidence = GitStashMutationEvidence(
         requestID: request.requestID,
-        sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: UUID().uuidString),
+        sourceFingerprint: DiffPaneRuntimeDiagnostic.repositoryIdentity(for: UUID().uuidString),
         presentationGeneration: nil,
         originatingReceipt: originatingReceipt,
         startedAt: .now
@@ -526,7 +526,7 @@ final class GitFocusedRepoRuntimeStore {
       }
       let evidence = GitStashMutationEvidence(
         requestID: request.requestID,
-        sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
+        sourceFingerprint: DiffPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
         presentationGeneration: target.presentationGeneration,
         originatingReceipt: originatingReceipt,
         startedAt: .now,

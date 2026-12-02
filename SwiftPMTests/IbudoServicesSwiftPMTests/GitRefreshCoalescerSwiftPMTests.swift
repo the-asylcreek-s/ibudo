@@ -16,16 +16,16 @@ struct GitRefreshCoalescerSwiftPMTests {
       scheduler: scheduler,
       acquire: acquisitions.acquire
     )
-    let firstReceipt = GitRefreshConsumerReceipt.changesPane(
-      GitChangesPaneRefreshReceipt(
+    let firstReceipt = GitRefreshConsumerReceipt.diffPane(
+      GitDiffPaneRefreshReceipt(
         paneContentID: PaneContentID("first"),
         capturedRepositoryID: GitRepositoryID(root: "/repo"),
         paneAcquisitionGeneration: 1,
         capturedSource: .uncommitted
       )
     )
-    let secondReceipt = GitRefreshConsumerReceipt.changesPane(
-      GitChangesPaneRefreshReceipt(
+    let secondReceipt = GitRefreshConsumerReceipt.diffPane(
+      GitDiffPaneRefreshReceipt(
         paneContentID: PaneContentID("second"),
         capturedRepositoryID: GitRepositoryID(root: "/repo"),
         paneAcquisitionGeneration: 1,
@@ -603,8 +603,8 @@ struct GitRefreshCoalescerSwiftPMTests {
       operationID: GitOperationID("stage-operation"),
       operationFamily: .stage
     )
-    let receipt = GitRefreshConsumerReceipt.changesPane(
-      GitChangesPaneRefreshReceipt(
+    let receipt = GitRefreshConsumerReceipt.diffPane(
+      GitDiffPaneRefreshReceipt(
         paneContentID: "changes",
         capturedRepositoryID: repositoryID,
         paneAcquisitionGeneration: 1,
@@ -635,16 +635,16 @@ struct GitRefreshCoalescerSwiftPMTests {
     let lifecycle = GitRefreshLifecycleRecorder()
     let completions = GitRefreshCompletionRecorder()
     let repositoryID = GitRepositoryID(root: "/repo")
-    let currentReceipt = GitRefreshConsumerReceipt.changesPane(
-      GitChangesPaneRefreshReceipt(
+    let currentReceipt = GitRefreshConsumerReceipt.diffPane(
+      GitDiffPaneRefreshReceipt(
         paneContentID: "changes",
         capturedRepositoryID: repositoryID,
         paneAcquisitionGeneration: 1,
         capturedSource: .uncommitted
       )
     )
-    let staleReceipt = GitRefreshConsumerReceipt.changesPane(
-      GitChangesPaneRefreshReceipt(
+    let staleReceipt = GitRefreshConsumerReceipt.diffPane(
+      GitDiffPaneRefreshReceipt(
         paneContentID: "stale-changes",
         capturedRepositoryID: repositoryID,
         paneAcquisitionGeneration: 1,

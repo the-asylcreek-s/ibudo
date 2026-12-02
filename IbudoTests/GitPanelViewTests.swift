@@ -830,7 +830,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertFalse(model.hasRepositorySnapshot)
   }
 
-  func testSnapshotMetadataFailureKeepsResolvedContextWithOpenChangesAffordance() throws {
+  func testSnapshotMetadataFailureKeepsResolvedContextWithOpenDiffPaneAffordance() throws {
     let model = GitPanelModel(
       state: .refreshFailed(context: context(snapshotBranch: "main"), reason: .refreshFailed)
     )
@@ -879,7 +879,7 @@ final class GitPanelViewTests: XCTestCase {
     }
   }
 
-  func testGitPanelViewExposesOpenChangesActionForDispatch() throws {
+  func testGitPanelViewExposesOpenDiffPaneActionForDispatch() throws {
     var dispatchedRequests: [ActionRequest] = []
     let model = GitPanelModel(state: .resolved(context(snapshotBranch: "main")))
     let view = GitPanelView(
@@ -894,7 +894,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertEqual(model.primaryActionTitle, "Open Changes")
     XCTAssertTrue(model.visibleActionIDs.contains("git.open_diff_pane"))
 
-    if let request = model.openChangesRequest() {
+    if let request = model.openDiffPaneRequest() {
       _ = view.dispatch(request)
     }
 

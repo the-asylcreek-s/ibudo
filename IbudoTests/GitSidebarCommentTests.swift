@@ -56,7 +56,7 @@ final class GitSidebarCommentTests: XCTestCase {
     }
     selected = nil
     views[0].beginComment(at: try point("line 2", in: views[0]))
-    group.register(views[0], file: file, context: ChangesPaneContext(repoRoot: "/other",
+    group.register(views[0], file: file, context: DiffPaneContext(repoRoot: "/other",
       sourceWorkspaceID: "w", sourceWorkspaceTabID: "t", sourcePaneContentID: "p"))
     views[0].finishComment(at: views[0].convert(views[1].convert(try point("line 8", in: views[1]), to: nil), from: nil))
     XCTAssertNil(selected, "A changed source must cancel an in-flight cross-hunk gesture")

@@ -10,7 +10,7 @@ import IbudoTerminalRuntime
 struct WorkspaceGitRuntimeAssembly {
   let runtimeStore: GitFocusedRepoRuntimeStore
   let refreshCoordinator: GitRefreshCoordinator
-  let changesRuntimeDependencies: ChangesPaneRuntimeDependencies
+  let diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies
   let operationQueue: GitOperationQueue
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator
   let remoteSyncAuthority: GitRemoteSyncAuthorityAcquiring
@@ -33,7 +33,7 @@ enum GitRuntimeComposition {
       -> ResolvedTerminalContextSnapshot?,
     isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
     allowsViewerFiles: Bool = true,
-    copyText: @escaping ChangesPaneRuntimeDependencies.CopyText,
+    copyText: @escaping DiffPaneRuntimeDependencies.CopyText,
     refreshGitHub: @escaping @MainActor (GitRepositoryID, GitRemoteSyncGitHubRefreshEffect) async -> Void
       = { _, _ in }
   ) -> WorkspaceGitRuntimeAssembly {
@@ -116,7 +116,7 @@ enum GitRuntimeComposition {
       )
     let repositoryFiles: any GitRepositoryFiles = server.map { ServerGitRepositoryFiles(server: $0) }
       ?? GitLocalRepositoryFiles(commandRunner: gitCommandRunner)
-    let diffService = GitChangesDiffService(
+    let diffService = GitWorkingTreeDiffService(
       commandRunner: gitCommandRunner, untrackedLoader: GitUntrackedDiffLoader(files: repositoryFiles))
     let capturedDiffService = GitCapturedDiffService(commandRunner: gitCommandRunner, files: repositoryFiles)
     let capturedContextResolver = GitRepositoryResolver(commandRunner: gitCommandRunner)
@@ -129,7 +129,7 @@ enum GitRuntimeComposition {
       }
     )
     let coordinatorReference = GitRefreshCoordinatorReference()
-    let changesRefreshBridge = ChangesPaneSharedRefreshBridge()
+    let diffRefreshBridge = DiffPaneSharedRefreshBridge()
     let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
     if inputs?.repositoryRefresh == nil {
       coordinatedRefresh = { repositoryID, effect, originatingReceipt, onResolvedSlices in
@@ -151,7 +151,7 @@ enum GitRuntimeComposition {
         if resolvedEffect.triggers.contains(.mutation),
           resolvedEffect.repositorySlices.contains(.workingTree)
         {
-          await changesRefreshBridge.prepareForMutation(
+          await diffRefreshBridge.prepareForMutation(
             repositoryID: repositoryID,
             effect: resolvedEffect
           )
@@ -238,19 +238,19 @@ enum GitRuntimeComposition {
       endCoordinatedMutation = nil
     }
 
-    let bindChangesExecution:
-      (@MainActor @Sendable (PaneContentID, ChangesPaneContext) -> GitRepositoryServiceBundle?)?
+    let bindDiffExecution:
+      (@MainActor @Sendable (PaneContentID, DiffPaneContext) -> GitRepositoryServiceBundle?)?
     if usesBoundExecution {
-      bindChangesExecution = { paneID, context in
+      bindDiffExecution = { paneID, context in
         executions.bindCapturedSource(for: context, paneID: paneID)
       }
     } else {
-      bindChangesExecution = nil
+      bindDiffExecution = nil
     }
-    let fallbackCapturedDiff: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition = {
+    let fallbackCapturedDiff: DiffPaneRuntimeDependencies.CapturedDiffAcquisition = {
       try await capturedDiffService.acquire($0)
     }
-    let changesRuntimeDependencies = ChangesPaneRuntimeDependencies(
+    let diffPaneRuntimeDependencies = DiffPaneRuntimeDependencies(
       allowsViewerFiles: allowsViewerFiles,
       fileOperationBoundary: { operationID, bundle in
         executions.bindOperation(operationID, bundle: bundle)
@@ -281,7 +281,7 @@ enum GitRuntimeComposition {
       recordNativeMutationOutcome: {
         mutation, paneID, repositoryID, operationID, completion, error in
         guard
-          let draft = NativeChangesMutationActivity.draft(
+          let draft = NativeDiffMutationActivity.draft(
             for: mutation, paneID: paneID,
             repositoryID: repositoryID, operationID: operationID, completion: completion,
             error: error)
@@ -289,7 +289,7 @@ enum GitRuntimeComposition {
         if case .hunk = mutation {
           traceRecorder.startSpan(
             name: draft.eventType, category: .action,
-            attributes: NativeChangesMutationActivity.traceAttributes(for: draft)
+            attributes: NativeDiffMutationActivity.traceAttributes(for: draft)
           )
           .finish(status: draft.status == .succeeded ? .succeeded : .failed)
         }
@@ -311,7 +311,7 @@ enum GitRuntimeComposition {
       executionIsCurrent: { executions.isCurrent($0) },
       operationExecution: { executions.operationBundle(for: $0) },
       resolveExecution: { await executions.resolveCapturedBundle(for: $0) },
-      bindExecution: bindChangesExecution,
+      bindExecution: bindDiffExecution,
       refreshStatus: { repoRoot, operationID in
         let outcome = await refreshService.refresh(
           repoRoot: repoRoot,
@@ -320,7 +320,7 @@ enum GitRuntimeComposition {
           panelMode: "git",
           diffSource: "diff_pane")
         if let error = outcome.error { throw error }
-        guard let snapshot = outcome.snapshot else { throw GitChangesDiffError.commandFailed }
+        guard let snapshot = outcome.snapshot else { throw GitWorkingTreeDiffError.commandFailed }
         return snapshot
       },
       acquireDiff: { request in
@@ -383,9 +383,9 @@ enum GitRuntimeComposition {
             requestID: requestID)
         }
       },
-      sharedRefreshBridge: changesRefreshBridge,
+      sharedRefreshBridge: diffRefreshBridge,
       reconcileSharedDemands: { demands, catchUp in
-        await coordinatorReference.coordinator?.reconcileChangesPaneDemands(
+        await coordinatorReference.coordinator?.reconcileDiffPaneDemands(
           demands,
           catchUp: catchUp
         )
@@ -666,7 +666,7 @@ enum GitRuntimeComposition {
             result,
             consumerReceipts: receipts
           )
-          changesRefreshBridge.publish(result, receipts: receipts)
+          diffRefreshBridge.publish(result, receipts: receipts)
         }
       },
       lifecycle: { diagnostic in
@@ -817,7 +817,7 @@ enum GitRuntimeComposition {
 
     return WorkspaceGitRuntimeAssembly(
       runtimeStore: runtimeStore, refreshCoordinator: refreshCoordinator,
-      changesRuntimeDependencies: changesRuntimeDependencies, operationQueue: operationQueue,
+      diffPaneRuntimeDependencies: diffPaneRuntimeDependencies, operationQueue: operationQueue,
       remoteSyncWorkflowCoordinator: remoteSyncWorkflowCoordinator,
       remoteSyncAuthority: remoteSyncAuthority, commandRunner: gitCommandRunner,
       repositoryStore: repositoryStore, executions: executions)
@@ -885,12 +885,12 @@ enum GitRuntimeComposition {
         scopeID: PanelModeID.git.rawValue
       )
     }
-    let changesReceipts = receipts.compactMap {
-      receipt -> GitChangesPaneRefreshReceipt? in
-      guard case .changesPane(let changes) = receipt else { return nil }
+    let diffReceipts = receipts.compactMap {
+      receipt -> GitDiffPaneRefreshReceipt? in
+      guard case .diffPane(let changes) = receipt else { return nil }
       return changes
     }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
-    if let changes = changesReceipts.first {
+    if let changes = diffReceipts.first {
       return ActivityEventContext(
         paneID: changes.paneContentID,
         paneKind: .diff,
@@ -907,7 +907,7 @@ private final class GitRefreshCoordinatorReference {
   weak var coordinator: GitRefreshCoordinator?
 }
 
-extension ChangesPaneRuntimeDiagnostic {
+extension DiffPaneRuntimeDiagnostic {
   fileprivate var traceAttributes: [String: RuntimeTraceAttributeValue] {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "pane.id": .string(paneID),

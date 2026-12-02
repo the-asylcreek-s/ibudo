@@ -339,7 +339,7 @@ final class IbudoRuntime {
     browserSearchEngine: BrowserSearchEngine,
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
-    changesPaneRuntimeDependencies: ChangesPaneRuntimeDependencies,
+    diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies,
     snippetStore: SnippetStore?,
     serverSnippets: ServerSnippetsRuntime?,
     snippetLoader: @escaping SnippetRuntimeLoader,
@@ -461,7 +461,7 @@ final class IbudoRuntime {
       workspaceStore: workspaceStore,
       runtimeStore: diffRendererRuntimeStore,
       documentProviderFactory: diffDocumentProviderFactory,
-      changesRuntimeDependencies: changesPaneRuntimeDependencies,
+      diffPaneRuntimeDependencies: diffPaneRuntimeDependencies,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       refreshWorkspaceProjection: { workspaceProjectionInvalidationObserver?() }
@@ -725,7 +725,7 @@ extension IbudoRuntime {
   func selectGitPanelTab(_ tab: GitPanelTab, context: ActionContextSnapshot) {
     guard
       gitFocusedRepoRuntimeStore.selectPanelTab(
-        tab == .history ? .history : .changes,
+        tab == .history ? .history : .diff,
         context: context
       ) == .succeeded
     else {
@@ -734,11 +734,11 @@ extension IbudoRuntime {
     scheduleGitFocusedRepoRuntimeReconcile()
   }
 
-  func openChangesPaneFromFocusedGitContext(
+  func openDiffPaneFromFocusedGitContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String? = nil
   ) -> GitActionResult {
-    gitRuntimeCoordinator.openChangesPaneFromFocusedContext(
+    gitRuntimeCoordinator.openDiffPaneFromFocusedContext(
       actionContext: actionContext,
       selectedFile: selectedFile,
       tabStore: { tabID in
@@ -753,7 +753,7 @@ extension IbudoRuntime {
         )
       },
       activateFile: { paneID, path in
-        diffRuntimeCoordinator.activateChangesFile(path, for: paneID)
+        diffRuntimeCoordinator.activateDiffFile(path, for: paneID)
       }
     )
   }
@@ -798,12 +798,12 @@ extension IbudoRuntime {
     )
   }
 
-  func recordChangesPaneCaptureUnavailable(
+  func recordDiffPaneCaptureUnavailable(
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext? = nil,
     unavailable: ActionUnavailable = GitActionHandlers.missingResolvedRepo()
   ) {
-    gitRuntimeCoordinator.recordChangesPaneCaptureUnavailable(
+    gitRuntimeCoordinator.recordDiffPaneCaptureUnavailable(
       actionContext: actionContext,
       resolvedContext: resolvedContext,
       unavailable: unavailable

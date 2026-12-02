@@ -432,22 +432,22 @@ extension ForwardedFilesOwnershipTests {
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
         $0.kind == .diff
       })
-    _ = git.renderChanges(
+    _ = git.renderDiff(
       .init(
         workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
         kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles {
-      git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil
+      git.diff.diffDocument(for: changes.id)?.files.first?.hunks != nil
     }
-    let document = try XCTUnwrap(git.diff.changesDocument(for: changes.id))
+    let document = try XCTUnwrap(git.diff.diffDocument(for: changes.id))
     XCTAssertTrue(
       String(decoding: try JSONEncoder().encode(document), as: UTF8.self).contains(
         "only-on-remote-owner"))
 
     await ssh.allowCapturedFileReads(root: "/repo")
     let repo = try XCTUnwrap(git.store.model(for: tab)?.state.resolvedContext)
-    let changesIdentity = try XCTUnwrap(git.diff.changesNativeActionIdentity(for: changes.id))
-    let native = try XCTUnwrap(git.diff.nativeChangesSupport(identity: changesIdentity))
+    let changesIdentity = try XCTUnwrap(git.diff.diffNativeActionIdentity(for: changes.id))
+    let native = try XCTUnwrap(git.diff.nativeDiffSupport(identity: changesIdentity))
     XCTAssertNil(native.provider.performFileAction(native.context, "a.txt", .openPreview))
     let preview = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
@@ -525,10 +525,10 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
     let changes = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
-    _ = git.renderChanges(.init(
+    _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
-    try await waitForFiles { git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil }
+    try await waitForFiles { git.diff.diffDocument(for: changes.id)?.files.first?.hunks != nil }
     let bundle = try XCTUnwrap(git.store.executionRuntime?.capturedBundle(for: changes.id))
     XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
     XCTAssertTrue(comment.matchesLiveRemoteTarget(bundle.receipt?.terminalTarget))
@@ -604,7 +604,7 @@ extension ForwardedFilesOwnershipTests {
       workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
       kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles {
-      runtime.diffRuntimeCoordinator.changesDocument(for: changes.id)?.files.first?.hunks != nil
+      runtime.diffRuntimeCoordinator.diffDocument(for: changes.id)?.files.first?.hunks != nil
     }
     let bundle = try XCTUnwrap(execution.capturedBundle(for: changes.id))
     XCTAssertEqual(bundle.repositoryID, repo.repositoryID)

@@ -104,7 +104,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       repositoryURL: repo,
       harness: harness,
       lineSink: trace.enqueue,
-      diffSessionFactory: ChangesPaneRuntimeSessionFactory(),
+      diffSessionFactory: DiffPaneRuntimeSessionFactory(),
       watchLayoutResolver: { repositoryID, requestID in
         try await layouts.resolve(repositoryID: repositoryID, requestID: requestID)
       }
@@ -124,8 +124,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertTrue(startupSnapshotPublished)
     let initialWatchCatchUpCount = await harness.acquisitionCount()
-    try realizeVisibleChanges(path: "", in: runtime)
-    let changesPaneID = try XCTUnwrap(
+    try realizeVisibleDiff(path: "", in: runtime)
+    let diffPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
     await layouts.waitForCount(2)
@@ -133,18 +133,18 @@ extension RuntimeLaunchBootstrapGitContextTests {
       initialWatchCatchUpCount + 1
     )
     XCTAssertTrue(initialWatchCatchUpCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
 
     let initialCount = await harness.acquisitionCount()
     dispatch("git.refresh", in: runtime)
     let initialRefreshCompleted = await harness.waitForAcquisitionCount(initialCount + 1)
     XCTAssertTrue(initialRefreshCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let safeBranch = try XCTUnwrap(try resolvedContext(in: runtime).snapshot?.branch.currentName)
-    let safeChangesState = try XCTUnwrap(
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
+    let safeDiffState = try XCTUnwrap(
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID)
     )
     let initialWatchStartCount = await harness.watchStartCount()
     XCTAssertEqual(initialWatchStartCount, 0)
@@ -154,8 +154,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       })
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, safeBranch)
     XCTAssertEqual(
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
-      safeChangesState
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID),
+      safeDiffState
     )
 
     await layouts.setFails(false)
@@ -167,11 +167,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       firstWatchRefreshCount + 1
     )
     XCTAssertTrue(firstWatchCatchUpCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let streamSafeBranch = try resolvedContext(in: runtime).snapshot?.branch.currentName
-    let streamSafeChangesState =
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
+    let streamSafeDiffState =
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID)
 
     await harness.emit(.failure("raw stream failure"))
     let streamWatchStopped = await harness.waitForWatchStopCount(1)
@@ -179,8 +179,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await waitForWatchFailureCount(2, in: runtime)
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, streamSafeBranch)
     XCTAssertEqual(
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
-      streamSafeChangesState
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID),
+      streamSafeDiffState
     )
 
     await layouts.setFails(true)
@@ -192,12 +192,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
       startupRetryCatchUpCount + 1
     )
     XCTAssertTrue(startupRetryCatchUpCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     XCTAssertNotNil(try resolvedContext(in: runtime).snapshot?.branch.currentName)
     XCTAssertEqual(
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
-      streamSafeChangesState
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID),
+      streamSafeDiffState
     )
 
     await layouts.setFails(false)
@@ -209,10 +209,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
       secondWatchRefreshCount + 1
     )
     XCTAssertTrue(secondWatchCatchUpCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
-    let rootSafeChangesState =
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    let rootSafeDiffState =
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID)
     await layouts.setFails(true)
     let rootRecoveryCount = await layouts.count
     let rootRecoveryCatchUpCount = await harness.acquisitionCount()
@@ -222,26 +222,26 @@ extension RuntimeLaunchBootstrapGitContextTests {
       rootRecoveryCatchUpCount + 1
     )
     XCTAssertTrue(rootRecoveryCatchUpCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let rootWatchStopped = await harness.waitForWatchStopCount(2)
     XCTAssertTrue(rootWatchStopped)
     XCTAssertNotNil(try resolvedContext(in: runtime).snapshot?.branch.currentName)
     XCTAssertEqual(
-      runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
-      rootSafeChangesState
+      runtime.diffRuntimeCoordinator.diffPanePresentationState(for: diffPaneID),
+      rootSafeDiffState
     )
 
     let refreshCount = await harness.acquisitionCount()
     dispatch("git.refresh", in: runtime)
     let manualRefreshCompleted = await harness.waitForAcquisitionCount(refreshCount + 1)
     XCTAssertTrue(manualRefreshCompleted)
-    await waitForCleanChangesPublication(
-      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
+    await waitForCleanDiffPublication(
+      diffPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let recordedRequests = await harness.recordedRequests()
     let manualRequest = try XCTUnwrap(recordedRequests.last)
     XCTAssertTrue(manualRequest.hasSidebarReceipt)
-    XCTAssertTrue(manualRequest.hasChangesReceipt)
+    XCTAssertTrue(manualRequest.hasDiffReceipt)
     XCTAssertEqual(manualRequest.effect.triggers, [.manual])
   }
 
@@ -262,10 +262,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
-    try realizeVisibleChanges(path: "", in: runtime)
-    let changesReady = await harness.waitForChangesReceiptCount(1)
+    try realizeVisibleDiff(path: "", in: runtime)
+    let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
-    let changesPaneID = try XCTUnwrap(
+    let diffPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
 
@@ -305,7 +305,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         .first { $0.draft.eventType == "git.refresh.automatic.failed" }
     )
     XCTAssertNil(failure.draft.context.workspaceID)
-    XCTAssertEqual(failure.draft.context.paneID, changesPaneID)
+    XCTAssertEqual(failure.draft.context.paneID, diffPaneID)
     XCTAssertEqual(failure.draft.context.paneKind, .diff)
     let refreshLines = trace.lines.filter { $0.contains("\"name\":\"git.refresh.") }
     let staleLine = try XCTUnwrap(
@@ -338,10 +338,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
     let sidebarReady = await harness.waitForAcquisitionCount(1)
     XCTAssertTrue(sidebarReady)
-    try realizeVisibleChanges(path: "", in: runtime)
-    let changesReady = await harness.waitForChangesReceiptCount(1)
+    try realizeVisibleDiff(path: "", in: runtime)
+    let changesReady = await harness.waitForDiffReceiptCount(1)
     XCTAssertTrue(changesReady)
-    let changesPaneID = try XCTUnwrap(
+    let diffPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
 
@@ -374,7 +374,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         && trace.lines.contains {
           $0.contains("\"name\":\"git.diff_pane.shared_status\"")
             && $0.contains("\"diagnostic.code\":\"git_diff_shared_refresh_accepted\"")
-            && $0.contains(changesPaneID.rawValue)
+            && $0.contains(diffPaneID.rawValue)
         }
     }
     XCTAssertTrue(terminalsRecorded)
@@ -440,7 +440,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return partition.currentReceipts.count == 1
         && partition.staleReceipts.count == 1
         && partition.currentReceipts.allSatisfy {
-          if case .changesPane = $0 { return true }
+          if case .diffPane = $0 { return true }
           return false
         }
         && partition.staleReceipts.allSatisfy {
@@ -469,7 +469,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
   }
 
-  private func waitForCleanChangesPublication(
+  private func waitForCleanDiffPublication(
     _ paneID: PaneContentID,
     in runtime: IbudoRuntime,
     trace: InMemoryTraceLineSink,
@@ -481,7 +481,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
           && $0.contains("\"operation.result\":\"succeeded\"")
       }.count
       if count > publishedCount,
-        runtime.diffRuntimeCoordinator.changesPresentationState(for: paneID) == .clean {
+        runtime.diffRuntimeCoordinator.diffPanePresentationState(for: paneID) == .clean {
         publishedCount = count
         return
       }

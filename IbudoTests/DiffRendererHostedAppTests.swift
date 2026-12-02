@@ -9,7 +9,7 @@ import XCTest
 final class DiffRendererHostedAppTests: XCTestCase {
   func testNativeFocusAndProjectionUpdatePreserveWrappedTextSelectionAndScroll() async throws {
     _ = NSApplication.shared
-    let session = NativeChangesPaneSession(paneID: "geometry-pane", intentConsumer: DisabledDiffRendererIntentConsumer())
+    let session = NativeDiffPaneSession(paneID: "geometry-pane", intentConsumer: DisabledDiffRendererIntentConsumer())
     let lines = (1...120).map { (index: Int) in
       DiffLine(lineID: "line-\(index)", kind: .addition, oldLineNumber: nil, newLineNumber: index,
         content: "let value\(index) = " + String(repeating: "someLongFunction(argument) ", count: 5))
@@ -46,7 +46,7 @@ final class DiffRendererHostedAppTests: XCTestCase {
     let selection = text.selectedRange()
     let clip = text.enclosingScrollView?.contentView.bounds.origin
     _ = session.focus()
-    try await session.updateChangesPane(document)
+    try await session.updateDiffPane(document)
     session.hostView.layoutSubtreeIfNeeded()
     let retained = try XCTUnwrap(descendants(session.hostView).compactMap { $0 as? GitSidebarDiffTextView }.first)
     XCTAssertTrue(retained === text)

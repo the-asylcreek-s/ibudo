@@ -178,9 +178,9 @@ extension SessionRestorePlannerTests {
     XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })
   }
 
-  func testPlannerRestoresTypedChangesPaneContext() throws {
+  func testPlannerRestoresTypedDiffPaneContext() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let changesContext = ChangesPaneContext(
+    let diffContext = DiffPaneContext(
       repoRoot: "/repo/../repo",
       sourceWorkspaceID: WorkspaceStore.defaultWorkspaceID,
       sourceWorkspaceTabID: "tab-a",
@@ -191,10 +191,10 @@ extension SessionRestorePlannerTests {
       selectedTabID: "tab-a",
       tabs: [SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "pane-changes")],
       panes: [
-        changesPanePayload(
+        diffPanePayload(
           id: "pane-changes",
           tabID: "tab-a",
-          changesContext: changesContext
+          diffContext: diffContext
         )
       ],
       layouts: [
@@ -207,7 +207,7 @@ extension SessionRestorePlannerTests {
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, PaneKind.diff)
-    XCTAssertEqual(pane.changesContext, changesContext)
+    XCTAssertEqual(pane.diffContext, diffContext)
     XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
     XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
     XCTAssertFalse(plan.warnings.contains { $0.recordID == "pane-changes" })
@@ -215,7 +215,7 @@ extension SessionRestorePlannerTests {
 
   func testPlannerRestoresAPreRenameChangesRowAsADiffPane() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let context = ChangesPaneContext(
+    let context = DiffPaneContext(
       repoRoot: "/repo",
       sourceWorkspaceID: WorkspaceStore.defaultWorkspaceID,
       sourceWorkspaceTabID: "tab-a",
@@ -225,22 +225,22 @@ extension SessionRestorePlannerTests {
     var rows = try SessionRestoreFixture.legacyFlatRows(
       selectedTabID: "tab-a",
       tabs: [SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "pane-changes")],
-      panes: [changesPanePayload(id: "pane-changes", tabID: "tab-a", changesContext: context)],
+      panes: [diffPanePayload(id: "pane-changes", tabID: "tab-a", diffContext: context)],
       layouts: [
         SessionRestoreFixture.layoutPayload(
           tabID: "tab-a", paneIDs: ["pane-changes"], slotIDs: ["slot-changes"])
       ]
     )
-    rows.paneTabs[0] = try changesPaneRow(
+    rows.paneTabs[0] = try diffPaneRow(
       id: "pane-changes", tabID: "tab-a",
-      changesContextValue: JSONSerialization.jsonObject(with: JSONEncoder().encode(context)),
+      diffContextValue: JSONSerialization.jsonObject(with: JSONEncoder().encode(context)),
       kind: "changes", contextKey: "changesContext")
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
 
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .diff)
-    XCTAssertEqual(pane.changesContext, context)
+    XCTAssertEqual(pane.diffContext, context)
     XCTAssertFalse(plan.warnings.contains { $0.recordID == "pane-changes" })
     let payload = try JSONDecoder().decode(
       SessionPanePayloadV1.self, from: Data(rows.paneTabs[0].payload.utf8))
@@ -251,7 +251,7 @@ extension SessionRestorePlannerTests {
 
     // Local view state saved before the rename keeps Diff panes under "changes".
     var state = SessionViewStateRows.extract(rows)
-    state.changes["pane-changes"]?.selectedFile = "Sources/App.swift"
+    state.diffPanes["pane-changes"]?.selectedFile = "Sources/App.swift"
     var stateObject = try XCTUnwrap(
       JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
     XCTAssertNotNil(stateObject["diff"])
@@ -261,7 +261,7 @@ extension SessionRestorePlannerTests {
     let overlaid = try planner.plan(
       from: SessionViewStateRows.overlay(legacyState, on: rows), restoreOnStartup: .lastSession)
     XCTAssertEqual(
-      try XCTUnwrap(restoredWorkspace(overlaid).tabs[0].paneContents.first).changesContext?.selectedFile,
+      try XCTUnwrap(restoredWorkspace(overlaid).tabs[0].paneContents.first).diffContext?.selectedFile,
       "Sources/App.swift")
   }
 
@@ -285,10 +285,10 @@ extension SessionRestorePlannerTests {
             tabID: "tab-a", paneIDs: ["pane-changes"], slotIDs: ["slot-changes"])
         ]
       )
-      rows.paneTabs[0] = try changesPaneRow(
+      rows.paneTabs[0] = try diffPaneRow(
         id: "pane-changes",
         tabID: "tab-a",
-        changesContextValue: payloadValue
+        diffContextValue: payloadValue
       )
 
       let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
@@ -296,7 +296,7 @@ extension SessionRestorePlannerTests {
       XCTAssertEqual(try restoredWorkspace(plan).tabs[0].paneContents.map(\.kind), [.terminal])
       XCTAssertTrue(plan.warnings.contains { $0.code == "missing_diff_context" })
       XCTAssertTrue(
-        try restoredWorkspace(plan).tabs[0].paneContents.allSatisfy { $0.changesContext == nil })
+        try restoredWorkspace(plan).tabs[0].paneContents.allSatisfy { $0.diffContext == nil })
     }
   }
 
@@ -823,10 +823,10 @@ extension SessionRestorePlannerTests {
     )
   }
 
-  private func changesPanePayload(
+  private func diffPanePayload(
     id: PaneContentID,
     tabID: WorkspaceTabID,
-    changesContext: ChangesPaneContext
+    diffContext: DiffPaneContext
   ) -> SessionPanePayloadV1 {
     SessionPanePayloadV1(
       version: 1,
@@ -840,31 +840,31 @@ extension SessionRestorePlannerTests {
       sanitizedEnvironmentOverrides: [:],
       browserContext: nil,
       filePreviewContext: nil,
-      changesContext: changesContext,
+      diffContext: diffContext,
       capturedPanelContext: nil,
       createdAt: SessionRestoreFixture.now,
       updatedAt: SessionRestoreFixture.now
     )
   }
 
-  private func changesPaneRow(
+  private func diffPaneRow(
     id: PaneContentID,
     tabID: WorkspaceTabID,
-    changesContext: ChangesPaneContext
+    diffContext: DiffPaneContext
   ) throws -> SessionPaneTabRow {
-    try changesPaneRow(
+    try diffPaneRow(
       id: id,
       tabID: tabID,
-      changesContextValue: JSONSerialization.jsonObject(
-        with: JSONEncoder().encode(changesContext)
+      diffContextValue: JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(diffContext)
       )
     )
   }
 
-  private func changesPaneRow(
+  private func diffPaneRow(
     id: PaneContentID,
     tabID: WorkspaceTabID,
-    changesContextValue: Any?,
+    diffContextValue: Any?,
     kind: String = PaneKind.diff.rawValue,
     contextKey: String = "diffContext"
   ) throws -> SessionPaneTabRow {
@@ -879,8 +879,8 @@ extension SessionRestorePlannerTests {
     var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     object["kind"] = kind
     object.removeValue(forKey: "diffContext")
-    if let changesContextValue {
-      object[contextKey] = changesContextValue
+    if let diffContextValue {
+      object[contextKey] = diffContextValue
     }
     let payloadData = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     return SessionPaneTabRow(

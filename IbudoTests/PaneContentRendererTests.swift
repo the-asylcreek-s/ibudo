@@ -10,11 +10,11 @@ import XCTest
 
 @MainActor
 final class PaneContentRendererTests: XCTestCase {
-  func testChangesPaneUsesOnlyDedicatedRenderer() throws {
+  func testDiffPaneUsesOnlyDedicatedRenderer() throws {
     var terminalRequests: [PaneContentRenderRequest] = []
     var fileRequests: [PaneContentRenderRequest] = []
     var browserRequests: [PaneContentRenderRequest] = []
-    var changesRequests: [PaneContentRenderRequest] = []
+    var diffRequests: [PaneContentRenderRequest] = []
     let renderer = PaneContentRenderer(
       render: { request in
         terminalRequests.append(request)
@@ -28,8 +28,8 @@ final class PaneContentRendererTests: XCTestCase {
         browserRequests.append(request)
         return AnyView(EmptyView())
       },
-      renderChanges: { request in
-        changesRequests.append(request)
+      renderDiff: { request in
+        diffRequests.append(request)
         return AnyView(EmptyView())
       }
     )
@@ -40,7 +40,7 @@ final class PaneContentRendererTests: XCTestCase {
 
     _ = surface.renderContent(for: tabID, in: paneID)
 
-    XCTAssertEqual(changesRequests.map(\.paneContentID), ["pane-1"])
+    XCTAssertEqual(diffRequests.map(\.paneContentID), ["pane-1"])
     XCTAssertTrue(terminalRequests.isEmpty)
     XCTAssertTrue(fileRequests.isEmpty)
     XCTAssertTrue(browserRequests.isEmpty)

@@ -41,9 +41,9 @@ final class GitRefreshCoordinator {
   private let diagnostics: GitRefreshDiagnostics
   private var repositories: [GitRepositoryID: RepositoryRuntime] = [:]
   private var sidebarDemands: Set<GitRepositoryDemand> = []
-  private var changesPaneDemands: Set<GitRepositoryDemand> = []
+  private var diffPaneDemands: Set<GitRepositoryDemand> = []
   private var sidebarPresentedSlices: [GitRepositoryID: Set<GitRepositoryRefreshSlice>] = [:]
-  private var changesPanePresentedSlices: [GitRepositoryID: Set<GitRepositoryRefreshSlice>] = [:]
+  private var diffPanePresentedSlices: [GitRepositoryID: Set<GitRepositoryRefreshSlice>] = [:]
   private var invalidatedReceipts: [GitRepositoryID: Set<GitRefreshConsumerReceipt>] = [:]
   private var reconcileEpoch = 0
   private var isStopped = false
@@ -92,13 +92,13 @@ final class GitRefreshCoordinator {
         if case .sidebar = $0.source { return true }
         return false
       })
-    changesPaneDemands = Set(
+    diffPaneDemands = Set(
       demands.filter {
-        if case .changesPane = $0.source { return true }
+        if case .diffPane = $0.source { return true }
         return false
       })
     sidebarPresentedSlices = presentedSlices
-    changesPanePresentedSlices = [:]
+    diffPanePresentedSlices = [:]
     await reconcileCombinedDemands()
   }
 
@@ -111,12 +111,12 @@ final class GitRefreshCoordinator {
     await reconcileCombinedDemands()
   }
 
-  func reconcileChangesPaneDemands(
+  func reconcileDiffPaneDemands(
     _ demands: Set<GitRepositoryDemand>,
     catchUp: Bool = true
   ) async {
-    changesPaneDemands = demands
-    changesPanePresentedSlices = Dictionary(
+    diffPaneDemands = demands
+    diffPanePresentedSlices = Dictionary(
       // History feeds the pane's Commits menu; it reloads only on HEAD and ref changes.
       uniqueKeysWithValues: Set(demands.map(\.repositoryID)).map { ($0, [.workingTree, .history]) }
     )
@@ -127,9 +127,9 @@ final class GitRefreshCoordinator {
     allowsConsumerCatchUp: Bool = true
   ) async {
     guard isStopped == false else { return }
-    let demands = sidebarDemands.union(changesPaneDemands)
+    let demands = sidebarDemands.union(diffPaneDemands)
     let presentedSlices = sidebarPresentedSlices.merging(
-      changesPanePresentedSlices,
+      diffPanePresentedSlices,
       uniquingKeysWith: { $0.union($1) }
     )
     reconcileEpoch += 1
@@ -196,7 +196,7 @@ final class GitRefreshCoordinator {
         updatedDemands.contains { id, demand in
           guard runtime.demands[id] != demand else { return false }
           if allowsConsumerCatchUp { return true }
-          if case .changesPane = demand.source { return false }
+          if case .diffPane = demand.source { return false }
           return true
         }
         || updatedPresentedSlices.subtracting(runtime.presentedSlices).isEmpty == false
@@ -727,8 +727,8 @@ final class GitRefreshCoordinator {
         switch demand.source {
         case .sidebar(let receipt):
           .sidebar(receipt)
-        case .changesPane(let receipt):
-          .changesPane(receipt)
+        case .diffPane(let receipt):
+          .diffPane(receipt)
         }
       })
   }

@@ -23,7 +23,7 @@ public enum GitPanelPendingRowOperation: String, Sendable, Equatable {
 }
 
 public enum GitPanelTab: String, CaseIterable, Identifiable, Sendable, Equatable {
-  case changes = "Changes"
+  case diff = "Changes"
   case history = "History, Stash, PR"
 
   public var id: String { rawValue }
@@ -117,7 +117,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     ownerRepositoryKey: GitRepositoryKey? = nil,
     repositoryKey: String? = nil,
     stashPickerOwnerID: String? = nil,
-    selectedTab: GitPanelTab = .changes,
+    selectedTab: GitPanelTab = .diff,
     selectedPath: String? = nil,
     expandedNodeIDs: Set<String>? = nil,
     scrollAnchor: String? = nil,

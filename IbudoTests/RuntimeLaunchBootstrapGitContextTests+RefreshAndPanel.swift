@@ -378,7 +378,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       (try? focusedGitModel(in: runtime).repositoryModel?.historyRefresh.hasSuccessfulValue) == true
     }
     XCTAssertTrue(historyPublished)
-    runtime.selectGitPanelTab(.changes, context: runtime.currentActionContext())
+    runtime.selectGitPanelTab(.diff, context: runtime.currentActionContext())
     let model = try focusedGitModel(in: runtime)
 
     let acceptance = await model.requestCoordinatedRefresh(
@@ -529,10 +529,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
       invalidated.fulfill()
     }
 
-    model.selectPanelTab(.changes)
+    model.selectPanelTab(.diff)
 
     await fulfillment(of: [invalidated], timeout: 1)
-    XCTAssertEqual(model.selectedPanelTab, .changes)
+    XCTAssertEqual(model.selectedPanelTab, .diff)
   }
 
   func testStageFileDispatchesMutationAndRefreshesStatus() async throws {

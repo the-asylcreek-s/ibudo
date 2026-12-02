@@ -6,11 +6,11 @@ import IbudoCore
 extension GitActionHandlers {
   static func make(
     store: @escaping @MainActor @Sendable () -> GitFocusedRepoRuntimeStore?,
-    openChanges: @escaping @MainActor @Sendable (ActionContextSnapshot, GitOpenChangesTarget) -> GitActionResult,
+    openDiffPane: @escaping @MainActor @Sendable (ActionContextSnapshot, GitOpenDiffTarget) -> GitActionResult,
     openNativeDiff: @escaping @MainActor @Sendable (ActionContextSnapshot, String, Bool) async -> GitActionResult
   ) -> GitActionHandlers {
     return GitActionHandlers(
-      openChanges: { _, target, context in openChanges(context, target) },
+      openDiffPane: { _, target, context in openDiffPane(context, target) },
       refresh: { _, context in
         guard let runtime = store() else {
           return .unavailable(GitActionHandlers.unavailableRuntime())

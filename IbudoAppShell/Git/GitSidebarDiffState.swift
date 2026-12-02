@@ -105,7 +105,7 @@ struct GitSidebarDiffRevision: Hashable {
 
 @MainActor @Observable
 final class GitSidebarDiffState {
-  static let multiFileLimit = ChangesPaneFileRailState.focusedFileThreshold
+  static let multiFileLimit = DiffPaneFileRailState.focusedFileThreshold
 
   private(set) var expanded: Set<String> = []
   /// Each path's lane diffs, staged first; a conflicted path holds its conflict diff.

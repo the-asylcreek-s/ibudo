@@ -49,20 +49,20 @@ public struct PaneContentRenderer {
   public var render: (PaneContentRenderRequest) -> AnyView
   public var renderFilePreview: (PaneContentRenderRequest) -> AnyView
   public var renderBrowser: (PaneContentRenderRequest) -> AnyView
-  public var renderChanges: (PaneContentRenderRequest) -> AnyView
+  public var renderDiff: (PaneContentRenderRequest) -> AnyView
   public var repairVisibleContent: ([PaneContentRenderRequest]) -> Void
 
   public init(
     render: @escaping (PaneContentRenderRequest) -> AnyView,
     renderFilePreview: @escaping (PaneContentRenderRequest) -> AnyView,
     renderBrowser: @escaping (PaneContentRenderRequest) -> AnyView,
-    renderChanges: @escaping (PaneContentRenderRequest) -> AnyView,
+    renderDiff: @escaping (PaneContentRenderRequest) -> AnyView,
     repairVisibleContent: @escaping ([PaneContentRenderRequest]) -> Void = { _ in }
   ) {
     self.render = render
     self.renderFilePreview = renderFilePreview
     self.renderBrowser = renderBrowser
-    self.renderChanges = renderChanges
+    self.renderDiff = renderDiff
     self.repairVisibleContent = repairVisibleContent
   }
 
@@ -76,7 +76,7 @@ public struct PaneContentRenderer {
       render: render,
       renderFilePreview: renderFilePreview,
       renderBrowser: renderBrowser,
-      renderChanges: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
+      renderDiff: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
       repairVisibleContent: repairVisibleContent
     )
   }
@@ -90,7 +90,7 @@ public struct PaneContentRenderer {
       render: render,
       renderFilePreview: renderFilePreview,
       renderBrowser: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
-      renderChanges: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
+      renderDiff: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
       repairVisibleContent: repairVisibleContent
     )
   }
@@ -130,7 +130,7 @@ public struct PaneContentRenderer {
           )
         )
       },
-      renderChanges: { request in
+      renderDiff: { request in
         AnyView(
           PanePlaceholderContentView(
             pane: PanePlaceholderItem(
@@ -157,7 +157,7 @@ public struct PaneContentRenderer {
       render: renderPlaceholder,
       renderFilePreview: renderPlaceholder,
       renderBrowser: renderPlaceholder,
-      renderChanges: renderPlaceholder
+      renderDiff: renderPlaceholder
     )
   }
 

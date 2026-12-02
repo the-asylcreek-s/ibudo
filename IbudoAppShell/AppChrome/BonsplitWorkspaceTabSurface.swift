@@ -336,8 +336,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     } else if let remote = paneContent.filePreviewContext?.location.remote {
       identity = remote.launchIdentity
       capturedName = remote.sourceLabel
-    } else if let context = paneContent.changesContext {
-      return changesConnectionLabel(for: context, profileDisplayName: profileDisplayName)
+    } else if let context = paneContent.diffContext {
+      return diffConnectionLabel(for: context, profileDisplayName: profileDisplayName)
     } else {
       return nil
     }
@@ -346,7 +346,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
   }
 
-  public static func changesConnectionLabel(for context: ChangesPaneContext,
+  public static func diffConnectionLabel(for context: DiffPaneContext,
     profileDisplayName: (UUID) -> String? = { _ in nil }) -> String? {
     guard case .ssh(let identity) = context.repositoryID.endpoint else { return nil }
     let name: String
@@ -361,7 +361,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   func tabTooltip(for content: PaneContentRecord) -> String? {
-    guard content.kind == .diff, let context = content.changesContext else {
+    guard content.kind == .diff, let context = content.diffContext else {
       return Self.tabTooltip(for: content, profileDisplayName: sshProfileDisplayName)
     }
     var lines = [tabLeadingBadge(for: content), context.repositoryID.root].compactMap { $0 }
@@ -442,7 +442,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     if request.kind == .diff {
-      return paneContentRenderer.renderChanges(request)
+      return paneContentRenderer.renderDiff(request)
     }
 
     return placeholderContentRenderer().render(request)

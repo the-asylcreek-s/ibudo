@@ -496,25 +496,25 @@ targets:
           - SSHRemoteFilesTraceRecordingTests.swift
           - SSHStartupTraceRecordingTests.swift
           - DiffRendererNativeHostTests.swift
-          - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+          - RuntimeLaunchBootstrapDiffPaneIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
           - GitHubRemoteBackendCompositionTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
-          - CapturedChangesPaneRevalidationTests.swift
-          - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
-          - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
-          - ChangesPaneDiffCommentRuntimeTests.swift
-          - RuntimeLaunchBootstrapChangesPaneTests.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+ExecutionStartup.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+InteractionRecovery.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+ManualRevalidation.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
-          - RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
-          - RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
+          - CapturedDiffPaneRevalidationTests.swift
+          - RuntimeLaunchBootstrapCapturedDiffPaneTests.swift
+          - RuntimeLaunchBootstrapDiffPaneTestSupport.swift
+          - DiffPaneDiffCommentRuntimeTests.swift
+          - RuntimeLaunchBootstrapDiffPaneTests.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+ExecutionStartup.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+Loading.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+InteractionRecovery.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+ManualRevalidation.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+Polling.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+Recovery.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+SharedRefresh.swift
+          - RuntimeLaunchBootstrapDiffPaneTests+StateSynchronization.swift
+          - RuntimeLaunchBootstrapDiffPaneCompositionTests.swift
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
@@ -549,10 +549,10 @@ targets:
           - FilePreviewSyntaxTests.swift
           - GitSidebarDiffTextViewTests.swift
           - GitSidebarConflictTests.swift
-          - NativeChangesPaneSessionTests.swift
-          - NativeChangesPaneInteractionTests.swift
-          - NativeChangesPaneSupportTests.swift
-          - NativeChangesMutationActivityTests.swift
+          - NativeDiffPaneSessionTests.swift
+          - NativeDiffPaneInteractionTests.swift
+          - NativeDiffPaneSupportTests.swift
+          - NativeDiffMutationActivityTests.swift
           - GitSidebarDiffStateTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
@@ -640,7 +640,7 @@ targets:
           - RuntimeLaunchBootstrapGitHubTests+Support.swift
           - RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
           - RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
-          - RuntimeLaunchBootstrapGitContextTests+CapturedChanges.swift
+          - RuntimeLaunchBootstrapGitContextTests+CapturedDiff.swift
           - RuntimeLaunchBootstrapGitContextTests+StashProjection.swift
           - RuntimeLaunchBootstrapGitContextTests+CapturedReadEvidence.swift
           - RuntimeLaunchBootstrapGitContextTests+StashOwnership.swift
@@ -658,7 +658,7 @@ targets:
           - RuntimeLaunchBootstrapDiffRendererTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffRendererHostedAppTests.swift
-          - ChangesPaneHostedAppTests.swift
+          - DiffPaneHostedAppTests.swift
           - NvimRemoteSourceCommentAcceptanceTests.swift
           - NvimSourceCommentHostedTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
@@ -714,7 +714,7 @@ targets:
           - RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
           - RuntimeLaunchBootstrapTests+WorkspaceTracing.swift
           - RuntimeLaunchBootstrapSessionRestoreTests.swift
-          - RuntimeLaunchBootstrapSessionRestoreTests+Changes.swift
+          - RuntimeLaunchBootstrapSessionRestoreTests+DiffPane.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+FilesAndFocus.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+LaunchAndRecovery.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+Persistence.swift
@@ -845,10 +845,10 @@ targets:
       - IbudoTests/FilePreviewSyntaxTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
       - IbudoTests/GitSidebarConflictTests.swift
-      - IbudoTests/NativeChangesPaneSessionTests.swift
-      - IbudoTests/NativeChangesPaneInteractionTests.swift
-      - IbudoTests/NativeChangesPaneSupportTests.swift
-      - IbudoTests/NativeChangesMutationActivityTests.swift
+      - IbudoTests/NativeDiffPaneSessionTests.swift
+      - IbudoTests/NativeDiffPaneInteractionTests.swift
+      - IbudoTests/NativeDiffPaneSupportTests.swift
+      - IbudoTests/NativeDiffMutationActivityTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
@@ -981,7 +981,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
-      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedChanges.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedDiff.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashProjection.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedReadEvidence.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashOwnership.swift
@@ -996,25 +996,25 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
       - IbudoTests/ViewerStorageCompositionTests.swift
       - IbudoTests/GitHubRemoteBackendCompositionTests.swift
-      - IbudoTests/CapturedChangesPaneRevalidationTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
-      - IbudoTests/ChangesPaneDiffCommentRuntimeTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+ExecutionStartup.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+InteractionRecovery.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+ManualRevalidation.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
-      - IbudoTests/RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
+      - IbudoTests/CapturedDiffPaneRevalidationTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapCapturedDiffPaneTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTestSupport.swift
+      - IbudoTests/DiffPaneDiffCommentRuntimeTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Diagnostics.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+ExecutionStartup.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Loading.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+InteractionRecovery.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+ManualRevalidation.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Polling.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+Recovery.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+SharedRefresh.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneTests+StateSynchronization.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffPaneCompositionTests.swift
       - IbudoTests/DiffRendererNativeHostTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
@@ -1049,7 +1049,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTracing.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+Changes.swift
+      - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+DiffPane.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+FilesAndFocus.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+LaunchAndRecovery.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+Persistence.swift
@@ -1285,7 +1285,7 @@ targets:
       - IbudoTests/AppBundleExportTests.swift
       - IbudoTests/NvimSourceCommentHostedTests.swift
       - IbudoTests/DiffRendererHostedAppTests.swift
-      - IbudoTests/ChangesPaneHostedAppTests.swift
+      - IbudoTests/DiffPaneHostedAppTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
       - IbudoTests/GitPanelLoadingHostedTests.swift
       - IbudoTests/GitPanelRemoteSyncHostedTests.swift

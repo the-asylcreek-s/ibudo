@@ -194,7 +194,7 @@ public struct GitSidebarRefreshReceipt: Sendable, Equatable, Hashable {
   }
 }
 
-public struct GitChangesPaneRefreshReceipt: Sendable, Equatable, Hashable {
+public struct GitDiffPaneRefreshReceipt: Sendable, Equatable, Hashable {
   public let paneContentID: PaneContentID
   public let capturedRepositoryID: GitRepositoryID
   public let paneAcquisitionGeneration: Int
@@ -218,13 +218,13 @@ public struct GitChangesPaneRefreshReceipt: Sendable, Equatable, Hashable {
 
 public enum GitRefreshConsumerReceipt: Sendable, Equatable, Hashable {
   case sidebar(GitSidebarRefreshReceipt)
-  case changesPane(GitChangesPaneRefreshReceipt)
+  case diffPane(GitDiffPaneRefreshReceipt)
 
   public var repositoryID: GitRepositoryID {
     switch self {
     case .sidebar(let receipt):
       receipt.repositoryID
-    case .changesPane(let receipt):
+    case .diffPane(let receipt):
       receipt.capturedRepositoryID
     }
   }
@@ -232,13 +232,13 @@ public enum GitRefreshConsumerReceipt: Sendable, Equatable, Hashable {
 
 public enum GitRepositoryDemandSource: Sendable, Equatable, Hashable {
   case sidebar(GitSidebarRefreshReceipt)
-  case changesPane(GitChangesPaneRefreshReceipt)
+  case diffPane(GitDiffPaneRefreshReceipt)
 
   public var repositoryID: GitRepositoryID {
     switch self {
     case .sidebar(let receipt):
       receipt.repositoryID
-    case .changesPane(let receipt):
+    case .diffPane(let receipt):
       receipt.capturedRepositoryID
     }
   }

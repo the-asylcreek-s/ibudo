@@ -17,7 +17,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     parser: GitUnifiedPatchParser = GitUnifiedPatchParser(),
     timeout: TimeInterval = 10,
     patchLimit: Int = GitCapturedDiffService.defaultPatchLimit,
-    renderPolicy: DiffRenderPolicy = GitChangesDiffService.defaultRenderPolicy
+    renderPolicy: DiffRenderPolicy = GitWorkingTreeDiffService.defaultRenderPolicy
   ) {
     self.commandRunner = commandRunner
     // Only the branch scope reads files (untracked content).

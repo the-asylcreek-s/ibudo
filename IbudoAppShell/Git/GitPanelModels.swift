@@ -530,7 +530,7 @@ struct GitPanelModel: Equatable, Sendable {
     sections.flatMap(\.rows).first { $0.path == path }
   }
 
-  func openChangesRequest() -> ActionRequest? {
+  func openDiffPaneRequest() -> ActionRequest? {
     request(for: "git.open_diff_pane")
   }
 

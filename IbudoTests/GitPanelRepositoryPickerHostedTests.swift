@@ -33,7 +33,7 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
         ("/workspace/alpha", 1, false, true), ("/workspace", 1, true, true),
       ] {
         let model = try layoutModel(
-          tab: .changes, longNames: false, endpoint: endpoint, cwd: cwd,
+          tab: .diff, longNames: false, endpoint: endpoint, cwd: cwd,
           candidateCount: count, refreshFailed: refreshFailed)
         let host = NSHostingView(rootView: GitPanelView(
           model: model, dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) }))
@@ -144,7 +144,7 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
           let nodes = accessibilityNodes(in: host)
           let repository = try XCTUnwrap(nodes.first { $0.identifier == "git.repository.choose" })
           let tabs = try XCTUnwrap(nodes.first { $0.label == "Changes" })
-          let contentLabel = tab == .changes ? "Refresh diffs" : "Recent History"
+          let contentLabel = tab == .diff ? "Refresh diffs" : "Recent History"
           let contentHeader = try XCTUnwrap(
             nodes.first {
               $0.label?.caseInsensitiveCompare(contentLabel) == .orderedSame

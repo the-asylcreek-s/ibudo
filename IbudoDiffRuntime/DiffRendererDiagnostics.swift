@@ -162,7 +162,7 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
   private static func safeOperation(_ value: String?) -> String? {
     guard let value else { return nil }
     let operations: Set<String> = [
-      "beginDocument", "appendItems", "completeDocument", "updateChangesPane",
+      "beginDocument", "appendItems", "completeDocument", "updateDiffPane",
       "beginFileUpdate", "appendFileUpdate", "completeFileUpdate", "activateFile",
       "updateOptions", "restoreHints", "cancelRequest", "release",
     ]

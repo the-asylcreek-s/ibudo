@@ -282,7 +282,7 @@ struct BuiltInActionCatalogSwiftPMTests {
   @Test
   func gitActionsHaveExpectedDescriptorsPayloadsAndSideEffects() throws {
     let registry = try ActionRegistry.builtIns()
-    let openChanges = try #require(registry.descriptor(for: "git.open_diff_pane"))
+    let openDiffPane = try #require(registry.descriptor(for: "git.open_diff_pane"))
     let refresh = try #require(registry.descriptor(for: "git.refresh"))
     let stageFile = try #require(registry.descriptor(for: "git.stage_file"))
     let unstageFile = try #require(registry.descriptor(for: "git.unstage_file"))
@@ -290,7 +290,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     let unstageFolder = try #require(registry.descriptor(for: "git.unstage_folder"))
     let commit = try #require(registry.descriptor(for: "git.commit"))
 
-    expectEqual(openChanges.title, "Open Changes Pane")
+    expectEqual(openDiffPane.title, "Open Changes Pane")
     expectEqual(refresh.title, "Refresh Git")
     expectEqual(stageFile.title, "Stage File")
     expectEqual(unstageFile.title, "Unstage File")
@@ -298,7 +298,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectEqual(unstageFolder.title, "Unstage Folder")
     expectEqual(commit.title, "Commit")
 
-    expectEqual(openChanges.context, .workspaceTab)
+    expectEqual(openDiffPane.context, .workspaceTab)
     for descriptor in [
       refresh, stageFile, unstageFile, stageFolder, unstageFolder, commit,
     ] {
@@ -308,7 +308,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     }
 
     expectEqual(
-      openChanges.payloadSchema.fields,
+      openDiffPane.payloadSchema.fields,
       [
         "path": ActionPayloadField(.string, required: false),
       ]
@@ -333,7 +333,7 @@ struct BuiltInActionCatalogSwiftPMTests {
       ["message": ActionPayloadField(.string, required: false)]
     )
 
-    expectTrue(openChanges.sideEffects.contains(.mutatesSession))
+    expectTrue(openDiffPane.sideEffects.contains(.mutatesSession))
     expectTrue(refresh.sideEffects.isEmpty)
     expectTrue(stageFile.sideEffects.contains(.mutatesExternalState))
     expectTrue(unstageFile.sideEffects.contains(.mutatesExternalState))
@@ -341,7 +341,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(unstageFolder.sideEffects.contains(.mutatesExternalState))
     expectTrue(commit.sideEffects.contains(.mutatesExternalState))
 
-    expectFalse(openChanges.recordsActivity)
+    expectFalse(openDiffPane.recordsActivity)
     expectTrue(refresh.recordsActivity)
     expectTrue(stageFile.recordsActivity)
     expectTrue(unstageFile.recordsActivity)

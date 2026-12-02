@@ -11,14 +11,14 @@ extension GitFocusedRepoRuntimeStore {
       statistics: { [weak self] context in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
-        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.sidebarRequest(context))
+        let result = try await bundle.workingTreeDiff.acquireSidebarStatistics(self.sidebarRequest(context))
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
       },
       file: { [weak self] context, path, lane in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
-        let result = try await bundle.changesDiff.acquireSidebarFile(self.sidebarRequest(context), path: path, lane: lane)
+        let result = try await bundle.workingTreeDiff.acquireSidebarFile(self.sidebarRequest(context), path: path, lane: lane)
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
       },
@@ -53,7 +53,7 @@ extension GitFocusedRepoRuntimeStore {
     provider.contextFile = { [weak self] context, path, lane, lines in
       guard let self else { throw CancellationError() }
       let bundle = try self.sidebarBundle(context)
-      let result = try await bundle.changesDiff.acquireSidebarFile(
+      let result = try await bundle.workingTreeDiff.acquireSidebarFile(
         self.sidebarRequest(context), path: path, lane: lane, contextLines: lines)
       guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
       return result
@@ -140,11 +140,11 @@ extension GitFocusedRepoRuntimeStore {
     return bundle
   }
 
-  private func sidebarRequest(_ context: GitFocusedRepoContext) -> GitChangesDiffRequest {
-    GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+  private func sidebarRequest(_ context: GitFocusedRepoContext) -> GitWorkingTreeDiffRequest {
+    GitWorkingTreeDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       paneContentID: context.sourcePaneContentID, requestID: GitRequestID(UUID().uuidString),
       documentID: "git-sidebar", generation: context.contextGeneration,
       workingTree: context.snapshot?.workingTree ?? GitWorkingTreeSnapshot(),
-      statusIdentity: GitChangesStatusIdentity(context.requestID.rawValue))
+      statusIdentity: GitWorkingTreeStatusIdentity(context.requestID.rawValue))
   }
 }

@@ -41,11 +41,11 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     var requestedProfile: UUID?
     let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { requestedProfile = $0; return "mini" })
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
-    let context = ChangesPaneContext(repoRoot: "/srv/project", repositoryID: GitRepositoryID(
+    let context = DiffPaneContext(repoRoot: "/srv/project", repositoryID: GitRepositoryID(
       root: "/srv/project", endpoint: .ssh(identity)), sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab", sourcePaneContentID: "closed-ssh")
     var content = PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .diff,
-      changesContext: context, fallbackTitle: "Changes")
+      diffContext: context, fallbackTitle: "Changes")
     surface.updatePaneContent(content)
     var tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
     XCTAssertEqual(tab.title, "project")
@@ -53,13 +53,13 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(tab.leadingBadge, "mini")
     XCTAssertEqual(tab.tooltip, "mini\n/srv/project")
     if case .profile(let profileID, _, _) = identity { XCTAssertEqual(requestedProfile, profileID) }
-    XCTAssertEqual(BonsplitWorkspaceTabSurface.changesConnectionLabel(for: context), "Captured server")
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.diffConnectionLabel(for: context), "Captured server")
     surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "My review")
     tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
     XCTAssertEqual(tab.title, "My review")
     XCTAssertTrue(tab.hasCustomTitle)
     XCTAssertEqual(tab.leadingBadge, "mini")
-    content.changesContext = ChangesPaneContext(repoRoot: "/local/project", sourceWorkspaceID: "workspace",
+    content.diffContext = DiffPaneContext(repoRoot: "/local/project", sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab", sourcePaneContentID: "local")
     surface.updatePaneContent(content)
     tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
@@ -88,11 +88,11 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     let remote = GitRepositoryID(root: "/srv/project",
       endpoint: .ssh(try SSHPaneLaunchIdentity.testProfile(address: "mini")))
     for repository in [GitRepositoryID(root: "/local/project"), remote] {
-      let context = ChangesPaneContext(repoRoot: repository.root, repositoryID: repository,
+      let context = DiffPaneContext(repoRoot: repository.root, repositoryID: repository,
         sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source",
         capturedSource: .commit(objectID: objectID))
       surface.updatePaneContent(PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .diff,
-        changesContext: context, fallbackTitle: "Changes"))
+        diffContext: context, fallbackTitle: "Changes"))
       let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
       XCTAssertEqual(tab.title, "aaaaaaa · project")
       XCTAssertEqual(tab.tooltip, repository == remote ? "aaaaaaa\nmini\n/srv/project" : "aaaaaaa\n/local/project")
@@ -129,7 +129,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
           sourcePaneContentID: "ssh", launchIdentity: identity, rootPath: "/docs", path: "/docs/file"))),
         fallbackTitle: "file"),
       PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .diff,
-        changesContext: .init(repoRoot: "/docs", repositoryID: .init(root: "/docs", endpoint: .ssh(identity)),
+        diffContext: .init(repoRoot: "/docs", repositoryID: .init(root: "/docs", endpoint: .ssh(identity)),
           sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh"),
         fallbackTitle: "Changes"),
     ]

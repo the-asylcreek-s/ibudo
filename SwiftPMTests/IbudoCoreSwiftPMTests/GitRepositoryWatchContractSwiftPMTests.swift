@@ -139,7 +139,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
       repositoryID: GitRepositoryID(root: "/tmp/project"),
       repoRoot: "/tmp/project/."
     )
-    let changes = GitChangesPaneRefreshReceipt(
+    let changes = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 7,
@@ -152,7 +152,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
     let demand = try GitRepositoryDemand(
       id: GitRepositoryDemandID("demand"),
       repositoryID: GitRepositoryID(root: "/tmp/project"),
-      source: .changesPane(changes)
+      source: .diffPane(changes)
     )
 
     #expect(
@@ -162,13 +162,13 @@ struct GitRepositoryWatchContractSwiftPMTests {
     #expect(sidebar.terminalProviderGeneration == 9)
     #expect(changes.capturedRepositoryID == acquisition.repositoryID)
     #expect(changes.capturedSourceIdentity == .uncommitted)
-    #expect(demand.source == .changesPane(changes))
+    #expect(demand.source == .diffPane(changes))
     #expect(acquisition.generation == 12)
   }
 
   @Test
   func demandRejectsARepositoryThatDoesNotMatchItsConsumerReceipt() {
-    let changes = GitChangesPaneRefreshReceipt(
+    let changes = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 1,
@@ -179,7 +179,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
       try GitRepositoryDemand(
         id: GitRepositoryDemandID("demand"),
         repositoryID: GitRepositoryID(root: "/tmp/other"),
-        source: .changesPane(changes)
+        source: .diffPane(changes)
       )
     }
   }

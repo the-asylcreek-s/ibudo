@@ -10,13 +10,13 @@ import XCTest
 /// The diff scope menu's runtime state: the pane's Commits list and the sidebar's per-tab scope.
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
-  func testChangesPaneScopeMenuReadsItsOwnRefreshesWithTheSidebarClosed() async throws {
+  func testDiffPaneScopeMenuReadsItsOwnRefreshesWithTheSidebarClosed() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: scopeHarness(repo))
-    let paneID = try await openChangesPane(in: runtime, source: .uncommitted)
+    let paneID = try await openDiffPane(in: runtime, source: .uncommitted)
 
-    let scope = try XCTUnwrap(runtime.diffRuntimeCoordinator.nativeChangesScope(paneID: paneID.rawValue))
+    let scope = try XCTUnwrap(runtime.diffRuntimeCoordinator.nativeDiffScope(paneID: paneID.rawValue))
     let loaded = await waitUntilGitContext { !scope.commits().commits.isEmpty }
     XCTAssertTrue(loaded)
     XCTAssertEqual(scope.commits().commits.map(\.subject), ["First"])
@@ -27,10 +27,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let repo = try makeCommittedRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: RuntimeGitRefreshHarness())
-    let paneID = try await openChangesPane(
+    let paneID = try await openDiffPane(
       in: runtime, source: .commit(objectID: try GitObjectID(String(repeating: "a", count: 40))))
 
-    let scope = try XCTUnwrap(runtime.diffRuntimeCoordinator.nativeChangesScope(paneID: paneID.rawValue))
+    let scope = try XCTUnwrap(runtime.diffRuntimeCoordinator.nativeDiffScope(paneID: paneID.rawValue))
     let loaded = await waitUntilGitContext { !scope.commits().commits.isEmpty }
     XCTAssertTrue(loaded)
     XCTAssertEqual(scope.commits().commits.map(\.subject), ["First"])
@@ -43,21 +43,21 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let head = repo.appendingPathComponent(".git/HEAD")
     let validHead = try String(contentsOf: head, encoding: .utf8)
     let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: RuntimeGitRefreshHarness())
-    let paneID = try await openChangesPane(
+    let paneID = try await openDiffPane(
       in: runtime, source: .commit(objectID: try GitObjectID(String(repeating: "a", count: 40))),
       beforeRender: { try? "not a ref\n".write(to: head, atomically: true, encoding: .utf8) })
 
-    let scope = try XCTUnwrap(runtime.diffRuntimeCoordinator.nativeChangesScope(paneID: paneID.rawValue))
+    let scope = try XCTUnwrap(runtime.diffRuntimeCoordinator.nativeDiffScope(paneID: paneID.rawValue))
     let failed = await waitUntilGitContext { scope.commits() == .unavailable }
     XCTAssertTrue(failed)
     XCTAssertEqual(scope.commits().statusTitle, "Commits unavailable")
 
     // Re-rendering does not retry; the history stays failed instead of going back to Loading.
     try validHead.write(to: head, atomically: true, encoding: .utf8)
-    _ = try renderVisibleChangesPane(in: runtime)
+    _ = try renderVisibleDiffPane(in: runtime)
     XCTAssertEqual(scope.commits(), .unavailable)
 
-    runtime.diffRuntimeCoordinator.refreshChangesPane(for: paneID)
+    runtime.diffRuntimeCoordinator.refreshDiffPane(for: paneID)
     let recovered = await waitUntilGitContext { scope.commits().commits.map(\.subject) == ["First"] }
     XCTAssertTrue(recovered)
   }
@@ -110,9 +110,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
     try runGit(["add", "feature.txt"], in: repo)
     try runGit(commit + ["Feature"], in: repo)
     let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: RuntimeGitRefreshHarness())
-    let paneID = try await openChangesPane(in: runtime, source: .branch(GitBranchScopeRefs()))
+    let paneID = try await openDiffPane(in: runtime, source: .branch(GitBranchScopeRefs()))
     let coordinator = runtime.diffRuntimeCoordinator
-    func branch() -> GitBranchScopeControl? { coordinator.nativeChangesScope(paneID: paneID.rawValue)?.branch }
+    func branch() -> GitBranchScopeControl? { coordinator.nativeDiffScope(paneID: paneID.rawValue)?.branch }
 
     let resolved = await waitUntilGitContext { branch()?.resolution != nil }
     XCTAssertTrue(resolved)
@@ -123,17 +123,17 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     let picked = GitBranchScopeRefs(against: "refs/heads/feature")
     branch()?.select(picked)
-    XCTAssertEqual(persistedChangesSource(in: runtime), .branch(picked))
+    XCTAssertEqual(persistedDiffSource(in: runtime), .branch(picked))
     let repicked = await waitUntilGitContext { branch()?.resolution?.against == "feature" }
     XCTAssertTrue(repicked)
 
-    XCTAssertTrue(coordinator.selectChangesScope(.uncommitted, for: paneID))
-    XCTAssertEqual(persistedChangesSource(in: runtime), .uncommitted)
+    XCTAssertTrue(coordinator.selectDiffScope(.uncommitted, for: paneID))
+    XCTAssertEqual(persistedDiffSource(in: runtime), .uncommitted)
     XCTAssertNil(branch())
   }
 
-  private func persistedChangesSource(in runtime: IbudoRuntime) -> CapturedDiffSource? {
-    runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.changesContext?.capturedSource
+  private func persistedDiffSource(in runtime: IbudoRuntime) -> CapturedDiffSource? {
+    runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.diffContext?.capturedSource
   }
 
   private func scopeHarness(_ repo: URL) -> RuntimeGitRefreshHarness {
@@ -155,7 +155,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
   /// Opens a Changes pane with the Git sidebar closed. A non-Uncommitted `source` is written into
   /// the pane before it first renders, as a restored session would.
-  private func openChangesPane(
+  private func openDiffPane(
     in runtime: IbudoRuntime, source: CapturedDiffSource, beforeRender: () async -> Void = {}
   ) async throws -> PaneContentID {
     await runtime.reconcileGitFocusedRepoRuntime()
@@ -171,13 +171,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
     if source != .uncommitted {
       let tabID = runtime.workspaceTabStore.selectedTabID
       var pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
-      pane.changesContext = try XCTUnwrap(pane.changesContext).replacingCapturedSource(source)
+      pane.diffContext = try XCTUnwrap(pane.diffContext).replacingCapturedSource(source)
       guard case .replaced = runtime.workspaceTabStore.replacePaneContent(pane.id, with: pane, in: tabID) else {
         throw XCTSkip("Could not restore the pane's source")
       }
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
     }
     await beforeRender()
-    return try renderVisibleChangesPane(in: runtime)
+    return try renderVisibleDiffPane(in: runtime)
   }
 }

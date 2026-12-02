@@ -137,7 +137,7 @@ struct GitSidebarExpandableDiff: View {
   private var restorationSource: GitSidebarCommentSource? {
     guard let session = provider.commentSession(context, file, 3) else { return nil }
     let count = comments.compactMap { comment -> Int? in
-      guard let provenance = comment.diffProvenance, let source = provenance.changesContext,
+      guard let provenance = comment.diffProvenance, let source = provenance.diffContext,
         source.repositoryID == context.repositoryID, source.selectedFile == file.displayPath,
         source.capturedSource.acquisitionIdentity == session.source.context.capturedSource.acquisitionIdentity,
         comment.remoteTarget == session.source.remoteTarget else { return nil }

@@ -36,10 +36,10 @@ public struct GitImagePreviewReader: Sendable {
   }
 
   public func read(
-    _ request: GitChangesDiffRequest, path: RepositoryRelativePath, lane: DiffLaneIdentity
+    _ request: GitWorkingTreeDiffRequest, path: RepositoryRelativePath, lane: DiffLaneIdentity
   ) async throws -> Data {
     guard let status = request.workingTree.changedFiles.first(where: { $0.path == path.rawValue })
-    else { throw GitChangesDiffError.invalidFileRail }
+    else { throw GitWorkingTreeDiffError.invalidFileRail }
     switch Self.source(for: status, lane: lane) {
     case .worktree: return try await readWorktree(request.repositoryID, path: path.rawValue)
     case .object(let object): return try await readObject(object, request: request)
@@ -48,7 +48,7 @@ public struct GitImagePreviewReader: Sendable {
 
   private func readWorktree(_ repositoryID: GitRepositoryID, path: String) async throws -> Data {
     let info = try await files.stat(repositoryID: repositoryID, path: path)
-    guard info.kind == .regular, info.size <= byteLimit else { throw GitChangesDiffError.commandFailed }
+    guard info.kind == .regular, info.size <= byteLimit else { throw GitWorkingTreeDiffError.commandFailed }
     var data = Data()
     while true {
       try Task.checkCancellation()
@@ -56,18 +56,18 @@ public struct GitImagePreviewReader: Sendable {
         repositoryID: repositoryID, path: path, offset: Int64(data.count),
         maxBytes: GitRemoteLimits.chunkBytes)
       if chunk.isEmpty { return data }
-      guard data.count + chunk.count <= byteLimit else { throw GitChangesDiffError.commandFailed }
+      guard data.count + chunk.count <= byteLimit else { throw GitWorkingTreeDiffError.commandFailed }
       data.append(chunk)
     }
   }
 
-  private func readObject(_ object: String, request: GitChangesDiffRequest) async throws -> Data {
+  private func readObject(_ object: String, request: GitWorkingTreeDiffRequest) async throws -> Data {
     let result = await commandRunner.run(GitCommandRequest(
       repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       arguments: ["cat-file", "blob", object], standardInput: .closed, timeout: 10,
       requestID: request.requestID, stdoutLimit: byteLimit, stderrLimit: 4_096))
     if Task.isCancelled || result.cancelled { throw CancellationError() }
-    guard result.succeeded, !result.stdoutTruncated else { throw GitChangesDiffError.commandFailed }
+    guard result.succeeded, !result.stdoutTruncated else { throw GitWorkingTreeDiffError.commandFailed }
     return result.stdout
   }
 }

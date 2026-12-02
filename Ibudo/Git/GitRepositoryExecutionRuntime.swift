@@ -31,7 +31,7 @@ final class GitRepositoryExecutionRuntime {
       _ comment: ComposerSourceComment, live: ResolvedTerminalContextSnapshot,
       registry: TerminalRuntimeRegistry, trace: RuntimeTraceRecorder
     ) -> Self? {
-      guard let context = comment.diffProvenance?.changesContext,
+      guard let context = comment.diffProvenance?.diffContext,
         let target = comment.remoteTarget?.rebindingManagedSSHConnection(to: live.contextTarget),
         let (receipt, transport, isCurrent) = try? registry.captureGitExecution(target: target),
         receipt.endpoint == context.repositoryID.endpoint
@@ -65,7 +65,7 @@ final class GitRepositoryExecutionRuntime {
   private var focused: [WorkspaceTabID: GitRepositoryServiceBundle] = [:]
   private var captured: [PaneContentID: GitRepositoryServiceBundle] = [:]
   private var activeCapturedPaneIDs: Set<PaneContentID> = []
-  private var capturedContexts: [PaneContentID: ChangesPaneContext] = [:]
+  private var capturedContexts: [PaneContentID: DiffPaneContext] = [:]
   private var commentRecoverySources: [PaneContentID: RemoteSource] = [:]
   var didRecoverCapturedSource: @MainActor (PaneContentID, GitRepositoryID, PaneContentID) -> Void =
     { _, _, _ in }
@@ -484,7 +484,7 @@ final class GitRepositoryExecutionRuntime {
           candidate?.receipt == nil
             || candidate?.receipt?.terminalTarget.paneContentID == sidebar.sourcePaneContentID
           ? candidate : nil
-      case .changesPane(let changes):
+      case .diffPane(let changes):
         bundle = await resolveCapturedBundle(for: changes.paneContentID)
       }
       if let bundle, bundle.repositoryID == id, isCurrent(bundle) { return bundle }
@@ -513,7 +513,7 @@ final class GitRepositoryExecutionRuntime {
     activeCapturedPaneIDs.insert(paneID)
   }
 
-  func bindCapturedSource(for context: ChangesPaneContext, paneID: PaneContentID)
+  func bindCapturedSource(for context: DiffPaneContext, paneID: PaneContentID)
     -> GitRepositoryServiceBundle?
   {
     activeCapturedPaneIDs.insert(paneID)
@@ -634,7 +634,7 @@ final class GitRepositoryExecutionRuntime {
         message: "The captured remote Git connection is unavailable."))
   }
 
-  func captureSource(for context: ChangesPaneContext) -> GitRepositoryServiceBundle? {
+  func captureSource(for context: DiffPaneContext) -> GitRepositoryServiceBundle? {
     guard
       let bundle =
         ([focused[context.sourceWorkspaceTabID]].compactMap { $0 } + Array(captured.values))
@@ -652,7 +652,7 @@ final class GitRepositoryExecutionRuntime {
   }
 
   func commentBundle(for comment: ComposerSourceComment) -> GitRepositoryServiceBundle? {
-    guard let context = comment.diffProvenance?.changesContext else { return nil }
+    guard let context = comment.diffProvenance?.diffContext else { return nil }
     if let ownerFile = comment.location.ownerFile {
       guard context.repositoryID.endpoint == .local, ownerFile.rootPath == context.repoRoot else { return nil }
       return captureSource(for: context)

@@ -177,9 +177,9 @@ final class GitFocusedRepoRuntimeModel {
   var selectedPanelTab: GitFocusedRepoPanelTab {
     _ = panelPresentationRevision
     guard let repositoryID = state.resolvedContext?.repositoryID else {
-      return .changes
+      return .diff
     }
-    return selectedTabsByRepository[repositoryID] ?? .changes
+    return selectedTabsByRepository[repositoryID] ?? .diff
   }
 
   var usesCoordinatedRefresh: Bool {

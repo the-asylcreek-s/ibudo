@@ -721,10 +721,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
       let terminalPaneID = try XCTUnwrap(
         runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
       )
-      try realizeMutationLifetimeChanges(path: file.path, in: runtime)
-      let changesReady = await harness.waitForChangesReceiptCount(1)
+      try realizeMutationLifetimeDiff(path: file.path, in: runtime)
+      let changesReady = await harness.waitForDiffReceiptCount(1)
       XCTAssertTrue(changesReady, transition.rawValue)
-      let initialChangesGeneration = await harness.latestChangesGeneration()
+      let initialDiffGeneration = await harness.latestDiffGeneration()
 
       XCTAssertEqual(
         runtime.actionDispatcher.dispatch(
@@ -770,10 +770,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
         [mutationRequest.operationID],
         transition.rawValue
       )
-      XCTAssertTrue(completedRequest.hasChangesReceipt, transition.rawValue)
+      XCTAssertTrue(completedRequest.hasDiffReceipt, transition.rawValue)
       XCTAssertGreaterThanOrEqual(
-        try XCTUnwrap(completedRequest.latestChangesGeneration),
-        try XCTUnwrap(initialChangesGeneration),
+        try XCTUnwrap(completedRequest.latestDiffGeneration),
+        try XCTUnwrap(initialDiffGeneration),
         transition.rawValue
       )
       let emittedSignalCount = await harness.emittedSignalCount()
@@ -792,7 +792,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
   }
 
-  private func realizeMutationLifetimeChanges(
+  private func realizeMutationLifetimeDiff(
     path: String,
     in runtime: IbudoRuntime
   ) throws {

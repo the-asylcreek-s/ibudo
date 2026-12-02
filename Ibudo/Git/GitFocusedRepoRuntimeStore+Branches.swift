@@ -810,7 +810,7 @@ extension GitFocusedRepoRuntimeStore {
           "display_name": context.repositoryID.endpoint == .local
             ? displayName.map(ActivityMetadataValue.string) ?? .null : .null,
           "repository_identity": .string(
-            ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)
+            DiffPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)
           ),
         ]
       ))
@@ -829,7 +829,7 @@ extension GitFocusedRepoRuntimeStore {
       "operation.id": .string(operationID.rawValue),
       "operation.family": .string(GitOperationFamily.branch.rawValue),
       "repository.identity": .string(
-        ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)
+        DiffPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)
       ),
       "context.generation": .number(Double(context.contextGeneration)),
       "result": .string(result),

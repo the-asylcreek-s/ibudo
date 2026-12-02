@@ -25,7 +25,7 @@ final class GitRuntimeCoordinator {
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator?
   let acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring?
 
-  private struct CapturedChangesActivationReceipt: Equatable {
+  private struct CapturedDiffActivationReceipt: Equatable {
     let workspaceID: WorkspaceID
     let workspaceTabID: WorkspaceTabID
     let sourcePaneContentID: PaneContentID
@@ -168,7 +168,7 @@ final class GitRuntimeCoordinator {
         presentedSlices[demand.repositoryID, default: []].formUnion(
           gitFocusedRepoRuntimeStore.sidebarPresentedSlices(context: context)
         )
-      case .changesPane:
+      case .diffPane:
         break
       }
     }
@@ -252,7 +252,7 @@ final class GitRuntimeCoordinator {
     }
   #endif
 
-  func openChangesPaneFromFocusedContext(
+  func openDiffPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
@@ -264,11 +264,11 @@ final class GitRuntimeCoordinator {
       let resolvedContext = resolvedContext(for: workspaceTabID, matching: actionContext),
       let workspaceTabStore = tabStore(workspaceTabID)
     else {
-      recordChangesPaneCaptureUnavailable(actionContext: actionContext)
+      recordDiffPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
     let fileCount = resolvedContext.snapshot?.workingTree.changedFiles.filter(\.isInUncommittedScope).count ?? 0
-    let changesContext = ChangesPaneContext(
+    let diffContext = DiffPaneContext(
       repoRoot: resolvedContext.repoRoot,
       repositoryID: resolvedContext.repositoryID,
       sourceWorkspaceID: resolvedContext.workspaceID,
@@ -277,25 +277,25 @@ final class GitRuntimeCoordinator {
       selectedFile: selectedFile,
       fileRailState: .initial(fileCount: fileCount)
     )
-    switch createOrFocusChangesPane(
-      context: changesContext,
+    switch createOrFocusDiffPane(
+      context: diffContext,
       in: workspaceTabID,
       tabStore: workspaceTabStore
     ) {
     case .created(let paneID), .focusedExisting(let paneID):
       focusPane(paneID, workspaceTabID, actionContext)
       if let selectedFile { activateFile(paneID, selectedFile) }
-      recordChangesPaneCaptureSucceeded(resolvedContext: resolvedContext)
+      recordDiffPaneCaptureSucceeded(resolvedContext: resolvedContext)
       return .succeeded
     case .invalidContext:
-      recordChangesPaneCaptureUnavailable(actionContext: actionContext)
+      recordDiffPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     case .tabNotFound:
       let unavailable = ActionUnavailable(
         reason: "The Git workspace tab is no longer available.",
         diagnosticCode: "git_workspace_tab_missing"
       )
-      recordChangesPaneCaptureUnavailable(
+      recordDiffPaneCaptureUnavailable(
         actionContext: actionContext,
         resolvedContext: resolvedContext,
         unavailable: unavailable
@@ -313,7 +313,7 @@ final class GitRuntimeCoordinator {
           diagnosticCode: reason
         )
       )
-      recordChangesPaneCaptureFailed(
+      recordDiffPaneCaptureFailed(
         failure,
         actionContext: actionContext,
         resolvedContext: resolvedContext
@@ -322,17 +322,17 @@ final class GitRuntimeCoordinator {
     }
   }
 
-  func openCapturedChangesPaneFromFocusedContext(
+  func openCapturedDiffPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     source: CapturedDiffSource,
     selectedFile: String? = nil,
-    userReadIntent: CapturedChangesUserReadIntent? = nil,
+    userReadIntent: CapturedDiffUserReadIntent? = nil,
     currentActionContext: @MainActor () -> ActionContextSnapshot,
     stashObjectIDResolver: StashObjectIDResolver? = nil,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
     focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
     registerUserReadIntent:
-      @MainActor (PaneContentID, CapturedChangesUserReadIntent) -> Void = { _, _ in },
+      @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in },
     activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
   ) async -> GitActionResult {
     guard isCapturedSource(source),
@@ -350,7 +350,7 @@ final class GitRuntimeCoordinator {
       }
       return capturedSourceStale()
     }
-    let receipt = CapturedChangesActivationReceipt(context: initialContext)
+    let receipt = CapturedDiffActivationReceipt(context: initialContext)
     let resolvedStashObjectID: GitObjectID?
     do {
       switch source {
@@ -377,7 +377,7 @@ final class GitRuntimeCoordinator {
     let liveActionContext = currentActionContext()
     guard
       let liveContext = resolvedContext(for: workspaceTabID, matching: liveActionContext),
-      CapturedChangesActivationReceipt(context: liveContext) == receipt,
+      CapturedDiffActivationReceipt(context: liveContext) == receipt,
       let liveSnapshot = liveContext.snapshot,
       liveSnapshot.availability.state == .available
     else {
@@ -397,7 +397,7 @@ final class GitRuntimeCoordinator {
     let finalActionContext = currentActionContext()
     guard
       let finalContext = resolvedContext(for: workspaceTabID, matching: finalActionContext),
-      CapturedChangesActivationReceipt(context: finalContext) == receipt,
+      CapturedDiffActivationReceipt(context: finalContext) == receipt,
       let finalSnapshot = finalContext.snapshot,
       finalSnapshot.availability.state == .available
     else {
@@ -409,7 +409,7 @@ final class GitRuntimeCoordinator {
       }
       return capturedSourceStale()
     }
-    let changesContext = ChangesPaneContext(
+    let diffContext = DiffPaneContext(
       repoRoot: finalContext.repoRoot,
       repositoryID: finalContext.repositoryID,
       sourceWorkspaceID: finalContext.workspaceID,
@@ -418,8 +418,8 @@ final class GitRuntimeCoordinator {
       selectedFile: selectedFile,
       capturedSource: source
     )
-    switch createOrFocusChangesPane(
-      context: changesContext,
+    switch createOrFocusDiffPane(
+      context: diffContext,
       in: workspaceTabID,
       tabStore: workspaceTabStore
     ) {
@@ -467,7 +467,7 @@ final class GitRuntimeCoordinator {
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
     focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
     registerUserReadIntent:
-      @MainActor (PaneContentID, CapturedChangesUserReadIntent) -> Void = { _, _ in }
+      @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in }
   ) async -> GitActionResult {
     guard
       let source = await gitFocusedRepoRuntimeStore.nativeHistorySource(
@@ -477,7 +477,7 @@ final class GitRuntimeCoordinator {
     else {
       return capturedSourceStale()
     }
-    return await openCapturedChangesPaneFromFocusedContext(
+    return await openCapturedDiffPaneFromFocusedContext(
       actionContext: actionContext,
       source: source,
       userReadIntent: nativeUserReadIntent(
@@ -500,7 +500,7 @@ final class GitRuntimeCoordinator {
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
     focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
     registerUserReadIntent:
-      @MainActor (PaneContentID, CapturedChangesUserReadIntent) -> Void = { _, _ in }
+      @MainActor (PaneContentID, CapturedDiffUserReadIntent) -> Void = { _, _ in }
   ) async -> GitActionResult {
     guard
       let target = await gitFocusedRepoRuntimeStore.nativeStashTarget(
@@ -510,7 +510,7 @@ final class GitRuntimeCoordinator {
     else {
       return capturedSourceStale()
     }
-    return await openCapturedChangesPaneFromFocusedContext(
+    return await openCapturedDiffPaneFromFocusedContext(
       actionContext: actionContext,
       source: target.source,
       userReadIntent: nativeUserReadIntent(
@@ -531,15 +531,15 @@ final class GitRuntimeCoordinator {
     sourceKind: String,
     targetID: String,
     context: ActionContextSnapshot
-  ) -> CapturedChangesUserReadIntent? {
+  ) -> CapturedDiffUserReadIntent? {
     guard let resolved = resolvedContext(for: context.workspaceTab?.id, matching: context) else {
       return nil
     }
-    return CapturedChangesUserReadIntent(
+    return CapturedDiffUserReadIntent(
       actionID: actionID,
       sourceKind: sourceKind,
-      opaqueSourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: targetID),
-      repositoryIdentity: changesRepositoryIdentity(resolved.repoRoot),
+      opaqueSourceFingerprint: DiffPaneRuntimeDiagnostic.repositoryIdentity(for: targetID),
+      repositoryIdentity: diffRepositoryIdentity(resolved.repoRoot),
       surfaceReceipt:
         "\(resolved.workspaceTabID.rawValue):\(resolved.sourcePaneContentID.rawValue)",
       contextGeneration: resolved.contextGeneration,
@@ -606,25 +606,25 @@ final class GitRuntimeCoordinator {
     )
   }
 
-  func createOrFocusChangesPane(
-    context changesContext: ChangesPaneContext,
+  func createOrFocusDiffPane(
+    context diffContext: DiffPaneContext,
     in workspaceTabID: WorkspaceTabID,
     tabStore: WorkspaceTabStore
-  ) -> WorkspaceTabChangesPaneCreateResult {
+  ) -> WorkspaceTabDiffPaneCreateResult {
     guard let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: workspaceTabID) else {
-      return tabStore.createOrFocusChangesPane(context: changesContext, in: workspaceTabID)
+      return tabStore.createOrFocusDiffPane(context: diffContext, in: workspaceTabID)
     }
     guard tabStore.tabs.contains(where: { $0.id == workspaceTabID }) else {
       return .tabNotFound(workspaceTabID)
     }
-    if var existingPane = tabStore.preferredChangesPane(
-      matching: changesContext,
+    if var existingPane = tabStore.preferredDiffPane(
+      matching: diffContext,
       in: workspaceTabID
     ) {
-      if let existingContext = existingPane.changesContext {
-        existingPane.changesContext = mergedChangesContext(
+      if let existingContext = existingPane.diffContext {
+        existingPane.diffContext = mergedDiffContext(
           existingContext,
-          activating: changesContext
+          activating: diffContext
         )
         switch tabStore.replacePaneContent(
           existingPane.id,
@@ -652,14 +652,14 @@ final class GitRuntimeCoordinator {
       case .succeeded:
         return .focusedExisting(existingPane.id)
       case .unavailable("pane_not_found"):
-        return appendExistingChangesPane(existingPane, through: surface)
+        return appendExistingDiffPane(existingPane, through: surface)
       case .unavailable(let reason), .rejected(let reason):
         return .layoutRejected(reason)
       }
     }
     guard
-      let paneContent = tabStore.reserveChangesPaneContent(
-        context: changesContext,
+      let paneContent = tabStore.reserveDiffPaneContent(
+        context: diffContext,
         in: workspaceTabID
       )
     else {
@@ -673,11 +673,11 @@ final class GitRuntimeCoordinator {
     }
   }
 
-  private func mergedChangesContext(
-    _ existing: ChangesPaneContext,
-    activating incoming: ChangesPaneContext
-  ) -> ChangesPaneContext {
-    ChangesPaneContext(
+  private func mergedDiffContext(
+    _ existing: DiffPaneContext,
+    activating incoming: DiffPaneContext
+  ) -> DiffPaneContext {
+    DiffPaneContext(
       repoRoot: existing.repoRoot,
       repositoryID: existing.repositoryID,
       sourceWorkspaceID: existing.sourceWorkspaceID,
@@ -692,10 +692,10 @@ final class GitRuntimeCoordinator {
     )
   }
 
-  private func appendExistingChangesPane(
+  private func appendExistingDiffPane(
     _ paneContent: PaneContentRecord,
     through surface: BonsplitWorkspaceTabSurface
-  ) -> WorkspaceTabChangesPaneCreateResult {
+  ) -> WorkspaceTabDiffPaneCreateResult {
     switch surface.performAppendPaneContent(paneContent) {
     case .succeeded:
       return .focusedExisting(paneContent.id)
@@ -704,11 +704,11 @@ final class GitRuntimeCoordinator {
     }
   }
 
-  private func recordChangesPaneCaptureSucceeded(resolvedContext: GitFocusedRepoContext) {
+  private func recordDiffPaneCaptureSucceeded(resolvedContext: GitFocusedRepoContext) {
     runtimeTraceRecorder.startSpan(
       name: "git.diff_pane.capture_succeeded",
       category: .action,
-      attributes: changesPaneTraceAttributes(
+      attributes: diffPaneTraceAttributes(
         actionContext: nil,
         resolvedContext: resolvedContext,
         diagnosticCode: nil
@@ -716,7 +716,7 @@ final class GitRuntimeCoordinator {
     ).finish(status: .succeeded)
   }
 
-  func recordChangesPaneCaptureUnavailable(
+  func recordDiffPaneCaptureUnavailable(
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext? = nil,
     unavailable: ActionUnavailable = GitActionHandlers.missingResolvedRepo()
@@ -724,7 +724,7 @@ final class GitRuntimeCoordinator {
     runtimeTraceRecorder.startSpan(
       name: "git.diff_pane.capture_unavailable",
       category: .action,
-      attributes: changesPaneTraceAttributes(
+      attributes: diffPaneTraceAttributes(
         actionContext: actionContext,
         resolvedContext: resolvedContext,
         diagnosticCode: unavailable.diagnosticCode
@@ -742,15 +742,15 @@ final class GitRuntimeCoordinator {
         diagnosticCode: unavailable.diagnosticCode,
         recovery: .needsUserAction,
         attentionState: .unread,
-        context: changesPaneActivityContext(
+        context: diffPaneActivityContext(
           actionContext: actionContext,
           resolvedContext: resolvedContext
         ),
-        metadata: changesPaneActivityMetadata(resolvedContext: resolvedContext)
+        metadata: diffPaneActivityMetadata(resolvedContext: resolvedContext)
       ))
   }
 
-  private func recordChangesPaneCaptureFailed(
+  private func recordDiffPaneCaptureFailed(
     _ failure: ActionDispatchFailure,
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext
@@ -758,7 +758,7 @@ final class GitRuntimeCoordinator {
     runtimeTraceRecorder.startSpan(
       name: "git.diff_pane.capture_failed",
       category: .action,
-      attributes: changesPaneTraceAttributes(
+      attributes: diffPaneTraceAttributes(
         actionContext: actionContext,
         resolvedContext: resolvedContext,
         diagnosticCode: failure.diagnostic.diagnosticCode
@@ -784,14 +784,14 @@ final class GitRuntimeCoordinator {
           scopeID: PanelModeID.git.rawValue
         ),
         metadata: [
-          "repository_identity": .string(changesRepositoryIdentity(resolvedContext.repoRoot)),
+          "repository_identity": .string(diffRepositoryIdentity(resolvedContext.repoRoot)),
           "request_id": .string(resolvedContext.requestID.rawValue),
           "context_generation": .number(Double(resolvedContext.contextGeneration)),
         ]
       ))
   }
 
-  private func changesPaneActivityContext(
+  private func diffPaneActivityContext(
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext?
   ) -> ActivityEventContext {
@@ -806,18 +806,18 @@ final class GitRuntimeCoordinator {
     )
   }
 
-  private func changesPaneActivityMetadata(
+  private func diffPaneActivityMetadata(
     resolvedContext: GitFocusedRepoContext?
   ) -> [String: ActivityMetadataValue] {
     guard let resolvedContext else { return [:] }
     return [
-      "repository_identity": .string(changesRepositoryIdentity(resolvedContext.repoRoot)),
+      "repository_identity": .string(diffRepositoryIdentity(resolvedContext.repoRoot)),
       "request_id": .string(resolvedContext.requestID.rawValue),
       "context_generation": .number(Double(resolvedContext.contextGeneration)),
     ]
   }
 
-  private func changesPaneTraceAttributes(
+  private func diffPaneTraceAttributes(
     actionContext: ActionContextSnapshot?,
     resolvedContext: GitFocusedRepoContext?,
     diagnosticCode: String?
@@ -839,7 +839,7 @@ final class GitRuntimeCoordinator {
         attributes["provider.generation"] = .number(Double(providerGeneration))
       }
       attributes["repository.identity"] = .string(
-        changesRepositoryIdentity(resolvedContext.repoRoot))
+        diffRepositoryIdentity(resolvedContext.repoRoot))
       attributes["request.id"] = .string(resolvedContext.requestID.rawValue)
       attributes["context.generation"] = .number(Double(resolvedContext.contextGeneration))
     } else if let pane = actionContext?.lastTerminalLikePane {
@@ -856,8 +856,8 @@ final class GitRuntimeCoordinator {
     return attributes
   }
 
-  private func changesRepositoryIdentity(_ repoRoot: String) -> String {
-    ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: repoRoot)
+  private func diffRepositoryIdentity(_ repoRoot: String) -> String {
+    DiffPaneRuntimeDiagnostic.repositoryIdentity(for: repoRoot)
   }
 
   private func boundedGitPath(_ path: String) -> String {

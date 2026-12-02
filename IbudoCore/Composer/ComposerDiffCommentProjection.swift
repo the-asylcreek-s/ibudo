@@ -31,8 +31,8 @@ public enum ComposerDiffCommentProjection {
     repositoryID: GitRepositoryID? = nil, remoteTarget: TerminalContextTarget? = nil
   ) -> DiffCommentProjection? {
     guard comment.matchesLiveRemoteTarget(remoteTarget),
-      comment.diffProvenance?.changesContext?.repositoryID == nil
-        || comment.diffProvenance?.changesContext?.repositoryID == (repositoryID ?? GitRepositoryID(root: repoRoot)),
+      comment.diffProvenance?.diffContext?.repositoryID == nil
+        || comment.diffProvenance?.diffContext?.repositoryID == (repositoryID ?? GitRepositoryID(root: repoRoot)),
       let provenance = comment.diffProvenance,
       provenance.sourceKey == document.sourceKey, let side = comment.diffSide
     else { return nil }

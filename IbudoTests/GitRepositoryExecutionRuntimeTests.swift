@@ -117,9 +117,9 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
         [id.root + ".txt"])
       XCTAssertEqual(model.state.resolvedContext?.snapshot?.recentHistory.map(\.subject), [id.root])
     }
-    model.selectPanelTab(.changes)
+    model.selectPanelTab(.diff)
     await model.selectRepository(zeta)
-    XCTAssertEqual(model.selectedPanelTab, .changes)
+    XCTAssertEqual(model.selectedPanelTab, .diff)
     let requests = await transport.requests
     XCTAssertEqual(requests.filter { $0.method == .discover }.count, 1)
     let validations = requests.filter { $0.method == .run }
@@ -154,14 +154,14 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(model.state.resolvedContext?.repositoryID, alpha)
     XCTAssertEqual(model.executionBundle?.repositoryID, alpha)
     XCTAssertEqual(model.selectedPanelTab, .history)
-    model.selectPanelTab(.changes)
+    model.selectPanelTab(.diff)
     await model.selectRepository(alpha)
     await gate.release()
     await pending.value
     XCTAssertEqual(model.state.resolvedContext?.repositoryID, alpha)
     XCTAssertEqual(model.executionBundle?.repositoryID, alpha)
     XCTAssertEqual(model.state.resolvedContext?.snapshot?.repositoryID, alpha)
-    XCTAssertEqual(model.selectedPanelTab, .changes)
+    XCTAssertEqual(model.selectedPanelTab, .diff)
   }
 
   func testInvalidSelectedRootFallsBackToDiscoveryWithoutPublishingItsCachedRows() async throws {
@@ -422,7 +422,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(firstBundle.repositoryID, secondBundle.repositoryID)
     runtime.publish(firstBundle, for: "first-tab")
     runtime.publish(secondBundle, for: "second-tab")
-    let context = ChangesPaneContext(
+    let context = DiffPaneContext(
       repoRoot: firstBundle.repositoryID.root, repositoryID: firstBundle.repositoryID,
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "second-tab", sourcePaneContentID: "two"
     )
@@ -552,7 +552,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let remote = try remoteContext(host: "readback.invalid", pane: "one")
     let id = GitRepositoryID(root: "/captured/repo", endpoint: remote.1.endpoint)
     for rendererFailure in [false, true] {
-      let harness = ChangesPaneRuntimeHarness()
+      let harness = DiffPaneRuntimeHarness()
       let model = harness.makeModel(repoRoot: id.root, repositoryID: id)
       defer {
         model.cancel()
@@ -597,7 +597,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       target(remote.0, runtime: runtime), requestID: GitRequestID("discover"))
     let bundle = try XCTUnwrap(execution.bundle)
     runtime.capture(bundle, paneID: "diff-pane")
-    let harness = ChangesPaneRuntimeHarness()
+    let harness = DiffPaneRuntimeHarness()
     let model = harness.makeModel(
       repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID, sharedRefresh: true)
     defer {
@@ -606,7 +606,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     }
     model.setSharedVisibility(true)
     let demand = try XCTUnwrap(model.sharedRefreshDemand)
-    guard case .changesPane(let receipt) = demand.source else {
+    guard case .diffPane(let receipt) = demand.source else {
       return XCTFail("Missing Changes receipt")
     }
     let request = GitCoalescedRefreshRequest(
@@ -614,7 +614,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
         repositoryID: bundle.repositoryID, generation: 1),
       requestedSlices: [.workingTree],
       effect: GitRepositoryRefreshEffect(repositorySlices: [.workingTree], triggers: [.manual]),
-      consumerReceipts: [.changesPane(receipt)], createdAt: Date(),
+      consumerReceipts: [.diffPane(receipt)], createdAt: Date(),
       ownershipLease: GitRefreshOwnershipLease())
     let availableBundle = await runtime.bundle(for: request)
     XCTAssertTrue(availableBundle === bundle)
@@ -679,10 +679,10 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       target(liveContext, runtime: executions), requestID: GitRequestID("original"))
     let bundle = try XCTUnwrap(execution.bundle)
     executions.capture(bundle, paneID: "changes")
-    let context = ChangesPaneContext(
+    let context = DiffPaneContext(
       repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source")
-    let dependencies = ChangesPaneRuntimeDependencies(
+    let dependencies = DiffPaneRuntimeDependencies(
       executionIsCurrent: { executions.isCurrent($0) },
       operationExecution: { executions.operationBundle(for: $0) },
       resolveExecution: { await executions.resolveCapturedBundle(for: $0) },
@@ -701,12 +701,12 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let beforeReconnect = await transport.count
     liveContext.remoteConnectionGeneration = .init()
     liveContext.remoteCapabilitySessionID = "renewed-session"
-    let diffRequest = GitChangesDiffRequest(
+    let diffRequest = GitWorkingTreeDiffRequest(
       repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
       paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document",
       generation: 1,
       workingTree: GitWorkingTreeSnapshot(),
-      statusIdentity: GitChangesStatusIdentity("accepted"))
+      statusIdentity: GitWorkingTreeStatusIdentity("accepted"))
     do {
       _ = try await acceptedReadback.acquireDiff(diffRequest)
       XCTFail("Readback changed its execution after accepted status")

@@ -58,7 +58,7 @@ final class ServerComposerServiceTests: XCTestCase {
   func testOwnerDiffContextSurvivesWireMapping() throws {
     let base = try JSONDecoder().decode(ServerComposerComment.self, from: Data(ownerFixture.utf8))
     let provenance = try XCTUnwrap(base.diffProvenance)
-    let context = ChangesPaneContext(
+    let context = DiffPaneContext(
       repoRoot: "/repo", sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "pane", selectedFile: "a.txt")
     let comment = try ComposerSourceComment(
@@ -68,7 +68,7 @@ final class ServerComposerServiceTests: XCTestCase {
       diffProvenance: .init(
         sourceKey: provenance.sourceKey, anchor: provenance.anchor,
         selectedTextDigest: provenance.selectedTextDigest, lane: .staged,
-        changesContext: context, contextLines: 25))
+        diffContext: context, contextLines: 25))
     let encoded = try JSONEncoder().encode(ServerComposerComment(comment))
     let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
     let wireProvenance = try XCTUnwrap(wire["diffProvenance"] as? [String: Any])
@@ -76,7 +76,7 @@ final class ServerComposerServiceTests: XCTestCase {
     XCTAssertNotNil(wireProvenance["diffContext"])
     let decoded = try JSONDecoder().decode(ServerComposerComment.self, from: encoded)
     XCTAssertEqual(try decoded.sourceComment(), comment)
-    XCTAssertEqual(decoded.diffProvenance?.changesContext, context)
+    XCTAssertEqual(decoded.diffProvenance?.diffContext, context)
     XCTAssertEqual(decoded.diffProvenance?.contextLines, 25)
   }
 

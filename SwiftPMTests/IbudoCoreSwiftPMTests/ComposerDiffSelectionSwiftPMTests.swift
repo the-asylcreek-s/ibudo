@@ -163,10 +163,10 @@ struct ComposerDiffSelectionSwiftPMTests {
   }
 
   @Test func diffContextEncodesUnderItsNameAndDecodesFromThePreRenameKey() throws {
-    let context = ChangesPaneContext(repoRoot: "/repo", repositoryID: GitRepositoryID(root: "/repo"),
+    let context = DiffPaneContext(repoRoot: "/repo", repositoryID: GitRepositoryID(root: "/repo"),
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "pane")
     let provenance = ComposerDiffProvenance(
-      sourceKey: "local", anchor: range(.old), selectedTextDigest: "digest", changesContext: context)
+      sourceKey: "local", anchor: range(.old), selectedTextDigest: "digest", diffContext: context)
     var object = try #require(
       try JSONSerialization.jsonObject(with: JSONEncoder().encode(provenance)) as? [String: Any])
     #expect(object["changesContext"] == nil)
@@ -194,7 +194,7 @@ struct ComposerDiffSelectionSwiftPMTests {
       lineRange: selection.lineRange, selectedText: selection.selectedText, commentText: "Review",
       diffSide: .old, diffProvenance: ComposerDiffProvenance(sourceKey: "local",
         anchor: range(.old), selectedTextDigest: selection.selectedTextDigest,
-        changesContext: ChangesPaneContext(repoRoot: "/repo", repositoryID: repository,
+        diffContext: DiffPaneContext(repoRoot: "/repo", repositoryID: repository,
           sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh-a",
           selectedFile: "New.swift")), remoteTarget: target)
     #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",

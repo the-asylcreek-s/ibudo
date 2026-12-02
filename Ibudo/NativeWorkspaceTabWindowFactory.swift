@@ -125,7 +125,7 @@ func nativeWorkspaceTabGitPanelTransientState(
     stashPickerOwnerID: model.state.resolvedContext.map {
       "\(tabID.rawValue)|\($0.repoRoot)"
     },
-    selectedTab: model.selectedPanelTab == .history ? .history : .changes,
+    selectedTab: model.selectedPanelTab == .history ? .history : .diff,
     selectedPath: model.selectedPanelPath,
     expandedNodeIDs: model.expandedPanelNodeIDs,
     scrollAnchor: model.panelScrollAnchor,

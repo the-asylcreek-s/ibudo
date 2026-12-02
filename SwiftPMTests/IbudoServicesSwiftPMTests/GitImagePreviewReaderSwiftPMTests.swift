@@ -66,7 +66,7 @@ struct GitImagePreviewReaderSwiftPMTests {
     try repo.write("new.png", Self.worktree)
     let changed = [GitChangedFile(path: "new.png", status: .untracked, unstagedState: .untracked)]
 
-    await #expect(throws: GitChangesDiffError.commandFailed) {
+    await #expect(throws: GitWorkingTreeDiffError.commandFailed) {
       try await repo.read("new.png", lane: .unstaged, changed: changed, byteLimit: 4)
     }
   }
@@ -127,11 +127,11 @@ private struct ImagePreviewRepository {
   ) async throws -> Data {
     let reader = GitImagePreviewReader(
       commandRunner: GitProcessCommandRunner(), files: GitLocalRepositoryFiles(), byteLimit: byteLimit)
-    let request = GitChangesDiffRequest(
+    let request = GitWorkingTreeDiffRequest(
       repoRoot: root.path, paneContentID: PaneContentID("pane"), requestID: GitRequestID("request"),
       documentID: "document", generation: 1,
       workingTree: GitWorkingTreeSnapshot(changedFiles: changed),
-      statusIdentity: GitChangesStatusIdentity("status"))
+      statusIdentity: GitWorkingTreeStatusIdentity("status"))
     return try await reader.read(request, path: try #require(RepositoryRelativePath(rawValue: path)), lane: lane)
   }
 
@@ -143,7 +143,7 @@ private struct ImagePreviewRepository {
     process.standardError = FileHandle.nullDevice
     try process.run()
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw GitChangesDiffError.commandFailed }
+    guard process.terminationStatus == 0 else { throw GitWorkingTreeDiffError.commandFailed }
   }
 
   func remove() {

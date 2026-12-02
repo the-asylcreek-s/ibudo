@@ -16,8 +16,8 @@ extension BuiltInActions {
           "path": ActionPayloadField(.string, required: false),
         ]),
         sideEffects: [.mutatesSession],
-        availability: actions.openChangesAvailability,
-        handler: { request, context, _ in actions.openChanges(request, context) }
+        availability: actions.openDiffPaneAvailability,
+        handler: { request, context, _ in actions.openDiffPane(request, context) }
       ),
       descriptor(
         id: "git.refresh",

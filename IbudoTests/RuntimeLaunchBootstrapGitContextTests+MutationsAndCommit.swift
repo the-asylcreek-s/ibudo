@@ -468,7 +468,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let secondModel = try focusedGitModel(in: runtime)
     XCTAssertEqual(secondModel.commitDraft, "")
-    XCTAssertEqual(secondModel.selectedPanelTab, .changes)
+    XCTAssertEqual(secondModel.selectedPanelTab, .diff)
     XCTAssertNil(secondModel.selectedPanelPath)
     XCTAssertNil(secondModel.expandedPanelNodeIDs)
     XCTAssertNil(secondModel.panelScrollAnchor)

@@ -215,11 +215,11 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
-  public func createOrFocusChangesPane(
-    context: ChangesPaneContext?,
+  public func createOrFocusDiffPane(
+    context: DiffPaneContext?,
     in tabID: WorkspaceTabID? = nil,
     now: Date = Date()
-  ) -> WorkspaceTabChangesPaneCreateResult {
+  ) -> WorkspaceTabDiffPaneCreateResult {
     let targetTabID = tabID ?? selectedTabID
     guard let context else {
       return .invalidContext
@@ -228,13 +228,13 @@ extension WorkspaceTabStore {
       return .tabNotFound(targetTabID)
     }
 
-    if let existingPane = preferredChangesPane(matching: context, in: targetTabID) {
+    if let existingPane = preferredDiffPane(matching: context, in: targetTabID) {
       if let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }),
         let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == existingPane.id }),
-        let existingContext = tabs[tabIndex].paneContents[paneIndex].changesContext
+        let existingContext = tabs[tabIndex].paneContents[paneIndex].diffContext
       {
-        tabs[tabIndex].paneContents[paneIndex].changesContext =
-          mergedChangesContext(existingContext, activating: context)
+        tabs[tabIndex].paneContents[paneIndex].diffContext =
+          mergedDiffContext(existingContext, activating: context)
       }
       switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:
@@ -248,7 +248,7 @@ extension WorkspaceTabStore {
       }
     }
 
-    let pane = makeChangesPaneContent(context: context, in: targetTabID)
+    let pane = makeDiffPaneContent(context: context, in: targetTabID)
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
@@ -264,11 +264,11 @@ extension WorkspaceTabStore {
     }
   }
 
-  private func mergedChangesContext(
-    _ existing: ChangesPaneContext,
-    activating incoming: ChangesPaneContext
-  ) -> ChangesPaneContext {
-    ChangesPaneContext(
+  private func mergedDiffContext(
+    _ existing: DiffPaneContext,
+    activating incoming: DiffPaneContext
+  ) -> DiffPaneContext {
+    DiffPaneContext(
       repoRoot: existing.repoRoot,
       sourceWorkspaceID: existing.sourceWorkspaceID,
       sourceWorkspaceTabID: existing.sourceWorkspaceTabID,
@@ -282,15 +282,15 @@ extension WorkspaceTabStore {
     )
   }
 
-  public func preferredChangesPane(
-    matching context: ChangesPaneContext,
+  public func preferredDiffPane(
+    matching context: DiffPaneContext,
     in tabID: WorkspaceTabID? = nil
   ) -> PaneContentRecord? {
     let targetTabID = tabID ?? selectedTabID
     guard let tab = tabs.first(where: { $0.id == targetTabID }) else { return nil }
     let matches = tab.paneContents.filter {
       $0.kind == .diff
-        && $0.changesContext?.hasSameStableIdentity(as: context) == true
+        && $0.diffContext?.hasSameStableIdentity(as: context) == true
     }
     if let selectedPaneID = tab.focusState.selectedPaneContentID,
       let selected = matches.first(where: { $0.id == selectedPaneID })
@@ -350,15 +350,15 @@ extension WorkspaceTabStore {
     return makeBrowserPaneContent(context: context, in: targetTabID)
   }
 
-  public func reserveChangesPaneContent(
-    context: ChangesPaneContext,
+  public func reserveDiffPaneContent(
+    context: DiffPaneContext,
     in tabID: WorkspaceTabID? = nil
   ) -> PaneContentRecord? {
     let targetTabID = tabID ?? selectedTabID
     guard tabs.contains(where: { $0.id == targetTabID }) else {
       return nil
     }
-    return makeChangesPaneContent(context: context, in: targetTabID)
+    return makeDiffPaneContent(context: context, in: targetTabID)
   }
 
   private func makeSSHTerminalPaneContent(
@@ -422,8 +422,8 @@ extension WorkspaceTabStore {
     )
   }
 
-  private func makeChangesPaneContent(
-    context: ChangesPaneContext,
+  private func makeDiffPaneContent(
+    context: DiffPaneContext,
     in tabID: WorkspaceTabID
   ) -> PaneContentRecord {
     let displayIndex = nextPaneDisplayIndex(for: tabID)
@@ -431,7 +431,7 @@ extension WorkspaceTabStore {
       id: nextFreshPaneContentID(),
       displayIndex: displayIndex,
       kind: .diff,
-      changesContext: context,
+      diffContext: context,
       fallbackTitle: "Changes \(displayIndex)"
     )
   }

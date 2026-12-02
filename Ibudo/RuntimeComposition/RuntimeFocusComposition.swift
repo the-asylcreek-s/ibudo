@@ -83,7 +83,7 @@ enum RuntimeFocusComposition {
         }
         terminalRuntimeRegistry.focus(paneID, intendedWindowID: intendedWindowID)
       }
-      func focusChangesRuntimeIfNeeded(
+      func focusDiffRuntimeIfNeeded(
         paneID: PaneContentID,
         tabID: WorkspaceTabID,
         store: WorkspaceTabStore,
@@ -166,7 +166,7 @@ enum RuntimeFocusComposition {
                   .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
               )
             }
-            focusChangesRuntimeIfNeeded(
+            focusDiffRuntimeIfNeeded(
               paneID: paneID,
               tabID: tabID,
               store: store,
@@ -199,7 +199,7 @@ enum RuntimeFocusComposition {
                   .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
               )
             }
-            focusChangesRuntimeIfNeeded(
+            focusDiffRuntimeIfNeeded(
               paneID: paneID,
               tabID: tabID,
               store: store,
@@ -240,7 +240,7 @@ enum RuntimeFocusComposition {
               intendedWindowID: foundation.runtimeReference.runtime?.focusTransitionCoordinator
                 .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
             )
-            focusChangesRuntimeIfNeeded(
+            focusDiffRuntimeIfNeeded(
               paneID: paneID,
               tabID: tabID,
               store: store,

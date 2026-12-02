@@ -77,23 +77,23 @@ final class ForwardedGitRuntime {
 
   lazy var diff: DiffRuntimeCoordinator = {
     diffCreated = true
-    let sessions = NativeChangesPaneSessionFactory(
+    let sessions = NativeDiffPaneSessionFactory(
       intentConsumer: IntentConsumer(runtime: self),
       supportProvider: { [weak self] identity in
         guard let self, isCurrent else { return nil }
-        return diff.nativeChangesSupport(identity: identity)
+        return diff.nativeDiffSupport(identity: identity)
       },
-      connectionProvider: { [weak self] paneID in self?.diff.nativeChangesConnection(paneID: paneID) },
+      connectionProvider: { [weak self] paneID in self?.diff.nativeDiffConnection(paneID: paneID) },
       scopeProvider: { [weak self] paneID in
         guard let self, isCurrent else { return nil }
-        return diff.nativeChangesScope(paneID: paneID)
+        return diff.nativeDiffScope(paneID: paneID)
       })
     let handles = DiffRendererRuntimeStore { paneID, provider in
       DiffRendererRuntimeHandle(paneID: paneID, sessionFactory: sessions, documentProvider: provider)
     }
     let coordinator = DiffRuntimeCoordinator(
       workspaceStore: workspaceStore, runtimeStore: handles, documentProviderFactory: nil,
-      changesRuntimeDependencies: assembly.changesRuntimeDependencies,
+      diffPaneRuntimeDependencies: assembly.diffPaneRuntimeDependencies,
       sessionPersistenceCoordinator: persistence,
       bonsplitWorkspaceTabSurfaceRegistry: surfaces,
       refreshWorkspaceProjection: { [weak graph] in graph?.refreshGitProjection() })
@@ -168,7 +168,7 @@ final class ForwardedGitRuntime {
         owner.workspaceID == context.workspaceID, owner.workspaceTabID == context.workspaceTabID,
         let shared = graph.sharedComposerComments(for: context.workspaceTabID)
       else { return nil }
-      return ChangesPaneCommentOwner(store: owner.tabStore, tabID: context.workspaceTabID, shared: shared)
+      return DiffPaneCommentOwner(store: owner.tabStore, tabID: context.workspaceTabID, shared: shared)
     }
     store.branchPresentationHandler = { [weak self] presentation in
       guard let self, isCurrent else { return }
@@ -190,7 +190,7 @@ final class ForwardedGitRuntime {
   }
 
   func selectPanelTab(_ tab: GitPanelTab, context: ActionContextSnapshot) {
-    if store.selectPanelTab(tab == .history ? .history : .changes, context: context) == .succeeded {
+    if store.selectPanelTab(tab == .history ? .history : .diff, context: context) == .succeeded {
       scheduleReconcile()
     }
   }
@@ -243,7 +243,7 @@ final class ForwardedGitRuntime {
       comment, live: live, registry: terminalRegistry, trace: trace)
   }
 
-  func renderChanges(_ request: PaneContentRenderRequest) -> AnyView {
+  func renderDiff(_ request: PaneContentRenderRequest) -> AnyView {
     diff.paneContentRenderer { [weak graph] paneID in
       guard let graph else { return false }
       if case .succeeded = graph.claimFocus(paneID, in: request.workspaceTabID) { return true }
@@ -251,16 +251,16 @@ final class ForwardedGitRuntime {
     }(request)
   }
 
-  func openChanges(_ context: ActionContextSnapshot, target: GitOpenChangesTarget)
+  func openDiffPane(_ context: ActionContextSnapshot, target: GitOpenDiffTarget)
     -> GitActionResult
   {
     guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
     _ = graph.selectedSurface()
-    return coordinator.openChangesPaneFromFocusedContext(
+    return coordinator.openDiffPaneFromFocusedContext(
       actionContext: context, selectedFile: target.path,
       tabStore: graph.tabStoreForGit,
       focusPane: { paneID, tabID, _ in _ = graph.claimFocus(paneID, in: tabID) },
-      activateFile: { paneID, path in diff.activateChangesFile(path, for: paneID) })
+      activateFile: { paneID, path in diff.activateDiffFile(path, for: paneID) })
   }
 
   private func openPreview(
@@ -306,7 +306,7 @@ final class ForwardedGitRuntime {
     let focus = { @MainActor (paneID: PaneContentID, tabID: WorkspaceTabID, _: ActionContextSnapshot) in
       _ = graph.claimFocus(paneID, in: tabID)
     }
-    let register = { @MainActor (paneID: PaneContentID, intent: CapturedChangesUserReadIntent) in
+    let register = { @MainActor (paneID: PaneContentID, intent: CapturedDiffUserReadIntent) in
       self.diff.registerCapturedUserReadIntent(intent, for: paneID)
     }
     if stash {
