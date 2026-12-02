@@ -346,6 +346,8 @@ public final class WorkspaceTabActionContextProjection {
   var composerCommentSourceIsAvailable: @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool = {
     comment, _ in comment.location.local != nil
   }
+  /// The local server's installation ID, which scopes copied pane IDs.
+  @ObservationIgnored var paneOwnerServerID: String?
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
@@ -678,6 +680,7 @@ public final class WorkspaceTabActionContextProjection {
       sshProfileDisplayName: sshProfileDisplayName,
       managedSSHCloseState: workspaceTabStore.managedSSHCloseState
     )
+    surface.paneOwnerServerID = { [weak self] in self?.paneOwnerServerID }
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
     replayPaneKeyboardOwner(on: surface, for: tabID)

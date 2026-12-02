@@ -98,6 +98,15 @@ struct LocalControlEndpoint {
     }
   }
 
+  /// The server whose workspaces this request ran against: the forwarded owner, else this Mac.
+  private var respondingServerID: String? {
+    switch RemoteServersRuntime.actionTarget {
+    case .forwarded(let graph)?: graph.serverID
+    case .unavailable?: nil
+    case .local?, nil: remoteServers()?.localServerID
+    }
+  }
+
   private func handle(_ request: LocalControlRequest) -> Data {
     let response: LocalControlResponse
     var targetHandles: [String: String] = [:]
@@ -123,7 +132,7 @@ struct LocalControlEndpoint {
       nvimLifecycle.commentFailure(request, response)
     }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
-    return response.encoded()
+    return response.answered(by: respondingServerID).encoded()
   }
 
   func handleAsync(_ data: Data) async -> Data {
@@ -179,7 +188,7 @@ struct LocalControlEndpoint {
       nvimLifecycle.commentFailure(request, response)
     }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
-    return response.encoded()
+    return response.answered(by: respondingServerID).encoded()
   }
 
   private func forwardedEndpointRefusal(_ request: LocalControlRequest) -> LocalControlResponse? {

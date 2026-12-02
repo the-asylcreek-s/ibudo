@@ -14,10 +14,12 @@ Use the bundled `scripts/ibudo.py` CLI (stdlib Python 3, located next to this fi
 | Daemon (`IbudoServer`) | `~/Library/Application Support/Ibudo/server/server.sock` | No | Find panes by label/title (`panes`), read or send input to local and managed SSH terminals, run headless shells, reach connected remote Macs (`--server mini`), scan ports, files, SSH profiles, and activity |
 | App local control (`Ibudo.app`) | `/tmp/ibudo-<uid>/Ibudo/c.sock` (via `endpoint.json`) | Yes | Inspect live UI focus/split trees (`identify`, `layout`), change workspaces/tabs/splits/focus/titles/sidebars/settings, and launch SSH profile panes in the UI |
 
-Pane IDs vs terminal IDs:
-- For local `terminal` panes, `pane:<uuid>` and `terminalID` share the same `<uuid>`.
-- For `sshTerminal` panes, `pane:<uuid>` is the UI pane ID, while `server.sock` uses `ssh-<connectionID>` and requires a `managed` `{connectionID, generation}` reference on attach. `layout.get` returns `terminal_id`, `connection_id`, and `generation` on each `sshTerminal` pane.
-- `scripts/ibudo.py panes`, `read`, and `send` handle both automatically: pass `pane:<uuid>`, `<uuid>`, or `ssh-<connectionID>` directly.
+Pane IDs:
+- `ibudo.py` writes a pane ID as `<serverID>/pane:<id>`, where `serverID` is the installation ID of the server that owns the pane. Pane IDs are only unique within one server (older panes have IDs like `pane:pane-41`), so the prefix is part of the ID.
+- Every command prints this form (`panes`, `identify`, `context`, `layout`, `created_handles`) and accepts it. `read`, `send`, `terminate`, and `panes --filter` route to the owning server without `--server`. App commands (`--pane`) fail if the app resolves the pane on a different server. A bare `pane:<id>` means the server you are talking to.
+- Raw service payloads (`paneID` in `ssh.*` and `activity.*`) take the bare pane ID: drop `<serverID>/pane:`. `activity --pane-id` accepts any form.
+- For local `terminal` panes, the bare pane ID and `terminalID` are the same.
+- For `sshTerminal` panes, the pane ID is the UI pane ID, while `server.sock` uses `ssh-<connectionID>` and requires a `managed` `{connectionID, generation}` reference on attach. `layout.get` returns `terminal_id`, `connection_id`, and `generation` on each `sshTerminal` pane. `read` and `send` resolve this for you and also accept `<uuid>` or `ssh-<connectionID>`.
 
 Global flags work before or after any subcommand: `--json`, `--namespace IbudoDebug` (or `IBUDO_NAMESPACE`), `--server <name>` (daemon commands), `--socket <path>`, `--timeout <seconds>`.
 
@@ -105,7 +107,7 @@ scripts/ibudo.py action servers.turn_on '{"server":"mini"}'
 scripts/ibudo.py action pane.close --pane <pane-id> --availability
 ```
 
-Actions that create objects return `data.created_handles` (for example `{"pane": "pane:<uuid>"}`). Pass that handle straight to `read` or `send`.
+Actions that create objects return `data.created_handles` (for example `{"pane": "<serverID>/pane:<uuid>"}`). Pass that handle straight to `read` or `send`.
 
 Confirmations and async operations:
 - Destructive actions (`workspace.delete`, closing a busy pane) exit with status 2 and print `confirmation_token` plus `prompt`. Ask the user before re-running with `--confirm <token>`, unless the user explicitly requested the destructive action.

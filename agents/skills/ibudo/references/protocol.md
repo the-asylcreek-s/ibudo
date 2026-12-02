@@ -84,6 +84,7 @@ Request (single request per connection; server replies once and closes):
 ### Addressing rules
 
 - Concrete handles: `window:main`, `workspace:<id>`, `tab:<id>`, `slot:<id>`, `pane:<id>`.
+- Every handled response carries `server_id` (malformed requests do not), the installation ID of the server whose workspaces answered (the forwarded owner, else this Mac). Pane IDs are unique only within a server, so `ibudo.py` prints pane handles as `<server_id>/pane:<id>` and strips that prefix from addresses before sending.
 - Selectors: `window:main`, `workspace:active`, `workspace:#<1-based>`, `tab:active`, `tab:#<1-based>`, `pane:focused`, `pane:last_terminal`, `pane:#<1-based>`.
 - Mutating actions require `app_boot_id` and `context_generation` in `address`, plus concrete handles (or concrete `origin_workspace`, `origin_workspace_tab`, `origin_pane` when targeting by selector).
 - `terminal.new_pane` rejects `address.pane` (`pane_not_terminal_creation_target`).
@@ -92,7 +93,7 @@ Request (single request per connection; server replies once and closes):
 
 ### `layout.get` pane entries
 
-Terminal IDs belong to the `server.sock` of the server that owns the workspace. For a forwarded remote workspace, use that server's socket (`--server <name>`), not the local one.
+Terminal IDs belong to the `server.sock` of the server that owns the workspace. A scoped pane handle (`<server_id>/pane:<id>`) names that server, and `ibudo.py read`/`send` route to it; raw `server.sock` calls need that server's socket (`--server <name>`).
 
 - Every pane: `handle`, `index`, `kind`, `title` (effective display title; for terminals this is the program title when one was reported).
 - `terminal` and `sshTerminal` panes add `title_override` (user title or `null`) and `fallback_title` (generated title).

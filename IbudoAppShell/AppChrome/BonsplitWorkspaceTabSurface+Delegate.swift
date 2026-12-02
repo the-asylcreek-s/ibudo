@@ -1,5 +1,5 @@
+import AppKit
 import Bonsplit
-import Foundation
 import IbudoCommands
 import IbudoCore
 
@@ -103,5 +103,47 @@ extension BonsplitWorkspaceTabSurface {
 
   public func splitTabBar(_ controller: BonsplitController, didClosePane paneId: PaneID) {
     paneIDMap[paneId] = nil
+  }
+
+  public func splitTabBar(
+    _ controller: BonsplitController,
+    didRequestTabContextAction action: TabContextAction,
+    for tab: Bonsplit.Tab,
+    inPane pane: PaneID
+  ) {
+    guard let paneContentID = tabIDMap[tab.id] else { return }
+    switch action {
+    case .copyID:
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(paneReference(for: paneContentID), forType: .string)
+    case .rename:
+      guard
+        let title = AppShellTitleRenamePrompt.title(
+          for: "Pane", currentTitle: contentByID[paneContentID]?.effectiveTitle ?? "")
+      else { return }
+      _ = dispatchAction(
+        ActionRequest(
+          id: "pane.rename",
+          payload: [
+            "workspace_tab_id": .string(workspaceTabID.rawValue),
+            "pane_id": .string(paneContentID.rawValue),
+            "title": .string(title),
+          ]),
+        .none)
+    case .clearName: _ = dispatch(action: "pane.clear_title", paneContentID: paneContentID)
+    case .moveToLeftPane: _ = dispatch(action: "pane.move_left", paneContentID: paneContentID)
+    case .moveToRightPane: _ = dispatch(action: "pane.move_right", paneContentID: paneContentID)
+    case .toggleZoom:
+      _ = requestToggleMaximizeFromBonsplitChrome(paneContentID: paneContentID)
+    default: return
+    }
+  }
+
+  /// `<installationID>/pane:<uuid>` names the owning server, so the ID still resolves
+  /// when an agent on another Mac, or a viewer of a forwarded workspace, uses it.
+  func paneReference(for paneContentID: PaneContentID) -> String {
+    let handle = "pane:\(paneContentID.rawValue)"
+    guard let serverID = paneOwnerServerID(), !serverID.isEmpty else { return handle }
+    return "\(serverID)/\(handle)"
   }
 }

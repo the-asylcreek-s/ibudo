@@ -49,6 +49,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
   var dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   @ObservationIgnored public var confirmAction: ActionConfirmationRequester
+  /// Installation ID of the server that owns these panes; it scopes copied pane IDs.
+  @ObservationIgnored public var paneOwnerServerID: @MainActor () -> String? = { nil }
   @ObservationIgnored private var interactionFocusRealizedHandler:
     ((PaneContentID, String) -> Void)?
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
@@ -271,6 +273,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     let defaultTabIDs = controller.allTabIds
     let tabID = controller.createTab(
       title: Self.tabTitle(for: initialPaneContent),
+      hasCustomTitle: initialPaneContent.titleOverride != nil,
       icon: Self.tabIconName(for: initialPaneContent),
       leadingBadge: tabLeadingBadge(for: initialPaneContent),
       tooltip: tabTooltip(for: initialPaneContent),

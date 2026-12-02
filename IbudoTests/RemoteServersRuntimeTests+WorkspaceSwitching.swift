@@ -226,6 +226,20 @@ extension RemoteServersRuntimeTests {
     XCTAssertEqual(response.data?["workspaces"]?.arrayValue?.count, 2)
   }
 
+  func testLocalControlResponsesNameTheServerThatAnswered() async throws {
+    let (local, mini, endpoint) = try await localControlFixture()
+    let data = try JSONSerialization.data(
+      withJSONObject: LocalControlEndpointTests.request(intent: ["kind": "layout.get"]))
+    func answeringServer() throws -> String? {
+      try JSONDecoder.localControl.decode(LocalControlResponse.self, from: endpoint.handle(data))
+        .serverID
+    }
+
+    XCTAssertEqual(try answeringServer(), mini.serverID)
+    local.remoteServers.activateLocal()
+    XCTAssertEqual(try answeringServer(), "local")
+  }
+
   func testPaletteRefreshesWorkspaceRowsWhileOpen() async throws {
     let rows = ServerSessionSnapshot(rows: try twoWorkspaceRows())
     let transport = SessionPersistenceTransport(replies: [.layout("mini", rows)])

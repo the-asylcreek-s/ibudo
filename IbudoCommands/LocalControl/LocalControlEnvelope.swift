@@ -7,6 +7,9 @@ public struct LocalControlResponse: Codable, Equatable, Sendable {
   public let data: [String: LocalControlJSONValue]?
   public let target: [String: String]?
   public let error: LocalControlErrorDetail?
+  /// Installation ID of the server whose workspaces answered. It scopes pane handles,
+  /// which are only unique within one server.
+  public private(set) var serverID: String? = nil
 
   public var body: [String: LocalControlJSONValue]? {
     data
@@ -19,6 +22,13 @@ public struct LocalControlResponse: Codable, Equatable, Sendable {
     case data
     case target
     case error
+    case serverID = "server_id"
+  }
+
+  public func answered(by serverID: String?) -> LocalControlResponse {
+    var response = self
+    response.serverID = serverID
+    return response
   }
 
   public static func success(

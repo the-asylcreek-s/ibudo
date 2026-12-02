@@ -419,49 +419,26 @@ struct TabItemView: View {
       menu.addItem(item)
     }
 
-    addItem("Rename Tab…", action: .rename)
+    // Ibudo shows only the items its pane actions back.
+    addItem("Copy Pane ID", action: .copyID)
+    menu.addItem(.separator())
+    addItem("Rename Pane…", action: .rename)
     if contextMenuState.hasCustomTitle {
-      addItem("Remove Custom Tab Name", action: .clearName)
+      addItem("Remove Custom Pane Name", action: .clearName)
     }
     menu.addItem(.separator())
-    addItem("Close Tabs to Left", action: .closeToLeft, enabled: contextMenuState.canCloseToLeft)
-    addItem("Close Tabs to Right", action: .closeToRight, enabled: contextMenuState.canCloseToRight)
-    addItem("Close Other Tabs", action: .closeOthers, enabled: contextMenuState.canCloseOthers)
-    addItem("Move Tab…", action: .move)
-
-    if contextMenuState.isTerminal {
-      addItem(
-        Bundle.module.localizedString(
-          forKey: "command.moveTabToLeftPane.title", value: "Move to Left Pane", table: nil),
-        action: .moveToLeftPane,
-        enabled: contextMenuState.canMoveToLeftPane)
-      addItem(
-        Bundle.module.localizedString(
-          forKey: "command.moveTabToRightPane.title", value: "Move to Right Pane", table: nil),
-        action: .moveToRightPane,
-        enabled: contextMenuState.canMoveToRightPane)
-    }
-
-    menu.addItem(.separator())
-    addItem("New Terminal Tab to Right", action: .newTerminalToRight)
-    addItem("New Browser Tab to Right", action: .newBrowserToRight)
-
-    if contextMenuState.isBrowser {
-      menu.addItem(.separator())
-      addItem("Reload Tab", action: .reload)
-      addItem("Duplicate Tab", action: .duplicate)
-    }
-
-    menu.addItem(.separator())
+    addItem(
+      Bundle.module.localizedString(
+        forKey: "command.moveTabToLeftPane.title", value: "Move to Left Pane", table: nil),
+      action: .moveToLeftPane,
+      enabled: contextMenuState.canMoveToLeftPane)
+    addItem(
+      Bundle.module.localizedString(
+        forKey: "command.moveTabToRightPane.title", value: "Move to Right Pane", table: nil),
+      action: .moveToRightPane,
+      enabled: contextMenuState.canMoveToRightPane)
     if contextMenuState.hasSplits {
       addItem(contextMenuState.isZoomed ? "Exit Zoom" : "Zoom Pane", action: .toggleZoom)
-    }
-    addItem(contextMenuState.isPinned ? "Unpin Tab" : "Pin Tab", action: .togglePin)
-
-    if contextMenuState.isUnread {
-      addItem("Mark Tab as Read", action: .markAsRead, enabled: contextMenuState.canMarkAsRead)
-    } else {
-      addItem("Mark Tab as Unread", action: .markAsUnread, enabled: contextMenuState.canMarkAsUnread)
     }
     return menu
   }
