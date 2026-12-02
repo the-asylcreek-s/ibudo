@@ -39,7 +39,7 @@ func TestRemoteServerColorsAllocateAndBackfill(t *testing.T) {
 		default:
 		}
 		return 0
-	}, profileReader, connect)
+	}, nil, profileReader, connect)
 	defer registry.close()
 	select {
 	case <-connected:

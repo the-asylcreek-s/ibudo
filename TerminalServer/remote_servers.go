@@ -16,6 +16,10 @@ const (
 	remoteProbePeriod = 15 * time.Second
 )
 
+// remoteReconnectBudget bounds a run of failed reconnects. It sums attempt and
+// backoff time rather than wall time, so time asleep does not use it up.
+var remoteReconnectBudget = 10 * time.Minute
+
 type savedRemoteServer struct {
 	ID             string `json:"id"`
 	ProfileID      string `json:"profileID"`
@@ -91,6 +95,7 @@ type remoteServers struct {
 	loadProfile  func(context.Context, string) (sshProfile, string)
 	connect      remoteServerConnect
 	invalidate   func() uint64
+	record       func(hostActivityEvent)
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -100,10 +105,10 @@ type remoteServers struct {
 	unavailable  bool
 }
 
-func newRemoteServers(dir, installation string, invalidate func() uint64, loadProfile func(context.Context, string) (sshProfile, string), connect remoteServerConnect) *remoteServers {
+func newRemoteServers(dir, installation string, invalidate func() uint64, record func(hostActivityEvent), loadProfile func(context.Context, string) (sshProfile, string), connect remoteServerConnect) *remoteServers {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &remoteServers{
-		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate,
+		path: filepath.Join(dir, "remote-servers.json"), installation: installation, invalidate: invalidate, record: record,
 		loadProfile: loadProfile, connect: connect, ctx: ctx, cancel: cancel, adding: make(map[string]*remoteServerAdd),
 	}
 	saved, err := loadRemoteServers(r.path, installation)
@@ -414,8 +419,38 @@ func (r *remoteServers) publish(ctx context.Context, entry *remoteServerEntry, r
 	}
 }
 
+// giveUp turns a server off as the Settings toggle does, so only turning it
+// back on reconnects it. The reason goes to activity, not the row.
+func (r *remoteServers) giveUp(ctx context.Context, entry *remoteServerEntry, code string) {
+	r.mu.Lock()
+	if ctx.Err() != nil {
+		r.mu.Unlock()
+		return
+	}
+	entry.row.Disabled = true
+	entry.row.Status, entry.row.Reason, entry.row.Endpoint = "off", nil, nil
+	// A failed save still turns the server off until the next launch.
+	_ = saveRemoteServers(r.path, r.savedRows(""))
+	entry.stop()
+	entry.stop = nil
+	r.invalidate()
+	row := entry.row
+	r.mu.Unlock()
+	if r.record == nil {
+		return
+	}
+	id := ownerEventID("remote_server", r.installation, row.ID, time.Now().UTC().Format(time.RFC3339Nano))
+	// Activity derives display text on the server, so the summary carries the explanation.
+	event := ownerEvent(id, id, "ssh", "remote_server.reconnect_gave_up", "failed",
+		map[string]any{"display_name": row.DisplayName, "code": code})
+	event.DiagnosticCode = "reconnect_gave_up"
+	event.Context = hostActivityContext{HostAlias: activityText(row.DisplayName), ScopeType: activityText("host"), ScopeID: activityText(row.ID)}
+	r.record(event)
+}
+
 func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry, retry <-chan struct{}, row remoteServerRow, link *remoteServerLink) {
 	backoff := time.Second
+	var failing time.Duration
 	for {
 		if ctx.Err() != nil {
 			if link != nil {
@@ -425,6 +460,7 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 		}
 		code := ""
 		if link == nil {
+			started := time.Now()
 			attempt, cancel := context.WithTimeout(ctx, remoteAddTimeout)
 			profile, profileCode := r.loadProfile(attempt, row.ProfileID)
 			row.setProfile(profile)
@@ -439,12 +475,15 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 				}
 			}
 			cancel()
-			if link != nil {
+			if link == nil {
+				failing += min(time.Since(started), remoteAddTimeout)
+			} else {
 				row.setConnected(link)
 				r.publish(ctx, entry, row)
 			}
 		}
 		if link != nil {
+			failing = 0
 			connectedAt := time.Now()
 			code = monitorRemoteServer(ctx, retry, link)
 			if time.Since(connectedAt) >= 30*time.Second || code == "" {
@@ -460,17 +499,23 @@ func (r *remoteServers) supervise(ctx context.Context, entry *remoteServerEntry,
 			link.close()
 			link = nil
 		} else {
+			if failing >= remoteReconnectBudget {
+				r.giveUp(ctx, entry, code)
+				return
+			}
 			row.Status, row.Reason = "offline", &remoteServerReason{code}
 			r.publish(ctx, entry, row)
 		}
 		if code != "" {
-			timer := time.NewTimer(min(backoff+rand.N(backoff/10), 30*time.Second))
+			delay := min(backoff+rand.N(backoff/10), 30*time.Second)
+			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 			case <-retry:
-				backoff = time.Second
+				backoff, failing = time.Second, 0
 			case <-timer.C:
 				backoff = min(2*backoff, 30*time.Second)
+				failing += delay
 			}
 			timer.Stop()
 			if ctx.Err() != nil {
