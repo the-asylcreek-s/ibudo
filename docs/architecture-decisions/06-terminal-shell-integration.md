@@ -86,7 +86,7 @@ Focus model:
 - Ghostty focus events update the focused pane.
 - Focused terminal/SSH pane drives right-sidebar panel scope.
 - Focused terminal/SSH pane drives composer target selection.
-- Focusing file preview, changes panes, or other non-terminal panes does not retarget cwd-dependent panels unless that pane has explicit cwd semantics.
+- Focusing file preview, Diff panes, or other non-terminal panes does not retarget cwd-dependent panels unless that pane has explicit cwd semantics.
 
 Shell integration scope:
 

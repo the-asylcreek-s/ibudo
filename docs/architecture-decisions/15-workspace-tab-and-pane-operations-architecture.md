@@ -59,7 +59,7 @@ Close behavior:
 | Terminal/SSH with running process | Confirm before close |
 | Browser with normal page | Close without confirmation |
 | Composer draft exists | Closing workspace tab should confirm |
-| Changes pane without pending text entry | Close without confirmation |
+| Diff pane without pending text entry | Close without confirmation |
 | Git commit message in progress | Confirm before close |
 | Multiple close | One confirmation listing affected risky items |
 | Force close | Available from command palette/context menu |
@@ -70,7 +70,7 @@ Focus behavior:
 | --- | --- |
 | Focus terminal/SSH | Updates status context, composer target, and right-sidebar cwd context |
 | Focus browser/input | Updates composer target and status context; right-sidebar cwd context remains last terminal-like pane |
-| Focus changes pane | Status context uses captured repo; right-sidebar cwd context remains last terminal-like pane |
+| Focus Diff pane | Status context uses captured repo; right-sidebar cwd context remains last terminal-like pane |
 | Split pane | New pane becomes focused |
 | Close focused pane | Restore most-recent valid pane, then nearest remaining pane |
 | Switch workspace tab | Restore that tab's last focused pane content |
@@ -86,7 +86,7 @@ Persistence:
 - Terminal/SSH live processes are not restored.
 - Terminal/SSH pane definitions are restored as new sessions according to restore policy.
 - Browser pane URL/profile state is restored.
-- Changes pane captured repo state is restored and refreshed.
+- Diff pane captured repo state is restored and refreshed.
 - Composer drafts are session-only.
 - Maximize/zoom state is session-only.
 

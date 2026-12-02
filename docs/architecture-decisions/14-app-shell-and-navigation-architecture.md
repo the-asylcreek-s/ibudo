@@ -75,7 +75,7 @@ Future breadcrumb rendering rules (deferred):
 | Terminal pane outside Git repo | `workspace > tab > cwd` |
 | SSH pane | `workspace > tab > ssh:host:/cwd > branch if known` |
 | Browser pane | `workspace > tab > browser title or URL` |
-| Changes pane | `workspace > tab > repo root > branch` |
+| Diff pane | `workspace > tab > repo root > branch` |
 | File preview pane | `workspace > tab > file path` |
 | No focused context | `workspace > tab` |
 
@@ -109,7 +109,7 @@ Scope rules:
 - Terminal and SSH panes own their current directory context.
 - There is no visible breadcrumb in current architecture; focused pane context is still represented in status/composer controls.
 - The right sidebar follows the focused terminal/SSH pane context.
-- Focusing a non-terminal pane does not retarget cwd-dependent panels unless that pane has an explicit captured context such as a Changes pane.
+- Focusing a non-terminal pane does not retarget cwd-dependent panels unless that pane has an explicit captured context such as a Diff pane.
 
 Reference lessons:
 

@@ -54,7 +54,7 @@ Git mode:
 - Git should not be split into multiple top-level sidebar modes.
 - Git can contain internal tabs or stacked sections for Changes, History, Branches, Stashes, and PRs.
 - The commit area belongs inside Git mode.
-- The standalone Changes pane remains separate and captures repo context when opened.
+- The standalone Diff pane remains separate and captures repo context when opened.
 
 Open as pane:
 

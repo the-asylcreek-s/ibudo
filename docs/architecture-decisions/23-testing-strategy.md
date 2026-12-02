@@ -45,7 +45,7 @@ Git tests:
 | --- | --- |
 | Unit | Porcelain and NUL-delimited parsing, rename and binary diff parsing, branch/upstream parsing, `gh` JSON/error classification, destructive action availability and wording. |
 | Integration | Stage/unstage file and hunk, discard tracked file, trash untracked file, commit exactly staged content, stash flows, branch flows, watcher/index refresh coalescing, stale diff rejection. |
-| Runtime acceptance | Git panel follows focused local terminal repo; Changes pane captures repo root and does not retarget; SSH Git shows unavailable day one; Activity Log records Git operation results with repo scope. |
+| Runtime acceptance | Git panel follows focused local terminal repo; Diff pane captures repo root and does not retarget; SSH Git shows unavailable day one; Activity Log records Git operation results with repo scope. |
 
 Git behavior tests use real temporary repositories. Mocked output is only for parser and error-boundary tests.
 
