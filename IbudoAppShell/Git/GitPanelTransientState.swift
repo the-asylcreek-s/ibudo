@@ -23,7 +23,7 @@ public enum GitPanelPendingRowOperation: String, Sendable, Equatable {
 }
 
 public enum GitPanelTab: String, CaseIterable, Identifiable, Sendable, Equatable {
-  case diff = "Changes"
+  case diff = "Diff"
   case history = "History, Stash, PR"
 
   public var id: String { rawValue }
@@ -185,13 +185,13 @@ extension GitPanelModel {
   var workingTreeRefreshMessage: String? {
     switch workingTreeRefreshPhase {
     case .loading:
-      hasRepositorySnapshot && sections.isEmpty ? "Loading changes…" : nil
+      hasRepositorySnapshot && sections.isEmpty ? "Loading diff…" : nil
     case .revalidating:
       nil
     case .failed:
       hasRepositorySnapshot
-        ? "Changes refresh failed. Showing cached data."
-        : "Changes unavailable."
+        ? "Diff refresh failed. Showing cached data."
+        : "Diff unavailable."
     case .idle:
       nil
     }

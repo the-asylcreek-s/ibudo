@@ -17,7 +17,7 @@ extension DiffPaneRuntimeModel {
     if isWorkingTreeSource, baseSnapshot?.requestID.rawValue != identity.requestID { return nil }
     let focused = GitFocusedRepoContext(
       workspaceID: context.sourceWorkspaceID, workspaceTabID: context.sourceWorkspaceTabID,
-      sourcePaneContentID: paneContentID, sourcePaneTitle: "Changes", sourcePaneIndex: 0,
+      sourcePaneContentID: paneContentID, sourcePaneTitle: "Diff", sourcePaneIndex: 0,
       localCWD: capturedRepoRoot, cwdSource: .requested, repositoryID: capturedRepositoryID,
       repoRoot: capturedRepoRoot, snapshot: statusSnapshot, resolvedAt: statusSnapshot?.cacheFreshness?.updatedAt ?? .distantPast,
       requestID: GitRequestID(identity.requestID), contextGeneration: identity.generation)
@@ -122,7 +122,7 @@ extension DiffPaneRuntimeModel {
         return files
       },
       stageOrUnstageAll: { [weak self] in
-        guard let self else { return "The changes pane is unavailable." }
+        guard let self else { return "The Diff pane is unavailable." }
         // Stage all while anything is unstaged or untracked; otherwise unstage everything.
         let stagesAll = self.statusSnapshot?.workingTree.hasUnstagedChanges ?? true
         return self.startNativeMutation(.all(stagesAll ? .unstaged : .staged), identity: identity)
@@ -240,7 +240,7 @@ extension DiffPaneRuntimeModel {
     }
     guard ownsPresentation(identity: identity), commentDependencies.commentSourceIsCurrent(),
       lastSafeDocument?.files.contains(where: { $0.displayPath == path }) == true,
-      let path = RepositoryRelativePath(rawValue: path) else { return "The file changed. Refresh the changes pane." }
+      let path = RepositoryRelativePath(rawValue: path) else { return "The file changed. Refresh the Diff pane." }
     let fullPath = (capturedRepoRoot == "/" ? "" : capturedRepoRoot) + "/" + path.rawValue
     if action == .openPreview {
       let sourcePaneID: PaneContentID

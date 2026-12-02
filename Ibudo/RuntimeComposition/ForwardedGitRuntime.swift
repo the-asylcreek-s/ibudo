@@ -103,7 +103,7 @@ final class ForwardedGitRuntime {
       coordinator.openNativeFilePreview = { [weak self] paneID, captured, sourcePaneID, path in
         guard let self, let owner = workspaceStore.workspace(containingPaneContentID: paneID),
           let tabID = owner.workspaceTabID
-        else { return "The Changes pane is no longer available." }
+        else { return "The Diff pane is no longer available." }
         return openPreview(
           captured.repositoryID, sourcePaneID: sourcePaneID, path: path,
           workspaceID: owner.workspaceID, tabID: tabID)

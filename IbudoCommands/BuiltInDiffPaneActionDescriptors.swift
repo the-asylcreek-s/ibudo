@@ -7,7 +7,7 @@ extension BuiltInActions {
   ) -> [ActionDescriptor] {
     [
       descriptor(
-        id: "git.diff.refresh", title: "Refresh Changes", category: .git,
+        id: "git.diff.refresh", title: "Refresh Diff", category: .git,
         context: .diffPane, availability: actions.availability(for: .refresh),
         handler: { request, context, _ in actions.refresh(request, context) }),
       descriptor(

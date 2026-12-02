@@ -555,7 +555,7 @@ final class DiffPaneRuntimeModel: ObservableObject {
     guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
     isWaitingForExecution = false
     inlineFailure = DiffPaneInlineFailure(
-      message: "Changes could not be refreshed.", diagnosticCode: code)
+      message: "The diff could not be refreshed.", diagnosticCode: code)
     presentationState = pendingFileOperations.isEmpty ? .failure : .pending
     publishProjection()
     if trigger.recordsFailureActivity(for: capturedRepositoryID) { dependencies.recordAcquisitionFailure() }

@@ -153,7 +153,7 @@ enum RuntimeLaunchComposition {
         guard let runtime,
           let owner = runtime.workspaceStore.workspace(containingPaneContentID: paneID),
           let tabID = owner.workspaceTabID, let context = runtime.actionContext(tabID: tabID)
-        else { return "The Changes pane is no longer available." }
+        else { return "The Diff pane is no longer available." }
         return openGitFilePreview(captured.repositoryID, sourcePaneID, path, context)
       }
       let localBinding = inputs.core.localBinding

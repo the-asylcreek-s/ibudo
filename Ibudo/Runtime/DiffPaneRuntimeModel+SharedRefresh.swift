@@ -267,7 +267,7 @@ extension DiffPaneRuntimeModel {
     guard !isClosed, isVisible else { return }
     isWaitingForExecution = false
     inlineFailure = DiffPaneInlineFailure(
-      message: "Changes could not be refreshed.",
+      message: "The diff could not be refreshed.",
       diagnosticCode: diagnosticCode)
     retainAcceptedPresentationAfterRefreshFailure(error)
     publishProjection()

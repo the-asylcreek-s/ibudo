@@ -115,7 +115,7 @@ extension DiffPaneRuntimeModel {
     else if userInitiated, error as? GitWorkingTreeDiffError == .commandFailed { code = "git_diff_diff_command_failed" }
     else { code = "git_diff_revalidation_failed" }
     if !cancelled {
-      inlineFailure = DiffPaneInlineFailure(message: "Changes could not be refreshed.", diagnosticCode: code)
+      inlineFailure = DiffPaneInlineFailure(message: "The diff could not be refreshed.", diagnosticCode: code)
       retainAcceptedPresentationAfterRefreshFailure(error)
       publishProjection()
       if userInitiated || recordsFailureActivity { dependencies.recordAcquisitionFailure() }

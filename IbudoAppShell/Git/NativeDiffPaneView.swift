@@ -55,7 +55,7 @@ struct NativeDiffPaneView: View {
       }
       Button("Cancel", role: .cancel) { revertSelection = nil }
     } message: { Text($0.message) }
-    .alert("Could not update changes", isPresented: Binding(
+    .alert("Could not update the diff", isPresented: Binding(
       get: { actionFailure != nil }, set: { if !$0 { actionFailure = nil } })) {
       Button("OK") { actionFailure = nil }
     } message: { Text(actionFailure ?? "") }
@@ -187,11 +187,11 @@ struct NativeDiffPaneView: View {
 
   private func statusTitle(_ phase: DiffPaneProjectionPhase) -> String {
     switch phase {
-    case .loading: "Loading changes…"
+    case .loading: "Loading diff…"
     case .clean: state.emptyStateTitle
-    case .unavailable: "Changes are unavailable"
-    case .failure: "Could not load changes"
-    case .degraded: "Changes could not be displayed"
+    case .unavailable: "Diff is unavailable"
+    case .failure: "Could not load the diff"
+    case .degraded: "The diff could not be displayed"
     case .ready, .refreshing, .pending: ""
     }
   }

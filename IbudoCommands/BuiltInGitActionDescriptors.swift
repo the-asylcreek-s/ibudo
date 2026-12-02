@@ -9,7 +9,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "git.open_diff_pane",
-        title: "Open Changes Pane",
+        title: "Open Diff Pane",
         category: .git,
         context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [

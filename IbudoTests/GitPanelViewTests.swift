@@ -775,7 +775,7 @@ final class GitPanelViewTests: XCTestCase {
         GitPanelRow(label: "Branch", value: "main"),
         GitPanelRow(label: "Source", value: "Terminal 2"),
       ])
-    XCTAssertEqual(resolved.primaryActionTitle, "Open Changes")
+    XCTAssertEqual(resolved.primaryActionTitle, "Open Diff")
     XCTAssertEqual(resolved.request(for: "git.open_diff_pane"), ActionRequest(id: "git.open_diff_pane"))
 
     let noBranch = GitPanelModel(state: .resolved(context(snapshotBranch: nil)))
@@ -845,7 +845,7 @@ final class GitPanelViewTests: XCTestCase {
         GitPanelRow(label: "Branch", value: "main"),
         GitPanelRow(label: "Source", value: "Terminal 2"),
       ])
-    XCTAssertEqual(model.primaryActionTitle, "Open Changes")
+    XCTAssertEqual(model.primaryActionTitle, "Open Diff")
     XCTAssertEqual(model.request(for: "git.open_diff_pane"), ActionRequest(id: "git.open_diff_pane"))
     XCTAssertTrue(model.visibleActionIDs.contains("git.refresh"))
   }
@@ -891,7 +891,7 @@ final class GitPanelViewTests: XCTestCase {
     )
 
     XCTAssertNotNil(view)
-    XCTAssertEqual(model.primaryActionTitle, "Open Changes")
+    XCTAssertEqual(model.primaryActionTitle, "Open Diff")
     XCTAssertTrue(model.visibleActionIDs.contains("git.open_diff_pane"))
 
     if let request = model.openDiffPaneRequest() {

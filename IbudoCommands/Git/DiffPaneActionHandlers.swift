@@ -82,7 +82,7 @@ public struct DiffPaneActionHandlers: Sendable {
       guard Thread.isMainThread else {
         return .unavailable(
           ActionUnavailable(
-            reason: "Changes actions must run on the main thread.",
+            reason: "Diff pane actions must run on the main thread.",
             diagnosticCode: "diff_action_off_main_thread"))
       }
       return MainActor.assumeIsolated { actionAvailability(paneID, kind) }
@@ -91,13 +91,13 @@ public struct DiffPaneActionHandlers: Sendable {
 
   public static func missingFocusedPane() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "No focused Changes pane is available.",
+      reason: "No focused Diff pane is available.",
       diagnosticCode: "missing_focused_diff_pane")
   }
 
   public static func missingRuntime() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "The Changes pane runtime is unavailable.",
+      reason: "The Diff pane runtime is unavailable.",
       diagnosticCode: "missing_diff_pane_runtime")
   }
 
@@ -120,7 +120,7 @@ public struct DiffPaneActionHandlers: Sendable {
         return .failed(
           failure(
             actionID: request.id,
-            message: "The selected Changes path is invalid.",
+            message: "The selected Diff path is invalid.",
             diagnosticCode: "invalid_diff_file_path"))
       }
       return execute(
@@ -141,7 +141,7 @@ public struct DiffPaneActionHandlers: Sendable {
       return .failed(
         failure(
           actionID: request.id,
-          message: "Changes actions must run on the main thread.",
+          message: "Diff pane actions must run on the main thread.",
           diagnosticCode: "diff_action_off_main_thread"))
     }
     return result(

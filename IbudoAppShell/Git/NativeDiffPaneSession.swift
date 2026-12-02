@@ -43,7 +43,7 @@ final class NativeDiffPaneSession: DiffRendererRuntimeSession {
     hosting = NativeDiffHostingView(rootView: NativeDiffPaneView(state: state))
     hosting.identifier = NSUserInterfaceItemIdentifier("native-diff-pane")
     hosting.setAccessibilityIdentifier("native-diff-pane")
-    hosting.setAccessibilityLabel("Changes")
+    hosting.setAccessibilityLabel("Diff")
   }
 
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws {
@@ -338,7 +338,7 @@ final class NativeDiffPaneState: ObservableObject {
       retainedPresentationSupport = NativeDiffPaneSupport(context: support.context, provider: provider,
         sourceComments: support.sourceComments, canMutate: false,
         connectionLabel: support.connectionLabel, connectionTooltip: support.connectionTooltip,
-        stageOrUnstageAll: { "Changes are refreshing." })
+        stageOrUnstageAll: { "The diff is refreshing." })
     }
   }
 

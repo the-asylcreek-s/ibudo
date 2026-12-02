@@ -321,7 +321,7 @@ extension SessionRestoreRowDecoder {
       guard let context = payload.diffContext else {
         warn(
           "missing_diff_context",
-          "Changes pane payload is missing captured repo context",
+          "Diff pane payload is missing captured repo context",
           recordID,
           &warnings
         )

@@ -432,7 +432,7 @@ extension WorkspaceTabStore {
       displayIndex: displayIndex,
       kind: .diff,
       diffContext: context,
-      fallbackTitle: "Changes \(displayIndex)"
+      fallbackTitle: "Diff \(displayIndex)"
     )
   }
 }

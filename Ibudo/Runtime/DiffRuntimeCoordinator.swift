@@ -463,7 +463,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
       ? .succeeded
       : .unavailable(
         ActionUnavailable(
-          reason: "The Changes action is unavailable for the current pane state.",
+          reason: "The Diff action is unavailable for the current pane state.",
           diagnosticCode: "diff_action_unavailable"))
   }
 
@@ -474,7 +474,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
     guard let model = diffPaneModels[paneID], model.isActionAvailable(kind) else {
       return .unavailable(
         ActionUnavailable(
-          reason: "The Changes action is unavailable for the current pane state.",
+          reason: "The Diff action is unavailable for the current pane state.",
           diagnosticCode: "diff_action_unavailable"))
     }
     return .available
@@ -527,7 +527,7 @@ final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
       return existing
     }
     guard let diffPaneRuntimeDependencies else {
-      preconditionFailure("Changes runtime dependencies are unavailable")
+      preconditionFailure("Diff runtime dependencies are unavailable")
     }
     let handle = runtimeStore.prepareHandle(
       for: paneID.rawValue,
@@ -780,13 +780,13 @@ private struct DiffRuntimePaneBridge: View {
     Group {
       switch model.state {
       case .loading:
-        ProgressView("Preparing Changes…")
+        ProgressView("Preparing Diff…")
           .font(IbudoTheme.swiftUIFont(size: 12))
       case .unavailable:
         DiffRendererUnavailableView()
       case .degraded:
         VStack(spacing: 8) {
-          Text("Changes renderer is unavailable.")
+          Text("Diff renderer is unavailable.")
           Button(action: model.retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 12)) }
         }
         .font(IbudoTheme.swiftUIFont(size: 12))
@@ -839,11 +839,11 @@ private struct DiffPaneRuntimeBridge: View {
     Group {
       switch DiffPaneRuntimeSurface(presentationState: model.presentationState) {
       case .loading:
-        ProgressView("Preparing Changes…")
+        ProgressView("Preparing Diff…")
           .font(IbudoTheme.swiftUIFont(size: 12))
       case .degraded:
         VStack(spacing: 8) {
-          Text("Changes renderer is unavailable.")
+          Text("Diff renderer is unavailable.")
           Button(action: model.retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 12)) }
         }
         .font(IbudoTheme.swiftUIFont(size: 12))
@@ -873,7 +873,7 @@ private struct DiffPaneRuntimeBridge: View {
 private struct DiffRendererUnavailableView: View {
   var body: some View {
     ContentUnavailableView(
-      "Changes Unavailable",
+      "Diff Unavailable",
       systemImage: "arrow.left.arrow.right",
       description: Text("Repository diff content will be provided by the next Git workflow.")
     )

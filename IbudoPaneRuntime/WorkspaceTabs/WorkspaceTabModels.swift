@@ -106,7 +106,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     }
 
     let basename = (diffContext.repoRoot as NSString).lastPathComponent
-    let folder = basename.isEmpty ? "Changes" : basename
+    let folder = basename.isEmpty ? "Diff" : basename
     if case .commit(let objectID) = diffContext.capturedSource {
       return "\(objectID.rawValue.prefix(7)) · \(folder)"
     }

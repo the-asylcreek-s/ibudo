@@ -143,7 +143,7 @@
                     },
                     {
                       "const" : "git.diff.refresh",
-                      "description" : "Refresh Changes"
+                      "description" : "Refresh Diff"
                     },
                     {
                       "const" : "git.diff.scope_uncommitted",
@@ -167,7 +167,7 @@
                     },
                     {
                       "const" : "git.open_diff_pane",
-                      "description" : "Open Changes Pane"
+                      "description" : "Open Diff Pane"
                     },
                     {
                       "const" : "git.publish",
@@ -5735,7 +5735,7 @@
                         },
                         {
                           "const" : "git.diff.refresh",
-                          "description" : "Refresh Changes"
+                          "description" : "Refresh Diff"
                         },
                         {
                           "const" : "git.diff.scope_uncommitted",
@@ -5779,7 +5779,7 @@
                         },
                         {
                           "const" : "git.open_diff_pane",
-                          "description" : "Open Changes Pane"
+                          "description" : "Open Diff Pane"
                         },
                         {
                           "const" : "git.open_rename_current_branch_modal",

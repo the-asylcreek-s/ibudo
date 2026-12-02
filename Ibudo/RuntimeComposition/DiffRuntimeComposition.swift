@@ -11,10 +11,10 @@ struct UnavailableDiffDocumentProvider: DiffDocumentProviding {
   ) -> any DiffDocumentProviderOperation {
     let operation = DiffDocumentProviderOperationTicket(request: request)
     let reason =
-      "Repository diff content is unavailable until the Git Changes workflow provides it."
+      "Repository diff content is unavailable until the Git Diff workflow provides it."
     let file = DiffFile(
       fileID: "unavailable",
-      displayPath: "Changes",
+      displayPath: "Diff",
       oldDisplayPath: nil,
       status: .unknown,
       stats: DiffStats(additions: 0, deletions: 0),
@@ -155,8 +155,8 @@ enum DiffRuntimeActivityDraftFactory {
       severity: event.phase == .failure ? .error : .success,
       status: event.phase == .failure ? .failed : .recovered,
       summary: event.phase == .failure
-        ? "Changes renderer entered a degraded state."
-        : "Changes renderer recovered.",
+        ? "Diff renderer entered a degraded state."
+        : "Diff renderer recovered.",
       diagnosticCode: event.failureCode,
       recovery: event.phase == .failure ? .retryable : .autoRecovered,
       attentionState: event.phase == .failure ? .unread : .none,

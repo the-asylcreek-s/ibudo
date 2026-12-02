@@ -20,7 +20,7 @@ extension DiffPaneRuntimeModel {
   func startNativeMutation(_ mutation: NativeDiffMutation, identity: DiffRendererIdentity) -> String? {
     guard canMutateNative(identity), nativeBulkOperationIDs.isEmpty,
       let status = statusSnapshot else {
-      return "The changes pane is busy or stale. Refresh and try again."
+      return "The Diff pane is busy or stale. Refresh and try again."
     }
     let isBulk: Bool
     if case .hunk = mutation { isBulk = false } else { isBulk = true }

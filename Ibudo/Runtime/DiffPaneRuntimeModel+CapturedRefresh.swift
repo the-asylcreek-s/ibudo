@@ -228,7 +228,7 @@ extension DiffPaneRuntimeModel {
         let unavailable = error as? GitCapturedDiffError == .objectUnavailable
         inlineFailure = DiffPaneInlineFailure(
           message: unavailable
-            ? "The captured source is unavailable." : "Changes could not be refreshed.",
+            ? "The captured source is unavailable." : "The diff could not be refreshed.",
           diagnosticCode: capturedFailureCode(error)
         )
         presentationState = unavailable ? .unavailable : .failure

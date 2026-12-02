@@ -303,13 +303,13 @@ final class GitRuntimeCoordinator {
       return .unavailable(unavailable)
     case .layoutRejected(let reason):
       let failure = ActionDispatchFailure(
-        message: "Changes pane could not be opened.",
+        message: "Diff pane could not be opened.",
         diagnostic: ActionDispatchDiagnostic(
           actionID: "git.open_diff_pane",
           domain: .git,
           severity: .error,
           recovery: .needsUserAction,
-          message: "Changes pane could not be opened.",
+          message: "Diff pane could not be opened.",
           diagnosticCode: reason
         )
       )
@@ -446,13 +446,13 @@ final class GitRuntimeCoordinator {
     case .layoutRejected(let reason):
       return .failed(
         ActionDispatchFailure(
-          message: "Changes pane could not be opened.",
+          message: "Diff pane could not be opened.",
           diagnostic: ActionDispatchDiagnostic(
             actionID: "git.open_captured_diff_pane",
             domain: .git,
             severity: .error,
             recovery: .needsUserAction,
-            message: "Changes pane could not be opened.",
+            message: "Diff pane could not be opened.",
             diagnosticCode: reason
           )
         )
@@ -736,7 +736,7 @@ final class GitRuntimeCoordinator {
         eventType: "git.diff_pane.open.unavailable",
         severity: .warning,
         status: .blocked,
-        summary: "Changes pane could not be opened.",
+        summary: "Diff pane could not be opened.",
         message: unavailable.reason,
         actionID: "git.open_diff_pane",
         diagnosticCode: unavailable.diagnosticCode,

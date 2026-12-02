@@ -143,7 +143,7 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
           let branch = try XCTUnwrap(branchButton(in: host))
           let nodes = accessibilityNodes(in: host)
           let repository = try XCTUnwrap(nodes.first { $0.identifier == "git.repository.choose" })
-          let tabs = try XCTUnwrap(nodes.first { $0.label == "Changes" })
+          let tabs = try XCTUnwrap(nodes.first { $0.label == "Diff" })
           let contentLabel = tab == .diff ? "Refresh diffs" : "Recent History"
           let contentHeader = try XCTUnwrap(
             nodes.first {

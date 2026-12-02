@@ -228,7 +228,7 @@ struct GitPanelModel: Equatable, Sendable {
       statusDetail = nil
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
-      primaryActionTitle = "Open Changes"
+      primaryActionTitle = "Open Diff"
       refreshTitle = "Refresh"
       refreshStateTitle = resolved.refreshStateTitle
       sections = resolved.sections
@@ -283,7 +283,7 @@ struct GitPanelModel: Equatable, Sendable {
       statusDetail = "Using the last resolved repository context."
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
-      primaryActionTitle = "Open Changes"
+      primaryActionTitle = "Open Diff"
       refreshTitle = "Refresh"
       refreshStateTitle = "Failed"
       sections = resolved.sections

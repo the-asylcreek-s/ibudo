@@ -95,7 +95,7 @@ enum GitRuntimeComposition {
         ActivityEventDraft(
           category: .git, eventType: "git.diff_pane.connection_recovered", severity: .info,
           status: .succeeded,
-          summary: "Remote Changes connection recovered.", attentionState: .none,
+          summary: "Remote Diff connection recovered.", attentionState: .none,
           context: ActivityEventContext(
             paneID: paneID, paneKind: .diff,
             scopeType: .pane, scopeID: paneID.rawValue),
@@ -405,7 +405,7 @@ enum GitRuntimeComposition {
             eventType: "git.diff_pane.file_action.failed",
             severity: .error,
             status: .failed,
-            summary: "A Changes pane file action failed.",
+            summary: "A Diff pane file action failed.",
             diagnosticCode: "git_diff_file_action_failed",
             recovery: .retryable,
             attentionState: .unread))
@@ -417,7 +417,7 @@ enum GitRuntimeComposition {
             eventType: "git.diff_pane.refresh.failed",
             severity: .error,
             status: .failed,
-            summary: "A Changes pane refresh failed.",
+            summary: "A Diff pane refresh failed.",
             diagnosticCode: "git_diff_refresh_failed",
             recovery: .retryable,
             attentionState: .unread))
