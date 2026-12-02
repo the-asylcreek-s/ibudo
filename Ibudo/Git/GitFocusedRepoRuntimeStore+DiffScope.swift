@@ -52,6 +52,26 @@ extension GitFocusedRepoRuntimeStore {
   func sidebarCapturedDocument(
     _ context: GitFocusedRepoContext, source: CapturedDiffSource, direct: Bool
   ) async throws -> GitSidebarCapturedRead {
+    let snapshot = try await sidebarCapturedSnapshot(context, source: source, direct: direct)
+    return GitSidebarCapturedRead(document: snapshot.document, branch: snapshot.branch)
+  }
+
+  /// Reads `visible`'s path from the same source with `contextLines` of context, for expansion and
+  /// syntax highlighting.
+  func sidebarCapturedContextFile(
+    _ context: GitFocusedRepoContext, source: CapturedDiffSource, direct: Bool, visible: DiffFile, contextLines: Int
+  ) async throws -> DiffFile {
+    guard let path = RepositoryRelativePath(rawValue: visible.displayPath) else { throw CancellationError() }
+    let snapshot = try await sidebarCapturedSnapshot(
+      context, source: source, direct: direct, path: path,
+      oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:)), contextLines: contextLines)
+    return try snapshot.contextFile(for: visible)
+  }
+
+  private func sidebarCapturedSnapshot(
+    _ context: GitFocusedRepoContext, source: CapturedDiffSource, direct: Bool,
+    path: RepositoryRelativePath? = nil, oldPath: RepositoryRelativePath? = nil, contextLines: Int? = nil
+  ) async throws -> GitCapturedDiffSnapshot {
     let captured: GitCapturedDiffSource
     switch source {
     case .commit(let objectID): captured = .commit(objectID: objectID)
@@ -61,8 +81,9 @@ extension GitFocusedRepoRuntimeStore {
     let bundle = try sidebarBundle(context)
     let snapshot = try await bundle.capturedDiff.acquire(GitCapturedDiffRequest(
       repoRoot: context.repoRoot, repositoryID: context.repositoryID, requestID: GitRequestID(UUID().uuidString),
-      documentID: "git-sidebar-captured", generation: context.contextGeneration, source: captured))
+      documentID: "git-sidebar-captured", generation: context.contextGeneration, source: captured,
+      path: path, oldPath: oldPath, contextLines: contextLines))
     guard try sidebarBundle(context) === bundle else { throw CancellationError() }
-    return GitSidebarCapturedRead(document: snapshot.document, branch: snapshot.branch)
+    return snapshot
   }
 }

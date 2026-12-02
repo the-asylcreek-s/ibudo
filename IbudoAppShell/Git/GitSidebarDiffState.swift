@@ -52,6 +52,9 @@ public struct GitSidebarDiffProvider: Sendable {
   /// asks a branch read to compare snapshots directly.
   public var capturedDocument: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, Bool) async throws
     -> GitSidebarCapturedRead)?
+  /// Reads a read-only scope's file again with the given context lines; the file is the document's.
+  public var capturedContextFile: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, Bool, DiffFile, Int)
+    async throws -> DiffFile)?
   /// Comments on a read-only scope's file, anchored to that scope's document.
   public var capturedCommentSession: @MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, DiffDocument, DiffFile, Int)
     -> GitSidebarCommentSession? = { _, _, _, _, _ in nil }

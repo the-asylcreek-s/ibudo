@@ -53,7 +53,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
         repoRoot: request.repoRoot,
         base: base,
         target: objectID.rawValue,
-        requestID: request.requestID
+        request: request
       )
     case .stash(let objectID):
       guard parents.count == 2 || parents.count == 3 else {
@@ -63,7 +63,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
         repoRoot: request.repoRoot,
         base: parents[0],
         target: objectID.rawValue,
-        requestID: request.requestID
+        request: request
       )
       if parents.count == 3 {
         let remainingLimit = max(0, patchLimit - data.count - (data.isEmpty ? 0 : 1))
@@ -71,7 +71,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
           repoRoot: request.repoRoot,
           base: emptyTreeObjectID(for: objectID),
           target: parents[2],
-          requestID: request.requestID,
+          request: request,
           stdoutLimit: remainingLimit
         )
         let separatorCount = data.isEmpty || untracked.isEmpty ? 0 : 1
@@ -95,7 +95,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       runner: commandRunner, files: files, timeout: timeout, patchLimit: patchLimit
     ).read(
       refs: refs, direct: direct, repositoryID: request.repositoryID, requestID: request.requestID,
-      generation: request.generation)
+      generation: request.generation, contextLines: request.contextLines, pathspecs: request.pathspecs)
     return try snapshot(request, patch: output.patch, untracked: output.untracked, branch: output.resolution)
   }
 
@@ -241,25 +241,29 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     repoRoot: String,
     base: String,
     target: String,
-    requestID: GitRequestID,
+    request: GitCapturedDiffRequest,
     stdoutLimit: Int? = nil
   ) async throws -> Data {
     try await run(
       repoRoot: repoRoot,
-      arguments: Self.patchArguments(base: base, target: target),
-      requestID: requestID,
+      arguments: Self.patchArguments(
+        base: base, target: target, contextLines: request.contextLines, pathspecs: request.pathspecs),
+      requestID: request.requestID,
       stdoutLimit: stdoutLimit ?? patchLimit,
       objectRead: false
     )
   }
 
-  /// `git diff <base> [<target>] --`; without a target git diffs the working tree.
-  static func patchArguments(base: String, target: String?) -> [String] {
-    [
+  /// `git diff <base> [<target>] -- [<path>...]`; without a target git diffs the working tree.
+  /// Paths are literal, so names with pathspec magic match only themselves.
+  static func patchArguments(
+    base: String, target: String?, contextLines: Int? = nil, pathspecs: [String] = []
+  ) -> [String] {
+    (pathspecs.isEmpty ? [] : ["--literal-pathspecs"]) + [
       "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
-      "--find-renames", "--find-copies-harder", "--unified=3",
+      "--find-renames", "--find-copies-harder", "--unified=\(max(0, contextLines ?? 3))",
       "--src-prefix=a/", "--dst-prefix=b/", base,
-    ] + (target.map { [$0] } ?? []) + ["--"]
+    ] + (target.map { [$0] } ?? []) + ["--"] + pathspecs
   }
 
   private func run(

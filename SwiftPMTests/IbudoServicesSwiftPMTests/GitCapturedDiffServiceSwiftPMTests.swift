@@ -45,6 +45,35 @@ struct GitCapturedDiffServiceSwiftPMTests {
   }
 
   @Test
+  func perPathContextReadReturnsTheWholeFileOfACommit() async throws {
+    let repo = try CapturedDiffTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let old = (1...40).map { "line \($0)" }
+    var new = old
+    new[19] = "changed"
+    try repo.write("code.swift", old.joined(separator: "\n") + "\n")
+    try repo.git(["add", "code.swift"])
+    try repo.git(["commit", "-m", "add code"])
+    try repo.write("code.swift", new.joined(separator: "\n") + "\n")
+    try repo.write("tracked.txt", "other\n")
+    try repo.git(["commit", "-am", "edit"])
+    let commit = try repo.objectID("HEAD")
+    let service = GitCapturedDiffService(renderPolicy: Self.policy)
+    let visible = try #require(try await service.acquire(repo.request(source: .commit(objectID: commit)))
+      .document.files.first { $0.displayPath == "code.swift" })
+
+    let snapshot = try await service.acquire(GitCapturedDiffRequest(
+      repoRoot: repo.root.path, requestID: GitRequestID(UUID().uuidString), documentID: "context",
+      generation: 1, source: .commit(objectID: commit),
+      path: RepositoryRelativePath(rawValue: "code.swift"), contextLines: 10_000))
+
+    #expect(snapshot.document.files.map(\.displayPath) == ["code.swift"])
+    let source = try DiffSyntaxSource(visible: visible, expanded: try snapshot.contextFile(for: visible))
+    #expect(source.oldText == old.joined(separator: "\n"))
+    #expect(source.newText == new.joined(separator: "\n"))
+  }
+
+  @Test
   func capturedCommitDoesNotFollowHeadOrBranchMovement() async throws {
     let repo = try CapturedDiffTemporaryGitRepository()
     defer { try? repo.remove() }

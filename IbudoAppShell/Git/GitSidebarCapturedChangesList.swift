@@ -18,7 +18,8 @@ struct GitSidebarCapturedChangesList: View {
   @State private var selectedPath: String?
   @State private var scrollTarget: String?
 
-  private var provider: GitSidebarDiffProvider { baseProvider.readOnly(source: source, document: state.document) }
+  private var provider: GitSidebarDiffProvider { baseProvider.readOnly(
+    source: source, direct: state.comparesDirectly, document: state.document) }
 
   private struct LoadIdentity: Equatable {
     let repositoryID: GitRepositoryID?

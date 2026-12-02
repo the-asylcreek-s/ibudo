@@ -86,6 +86,11 @@ extension ChangesPaneRuntimeModel {
         }
         return self.startNativeMutation(.revert(files), identity: current)
       }
+    } else {
+      provider.contextFile = { [weak self] captured, path, _, count in
+        guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
+        return try await self.nativeCapturedContextFile(identity, path: path, contextLines: count)
+      }
     }
     provider.syntaxHighlight = { source, language in
       try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
@@ -200,6 +205,21 @@ extension ChangesPaneRuntimeModel {
     let result = try await bundle.changesDiff.acquireFile(request, path: path, lane: lane)
     try validateNativeBundle(bundle, identity: identity)
     return result
+  }
+
+  /// Reads one file of a commit, stash or branch source again with `contextLines` of context.
+  private func nativeCapturedContextFile(_ identity: DiffRendererIdentity, path: RepositoryRelativePath,
+    contextLines: Int) async throws -> DiffFile {
+    guard ownsPresentation(identity: identity), let source = capturedDiffSource,
+      let visible = lastSafeDocument?.files.first(where: { $0.displayPath == path.rawValue })
+    else { throw CancellationError() }
+    let bundle = try await nativeBundle(identity)
+    let snapshot = try await bundle.capturedDiff.acquire(GitCapturedDiffRequest(
+      repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID, requestID: GitRequestID(UUID().uuidString),
+      documentID: identity.documentID, generation: identity.generation, source: source, path: path,
+      oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:)), contextLines: contextLines))
+    try validateNativeBundle(bundle, identity: identity)
+    return try snapshot.contextFile(for: visible)
   }
 
   private func nativeFiles(_ identity: DiffRendererIdentity, path: RepositoryRelativePath) async throws -> [DiffFile] {

@@ -721,6 +721,29 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.reviewedPaths.isEmpty)
   }
 
+  /// A commit's read-only provider reads the file again with full context, so it gets syntax colours.
+  func testCapturedCommitScopeHighlightsThroughTheScopeContextRead() async throws {
+    let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    let document = capturedDocument().document
+    var reads: [(CapturedDiffSource, Bool, String, Int)] = []
+    var base = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    base.capturedContextFile = { _, source, direct, visible, lines in
+      reads.append((source, direct, visible.displayPath, lines))
+      return self.reviewFile("x")
+    }
+    base.syntaxHighlight = { text, _ in [NativeSyntaxToken(offset: 0, length: text.utf16.count, color: "keyword")] }
+    let provider = base.readOnly(source: source, direct: false, document: document)
+    let syntax = GitSidebarSyntaxState()
+
+    await syntax.load(file: try XCTUnwrap(document.files.first), context: context([]), provider: provider)
+
+    XCTAssertEqual(reads.map(\.0), [source])
+    XCTAssertEqual(reads.map(\.2), ["same"])
+    XCTAssertEqual(reads.map(\.3), [10_000])
+    let tokens = try XCTUnwrap(syntax.highlights).tokens(for: document.files.first?.hunks ?? [])
+    XCTAssertEqual(tokens["l"]?.first?.length, 1)
+  }
+
   /// Compare directly re-reads with the flag; picking other refs is a new source and drops it.
   func testBranchScopeComparesDirectlyUntilTheRefsChange() async {
     let automatic = CapturedDiffSource.branch(GitBranchScopeRefs())

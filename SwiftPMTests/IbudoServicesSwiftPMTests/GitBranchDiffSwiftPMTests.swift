@@ -96,12 +96,57 @@ struct GitBranchDiffSwiftPMTests {
     }
   }
 
+  @Test
+  func perPathContextReadReturnsTheWholeCheckoutFileWithUncommittedEdits() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let base = (1...30).map { "line \($0)" }
+    try repo.write("code.swift", base.joined(separator: "\n") + "\n")
+    try repo.git(["add", "code.swift"])
+    try repo.git(["commit", "-m", "code"])
+    try repo.git(["checkout", "-b", "feature"])
+    var edited = base
+    edited[4] = "committed"
+    try repo.write("code.swift", edited.joined(separator: "\n") + "\n")
+    try repo.git(["commit", "-am", "feature"])
+    edited[24] = "uncommitted"
+    try repo.write("code.swift", edited.joined(separator: "\n") + "\n")
+    try repo.write("other.txt", "other\n")
+    let source = GitCapturedDiffSource.branch(GitBranchScopeRefs(against: "refs/heads/main"), direct: false)
+    let visible = try #require(try await service.acquire(request(repo, source))
+      .document.files.first { $0.displayPath == "code.swift" })
+
+    let snapshot = try await service.acquire(request(repo, source, path: "code.swift", contextLines: 10_000))
+
+    #expect(paths(snapshot) == ["code.swift"])
+    #expect(snapshot.branch?.includesWorkingTree == true)
+    let syntax = try DiffSyntaxSource(visible: visible, expanded: try snapshot.contextFile(for: visible))
+    #expect(syntax.oldText == base.joined(separator: "\n"))
+    #expect(syntax.newText == edited.joined(separator: "\n"))
+  }
+
+  @Test
+  func perPathContextReadOfAnUntrackedPathReturnsTheUntrackedFile() async throws {
+    let repo = try featureRepository()
+    defer { try? repo.remove() }
+    let source = GitCapturedDiffSource.branch(GitBranchScopeRefs(), direct: false)
+
+    let snapshot = try await service.acquire(request(repo, source, path: "untracked.txt", contextLines: 10_000))
+
+    #expect(paths(snapshot) == ["untracked.txt"])
+    let lines = snapshot.document.files.first?.hunks?.flatMap(\.lines) ?? []
+    #expect(lines.map(\.content) == ["new"])
+    #expect(lines.allSatisfy { $0.kind == .addition })
+  }
+
   private func request(
-    _ repo: RefreshTemporaryGitRepository, _ source: GitCapturedDiffSource
+    _ repo: RefreshTemporaryGitRepository, _ source: GitCapturedDiffSource, path: String? = nil,
+    contextLines: Int? = nil
   ) -> GitCapturedDiffRequest {
     GitCapturedDiffRequest(
       repoRoot: repo.canonicalRoot, requestID: GitRequestID(UUID().uuidString),
-      documentID: "branch", generation: 1, source: source)
+      documentID: "branch", generation: 1, source: source,
+      path: path.flatMap(RepositoryRelativePath.init(rawValue:)), contextLines: contextLines)
   }
 
   private func paths(_ snapshot: GitCapturedDiffSnapshot) -> [String] {

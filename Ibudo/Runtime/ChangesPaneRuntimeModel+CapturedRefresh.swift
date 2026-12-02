@@ -268,7 +268,7 @@ extension ChangesPaneRuntimeModel {
     intent = nil
   }
 
-  private var capturedDiffSource: GitCapturedDiffSource? {
+  var capturedDiffSource: GitCapturedDiffSource? {
     switch context.capturedSource {
     case .uncommitted:
       nil

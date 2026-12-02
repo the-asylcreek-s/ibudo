@@ -17,7 +17,7 @@ struct GitBranchDiffReader: Sendable {
 
   func read(
     refs: GitBranchScopeRefs, direct: Bool, repositoryID: GitRepositoryID, requestID: GitRequestID,
-    generation: Int
+    generation: Int, contextLines: Int? = nil, pathspecs: [String] = []
   ) async throws -> Output {
     for ref in [refs.base, refs.against].compactMap({ $0 }) where !Self.isValidRef(ref) {
       throw GitCapturedDiffError.objectUnavailable
@@ -42,27 +42,35 @@ struct GitBranchDiffReader: Sendable {
     }
     guard let against else { return output(.noAgainstRef) }
     if direct {
-      return output(.compared, patch: try await diff(Self.directArguments(against: against.fullRefName, base: baseSide), repositoryID, requestID))
+      return output(.compared, patch: try await diff(Self.directArguments(
+      against: against.fullRefName, base: baseSide, contextLines: contextLines, pathspecs: pathspecs), repositoryID, requestID))
     }
     let mergeBase = try await mapped {
       try await comparison.mergeBase(repositoryID: repositoryID, against.fullRefName, baseSide)
     }
     guard case .commit(let objectID) = mergeBase else { return output(.noCommonHistory) }
     let arguments = Self.mergeBaseArguments(
-      mergeBase: objectID.rawValue, base: includesWorkingTree ? nil : baseSide)
+      mergeBase: objectID.rawValue, base: includesWorkingTree ? nil : baseSide, contextLines: contextLines,
+      pathspecs: pathspecs)
     let patch = try await diff(arguments, repositoryID, requestID)
     let untracked = includesWorkingTree
-      ? try await untrackedFiles(repositoryID, requestID, generation: generation) : []
+      ? try await untrackedFiles(repositoryID, requestID, generation: generation, pathspecs: pathspecs) : []
     return output(.compared, patch: patch, untracked: untracked)
   }
 
   /// `git diff <mb> --` reads the working tree (staged and unstaged); `git diff <mb> <base> --` a commit.
-  static func mergeBaseArguments(mergeBase: String, base: String?) -> [String] {
-    GitCapturedDiffService.patchArguments(base: mergeBase, target: base)
+  static func mergeBaseArguments(
+    mergeBase: String, base: String?, contextLines: Int? = nil, pathspecs: [String] = []
+  ) -> [String] {
+    GitCapturedDiffService.patchArguments(
+      base: mergeBase, target: base, contextLines: contextLines, pathspecs: pathspecs)
   }
 
-  static func directArguments(against: String, base: String) -> [String] {
-    GitCapturedDiffService.patchArguments(base: against, target: base)
+  static func directArguments(
+    against: String, base: String, contextLines: Int? = nil, pathspecs: [String] = []
+  ) -> [String] {
+    GitCapturedDiffService.patchArguments(
+      base: against, target: base, contextLines: contextLines, pathspecs: pathspecs)
   }
 
   static func isValidRef(_ ref: String) -> Bool {
@@ -86,11 +94,14 @@ struct GitBranchDiffReader: Sendable {
   }
 
   /// Untracked files are not in `git diff`; the Uncommitted scope reads them from disk the same way.
+  /// Paths narrow the listing to themselves.
   private func untrackedFiles(
-    _ repositoryID: GitRepositoryID, _ requestID: GitRequestID, generation: Int
+    _ repositoryID: GitRepositoryID, _ requestID: GitRequestID, generation: Int, pathspecs: [String]
   ) async throws -> [DiffFile] {
-    let result = try await run(
-      ["ls-files", "--others", "--exclude-standard", "-z"], repositoryID, requestID, stdoutLimit: 1_048_576)
+    let arguments = pathspecs.isEmpty
+      ? ["ls-files", "--others", "--exclude-standard", "-z"]
+      : ["--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"] + pathspecs
+    let result = try await run(arguments, repositoryID, requestID, stdoutLimit: 1_048_576)
     if result.stdoutTruncated { throw GitCapturedDiffError.outputBound }
     guard result.succeeded else { throw GitCapturedDiffError.commandFailure }
     let paths = result.stdout.split(separator: 0).compactMap { String(data: Data($0), encoding: .utf8) }
