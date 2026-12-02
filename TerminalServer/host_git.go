@@ -316,7 +316,7 @@ func gitRequiresLease(r gitrepository.Request) bool {
 			return true
 		}
 		switch args[0] {
-		case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "ls-remote":
+		case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "merge-base", "ls-remote":
 			return false
 		case "remote":
 			return !(len(args) == 1 || (len(args) == 2 && args[1] == "-v") || (len(args) > 1 && args[1] == "get-url"))

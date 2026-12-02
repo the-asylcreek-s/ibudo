@@ -456,12 +456,16 @@ final class ServerSSHGitTransportTests: XCTestCase {
     let response = try await fixture.transport.performGitHub(
       begin, receipt: fixture.receipt, input: Data())
     var read = fixture.request(binding)
-    read.arguments = ["status", "--porcelain=v2", "-z"]
-    _ = try await fixture.transport.performGit(
-      read, receipt: fixture.receipt, input: Data(), onStart: {})
+    for arguments in [
+      ["status", "--porcelain=v2", "-z"], ["merge-base", "refs/heads/main", "HEAD"],
+    ] {
+      read.arguments = arguments
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+    }
     let counts = await fixture.wire.counts()
     XCTAssertEqual(counts.acquires, 1, "Watcher reads must not wait for the checkout lease")
-    XCTAssertEqual(counts.leases, ["lease", ""])
+    XCTAssertEqual(counts.leases, ["lease", "", ""])
     var end = GitHubRemoteRequest(method: .end)
     end.repository = binding.token
     end.root = binding.root

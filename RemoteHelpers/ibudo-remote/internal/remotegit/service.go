@@ -186,7 +186,7 @@ func validArguments(arguments []string) bool {
 		if !validCheckoutArguments(arguments[commandIndex:]) {
 			return false
 		}
-	case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "remote", "symbolic-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "branch", "switch", "add", "reset", "restore", "clean", "commit", "stash", "apply", "hash-object", "commit-tree", "update-ref", "fetch", "pull", "push", "merge", "ls-remote":
+	case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "remote", "symbolic-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "merge-base", "branch", "switch", "add", "reset", "restore", "clean", "commit", "stash", "apply", "hash-object", "commit-tree", "update-ref", "fetch", "pull", "push", "merge", "ls-remote":
 	default:
 		return false
 	}

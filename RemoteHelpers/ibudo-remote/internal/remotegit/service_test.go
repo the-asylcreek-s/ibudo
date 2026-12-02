@@ -401,6 +401,12 @@ func TestGitHubCheckoutCommandForms(t *testing.T) {
 	}
 }
 
+func TestMergeBaseIsAllowed(t *testing.T) {
+	if !validArguments([]string{"merge-base", "refs/heads/main", "HEAD"}) {
+		t.Fatal("merge-base rejected")
+	}
+}
+
 func TestRejectDiffOutputFileArguments(t *testing.T) {
 	for _, args := range [][]string{{"diff", "--output", "victim"}, {"diff", "--output=victim"}, {"diff", "--outp=victim"}, {"fetch", "--upload-pa=touch pwned", "origin"}, {"push", "--rec", "cmd", "origin"}, {"pull", "--ex=cmd"}} {
 		if validArguments(args) {
