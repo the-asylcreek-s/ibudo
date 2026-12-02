@@ -114,12 +114,11 @@ enum GitRuntimeComposition {
         commandRunner: gitCommandRunner, operationQueue: operationQueue,
         diagnostics: GitDiagnostics(traceRecorder: traceRecorder)
       )
+    let repositoryFiles: any GitRepositoryFiles = server.map { ServerGitRepositoryFiles(server: $0) }
+      ?? GitLocalRepositoryFiles(commandRunner: gitCommandRunner)
     let diffService = GitChangesDiffService(
-      commandRunner: gitCommandRunner,
-      untrackedLoader: GitUntrackedDiffLoader(
-        files: server.map { ServerGitRepositoryFiles(server: $0) }
-          ?? GitLocalRepositoryFiles(commandRunner: gitCommandRunner)))
-    let capturedDiffService = GitCapturedDiffService(commandRunner: gitCommandRunner)
+      commandRunner: gitCommandRunner, untrackedLoader: GitUntrackedDiffLoader(files: repositoryFiles))
+    let capturedDiffService = GitCapturedDiffService(commandRunner: gitCommandRunner, files: repositoryFiles)
     let capturedContextResolver = GitRepositoryResolver(commandRunner: gitCommandRunner)
     let refreshDiagnostics = GitRefreshDiagnostics(
       traceRecorder: traceRecorder,
@@ -330,6 +329,9 @@ enum GitRuntimeComposition {
       acquireCapturedDiff: inputs?.capturedDiffAcquisition ?? fallbackCapturedDiff,
       readRecentHistory: { repoRoot, requestID in
         try await refreshService.recentHistory(repoRoot: repoRoot, requestID: requestID).get()
+      },
+      readBranches: { repoRoot, requestID in
+        try await refreshService.branches(repoRoot: repoRoot, requestID: requestID).get()
       },
       validateCapturedContext: { context in
         let resolution: GitRepositoryResolution

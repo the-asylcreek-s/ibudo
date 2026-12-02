@@ -171,6 +171,10 @@ struct NativeChangesPaneView: View {
             }.modifier(GitPanelActionCursor()).accessibilityIdentifier("changes.retry")
           }
         }.padding(12)
+      } else if projection.phase == .clean, let branch = state.scope.branch,
+        let resolution = branch.resolution, resolution.outcome != .compared
+      {
+        GitBranchScopeEmptyState(resolution: resolution, compareDirectly: branch.compareDirectly)
       } else if ![.ready, .refreshing, .pending].contains(projection.phase) {
         HStack(spacing: 8) {
           if projection.phase == .loading { ProgressView().controlSize(.small) }

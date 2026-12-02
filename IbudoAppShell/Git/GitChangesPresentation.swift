@@ -183,6 +183,17 @@ struct GitSidebarDiffToolbar: View {
   var connectionTooltip: String?
 
   var body: some View {
+    VStack(spacing: 0) {
+      bar
+      if let branch = scope.branch {
+        GitBranchScopeBar(control: branch, isEnabled: isEnabled)
+      }
+    }
+    // One line under the whole header, so the Branch ref row reads as part of it.
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private var bar: some View {
     HStack(spacing: 8) {
       IbudoMenuButton(fontSize: 12, items: { scope.items }) {
         HStack(spacing: 4) {
@@ -234,7 +245,6 @@ struct GitSidebarDiffToolbar: View {
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
     }
     .padding(.horizontal, 10).padding(.vertical, 6)
-    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
   }
 
   private var fileTreeTitle: String {

@@ -2,11 +2,15 @@ import Foundation
 import IbudoCore
 
 extension ChangesPaneRuntimeModel {
-  /// A commit pane takes no shared refreshes, so it reads its scope menu's commits itself, through
+  /// Commit and branch panes take no shared refreshes, so they read the scope menu's commits, through
   /// the same execution as its captured diff (local, SSH or forwarded). It reads once on load and
   /// again on manual refresh or, after a failure, when execution startup finishes.
   func loadScopeHistory() {
-    guard case .commit = context.capturedSource, !isClosed, scopeHistoryTask == nil else { return }
+    switch context.capturedSource {
+    case .commit, .branch: break
+    case .uncommitted, .stash: return
+    }
+    guard !isClosed, scopeHistoryTask == nil else { return }
     if scopeHistory == nil || scopeHistory?.phase == .failed { scopeHistory = .loading }
     let read = dependencies.readRecentHistory
     let repoRoot = context.repoRoot

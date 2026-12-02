@@ -355,7 +355,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     let paneID = PaneContentID(paneID)
     guard !isTerminating, let context = changesModels[paneID]?.context else { return nil }
     if case .stash = context.capturedSource { return nil }
-    return GitDiffScopeMenu(
+    var menu = GitDiffScopeMenu(
       selection: context.capturedSource,
       // A commit pane takes no shared refreshes: without one from another pane, no count.
       uncommittedCount: { [weak self] in
@@ -368,9 +368,18 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
         return GitDiffScopeHistory(repositoryModel: model).commits()
       },
       select: { [weak self] source in self?.selectChangesScope(source, for: paneID) })
+    if case .branch(let refs) = context.capturedSource, let model = changesModels[paneID] {
+      menu.branch = GitBranchScopeControl(
+        refs: refs, resolution: model.branchResolution, stats: nil,
+        refList: { [weak model] in await model?.branchScopeRefList() },
+        select: { [weak self] refs in self?.selectChangesScope(.branch(refs), for: paneID) },
+        compareDirectly: { [weak model] in model?.compareBranchDirectly() })
+      menu.branch?.isDirect = model.comparesBranchDirectly
+    }
+    return menu
   }
 
-  /// Switches a pane between Uncommitted and a commit in place. The pane keeps its renderer;
+  /// Switches a pane between scopes (or a branch pane between refs) in place. The pane keeps its renderer;
   /// its runtime model is replaced because every cached snapshot belongs to the old source.
   @discardableResult
   func selectChangesScope(_ source: CapturedDiffSource, for paneID: PaneContentID) -> Bool {

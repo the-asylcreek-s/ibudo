@@ -111,6 +111,8 @@ extension CapturedDiffSource {
     case .commit: GitDiffScopeCapabilities(mutatesWorkingTree: false, canRefresh: false)
     // Stash panes kept Refresh before scopes existed; a dropped stash is detected on refresh.
     case .stash: GitDiffScopeCapabilities(mutatesWorkingTree: false, canRefresh: true)
+    // Refresh re-resolves Automatic and the merge base and re-reads uncommitted work.
+    case .branch: GitDiffScopeCapabilities(mutatesWorkingTree: false, canRefresh: true)
     }
   }
 }
@@ -120,16 +122,18 @@ public enum GitDiffScope {
     String(objectID.rawValue.prefix(7))
   }
 
-  /// "Uncommitted (n)" for the working tree and "abc1234 (n)" for a commit, where n is the number of
-  /// changed files; the count is left off while it is unknown (a commit's diff still loading).
+  /// "Uncommitted (n)" for the working tree, "abc1234 (n)" for a commit and "Branch (n)" for the
+  /// branch diff, where n is the number of changed files; the count is left off while it is unknown
+  /// (a captured diff still loading).
   public static func buttonTitle(
-    for source: CapturedDiffSource, uncommittedCount: Int?, commitFileCount: Int? = nil
+    for source: CapturedDiffSource, uncommittedCount: Int?, capturedFileCount: Int? = nil
   ) -> String {
     func counted(_ title: String, _ count: Int?) -> String { count.map { "\(title) (\($0))" } ?? title }
     return switch source {
     case .uncommitted: counted("Uncommitted", uncommittedCount)
-    case .commit(let objectID): counted(shortSHA(objectID), commitFileCount)
+    case .commit(let objectID): counted(shortSHA(objectID), capturedFileCount)
     case .stash(let ref, _): ref
+    case .branch: counted("Branch", capturedFileCount)
     }
   }
 

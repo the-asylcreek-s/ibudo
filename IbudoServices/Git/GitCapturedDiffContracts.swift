@@ -4,11 +4,15 @@ import IbudoCore
 public enum GitCapturedDiffSource: Sendable, Equatable, Hashable {
   case commit(objectID: GitObjectID)
   case stash(objectID: GitObjectID)
+  /// `direct` diffs the two committed snapshots without a merge base.
+  case branch(GitBranchScopeRefs, direct: Bool)
 
-  public var objectID: GitObjectID {
+  public var objectID: GitObjectID? {
     switch self {
     case .commit(let objectID), .stash(let objectID):
       objectID
+    case .branch:
+      nil
     }
   }
 }
@@ -56,6 +60,8 @@ public struct GitCapturedDiffSnapshot: Sendable, Equatable {
   public let source: GitCapturedDiffSource
   public let classification: GitUnifiedPatchClassification
   public let document: DiffDocument
+  /// Set for branch sources.
+  public let branch: GitBranchDiffResolution?
 
   public init(
     repoRoot: String,
@@ -63,8 +69,10 @@ public struct GitCapturedDiffSnapshot: Sendable, Equatable {
     requestID: GitRequestID,
     source: GitCapturedDiffSource,
     classification: GitUnifiedPatchClassification,
-    document: DiffDocument
+    document: DiffDocument,
+    branch: GitBranchDiffResolution? = nil
   ) {
+    self.branch = branch
     self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
     self.repoRoot = self.repositoryID.root
     self.requestID = requestID

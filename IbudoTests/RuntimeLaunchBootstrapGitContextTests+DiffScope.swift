@@ -98,6 +98,44 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertNil(store.sidebarDiffScopes[tabID])
   }
 
+  /// A restored Branch pane reads through its own execution with the sidebar closed; picking a ref
+  /// replaces the pane's source in place and persists it.
+  func testRestoredBranchPaneResolvesAndPersistsRefChanges() async throws {
+    let repo = try makeCommittedRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let commit = ["-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-m"]
+    try runGit(["branch", "-M", "main"], in: repo)
+    try runGit(["checkout", "-b", "feature"], in: repo)
+    try "feature\n".write(to: repo.appendingPathComponent("feature.txt"), atomically: true, encoding: .utf8)
+    try runGit(["add", "feature.txt"], in: repo)
+    try runGit(commit + ["Feature"], in: repo)
+    let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: RuntimeGitRefreshHarness())
+    let paneID = try await openChangesPane(in: runtime, source: .branch(GitBranchScopeRefs()))
+    let coordinator = runtime.diffRuntimeCoordinator
+    func branch() -> GitBranchScopeControl? { coordinator.nativeChangesScope(paneID: paneID.rawValue)?.branch }
+
+    let resolved = await waitUntilGitContext { branch()?.resolution != nil }
+    XCTAssertTrue(resolved)
+    XCTAssertEqual(branch()?.resolution, GitBranchDiffResolution(
+      against: "main", outcome: .compared, includesWorkingTree: true, currentBranch: "refs/heads/feature"))
+    let refs = await branch()?.refList()
+    XCTAssertEqual(refs?.rows.map(\.name), ["feature", "main"])
+
+    let picked = GitBranchScopeRefs(against: "refs/heads/feature")
+    branch()?.select(picked)
+    XCTAssertEqual(persistedChangesSource(in: runtime), .branch(picked))
+    let repicked = await waitUntilGitContext { branch()?.resolution?.against == "feature" }
+    XCTAssertTrue(repicked)
+
+    XCTAssertTrue(coordinator.selectChangesScope(.uncommitted, for: paneID))
+    XCTAssertEqual(persistedChangesSource(in: runtime), .uncommitted)
+    XCTAssertNil(branch())
+  }
+
+  private func persistedChangesSource(in runtime: IbudoRuntime) -> CapturedDiffSource? {
+    runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.changesContext?.capturedSource
+  }
+
   private func scopeHarness(_ repo: URL) -> RuntimeGitRefreshHarness {
     RuntimeGitRefreshHarness(snapshot: GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: canonicalPath(repo)), displayName: "project",

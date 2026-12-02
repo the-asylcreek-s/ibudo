@@ -48,8 +48,10 @@ public struct GitSidebarDiffProvider: Sendable {
 
   public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
 
-  /// Reads a read-only scope (a commit) as one document with every file's hunks.
-  public var capturedDocument: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource) async throws -> DiffDocument)?
+  /// Reads a read-only scope (a commit or branch) as one document with every file's hunks. The flag
+  /// asks a branch read to compare snapshots directly.
+  public var capturedDocument: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, Bool) async throws
+    -> GitSidebarCapturedRead)?
   /// Comments on a read-only scope's file, anchored to that scope's document.
   public var capturedCommentSession: @MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, DiffDocument, DiffFile, Int)
     -> GitSidebarCommentSession? = { _, _, _, _, _ in nil }
@@ -651,5 +653,16 @@ final class GitSidebarDiffState {
         self.runNextConflict(provider: provider)
       }
     }
+  }
+}
+
+/// A read-only scope's document and, for a branch, what the read resolved.
+public struct GitSidebarCapturedRead: Sendable {
+  public let document: DiffDocument
+  public let branch: GitBranchDiffResolution?
+
+  public init(document: DiffDocument, branch: GitBranchDiffResolution? = nil) {
+    self.document = document
+    self.branch = branch
   }
 }

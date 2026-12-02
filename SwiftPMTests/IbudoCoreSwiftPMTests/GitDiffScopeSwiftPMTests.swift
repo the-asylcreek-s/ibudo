@@ -70,7 +70,7 @@ struct GitDiffScopeSwiftPMTests {
     #expect(GitDiffScope.buttonTitle(for: .uncommitted, uncommittedCount: nil) == "Uncommitted")
     let commit = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "f", count: 40)))
     #expect(GitDiffScope.buttonTitle(for: commit, uncommittedCount: 4) == "fffffff")
-    #expect(GitDiffScope.buttonTitle(for: commit, uncommittedCount: 4, commitFileCount: 3) == "fffffff (3)")
+    #expect(GitDiffScope.buttonTitle(for: commit, uncommittedCount: 4, capturedFileCount: 3) == "fffffff (3)")
   }
 
   @Test

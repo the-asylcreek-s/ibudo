@@ -183,7 +183,8 @@ final class NativeChangesPaneState: ObservableObject {
       [.clean, .ready, .refreshing, .pending].contains(document.changesPane?.phase)
     {
       let count = Self.orderedPaths(in: document).count
-      scope.commitFileCount = { count }
+      scope.capturedFileCount = { count }
+      scope.branch?.stats = GitBranchScopeControl.totalStats(of: document.files)
     }
     return scope
   }

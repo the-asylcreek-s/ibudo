@@ -1,7 +1,7 @@
 import IbudoCore
 import SwiftUI
 
-/// The sidebar's read-only scope (a commit; later a branch). One captured document carries every
+/// The sidebar's read-only scope (a commit or a branch). One captured document carries every
 /// file's hunks, so there are no per-file reads. Viewed marks belong to this source only.
 @MainActor @Observable
 final class GitSidebarCapturedDiffState {
@@ -13,6 +13,12 @@ final class GitSidebarCapturedDiffState {
   private(set) var key: Key?
   private(set) var document: DiffDocument?
   private(set) var failure: String?
+  /// What the last branch read resolved.
+  private(set) var branchResolution: GitBranchDiffResolution?
+  /// Branch only, not persisted: diff the snapshots without a merge base. A new source resets it.
+  private(set) var comparesDirectly = false
+  /// Bumped to make the view read the same source again (Refresh, Compare directly).
+  private(set) var reloadToken = 0
   private(set) var expanded: Set<String> = []
   private var reviewed: [String: String] = [:]
   @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
@@ -42,10 +48,11 @@ final class GitSidebarCapturedDiffState {
     // because commit scope has no Refresh button to recover from a failure.
     for attempt in 1...Self.abandonedReadAttempts {
       do {
-        let loaded = try await read(context, source)
+        let loaded = try await read(context, source, comparesDirectly)
         guard !Task.isCancelled, key == next || key == nil else { return }
         key = next
-        document = loaded
+        document = loaded.document
+        branchResolution = loaded.branch
         return
       } catch is CancellationError where attempt < Self.abandonedReadAttempts {
         try? await Task.sleep(for: Self.abandonedReadRetryDelay)
@@ -53,7 +60,7 @@ final class GitSidebarCapturedDiffState {
       } catch {
         guard !Task.isCancelled, key == next || key == nil else { return }
         key = next
-        failure = "Could not load this commit."
+        failure = source.isBranch ? "Could not load the branch diff." : "Could not load this commit."
         return
       }
     }
@@ -67,10 +74,24 @@ final class GitSidebarCapturedDiffState {
     key = nil
     document = nil
     failure = nil
+    branchResolution = nil
+    comparesDirectly = false
     expanded.removeAll()
     reviewed.removeAll()
     syntaxStates.values.forEach { $0.stop() }
     syntaxStates.removeAll()
+  }
+
+  /// Reads the source again; a branch re-resolves Automatic and the merge base.
+  func reload() {
+    document = nil
+    failure = nil
+    reloadToken += 1
+  }
+
+  func compareDirectly() {
+    comparesDirectly = true
+    reload()
   }
 
   func toggle(_ path: String) {

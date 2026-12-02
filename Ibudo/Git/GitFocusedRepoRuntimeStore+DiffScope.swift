@@ -49,10 +49,13 @@ extension GitFocusedRepoRuntimeStore {
   }
 
   /// Reads a read-only source for the sidebar through the tab's current execution bundle.
-  func sidebarCapturedDocument(_ context: GitFocusedRepoContext, source: CapturedDiffSource) async throws -> DiffDocument {
+  func sidebarCapturedDocument(
+    _ context: GitFocusedRepoContext, source: CapturedDiffSource, direct: Bool
+  ) async throws -> GitSidebarCapturedRead {
     let captured: GitCapturedDiffSource
     switch source {
     case .commit(let objectID): captured = .commit(objectID: objectID)
+    case .branch(let refs): captured = .branch(refs, direct: direct)
     case .uncommitted, .stash: throw CancellationError()
     }
     let bundle = try sidebarBundle(context)
@@ -60,6 +63,6 @@ extension GitFocusedRepoRuntimeStore {
       repoRoot: context.repoRoot, repositoryID: context.repositoryID, requestID: GitRequestID(UUID().uuidString),
       documentID: "git-sidebar-captured", generation: context.contextGeneration, source: captured))
     guard try sidebarBundle(context) === bundle else { throw CancellationError() }
-    return snapshot.document
+    return GitSidebarCapturedRead(document: snapshot.document, branch: snapshot.branch)
   }
 }

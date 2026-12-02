@@ -123,7 +123,7 @@ public final class GitRepositoryServiceBundle: Sendable {
     changesDiff = GitChangesDiffService(
       commandRunner: runner, untrackedLoader: GitUntrackedDiffLoader(files: files))
     imagePreview = GitImagePreviewReader(commandRunner: runner, files: files)
-    capturedDiff = GitCapturedDiffService(commandRunner: runner)
+    capturedDiff = GitCapturedDiffService(commandRunner: runner, files: files)
     conflicts = GitConflictResolutionService(
       repositoryID: repositoryID, commandRunner: runner,
       files: files, operationQueue: operationQueue)

@@ -354,7 +354,7 @@ final class GitRuntimeCoordinator {
     let resolvedStashObjectID: GitObjectID?
     do {
       switch source {
-      case .uncommitted:
+      case .uncommitted, .branch:
         return .unavailable(GitActionHandlers.missingResolvedRepo())
       case .commit:
         resolvedStashObjectID = nil
@@ -559,7 +559,7 @@ final class GitRuntimeCoordinator {
     in snapshot: GitRepositorySnapshot
   ) -> Bool {
     switch source {
-    case .uncommitted:
+    case .uncommitted, .branch:
       return false
     case .commit(let objectID):
       return snapshot.branch.latestCommit?.objectID == objectID
@@ -574,7 +574,7 @@ final class GitRuntimeCoordinator {
     matches source: CapturedDiffSource
   ) -> Bool {
     switch source {
-    case .uncommitted:
+    case .uncommitted, .branch:
       false
     case .commit:
       resolvedObjectID == nil

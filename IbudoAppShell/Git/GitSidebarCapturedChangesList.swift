@@ -25,6 +25,7 @@ struct GitSidebarCapturedChangesList: View {
     let source: CapturedDiffSource
     let revision: GitSidebarDiffRevision?
     let isActive: Bool
+    let reloadToken: Int
   }
 
   private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
@@ -41,7 +42,8 @@ struct GitSidebarCapturedChangesList: View {
         showsFileTree: displaysFileTree, canShowFileTree: fitsFileTree,
         hasExpandedFiles: !state.expanded.isEmpty,
         isEnabled: isEnabled,
-        canRefresh: false, hasFiles: !rows.isEmpty, refresh: {},
+        canRefresh: state.document != nil || state.failure != nil, hasFiles: !rows.isEmpty,
+        refresh: state.reload,
         toggleExpansion: state.toggleAll, toggleFileTree: { showsFileTree.toggle() },
         canRevert: false, revertAll: {},
         canToggleViewed: !rows.isEmpty, hasViewedFiles: !state.reviewedPaths.isEmpty,
@@ -61,7 +63,8 @@ struct GitSidebarCapturedChangesList: View {
       }
     }
     .task(id: LoadIdentity(repositoryID: context?.repositoryID, source: source,
-      revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil, isActive: isActive)) {
+      revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil, isActive: isActive,
+      reloadToken: state.reloadToken)) {
       guard isActive else { return }
       await state.load(context: context, source: source, provider: baseProvider)
     }
@@ -96,9 +99,12 @@ struct GitSidebarCapturedChangesList: View {
           } else if state.document == nil {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text("Loading commit…").font(AppChromeStyle.bodyFont(size: 11))
+              Text(source.isBranch ? "Loading branch diff…" : "Loading commit…")
+                .font(AppChromeStyle.bodyFont(size: 11))
               Spacer()
             }.padding(12)
+          } else if rows.isEmpty, let resolution = state.branchResolution, resolution.outcome != .compared {
+            GitBranchScopeEmptyState(resolution: resolution, compareDirectly: state.compareDirectly)
           } else if rows.isEmpty {
             Text("No changes").font(AppChromeStyle.bodyFont(size: 11)).padding(24)
           } else if displayedRows.isEmpty {

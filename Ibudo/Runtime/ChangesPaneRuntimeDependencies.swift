@@ -109,6 +109,9 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   /// HEAD's recent commits for the scope menu of a pane that takes no shared refreshes.
   typealias RecentHistoryRead =
     @Sendable (String, GitRequestID) async throws -> [GitHistoryEntry]
+  /// Branches for a branch pane's ref picker, read through the pane's execution.
+  typealias BranchesRead =
+    @Sendable (String, GitRequestID) async throws -> [GitBranchEntry]
   typealias CapturedDiffAcquisition =
     @Sendable (GitCapturedDiffRequest) async throws -> GitCapturedDiffSnapshot
   typealias CapturedContextValidation =
@@ -153,6 +156,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   let acquireDiff: DiffAcquisition
   let acquireCapturedDiff: CapturedDiffAcquisition
   let readRecentHistory: RecentHistoryRead
+  let readBranches: BranchesRead
   let validateCapturedContext: CapturedContextValidation
   let resolveCurrentStashEntry: CurrentStashEntryResolution
   let acquireFileDiff: FileDiffAcquisition
@@ -186,6 +190,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
       throw GitCapturedDiffError.objectUnavailable
     },
     readRecentHistory: @escaping RecentHistoryRead = { _, _ in throw GitChangesDiffError.commandFailed },
+    readBranches: @escaping BranchesRead = { _, _ in throw GitChangesDiffError.commandFailed },
     validateCapturedContext: @escaping CapturedContextValidation = { _ in true },
     resolveCurrentStashEntry: @escaping CurrentStashEntryResolution = { _, _, _ in nil },
     acquireFileDiff: @escaping FileDiffAcquisition = { _, _ in
@@ -221,6 +226,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     self.acquireDiff = acquireDiff
     self.acquireCapturedDiff = acquireCapturedDiff
     self.readRecentHistory = readRecentHistory
+    self.readBranches = readBranches
     self.validateCapturedContext = validateCapturedContext
     self.resolveCurrentStashEntry = resolveCurrentStashEntry
     self.acquireFileDiff = acquireFileDiff

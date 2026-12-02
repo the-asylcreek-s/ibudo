@@ -192,9 +192,20 @@ struct GitPanelNativeChangesList: View {
     let history = model.diffScopeHistory
     var menu = GitDiffScopeMenu(selection: model.diffScope, uncommittedCount: { uncommittedCount },
       commits: { history.commits() }) { source in updateInteraction(.selectDiffScope(source)) }
-    if captured.key?.source == model.diffScope, captured.document != nil {
+    let loaded = captured.key?.source == model.diffScope ? captured.document : nil
+    if loaded != nil {
       let count = captured.paths.count
-      menu.commitFileCount = { count }
+      menu.capturedFileCount = { count }
+    }
+    if case .branch(let refs) = model.diffScope {
+      let branches = context?.snapshot?.branches ?? []
+      menu.branch = GitBranchScopeControl(
+        refs: refs, resolution: loaded == nil ? nil : captured.branchResolution,
+        stats: loaded.map { GitBranchScopeControl.totalStats(of: $0.files) },
+        refList: { GitBranchScopeRefList(entries: branches) },
+        select: { refs in updateInteraction(.selectDiffScope(.branch(refs))) },
+        compareDirectly: { [captured] in captured.compareDirectly() })
+      menu.branch?.isDirect = captured.comparesDirectly
     }
     return menu
   }

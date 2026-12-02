@@ -697,10 +697,10 @@ final class GitSidebarDiffStateTests: XCTestCase {
     let first = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
     let second = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "b", count: 40)))
     var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
-    provider.capturedDocument = { _, _ in
-      DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1, files: [self.reviewFile("x")],
-        summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
-        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled)
+    provider.capturedDocument = { _, _, _ in
+      GitSidebarCapturedRead(document: DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1,
+        files: [self.reviewFile("x")], summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled))
     }
     let state = GitSidebarCapturedDiffState()
     let context = context([])
@@ -721,11 +721,40 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.reviewedPaths.isEmpty)
   }
 
+  /// Compare directly re-reads with the flag; picking other refs is a new source and drops it.
+  func testBranchScopeComparesDirectlyUntilTheRefsChange() async {
+    let automatic = CapturedDiffSource.branch(GitBranchScopeRefs())
+    let picked = CapturedDiffSource.branch(GitBranchScopeRefs(against: "refs/heads/main"))
+    var reads: [(CapturedDiffSource, Bool)] = []
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    provider.capturedDocument = { _, source, direct in
+      reads.append((source, direct))
+      return GitSidebarCapturedRead(
+        document: DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1, files: [],
+          summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
+          renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled),
+        branch: GitBranchDiffResolution(against: "main", outcome: direct ? .compared : .noCommonHistory,
+          includesWorkingTree: false))
+    }
+    let state = GitSidebarCapturedDiffState()
+    let context = context([])
+
+    await state.load(context: context, source: automatic, provider: provider)
+    XCTAssertEqual(state.branchResolution?.outcome, .noCommonHistory)
+    state.compareDirectly()
+    XCTAssertNil(state.document, "Compare directly drops the document so the view reads again")
+    await state.load(context: context, source: automatic, provider: provider)
+    XCTAssertEqual(state.branchResolution?.outcome, .compared)
+    await state.load(context: context, source: picked, provider: provider)
+    XCTAssertEqual(reads.map(\.1), [false, true, false])
+    XCTAssertFalse(state.comparesDirectly)
+  }
+
   func testCapturedScopeNeverStaysLoadingAfterAnAbandonedRead() async throws {
     let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
     var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
     var reads = 0
-    provider.capturedDocument = { _, _ in
+    provider.capturedDocument = { _, _, _ in
       reads += 1
       throw CancellationError()
     }
@@ -737,7 +766,7 @@ final class GitSidebarDiffStateTests: XCTestCase {
 
     // A read abandoned once (a brief retarget) is retried instead of failing.
     reads = 0
-    provider.capturedDocument = { _, _ in
+    provider.capturedDocument = { _, _, _ in
       reads += 1
       if reads == 1 { throw CancellationError() }
       return self.capturedDocument()
@@ -750,7 +779,7 @@ final class GitSidebarDiffStateTests: XCTestCase {
     // The list disappeared and reappeared mid-read: its reset must not discard the result.
     let started = expectation(description: "read started")
     var pending: CheckedContinuation<Void, Never>?
-    provider.capturedDocument = { _, _ in
+    provider.capturedDocument = { _, _, _ in
       await withCheckedContinuation { pending = $0; started.fulfill() }
       return self.capturedDocument()
     }
@@ -763,10 +792,10 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertEqual(reset.paths, ["same"])
   }
 
-  private func capturedDocument() -> DiffDocument {
-    DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1, files: [reviewFile("x")],
-      summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
-      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled)
+  private func capturedDocument() -> GitSidebarCapturedRead {
+    GitSidebarCapturedRead(document: DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1,
+      files: [reviewFile("x")], summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled))
   }
 
   private func binaryFile(blob: String) -> DiffFile {

@@ -9,7 +9,7 @@ extension ChangesPaneRuntimeModel {
     let sourceKind: String
     let sourceIdentity: String
     switch context.capturedSource {
-    case .uncommitted:
+    case .uncommitted, .branch:
       return nil
     case .commit(let objectID):
       actionID = "git.open_commit_diff"
@@ -159,6 +159,7 @@ extension ChangesPaneRuntimeModel {
           return
         }
         commentDocumentDependencies = dependencies
+        branchResolution = acquired.branch
         recordCapturedUserRead(
           &userReadIntent,
           requestID: refreshRequestID,
@@ -275,6 +276,8 @@ extension ChangesPaneRuntimeModel {
       .commit(objectID: objectID)
     case .stash(_, let objectID):
       .stash(objectID: objectID)
+    case .branch(let refs):
+      .branch(refs, direct: comparesBranchDirectly)
     }
   }
 

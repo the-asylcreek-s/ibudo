@@ -51,6 +51,7 @@ extension ChangesPaneRuntimeModel {
   private func performRequestedRefresh() -> Task<Void, Never>? {
     guard isWorkingTreeSource else {
       pendingCapturedUserReadIntent = manualCapturedUserReadIntent()
+      branchRefList = nil
       startCapturedRefresh(trigger: .userAction)
       loadScopeHistory()
       return nil

@@ -73,9 +73,9 @@ extension GitFocusedRepoRuntimeStore {
     provider.commentSession = { [weak self] context, file, lines in
       self?.sidebarCommentSession(context, file: file, contextLines: lines)
     }
-    provider.capturedDocument = { [weak self] context, source in
+    provider.capturedDocument = { [weak self] context, source, direct in
       guard let self else { throw CancellationError() }
-      return try await self.sidebarCapturedDocument(context, source: source)
+      return try await self.sidebarCapturedDocument(context, source: source, direct: direct)
     }
     provider.capturedCommentSession = { [weak self] context, source, document, file, lines in
       self?.sidebarCommentSession(context, file: file, contextLines: lines, captured: (source, document.sourceKey))

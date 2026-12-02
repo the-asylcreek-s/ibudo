@@ -609,6 +609,13 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   }
 
   /// HEAD's recent commits (the history slice's read), without touching the repository store.
+  /// Local and remote-tracking branches (`for-each-ref`), for the branch scope's ref picker.
+  public func branches(
+    repoRoot: String, requestID: GitRequestID
+  ) async -> Result<[GitBranchEntry], GitContractError> {
+    await readBranches(repoRoot: repoRoot, requestID: requestID).map(\.entries)
+  }
+
   public func recentHistory(
     repoRoot: String, requestID: GitRequestID
   ) async -> Result<[GitHistoryEntry], GitContractError> {

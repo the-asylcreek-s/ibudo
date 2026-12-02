@@ -103,6 +103,11 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   /// A commit pane's scope menu history; nil for panes that read it from shared refreshes.
   var scopeHistory: GitDiffScopeHistory?
   var scopeHistoryTask: Task<Void, Never>?
+  /// Branch scope: what the last read resolved, the cached ref list, and whether the user chose to
+  /// compare snapshots directly. Direct is not persisted; a new source starts a new model.
+  var branchResolution: GitBranchDiffResolution?
+  var branchRefList: GitBranchScopeRefList?
+  var comparesBranchDirectly = false
   let opaqueRepositoryID: String
 
   var isWorkingTreeSource: Bool {
