@@ -141,6 +141,7 @@ extension BonsplitWorkspaceTabSurface {
     guard
       let tabID = controller.createTab(
         title: Self.tabTitle(for: initialPaneContent),
+        hasCustomTitle: initialPaneContent.titleOverride != nil,
         icon: Self.tabIconName(for: initialPaneContent),
         leadingBadge: tabLeadingBadge(for: initialPaneContent),
         tooltip: tabTooltip(for: initialPaneContent),
@@ -213,6 +214,7 @@ extension BonsplitWorkspaceTabSurface {
 
       let tab = Tab(
         title: Self.tabTitle(for: secondPaneContent),
+        hasCustomTitle: secondPaneContent.titleOverride != nil,
         icon: Self.tabIconName(for: secondPaneContent),
         leadingBadge: tabLeadingBadge(for: secondPaneContent),
         tooltip: tabTooltip(for: secondPaneContent),
@@ -272,6 +274,7 @@ extension BonsplitWorkspaceTabSurface {
       guard
         let tabID = controller.createTab(
           title: Self.tabTitle(for: content),
+          hasCustomTitle: content.titleOverride != nil,
           icon: Self.tabIconName(for: content),
           leadingBadge: tabLeadingBadge(for: content),
           tooltip: tabTooltip(for: content),

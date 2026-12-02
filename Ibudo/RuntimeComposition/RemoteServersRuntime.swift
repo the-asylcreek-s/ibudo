@@ -306,6 +306,9 @@ final class RemoteServersRuntime {
     return remoteMatches.count == 1 ? remoteMatches[0] : active
   }
 
+  /// This Mac's server installation ID. It is stable, so it outlives listing failures.
+  var localServerID: String?
+
   var activeGraph: ForwardedWorkspaceGraph? {
     activeServerID.flatMap(graph(for:))
   }
@@ -607,6 +610,7 @@ final class RemoteServersRuntime {
     }
     snapshot = listing
     self.identity = identity
+    localServerID = identity.serverID
 
     let savedIDs = Set(listing.servers.map(\.id))
     for id in Set(entries.keys).subtracting(savedIDs) {

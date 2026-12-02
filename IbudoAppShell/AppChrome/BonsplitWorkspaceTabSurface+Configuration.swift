@@ -32,7 +32,6 @@ extension BonsplitWorkspaceTabSurface {
       usesSharedBackdrop: true
     )
     appearance.showSplitButtons = false
-    appearance.showContextMenus = false
     // The top-left pane's tab bar shares the titlebar row with the window controls.
     appearance.tabBarLeadingInset = AppChromeStyle.windowControlsReservedWidth
     return appearance

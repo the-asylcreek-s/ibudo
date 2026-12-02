@@ -797,6 +797,7 @@ final class ForwardedWorkspaceGraph {
       confirmAction: { prompt, _ in RuntimeLaunchBootstrap.confirmAction(prompt) },
       layoutLifecycleRecorder: lifecycle, paneContentRenderer: renderer,
       managedSSHCloseState: store.managedSSHCloseState)
+    surface.paneOwnerServerID = { [serverID] in serverID }
     surfaceRegistry.register(surface, for: tabID)
     restoreForwardedPasteLoading(in: tab, surface: surface)
     surface.setActive(true)

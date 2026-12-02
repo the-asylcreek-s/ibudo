@@ -2,6 +2,7 @@ import Foundation
 
 /// Context menu actions that can be triggered from a tab item.
 public enum TabContextAction: String, CaseIterable, Sendable {
+    case copyID
     case rename
     case clearName
     case closeToLeft

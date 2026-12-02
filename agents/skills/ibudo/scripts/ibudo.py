@@ -85,8 +85,10 @@ def resolve_daemon_socket(args: argparse.Namespace) -> str:
         return local_sock
     info = ts_service(local_sock, "server.info", {}, timeout=args.timeout)
     identity = info["identity"]
-    listed = ts_service(local_sock, "servers.list", {}, identity=identity, timeout=args.timeout)
     needle = server_name.lower()
+    if identity.get("serverID", "").lower() == needle:
+        return local_sock
+    listed = ts_service(local_sock, "servers.list", {}, identity=identity, timeout=args.timeout)
     matches = []
     for row in listed["result"].get("servers", []):
         fields = [
@@ -301,6 +303,7 @@ def ts_list(conn: DaemonConn) -> list[dict[str, Any]]:
 
 def build_pane_inventory(sock_path: str, timeout: float = 15.0) -> list[dict[str, Any]]:
     """Join saved session panes with live IbudoServer terminals (works headless)."""
+    server_id = ts_service(sock_path, "server.info", {}, timeout=timeout)["identity"]["serverID"]
     with DaemonConn(sock_path, timeout=timeout) as conn:
         live_terms = ts_list(conn)
     live_by_id = {t["terminalID"]: t for t in live_terms}
@@ -371,7 +374,7 @@ def build_pane_inventory(sock_path: str, timeout: float = 15.0) -> list[dict[str
         )
         rec: dict[str, Any] = {
             "paneID": pane_id,
-            "paneHandle": f"pane:{pane_id}",
+            "paneHandle": f"{server_id}/pane:{pane_id}",
             "kind": kind,
             "workspaceID": tmeta.get("workspaceID"),
             "workspace": tmeta.get("workspaceName"),
@@ -614,6 +617,39 @@ def ts_request_context(
 # ---------------------------------------------------------------------------
 
 
+# Pane handles are unique only within one server, so Ibudo scopes them as
+# <serverID>/pane:<id>, where serverID is the owning server's installation ID.
+SCOPED_PANE = re.compile(r"^([^/\s]+)/(pane:(?!#|focused$|last_terminal$)[^/\s]+)$")
+CONCRETE_PANE = re.compile(r"^pane:(?!#|focused$|last_terminal$)[^/\s]+$")
+
+
+def scope_pane_handles(value: Any, server_id: str) -> Any:
+    """Prefix every concrete pane:<id> handle in a reply with the server that owns it."""
+    if isinstance(value, dict):
+        return {k: scope_pane_handles(v, server_id) for k, v in value.items()}
+    if isinstance(value, list):
+        return [scope_pane_handles(v, server_id) for v in value]
+    if isinstance(value, str) and CONCRETE_PANE.match(value):
+        return f"{server_id}/{value}"
+    return value
+
+
+def apply_pane_scope(args: argparse.Namespace) -> None:
+    """Scoped pane IDs route daemon commands to their server; each command gets the form it takes."""
+    attrs = ("terminal_id", "pane_id") + (("filter",) if args.command == "panes" else ())
+    for attr in attrs:
+        value = getattr(args, attr, None)
+        if not isinstance(value, str):
+            continue
+        match = SCOPED_PANE.match(value)
+        if match:
+            value = match.group(2)
+            if not getattr(args, "server", None):
+                args.server = match.group(1)
+        # The activity paneID filter takes the bare ID; the rest take the handle.
+        setattr(args, attr, value.removeprefix("pane:") if attr == "pane_id" else value)
+
+
 def lc_call(
     sock_path: str,
     intent: dict[str, Any],
@@ -628,7 +664,16 @@ def lc_call(
         "source": {"kind": "helper", "tool": tool, "version": "1"},
         "intent": intent,
     }
+    expected_server = None
     if address:
+        address = dict(address)
+        for key, value in address.items():
+            match = SCOPED_PANE.match(value) if isinstance(value, str) else None
+            if match:
+                address[key] = match.group(2)
+                # origin_* handles are hints; only the target pane must match its server.
+                if key == "pane":
+                    expected_server = match.group(1)
         req["address"] = address
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
@@ -654,7 +699,16 @@ def lc_call(
             parts.append(err["diagnostic_code"])
         msg = err.get("detail") or err.get("message") or "Local control request failed."
         raise IbudoError(f"Local control failed [{':'.join(parts)}]: {msg}", payload=resp)
-    return resp
+    server_id = resp.get("server_id")
+    if expected_server and not server_id:
+        raise IbudoError(f"The app did not say which server answered, so pane {expected_server}/... is unverified.")
+    if not server_id:
+        return resp
+    if expected_server and expected_server.lower() != server_id.lower():
+        raise IbudoError(
+            f"Pane belongs to server {expected_server}, but the app resolved it on server {server_id}."
+        )
+    return scope_pane_handles(resp, server_id)
 
 
 def normalize_handle(value: str, prefix: str) -> str:
@@ -805,6 +859,7 @@ def cmd_panes(args: argparse.Namespace) -> None:
                 str(v)
                 for v in (
                     r.get("paneID"),
+                    r.get("paneHandle"),
                     r.get("terminalID"),
                     r.get("kind"),
                     r.get("workspace"),
@@ -1371,7 +1426,7 @@ def cmd_layout(args: argparse.Namespace) -> None:
                             if pane.get("ssh_label"):
                                 extra += f"  ssh={pane['ssh_label']}"
                             # Local terminals reuse the pane ID; only show IDs that differ.
-                            if pane.get("terminal_id") and f"pane:{pane['terminal_id']}" != pane["handle"]:
+                            if pane.get("terminal_id") and not pane["handle"].endswith(f"pane:{pane['terminal_id']}"):
                                 extra += f"  terminal={pane['terminal_id']}"
                             print(
                                 f"     {pmark} {pane['handle']}  [{pane.get('kind')}]  {pane.get('title')}{extra}"
@@ -1476,6 +1531,11 @@ def cmd_action(args: argparse.Namespace) -> None:
     ident = lc_call(sock, {"kind": "app.identify"}, timeout=args.timeout)
     idata = ident["data"]
     itarget = ident.get("target") or {}
+    if args.pane and SCOPED_PANE.match(args.pane):
+        # Resolving the pane first fails before the action runs if another server owns it,
+        # and its own workspace and tab replace the displayed ones.
+        pane_context = lc_call(sock, {"kind": "context.current"}, address={"pane": args.pane}, timeout=args.timeout)
+        itarget = pane_context.get("target") or {}
 
     origin_ws = itarget.get("workspace") or (idata.get("selected_workspace") or {}).get("handle")
     origin_tab = itarget.get("workspace_tab") or (idata.get("selected_tab") or {}).get("handle")
@@ -1622,7 +1682,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Read terminal screen context without resizing (supports local and managed SSH panes)",
     )
-    p.add_argument("terminal_id", help="Terminal ID, pane:<uuid>, pane UUID, or SSH connectionID")
+    p.add_argument("terminal_id", help="Terminal ID, pane ID (<serverID>/pane:<id>, pane:<id>, <id>), or SSH connectionID")
     p.add_argument("--snapshot", action="store_true", help="Return raw ANSI snapshot instead of plain context")
     p.add_argument("--connection-id", help="Explicit managed SSH connectionID (optional)")
     p.add_argument("--generation", help="Explicit managed SSH generation (optional)")
@@ -1633,7 +1693,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Send input bytes to an existing terminal (supports local and managed SSH panes)",
     )
-    p.add_argument("terminal_id", help="Terminal ID, pane:<uuid>, pane UUID, or SSH connectionID")
+    p.add_argument("terminal_id", help="Terminal ID, pane ID (<serverID>/pane:<id>, pane:<id>, <id>), or SSH connectionID")
     p.add_argument("text", nargs="?", help="Text to send (or pass --stdin)")
     p.add_argument("--stdin", action="store_true", help="Read input bytes from stdin")
     p.add_argument("--enter", action="store_true", help="Append carriage return (Enter)")
@@ -1669,7 +1729,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_spawn)
 
     p = sub.add_parser("terminate", parents=[common], help="Terminate an ordinary terminal by ID")
-    p.add_argument("terminal_id", help="Terminal ID or pane:<uuid>")
+    p.add_argument("terminal_id", help="Terminal ID or pane ID (<serverID>/pane:<id> or pane:<id>)")
     p.set_defaults(func=cmd_terminate)
 
     p = sub.add_parser("run", parents=[common], help="Run a command in a fresh headless terminal")
@@ -1763,6 +1823,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
+    apply_pane_scope(args)
     try:
         args.func(args)
     except IbudoError as exc:

@@ -483,6 +483,8 @@ final class IbudoAppLaunch {
     workspaceTabActionContextProjection?.composerCommentSourceIsAvailable = { comment, tabID in
       initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
     }
+    workspaceTabActionContextProjection?.paneOwnerServerID = ownerService?.serverID
+    initializedRuntime.remoteServers.localServerID = ownerService?.serverID
     workspaceTabActionContextProjection?.refresh()
     initializedRuntime.installImagePaste(
       refreshSelection: { workspaceTabActionContextProjection?.refresh() },
