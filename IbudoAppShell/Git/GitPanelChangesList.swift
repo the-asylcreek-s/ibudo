@@ -255,9 +255,9 @@ private struct GitPanelVisibleFileView: View {
     switch row.row.status {
     case .deleted, .conflicted:
       Color(hex: IbudoTheme.paletteHex(at: 9))
-    case .added, .copied, .untracked:
+    case .added, .untracked:
       Color(hex: IbudoTheme.paletteHex(at: 14))
-    case .renamed:
+    case .renamed, .copied:
       IbudoTheme.accent
     case .modified:
       IbudoTheme.selectedText

@@ -130,6 +130,7 @@ final class GitPanelViewTests: XCTestCase {
             changedFiles: [
               GitChangedFile(path: "modified.swift", status: .modified, bucket: .unstaged),
               GitChangedFile(path: "renamed.swift", status: .renamed, bucket: .unstaged),
+              GitChangedFile(path: "copied.swift", oldPath: "source.swift", status: .copied, bucket: .unstaged),
               GitChangedFile(path: "deleted.swift", status: .deleted, bucket: .unstaged),
               GitChangedFile(path: "added.swift", status: .added, bucket: .unstaged),
               GitChangedFile(path: "untracked.swift", status: .untracked, bucket: .untracked),
@@ -141,6 +142,7 @@ final class GitPanelViewTests: XCTestCase {
 
     XCTAssertEqual(model.row(path: "modified.swift")?.statusCode, "M")
     XCTAssertEqual(model.row(path: "renamed.swift")?.statusCode, "R")
+    XCTAssertEqual(model.row(path: "copied.swift")?.statusCode, "C")
     XCTAssertEqual(model.row(path: "deleted.swift")?.statusCode, "D")
     XCTAssertEqual(model.row(path: "added.swift")?.statusCode, "A")
     XCTAssertEqual(model.row(path: "untracked.swift")?.statusCode, "A")
