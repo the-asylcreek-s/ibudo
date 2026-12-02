@@ -26,9 +26,13 @@ final class GitSidebarSyntaxState {
     request = next
     generation = UUID()
     let current = generation
-    guard let expand = provider.contextFile, let highlight = provider.syntaxHighlight,
-      let path = RepositoryRelativePath(rawValue: file.displayPath), !file.isBinary, file.fallback == nil else { return }
+    guard let path = RepositoryRelativePath(rawValue: file.displayPath), !file.isBinary, file.fallback == nil else { return }
     var diagnostic = GitSidebarDiagnostic(.syntax, lane: file.lane, path: file.displayPath)
+    guard let expand = provider.contextFile, let highlight = provider.syntaxHighlight else {
+      diagnostic.reason = "syntax_provider_unavailable"
+      provider.diagnose(context, diagnostic)
+      return
+    }
     diagnostic.retainedStaleData = highlights != nil
     defer { provider.diagnose(context, diagnostic) }
     func measuredHighlight(_ side: String, _ text: String, _ language: String) async throws -> [NativeSyntaxToken] {
@@ -73,6 +77,8 @@ final class GitSidebarSyntaxState {
       hasReportedFailure = false
       diagnostic.count = old.count + new.count
     } catch {
+      // The error type only; descriptions can carry source paths.
+      diagnostic.reason = String(describing: type(of: error))
       guard !Task.isCancelled, !(error is CancellationError), generation == current else {
         diagnostic.outcome = Task.isCancelled || error is CancellationError ? .cancelled : .stale
         return

@@ -44,6 +44,7 @@ extension DiffPaneRuntimeModel {
           openPreview: openPreview)
       })
     provider.allowsViewerFiles = dependencies.allowsViewerFiles
+    provider.diagnose = { [weak conflictStore] context, event in conflictStore?.recordSidebarDiagnostic(context, event) }
     provider.allowsOwnerFilePreview = allowsOwnerFilePreview
     if isWorkingTreeSource {
       if let conflictStore { configureNativeConflicts(&provider, identity: identity, store: conflictStore) }
