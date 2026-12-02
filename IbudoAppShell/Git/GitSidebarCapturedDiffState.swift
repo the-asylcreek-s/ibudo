@@ -1,0 +1,137 @@
+import IbudoCore
+import SwiftUI
+
+/// The sidebar's read-only scope (a commit; later a branch). One captured document carries every
+/// file's hunks, so there are no per-file reads. Viewed marks belong to this source only.
+@MainActor @Observable
+final class GitSidebarCapturedDiffState {
+  struct Key: Equatable {
+    let repositoryID: GitRepositoryID
+    let source: CapturedDiffSource
+  }
+
+  private(set) var key: Key?
+  private(set) var document: DiffDocument?
+  private(set) var failure: String?
+  private(set) var expanded: Set<String> = []
+  private var reviewed: [String: String] = [:]
+  @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
+
+  var paths: [String] { NativeChangesPaneState.orderedPaths(in: document) }
+
+  func files(at path: String) -> [DiffFile] {
+    (document?.files ?? []).filter { $0.displayPath == path }
+  }
+
+  /// Reads the source unless it is already loaded; a different repository or source starts over.
+  func load(context: GitFocusedRepoContext?, source: CapturedDiffSource, provider: GitSidebarDiffProvider) async {
+    guard let context, let read = provider.capturedDocument else {
+      failure = "This scope is unavailable."
+      return
+    }
+    let next = Key(repositoryID: context.repositoryID, source: source)
+    if key != next {
+      reset()
+      key = next
+    }
+    guard document == nil else { return }
+    failure = nil
+    do {
+      let loaded = try await read(context, source)
+      guard !Task.isCancelled, key == next else { return }
+      document = loaded
+    } catch {
+      // A cancelled read (the pane moved on) retries when the view's task runs again.
+      guard !Task.isCancelled, key == next, !(error is CancellationError) else { return }
+      failure = "Could not load this commit."
+    }
+  }
+
+  /// Drops the document and everything derived from it: expansion, viewed marks, highlighting.
+  func reset() {
+    key = nil
+    document = nil
+    failure = nil
+    expanded.removeAll()
+    reviewed.removeAll()
+    syntaxStates.values.forEach { $0.stop() }
+    syntaxStates.removeAll()
+  }
+
+  func toggle(_ path: String) {
+    if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
+  }
+
+  func toggleAll() {
+    expanded = expanded.isEmpty ? Set(paths.prefix(GitSidebarDiffState.multiFileLimit)) : []
+  }
+
+  var reviewedPaths: Set<String> { Set(reviewed.keys) }
+
+  func canMarkReviewed(_ path: String) -> Bool {
+    GitSidebarDiffState.reviewFingerprint(files(at: path)) != nil
+  }
+
+  func toggleReviewed(_ path: String) {
+    if reviewed[path] != nil {
+      reviewed[path] = nil
+    } else {
+      reviewed[path] = GitSidebarDiffState.reviewFingerprint(files(at: path))
+    }
+  }
+
+  func toggleAllReviewed() {
+    guard reviewed.isEmpty else {
+      reviewed.removeAll()
+      return
+    }
+    for path in paths { reviewed[path] = GitSidebarDiffState.reviewFingerprint(files(at: path)) }
+  }
+
+  func syntaxState(for path: String) -> GitSidebarSyntaxState {
+    if let state = syntaxStates[path] { return state }
+    let state = GitSidebarSyntaxState()
+    syntaxStates[path] = state
+    return state
+  }
+}
+
+extension GitPanelChangeRow {
+  /// A row for a read-only scope: no checkbox and no staging state.
+  static func readOnly(_ file: DiffFile) -> GitPanelChangeRow {
+    let status: GitFileStatus =
+      switch file.status {
+      case .added: .added
+      case .deleted: .deleted
+      case .renamed: .renamed
+      case .copied: .copied
+      case .unmerged: .conflicted
+      default: .modified
+      }
+    let row = GitPanelModel.row(
+      for: GitChangedFile(path: file.displayPath, oldPath: file.oldDisplayPath, status: status), pending: nil)
+    return GitPanelChangeRow(
+      id: file.displayPath, path: file.displayPath, title: row.title, detail: row.detail, status: row.status,
+      statusTitle: row.statusTitle, pendingTitle: nil, checkboxState: .unavailable, actionIDs: [],
+      canStage: false, canUnstage: false)
+  }
+}
+
+extension GitSidebarDiffProvider {
+  /// A provider for a read-only scope: no staging, reverting, conflicts, context expansion or
+  /// working-tree image reads. Comments anchor to the scope's document.
+  func readOnly(source: CapturedDiffSource, document: DiffDocument?) -> GitSidebarDiffProvider {
+    var provider = self
+    provider.applyHunk = nil
+    provider.revert = nil
+    provider.conflictFile = nil
+    provider.conflictAction = nil
+    provider.contextFile = nil
+    provider.imageData = nil
+    let comments = capturedCommentSession
+    provider.commentSession = { context, file, lines in
+      document.flatMap { comments(context, source, $0, file, lines) }
+    }
+    return provider
+  }
+}

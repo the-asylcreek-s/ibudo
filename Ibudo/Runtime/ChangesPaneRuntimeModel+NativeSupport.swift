@@ -98,7 +98,7 @@ extension ChangesPaneRuntimeModel {
       sourceComments: commentOwner()?.comments ?? [], canMutate: canMutateNative(identity),
       pendingFilePaths: Set(pendingFileOperations.values.filter {
         $0.family != .resolve && !nativeBulkOperationIDs.contains($0.operationID)
-      }.flatMap { $0.paths.map(\.rawValue) }), isBulkOperationPending: !nativeBulkOperationIDs.isEmpty, sourceLabel: nativeSourceLabel,
+      }.flatMap { $0.paths.map(\.rawValue) }), isBulkOperationPending: !nativeBulkOperationIDs.isEmpty,
       connectionLabel: connectionLabel, connectionTooltip: connectionLabel.map { $0 + "\n" + capturedRepositoryID.root },
       reviewFile: { [weak self] path in
         guard let self else { throw CancellationError() }
@@ -122,14 +122,6 @@ extension ChangesPaneRuntimeModel {
         let stagesAll = self.statusSnapshot?.workingTree.hasUnstagedChanges ?? true
         return self.startNativeMutation(.all(stagesAll ? .unstaged : .staged), identity: identity)
       })
-  }
-
-  private var nativeSourceLabel: String? {
-    switch context.capturedSource {
-    case .uncommitted: nil
-    case .commit(let objectID): "Commit " + String(objectID.rawValue.prefix(8))
-    case .stash(let ref, _): ref
-    }
   }
 
   func matchesNativeContext(_ captured: GitFocusedRepoContext, identity: DiffRendererIdentity) -> Bool {

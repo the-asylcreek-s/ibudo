@@ -81,6 +81,12 @@ extension ChangesPaneRuntimeDependencies {
         await commentSource.capture(bundle)
         return result
       },
+      readRecentHistory: { root, requestID in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        let entries = try await bundle.refresh.recentHistory(repoRoot: root, requestID: requestID).get()
+        guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        return entries
+      },
       validateCapturedContext: { request in
         guard let bundle = await resolve(), executionIsCurrent(bundle), request.repositoryID == bundle.repositoryID else { return false }
         do { _ = try await bundle.files.markerExists(repositoryID: bundle.repositoryID, marker: .mergeHead, requestID: GitRequestID(UUID().uuidString)); return executionIsCurrent(bundle) }

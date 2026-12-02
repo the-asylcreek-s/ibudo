@@ -2,12 +2,15 @@ import IbudoAppShell
 import IbudoCore
 
 extension GitFocusedRepoRuntimeStore {
-  func sidebarCommentSession(_ context: GitFocusedRepoContext, file: DiffFile, contextLines: Int = 3) -> GitSidebarCommentSession? {
+  func sidebarCommentSession(_ context: GitFocusedRepoContext, file: DiffFile, contextLines: Int = 3,
+    captured: (source: CapturedDiffSource, sourceKey: String)? = nil) -> GitSidebarCommentSession? {
     guard let bundle = try? sidebarBundle(context), let capturedOwner = sidebarCommentOwner?(context),
       file.fallback == nil, file.hunks != nil,
       context.repositoryID.endpoint == .local || bundle.receipt?.terminalTarget != nil
     else { return nil }
-    let source = GitSidebarCommentSource(context: context, file: file, remoteTarget: bundle.receipt?.terminalTarget, contextLines: contextLines)
+    let source = GitSidebarCommentSource(context: context, file: file, remoteTarget: bundle.receipt?.terminalTarget,
+      contextLines: contextLines, source: captured?.source ?? .uncommitted,
+      sourceKey: captured?.sourceKey ?? CapturedDiffSource.uncommittedDocumentSourceKey)
     return GitSidebarCommentSession(source: source, canEdit: capturedOwner.shared == nil) { [weak self] mutation in
       guard let self else { return .stalePreview }
       let operation: GitSidebarDiagnostic.Operation = switch mutation {

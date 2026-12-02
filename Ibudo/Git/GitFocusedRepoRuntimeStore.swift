@@ -21,6 +21,8 @@ final class GitFocusedRepoRuntimeStore {
   var conflictSession = GitConflictSessionState()
   var allowsViewerFiles = true
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
+  /// Per-tab sidebar scope; transient, see `sidebarDiffScope(for:)`.
+  var sidebarDiffScopes: [WorkspaceTabID: (repositoryID: GitRepositoryID, source: CapturedDiffSource)] = [:]
   var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   var stashMutationOwnership = GitStashMutationOwnership()
   var stashMutationModelOwners: [GitOperationID: Set<WorkspaceTabID>] = [:]
@@ -252,9 +254,11 @@ final class GitFocusedRepoRuntimeStore {
     else {
       return []
     }
+    // History backs the Changes scope menu's Commits list. It is a materialized slice, so it
+    // reloads on HEAD and ref changes, not on working-tree edits.
     return model.selectedPanelTab == .history
       ? Set(GitRepositoryRefreshSlice.allCases)
-      : [.branch, .workingTree]
+      : [.branch, .workingTree, .history]
   }
 
   func refreshFocusedRepo(context: ActionContextSnapshot) -> GitActionResult {

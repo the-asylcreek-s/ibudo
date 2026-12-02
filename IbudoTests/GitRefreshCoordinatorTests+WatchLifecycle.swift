@@ -332,7 +332,8 @@ extension GitRefreshCoordinatorTests {
     try await sidebarMove.value
 
     XCTAssertEqual(effects.map(\.triggers), [[.context]])
-    XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree]])
+    // The changes pane presents history for its Commits menu.
+    XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree, .history]])
   }
 
   func testSupersededReconcileTracesAwaitReturnAndExit() async throws {

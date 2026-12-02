@@ -34,7 +34,7 @@ extension NativeChangesPaneState {
       let original = GitPanelModel.row(for: changed ?? GitChangedFile(path: file.displayPath,
         oldPath: file.oldDisplayPath, status: status), pending: nil)
       let checkbox: GitPanelCheckboxState
-      if (changed != nil && original.checkboxState == .unavailable) || file.status == .unmerged || !isUncommittedSource { checkbox = .unavailable }
+      if (changed != nil && original.checkboxState == .unavailable) || file.status == .unmerged || !capabilities.mutatesWorkingTree { checkbox = .unavailable }
       else {
         switch rail?.stagedState {
         case .staged: checkbox = .checked

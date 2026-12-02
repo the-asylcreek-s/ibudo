@@ -63,6 +63,8 @@ struct GitPanelModel: Equatable, Sendable {
   let workingTreeRefreshPhase: GitPanelRefreshPhase
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
+  let diffScope: CapturedDiffSource
+  let diffScopeHistory: GitDiffScopeHistory
   let repositoryPicker: GitPanelRepositoryPickerModel
   let branchPicker: GitBranchPickerModel
   let remoteSync: GitPanelRemoteSyncModel?
@@ -78,6 +80,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.workingTreeRefreshPhase == rhs.workingTreeRefreshPhase
       && lhs.historyRefreshPhase == rhs.historyRefreshPhase
       && lhs.stashRefreshPhase == rhs.stashRefreshPhase
+      && lhs.diffScope == rhs.diffScope && lhs.diffScopeHistory == rhs.diffScopeHistory
       && lhs.repositoryPicker == rhs.repositoryPicker
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
@@ -156,6 +159,8 @@ struct GitPanelModel: Equatable, Sendable {
     workingTreeRefreshPhase = transient.workingTreeRefreshPhase
     historyRefreshPhase = transient.historyRefreshPhase
     stashRefreshPhase = transient.stashRefreshPhase
+    diffScope = transient.diffScope
+    diffScopeHistory = transient.diffScopeHistory
     isStashOperationPending = transient.isStashOperationPending
     branchPicker = GitBranchPickerModel(state: state, transient: transient)
     let repositoryPickerIdentity = branchPicker.identity.flatMap { identity -> GitBranchPickerIdentity? in

@@ -100,6 +100,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   private var latestFilterRevision = 0
   private var latestVisibilityRevision = 0
   var pendingCapturedUserReadIntent: CapturedChangesUserReadIntent?
+  /// A commit pane's scope menu history; nil for panes that read it from shared refreshes.
+  var scopeHistory: GitDiffScopeHistory?
+  var scopeHistoryTask: Task<Void, Never>?
   let opaqueRepositoryID: String
 
   var isWorkingTreeSource: Bool {
@@ -310,7 +313,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     case .refresh, .toggleFileRail:
       return true
     case .showUncommitted:
-      return isWorkingTreeSource
+      if case .stash = context.capturedSource { return false }
+      return true
     case .selectFile:
       return currentSnapshot?.document.fileRail?.rows.isEmpty == false
     case .stageSelectedFile:
@@ -335,6 +339,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     cancelAutomaticRefresh()
     refreshTask?.cancel()
     refreshTask = nil
+    scopeHistoryTask?.cancel()
+    scopeHistoryTask = nil
     fileActivationTask?.cancel()
     fileActivationTask = nil
     fileActivationTaskID = nil
@@ -363,6 +369,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   deinit {
     automaticRefreshTask?.cancel()
     refreshTask?.cancel()
+    scopeHistoryTask?.cancel()
     fileActivationTask?.cancel()
     fileActivationTask = nil
     fileActivationTaskID = nil

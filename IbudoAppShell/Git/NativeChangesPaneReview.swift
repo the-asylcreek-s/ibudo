@@ -61,7 +61,7 @@ extension NativeChangesPaneState {
   func reconcileReview(previous: DiffDocument?, becameReadable: Bool = false) {
     guard let document else { return }
     if previous?.changesPane?.repositoryID != document.changesPane?.repositoryID {
-      reviewed.removeAll()
+      clearAllReviewed()
     }
     if !canRead { suspendReview() }
     guard becameReadable || previous?.files != document.files || previous?.generation != document.generation

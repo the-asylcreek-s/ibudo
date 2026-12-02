@@ -13,11 +13,13 @@ public struct GitSidebarCommentSource: Equatable {
   public let remoteTarget: TerminalContextTarget?
   public let contextLines: Int
 
-  public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?, contextLines: Int = 3) {
+  /// `source` and `sourceKey` name a read-only scope's document; the default is Uncommitted.
+  public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?, contextLines: Int = 3,
+    source: CapturedDiffSource = .uncommitted, sourceKey: String = CapturedDiffSource.uncommittedDocumentSourceKey) {
     self.context = ChangesPaneContext(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       sourceWorkspaceID: context.workspaceID, sourceWorkspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID, selectedFile: file.displayPath)
-    document = DiffDocument(documentID: "git-sidebar", sourceKey: CapturedDiffSource.uncommittedDocumentSourceKey,
+      sourcePaneContentID: context.sourcePaneContentID, selectedFile: file.displayPath, capturedSource: source)
+    document = DiffDocument(documentID: "git-sidebar", sourceKey: sourceKey,
       generation: context.contextGeneration, files: [file],
       summary: DiffDocumentSummary(filesChanged: 1, additions: file.stats.additions, deletions: file.stats.deletions),
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0),

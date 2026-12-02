@@ -141,6 +141,8 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   var sshProfileDisplayName: (UUID) -> String? = { _ in nil }
   var openNativeFilePreview: (@MainActor (PaneContentID, ChangesPaneContext, PaneContentID, String) -> String?)?
   private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
+  /// The latest shared refresh of each repository an open changes pane shows; the scope menu reads it.
+  private var scopeRepositoryModels: [GitRepositoryID: GitRepositoryStoreModel] = [:]
   private var visibleChangesPaneIDs: Set<PaneContentID> = []
   private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
   private var pendingCommentReveals: [PaneContentID: ComposerSourceComment] = [:]
@@ -230,7 +232,13 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     pendingCommentReveals.removeValue(forKey: paneID)
     pendingChangesFileActivations.removeValue(forKey: paneID)
     pendingCapturedUserReadIntents.removeValue(forKey: paneID)
+    pruneScopeRepositoryModels()
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
+  }
+
+  private func pruneScopeRepositoryModels() {
+    let shownRepositories = Set(changesModels.values.map(\.context.repositoryID))
+    scopeRepositoryModels = scopeRepositoryModels.filter { shownRepositories.contains($0.key) }
   }
 
   func realizeFocus(for paneID: PaneContentID, intendedWindowID: String?) -> Bool {
@@ -254,6 +262,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     models.removeAll()
     changesModels.values.forEach { $0.cancel() }
     changesModels.removeAll()
+    scopeRepositoryModels.removeAll()
     visibleChangesPaneIDs.removeAll()
     pendingChangesFileActivations.removeAll()
     pendingCommentReveals.removeAll()
@@ -340,6 +349,48 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
 
   func refreshChangesPane(for paneID: PaneContentID) { changesModels[paneID]?.refresh() }
 
+  /// The pane header's scope menu. Its counts and commits are read when the menu opens, from the
+  /// shared refreshes this pane's repository receives (or a one-shot read for a commit pane).
+  func nativeChangesScope(paneID: String) -> GitDiffScopeMenu? {
+    let paneID = PaneContentID(paneID)
+    guard !isTerminating, let context = changesModels[paneID]?.context else { return nil }
+    if case .stash = context.capturedSource { return nil }
+    return GitDiffScopeMenu(
+      selection: context.capturedSource,
+      // A commit pane takes no shared refreshes: without one from another pane, no count.
+      uncommittedCount: { [weak self] in
+        let changed = self?.scopeRepositoryModels[context.repositoryID]?.currentSnapshot.workingTree.changedFiles
+        return changed?.filter(\.isInUncommittedScope).count
+      },
+      commits: { [weak self] in
+        if let history = self?.changesModels[paneID]?.scopeHistory { return history.commits() }
+        guard let model = self?.scopeRepositoryModels[context.repositoryID] else { return .loading }
+        return GitDiffScopeHistory(repositoryModel: model).commits()
+      },
+      select: { [weak self] source in self?.selectChangesScope(source, for: paneID) })
+  }
+
+  /// Switches a pane between Uncommitted and a commit in place. The pane keeps its renderer;
+  /// its runtime model is replaced because every cached snapshot belongs to the old source.
+  @discardableResult
+  func selectChangesScope(_ source: CapturedDiffSource, for paneID: PaneContentID) -> Bool {
+    guard !isTerminating, let model = changesModels[paneID] else { return false }
+    if case .stash = model.context.capturedSource { return false }
+    if case .stash = source { return false }
+    guard !model.context.capturedSource.hasSameStableIdentity(as: source) else { return true }
+    let context = model.context.replacingCapturedSource(source).replacingSelectedFile(nil)
+      .replacingRendererRestoreState(ChangesPaneRendererRestoreState())
+    model.cancel()
+    changesModels.removeValue(forKey: paneID)
+    let wasVisible = visibleChangesPaneIDs.remove(paneID) != nil
+    persist(context: context, for: paneID)
+    let replacement = changesModel(for: paneID, context: context)
+    replacement.load()
+    if wasVisible { setChangesPaneVisible(true, paneID: paneID) }
+    scheduleChangesDemandReconcile()
+    return true
+  }
+
   func resumeChangesAfterExecutionStartup(for sourcePaneID: PaneContentID) {
     for model in changesModels.values where model.context.sourcePaneContentID == sourcePaneID {
       model.resumeAfterExecutionStartup()
@@ -388,8 +439,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     case .selectFile(let path):
       succeeded = model.selectFile(path, origin: .native)
     case .showUncommitted:
-      // Uncommitted is the only working-tree scope; captured commit and stash panes keep their source.
-      succeeded = true
+      succeeded = selectChangesScope(.uncommitted, for: paneID)
     case .toggleFileRail:
       model.toggleFileRail()
       succeeded = true
@@ -584,7 +634,8 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       await submit(
         demand.repositoryID,
         GitRepositoryRefreshEffect(
-          repositorySlices: [.workingTree],
+          // A manual refresh also updates the scope menu's Commits; remote polls may not read HEAD.
+          repositorySlices: trigger == .manual ? [.workingTree, .history] : [.workingTree],
           invalidatesActiveDiffs: true,
           triggers: [trigger],
           requestCount: 1),
@@ -612,6 +663,12 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     _ result: GitCoalescedRefreshResult,
     receipts: Set<GitRefreshConsumerReceipt>
   ) {
+    let repositoryID = result.request.acquisition.repositoryID
+    if let model = result.outcome?.model,
+      changesModels.values.contains(where: { $0.context.repositoryID == repositoryID })
+    {
+      scopeRepositoryModels[repositoryID] = model
+    }
     if result.request.requestedSlices.contains(.stash),
       let outcome = result.outcome,
       outcome.error == nil,
@@ -675,6 +732,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       pendingCommentReveals.removeValue(forKey: paneID)
       pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     }
+    pruneScopeRepositoryModels()
     reconcileCommentSources()
     await reconcileChangesDemands()
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))

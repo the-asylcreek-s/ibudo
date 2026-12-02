@@ -1,0 +1,164 @@
+import IbudoCore
+import SwiftUI
+
+/// The sidebar's Changes tab for a read-only scope. It reuses the Uncommitted list's toolbar,
+/// file sections, headers, diff view and file tree; only the data source differs.
+struct GitSidebarCapturedChangesList: View {
+  let model: GitPanelModel
+  let state: GitSidebarCapturedDiffState
+  let source: CapturedDiffSource
+  let scope: GitDiffScopeMenu
+  @Binding var showsFileTree: Bool
+  let fitsFileTree: Bool
+  let context: GitFocusedRepoContext?
+  let baseProvider: GitSidebarDiffProvider
+  let sourceComments: [ComposerSourceComment]
+  let isActive: Bool
+  @State private var fileFilter = ""
+  @State private var selectedPath: String?
+  @State private var scrollTarget: String?
+
+  private var provider: GitSidebarDiffProvider { baseProvider.readOnly(source: source, document: state.document) }
+
+  private struct LoadIdentity: Equatable {
+    let repositoryID: GitRepositoryID?
+    let source: CapturedDiffSource
+    let revision: GitSidebarDiffRevision?
+    let isActive: Bool
+  }
+
+  private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
+
+  var body: some View {
+    let rows = state.paths.compactMap { state.files(at: $0).first.map(GitPanelChangeRow.readOnly) }
+    // The tree's filter also narrows the diff list, but only while the tree (and its field) is visible.
+    let displayedRows = displaysFileTree && !fileFilter.isEmpty
+      ? rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) } : rows
+    let isEnabled = model.hasRepositorySnapshot && !model.isRetargeting
+    let provider = provider
+    VStack(spacing: 0) {
+      GitSidebarDiffToolbar(scope: scope,
+        showsFileTree: displaysFileTree, canShowFileTree: fitsFileTree,
+        hasExpandedFiles: !state.expanded.isEmpty,
+        isEnabled: isEnabled,
+        canRefresh: false, hasFiles: !rows.isEmpty, refresh: {},
+        toggleExpansion: state.toggleAll, toggleFileTree: { showsFileTree.toggle() },
+        canRevert: false, revertAll: {},
+        canToggleViewed: !rows.isEmpty, hasViewedFiles: !state.reviewedPaths.isEmpty,
+        toggleViewed: state.toggleAllReviewed,
+        canStageOrUnstageAll: false, stageOrUnstageAll: {})
+      HSplitView {
+        GeometryReader { geometry in
+          list(rows: rows, displayedRows: displayedRows, width: geometry.size.width, provider: provider,
+            isEnabled: isEnabled)
+        }.frame(minWidth: 120, maxWidth: .infinity)
+        if displaysFileTree {
+          GitSidebarFileNavigator(rows: rows, selectedPath: selectedPath,
+            statistics: statistics, reviewedPaths: state.reviewedPaths, isEnabled: isEnabled,
+            select: select, filterBinding: $fileFilter)
+            .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
+        }
+      }
+    }
+    .task(id: LoadIdentity(repositoryID: context?.repositoryID, source: source,
+      revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil, isActive: isActive)) {
+      guard isActive else { return }
+      await state.load(context: context, source: source, provider: baseProvider)
+    }
+    .onChange(of: source) { selectedPath = nil }
+    .onDisappear {
+      state.reset()
+      selectedPath = nil
+    }
+  }
+
+  private func select(_ path: String) {
+    selectedPath = path
+    if !state.expanded.contains(path) { state.toggle(path) }
+    scrollTarget = path
+  }
+
+  private var statistics: [String: DiffStats] {
+    Dictionary(uniqueKeysWithValues: state.paths.map { path in
+      (path, state.files(at: path).map(\.stats).reduce(DiffStats(additions: 0, deletions: 0)) {
+        DiffStats(additions: $0.additions + $1.additions, deletions: $0.deletions + $1.deletions)
+      })
+    })
+  }
+
+  private func list(rows: [GitPanelChangeRow], displayedRows: [GitPanelChangeRow], width: CGFloat,
+    provider: GitSidebarDiffProvider, isEnabled: Bool) -> some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(spacing: 0) {
+          if let failure = state.failure {
+            message(failure)
+          } else if state.document == nil {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("Loading commit…").font(AppChromeStyle.bodyFont(size: 11))
+              Spacer()
+            }.padding(12)
+          } else if rows.isEmpty {
+            Text("No changes").font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+          } else if displayedRows.isEmpty {
+            Text("No matching files").font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+          }
+          let statistics = statistics
+          ForEach(displayedRows, id: \.path) { row in
+            GitSidebarFileSection { _ in
+              GitSidebarFileHeader(row: row, stats: statistics[row.path],
+                isExpanded: state.expanded.contains(row.path),
+                isReviewed: state.reviewedPaths.contains(row.path),
+                canMarkReviewed: state.canMarkReviewed(row.path), isReviewBusy: false,
+                toggleReviewed: { state.toggleReviewed(row.path) },
+                showsRevert: false, canRevert: false, revert: {},
+                isEnabled: isEnabled, checkboxAction: nil,
+                expand: { state.toggle(row.path) }, context: context, provider: provider)
+            } content: {
+              if state.expanded.contains(row.path) {
+                ForEach(state.files(at: row.path), id: \.fileID) { file in
+                  content(file, width: width, provider: provider)
+                }
+              }
+            }
+            .id(row.path)
+          }
+        }
+      }
+      .coordinateSpace(name: "git-sidebar-scroll")
+      .onChange(of: scrollTarget) { _, path in
+        guard let path else { return }
+        proxy.scrollTo(path, anchor: .top)
+        scrollTarget = nil
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func content(_ file: DiffFile, width: CGFloat, provider: GitSidebarDiffProvider) -> some View {
+    if file.hasBinaryContent {
+      message(GitSidebarDiffFallback.binaryMessage)
+    } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {
+      Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+    } else if let fallback = file.fallback {
+      message(GitSidebarDiffFallback.message(fallback))
+    } else if let hunks = file.hunks, !hunks.isEmpty {
+      if let context {
+        GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,
+          context: context, provider: provider, isActive: isActive, syntax: state.syntaxState(for: file.displayPath))
+      } else {
+        GitSidebarDiffText(hunks: hunks).frame(width: width)
+      }
+    } else {
+      message("This file has metadata changes without text changes.")
+    }
+  }
+
+  private func message(_ text: String) -> some View {
+    Text(text).font(AppChromeStyle.bodyFont(size: 11))
+      .foregroundStyle(AppChromeStyle.secondaryText)
+      .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+  }
+}

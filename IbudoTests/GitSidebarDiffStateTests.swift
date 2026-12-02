@@ -693,6 +693,34 @@ final class GitSidebarDiffStateTests: XCTestCase {
     state.stop()
   }
 
+  func testCapturedScopeKeepsViewedMarksPerSourceAndResets() async throws {
+    let first = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    let second = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "b", count: 40)))
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    provider.capturedDocument = { _, _ in
+      DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1, files: [self.reviewFile("x")],
+        summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled)
+    }
+    let state = GitSidebarCapturedDiffState()
+    let context = context([])
+
+    await state.load(context: context, source: first, provider: provider)
+    state.toggleReviewed("same")
+    state.toggle("same")
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+
+    await state.load(context: context, source: second, provider: provider)
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    XCTAssertTrue(state.expanded.isEmpty)
+    XCTAssertNotNil(state.document)
+
+    state.toggleReviewed("same")
+    state.reset()
+    XCTAssertNil(state.document)
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+  }
+
   private func binaryFile(blob: String) -> DiffFile {
     let patch = "diff --git a/same b/same\nindex 000..\(blob) 100644\nBinary files a/same and b/same differ\n"
     return DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,

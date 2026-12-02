@@ -1,0 +1,65 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+
+extension GitDiffScopeHistory {
+  init(repositoryModel: GitRepositoryStoreModel?) {
+    let refresh = repositoryModel?.historyRefresh
+    self.init(
+      entries: repositoryModel?.currentSnapshot.recentHistory ?? [],
+      phase: GitDiffScopeHistoryPhase(
+        hasSuccessfulValue: refresh?.hasSuccessfulValue == true, isFailed: refresh?.state == .failed))
+  }
+}
+
+extension GitFocusedRepoRuntimeModel {
+  /// The sidebar scope menu's commits for the tab's repository.
+  var diffScopeHistory: GitDiffScopeHistory {
+    guard state.resolvedContext != nil else { return .unavailable }
+    return GitDiffScopeHistory(repositoryModel: repositoryModel)
+  }
+}
+
+extension GitFocusedRepoRuntimeStore {
+  /// The sidebar's scope for a tab. It belongs to the repository it was chosen in.
+  func sidebarDiffScope(for tabID: WorkspaceTabID) -> CapturedDiffSource {
+    guard let selection = sidebarDiffScopes[tabID],
+      selection.repositoryID == models[tabID]?.state.resolvedContext?.repositoryID
+    else { return .uncommitted }
+    return selection.source
+  }
+
+  func selectSidebarDiffScope(_ source: CapturedDiffSource, context: ActionContextSnapshot) {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID],
+      let repositoryID = model.state.resolvedContext?.repositoryID
+    else { return }
+    if case .stash = source { return }
+    sidebarDiffScopes[tabID] = source == .uncommitted ? nil : (repositoryID, source)
+    model.panelPresentationRevision += 1
+  }
+
+  /// Retargeting to another repository returns the sidebar to Uncommitted.
+  func resetSidebarDiffScopeIfRetargeted(_ tabID: WorkspaceTabID) {
+    guard let selection = sidebarDiffScopes[tabID],
+      selection.repositoryID != models[tabID]?.state.resolvedContext?.repositoryID
+    else { return }
+    sidebarDiffScopes[tabID] = nil
+  }
+
+  /// Reads a read-only source for the sidebar through the tab's current execution bundle.
+  func sidebarCapturedDocument(_ context: GitFocusedRepoContext, source: CapturedDiffSource) async throws -> DiffDocument {
+    let captured: GitCapturedDiffSource
+    switch source {
+    case .commit(let objectID): captured = .commit(objectID: objectID)
+    case .uncommitted, .stash: throw CancellationError()
+    }
+    let bundle = try sidebarBundle(context)
+    let snapshot = try await bundle.capturedDiff.acquire(GitCapturedDiffRequest(
+      repoRoot: context.repoRoot, repositoryID: context.repositoryID, requestID: GitRequestID(UUID().uuidString),
+      documentID: "git-sidebar-captured", generation: context.contextGeneration, source: captured))
+    guard try sidebarBundle(context) === bundle else { throw CancellationError() }
+    return snapshot.document
+  }
+}

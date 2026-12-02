@@ -83,7 +83,11 @@ final class ForwardedGitRuntime {
         guard let self, isCurrent else { return nil }
         return diff.nativeChangesSupport(identity: identity)
       },
-      connectionProvider: { [weak self] paneID in self?.diff.nativeChangesConnection(paneID: paneID) })
+      connectionProvider: { [weak self] paneID in self?.diff.nativeChangesConnection(paneID: paneID) },
+      scopeProvider: { [weak self] paneID in
+        guard let self, isCurrent else { return nil }
+        return diff.nativeChangesScope(paneID: paneID)
+      })
     let handles = DiffRendererRuntimeStore { paneID, provider in
       DiffRendererRuntimeHandle(paneID: paneID, sessionFactory: sessions, documentProvider: provider)
     }

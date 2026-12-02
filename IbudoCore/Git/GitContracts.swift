@@ -523,6 +523,9 @@ public struct GitRepositoryAvailability: Sendable, Codable, Equatable {
 }
 
 public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
+  /// `recentHistory` holds at most this many commits from HEAD.
+  public static let recentHistoryLimit = 50
+
   public let repositoryID: GitRepositoryID
   public let displayName: String
   public let branch: GitBranchSnapshot

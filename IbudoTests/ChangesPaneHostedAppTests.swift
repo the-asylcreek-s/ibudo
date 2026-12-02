@@ -76,7 +76,20 @@ final class ChangesPaneHostedAppTests: XCTestCase {
           { state() == .ready && files() == 1 })
         XCTAssertNotEqual(coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: capturedID), .succeeded)
         _ = coordinator.dispatchChangesPaneAction(.showUncommitted, for: capturedID)
-        XCTAssertEqual(coordinator.changesContext(for: capturedID)?.capturedSource, source)
+        guard case .commit = source else {
+          // Stash panes keep their source.
+          XCTAssertEqual(coordinator.changesContext(for: capturedID)?.capturedSource, source)
+          continue
+        }
+        // The scope menu switches the same pane between a commit and Uncommitted.
+        let renderedSource: @MainActor () -> CapturedDiffSource? = {
+          sessions.latest(capturedID)?.state.document?.changesPane?.capturedSource
+        }
+        XCTAssertEqual(coordinator.changesContext(for: capturedID)?.capturedSource, .uncommitted)
+        try await waitUntil("scope uncommitted") { state() == .ready && renderedSource() == .uncommitted }
+        XCTAssertTrue(coordinator.selectChangesScope(source, for: capturedID))
+        try await waitUntil("scope commit") { state() == .ready && renderedSource() == source && files() == 1 }
+        XCTAssertNotEqual(coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: capturedID), .succeeded)
       }
     } catch {
       await coordinator.releaseAll()

@@ -138,7 +138,7 @@ func nativeWorkspaceTabGitPanelTransientState(
     historyRefreshPhase: gitPanelRefreshPhase(
       repositoryModel?.historyRefresh,
       isActive: model.activeRefreshSlices.contains(.history),
-      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+      hasSnapshot: repositoryModel?.historyRefresh.hasSuccessfulValue == true
     ),
     stashRefreshPhase: gitPanelRefreshPhase(
       repositoryModel?.stashRefresh,
@@ -167,7 +167,9 @@ func nativeWorkspaceTabGitPanelTransientState(
     remoteSyncProjection: model.remoteSyncProjection,
     remoteSyncAvailability: coordinator.remoteSyncAvailability(for: model),
     remoteSyncHasTrackingAuthority:
-      coordinator.remoteSyncHasTrackingAuthority(for: model)
+      coordinator.remoteSyncHasTrackingAuthority(for: model),
+    diffScope: store.sidebarDiffScope(for: tabID),
+    diffScopeHistory: model.diffScopeHistory
   )
 }
 

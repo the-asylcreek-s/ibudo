@@ -18,6 +18,7 @@ extension ChangesPaneRuntimeModel {
     hasLoaded = true
     guard isWorkingTreeSource else {
       startCapturedRefresh(trigger: .automaticRestore)
+      loadScopeHistory()
       return
     }
     guard dependencies.sharedRefreshBridge == nil else { return }
@@ -51,6 +52,7 @@ extension ChangesPaneRuntimeModel {
     guard isWorkingTreeSource else {
       pendingCapturedUserReadIntent = manualCapturedUserReadIntent()
       startCapturedRefresh(trigger: .userAction)
+      loadScopeHistory()
       return nil
     }
     if let bridge = dependencies.sharedRefreshBridge {
@@ -202,6 +204,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   func resumeAfterExecutionStartup() {
+    if scopeHistory?.phase == .failed, !dependencies.isExecutionStarting(context) { loadScopeHistory() }
     guard isWaitingForExecution, isVisible, !isClosed,
       !dependencies.isExecutionStarting(context) else { return }
     isWaitingForExecution = false

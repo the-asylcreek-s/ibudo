@@ -328,6 +328,9 @@ enum GitRuntimeComposition {
         try await diffService.acquireMetadata(request)
       },
       acquireCapturedDiff: inputs?.capturedDiffAcquisition ?? fallbackCapturedDiff,
+      readRecentHistory: { repoRoot, requestID in
+        try await refreshService.recentHistory(repoRoot: repoRoot, requestID: requestID).get()
+      },
       validateCapturedContext: { context in
         let resolution: GitRepositoryResolution
         if let server {
@@ -650,6 +653,7 @@ enum GitRuntimeComposition {
       didComplete: { result in
         await MainActor.run {
           guard isCurrent() else { return }
+          coordinatorReference.coordinator?.recordCompletedRefresh(result)
           executions.publishRepositoryStatus(result)
           let receipts =
             coordinatorReference.coordinator?.publishableReceipts(

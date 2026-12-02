@@ -225,8 +225,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let hiddenEventSlices = await harness.requestedSlices().last
     let hiddenInvalidations = await harness.storeModel(repoRoot: repoRoot)?.invalidatedSlices
     XCTAssertTrue(completedHiddenEvent)
-    XCTAssertEqual(hiddenEventSlices, [.branch, .workingTree])
-    XCTAssertEqual(hiddenInvalidations, [.history, .stash])
+    XCTAssertEqual(hiddenEventSlices, [.branch, .workingTree, .history])
+    XCTAssertEqual(hiddenInvalidations, [.stash])
 
     let historyRevisitStartCount = await harness.acquisitionCount()
     runtime.selectGitPanelTab(.history, context: runtime.currentActionContext())
@@ -565,7 +565,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(manualRefreshStarted)
     XCTAssertEqual(
       try focusedGitModel(in: runtime).activeRefreshSlices,
-      [.branch, .workingTree]
+      [.branch, .workingTree, .history]
     )
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, safeBranch)
     await harness.releaseHeldAcquisition()

@@ -142,6 +142,18 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
     XCTAssertEqual(state.reviewedPaths, [fresh.displayPath])
   }
 
+  func testViewedMarksBelongToTheDocumentSource() throws {
+    let state = NativeChangesPaneState(paneID: "pane", intentConsumer: DisabledDiffRendererIntentConsumer())
+    defer { state.release() }
+    let file = reviewFile("same")
+    try state.install(reviewDocument(file), identity: identity(1))
+    state.toggleReviewed(file.displayPath)
+    try state.install(reviewDocument(file, source: "commit"), identity: identity(1))
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    try state.install(reviewDocument(file), identity: identity(1))
+    XCTAssertEqual(state.reviewedPaths, [file.displayPath])
+  }
+
   func testLazyRevealKeepsTargetUntilAcceptedFileContentArrives() throws {
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: DisabledDiffRendererIntentConsumer())
     defer { state.release() }
@@ -165,11 +177,11 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
         lines: [DiffLine(lineID: "line", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: text)])], fallback: nil)
   }
 
-  private func reviewDocument(_ file: DiffFile) throws -> DiffDocument {
+  private func reviewDocument(_ file: DiffFile, source: String = "source") throws -> DiffDocument {
     let rail = try DiffFileRailSnapshot(rows: [DiffFileRailRow(rowID: "row", path: RepositoryRelativePath(file.displayPath),
       status: .modified, stagedState: .unstaged, additions: 1, deletions: 0, isConflicted: false,
       isPending: false, contentState: .current, stageActionID: DiffOpaqueActionID("stage"), unstageActionID: nil)])
-    return DiffDocument(documentID: "document", sourceKey: "source", generation: 1, files: [file],
+    return DiffDocument(documentID: "document", sourceKey: source, generation: 1, files: [file],
       summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: DiffRendererCapabilities(fileAction: true), fileRail: rail)
   }

@@ -159,7 +159,7 @@ struct GitSidebarFileHeader: View {
 
 
 struct GitSidebarDiffToolbar: View {
-  let uncommittedCount: Int
+  let scope: GitDiffScopeMenu
   let showsFileTree: Bool
   var canShowFileTree = true
   let hasExpandedFiles: Bool
@@ -169,7 +169,7 @@ struct GitSidebarDiffToolbar: View {
   let refresh: () -> Void
   let toggleExpansion: () -> Void
   let toggleFileTree: () -> Void
-  let showsRevert: Bool
+  /// Enabled only while there are unstaged changes; hidden in scopes that never mutate.
   let canRevert: Bool
   let revertAll: () -> Void
   let canToggleViewed: Bool
@@ -179,18 +179,14 @@ struct GitSidebarDiffToolbar: View {
   var stagesAll = true
   let canStageOrUnstageAll: Bool
   let stageOrUnstageAll: () -> Void
-  var canSelectMode = true
-  var sourceLabel: String?
   var connectionLabel: String?
   var connectionTooltip: String?
 
   var body: some View {
     HStack(spacing: 8) {
-      IbudoMenuButton(fontSize: 12, items: {
-        [.action(title: uncommittedTitle, isSelected: true) {}]
-      }) {
+      IbudoMenuButton(fontSize: 12, items: { scope.items }) {
         HStack(spacing: 4) {
-          Text(sourceLabel ?? uncommittedTitle)
+          Text(scope.title)
           .font(AppChromeStyle.bodyFont(size: 11))
           Image(systemName: "chevron.up.chevron.down")
             .font(.system(size: 9, weight: .medium))
@@ -203,7 +199,7 @@ struct GitSidebarDiffToolbar: View {
       .background(AppChromeStyle.selectedTabFill,
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
       .accessibilityLabel("Diff scope")
-      .disabled(!isEnabled || !canSelectMode)
+      .disabled(!isEnabled || !scope.canSelect)
       if let connectionLabel {
         Text(connectionLabel)
           .font(AppChromeStyle.bodyFont(size: 10)).lineLimit(1).truncationMode(.tail)
@@ -214,11 +210,14 @@ struct GitSidebarDiffToolbar: View {
       }
       Spacer(minLength: 0)
       HStack(spacing: 2) {
-        icon("Refresh diffs", symbol: "arrow.clockwise", enabled: canRefresh, action: refresh)
-        icon(stagesAll ? "Stage all" : "Unstage all",
-          symbol: stagesAll ? "plus.square" : "minus.square",
-          enabled: canStageOrUnstageAll, action: stageOrUnstageAll)
-        if showsRevert {
+        let capabilities = scope.capabilities
+        if capabilities.canRefresh {
+          icon("Refresh diffs", symbol: "arrow.clockwise", enabled: canRefresh, action: refresh)
+        }
+        if capabilities.mutatesWorkingTree {
+          icon(stagesAll ? "Stage all" : "Unstage all",
+            symbol: stagesAll ? "plus.square" : "minus.square",
+            enabled: canStageOrUnstageAll, action: stageOrUnstageAll)
           icon("Revert unstaged changes…", symbol: "arrow.uturn.backward", enabled: canRevert, action: revertAll)
         }
         icon(hasExpandedFiles ? "Collapse all diffs" : "Expand all diffs",
@@ -237,8 +236,6 @@ struct GitSidebarDiffToolbar: View {
     .padding(.horizontal, 10).padding(.vertical, 6)
     .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
   }
-
-  private var uncommittedTitle: String { "Uncommitted (\(uncommittedCount))" }
 
   private var fileTreeTitle: String {
     guard canShowFileTree else { return "Widen the sidebar to show the file tree" }

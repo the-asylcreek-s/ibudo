@@ -62,24 +62,21 @@ struct NativeChangesPaneView: View {
   }
 
   private func toolbar(_ document: DiffDocument) -> some View {
-    GitSidebarDiffToolbar(uncommittedCount: state.rows.count,
+    GitSidebarDiffToolbar(scope: state.scope,
       showsFileTree: state.railVisible, hasExpandedFiles: !state.expanded.isEmpty,
       isEnabled: state.isVisible, canRefresh: document.changesPane?.capabilities.canRefresh == true,
       hasFiles: !document.files.isEmpty, refresh: { state.send(.refreshChangesPane) },
       toggleExpansion: state.toggleAllExpanded, toggleFileTree: state.toggleRail,
-      showsRevert: supportsWorkingTree && hasUnstagedChanges,
-      canRevert: canRevert, revertAll: { requestRevert() },
+      canRevert: canRevert && hasUnstagedChanges, revertAll: { requestRevert() },
       canToggleViewed: !state.isMarkingAllReviewed && !document.files.isEmpty && state.support != nil,
       hasViewedFiles: !state.reviewedPaths.isEmpty, toggleViewed: state.toggleAllReviewed,
       stagesAll: state.stagesAll, canStageOrUnstageAll: state.canStageOrUnstageAll,
       stageOrUnstageAll: { actionFailure = state.support?.stageOrUnstageAll() },
-      canSelectMode: supportsWorkingTree,
-      sourceLabel: supportsWorkingTree ? nil : state.presentationSupport?.sourceLabel ?? "Changes",
       connectionLabel: state.connectionMetadata?.label ?? state.presentationSupport?.connectionLabel,
       connectionTooltip: state.connectionMetadata?.tooltip ?? state.presentationSupport?.connectionTooltip)
   }
 
-  private var supportsWorkingTree: Bool { state.isUncommittedSource }
+  private var supportsWorkingTree: Bool { state.capabilities.mutatesWorkingTree }
   private var hasUnstagedChanges: Bool { state.support?.context.snapshot?.workingTree.hasUnstagedChanges == true }
   private func changedFile(_ path: String) -> GitChangedFile? {
     state.support?.context.snapshot?.workingTree.changedFiles.first { $0.path == path }

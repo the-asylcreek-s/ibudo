@@ -17,6 +17,7 @@ struct GitPanelNativeChangesList: View {
   @State private var revertFailure: String?
   @State private var fileFilter = ""
   @State private var fitsFileTree = true
+  @State private var captured = GitSidebarCapturedDiffState()
 
   /// Below this width the tree column truncates every filename, so it stays hidden.
   private static let fileTreeMinimumWidth: CGFloat = 480
@@ -48,6 +49,18 @@ struct GitPanelNativeChangesList: View {
   }
 
   var body: some View {
+    if model.diffScope == .uncommitted {
+      uncommittedBody
+    } else {
+      GitSidebarCapturedChangesList(model: model, state: captured, source: model.diffScope,
+        scope: scope(uncommittedCount: rows.count), showsFileTree: $showsFileTree, fitsFileTree: fitsFileTree,
+        context: context, baseProvider: provider, sourceComments: sourceComments, isActive: isActive)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.fileTreeMinimumWidth } action: { fitsFileTree = $0 }
+    }
+  }
+
+  @ViewBuilder
+  private var uncommittedBody: some View {
     // `rows` filters and sorts every change; derive it once per body pass, not per use.
     let rows = self.rows
     let displayedRows = self.displayedRows(in: rows)
@@ -148,7 +161,7 @@ struct GitPanelNativeChangesList: View {
   }
 
   private func toolbar(rows: [GitPanelChangeRow], displayedRows: [GitPanelChangeRow]) -> some View {
-    GitSidebarDiffToolbar(uncommittedCount: rows.count,
+    GitSidebarDiffToolbar(scope: scope(uncommittedCount: rows.count),
       showsFileTree: displaysFileTree, canShowFileTree: fitsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
       isEnabled: model.hasRepositorySnapshot && !model.isRetargeting,
       canRefresh: model.request(for: "git.refresh") != nil, hasFiles: !rows.isEmpty,
@@ -161,8 +174,7 @@ struct GitPanelNativeChangesList: View {
         preview.toggleAll(paths: displayedRows.map(\.path), provider: provider)
       },
       toggleFileTree: { showsFileTree.toggle() },
-      showsRevert: hasUnstagedChanges,
-      canRevert: provider.revert != nil && model.isStageAllEnabled,
+      canRevert: hasUnstagedChanges && provider.revert != nil && model.isStageAllEnabled,
       revertAll: { requestRevert() },
       canToggleViewed: !preview.isMarkingAllReviewed && !rows.isEmpty,
       hasViewedFiles: !preview.reviewedPaths.isEmpty,
@@ -173,6 +185,18 @@ struct GitPanelNativeChangesList: View {
           _ = dispatch(ActionRequest(id: stagesAll ? "git.stage_all" : "git.unstage_all"))
         }
       })
+  }
+
+  /// The Changes tab's scope menu; the choice is per-tab transient state in the focused repo runtime.
+  private func scope(uncommittedCount: Int) -> GitDiffScopeMenu {
+    let history = model.diffScopeHistory
+    var menu = GitDiffScopeMenu(selection: model.diffScope, uncommittedCount: { uncommittedCount },
+      commits: { history.commits() }) { source in updateInteraction(.selectDiffScope(source)) }
+    if captured.key?.source == model.diffScope, captured.document != nil {
+      let count = captured.paths.count
+      menu.commitFileCount = { count }
+    }
+    return menu
   }
 
   private func largeDiffToolbar(rows: [GitPanelChangeRow]) -> some View {

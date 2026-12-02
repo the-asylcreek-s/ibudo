@@ -28,6 +28,7 @@ final class GitRefreshCoordinator {
     var watchStartedAt: Date?
     var isInstalling = false
     var installEpoch: Int?
+    var pollHistory = GitRemotePollHistoryPolicy()
   }
 
   private let remotePollInterval: Duration
@@ -116,7 +117,8 @@ final class GitRefreshCoordinator {
   ) async {
     changesPaneDemands = demands
     changesPanePresentedSlices = Dictionary(
-      uniqueKeysWithValues: Set(demands.map(\.repositoryID)).map { ($0, [.workingTree]) }
+      // History feeds the pane's Commits menu; it reloads only on HEAD and ref changes.
+      uniqueKeysWithValues: Set(demands.map(\.repositoryID)).map { ($0, [.workingTree, .history]) }
     )
     await reconcileCombinedDemands(allowsConsumerCatchUp: catchUp)
   }
@@ -296,6 +298,15 @@ final class GitRefreshCoordinator {
     waiters.forEach { $0.resume() }
   }
 
+  /// Remote polls skip history while HEAD has not moved since it was last read.
+  func recordCompletedRefresh(_ result: GitCoalescedRefreshResult) {
+    let repositoryID = result.request.acquisition.repositoryID
+    guard let outcome = result.outcome,
+      let snapshot = outcome.model?.currentSnapshot ?? outcome.snapshot
+    else { return }
+    repositories[repositoryID]?.pollHistory.record(successfulSlices: outcome.successfulSlices, snapshot: snapshot)
+  }
+
   func publishableReceipts(
     _ receipts: Set<GitRefreshConsumerReceipt>,
     repositoryID: GitRepositoryID
@@ -339,7 +350,8 @@ final class GitRefreshCoordinator {
           guard !Task.isCancelled, let self, let current = self.repositories[repositoryID],
             !current.demands.isEmpty else { return }
           await self.submitImmediate(repositoryID: repositoryID, trigger: .watcher,
-            slices: current.presentedSlices, consumerReceipts: Self.receipts(in: current.demands.values))
+            slices: current.pollHistory.pollSlices(presented: current.presentedSlices),
+            consumerReceipts: Self.receipts(in: current.demands.values))
         }
       }
       repositories[repositoryID] = runtime

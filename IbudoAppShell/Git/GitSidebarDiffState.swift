@@ -48,6 +48,12 @@ public struct GitSidebarDiffProvider: Sendable {
 
   public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
 
+  /// Reads a read-only scope (a commit) as one document with every file's hunks.
+  public var capturedDocument: (@MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource) async throws -> DiffDocument)?
+  /// Comments on a read-only scope's file, anchored to that scope's document.
+  public var capturedCommentSession: @MainActor @Sendable (GitFocusedRepoContext, CapturedDiffSource, DiffDocument, DiffFile, Int)
+    -> GitSidebarCommentSession? = { _, _, _, _, _ in nil }
+
   public init(
     statistics: @escaping @MainActor @Sendable (GitFocusedRepoContext) async throws -> [String: DiffStats],
     file: @escaping @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile,

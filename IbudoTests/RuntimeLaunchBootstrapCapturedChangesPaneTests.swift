@@ -251,7 +251,8 @@ final class RuntimeLaunchBootstrapCapturedChangesPaneTests: XCTestCase {
       with: harness.capturedSnapshot(generation: 1, paths: ["One.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
 
-    XCTAssertFalse(model.isActionAvailable(.showUncommitted))
+    // A commit pane switches back to Uncommitted in place.
+    XCTAssertTrue(model.isActionAvailable(.showUncommitted))
     XCTAssertFalse(model.isActionAvailable(.stageSelectedFile))
     XCTAssertFalse(model.isActionAvailable(.unstageSelectedFile))
     XCTAssertEqual(

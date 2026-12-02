@@ -9,17 +9,21 @@ public struct NativeChangesPaneSessionFactory: DiffRendererRuntimeSessionCreatin
   private let intentConsumer: any DiffRendererIntentConsuming
   private let supportProvider: @MainActor (DiffRendererIdentity) -> NativeChangesPaneSupport?
   private let connectionProvider: @MainActor (String) -> (label: String, tooltip: String)?
+  private let scopeProvider: @MainActor (String) -> GitDiffScopeMenu?
 
   public init(intentConsumer: any DiffRendererIntentConsuming,
     supportProvider: @escaping @MainActor (DiffRendererIdentity) -> NativeChangesPaneSupport? = { _ in nil },
-    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil }) {
+    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil },
+    scopeProvider: @escaping @MainActor (String) -> GitDiffScopeMenu? = { _ in nil }) {
     self.intentConsumer = intentConsumer
     self.supportProvider = supportProvider
     self.connectionProvider = connectionProvider
+    self.scopeProvider = scopeProvider
   }
 
   public func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
-    NativeChangesPaneSession(paneID: paneID, intentConsumer: intentConsumer, supportProvider: supportProvider, connectionProvider: connectionProvider)
+    NativeChangesPaneSession(paneID: paneID, intentConsumer: intentConsumer, supportProvider: supportProvider,
+      connectionProvider: connectionProvider, scopeProvider: scopeProvider)
   }
 }
 
@@ -32,8 +36,10 @@ final class NativeChangesPaneSession: DiffRendererRuntimeSession {
 
   init(paneID: String, intentConsumer: any DiffRendererIntentConsuming,
     supportProvider: @escaping @MainActor (DiffRendererIdentity) -> NativeChangesPaneSupport? = { _ in nil },
-    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil }) {
-    state = NativeChangesPaneState(paneID: paneID, intentConsumer: intentConsumer, supportProvider: supportProvider, connectionProvider: connectionProvider)
+    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil },
+    scopeProvider: @escaping @MainActor (String) -> GitDiffScopeMenu? = { _ in nil }) {
+    state = NativeChangesPaneState(paneID: paneID, intentConsumer: intentConsumer, supportProvider: supportProvider,
+      connectionProvider: connectionProvider, scopeProvider: scopeProvider)
     hosting = NativeChangesHostingView(rootView: NativeChangesPaneView(state: state))
     hosting.identifier = NSUserInterfaceItemIdentifier("native-changes-pane")
     hosting.setAccessibilityIdentifier("native-changes-pane")
@@ -110,6 +116,7 @@ final class NativeChangesPaneState: ObservableObject {
   private let intentConsumer: any DiffRendererIntentConsuming
   private let supportProvider: @MainActor (DiffRendererIdentity) -> NativeChangesPaneSupport?
   private let connectionProvider: @MainActor (String) -> (label: String, tooltip: String)?
+  private let scopeProvider: @MainActor (String) -> GitDiffScopeMenu?
   @Published private(set) var support: NativeChangesPaneSupport?
   private var retainedPresentationSupport: NativeChangesPaneSupport?
   var presentationSupport: NativeChangesPaneSupport? { support ?? retainedPresentationSupport }
@@ -128,8 +135,15 @@ final class NativeChangesPaneState: ObservableObject {
   var statisticsTask: Task<Void, Never>?
   var statisticsIdentity: DiffRendererIdentity?
   var statisticsEpoch = UUID()
-  /// Viewed paths and the fingerprint of all their lanes when marked.
-  @Published var reviewed: [String: String] = [:]
+  /// Viewed paths and the fingerprint of all their lanes when marked, per document source,
+  /// so a scope switch never carries marks into another scope.
+  @Published private var reviewedBySource: [String: [String: String]] = [:]
+  var reviewed: [String: String] {
+    get { reviewedBySource[document?.sourceKey ?? ""] ?? [:] }
+    set { reviewedBySource[document?.sourceKey ?? ""] = newValue }
+  }
+
+  func clearAllReviewed() { reviewedBySource.removeAll() }
   @Published var isMarkingAllReviewed = false
   var reviewTask: Task<Void, Never>?
   var reviewEpoch = UUID()
@@ -143,17 +157,43 @@ final class NativeChangesPaneState: ObservableObject {
 
   init(paneID: String, intentConsumer: any DiffRendererIntentConsuming,
     supportProvider: @escaping @MainActor (DiffRendererIdentity) -> NativeChangesPaneSupport? = { _ in nil },
-    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil }) {
+    connectionProvider: @escaping @MainActor (String) -> (label: String, tooltip: String)? = { _ in nil },
+    scopeProvider: @escaping @MainActor (String) -> GitDiffScopeMenu? = { _ in nil }) {
     self.paneID = paneID
     self.intentConsumer = intentConsumer
     self.supportProvider = supportProvider
     self.connectionProvider = connectionProvider
+    self.scopeProvider = scopeProvider
   }
 
   var connectionMetadata: (label: String, tooltip: String)? { connectionProvider(paneID) }
 
+  /// The scope menu; without a runtime provider it only labels the current source.
+  var scope: GitDiffScopeMenu {
+    let source = document?.changesPane?.capturedSource ?? .uncommitted
+    guard var scope = scopeProvider(paneID) else {
+      let count = rows.count
+      return GitDiffScopeMenu(selection: source, uncommittedCount: { count }, commits: { .unavailable },
+        canSelect: false) { _ in }
+    }
+    if isUncommittedSource {
+      let count = rows.count
+      scope.uncommittedCount = { count }
+    } else if let document, document.changesPane?.capturedSource == scope.selection,
+      [.clean, .ready, .refreshing, .pending].contains(document.changesPane?.phase)
+    {
+      let count = Self.orderedPaths(in: document).count
+      scope.commitFileCount = { count }
+    }
+    return scope
+  }
+
   /// A document without a pane projection is a working-tree preview, as before captured sources existed.
   var isUncommittedSource: Bool { (document?.changesPane?.capturedSource ?? .uncommitted) == .uncommitted }
+
+  var capabilities: GitDiffScopeCapabilities {
+    (document?.changesPane?.capturedSource ?? .uncommitted).scopeCapabilities
+  }
 
   /// One entry per path; a path's lane files render together under it.
   var orderedPaths: [String] { Self.orderedPaths(in: document) }
@@ -295,7 +335,7 @@ final class NativeChangesPaneState: ObservableObject {
         return GitSidebarCommentSession(source: retained, canMutate: false) { _ in .stalePreview }
       }
       retainedPresentationSupport = NativeChangesPaneSupport(context: support.context, provider: provider,
-        sourceComments: support.sourceComments, canMutate: false, sourceLabel: support.sourceLabel,
+        sourceComments: support.sourceComments, canMutate: false,
         connectionLabel: support.connectionLabel, connectionTooltip: support.connectionTooltip,
         stageOrUnstageAll: { "Changes are refreshing." })
     }

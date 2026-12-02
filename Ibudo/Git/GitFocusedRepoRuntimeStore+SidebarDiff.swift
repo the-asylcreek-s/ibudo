@@ -73,6 +73,13 @@ extension GitFocusedRepoRuntimeStore {
     provider.commentSession = { [weak self] context, file, lines in
       self?.sidebarCommentSession(context, file: file, contextLines: lines)
     }
+    provider.capturedDocument = { [weak self] context, source in
+      guard let self else { throw CancellationError() }
+      return try await self.sidebarCapturedDocument(context, source: source)
+    }
+    provider.capturedCommentSession = { [weak self] context, source, document, file, lines in
+      self?.sidebarCommentSession(context, file: file, contextLines: lines, captured: (source, document.sourceKey))
+    }
     provider.syntaxHighlight = { source, language in
       try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
     }

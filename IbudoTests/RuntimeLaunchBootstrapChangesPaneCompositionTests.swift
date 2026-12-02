@@ -30,7 +30,9 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       submit: { _, effect, receipts in
         await MainActor.run {
           recorder.submittedReceipts.append(receipts)
-          XCTAssertEqual(effect.repositorySlices, [.workingTree])
+          // A manual refresh also reads history for the scope menu's Commits.
+          XCTAssertEqual(effect.repositorySlices,
+            effect.triggers.contains(.manual) ? [.workingTree, .history] : [.workingTree])
           guard recorder.publishesSubmissions else { return }
           recorder.publish(to: coordinator, receipts: receipts.compactMap {
             guard case .changesPane(let receipt) = $0 else { return nil }

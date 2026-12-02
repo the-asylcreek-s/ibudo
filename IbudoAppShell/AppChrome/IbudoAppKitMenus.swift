@@ -260,6 +260,8 @@ public enum IbudoMenuItem {
     isEnabled: Bool = true,
     isSelected: Bool = false,
     accessibilityIdentifier: String? = nil,
+    /// Secondary text right-aligned at the menu's trailing edge, lined up across the menu's items.
+    trailingDetail: String? = nil,
     action: () -> Void
   )
   case label(String)
@@ -286,6 +288,7 @@ public enum IbudoAppKitMenu {
     _ menu: NSMenu, items: [IbudoMenuItem], target: ActionTarget, fontSize: CGFloat
   ) {
     var pendingSeparator = false
+    let detailTab = trailingDetailTab(items, fontSize: fontSize)
     for entry in items {
       switch entry {
       case .separator:
@@ -298,7 +301,7 @@ public enum IbudoAppKitMenu {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
         menu.addItem(item)
-      case .action(let title, let isEnabled, let isSelected, let identifier, let handler):
+      case .action(let title, let isEnabled, let isSelected, let identifier, let detail, let handler):
         if pendingSeparator {
           menu.addItem(.separator())
           pendingSeparator = false
@@ -312,6 +315,9 @@ public enum IbudoAppKitMenu {
         item.representedObject = target.register(handler)
         item.isEnabled = isEnabled
         item.state = isSelected ? .on : .off
+        if let detail, let detailTab {
+          item.attributedTitle = titleWithTrailingDetail(title, detail: detail, tab: detailTab, fontSize: fontSize)
+        }
         if let identifier {
           item.setAccessibilityIdentifier(identifier)
         }
@@ -326,6 +332,35 @@ public enum IbudoAppKitMenu {
         menu.addItem(item)
       }
     }
+  }
+
+  /// One right-aligned tab stop past the widest title, so every item's detail ends at the same edge.
+  private static func trailingDetailTab(_ items: [IbudoMenuItem], fontSize: CGFloat) -> NSTextTab? {
+    let font = IbudoTheme.uiFont(size: fontSize)
+    let detailFont = IbudoTheme.uiFont(size: fontSize - 1)
+    var titleWidth: CGFloat = 0
+    var detailWidth: CGFloat = 0
+    for case .action(let title, _, _, _, let detail?, _) in items {
+      titleWidth = max(titleWidth, (title as NSString).size(withAttributes: [.font: font]).width)
+      detailWidth = max(detailWidth, (detail as NSString).size(withAttributes: [.font: detailFont]).width)
+    }
+    guard detailWidth > 0 else { return nil }
+    return NSTextTab(textAlignment: .right, location: ceil(titleWidth + 24 + detailWidth))
+  }
+
+  private static func titleWithTrailingDetail(
+    _ title: String, detail: String, tab: NSTextTab, fontSize: CGFloat
+  ) -> NSAttributedString {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.tabStops = [tab]
+    paragraph.lineBreakMode = .byClipping
+    let text = NSMutableAttributedString(
+      string: title, attributes: [.font: IbudoTheme.uiFont(size: fontSize), .paragraphStyle: paragraph])
+    text.append(NSAttributedString(string: "\t" + detail, attributes: [
+      .font: IbudoTheme.uiFont(size: fontSize - 1), .foregroundColor: NSColor.secondaryLabelColor,
+      .paragraphStyle: paragraph,
+    ]))
+    return text
   }
 
   @MainActor

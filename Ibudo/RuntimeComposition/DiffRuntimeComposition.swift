@@ -71,6 +71,8 @@ enum DiffRuntimeComposition {
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesSupport(identity: identity)
         }, connectionProvider: { paneID in
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesConnection(paneID: paneID)
+        }, scopeProvider: { paneID in
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesScope(paneID: paneID)
         })
     }
     let store = DiffRendererRuntimeStore { paneID, provider in

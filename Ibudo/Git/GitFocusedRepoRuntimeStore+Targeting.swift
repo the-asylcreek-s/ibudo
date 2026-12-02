@@ -33,10 +33,12 @@ extension GitFocusedRepoRuntimeStore {
         workspaceID: workspaceID,
         workspaceTabID: workspaceTabID
       )
+      resetSidebarDiffScopeIfRetargeted(workspaceTabID)
       return false
     }
 
     let accepted = await model.retargetAndResolve(target)
+    resetSidebarDiffScopeIfRetargeted(workspaceTabID)
     if let resolved = model.state.resolvedContext { didUpdateResolvedContext?(resolved) }
     reprojectRemoteSync(model)
     if let repositoryID = model.state.resolvedContext?.repositoryID,
@@ -90,6 +92,7 @@ extension GitFocusedRepoRuntimeStore {
     for tabID in models.keys where !liveTabIDs.contains(tabID) {
       models[tabID]?.close()
       models[tabID] = nil
+      sidebarDiffScopes[tabID] = nil
     }
   }
 

@@ -5,7 +5,6 @@ public struct NativeChangesPaneSupport {
   public let context: GitFocusedRepoContext
   public let provider: GitSidebarDiffProvider
   public let sourceComments: [ComposerSourceComment]
-  public let sourceLabel: String?
   public let connectionLabel: String?
   public let connectionTooltip: String?
   public let canMutate: Bool
@@ -18,14 +17,13 @@ public struct NativeChangesPaneSupport {
 
   public init(context: GitFocusedRepoContext, provider: GitSidebarDiffProvider,
     sourceComments: [ComposerSourceComment], canMutate: Bool, pendingFilePaths: Set<String> = [],
-    isBulkOperationPending: Bool = false, sourceLabel: String? = nil,
+    isBulkOperationPending: Bool = false,
     connectionLabel: String? = nil, connectionTooltip: String? = nil,
     reviewFile: (@MainActor (RepositoryRelativePath) async throws -> [DiffFile])? = nil,
     stageOrUnstageAll: @escaping @MainActor () -> String?) {
     self.context = context
     self.provider = provider
     self.sourceComments = sourceComments
-    self.sourceLabel = sourceLabel
     self.connectionLabel = connectionLabel
     self.connectionTooltip = connectionTooltip
     self.canMutate = canMutate

@@ -227,7 +227,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         && model.activeRefreshSlices.isEmpty
         && manualLines.contains {
           $0.contains("\"name\":\"git.refresh.completed\"")
-            && $0.contains("\"refresh.slices\":\"branch,working_tree\"")
+            && $0.contains("\"refresh.slices\":\"branch,history,working_tree\"")
         }
     }
     XCTAssertTrue(manualRefreshPublished)
@@ -241,9 +241,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
       XCTAssertTrue(
         manualLines.contains {
           $0.contains("\"name\":\"\(traceName)\"")
-            && $0.contains("\"refresh.slices\":\"branch,working_tree\"")
+            && $0.contains("\"refresh.slices\":\"branch,history,working_tree\"")
         },
-        "Missing \(traceName) with Branch and Working Tree"
+        "Missing \(traceName) with Branch, History and Working Tree"
       )
     }
     XCTAssertEqual(model.activeRefreshSlices, [])
@@ -349,7 +349,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     let requestedSlices = await harness.requestedSlices().last
 
-    XCTAssertEqual(requestedSlices, [.branch, .workingTree])
+    // The Changes tab presents history for the scope menu's Commits list.
+    XCTAssertEqual(requestedSlices, [.branch, .workingTree, .history])
     XCTAssertTrue(acceptance.accepted)
     XCTAssertNil(acceptance.diagnosticCode)
   }

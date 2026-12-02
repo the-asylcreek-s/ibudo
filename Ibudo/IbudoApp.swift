@@ -718,6 +718,8 @@ struct IbudoApp: App {
               }
             case .selectPath(let path):
               _ = store.selectPanelPath(path, context: context)
+            case .selectDiffScope(let source):
+              store.selectSidebarDiffScope(source, context: context)
             case .setExpandedNodeIDs(let nodeIDs):
               _ = store.setExpandedPanelNodeIDs(
                 nodeIDs,
