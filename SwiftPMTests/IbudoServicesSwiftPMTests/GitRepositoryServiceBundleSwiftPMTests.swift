@@ -43,7 +43,7 @@ import Testing
     let diff = try await bundle.changesDiff.acquire(GitChangesDiffRequest(
       repoRoot: context.id.root, repositoryID: context.id, paneContentID: "diff",
       requestID: GitRequestID("changes"), documentID: "changes", generation: 1,
-      sourceMode: .workingTree, workingTree: snapshot.workingTree,
+      workingTree: snapshot.workingTree,
       statusIdentity: GitChangesStatusIdentity("one")))
     #expect(diff.repositoryID == context.id)
     #expect(diff.document.files.contains { $0.displayPath == "tracked.txt" })

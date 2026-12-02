@@ -386,7 +386,7 @@ extension CommandRoutingLaunchBootstrap {
         store: { reference.runtime?.gitFocusedRepoRuntimeStore },
         openChanges: { context, target in
           reference.runtime?.openChangesPaneFromFocusedGitContext(
-            actionContext: context, selectedFile: target.path, diffMode: target.diffMode)
+            actionContext: context, selectedFile: target.path)
             ?? .unavailable(GitActionHandlers.unavailableRuntime())
         },
         openNativeDiff: { context, targetID, stash in

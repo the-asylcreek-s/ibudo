@@ -94,7 +94,7 @@ extension ChangesPaneRuntimeDependencies {
       },
       acquireFileDiff: { request, path in
         guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
-        let result = try await bundle.changesDiff.acquireFile(request, path: path)
+        let result = try await bundle.changesDiff.acquireFiles(request, path: path)
         guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
         return result
       },

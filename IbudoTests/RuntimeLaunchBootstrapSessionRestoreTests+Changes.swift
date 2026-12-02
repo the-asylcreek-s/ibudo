@@ -19,7 +19,6 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       sourceWorkspaceTabID: "tab-b",
       sourcePaneContentID: "pane-a",
       selectedFile: "Restored.swift",
-      diffMode: .workingTree,
       fileRailState: try ChangesPaneFileRailState(isVisible: false, filterText: "Restored"),
       rendererRestoreState: ChangesPaneRendererRestoreState(values: [
         "focused_file": "unstaged:1:untracked:0",
@@ -73,7 +72,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       harness.runtime.diffRuntimeCoordinator.changesContext(for: paneID)?.repoRoot,
       canonicalPath(repo))
     XCTAssertEqual(
-      harness.runtime.diffRuntimeCoordinator.changesContext(for: paneID)?.diffMode, .workingTree)
+      harness.runtime.diffRuntimeCoordinator.changesContext(for: paneID)?.capturedSource, .uncommitted)
     XCTAssertEqual(
       harness.runtime.diffRuntimeCoordinator.changesContext(for: paneID)?.fileRailState,
       context.fileRailState)

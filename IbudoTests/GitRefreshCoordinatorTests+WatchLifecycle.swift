@@ -421,7 +421,7 @@ extension GitRefreshCoordinatorTests {
           paneContentID: "changes",
           capturedRepositoryID: repositoryID,
           paneAcquisitionGeneration: generation,
-          activeSourceMode: .workingTree
+          capturedSource: .uncommitted
         )
       )
     )

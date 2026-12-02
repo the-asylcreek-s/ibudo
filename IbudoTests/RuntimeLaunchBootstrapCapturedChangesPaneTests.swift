@@ -251,14 +251,12 @@ final class RuntimeLaunchBootstrapCapturedChangesPaneTests: XCTestCase {
       with: harness.capturedSnapshot(generation: 1, paths: ["One.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
 
-    XCTAssertFalse(model.isActionAvailable(.selectUnstagedMode))
-    XCTAssertFalse(model.isActionAvailable(.selectStagedMode))
+    XCTAssertFalse(model.isActionAvailable(.showUncommitted))
     XCTAssertFalse(model.isActionAvailable(.stageSelectedFile))
     XCTAssertFalse(model.isActionAvailable(.unstageSelectedFile))
     XCTAssertEqual(
-      harness.sessionFactory.sessions.first?.renderedDocuments.last?
-        .changesPane?.capabilities.availableSourceModes,
-      []
+      harness.sessionFactory.sessions.first?.renderedDocuments.last?.changesPane?.capturedSource,
+      .commit(objectID: objectID)
     )
 
     model.refresh()

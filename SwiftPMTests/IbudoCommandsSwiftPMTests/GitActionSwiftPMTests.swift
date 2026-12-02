@@ -204,7 +204,7 @@ struct GitActionSwiftPMTests {
       registry: try ActionRegistry.builtIns(
         gitActions: GitActionHandlers(
           openChanges: { repo, target, _ in
-            expectEqual(target, GitOpenChangesTarget(path: "Sources/App.swift", diffMode: .staged))
+            expectEqual(target, GitOpenChangesTarget(path: "Sources/App.swift"))
             calls.append(("git.open_changes", repo))
             return .succeeded
           },
@@ -246,7 +246,7 @@ struct GitActionSwiftPMTests {
 
     for request in [
       ActionRequest(
-        id: "git.open_changes", payload: ["path": .string("Sources/App.swift"), "mode": .string("staged")]),
+        id: "git.open_changes", payload: ["path": .string("Sources/App.swift")]),
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
@@ -344,11 +344,15 @@ struct GitActionSwiftPMTests {
           ))
       )
     }
+    let removedMode = dispatcher.dispatch(
+      ActionRequest(id: "git.open_changes", payload: ["path": .string("a"), "mode": .string("staged")]),
+      context: context)
+    guard case .failed(let failure) = removedMode else {
+      Issue.record("Expected removed mode payload to fail, got \(removedMode)")
+      return
+    }
     expectEqual(
-      dispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("a"), "mode": .string("index")]),
-        context: context),
-      .unavailable(GitActionHandlers.invalidChangesMode()))
+      failure.message, "Invalid payload for action: git.open_changes; unknown payload key: mode")
     expectTrue(calls.isEmpty)
   }
 

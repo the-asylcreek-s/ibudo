@@ -34,7 +34,7 @@ struct NativeChangesFileView: View {
             .frame(width: max(1, width)).id(hunk.hunkID)
         }
       } else if file.isBinaryImage, let support = state.presentationSupport, support.provider.imageData != nil {
-        GitSidebarImagePreview(file: file, lane: state.mode, context: support.context, provider: support.provider,
+        GitSidebarImagePreview(file: file, lane: file.lane ?? .unstaged, context: support.context, provider: support.provider,
           width: width, maxHeight: 720, maxPixelSize: 2_048)
       } else if file.hasBinaryContent {
         Text(GitSidebarDiffFallback.binaryMessage)
@@ -50,7 +50,7 @@ struct NativeChangesFileView: View {
     }
     .disabled(!state.isVisible)
     .task(id: LoadRequest(fileID: file.fileID, generation: state.document?.generation, loadState: file.loadState, visible: state.isVisible)) {
-      state.requestFile(file)
+      state.requestPath(file.displayPath)
     }
     .onDisappear { syntax.cancel() }
   }
@@ -82,7 +82,7 @@ struct NativeChangesFileView: View {
     case .unavailable(reason: "git_changes_file_acquisition_failed"):
       HStack {
         Text("Diff unavailable.").foregroundStyle(AppChromeStyle.secondaryText)
-        Button { state.requestFile(file, retry: true) } label: {
+        Button { state.requestPath(file.displayPath, retry: true) } label: {
           Text("Retry").font(AppChromeStyle.bodyFont(size: 11))
         }.modifier(GitPanelActionCursor()).disabled(!state.canRead)
         Spacer()

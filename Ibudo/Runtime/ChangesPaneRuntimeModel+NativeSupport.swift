@@ -22,14 +22,14 @@ extension ChangesPaneRuntimeModel {
       repoRoot: capturedRepoRoot, snapshot: statusSnapshot, resolvedAt: statusSnapshot?.cacheFreshness?.updatedAt ?? .distantPast,
       requestID: GitRequestID(identity.requestID), contextGeneration: identity.generation)
     var provider = GitSidebarDiffProvider(
-      statistics: { [weak self] captured, lane in
+      statistics: { [weak self] captured in
         guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
         if !self.isWorkingTreeSource {
           guard self.ownsPresentation(identity: identity) else { throw CancellationError() }
           return Dictionary((self.lastSafeDocument?.files ?? []).map { ($0.displayPath, $0.stats) }, uniquingKeysWith: { first, _ in first })
         }
         let bundle = try await self.nativeBundle(identity)
-        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.nativeRequest(identity, lane: lane))
+        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.nativeRequest(identity))
         try self.validateNativeBundle(bundle, identity: identity)
         return result
       },
@@ -57,7 +57,7 @@ extension ChangesPaneRuntimeModel {
         }
         let bundle = try await self.nativeBundle(identity)
         do {
-          let data = try await bundle.imagePreview.read(self.nativeRequest(identity, lane: lane), path: path)
+          let data = try await bundle.imagePreview.read(self.nativeRequest(identity), path: path, lane: lane)
           try self.validateNativeBundle(bundle, identity: identity)
           return data
         } catch {
@@ -74,13 +74,14 @@ extension ChangesPaneRuntimeModel {
       provider.revert = { [weak self] captured, files in
         guard let self, captured.requestID.rawValue == identity.requestID,
           captured.repositoryID == self.capturedRepositoryID, captured.sourcePaneContentID == self.paneContentID,
-          self.context.diffMode == .workingTree,
+          self.isWorkingTreeSource,
           let current = try? self.currentNativeActionIdentity() else { return "The selection changed. Open Revert again from the current file list." }
         if current.requestID != identity.requestID {
+          // Every lane of the path must be loaded and unchanged; revert rewrites the unstaged side.
           guard files.allSatisfy({ selected in
-            guard let previous = confirmationFiles.first(where: { $0.displayPath == selected.path }), previous.loadState == nil,
-              let latest = self.lastSafeDocument?.files.first(where: { $0.displayPath == selected.path }) else { return false }
-            return previous == latest
+            let previous = confirmationFiles.filter { $0.displayPath == selected.path }
+            let latest = self.lastSafeDocument?.files.filter { $0.displayPath == selected.path } ?? []
+            return !previous.isEmpty && previous.allSatisfy { $0.loadState == nil } && previous == latest
           }) else { return "The selected files changed. Open Revert again from the current file list." }
         }
         return self.startNativeMutation(.revert(files), identity: current)
@@ -99,29 +100,33 @@ extension ChangesPaneRuntimeModel {
         $0.family != .resolve && !nativeBulkOperationIDs.contains($0.operationID)
       }.flatMap { $0.paths.map(\.rawValue) }), isBulkOperationPending: !nativeBulkOperationIDs.isEmpty, sourceLabel: nativeSourceLabel,
       connectionLabel: connectionLabel, connectionTooltip: connectionLabel.map { $0 + "\n" + capturedRepositoryID.root },
-      reviewFile: { [weak self] path, lane in
+      reviewFile: { [weak self] path in
         guard let self else { throw CancellationError() }
-        let acquired = try await self.nativeFile(identity, path: path, lane: lane, contextLines: 3)
-        if !self.isWorkingTreeSource { return acquired }
-        guard self.ownsNativeIdentity(identity),
-          let index = self.baseSnapshot?.document.files.firstIndex(where: { $0.displayPath == path.rawValue }),
-          let previous = self.baseSnapshot?.document.files[index], previous.lane == lane else { throw CancellationError() }
-        let file = self.loadedFile(acquired, retaining: previous)
-        self.replaceFile(at: index, with: file, render: false)
+        guard self.isWorkingTreeSource else {
+          return [try await self.nativeFile(identity, path: path, lane: .unstaged, contextLines: 3)]
+        }
+        let acquired = try await self.nativeFiles(identity, path: path)
+        guard self.ownsNativeIdentity(identity) else { throw CancellationError() }
+        let placeholders = self.baseSnapshot?.document.files.filter { $0.displayPath == path.rawValue } ?? []
+        guard !placeholders.isEmpty, placeholders.map(\.lane) == acquired.map(\.lane) else { throw CancellationError() }
+        let files = self.loadedLaneFiles(acquired, retaining: placeholders)
+        for file in files { self.replaceFile(fileID: file.fileID, with: file, render: false) }
         self.synchronizeCurrentPresentation()
         await self.pendingProjectionTask?.value
         guard self.ownsNativeIdentity(identity) else { throw CancellationError() }
-        return file
+        return files
       },
-      stageOrUnstageAll: { [weak self] lane in
+      stageOrUnstageAll: { [weak self] in
         guard let self else { return "The changes pane is unavailable." }
-        return self.startNativeMutation(.all(lane), identity: identity)
+        // Stage all while anything is unstaged or untracked; otherwise unstage everything.
+        let stagesAll = self.statusSnapshot?.workingTree.hasUnstagedChanges ?? true
+        return self.startNativeMutation(.all(stagesAll ? .unstaged : .staged), identity: identity)
       })
   }
 
   private var nativeSourceLabel: String? {
     switch context.capturedSource {
-    case .workingTree: nil
+    case .uncommitted: nil
     case .commit(let objectID): "Commit " + String(objectID.rawValue.prefix(8))
     case .stash(let ref, _): ref
     }
@@ -180,11 +185,10 @@ extension ChangesPaneRuntimeModel {
       bundle.repositoryID == capturedRepositoryID else { throw CancellationError() }
   }
 
-  func nativeRequest(_ identity: DiffRendererIdentity, lane: DiffLaneIdentity) -> GitChangesDiffRequest {
+  func nativeRequest(_ identity: DiffRendererIdentity) -> GitChangesDiffRequest {
     GitChangesDiffRequest(repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
       paneContentID: paneContentID, requestID: GitRequestID(identity.requestID),
       documentID: identity.documentID, generation: identity.generation,
-      sourceMode: lane == .staged ? .staged : .workingTree,
       workingTree: statusSnapshot?.workingTree ?? GitWorkingTreeSnapshot(),
       statusIdentity: GitChangesStatusIdentity(identity.requestID))
   }
@@ -199,9 +203,17 @@ extension ChangesPaneRuntimeModel {
       return file
     }
     let bundle = try await nativeBundle(identity)
-    var request = nativeRequest(identity, lane: lane)
+    var request = nativeRequest(identity)
     request.contextLines = contextLines
-    let result = try await bundle.changesDiff.acquireFile(request, path: path)
+    let result = try await bundle.changesDiff.acquireFile(request, path: path, lane: lane)
+    try validateNativeBundle(bundle, identity: identity)
+    return result
+  }
+
+  private func nativeFiles(_ identity: DiffRendererIdentity, path: RepositoryRelativePath) async throws -> [DiffFile] {
+    guard ownsPresentation(identity: identity) else { throw CancellationError() }
+    let bundle = try await nativeBundle(identity)
+    let result = try await bundle.changesDiff.acquireFiles(nativeRequest(identity), path: path)
     try validateNativeBundle(bundle, identity: identity)
     return result
   }

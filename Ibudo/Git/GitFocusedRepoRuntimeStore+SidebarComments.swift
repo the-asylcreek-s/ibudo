@@ -15,7 +15,7 @@ extension GitFocusedRepoRuntimeStore {
       case .update: .commentUpdate
       case .remove: .commentRemove
       }
-      var diagnostic = GitSidebarDiagnostic(operation, mode: file.lane ?? .unstaged, path: file.displayPath)
+      var diagnostic = GitSidebarDiagnostic(operation, lane: file.lane, path: file.displayPath)
       diagnostic.outcome = .failed
       diagnostic.needsAttention = true
       diagnostic.reason = "git_sidebar_comment_rejected"

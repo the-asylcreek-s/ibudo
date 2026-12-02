@@ -44,14 +44,17 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       _ = render(Self.request(paneID: paneID, repoRoot: otherRepo.root.path, selectedFile: "Value.swift"))
       XCTAssertEqual(coordinator.changesContext(for: paneID)?.repoRoot, repo.root.path)
       XCTAssertEqual(coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: paneID), .succeeded)
-      try await waitUntil("stage") { mutations.operations == [.stage] && coordinator.changesPresentationState(for: paneID) == .clean }
-      coordinator.selectChangesPaneMode(.staged, for: paneID)
-      try await waitUntil("staged") { sessions.latest(paneID)?.state.document?.files.first?.lane == .staged }
+      // Uncommitted keeps a staged file listed under its staged lane. The document can show the
+      // staged lane while the stage operation is still pending, so also wait for Unstage to open.
+      try await waitUntil("stage") {
+        mutations.operations == [.stage] && sessions.latest(paneID)?.state.document?.files.map(\.lane) == [.staged]
+          && coordinator.changesPaneActionAvailability(.unstageSelectedFile, for: paneID) == .available
+      }
       XCTAssertEqual(coordinator.dispatchChangesPaneAction(.selectFile(try RepositoryRelativePath("Value.swift")), for: paneID), .succeeded)
       XCTAssertEqual(coordinator.dispatchChangesPaneAction(.unstageSelectedFile, for: paneID), .succeeded)
-      try await waitUntil("unstage") { mutations.operations == [.stage, .unstage] && coordinator.changesPresentationState(for: paneID) == .clean }
-      coordinator.selectChangesPaneMode(.workingTree, for: paneID)
-      try await waitUntil("unstaged") { sessions.latest(paneID)?.state.document?.files.first?.lane == .unstaged }
+      try await waitUntil("unstage") {
+        mutations.operations == [.stage, .unstage] && sessions.latest(paneID)?.state.document?.files.map(\.lane) == [.unstaged]
+      }
       XCTAssertEqual(mutations.repoRoots, [repo.root.path, repo.root.path])
       coordinator.toggleChangesPaneRail(for: paneID)
       let retained = try XCTUnwrap(coordinator.changesContext(for: paneID))
@@ -72,9 +75,8 @@ final class ChangesPaneHostedAppTests: XCTestCase {
           "captured \(index)", details: { "state=\(String(describing: state())) files=\(String(describing: files()))" },
           { state() == .ready && files() == 1 })
         XCTAssertNotEqual(coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: capturedID), .succeeded)
-        let capturedMode = coordinator.changesContext(for: capturedID)?.diffMode
-        coordinator.selectChangesPaneMode(.staged, for: capturedID)
-        XCTAssertEqual(coordinator.changesContext(for: capturedID)?.diffMode, capturedMode)
+        _ = coordinator.dispatchChangesPaneAction(.showUncommitted, for: capturedID)
+        XCTAssertEqual(coordinator.changesContext(for: capturedID)?.capturedSource, source)
       }
     } catch {
       await coordinator.releaseAll()
@@ -100,7 +102,7 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       acquireDiff: diffService.acquire,
       acquireCapturedDiff: capturedDiffService.acquire,
       resolveCurrentStashEntry: capturedDiffService.currentStashEntry,
-      acquireFileDiff: { try await diffService.acquireFile($0, path: $1) },
+      acquireFileDiff: { try await diffService.acquireFiles($0, path: $1) },
       mutateFile: { action, operationID, _ in
         let completion: GitOperationCompletion
         switch action.operation {
@@ -120,8 +122,7 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     paneID: PaneContentID,
     repoRoot: String,
     selectedFile: String,
-    mode: ChangesPaneDiffMode = .workingTree,
-    capturedSource: CapturedDiffSource = .workingTree(.workingTree)
+    capturedSource: CapturedDiffSource = .uncommitted
   ) -> PaneContentRenderRequest {
     let context = ChangesPaneContext(
       repoRoot: repoRoot,
@@ -129,7 +130,6 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "terminal",
       selectedFile: selectedFile,
-      diffMode: mode,
       capturedSource: capturedSource)
     return PaneContentRenderRequest(
       paneContentID: paneID,

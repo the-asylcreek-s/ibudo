@@ -252,26 +252,27 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
   }
 
-  func testOpenChangesActionCarriesSelectedFileAndLaneIntoCapturedChangesPane() async throws {
+  func testOpenChangesActionCarriesSelectedFileIntoUncommittedChangesPane() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
 
     await runtime.reconcileGitFocusedRepoRuntime()
-    func open(_ mode: ChangesPaneDiffMode) throws -> ChangesPaneContext? {
+    func open() throws -> ChangesPaneContext? {
       let result = runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md"), "mode": .string(mode.rawValue)]),
+        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md")]),
         context: runtime.currentActionContext())
       XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.open_changes")))
       return try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }).changesContext
     }
 
-    let opened = try open(.staged)
+    let opened = try open()
     XCTAssertEqual(opened?.repoRoot, canonicalPath(repo))
     XCTAssertEqual(opened?.selectedFile, "README.md")
-    XCTAssertEqual(opened?.diffMode, .staged)
-    // Reopening from the other lane reuses the pane and switches it.
-    XCTAssertEqual(try open(.workingTree)?.diffMode, .workingTree)
+    XCTAssertEqual(opened?.capturedSource, .uncommitted)
+    // Reopening reuses the pane.
+    XCTAssertEqual(try open()?.capturedSource, .uncommitted)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .changes }.count, 1)
   }
 
   func testOpenChangesActionSelectsCapturedPaneWithFocusPendingWithoutHost()

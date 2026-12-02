@@ -21,7 +21,7 @@ struct GitRefreshCoalescerSwiftPMTests {
         paneContentID: PaneContentID("first"),
         capturedRepositoryID: GitRepositoryID(root: "/repo"),
         paneAcquisitionGeneration: 1,
-        activeSourceMode: .workingTree
+        capturedSource: .uncommitted
       )
     )
     let secondReceipt = GitRefreshConsumerReceipt.changesPane(
@@ -29,7 +29,7 @@ struct GitRefreshCoalescerSwiftPMTests {
         paneContentID: PaneContentID("second"),
         capturedRepositoryID: GitRepositoryID(root: "/repo"),
         paneAcquisitionGeneration: 1,
-        activeSourceMode: .staged
+        capturedSource: .uncommitted
       )
     )
 
@@ -608,7 +608,7 @@ struct GitRefreshCoalescerSwiftPMTests {
         paneContentID: "changes",
         capturedRepositoryID: repositoryID,
         paneAcquisitionGeneration: 1,
-        activeSourceMode: .workingTree
+        capturedSource: .uncommitted
       )
     )
 
@@ -640,7 +640,7 @@ struct GitRefreshCoalescerSwiftPMTests {
         paneContentID: "changes",
         capturedRepositoryID: repositoryID,
         paneAcquisitionGeneration: 1,
-        activeSourceMode: .workingTree
+        capturedSource: .uncommitted
       )
     )
     let staleReceipt = GitRefreshConsumerReceipt.changesPane(
@@ -648,7 +648,7 @@ struct GitRefreshCoalescerSwiftPMTests {
         paneContentID: "stale-changes",
         capturedRepositoryID: repositoryID,
         paneAcquisitionGeneration: 1,
-        activeSourceMode: .workingTree
+        capturedSource: .uncommitted
       )
     )
     let coalescer = GitRefreshCoalescer(

@@ -77,6 +77,26 @@ public struct ComposerDiffProvenance: Codable, Equatable, Sendable {
     self.changesContext = changesContext
     self.contextLines = min(10_000, max(3, contextLines))
   }
+
+  private enum CodingKeys: String, CodingKey {
+    case sourceKey, anchor, selectedTextDigest, lane, changesContext, contextLines
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let sourceKey = try container.decode(String.self, forKey: .sourceKey)
+    self.init(
+      // Comments captured under the removed Unstaged/Staged scopes belong to Uncommitted; `lane` keeps their side.
+      sourceKey: Self.legacyUncommittedSourceKeys.contains(sourceKey)
+        ? CapturedDiffSource.uncommittedDocumentSourceKey : sourceKey,
+      anchor: try container.decode(DiffSelectionAnchor.self, forKey: .anchor),
+      selectedTextDigest: try container.decode(String.self, forKey: .selectedTextDigest),
+      lane: try container.decodeIfPresent(DiffLaneIdentity.self, forKey: .lane),
+      changesContext: try container.decodeIfPresent(ChangesPaneContext.self, forKey: .changesContext),
+      contextLines: try container.decodeIfPresent(Int.self, forKey: .contextLines) ?? 3)
+  }
+
+  private static let legacyUncommittedSourceKeys: Set<String> = ["git-changes:working_tree", "git-changes:staged"]
 }
 
 public enum ComposerSourceLocation: Equatable, Sendable {

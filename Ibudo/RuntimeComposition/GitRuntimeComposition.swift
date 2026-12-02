@@ -348,7 +348,7 @@ enum GitRuntimeComposition {
         )
       },
       acquireFileDiff: { request, path in
-        try await diffService.acquireFile(request, path: path)
+        try await diffService.acquireFiles(request, path: path)
       },
       mutateFile: { action, operationID, requestID in
         let request = GitFocusedRepoRuntimeFileMutationRequest(
@@ -906,7 +906,6 @@ extension ChangesPaneRuntimeDiagnostic {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "pane.id": .string(paneID),
       "repository.identity": .string(repositoryIdentity),
-      "diff.mode": .string(sourceMode.rawValue),
       "diff.generation": .number(Double(generation)),
       "operation.result": .string(result.rawValue),
     ]

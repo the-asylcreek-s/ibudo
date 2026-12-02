@@ -145,6 +145,23 @@ struct ComposerDiffSelectionSwiftPMTests {
     #expect(try comment.updatingCommentText("updated").diffProvenance == comment.diffProvenance)
   }
 
+  @Test(arguments: ["git-changes:working_tree", "git-changes:staged"])
+  func legacyScopeProvenanceDecodesAsUncommittedKeepingLane(legacyKey: String) throws {
+    let provenance = ComposerDiffProvenance(
+      sourceKey: legacyKey, anchor: range(.old), selectedTextDigest: "digest", lane: .staged)
+    var object = try #require(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(provenance)) as? [String: Any])
+    object.removeValue(forKey: "contextLines")
+
+    let decoded = try JSONDecoder().decode(
+      ComposerDiffProvenance.self, from: JSONSerialization.data(withJSONObject: object))
+
+    #expect(decoded.sourceKey == CapturedDiffSource.uncommittedDocumentSourceKey)
+    #expect(decoded.lane == .staged)
+    #expect(decoded.anchor == provenance.anchor)
+    #expect(decoded.contextLines == 3)
+  }
+
   @Test func remoteProjectionKeepsAuthorityAndHistoricalPaths() throws {
     let launch = SSHPaneLaunchIdentity.testProfile(address: "remote")
     let repository = GitRepositoryID(root: "/repo", endpoint: .ssh(launch))

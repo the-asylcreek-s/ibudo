@@ -14,11 +14,10 @@ public struct GitSidebarCommentSource: Equatable {
   public let contextLines: Int
 
   public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?, contextLines: Int = 3) {
-    let mode: ChangesPaneDiffMode = file.lane == .staged ? .staged : .workingTree
     self.context = ChangesPaneContext(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       sourceWorkspaceID: context.workspaceID, sourceWorkspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID, selectedFile: file.displayPath, diffMode: mode)
-    document = DiffDocument(documentID: "git-sidebar", sourceKey: "git-changes:\(mode.rawValue)",
+      sourcePaneContentID: context.sourcePaneContentID, selectedFile: file.displayPath)
+    document = DiffDocument(documentID: "git-sidebar", sourceKey: CapturedDiffSource.uncommittedDocumentSourceKey,
       generation: context.contextGeneration, files: [file],
       summary: DiffDocumentSummary(filesChanged: 1, additions: file.stats.additions, deletions: file.stats.deletions),
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0),

@@ -705,7 +705,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
       paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document",
       generation: 1,
-      sourceMode: .workingTree, workingTree: GitWorkingTreeSnapshot(),
+      workingTree: GitWorkingTreeSnapshot(),
       statusIdentity: GitChangesStatusIdentity("accepted"))
     do {
       _ = try await acceptedReadback.acquireDiff(diffRequest)

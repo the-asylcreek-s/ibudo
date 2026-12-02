@@ -28,7 +28,7 @@ struct ChangesPaneActionSwiftPMTests {
   }
 
   @Test
-  func validatesSelectedPathAndModeWithoutAcceptingRepositoryAuthority() throws {
+  func validatesSelectedPathWithoutAcceptingRepositoryAuthority() throws {
     let recorder = ChangesActionRecorder()
     let handlers = ChangesPaneActionHandlers { paneID, action in
       recorder.record(paneID: paneID, action: action)
@@ -66,7 +66,7 @@ struct ChangesPaneActionSwiftPMTests {
     let context = changesContext(paneID: "changes")
 
     let invocations: [(ActionRequest, (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult)] = [
-      (ActionRequest(id: "git.changes.mode_staged"), handlers.selectStagedMode),
+      (ActionRequest(id: "git.changes.scope_uncommitted"), handlers.showUncommitted),
       (ActionRequest(id: "git.changes.toggle_file_rail"), handlers.toggleFileRail),
       (ActionRequest(id: "git.changes.stage_selected_file"), handlers.stageSelectedFile),
       (ActionRequest(id: "git.changes.unstage_selected_file"), handlers.unstageSelectedFile),
@@ -78,7 +78,7 @@ struct ChangesPaneActionSwiftPMTests {
     for (request, invoke) in invocations { _ = invoke(request, context) }
 
     #expect(recorder.actions.map(\.action) == [
-      .selectMode(.staged), .toggleFileRail, .stageSelectedFile, .unstageSelectedFile,
+      .showUncommitted, .toggleFileRail, .stageSelectedFile, .unstageSelectedFile,
       .navigate(.previousFile), .navigate(.nextFile), .navigate(.previousHunk),
       .navigate(.nextHunk),
     ])

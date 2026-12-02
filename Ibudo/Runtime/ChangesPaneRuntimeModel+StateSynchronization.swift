@@ -173,7 +173,7 @@ extension ChangesPaneRuntimeModel {
       requestID: pane.requestID,
       documentID: pane.documentID,
       generation: pane.generation,
-      sourceMode: pane.sourceMode,
+      capturedSource: pane.capturedSource,
       selectedRelativeFile: pane.selectedRelativeFile,
       phase: pane.phase,
       contentState: pane.contentState,

@@ -37,9 +37,9 @@ final class NativeChangesPaneSessionTests: XCTestCase {
   func testRepeatedVisibilityDoesNotPublishOrRestartLifecycleWork() async throws {
     let document = try makeDocument()
     var reads = 0
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in reads += 1; return [:] }, file: { _, _, _ in document.files[0] })
+    let provider = GitSidebarDiffProvider(statistics: { _ in reads += 1; return [:] }, file: { _, _, _ in document.files[0] })
     let support = NativeChangesPaneSupport(context: supportContext(), provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let recorder = NativeChangesIntentRecorder()
     let session = NativeChangesPaneSession(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
     try await session.render(document, identity: identity())
@@ -85,12 +85,12 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       end: DiffLineAnchor(fileID: initial.files[0].fileID, lineID: line.lineID, side: .new, offset: line.content.utf16.count))
     let comment = try XCTUnwrap(source.comment(anchor: commentAnchor, text: "Keep visible"))
     var mutations = 0
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in initial.files[0] })
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in initial.files[0] })
     provider.commentSession = { _, _, _ in
       GitSidebarCommentSession(source: source) { _ in mutations += 1; return .updated }
     }
     let available = NativeChangesPaneSupport(context: context, provider: provider,
-      sourceComments: [comment], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [comment], canMutate: true, stageOrUnstageAll: { nil })
     var support: NativeChangesPaneSupport? = available
     let session = NativeChangesPaneSession(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in support })
@@ -127,11 +127,11 @@ final class NativeChangesPaneSessionTests: XCTestCase {
 
   func testRefreshRetainsMountedExpandablePresentationWithoutRetainingAuthority() async throws {
     let initial = try makeDocument()
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in initial.files[0] })
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in initial.files[0] })
     provider.contextFile = { _, _, _, _ in initial.files[0] }
     provider.applyHunk = { _, _, _, _ in XCTFail("Stale mutation called"); return nil }
     let available = NativeChangesPaneSupport(context: supportContext(), provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in XCTFail("Stale bulk mutation called"); return nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { XCTFail("Stale bulk mutation called"); return nil })
     var support: NativeChangesPaneSupport? = available
     let session = NativeChangesPaneSession(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in support })
@@ -169,28 +169,15 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     window.contentView = nil
   }
 
-  func testModeSwitchCollapsesSelectedFileButInitialRestoreStillExpandsIt() throws {
-    let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder())
-    defer { state.release() }
-    try state.install(makeDocument(selectedPath: "file.swift"), identity: identity())
-    XCTAssertEqual(state.expanded, ["file"], "Initial selection must still restore")
-    try state.install(makeDocument(generation: 2, mode: .staged, selectedPath: "file.swift"), identity: identity(generation: 2))
-    XCTAssertTrue(state.expanded.isEmpty, "Changing lanes must collapse files like the sidebar")
-    state.toggle(try XCTUnwrap(state.document?.files.first))
-    XCTAssertEqual(state.expanded, ["file"])
-    try state.install(makeDocument(generation: 3, selectedPath: "file.swift"), identity: identity(generation: 3))
-    XCTAssertTrue(state.expanded.isEmpty)
-  }
-
   func testLazyRequestIsCoalescedAndCarriesCurrentIdentity() async throws {
     let recorder = NativeChangesIntentRecorder()
     let support = NativeChangesPaneSupport(context: supportContext(), provider: .unavailable,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
     let document = try makeDocument(unloaded: true)
     try state.install(document, identity: identity())
-    state.requestFile(document.files[0])
-    state.requestFile(document.files[0])
+    state.requestPath(document.files[0].displayPath)
+    state.requestPath(document.files[0].displayPath)
     await drain()
     let events = await recorder.events
     XCTAssertEqual(events.count, 1)
@@ -201,7 +188,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
   func testSameIdentityUnloadedProjectionAndVisibilityRetryCancelledReads() async throws {
     let recorder = NativeChangesIntentRecorder()
     let support = NativeChangesPaneSupport(context: supportContext(), provider: .unavailable,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
     let document = try makeDocument(unloaded: true)
     try state.install(document, identity: identity())
@@ -262,9 +249,9 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder())
     let document = try makeDocument()
     try state.install(document, identity: identity())
-    state.toggleReviewed(document.files[0])
+    state.toggleReviewed(document.files[0].displayPath)
     XCTAssertEqual(state.reviewedPaths, ["file.swift"])
-    XCTAssertEqual(state.reviewed[.unstaged]?["file.swift"], GitSidebarDiffState.reviewFingerprint(document.files[0]))
+    XCTAssertEqual(state.reviewed["file.swift"], GitSidebarDiffState.reviewFingerprint([document.files[0]]))
     try state.update(replacingFiles(document, files: [additionalFile(id: "file", unloaded: false)]))
     XCTAssertTrue(state.reviewedPaths.isEmpty)
   }
@@ -277,16 +264,16 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let started = expectation(description: "First review read started")
     var pending: CheckedContinuation<DiffFile, Never>?
     var reads: [String] = []
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, path, _ in
+    let provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, path, _ in
       reads.append(path.rawValue)
       if path.rawValue == loadedFirst.displayPath {
         return await withCheckedContinuation { pending = $0; started.fulfill() }
       }
       return loadedSecond
     })
-    let context = supportContext()
+    let context = supportContext(files: [GitChangedFile(path: "file.swift"), GitChangedFile(path: "second.swift")])
     let support = NativeChangesPaneSupport(context: context, provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in support })
     try state.install(replacingFiles(base, files: [base.files[0], second]), identity: identity())
@@ -303,12 +290,12 @@ final class NativeChangesPaneSessionTests: XCTestCase {
 
   func testEmptyDocumentSkipsStatisticsAndClearsPriorFailure() async throws {
     var reads = 0
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in
+    let provider = GitSidebarDiffProvider(statistics: { _ in
       reads += 1
       throw NSError(domain: "StatisticsFixture", code: 1)
     }, file: { _, _, _ in throw CancellationError() })
     let support = NativeChangesPaneSupport(context: supportContext(), provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in support })
     let document = try makeDocument()
@@ -330,10 +317,10 @@ final class NativeChangesPaneSessionTests: XCTestCase {
   func testUnacceptedProjectionDefersReadsUntilAcceptedRefreshingSupportArrives() async throws {
     var statisticsReads = 0
     let recorder = NativeChangesIntentRecorder()
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in statisticsReads += 1; return [:] },
+    let provider = GitSidebarDiffProvider(statistics: { _ in statisticsReads += 1; return [:] },
       file: { _, _, _ in throw CancellationError() })
     let support = NativeChangesPaneSupport(context: supportContext(), provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     var acceptedSupport: NativeChangesPaneSupport?
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in acceptedSupport })
     defer { state.release() }
@@ -355,13 +342,13 @@ final class NativeChangesPaneSessionTests: XCTestCase {
 
   func testCancelledStatisticsRecoverOnSameIdentityUpdate() async throws {
     var reads = 0
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in
+    let provider = GitSidebarDiffProvider(statistics: { _ in
       reads += 1
       if reads == 1 { throw CancellationError() }
       return ["file.swift": DiffStats(additions: 7, deletions: 2)]
     }, file: { _, _, _ in throw CancellationError() })
     let support = NativeChangesPaneSupport(context: supportContext(), provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in support })
     try state.install(makeDocument(unloaded: true), identity: identity())
@@ -377,15 +364,15 @@ final class NativeChangesPaneSessionTests: XCTestCase {
   }
 
   func testFailedReviewValidationRetainsMarkUntilContentCanBeCompared() async throws {
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] },
+    let provider = GitSidebarDiffProvider(statistics: { _ in [:] },
       file: { _, _, _ in throw NSError(domain: "ReviewFixture", code: 1) })
     let support = NativeChangesPaneSupport(context: supportContext(), provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in support })
     let original = try makeDocument()
     try state.install(original, identity: identity())
-    state.toggleReviewed(original.files[0])
+    state.toggleReviewed(original.files[0].displayPath)
     try state.install(makeDocument(generation: 2, unloaded: true), identity: identity(generation: 2))
     await state.reviewTask?.value
     XCTAssertEqual(state.reviewedPaths, ["file.swift"], "A failed read is not evidence the content changed")
@@ -474,7 +461,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
   func testCollapsedFilesPrepareDiffsWithoutExpandingAndLargeListsStayBounded() async throws {
     let recorder = NativeChangesIntentRecorder()
     let support = NativeChangesPaneSupport(context: supportContext(), provider: .unavailable,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
     let base = try makeDocument()
     let files = (0..<3).map { additionalFile(id: "prepared-\($0)", unloaded: true) }
@@ -488,7 +475,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     }), Set(files.map(\.displayPath)))
     try state.update(replacingFiles(base, files: files.map { additionalFile(id: $0.fileID, unloaded: false) }))
     XCTAssertTrue(state.expanded.isEmpty)
-    XCTAssertTrue(state.document!.files.allSatisfy(state.canMarkReviewed))
+    XCTAssertTrue(state.document!.files.allSatisfy { state.canMarkReviewed($0.displayPath) })
     state.prepareDisplayedFiles()
     await drain()
     let preparedCount = await recorder.events.count
@@ -507,10 +494,10 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let base = try makeDocument()
     let files = (0..<(GitSidebarDiffState.multiFileLimit + 1)).map { additionalFile(id: "file-\($0)", unloaded: true) }
     try state.install(replacingFiles(base, files: files), identity: identity())
-    XCTAssertEqual(state.displayedFiles.map(\.fileID), ["file-0"])
+    XCTAssertEqual(state.displayedPaths, ["file-0.swift"])
     XCTAssertEqual(state.expanded.count, 1)
     try state.activate("file-24")
-    XCTAssertEqual(state.displayedFiles.map(\.fileID), ["file-24"])
+    XCTAssertEqual(state.displayedPaths, ["file-24.swift"])
   }
 
   func testHeaderTogglePersistsSelectionWithoutReopeningCollapsedFile() async throws {
@@ -520,9 +507,9 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let document = try makeDocument()
     try state.install(document, identity: identity())
     let file = try XCTUnwrap(document.files.first)
-    state.toggle(file)
-    XCTAssertEqual(state.expanded, [file.fileID])
-    state.toggle(file)
+    state.toggle(file.displayPath)
+    XCTAssertEqual(state.expanded, [file.displayPath])
+    state.toggle(file.displayPath)
     XCTAssertTrue(state.expanded.isEmpty)
     XCTAssertNil(state.hints.focusedTarget)
     try state.update(document)
@@ -543,13 +530,13 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let files = (0..<(GitSidebarDiffState.multiFileLimit + 1)).map { additionalFile(id: "file-\($0)", unloaded: false) }
     try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
     try state.activate(files[24].fileID)
-    XCTAssertEqual(state.expanded, [files[24].fileID])
+    XCTAssertEqual(state.expanded, [files[24].displayPath])
     state.selectFile(try XCTUnwrap(RepositoryRelativePath(rawValue: files[12].displayPath)))
-    XCTAssertEqual(state.expanded, [files[12].fileID])
+    XCTAssertEqual(state.expanded, [files[12].displayPath])
     state.restore(DiffRestoreHints(focusedTarget: DiffFocusedTargetAnchor(
       fileID: files[3].fileID, hunkID: nil, lineID: nil), selection: nil))
-    XCTAssertEqual(state.expanded, [files[3].fileID])
-    XCTAssertEqual(state.displayedFiles.map(\.fileID), [files[3].fileID])
+    XCTAssertEqual(state.expanded, [files[3].displayPath])
+    XCTAssertEqual(state.displayedPaths, [files[3].displayPath])
   }
 
   func testLargeDiffRefreshPreservesCollapsedSelectionUntilAnotherFileIsActivated() throws {
@@ -562,11 +549,11 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     try state.install(replacingFiles(makeDocument(generation: 2), files: files), identity: identity(generation: 2))
     XCTAssertTrue(state.expanded.isEmpty, "Refresh must preserve Collapse All in selected-file mode")
     try state.activate(files[4].fileID)
-    XCTAssertEqual(state.expanded, [files[4].fileID])
-    state.toggle(files[4])
+    XCTAssertEqual(state.expanded, [files[4].displayPath])
+    state.toggle(files[4].displayPath)
     try state.install(replacingFiles(makeDocument(generation: 3), files: files), identity: identity(generation: 3))
     XCTAssertTrue(state.expanded.isEmpty, "Refresh must preserve an individually collapsed selected header")
-    XCTAssertEqual(state.displayedFiles.map(\.fileID), [files[4].fileID])
+    XCTAssertEqual(state.displayedPaths, [files[4].displayPath])
   }
 
   func testFilterProjectionPreservesWhitespaceWhileTypingMultipleWords() throws {
@@ -588,7 +575,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     defer { state.release() }
     let files = ["z", "a", "m"].map { additionalFile(id: $0, unloaded: false) }
     try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
-    XCTAssertEqual(state.displayedFiles.map(\.displayPath), ["a.swift", "m.swift", "z.swift"])
+    XCTAssertEqual(state.displayedPaths, ["a.swift", "m.swift", "z.swift"])
     XCTAssertEqual(state.rows.map(\.path), ["a.swift", "m.swift", "z.swift"])
   }
 
@@ -599,7 +586,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     provider.revert = { _, _ in nil }
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in NativeChangesPaneSupport(context: context, provider: provider,
-        sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil }) })
+        sourceComments: [], canMutate: true, stageOrUnstageAll: { nil }) })
     defer { state.release() }
     let document = try makeDocument(stageActionID: DiffOpaqueActionID("stage-safe"))
     try state.install(document, identity: identity())
@@ -612,26 +599,57 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     XCTAssertTrue(state.canRevertFiles)
   }
 
-  func testEmptyStateDistinguishesLaneFromCleanRepository() throws {
+  func testEmptyStateDistinguishesUncommittedFromCleanRepository() throws {
     var context = supportContext(files: [GitChangedFile(path: "staged.swift", stagedState: .modified, unstagedState: .none)])
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
       supportProvider: { _ in NativeChangesPaneSupport(context: context, provider: .unavailable,
-        sourceComments: [], canMutate: false, stageOrUnstageAll: { _ in nil }) })
+        sourceComments: [], canMutate: false, stageOrUnstageAll: { nil }) })
     defer { state.release() }
     try state.install(replacingFiles(makeDocument(phase: .clean), files: []), identity: identity())
-    XCTAssertEqual(state.emptyStateTitle, "No unstaged changes")
-    context = supportContext(files: [GitChangedFile(path: "unstaged.swift")])
-    try state.install(replacingFiles(makeDocument(generation: 2, phase: .clean, mode: .staged), files: []), identity: identity(generation: 2))
-    XCTAssertEqual(state.emptyStateTitle, "No staged changes")
+    XCTAssertEqual(state.emptyStateTitle, "No uncommitted changes")
     context = supportContext(files: [])
-    try state.update(replacingFiles(makeDocument(generation: 2, phase: .clean, mode: .staged), files: []))
+    try state.update(replacingFiles(makeDocument(phase: .clean), files: []))
     XCTAssertEqual(state.emptyStateTitle, "Working tree is clean")
+  }
+
+  func testIgnoredFileDoesNotKeepStageAllOrRevertAfterEverythingIsStaged() throws {
+    let context = supportContext(files: [
+      GitChangedFile(path: "file.swift", stagedState: .modified, unstagedState: .none, bucket: .staged),
+      GitChangedFile(path: "build.log", status: .ignored, unstagedState: .ignored, bucket: .ignored)])
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.revert = { _, _ in nil }
+    let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
+      supportProvider: { _ in NativeChangesPaneSupport(context: context, provider: provider,
+        sourceComments: [], canMutate: true, stageOrUnstageAll: { nil }) })
+    defer { state.release() }
+    try state.install(makeDocument(), identity: identity())
+    XCTAssertEqual([state.stagesAll, state.canStageOrUnstageAll, state.canRevertFiles], [false, true, false])
+  }
+
+  func testPartiallyStagedPathIsOneRowWithStagedLaneFirst() throws {
+    let context = supportContext(files: [GitChangedFile(path: "file.swift", stagedState: .modified,
+      unstagedState: .modified, bucket: .partiallyStaged)])
+    let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(),
+      supportProvider: { _ in NativeChangesPaneSupport(context: context, provider: .unavailable,
+        sourceComments: [], canMutate: true, stageOrUnstageAll: { nil }) })
+    defer { state.release() }
+    let unstaged = try makeDocument().files[0]
+    let staged = DiffFile(fileID: "staged-file", displayPath: "file.swift", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 2, deletions: 1), language: "swift", isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: unstaged.hunks, fallback: nil, lane: .staged)
+    try state.install(replacingFiles(makeDocument(), files: [unstaged, staged]), identity: identity())
+    XCTAssertEqual(state.orderedPaths, ["file.swift"])
+    XCTAssertEqual(state.files(at: "file.swift").map(\.lane), [.staged, .unstaged])
+    XCTAssertEqual(state.rows.map(\.path), ["file.swift"])
+    XCTAssertEqual(state.statistics["file.swift"], DiffStats(additions: 3, deletions: 1))
+    state.toggleReviewed("file.swift")
+    XCTAssertEqual(state.reviewed["file.swift"], GitSidebarDiffState.reviewFingerprint([staged, unstaged]))
   }
 
   func testFailedFileRetriesOnlyOnExplicitRequestOrReopen() async throws {
     let recorder = NativeChangesIntentRecorder()
     let support = NativeChangesPaneSupport(context: supportContext(), provider: .unavailable,
-      sourceComments: [], canMutate: false, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: false, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
     defer { state.release() }
     let failed = DiffFile(fileID: "file", displayPath: "file.swift", oldDisplayPath: nil, status: .modified,
@@ -641,20 +659,20 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let document = replacingFiles(try makeDocument(), files: [failed])
     try state.install(document, identity: identity())
     try state.update(document)
-    state.requestFile(failed)
+    state.requestPath(failed.displayPath)
     await drain()
     var reads = await recorder.events.filter { if case .requestFileDiff = $0.intent { return true }; return false }
     XCTAssertTrue(reads.isEmpty, "Installing or updating a failure must not create a retry loop")
-    state.requestFile(failed, retry: true)
-    state.requestFile(failed, retry: true)
+    state.requestPath(failed.displayPath, retry: true)
+    state.requestPath(failed.displayPath, retry: true)
     await drain()
     reads = await recorder.events.filter { if case .requestFileDiff = $0.intent { return true }; return false }
     XCTAssertEqual(reads.count, 1, "Repeated explicit retry joins the current read")
-    state.toggle(failed)
-    state.toggle(failed)
+    state.toggle(failed.displayPath)
+    state.toggle(failed.displayPath)
     XCTAssertTrue(state.expanded.isEmpty)
     try state.update(document)
-    state.toggle(failed)
+    state.toggle(failed.displayPath)
     await drain()
     reads = await recorder.events.filter { if case .requestFileDiff = $0.intent { return true }; return false }
     XCTAssertEqual(reads.count, 2, "Reopening retries the last failed acquisition")
@@ -667,19 +685,19 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     try await handle.render(replacingFiles(makeDocument(), files: files), requestID: "request-1")
     let session = try XCTUnwrap(factory.session)
     try await handle.activateFile(files[4].fileID)
-    session.state.toggle(files[4])
-    XCTAssertEqual(session.state.displayedFiles.first?.fileID, files[4].fileID,
+    session.state.toggle(files[4].displayPath)
+    XCTAssertEqual(session.state.displayedPaths.first, files[4].displayPath,
       "Local selection stays visible before the rail intent roundtrip")
     try await handle.render(replacingFiles(makeDocument(generation: 2), files: files), requestID: "request-2")
     XCTAssertTrue(session.state.expanded.isEmpty)
-    XCTAssertEqual(session.state.displayedFiles.first?.fileID, files[4].fileID)
+    XCTAssertEqual(session.state.displayedPaths.first, files[4].displayPath)
     try await handle.activateFile(files[4].fileID)
     session.state.toggleAllExpanded()
     try await handle.render(replacingFiles(makeDocument(generation: 3), files: files), requestID: "request-3")
     XCTAssertTrue(session.state.expanded.isEmpty, "Collapse All must also clear restoration focus")
     try await session.restore(DiffRestoreHints(focusedTarget: DiffFocusedTargetAnchor(
       fileID: files[4].fileID, hunkID: "file-4-hunk", lineID: "file-4-line"), selection: nil))
-    XCTAssertEqual(session.state.expanded, [files[4].fileID], "Explicit line reveal still opens the target")
+    XCTAssertEqual(session.state.expanded, [files[4].displayPath], "Explicit line reveal still opens the target")
     await handle.release()
   }
 
@@ -753,7 +771,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     var support: NativeChangesPaneSupport?
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(), supportProvider: { _ in support })
     defer { state.release() }
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original.diff })
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in original.diff })
     provider.conflictFile = { _, _ in GitSidebarConflictPresentation(snapshot: original, canUndo: false) }
     let started = expectation(description: "first choice started")
     let finished = expectation(description: "second choice completed")
@@ -772,18 +790,18 @@ final class NativeChangesPaneSessionTests: XCTestCase {
           finished.fulfill()
           return GitSidebarConflictPresentation(snapshot: resolved, canUndo: true)
         }
-        support = NativeChangesPaneSupport(context: context, provider: fresh, sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+        support = NativeChangesPaneSupport(context: context, provider: fresh, sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
         try state.install(self.replacingFiles(self.makeDocument(generation: 2), files: [result.diff]), identity: self.identity(generation: 2))
         await state.prepareConflicts()
       }
       return GitSidebarConflictPresentation(snapshot: result, canUndo: true)
     }
-    support = NativeChangesPaneSupport(context: context, provider: provider, sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+    support = NativeChangesPaneSupport(context: context, provider: provider, sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     try state.install(replacingFiles(makeDocument(), files: [original.diff]), identity: identity())
     await state.prepareConflicts()
     XCTAssertNotNil(state.conflictPreview.conflicts["file.swift"])
-    XCTAssertTrue(state.canMarkReviewed(original.diff))
-    state.toggleReviewed(original.diff)
+    XCTAssertTrue(state.canMarkReviewed(original.diff.displayPath))
+    state.toggleReviewed(original.diff.displayPath)
     XCTAssertTrue(state.reviewedPaths.contains("file.swift"))
     state.performConflict(.accept(regionID: original.document.regions[0].id, choice: .current), path: "file.swift")
     await fulfillment(of: [started], timeout: 2)
@@ -807,14 +825,14 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       var reads = 0
       let reading = expectation(description: "refresh reads conflict for \(count) files")
       var release: CheckedContinuation<GitSidebarConflictPresentation, Never>?
-      var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in resolved.diff })
+      var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in resolved.diff })
       provider.conflictFile = { _, _ in
         reads += 1
         if reads == 1 { return GitSidebarConflictPresentation(snapshot: resolved, canUndo: true) }
         return await withCheckedContinuation { release = $0; reading.fulfill() }
       }
       var support = NativeChangesPaneSupport(context: context, provider: provider,
-        sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+        sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
       let state = NativeChangesPaneState(paneID: "pane", intentConsumer: NativeChangesIntentRecorder(), supportProvider: { _ in support })
       try state.install(replacingFiles(makeDocument(), files: files), identity: identity())
       await state.prepareConflicts()
@@ -822,7 +840,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       let oldKey = state.conflictLoadKey
       context = supportContext(files: context.snapshot?.workingTree.changedFiles, generation: 2)
       support = NativeChangesPaneSupport(context: context, provider: provider,
-        sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+        sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
       try state.install(replacingFiles(makeDocument(generation: 2), files: files), identity: identity(generation: 2))
       XCTAssertNotEqual(state.conflictLoadKey, oldKey)
       let refresh = Task { await state.prepareConflicts() }
@@ -845,11 +863,11 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       GitChangedFile(path: "file.swift", status: .modified)])
     let started = expectation(description: "conflict choice running")
     var release: CheckedContinuation<GitSidebarConflictPresentation?, Never>?
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in document.files[0] })
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in document.files[0] })
     provider.conflictFile = { _, _ in GitSidebarConflictPresentation(snapshot: conflict, canUndo: false) }
     provider.conflictAction = { _, _, _ in await withCheckedContinuation { release = $0; started.fulfill() } }
     var support = NativeChangesPaneSupport(context: context, provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     let recorder = NativeChangesIntentRecorder()
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: recorder, supportProvider: { _ in support })
     try state.install(replacingFiles(document, files: document.files + [conflict.diff]), identity: identity())
@@ -858,7 +876,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     await fulfillment(of: [started], timeout: 2)
     XCTAssertTrue(state.conflictPreview.conflictBusy.contains("conflict.swift"))
     support = NativeChangesPaneSupport(context: context, provider: provider,
-      sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in nil })
+      sourceComments: [], canMutate: true, stageOrUnstageAll: { nil })
     try state.update(replacingFiles(document, files: document.files + [conflict.diff]))
     let row = try XCTUnwrap(state.rows.first { $0.path == "file.swift" })
     XCTAssertTrue(row.canStage)
@@ -937,24 +955,24 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       end: DiffLineAnchor(fileID: "file", lineID: "new", side: .new, offset: 3))
   }
 
-  private func makeDocument(generation: Int = 1, unloaded: Bool = false, phase: ChangesPaneProjectionPhase = .ready, result: DiffCommentMutationResult? = nil, mode: ChangesPaneDiffMode = .workingTree, selectedPath: String? = nil, filterText: String = "", stageActionID: DiffOpaqueActionID? = nil) throws -> DiffDocument {
+  private func makeDocument(generation: Int = 1, unloaded: Bool = false, phase: ChangesPaneProjectionPhase = .ready, result: DiffCommentMutationResult? = nil, selectedPath: String? = nil, filterText: String = "", stageActionID: DiffOpaqueActionID? = nil) throws -> DiffDocument {
     let file = DiffFile(fileID: "file", displayPath: "file.swift", oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 1, deletions: 0), language: "swift", isBinary: false, isGenerated: false,
       sizeClass: .renderable, sizeReasons: [], hunks: unloaded ? nil : [DiffHunk(hunkID: "hunk", header: "@@ -1 +1 @@",
         oldRange: DiffRange(start: 1, count: 0), newRange: DiffRange(start: 1, count: 1),
         lines: [DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: "new value")])],
-      fallback: nil, lane: mode == .staged ? .staged : .unstaged, loadState: unloaded ? .unloaded : nil)
+      fallback: nil, lane: .unstaged, loadState: unloaded ? .unloaded : nil)
     let summary = DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0)
     let rail = try DiffFileRailSnapshot(rows: [DiffFileRailRow(rowID: "row", path: RepositoryRelativePath(rawValue: "file.swift")!,
       status: .modified, stagedState: .unstaged, additions: 1, deletions: 0, isConflicted: false,
       isPending: false, contentState: .current, stageActionID: stageActionID, unstageActionID: nil)], filterText: filterText, selectedPath: selectedPath.flatMap(RepositoryRelativePath.init(rawValue:)))
     let projection = ChangesPaneProjection(protocolVersion: .current, paneContentID: "pane", repositoryID: "repo",
       repositoryDisplayLabel: "Repository", revision: 1, requestID: "request-\(generation)", documentID: "document", generation: generation,
-      sourceMode: mode, selectedRelativeFile: "file.swift", phase: phase, contentState: .current,
+      capturedSource: .uncommitted, selectedRelativeFile: "file.swift", phase: phase, contentState: .current,
       summary: summary, fileRail: rail, capabilities: ChangesPaneProjectionCapabilities(
-        availableSourceModes: [.workingTree, .staged], canRefresh: true, canRetry: false, canToggleFileRail: true),
+        canRefresh: true, canRetry: false, canToggleFileRail: true),
       pendingOperation: nil, failure: nil, restoreValues: [:], comments: [], commentMutationResult: result)
-    return DiffDocument(documentID: "document", sourceKey: "source-\(mode.rawValue)", generation: generation, files: [file], summary: summary,
+    return DiffDocument(documentID: "document", sourceKey: CapturedDiffSource.uncommittedDocumentSourceKey, generation: generation, files: [file], summary: summary,
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 4096), capabilities: DiffRendererCapabilities(
         navigation: true, copy: true, fileAction: true, discardHunk: true, commentChip: true), fileRail: rail, changesPane: projection)
   }

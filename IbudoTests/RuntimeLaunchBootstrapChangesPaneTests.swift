@@ -217,7 +217,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     let latest = try XCTUnwrap(harness.acquisitionRequests.last)
     let template = harness.snapshot(generation: 1, paths: ["One.swift"])
     harness.completeNext(with: GitChangesDiffSnapshot(
-      repoRoot: template.repoRoot, sourceMode: template.sourceMode, requestID: latest.requestID,
+      repoRoot: template.repoRoot, requestID: latest.requestID,
       statusIdentity: latest.statusIdentity, classification: template.classification,
       document: template.document, fileActionsByID: template.fileActionsByID))
     await model.automaticRefreshTask?.value

@@ -143,7 +143,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 7,
-      activeSourceMode: .staged
+      capturedSource: .uncommitted
     )
     let acquisition = GitRepositoryRefreshAcquisitionIdentity(
       repositoryID: GitRepositoryID(root: "/tmp/project"),
@@ -161,7 +161,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
     #expect(sidebar.workspaceID == WorkspaceID("workspace"))
     #expect(sidebar.terminalProviderGeneration == 9)
     #expect(changes.capturedRepositoryID == acquisition.repositoryID)
-    #expect(changes.activeSourceMode == .staged)
+    #expect(changes.capturedSourceIdentity == .uncommitted)
     #expect(demand.source == .changesPane(changes))
     #expect(acquisition.generation == 12)
   }
@@ -172,7 +172,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 1,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
 
     #expect(throws: GitRepositoryWatchContractError.repositoryMismatch) {

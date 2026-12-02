@@ -4,20 +4,21 @@ extension NativeChangesPaneState {
   struct ConflictLoadKey: Equatable {
     let revision: GitSidebarDiffRevision?
     let requestID: String?
-    let mode: DiffLaneIdentity
     let paths: [String]
     let canRead: Bool
     let isBusy: Bool
   }
 
   var conflictLoadKey: ConflictLoadKey {
-    ConflictLoadKey(revision: support.map { GitSidebarDiffRevision($0.context) }, requestID: identity?.requestID, mode: mode,
-      paths: displayedFiles.filter(isConflict).map(\.displayPath), canRead: canRead,
+    ConflictLoadKey(revision: support.map { GitSidebarDiffRevision($0.context) }, requestID: identity?.requestID,
+      paths: displayedPaths.filter { isConflict(path: $0) }, canRead: canRead,
       isBusy: !conflictPreview.conflictBusy.isEmpty)
   }
 
-  func isConflict(_ file: DiffFile) -> Bool {
-    rows.contains { $0.path == file.displayPath && $0.status == .conflicted }
+  func isConflict(_ file: DiffFile) -> Bool { isConflict(path: file.displayPath) }
+
+  func isConflict(path: String) -> Bool {
+    rows.contains { $0.path == path && $0.status == .conflicted }
   }
 
   // The queue outlives individual renderer generations. Resolve authority for each
@@ -28,9 +29,9 @@ extension NativeChangesPaneState {
       guard let self, self.canRead, let support = self.support, support.canMutate,
         let perform = support.provider.conflictAction else { throw CancellationError() }
       let result = try await perform(support.context, snapshot, action)
-      if let fingerprint = self.reviewed[self.mode]?[snapshot.path],
-        result.flatMap({ GitSidebarDiffState.reviewFingerprint($0.snapshot.diff) }) != fingerprint {
-        self.reviewed[self.mode]?[snapshot.path] = nil
+      if let fingerprint = self.reviewed[snapshot.path],
+        result.flatMap({ GitSidebarDiffState.reviewFingerprint([$0.snapshot.diff]) }) != fingerprint {
+        self.reviewed[snapshot.path] = nil
       }
       return result
     }
@@ -45,12 +46,12 @@ extension NativeChangesPaneState {
     guard conflictPreview.conflictBusy.isEmpty else { return }
     let key = conflictLoadKey
     await conflictPreview.reload(context: support.context, provider: conflictProvider,
-      mode: mode, loadStatistics: false, preservePresentationAcrossGenerations: true)
+      loadStatistics: false, preservePresentationAcrossGenerations: true)
     guard !Task.isCancelled, conflictLoadKey == key else { return }
     await conflictPreview.prepare(paths: key.paths, provider: conflictProvider, revalidate: true)
-    for (path, file) in conflictPreview.files {
-      if let fingerprint = reviewed[mode]?[path], GitSidebarDiffState.reviewFingerprint(file) != fingerprint {
-        reviewed[mode]?[path] = nil
+    for (path, laneFiles) in conflictPreview.files {
+      if let fingerprint = reviewed[path], GitSidebarDiffState.reviewFingerprint(laneFiles) != fingerprint {
+        reviewed[path] = nil
       }
     }
   }
@@ -63,8 +64,8 @@ extension NativeChangesPaneState {
   func retryConflict(_ path: String) {
     guard canRead else { return }
     if conflictPreview.expanded.contains(path) {
-      conflictPreview.toggle(path, fileCount: document?.files.count ?? 0, provider: conflictProvider)
+      conflictPreview.toggle(path, fileCount: orderedPaths.count, provider: conflictProvider)
     }
-    conflictPreview.toggle(path, fileCount: document?.files.count ?? 0, provider: conflictProvider)
+    conflictPreview.toggle(path, fileCount: orderedPaths.count, provider: conflictProvider)
   }
 }

@@ -36,7 +36,7 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
       end: DiffLineAnchor(fileID: "file", lineID: "line", side: .new, offset: 5))
     let comment = try XCTUnwrap(source.comment(anchor: anchor, text: "Keep context"))
     var reads = 0
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in file })
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in file })
     provider.contextFile = { _, _, _, _ in reads += 1; return file }
     provider.commentSession = { context, file, count in
       GitSidebarCommentSession(source: GitSidebarCommentSource(context: context, file: file,
@@ -81,14 +81,14 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
     var bulk = false
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: DisabledDiffRendererIntentConsumer(),
       supportProvider: { _ in NativeChangesPaneSupport(context: context, provider: provider, sourceComments: [],
-        canMutate: true, pendingFilePaths: paths, isBulkOperationPending: bulk, stageOrUnstageAll: { _ in nil }) })
+        canMutate: true, pendingFilePaths: paths, isBulkOperationPending: bulk, stageOrUnstageAll: { nil }) })
     defer { state.release() }
     let document = try reviewDocument(file)
     try state.install(document, identity: identity(1))
     XCTAssertTrue(state.canStageOrUnstageAll)
     XCTAssertTrue(state.canRevertFiles)
     state.toggleAllExpanded()
-    XCTAssertEqual(state.pendingScrollTarget, file.fileID)
+    XCTAssertEqual(state.pendingScrollTarget, file.displayPath)
     XCTAssertEqual(state.activation, 1)
     for (pending, pendingBulk, checkbox) in [(Set(["other.swift"]), false, true),
       (Set([file.displayPath]), false, false), (Set<String>(), true, false)] {
@@ -112,7 +112,7 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
       requestID: GitRequestID("request-1"), contextGeneration: 1)
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: DisabledDiffRendererIntentConsumer(),
       supportProvider: { _ in NativeChangesPaneSupport(context: context, provider: .unavailable, sourceComments: [],
-        canMutate: true, stageOrUnstageAll: { _ in nil }) })
+        canMutate: true, stageOrUnstageAll: { nil }) })
     defer { state.release() }
     try state.install(reviewDocument(file), identity: identity(1))
     XCTAssertFalse(state.canStageOrUnstageAll)
@@ -129,8 +129,8 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
       requestID: GitRequestID("request-1"), contextGeneration: 1)
     var publish: ((DiffFile) throws -> Void)?
     let support = NativeChangesPaneSupport(context: context,
-      provider: GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in fresh }),
-      sourceComments: [], canMutate: true, reviewFile: { _, _ in try publish?(fresh); return fresh }, stageOrUnstageAll: { _ in nil })
+      provider: GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in fresh }),
+      sourceComments: [], canMutate: true, reviewFile: { _ in try publish?(fresh); return [fresh] }, stageOrUnstageAll: { nil })
     let state = NativeChangesPaneState(paneID: "pane", intentConsumer: DisabledDiffRendererIntentConsumer(), supportProvider: { _ in support })
     defer { state.release() }
     try state.install(reviewDocument(old), identity: identity(1))
@@ -152,9 +152,9 @@ final class NativeChangesPaneInteractionTests: XCTestCase {
     try state.install(reviewDocument(unloaded), identity: identity(1))
     try state.activate(unloaded.fileID)
     XCTAssertNil(state.revealReadyTarget)
-    XCTAssertEqual(state.pendingScrollTarget, unloaded.fileID)
+    XCTAssertEqual(state.pendingScrollTarget, unloaded.displayPath)
     try state.update(reviewDocument(loaded))
-    XCTAssertEqual(state.revealReadyTarget, loaded.fileID)
+    XCTAssertEqual(state.revealReadyTarget, loaded.displayPath)
   }
 
   private func reviewFile(_ text: String) -> DiffFile {

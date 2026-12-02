@@ -11,15 +11,17 @@ public struct NativeChangesPaneSupport {
   public let canMutate: Bool
   public let pendingFilePaths: Set<String>
   public let isBulkOperationPending: Bool
-  public let reviewFile: (@MainActor (RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile)?
-  public let stageOrUnstageAll: @MainActor (DiffLaneIdentity) -> String?
+  /// Reads every lane of a path for the viewed fingerprint.
+  public let reviewFile: (@MainActor (RepositoryRelativePath) async throws -> [DiffFile])?
+  /// Stages everything while anything is unstaged; otherwise unstages everything.
+  public let stageOrUnstageAll: @MainActor () -> String?
 
   public init(context: GitFocusedRepoContext, provider: GitSidebarDiffProvider,
     sourceComments: [ComposerSourceComment], canMutate: Bool, pendingFilePaths: Set<String> = [],
     isBulkOperationPending: Bool = false, sourceLabel: String? = nil,
     connectionLabel: String? = nil, connectionTooltip: String? = nil,
-    reviewFile: (@MainActor (RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile)? = nil,
-    stageOrUnstageAll: @escaping @MainActor (DiffLaneIdentity) -> String?) {
+    reviewFile: (@MainActor (RepositoryRelativePath) async throws -> [DiffFile])? = nil,
+    stageOrUnstageAll: @escaping @MainActor () -> String?) {
     self.context = context
     self.provider = provider
     self.sourceComments = sourceComments

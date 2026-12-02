@@ -11,7 +11,6 @@ struct GitPanelView: View {
   @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
   @State private var avatarContext: GitPanelAvatarIdentity?
   @State private var diffPreview = GitSidebarDiffState()
-  @State private var diffMode: DiffLaneIdentity = .unstaged
   @State private var showsFileTree = false
   @State private var hasShownHistory = false
   @State private var hasShownChanges = false
@@ -171,7 +170,7 @@ struct GitPanelView: View {
         if hasShownChanges || model.selectedTab == .changes {
           GitPanelNativeChangesList(
             model: model,
-            preview: diffPreview, mode: $diffMode, showsFileTree: $showsFileTree,
+            preview: diffPreview, showsFileTree: $showsFileTree,
             context: diffContext,
             provider: diffProvider,
             sourceComments: sourceComments,

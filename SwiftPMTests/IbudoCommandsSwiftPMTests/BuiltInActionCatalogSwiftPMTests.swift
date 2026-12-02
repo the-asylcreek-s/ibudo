@@ -72,8 +72,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     for actionID in [
       "git.changes.refresh",
       "git.changes.select_file",
-      "git.changes.mode_unstaged",
-      "git.changes.mode_staged",
+      "git.changes.scope_uncommitted",
       "git.changes.toggle_file_rail",
       "git.changes.stage_selected_file",
       "git.changes.unstage_selected_file",
@@ -312,7 +311,6 @@ struct BuiltInActionCatalogSwiftPMTests {
       openChanges.payloadSchema.fields,
       [
         "path": ActionPayloadField(.string, required: false),
-        "mode": ActionPayloadField(.string, required: false),
       ]
     )
     expectEqual(refresh.payloadSchema, .empty)

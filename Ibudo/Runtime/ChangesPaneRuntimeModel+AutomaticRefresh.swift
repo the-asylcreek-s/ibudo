@@ -17,8 +17,7 @@ extension ChangesPaneRuntimeModel {
       presentationState == .ready || presentationState == .clean || ((isExecutingQueuedManualRefresh || isPublishingNativeMutationRefresh) && presentationState == .pending),
       !dependencies.isExecutionStarting(context), commentDependencies.commentSourceIsCurrent(),
       let request = currentDiffRequest, let snapshot = baseSnapshot else { return false }
-    return snapshot.sourceMode == context.diffMode.gitChangesSourceMode
-      && snapshot.requestID == request.requestID
+    return snapshot.requestID == request.requestID
       && owns(generation: request.generation, requestID: request.requestID)
   }
 
@@ -163,7 +162,7 @@ extension ChangesPaneRuntimeModel {
       repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
       paneContentID: paneContentID, requestID: previousRequest.requestID,
       documentID: previousRequest.documentID, generation: generation,
-      sourceMode: context.diffMode.gitChangesSourceMode, workingTree: refresh.status.workingTree,
+      workingTree: refresh.status.workingTree,
       statusIdentity: GitChangesStatusIdentity(UUID().uuidString),
       pendingOperations: orderedPendingFileOperations)
     let bound = dependencies.bindRefreshExecution?(nil, refresh.executionReceipt) ?? dependencies
@@ -181,21 +180,22 @@ extension ChangesPaneRuntimeModel {
       let paths = Set(baseSnapshot?.document.files.filter { $0.loadState == nil }.map(\.displayPath) ?? [])
       let next = metadata.document.files.first {
         guard $0.loadState != nil, paths.contains($0.displayPath), let path = RepositoryRelativePath(rawValue: $0.displayPath) else { return false }
-        return hydrated[$0.displayPath] == nil
+        return hydrated[$0.fileID] == nil
           || requestIncludingCommentContext(request, path: path).contextLines > (hydratedContext[$0.displayPath] ?? 3)
       }
       guard let next, let path = RepositoryRelativePath(rawValue: next.displayPath) else { break }
       let acquisition = requestIncludingCommentContext(request, path: path)
-      let file = try await bound.acquireFileDiff(acquisition, path)
+      let acquired = try await bound.acquireFileDiff(acquisition, path)
       try Task.checkCancellation()
       guard owns(generation: request.generation, requestID: request.requestID) else { return }
-      hydrated[next.displayPath] = loadedFile(file, retaining: next)
+      let placeholders = metadata.document.files.filter { $0.displayPath == next.displayPath }
+      for file in loadedLaneFiles(acquired, retaining: placeholders) { hydrated[file.fileID] = file }
       hydratedContext[next.displayPath] = acquisition.contextLines
     }
     guard owns(generation: request.generation, requestID: request.requestID) else { return }
-    let files = metadata.document.files.map { hydrated[$0.displayPath] ?? $0 }
-    var rail = metadata.document.fileRail
-    for file in hydrated.values { rail = updatedFileRail(rail, with: file) }
+    let files = metadata.document.files.map { hydrated[$0.fileID] ?? $0 }
+    let rail = updatedFileRail(
+      metadata.document.fileRail, files: files, paths: Set(hydrated.values.map(\.displayPath)))
     let document = DiffDocument(
       documentID: metadata.document.documentID, sourceKey: metadata.document.sourceKey,
       generation: metadata.document.generation, files: files, summary: metadata.document.summary,
@@ -214,11 +214,11 @@ extension ChangesPaneRuntimeModel {
         repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         paneContentID: request.paneContentID, requestID: GitRequestID(UUID().uuidString),
         documentID: request.documentID, generation: request.generation,
-        sourceMode: request.sourceMode, workingTree: request.workingTree,
+        workingTree: request.workingTree,
         statusIdentity: request.statusIdentity, pendingOperations: request.pendingOperations)
       snapshot = GitChangesDiffSnapshot(
         repoRoot: snapshot.repoRoot, repositoryID: snapshot.repositoryID,
-        sourceMode: snapshot.sourceMode, requestID: request.requestID,
+        requestID: request.requestID,
         statusIdentity: snapshot.statusIdentity, classification: snapshot.classification,
         document: snapshot.document, fileActionsByID: snapshot.fileActionsByID)
       requestID = request.requestID

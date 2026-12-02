@@ -98,13 +98,12 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var projectionRevision = 0
   private var latestSelectionRevision = 0
   private var latestFilterRevision = 0
-  private var latestSourceModeRevision = 0
   private var latestVisibilityRevision = 0
   var pendingCapturedUserReadIntent: CapturedChangesUserReadIntent?
   let opaqueRepositoryID: String
 
   var isWorkingTreeSource: Bool {
-    if case .workingTree = context.capturedSource { return true }
+    if case .uncommitted = context.capturedSource { return true }
     return false
   }
 
@@ -141,10 +140,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       updated.repositoryID == capturedRepositoryID,
       updated.capturedSource.hasSameStableIdentity(as: context.capturedSource)
     else { return }
-    if updated.diffMode != context.diffMode {
-      selectMode(updated.diffMode)
-      return
-    }
     let fileRailChanged = updated.fileRailState != context.fileRailState
     var next = contextWithUpdatedCapturedDescriptor(from: updated)
     if updated.selectedFile != context.selectedFile {
@@ -279,14 +274,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       guard ownsPresentation(identity: identity), canRefresh else { return false }
       refresh()
       return true
-    case .selectChangesPaneSourceMode(let intent):
-      guard ownsPresentation(identity: identity) else { return false }
-      guard intent.revision == 0 || intent.revision > latestSourceModeRevision else {
-        return false
-      }
-      latestSourceModeRevision = max(latestSourceModeRevision, intent.revision)
-      selectMode(intent.mode)
-      return true
     case .setChangesPaneFileRailVisibility(let intent):
       guard ownsPresentation(identity: identity) else { return false }
       guard intent.revision == 0 || intent.revision > latestVisibilityRevision else {
@@ -322,7 +309,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     switch kind {
     case .refresh, .toggleFileRail:
       return true
-    case .selectUnstagedMode, .selectStagedMode:
+    case .showUncommitted:
       return isWorkingTreeSource
     case .selectFile:
       return currentSnapshot?.document.fileRail?.rows.isEmpty == false
@@ -452,7 +439,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
           requestID: refreshRequestID,
           documentID: "changes-document:\(paneContentID.rawValue)",
           generation: refreshGeneration,
-          sourceMode: context.diffMode.gitChangesSourceMode,
           workingTree: status.workingTree,
           statusIdentity: GitChangesStatusIdentity(refreshRequestID.rawValue),
           pendingOperations: orderedPendingFileOperations)
@@ -606,7 +592,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         result: result,
         paneID: paneContentID,
         repoRoot: capturedRepoRoot,
-        sourceMode: context.diffMode,
         requestID: requestID ?? self.requestID,
         documentID: documentID ?? lastSafeDocument?.documentID,
         generation: generation ?? self.generation,
@@ -700,7 +685,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   ) -> Bool {
     owns(generation: request.generation, requestID: request.requestID)
       && snapshot.repositoryID == capturedRepositoryID
-      && snapshot.sourceMode == request.sourceMode
       && snapshot.requestID == request.requestID
       && snapshot.document.documentID == request.documentID
       && snapshot.document.generation == request.generation
@@ -725,7 +709,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   func resetRendererIntentRevisions() {
     latestSelectionRevision = 0
     latestFilterRevision = 0
-    latestSourceModeRevision = 0
     latestVisibilityRevision = 0
   }
 
@@ -851,7 +834,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       fileRail: projectedRail)
     currentSnapshot = GitChangesDiffSnapshot(
       repoRoot: baseSnapshot.repoRoot, repositoryID: baseSnapshot.repositoryID,
-      sourceMode: baseSnapshot.sourceMode,
       requestID: baseSnapshot.requestID,
       statusIdentity: baseSnapshot.statusIdentity,
       classification: baseSnapshot.classification,
@@ -949,7 +931,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     actions: [DiffOpaqueActionID: GitChangesFileAction]
   ) -> GitChangesDiffSnapshot {
     GitChangesDiffSnapshot(
-      repoRoot: snapshot.repoRoot, repositoryID: snapshot.repositoryID, sourceMode: snapshot.sourceMode,
+      repoRoot: snapshot.repoRoot, repositoryID: snapshot.repositoryID,
       requestID: snapshot.requestID, statusIdentity: snapshot.statusIdentity,
       classification: snapshot.classification, document: document, fileActionsByID: actions)
   }

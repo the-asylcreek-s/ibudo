@@ -96,7 +96,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       .degraded)
   }
 
-  func testSharedRefreshUsesCurrentVisiblePaneReceiptsAndIndependentModes() async throws {
+  func testSharedRefreshUsesCurrentVisiblePaneReceipts() async throws {
     let recorder = SharedChangesPaneCompositionRecorder()
     let sessions = ChangesPaneCompositionSessionFactory()
     let coordinator = DiffRuntimeCoordinator(
@@ -110,24 +110,23 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
 
     _ = render(Self.request(paneID: "working", repoRoot: "/repos/one"))
-    _ = render(Self.request(paneID: "staged", repoRoot: "/repos/one", mode: .staged))
+    _ = render(Self.request(paneID: "staged", repoRoot: "/repos/one"))
     try await Self.waitUntil("two shared demands") { recorder.latestDemands.count == 2 }
     let initialReceipts = recorder.latestReceipts
     XCTAssertTrue(initialReceipts.allSatisfy { $0.paneAcquisitionGeneration > 0 })
-    XCTAssertEqual(Set(initialReceipts.map(\.activeSourceMode)), [.workingTree, .staged])
+    XCTAssertTrue(initialReceipts.allSatisfy { $0.capturedSourceIdentity == .uncommitted })
 
     recorder.publish(to: coordinator, receipts: initialReceipts)
     try await Self.waitUntil("two independent diff acquisitions") {
       recorder.acquisitionRequests.count == 2
     }
-    XCTAssertEqual(Set(recorder.acquisitionRequests.map(\.sourceMode)), [.workingTree, .staged])
     XCTAssertEqual(recorder.legacyStatusRefreshCount, 0)
 
     let acceptedStagedReceipt = try XCTUnwrap(
       initialReceipts.first { $0.paneContentID == PaneContentID("staged") })
     _ = render(
       Self.request(
-        paneID: "staged", repoRoot: "/repos/one", mode: .staged, isVisible: false))
+        paneID: "staged", repoRoot: "/repos/one", isVisible: false))
     try await Self.waitUntil("hidden pane demand removed") {
       recorder.latestReceipts.map(\.paneContentID) == [PaneContentID("working")]
     }
@@ -139,7 +138,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
 
     _ = render(
       Self.request(
-        paneID: "staged", repoRoot: "/repos/one", mode: .staged, isVisible: true))
+        paneID: "staged", repoRoot: "/repos/one", isVisible: true))
     // A revealed pane keeps its accepted snapshot and revalidates under the same receipt.
     try await Self.waitUntil("visible pane catch-up demand") {
       recorder.latestDemands.count == 2
@@ -154,7 +153,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       paneContentID: acceptedStagedReceipt.paneContentID,
       capturedRepositoryID: acceptedStagedReceipt.capturedRepositoryID,
       paneAcquisitionGeneration: acceptedStagedReceipt.paneAcquisitionGeneration - 1,
-      activeSourceMode: .staged)
+      capturedSource: .uncommitted)
     recorder.publish(to: coordinator, receipts: [staleStagedReceipt])
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(recorder.acquisitionRequests.count, 5)
@@ -325,7 +324,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     )
   }
 
-  func testProductionPathKeepsCapturedReposAcrossFocusSourcesAndShowsModeStates() async throws {
+  func testProductionPathKeepsCapturedReposAcrossFocusSourcesAndShowsStates() async throws {
     let recorder = ChangesPaneCompositionRecorder()
     let sessionFactory = ChangesPaneCompositionSessionFactory()
     let runtimeStore = DiffRendererRuntimeStore { paneID, provider in
@@ -339,19 +338,17 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       changesRuntimeDependencies: recorder.dependencies)
     let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
 
-    _ = render(Self.request(paneID: "repo-one", repoRoot: "/repos/one", mode: .workingTree))
+    _ = render(Self.request(paneID: "repo-one", repoRoot: "/repos/one"))
     _ = render(Self.request(paneID: "repo-two", repoRoot: "/repos/two"))
     _ = render(Self.request(paneID: "missing", repoRoot: "/repos/missing"))
     await recorder.waitForRequestCount(2)
-    try await Self.waitUntil("mode states") {
+    try await Self.waitUntil("presentation states") {
       coordinator.changesPresentationState(for: "repo-one") == .ready
         && coordinator.changesPresentationState(for: "repo-two") == .clean
         && coordinator.changesPresentationState(for: "missing") == .unavailable
     }
 
     XCTAssertEqual(recorder.requests.map(\.repoRoot).sorted(), ["/repos/one", "/repos/two"])
-    XCTAssertEqual(
-      recorder.requests.first { $0.repoRoot == "/repos/one" }?.sourceMode, .workingTree)
 
     for source in ["local-terminal", "ssh-terminal", "browser-pane", "git-sidebar"] {
       _ = render(
@@ -368,7 +365,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertEqual(sessionFactory.sessions.count, 3)
   }
 
-  func testModeAndRailIntentScheduleDurableContextWithoutLiveAuthority() async throws {
+  func testRailIntentSchedulesDurableContextWithoutLiveAuthority() async throws {
     let persistence = try SessionPersistenceCoordinatorTests.harness()
     persistence.scheduler.runScheduled()
     let existing = try XCTUnwrap(
@@ -398,14 +395,13 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       Self.request(paneID: pane.id, repoRoot: context.repoRoot))
     await recorder.waitForRequestCount(1)
 
-    coordinator.selectChangesPaneMode(.staged, for: pane.id)
     coordinator.toggleChangesPaneRail(for: pane.id)
 
-    XCTAssertGreaterThanOrEqual(persistence.scheduler.scheduleInvocationCount, 2)
+    XCTAssertGreaterThanOrEqual(persistence.scheduler.scheduleInvocationCount, 1)
     persistence.scheduler.runScheduled()
     let payloads = try persistence.sessionStore.currentSessionRows().paneTabs.map(\.payload)
       .joined()
-    XCTAssertTrue(payloads.contains("staged"))
+    XCTAssertTrue(payloads.contains("uncommitted"))
     XCTAssertTrue(payloads.contains("isVisible"))
     XCTAssertFalse(payloads.contains("stage-1"))
     XCTAssertFalse(payloads.contains("pendingOperation"))
@@ -487,7 +483,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
 
     XCTAssertEqual(projection.repositoryDisplayLabel, "one")
     XCTAssertFalse(projection.repositoryID.contains("/repos/one"))
-    XCTAssertEqual(projection.sourceMode, .workingTree)
+    XCTAssertEqual(projection.capturedSource, .uncommitted)
     XCTAssertEqual(projection.phase, .ready)
     XCTAssertEqual(
       sessions.sessions.first?.renderedDocuments
@@ -495,24 +491,13 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
         .last(where: { $0.fileRail != nil })?
         .fileRail?.isVisible,
       false)
-    XCTAssertEqual(
-      coordinator.consumeRendererIntent(
-        .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
-        identity: identity),
-      true)
-    // The fixture's only change is unstaged, so the staged projection is clean.
-    try await Self.waitUntil("staged web projection") {
-      let projection = sessions.sessions.first?.renderedDocuments.last?.changesPane
-      return projection?.phase == .clean && projection?.sourceMode == .staged
-    }
-    let updatedIdentity = try XCTUnwrap(sessions.sessions.first?.renderedIdentities.last)
+    let updatedIdentity = identity
     XCTAssertEqual(
       coordinator.consumeRendererIntent(
         .setChangesPaneFileRailVisibility(
           ChangesPaneFileRailVisibilityIntent(isVisible: true)),
         identity: updatedIdentity),
       true)
-    XCTAssertEqual(coordinator.changesContext(for: "repo-one")?.diffMode, .staged)
     XCTAssertEqual(
       coordinator.changesContext(for: "repo-one")?.fileRailState.isVisible, true)
 
@@ -652,7 +637,6 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     paneID: PaneContentID,
     repoRoot: String,
     sourcePaneContentID: PaneContentID = "terminal",
-    mode: ChangesPaneDiffMode = .workingTree,
     capturedSource: CapturedDiffSource? = nil,
     isVisible: Bool = true
   ) -> PaneContentRenderRequest {
@@ -661,7 +645,6 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab",
       sourcePaneContentID: sourcePaneContentID,
-      diffMode: mode,
       capturedSource: capturedSource)
     return PaneContentRenderRequest(
       paneContentID: paneID,
@@ -842,7 +825,6 @@ private final class ChangesPaneCompositionRecorder {
       fileRail: try! DiffFileRailSnapshot(rows: rows))
     return GitChangesDiffSnapshot(
       repoRoot: request.repoRoot,
-      sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: request.statusIdentity,
       classification: .complete,

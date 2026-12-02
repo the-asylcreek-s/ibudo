@@ -19,7 +19,7 @@ extension ChangesPaneRuntimeModel {
     let commentContext = ChangesPaneContext(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       sourceWorkspaceID: context.sourceWorkspaceID, sourceWorkspaceTabID: context.sourceWorkspaceTabID,
       sourcePaneContentID: context.sourcePaneContentID, openedFromPanelMode: context.openedFromPanelMode,
-      selectedFile: file.displayPath, diffMode: context.diffMode, displayMode: context.displayMode,
+      selectedFile: file.displayPath, displayMode: context.displayMode,
       capturedSource: context.capturedSource)
     let source = GitSidebarCommentSource(context: commentContext,
       document: sourceDocument, remoteTarget: commentDependencies.commentTarget(), contextLines: contextLines)

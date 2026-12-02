@@ -171,7 +171,7 @@ extension ChangesPaneRuntimeModel {
     guard let status = statusSnapshot, let requestID else { return nil }
     let request = GitChangesDiffRequest(repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
       paneContentID: paneContentID, requestID: requestID, documentID: action.documentID,
-      generation: generation, sourceMode: action.operation == .stage ? .workingTree : .staged,
+      generation: generation,
       workingTree: status.workingTree, statusIdentity: GitChangesStatusIdentity(requestID.rawValue),
       pendingOperations: orderedPendingFileOperations)
     let snapshot = try GitChangesDiffService().projectMetadata(request)

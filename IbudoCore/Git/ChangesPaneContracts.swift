@@ -1,17 +1,5 @@
 import Foundation
 
-public enum ChangesPaneDiffMode: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
-  case workingTree = "working_tree"
-  case staged
-
-  public var presentationLabel: String {
-    switch self {
-    case .workingTree: "Unstaged"
-    case .staged: "Staged"
-    }
-  }
-}
-
 public enum ChangesPaneDisplayMode: String, Sendable, Codable, Equatable, CaseIterable {
   case unified
 }
@@ -81,7 +69,6 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
   public let sourcePaneContentID: PaneContentID
   public let openedFromPanelMode: PanelModeID
   public let selectedFile: String?
-  public let diffMode: ChangesPaneDiffMode
   public let displayMode: ChangesPaneDisplayMode
   public let fileRailState: ChangesPaneFileRailState
   public let rendererRestoreState: ChangesPaneRendererRestoreState
@@ -95,7 +82,6 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     sourcePaneContentID: PaneContentID,
     openedFromPanelMode: PanelModeID = .git,
     selectedFile: String? = nil,
-    diffMode: ChangesPaneDiffMode = .workingTree,
     displayMode: ChangesPaneDisplayMode = .unified,
     fileRailState: ChangesPaneFileRailState = .default,
     rendererRestoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState(),
@@ -110,16 +96,10 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     self.sourcePaneContentID = sourcePaneContentID
     self.openedFromPanelMode = openedFromPanelMode
     self.selectedFile = selectedFile
-    let resolvedCapturedSource = capturedSource ?? .workingTree(diffMode)
-    if case .workingTree(let sourceMode) = resolvedCapturedSource {
-      self.diffMode = sourceMode
-    } else {
-      self.diffMode = diffMode
-    }
     self.displayMode = displayMode
     self.fileRailState = fileRailState
     self.rendererRestoreState = rendererRestoreState
-    self.capturedSource = resolvedCapturedSource
+    self.capturedSource = capturedSource ?? .uncommitted
   }
 
   public func hasSameStableIdentity(as other: ChangesPaneContext) -> Bool {
@@ -138,18 +118,10 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
       sourcePaneContentID: sourcePaneContentID,
       openedFromPanelMode: openedFromPanelMode,
       selectedFile: selectedFile,
-      diffMode: diffMode,
       displayMode: displayMode,
       fileRailState: fileRailState,
       rendererRestoreState: rendererRestoreState,
       capturedSource: capturedSource
-    )
-  }
-
-  public func replacingDiffMode(_ diffMode: ChangesPaneDiffMode) -> Self {
-    replacing(
-      diffMode: diffMode,
-      capturedSource: capturedSource.replacingWorkingTreeMode(diffMode)
     )
   }
 
@@ -168,7 +140,6 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
   }
 
   private func replacing(
-    diffMode: ChangesPaneDiffMode? = nil,
     fileRailState: ChangesPaneFileRailState? = nil,
     rendererRestoreState: ChangesPaneRendererRestoreState? = nil,
     capturedSource: CapturedDiffSource? = nil
@@ -181,7 +152,6 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
       sourcePaneContentID: sourcePaneContentID,
       openedFromPanelMode: openedFromPanelMode,
       selectedFile: selectedFile,
-      diffMode: diffMode ?? self.diffMode,
       displayMode: displayMode,
       fileRailState: fileRailState ?? self.fileRailState,
       rendererRestoreState: rendererRestoreState ?? self.rendererRestoreState,
@@ -197,7 +167,6 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     case sourcePaneContentID
     case openedFromPanelMode
     case selectedFile
-    case diffMode
     case displayMode
     case fileRailState
     case rendererRestoreState
@@ -205,8 +174,8 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
   }
 
   public init(from decoder: Decoder) throws {
+    // A pre-IBD-357 `diffMode` key (working_tree/staged) is ignored: both read as uncommitted.
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    let diffMode = try container.decode(ChangesPaneDiffMode.self, forKey: .diffMode)
     self.init(
       repoRoot: try container.decode(String.self, forKey: .repoRoot),
       repositoryID: try container.decodeIfPresent(GitRepositoryID.self, forKey: .repositoryID),
@@ -216,7 +185,6 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
       sourcePaneContentID: try container.decode(PaneContentID.self, forKey: .sourcePaneContentID),
       openedFromPanelMode: try container.decode(PanelModeID.self, forKey: .openedFromPanelMode),
       selectedFile: try container.decodeIfPresent(String.self, forKey: .selectedFile),
-      diffMode: diffMode,
       displayMode: try container.decode(ChangesPaneDisplayMode.self, forKey: .displayMode),
       fileRailState: try container.decodeIfPresent(
         ChangesPaneFileRailState.self, forKey: .fileRailState) ?? .default,
@@ -224,7 +192,27 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
         ChangesPaneRendererRestoreState.self, forKey: .rendererRestoreState),
       capturedSource: try container.decodeIfPresent(
         CapturedDiffSource.self, forKey: .capturedSource
-      ) ?? .workingTree(diffMode)
+      ) ?? .uncommitted
     )
   }
+}
+
+extension GitChangedFile {
+  /// The lanes this path shows in the Uncommitted scope, staged first.
+  /// A conflicted path shows once; its conflict view replaces lane diffs.
+  public var uncommittedLanes: [DiffLaneIdentity] {
+    guard status != .ignored, stagedState != .ignored, unstagedState != .ignored, bucket != .ignored
+    else { return [] }
+    if status == .conflicted || conflict != nil || stagedState == .conflicted
+      || unstagedState == .conflicted
+    {
+      return [.unstaged]
+    }
+    var lanes: [DiffLaneIdentity] = []
+    if stagedState != .none { lanes.append(.staged) }
+    if unstagedState != .none || status == .untracked { lanes.append(.unstaged) }
+    return lanes
+  }
+
+  public var isInUncommittedScope: Bool { !uncommittedLanes.isEmpty }
 }

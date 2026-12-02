@@ -195,7 +195,6 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
       sourcePaneContentID: context.sourcePaneContentID,
       openedFromPanelMode: context.openedFromPanelMode,
       selectedFile: context.selectedFile,
-      diffMode: context.diffMode,
       displayMode: context.displayMode,
       rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "file-1"])
     )

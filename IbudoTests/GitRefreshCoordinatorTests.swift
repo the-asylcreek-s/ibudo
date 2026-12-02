@@ -747,7 +747,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
       paneContentID: "changes",
       capturedRepositoryID: repositoryID,
       paneAcquisitionGeneration: generation,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
     return try GitRepositoryDemand(
       id: GitRepositoryDemandID("changes:changes"),

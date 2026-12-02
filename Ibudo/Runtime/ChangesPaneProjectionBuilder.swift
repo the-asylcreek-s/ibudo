@@ -57,15 +57,13 @@ enum ChangesPaneProjectionBuilder {
       requestID: requestID.rawValue,
       documentID: document.documentID,
       generation: document.generation,
-      sourceMode: context.diffMode,
+      capturedSource: context.capturedSource,
       selectedRelativeFile: context.selectedFile,
       phase: phase.projectionPhase,
       contentState: contentState,
       summary: document.summary,
       fileRail: document.fileRail,
       capabilities: ChangesPaneProjectionCapabilities(
-        availableSourceModes: isWorkingTree(context.capturedSource)
-          ? ChangesPaneDiffMode.allCases : [],
         canRefresh: canRefresh,
         canRetry: canRetry,
         canToggleFileRail: true),
@@ -92,11 +90,6 @@ enum ChangesPaneProjectionBuilder {
         commentChip: document.capabilities.commentChip && [.ready, .pending, .refreshing].contains(phase) && commentSourceIsCurrent),
       fileRail: document.fileRail,
       changesPane: projection)
-  }
-
-  private static func isWorkingTree(_ source: CapturedDiffSource) -> Bool {
-    if case .workingTree = source { return true }
-    return false
   }
 }
 

@@ -198,23 +198,8 @@ public struct GitChangesPaneRefreshReceipt: Sendable, Equatable, Hashable {
   public let paneContentID: PaneContentID
   public let capturedRepositoryID: GitRepositoryID
   public let paneAcquisitionGeneration: Int
-  public let activeSourceMode: ChangesPaneDiffMode
   public let capturedSourceIdentity: CapturedDiffSourceIdentity
   public let acceptedSlices: Set<GitRepositoryRefreshSlice>
-
-  public init(
-    paneContentID: PaneContentID,
-    capturedRepositoryID: GitRepositoryID,
-    paneAcquisitionGeneration: Int,
-    activeSourceMode: ChangesPaneDiffMode
-  ) {
-    self.paneContentID = paneContentID
-    self.capturedRepositoryID = capturedRepositoryID
-    self.paneAcquisitionGeneration = paneAcquisitionGeneration
-    self.activeSourceMode = activeSourceMode
-    capturedSourceIdentity = .workingTree(activeSourceMode)
-    acceptedSlices = [.workingTree]
-  }
 
   public init(
     paneContentID: PaneContentID,
@@ -228,11 +213,6 @@ public struct GitChangesPaneRefreshReceipt: Sendable, Equatable, Hashable {
     self.paneAcquisitionGeneration = paneAcquisitionGeneration
     capturedSourceIdentity = capturedSource.acquisitionIdentity
     self.acceptedSlices = acceptedSlices ?? capturedSource.requiredRefreshSlices
-    if case .workingTree(let mode) = capturedSource {
-      activeSourceMode = mode
-    } else {
-      activeSourceMode = .workingTree
-    }
   }
 }
 

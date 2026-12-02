@@ -17,8 +17,8 @@ struct NativeChangesPaneView: View {
     VStack(spacing: 0) {
       if let document = state.document {
         toolbar(document)
-        if document.files.count > GitSidebarDiffState.multiFileLimit {
-          GitSidebarLargeDiffToolbar(files: state.rows, selectedPath: state.displayedFiles.first?.displayPath,
+        if state.orderedPaths.count > GitSidebarDiffState.multiFileLimit {
+          GitSidebarLargeDiffToolbar(files: state.rows, selectedPath: state.displayedPaths.first,
             isEnabled: state.isVisible, select: state.selectPath)
         }
         HSplitView {
@@ -26,7 +26,7 @@ struct NativeChangesPaneView: View {
             .frame(minWidth: 120, maxWidth: .infinity)
           if state.railVisible, document.fileRail != nil {
             GitSidebarFileNavigator(rows: state.rows,
-              selectedPath: document.files.count > GitSidebarDiffState.multiFileLimit ? state.displayedFiles.first?.displayPath : document.fileRail?.selectedPath?.rawValue,
+              selectedPath: state.orderedPaths.count > GitSidebarDiffState.multiFileLimit ? state.displayedPaths.first : document.fileRail?.selectedPath?.rawValue,
               statistics: state.statistics, reviewedPaths: state.reviewedPaths, isEnabled: state.isVisible,
               select: state.selectPath,
               filterBinding: Binding(get: { state.filterText }, set: state.changeFilter))
@@ -62,29 +62,32 @@ struct NativeChangesPaneView: View {
   }
 
   private func toolbar(_ document: DiffDocument) -> some View {
-    GitSidebarDiffToolbar(mode: Binding(get: { state.mode }, set: { state.selectMode($0 == .staged ? .staged : .workingTree) }),
-      unstagedCount: state.count(for: .unstaged), stagedCount: state.count(for: .staged),
+    GitSidebarDiffToolbar(uncommittedCount: state.rows.count,
       showsFileTree: state.railVisible, hasExpandedFiles: !state.expanded.isEmpty,
       isEnabled: state.isVisible, canRefresh: document.changesPane?.capabilities.canRefresh == true,
       hasFiles: !document.files.isEmpty, refresh: { state.send(.refreshChangesPane) },
       toggleExpansion: state.toggleAllExpanded, toggleFileTree: state.toggleRail,
-      showsRevert: supportsWorkingTree && state.mode == .unstaged,
-      canRevert: canRevert && state.canStageOrUnstageAll, revertAll: { requestRevert() },
+      showsRevert: supportsWorkingTree && hasUnstagedChanges,
+      canRevert: canRevert, revertAll: { requestRevert() },
       canToggleViewed: !state.isMarkingAllReviewed && !document.files.isEmpty && state.support != nil,
       hasViewedFiles: !state.reviewedPaths.isEmpty, toggleViewed: state.toggleAllReviewed,
-      canStageOrUnstageAll: state.canStageOrUnstageAll,
-      stageOrUnstageAll: { actionFailure = state.support?.stageOrUnstageAll(state.mode) },
+      stagesAll: state.stagesAll, canStageOrUnstageAll: state.canStageOrUnstageAll,
+      stageOrUnstageAll: { actionFailure = state.support?.stageOrUnstageAll() },
       canSelectMode: supportsWorkingTree,
       sourceLabel: supportsWorkingTree ? nil : state.presentationSupport?.sourceLabel ?? "Changes",
       connectionLabel: state.connectionMetadata?.label ?? state.presentationSupport?.connectionLabel,
       connectionTooltip: state.connectionMetadata?.tooltip ?? state.presentationSupport?.connectionTooltip)
   }
 
-  private var supportsWorkingTree: Bool { state.document?.changesPane?.capabilities.availableSourceModes.count ?? 0 > 1 }
+  private var supportsWorkingTree: Bool { state.isUncommittedSource }
+  private var hasUnstagedChanges: Bool { state.support?.context.snapshot?.workingTree.hasUnstagedChanges == true }
+  private func changedFile(_ path: String) -> GitChangedFile? {
+    state.support?.context.snapshot?.workingTree.changedFiles.first { $0.path == path }
+  }
   private var canRevert: Bool { state.canRevertFiles }
 
   private func requestRevert(path: String? = nil) {
-    guard canRevert, path != nil || state.canStageOrUnstageAll, let support = state.support else { return }
+    guard canRevert, let support = state.support else { return }
     let files = support.context.snapshot?.workingTree.changedFiles.filter {
       $0.status != .ignored && $0.bucket != .ignored && $0.hasUnstagedChanges && (path == nil || $0.path == path)
     } ?? []
@@ -111,16 +114,18 @@ struct NativeChangesPaneView: View {
               }.modifier(GitPanelActionCursor()).disabled(!state.canRead)
             }.font(AppChromeStyle.bodyFont(size: 10)).padding(10)
           }
-          ForEach(state.displayedFiles, id: \.fileID) { file in
+          ForEach(state.displayedPaths, id: \.self) { path in
             GitSidebarFileSection { pinned in
-              if let row = state.rows.first(where: { $0.path == file.displayPath }) {
-                header(file, row: row, isPinned: pinned)
+              if let row = state.rows.first(where: { $0.path == path }) {
+                header(path, row: row, isPinned: pinned)
               }
             } content: {
-              if state.expanded.contains(file.fileID) {
-                NativeChangesFileView(state: state, file: file, width: width)
+              if state.expanded.contains(path) {
+                ForEach(state.files(at: path), id: \.fileID) { file in
+                  NativeChangesFileView(state: state, file: file, width: width)
+                }
               }
-            }.id(file.fileID)
+            }.id(path)
           }
         }
       }
@@ -138,20 +143,21 @@ struct NativeChangesPaneView: View {
     state.pendingScrollTarget = nil
   }
 
-  private func header(_ file: DiffFile, row: GitPanelChangeRow, isPinned: Bool) -> some View {
-    GitSidebarFileHeader(row: row, stats: state.statistics[file.displayPath],
-      isExpanded: state.expanded.contains(file.fileID), isReviewed: state.reviewedPaths.contains(file.displayPath),
-      canMarkReviewed: state.canMarkReviewed(file), isReviewBusy: state.isMarkingAllReviewed,
-      toggleReviewed: { state.toggleReviewed(file) }, showsRevert: supportsWorkingTree && state.mode == .unstaged,
-      canRevert: canRevert && state.support?.context.snapshot?.workingTree.changedFiles.first { $0.path == file.displayPath }?.canDiscardChanges == true,
-      revert: { requestRevert(path: file.displayPath) }, isEnabled: state.isVisible,
+  private func header(_ path: String, row: GitPanelChangeRow, isPinned: Bool) -> some View {
+    GitSidebarFileHeader(row: row, stats: state.statistics[path],
+      isExpanded: state.expanded.contains(path), isReviewed: state.reviewedPaths.contains(path),
+      canMarkReviewed: state.canMarkReviewed(path), isReviewBusy: state.isMarkingAllReviewed,
+      toggleReviewed: { state.toggleReviewed(path) },
+      showsRevert: supportsWorkingTree && changedFile(path)?.hasUnstagedChanges == true,
+      canRevert: canRevert && changedFile(path)?.canDiscardChanges == true,
+      revert: { requestRevert(path: path) }, isEnabled: state.isVisible,
       checkboxAction: state.checkboxAction(for: row),
       conflict: state.conflictPreview.conflicts[row.path],
       isConflictBusy: state.conflictPreview.conflictBusy.contains(row.path) || state.support?.canMutate != true,
       performConflict: { state.performConflict($0, path: row.path) }, expand: {
-        let collapsing = state.expanded.contains(file.fileID)
-        state.toggle(file)
-        if collapsing && isPinned { state.pendingScrollTarget = file.fileID; state.activation += 1 }
+        let collapsing = state.expanded.contains(path)
+        state.toggle(path)
+        if collapsing && isPinned { state.pendingScrollTarget = path; state.activation += 1 }
       }, context: state.support?.context, provider: state.support?.provider ?? .unavailable)
   }
 

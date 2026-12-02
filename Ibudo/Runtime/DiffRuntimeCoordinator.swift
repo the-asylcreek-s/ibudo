@@ -353,9 +353,6 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     guard changesModels[paneID] == nil else { return }
     pendingCapturedUserReadIntents[paneID] = intent
   }
-  func selectChangesPaneMode(_ mode: ChangesPaneDiffMode, for paneID: PaneContentID) {
-    changesModels[paneID]?.selectMode(mode)
-  }
   func toggleChangesPaneRail(for paneID: PaneContentID) { changesModels[paneID]?.toggleFileRail() }
   func revealComposerComment(_ comment: ComposerSourceComment, for paneID: PaneContentID) {
     guard let model = changesModels[paneID] else {
@@ -368,13 +365,11 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     model.revealComposerComment(comment)
   }
 
-  func activateChangesFile(_ path: String, for paneID: PaneContentID, mode: ChangesPaneDiffMode? = nil) {
+  func activateChangesFile(_ path: String, for paneID: PaneContentID) {
     guard let model = changesModels[paneID] else {
       pendingChangesFileActivations[paneID, default: []].append(path)
       return
     }
-    // A live model persists its own context on activation, so it must take the lane first.
-    if let mode { model.selectMode(mode) }
     model.activateFile(path)
   }
 
@@ -392,8 +387,8 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       succeeded = true
     case .selectFile(let path):
       succeeded = model.selectFile(path, origin: .native)
-    case .selectMode(let mode):
-      model.selectMode(mode)
+    case .showUncommitted:
+      // Uncommitted is the only working-tree scope; captured commit and stash panes keep their source.
       succeeded = true
     case .toggleFileRail:
       model.toggleFileRail()

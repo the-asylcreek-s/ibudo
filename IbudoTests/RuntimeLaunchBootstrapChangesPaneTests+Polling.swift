@@ -85,7 +85,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertEqual(model.requestID, model.currentDiffRequest?.requestID)
   }
 
-  func testPollingFailureRetainsLoadedContentAndModeChangeDiscardsLateBackgroundResult() async throws {
+  func testPollingFailureRetainsLoadedContent() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo", sharedRefresh: true)
     defer { model.cancel(); harness.cancelAll() }
@@ -106,18 +106,6 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertTrue(model.canRefresh)
     XCTAssertFalse(model.canRetry)
     XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_changes_revalidation_failed")
-    try sendWatcherRefresh(model, harness: harness)
-    await harness.waitForAcquisitionCount(3)
-    model.selectMode(.staged)
-    model.prepareSharedAcquisition()
-    XCTAssertNil(model.automaticRefreshTask)
-    harness.completeNext(with: harness.snapshot(generation: 1, paths: ["Wrong.swift"]))
-    for _ in 0..<100 { await Task.yield() }
-    XCTAssertEqual(model.context.diffMode, .staged)
-    XCTAssertTrue(model.lastSafeDocument?.files.isEmpty == true)
-    XCTAssertEqual(model.presentationState, .clean)
-    XCTAssertEqual(model.currentDiffRequest?.sourceMode, .staged)
-    XCTAssertEqual(model.currentDiffRequest?.requestID, model.requestID)
   }
 
   func testPollingRecoversAfterRendererFailure() async throws {
@@ -144,7 +132,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     // The harness snapshot factory normally selects the first request of a generation.
     let template = harness.snapshot(generation: 1, paths: ["One.swift"], loadState: .unloaded)
     harness.completeNext(with: GitChangesDiffSnapshot(
-      repoRoot: template.repoRoot, sourceMode: template.sourceMode,
+      repoRoot: template.repoRoot, 
       requestID: try XCTUnwrap(model.currentDiffRequest?.requestID),
       statusIdentity: template.statusIdentity, classification: template.classification,
       document: template.document, fileActionsByID: template.fileActionsByID))

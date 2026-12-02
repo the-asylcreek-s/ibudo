@@ -9,7 +9,7 @@ extension ChangesPaneRuntimeModel {
     let sourceKind: String
     let sourceIdentity: String
     switch context.capturedSource {
-    case .workingTree:
+    case .uncommitted:
       return nil
     case .commit(let objectID):
       actionID = "git.open_commit_diff"
@@ -47,7 +47,6 @@ extension ChangesPaneRuntimeModel {
       sourcePaneContentID: context.sourcePaneContentID,
       openedFromPanelMode: context.openedFromPanelMode,
       selectedFile: context.selectedFile,
-      diffMode: context.diffMode,
       displayMode: context.displayMode,
       fileRailState: context.fileRailState,
       rendererRestoreState: context.rendererRestoreState,
@@ -270,7 +269,7 @@ extension ChangesPaneRuntimeModel {
 
   private var capturedDiffSource: GitCapturedDiffSource? {
     switch context.capturedSource {
-    case .workingTree:
+    case .uncommitted:
       nil
     case .commit(let objectID):
       .commit(objectID: objectID)
@@ -297,7 +296,6 @@ extension ChangesPaneRuntimeModel {
   ) -> GitChangesDiffSnapshot {
     GitChangesDiffSnapshot(
       repoRoot: snapshot.repoRoot, repositoryID: snapshot.repositoryID,
-      sourceMode: context.diffMode.gitChangesSourceMode,
       requestID: snapshot.requestID,
       statusIdentity: GitChangesStatusIdentity(snapshot.requestID.rawValue),
       classification: .complete,

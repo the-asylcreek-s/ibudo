@@ -39,7 +39,6 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
   let result: ChangesPaneRuntimeDiagnosticResult
   let paneID: String
   let repositoryIdentity: String
-  let sourceMode: ChangesPaneDiffMode
   let requestID: String?
   let documentID: String?
   let generation: Int
@@ -52,7 +51,6 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
     result: ChangesPaneRuntimeDiagnosticResult,
     paneID: PaneContentID,
     repoRoot: String,
-    sourceMode: ChangesPaneDiffMode,
     requestID: GitRequestID?,
     documentID: String?,
     generation: Int,
@@ -64,7 +62,6 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
     self.result = result
     self.paneID = paneID.rawValue
     repositoryIdentity = Self.repositoryIdentity(for: repoRoot)
-    self.sourceMode = sourceMode
     self.requestID = requestID?.rawValue
     self.documentID = documentID
     self.generation = generation
@@ -75,7 +72,7 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
 
   var description: String {
     [
-      phase.rawValue, result.rawValue, paneID, repositoryIdentity, sourceMode.rawValue,
+      phase.rawValue, result.rawValue, paneID, repositoryIdentity,
       requestID ?? "", documentID ?? "", String(generation), operationFamily?.rawValue ?? "",
       diagnosticCode ?? "",
     ].joined(separator: "|")

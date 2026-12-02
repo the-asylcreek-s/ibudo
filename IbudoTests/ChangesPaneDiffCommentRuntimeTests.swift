@@ -185,7 +185,7 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     if requestBeforeRenderAcknowledgement { session.suspendNextRender() }
     fixture.harness.completeNext(
       with: GitChangesDiffSnapshot(
-        repoRoot: refreshed.repoRoot, sourceMode: refreshed.sourceMode,
+        repoRoot: refreshed.repoRoot, 
         requestID: refreshed.requestID,
         statusIdentity: refreshed.statusIdentity, classification: refreshed.classification,
         document: document, fileActionsByID: [:]))
@@ -299,7 +299,7 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
       fixture.store.tabs.first?.paneContents.first(where: { $0.id == revealed.first }))
     XCTAssertEqual(pane.changesContext?.repoRoot, "/captured/repo")
     XCTAssertEqual(pane.changesContext?.selectedFile, "One.swift")
-    XCTAssertEqual(pane.changesContext?.capturedSource, .workingTree(.workingTree))
+    XCTAssertEqual(pane.changesContext?.capturedSource, .uncommitted)
     XCTAssertFalse(
       openComposerDiffComment(
         commentID: comment.id, tabID: WorkspaceTabID("other"), store: fixture.store,
@@ -362,7 +362,7 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     let tabID = fixture.store.selectedTabID
     let objectID = try GitObjectID(String(repeating: "a", count: 40))
     let sources: [CapturedDiffSource] = [
-      .workingTree(.staged), .commit(objectID: objectID),
+      .uncommitted, .commit(objectID: objectID),
       .stash(ref: "stash@{0}", objectID: objectID),
     ]
     for (index, source) in sources.enumerated() {
@@ -602,7 +602,7 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(support.context.repositoryID, fixture.model.context.repositoryID)
     XCTAssertEqual(support.context.sourcePaneContentID, fixture.model.paneContentID)
     XCTAssertFalse(support.canMutate)
-    XCTAssertNotNil(support.stageOrUnstageAll(.unstaged))
+    XCTAssertNotNil(support.stageOrUnstageAll())
     XCTAssertTrue(fixture.model.pendingFileOperations.isEmpty)
     let wrong = DiffRendererIdentity(requestID: fixture.identity.requestID, paneID: "other",
       documentID: fixture.identity.documentID, generation: fixture.identity.generation)
@@ -639,7 +639,7 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
       fileRail: original.fileRail)
     harness.completeNext(
       with: GitChangesDiffSnapshot(
-        repoRoot: snapshot.repoRoot, sourceMode: snapshot.sourceMode, requestID: snapshot.requestID,
+        repoRoot: snapshot.repoRoot, requestID: snapshot.requestID,
         statusIdentity: snapshot.statusIdentity, classification: snapshot.classification,
         document: document, fileActionsByID: [:]))
     await harness.waitUntil { model.presentationState == .ready }

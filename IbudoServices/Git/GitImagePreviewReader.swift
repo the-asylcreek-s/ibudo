@@ -24,21 +24,23 @@ public struct GitImagePreviewReader: Sendable {
   }
 
   /// Unstaged rows show the worktree and staged rows the index. A deletion shows the version it removes.
-  static func source(for status: GitChangedFile, mode: GitChangesDiffSourceMode) -> Source {
+  static func source(for status: GitChangedFile, lane: DiffLaneIdentity) -> Source {
     // An explicit stage keeps a path like `0:a.png` from being read as stage 0 of `a.png`.
     let index = Source.object(":0:" + status.path)
-    switch mode {
-    case .workingTree:
+    switch lane {
+    case .unstaged:
       return status.unstagedState == .deleted ? index : .worktree
     case .staged:
       return status.stagedState == .deleted ? .object("HEAD:" + status.path) : index
     }
   }
 
-  public func read(_ request: GitChangesDiffRequest, path: RepositoryRelativePath) async throws -> Data {
+  public func read(
+    _ request: GitChangesDiffRequest, path: RepositoryRelativePath, lane: DiffLaneIdentity
+  ) async throws -> Data {
     guard let status = request.workingTree.changedFiles.first(where: { $0.path == path.rawValue })
     else { throw GitChangesDiffError.invalidFileRail }
-    switch Self.source(for: status, mode: request.sourceMode) {
+    switch Self.source(for: status, lane: lane) {
     case .worktree: return try await readWorktree(request.repositoryID, path: path.rawValue)
     case .object(let object): return try await readObject(object, request: request)
     }

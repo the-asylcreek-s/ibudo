@@ -486,7 +486,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertEqual(changesContext["sourcePaneContentID"] as? String, "pane-terminal")
     XCTAssertEqual(changesContext["openedFromPanelMode"] as? String, "git")
     XCTAssertEqual(changesContext["selectedFile"] as? String, "Sources/App.swift")
-    XCTAssertEqual(changesContext["diffMode"] as? String, "working_tree")
+    XCTAssertNil(changesContext["diffMode"])
     XCTAssertEqual(changesContext["displayMode"] as? String, "unified")
     XCTAssertEqual(payload.changesContext, context)
     XCTAssertNil(payload.terminalContext)

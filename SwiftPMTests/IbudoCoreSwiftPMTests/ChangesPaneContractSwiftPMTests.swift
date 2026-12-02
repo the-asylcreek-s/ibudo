@@ -5,45 +5,43 @@ import Testing
 @Suite("ChangesPaneContract")
 struct ChangesPaneContractSwiftPMTests {
   @Test
-  func removedCombinedContextIsRejected() throws {
-    let data = Data(
-      """
-      {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":null,"diffMode":"working_tree_combined","displayMode":"unified","rendererRestoreState":{"values":{}}}
-      """.utf8
-    )
+  func uncommittedLanesListStagedBeforeUnstagedOncePerPath() {
+    let cases: [(GitChangedFile, [DiffLaneIdentity])] = [
+      (GitChangedFile(path: "a", stagedState: .modified, unstagedState: .none), [.staged]),
+      (GitChangedFile(path: "b", stagedState: .none, unstagedState: .modified), [.unstaged]),
+      (GitChangedFile(path: "c", stagedState: .modified, unstagedState: .modified), [.staged, .unstaged]),
+      (GitChangedFile(path: "d", status: .untracked, stagedState: .none, unstagedState: .none), [.unstaged]),
+      (
+        GitChangedFile(
+          path: "e", status: .conflicted, stagedState: .conflicted, unstagedState: .conflicted),
+        [.unstaged]
+      ),
+      (
+        GitChangedFile(
+          path: "f", status: .ignored, stagedState: .ignored, unstagedState: .ignored,
+          bucket: .ignored),
+        []
+      ),
+    ]
 
-    #expect(throws: (any Error).self) {
-      try JSONDecoder().decode(ChangesPaneContext.self, from: data)
+    for (file, lanes) in cases {
+      #expect(file.uncommittedLanes == lanes, "\(file.path)")
+      #expect(file.isInUncommittedScope == !lanes.isEmpty, "\(file.path)")
     }
   }
 
   @Test
-  func sourceModesHaveStablePersistenceValuesAndPresentationLabels() throws {
-    #expect(ChangesPaneDiffMode.allCases == [.workingTree, .staged])
-    #expect(
-      ChangesPaneDiffMode.allCases.map(\.rawValue) == [
-        "working_tree", "staged",
-      ])
-    #expect(
-      ChangesPaneDiffMode.allCases.map(\.presentationLabel) == [
-        "Unstaged", "Staged",
-      ])
+  func displayModesStayUnified() {
     #expect(ChangesPaneDisplayMode.allCases == [.unified])
-    for mode in ChangesPaneDiffMode.allCases {
-      #expect(
-        try JSONDecoder().decode(ChangesPaneDiffMode.self, from: JSONEncoder().encode(mode)) == mode
-      )
-    }
   }
 
   @Test
-  func newContextsDefaultToUnstaged() {
-    #expect(context().diffMode == .workingTree)
-    #expect(context().capturedSource == .workingTree(.workingTree))
+  func newContextsDefaultToUncommitted() {
+    #expect(context().capturedSource == .uncommitted)
   }
 
   @Test
-  func legacyContextDecodesAsWorkingTreeWithoutLosingRestoreIntent() throws {
+  func legacyStagedContextDecodesAsUncommittedWithoutLosingRestoreIntent() throws {
     let data = Data(
       """
       {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":"Sources/App.swift","diffMode":"staged","displayMode":"unified","fileRailState":{"isVisible":true,"filterText":"App"},"rendererRestoreState":{"values":{"focused_file":"file-1"}}}
@@ -52,7 +50,7 @@ struct ChangesPaneContractSwiftPMTests {
 
     let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: data)
 
-    #expect(decoded.capturedSource == .workingTree(.staged))
+    #expect(decoded.capturedSource == .uncommitted)
     #expect(decoded.selectedFile == "Sources/App.swift")
     #expect(decoded.fileRailState.isVisible)
     #expect(decoded.fileRailState.filterText == "App")
@@ -60,56 +58,21 @@ struct ChangesPaneContractSwiftPMTests {
     #expect(decoded.rendererRestoreState.values == ["focused_file": "file-1"])
   }
 
-  @Test
-  func workingTreeCapturedSourceModeIsCanonical() {
-    let initialized = ChangesPaneContext(
-      repoRoot: "/workspace/project",
-      sourceWorkspaceID: "workspace-1",
-      sourceWorkspaceTabID: "tab-1",
-      sourcePaneContentID: "pane-1",
-      diffMode: .workingTree,
-      capturedSource: .workingTree(.staged)
-    )
-
-    #expect(initialized.diffMode == .staged)
-    #expect(initialized.capturedSource == .workingTree(.staged))
-  }
-
-  @Test
-  func contradictoryPersistedWorkingTreeModesDecodeCanonically() throws {
+  @Test(arguments: ["working_tree", "staged"])
+  func legacyWorkingTreeCapturedSourceMigratesToUncommitted(mode: String) throws {
     let data = Data(
       """
-      {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":null,"diffMode":"working_tree","displayMode":"unified","rendererRestoreState":{"values":{}},"capturedSource":{"kind":"working_tree","mode":"staged"}}
+      {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":null,"diffMode":"\(mode)","displayMode":"unified","rendererRestoreState":{"values":{}},"capturedSource":{"kind":"working_tree","mode":"\(mode)"}}
       """.utf8
     )
 
     let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: data)
+    let reencoded = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
 
-    #expect(decoded.diffMode == .staged)
-    #expect(decoded.capturedSource == .workingTree(.staged))
-  }
-
-  @Test
-  func capturedCommitAndStashDoNotOverwriteRestoreMode() throws {
-    let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    let sources: [CapturedDiffSource] = [
-      .commit(objectID: objectID),
-      .stash(ref: "stash@{0}", objectID: objectID),
-    ]
-
-    for source in sources {
-      let captured = ChangesPaneContext(
-        repoRoot: "/workspace/project",
-        sourceWorkspaceID: "workspace-1",
-        sourceWorkspaceTabID: "tab-1",
-        sourcePaneContentID: "pane-1",
-        diffMode: .staged,
-        capturedSource: source
-      )
-
-      #expect(captured.diffMode == .staged)
-      #expect(captured.capturedSource == source)
-    }
+    #expect(decoded.capturedSource == .uncommitted)
+    #expect(reencoded.contains(#""kind":"uncommitted""#))
+    #expect(!reencoded.contains("working_tree"))
+    #expect(!reencoded.contains("diffMode"))
   }
 
   @Test
@@ -122,7 +85,6 @@ struct ChangesPaneContractSwiftPMTests {
       sourcePaneContentID: "pane-99",
       openedFromPanelMode: .files,
       selectedFile: "Sources/Feature.swift",
-      diffMode: .staged,
       fileRailState: try ChangesPaneFileRailState(isVisible: false, filterText: "Feature"),
       rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focus": "file-2"])
     )
@@ -140,7 +102,6 @@ struct ChangesPaneContractSwiftPMTests {
     let changed =
       original
       .replacingSelectedFile("Sources/Feature.swift")
-      .replacingDiffMode(.workingTree)
       .replacingFileRailState(rail)
       .replacingRendererRestoreState(hints)
 
@@ -150,7 +111,6 @@ struct ChangesPaneContractSwiftPMTests {
     #expect(changed.sourceWorkspaceTabID == original.sourceWorkspaceTabID)
     #expect(changed.sourcePaneContentID == original.sourcePaneContentID)
     #expect(changed.selectedFile == "Sources/Feature.swift")
-    #expect(changed.diffMode == .workingTree)
     #expect(changed.fileRailState == rail)
     #expect(changed.rendererRestoreState == hints)
     #expect(changed.capturedSource == original.capturedSource)

@@ -75,16 +75,6 @@ public struct DiffCommentChipIntent: Sendable, Codable, Equatable {
   }
 }
 
-public struct ChangesPaneSourceModeIntent: Sendable, Codable, Equatable {
-  public let mode: ChangesPaneDiffMode
-  public let revision: Int
-
-  public init(mode: ChangesPaneDiffMode, revision: Int = 0) {
-    self.mode = mode
-    self.revision = revision
-  }
-}
-
 public struct ChangesPaneFileRailVisibilityIntent: Sendable, Codable, Equatable {
   public let isVisible: Bool
   public let revision: Int
@@ -108,7 +98,6 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
   case removeCommentChip(DiffCommentRemoveIntent)
   case setCommentEditorFocus(Bool)
   case refreshChangesPane
-  case selectChangesPaneSourceMode(ChangesPaneSourceModeIntent)
   case setChangesPaneFileRailVisibility(ChangesPaneFileRailVisibilityIntent)
   case retryChangesPane
 
@@ -125,7 +114,6 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case removeCommentChip
     case setCommentEditorFocus
     case refreshChangesPane
-    case selectChangesPaneSourceMode
     case setChangesPaneFileRailVisibility
     case retryChangesPane
   }
@@ -146,7 +134,6 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case origin
     case filterText
     case actionID
-    case mode
     case isVisible
     case revision
   }
@@ -223,11 +210,6 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
         self = .setCommentEditorFocus(try container.decode(Bool.self, forKey: .isFocused))
       case .refreshChangesPane:
         self = .refreshChangesPane
-      case .selectChangesPaneSourceMode:
-        self = .selectChangesPaneSourceMode(
-          ChangesPaneSourceModeIntent(
-            mode: try container.decode(ChangesPaneDiffMode.self, forKey: .mode),
-            revision: try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0))
       case .setChangesPaneFileRailVisibility:
         self = .setChangesPaneFileRailVisibility(
           ChangesPaneFileRailVisibilityIntent(
@@ -288,10 +270,6 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
       try container.encode(isFocused, forKey: .isFocused)
     case .refreshChangesPane:
       try container.encode(Kind.refreshChangesPane, forKey: .type)
-    case .selectChangesPaneSourceMode(let intent):
-      try container.encode(Kind.selectChangesPaneSourceMode, forKey: .type)
-      try container.encode(intent.mode, forKey: .mode)
-      try container.encode(intent.revision, forKey: .revision)
     case .setChangesPaneFileRailVisibility(let intent):
       try container.encode(Kind.setChangesPaneFileRailVisibility, forKey: .type)
       try container.encode(intent.isVisible, forKey: .isVisible)
@@ -327,7 +305,6 @@ extension DiffRendererIntent.Kind {
     case .removeCommentChip: ["type", "mutationID", "commentID"]
     case .setCommentEditorFocus: ["type", "isFocused"]
     case .refreshChangesPane, .retryChangesPane: ["type"]
-    case .selectChangesPaneSourceMode: ["type", "mode", "revision"]
     case .setChangesPaneFileRailVisibility: ["type", "isVisible", "revision"]
     }
   }

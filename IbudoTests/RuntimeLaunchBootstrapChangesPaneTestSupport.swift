@@ -11,7 +11,6 @@ import XCTest
 final class ChangesPaneRuntimeHarness {
   let sessionFactory = ChangesPaneRuntimeSessionFactory()
   private(set) var refreshedRepoRoots: [String] = []
-  private(set) var acquiredModes: [GitChangesDiffSourceMode] = []
   private(set) var mutatedRepoRoots: [String] = []
   private(set) var acquisitionRequests: [GitChangesDiffRequest] = []
   let capturedAcquisitionProbe = CapturedDiffAcquisitionProbe()
@@ -29,7 +28,7 @@ final class ChangesPaneRuntimeHarness {
   private var nextRefreshError: GitContractError?
   private(set) var acquisitionContinuations: [CheckedContinuation<GitChangesDiffSnapshot, any Error>?] =
     []
-  private(set) var fileAcquisitionContinuations: [CheckedContinuation<DiffFile, any Error>?] = []
+  private(set) var fileAcquisitionContinuations: [CheckedContinuation<[DiffFile], any Error>?] = []
   private var mutationContinuations: [CheckedContinuation<Void, any Error>?] = []
   private(set) var sharedRefreshRuntime: ChangesPaneSharedRefreshRuntimeProbe?
 
@@ -38,7 +37,7 @@ final class ChangesPaneRuntimeHarness {
     repositoryID: GitRepositoryID? = nil,
     selectedFile: String? = nil,
     stagedPaths: Set<String> = [],
-    capturedSource: CapturedDiffSource = .workingTree(.workingTree),
+    capturedSource: CapturedDiffSource = .uncommitted,
     initialUserReadIntent: CapturedChangesUserReadIntent? = nil,
     sharedRefresh: Bool = false, isExecutionStarting: @escaping @MainActor @Sendable (ChangesPaneContext) -> Bool = { _ in false },
     validateCapturedContext: @escaping ChangesPaneRuntimeDependencies.CapturedContextValidation = {
@@ -88,7 +87,6 @@ final class ChangesPaneRuntimeHarness {
         },
         acquireDiff: { [weak self] request in
           await MainActor.run {
-            self?.acquiredModes.append(request.sourceMode)
             self?.acquisitionRequests.append(request)
           }
           return try await withCheckedThrowingContinuation { continuation in
@@ -157,7 +155,7 @@ final class ChangesPaneRuntimeHarness {
     includeStageAction: Bool = false,
     includeUnstageAction: Bool = false,
     stagedState: DiffFileRailStagedState = .unstaged,
-    lane: DiffLaneIdentity? = nil,
+    lane: DiffLaneIdentity? = .unstaged,
     classification: GitChangesDiffSnapshotClassification = .complete,
     loadState: DiffFileLoadState? = nil
   ) -> GitChangesDiffSnapshot {
@@ -236,7 +234,7 @@ final class ChangesPaneRuntimeHarness {
     return GitChangesDiffSnapshot(
       repoRoot: request.repoRoot,
       repositoryID: request.repositoryID,
-      sourceMode: request.sourceMode,
+      
       requestID: request.requestID,
       statusIdentity: GitChangesStatusIdentity("status-\(generation)"),
       classification: classification,
@@ -276,7 +274,7 @@ final class ChangesPaneRuntimeHarness {
       capabilities: snapshot.document.capabilities,
       fileRail: snapshot.document.fileRail)
     return GitChangesDiffSnapshot(
-      repoRoot: snapshot.repoRoot, sourceMode: snapshot.sourceMode,
+      repoRoot: snapshot.repoRoot, 
       requestID: snapshot.requestID, statusIdentity: snapshot.statusIdentity,
       classification: snapshot.classification, document: document,
       fileActionsByID: snapshot.fileActionsByID)
@@ -302,7 +300,8 @@ final class ChangesPaneRuntimeHarness {
 
   func completeNextFile(with result: Result<DiffFile, any Error>) {
     guard let index = fileAcquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
-    fileAcquisitionContinuations[index]?.resume(with: result)
+    // One file per path: these fixtures have a single lane.
+    fileAcquisitionContinuations[index]?.resume(with: result.map { [$0] })
     fileAcquisitionContinuations[index] = nil
   }
 

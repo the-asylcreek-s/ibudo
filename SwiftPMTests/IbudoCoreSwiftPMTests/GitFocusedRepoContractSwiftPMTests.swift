@@ -96,7 +96,7 @@ struct GitFocusedRepoContractSwiftPMTests {
     #expect(context.repositoryID == GitRepositoryID(root: "/Users/asyl/project"))
     #expect(context.openedFromPanelMode == .git)
     #expect(context.selectedFile == nil)
-    #expect(context.diffMode == .workingTree)
+    #expect(context.capturedSource == .uncommitted)
     #expect(context.displayMode == .unified)
     #expect(context.rendererRestoreState == ChangesPaneRendererRestoreState())
 

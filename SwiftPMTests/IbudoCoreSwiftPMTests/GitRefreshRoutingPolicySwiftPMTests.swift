@@ -149,7 +149,7 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 4,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
     let request = try GitCoordinatedRefreshRequest(
       acquisition: GitRepositoryRefreshAcquisitionIdentity(
@@ -190,7 +190,7 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/other"),
       paneAcquisitionGeneration: 1,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
 
     #expect(throws: GitRepositoryWatchContractError.repositoryMismatch) {

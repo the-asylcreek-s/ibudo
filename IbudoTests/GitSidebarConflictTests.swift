@@ -54,9 +54,9 @@ final class GitSidebarConflictTests: XCTestCase {
     for _ in 0..<100 where !state.conflictBusy.isEmpty { await Task.yield() }
     XCTAssertTrue(state.conflictBusy.isEmpty)
     XCTAssertNil(state.conflicts["file.txt"])
-    XCTAssertEqual(state.files["file.txt"], resolved.diff)
+    XCTAssertEqual(state.files["file.txt"], [resolved.diff])
 
-    await state.reload(context: context(conflicted: false), provider: provider)
+    await state.reload(context: context(paths: []), provider: provider)
     XCTAssertNil(state.files["file.txt"])
     XCTAssertFalse(state.expanded.contains("file.txt"))
   }
@@ -74,7 +74,7 @@ final class GitSidebarConflictTests: XCTestCase {
     await state.prepare(paths: ["file.txt"], provider: provider)
     state.performConflict(.stage, path: "file.txt", provider: provider)
     await fulfillment(of: [started], timeout: 2)
-    await state.reload(context: context(conflicted: false), provider: provider)
+    await state.reload(context: context(paths: []), provider: provider)
     XCTAssertNil(state.files["file.txt"])
     release?.resume(returning: nil)
     for _ in 0..<100 where !state.conflictBusy.isEmpty { await Task.yield() }
@@ -301,7 +301,7 @@ final class GitSidebarConflictTests: XCTestCase {
     var lastResolved = false
     var reads: Set<String> = []
     var ordinaryReads = 0
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in
       ordinaryReads += 1
       return resolved[paths[0]]!.diff
     })
@@ -330,7 +330,7 @@ final class GitSidebarConflictTests: XCTestCase {
   }
 
   private func provider(_ snapshot: GitConflictFileSnapshot) -> GitSidebarDiffProvider {
-    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in snapshot.diff })
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in snapshot.diff })
     provider.conflictFile = { _, _ in GitSidebarConflictPresentation(snapshot: snapshot, canUndo: false) }
     return provider
   }

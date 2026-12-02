@@ -153,7 +153,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     }
     #expect(otherCommitPane != commitPane)
     guard case .created(let workingTreePane) = store.createOrFocusChangesPane(
-      context: context(.workingTree(.workingTree))
+      context: context(.uncommitted)
     ) else {
       Issue.record("Expected distinct working-tree pane")
       return

@@ -275,7 +275,6 @@ extension WorkspaceTabStore {
       sourcePaneContentID: existing.sourcePaneContentID,
       openedFromPanelMode: existing.openedFromPanelMode,
       selectedFile: incoming.selectedFile ?? existing.selectedFile,
-      diffMode: incoming.diffMode,
       displayMode: existing.displayMode,
       fileRailState: existing.fileRailState,
       rendererRestoreState: existing.rendererRestoreState,

@@ -122,14 +122,6 @@
                       "description" : "Amend Last Commit"
                     },
                     {
-                      "const" : "git.changes.mode_staged",
-                      "description" : "Show Staged Changes"
-                    },
-                    {
-                      "const" : "git.changes.mode_unstaged",
-                      "description" : "Show Unstaged Changes"
-                    },
-                    {
                       "const" : "git.changes.next_file",
                       "description" : "Next Changed File"
                     },
@@ -148,6 +140,10 @@
                     {
                       "const" : "git.changes.refresh",
                       "description" : "Refresh Changes"
+                    },
+                    {
+                      "const" : "git.changes.scope_uncommitted",
+                      "description" : "Show Uncommitted Changes"
                     },
                     {
                       "const" : "git.changes.stage_selected_file",
@@ -1508,60 +1504,6 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.changes.mode_staged"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.mode_unstaged"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
                             "const" : "git.changes.next_file"
                           }
                         ],
@@ -1671,6 +1613,33 @@
                         "items" : [
                           {
                             "const" : "git.changes.refresh"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.changes.scope_uncommitted"
                           }
                         ],
                         "minItems" : 1
@@ -2075,9 +2044,6 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
-                              "mode" : {
-                                "type" : "string"
-                              },
                               "path" : {
                                 "type" : "string"
                               }
@@ -5732,14 +5698,6 @@
                           "description" : "Apply Stash"
                         },
                         {
-                          "const" : "git.changes.mode_staged",
-                          "description" : "Show Staged Changes"
-                        },
-                        {
-                          "const" : "git.changes.mode_unstaged",
-                          "description" : "Show Unstaged Changes"
-                        },
-                        {
                           "const" : "git.changes.next_file",
                           "description" : "Next Changed File"
                         },
@@ -5758,6 +5716,10 @@
                         {
                           "const" : "git.changes.refresh",
                           "description" : "Refresh Changes"
+                        },
+                        {
+                          "const" : "git.changes.scope_uncommitted",
+                          "description" : "Show Uncommitted Changes"
                         },
                         {
                           "const" : "git.changes.select_file",

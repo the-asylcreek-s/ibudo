@@ -17,13 +17,9 @@ extension BuiltInActions {
         availability: actions.availability(for: .selectFile),
         handler: { request, context, _ in actions.selectFile(request, context) }),
       descriptor(
-        id: "git.changes.mode_unstaged", title: "Show Unstaged Changes", category: .git,
-        context: .changesPane, availability: actions.availability(for: .selectUnstagedMode),
-        handler: { request, context, _ in actions.selectUnstagedMode(request, context) }),
-      descriptor(
-        id: "git.changes.mode_staged", title: "Show Staged Changes", category: .git,
-        context: .changesPane, availability: actions.availability(for: .selectStagedMode),
-        handler: { request, context, _ in actions.selectStagedMode(request, context) }),
+        id: "git.changes.scope_uncommitted", title: "Show Uncommitted Changes", category: .git,
+        context: .changesPane, availability: actions.availability(for: .showUncommitted),
+        handler: { request, context, _ in actions.showUncommitted(request, context) }),
       descriptor(
         id: "git.changes.toggle_file_rail", title: "Toggle Changed Files", category: .git,
         context: .changesPane, availability: actions.availability(for: .toggleFileRail),

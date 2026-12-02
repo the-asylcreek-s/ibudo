@@ -95,7 +95,7 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
       terminalTarget: other.contextTarget, repositoryRoot: context.repoRoot))
     let request = GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document", generation: 1,
-      sourceMode: .workingTree, workingTree: GitWorkingTreeSnapshot(), statusIdentity: GitChangesStatusIdentity("accepted"))
+      workingTree: GitWorkingTreeSnapshot(), statusIdentity: GitChangesStatusIdentity("accepted"))
     let read = try XCTUnwrap(deps.bindRefreshExecution?(nil, receipt))
     _ = try await read.acquireDiff(request)
     fixture.runtime.bindOperation(GitOperationID("mutation"), bundle: bundle)

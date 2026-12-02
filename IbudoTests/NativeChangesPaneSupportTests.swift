@@ -22,7 +22,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     XCTAssertNoThrow(try DiffContextExpansion(file: file).validate(expanded))
     let hunk = try XCTUnwrap(file.hunks?.first)
     XCTAssertNil(support.provider.applyHunk?(support.context, file, hunk, nil))
-    XCTAssertNotNil(support.stageOrUnstageAll(.unstaged), "Another mutation must be refused synchronously")
+    XCTAssertNotNil(support.stageOrUnstageAll(), "Another mutation must be refused synchronously")
     XCTAssertFalse(model.invokeSelectedFileAction(.stage))
     try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready }
     XCTAssertNil(model.inlineFailure)
@@ -105,8 +105,12 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     XCTAssertNotNil(session.state.fileStatistics["Value.txt"])
     XCTAssertEqual(session.state.support?.canMutate, true)
     let support = try XCTUnwrap(session.state.support)
-    XCTAssertNil(support.stageOrUnstageAll(.unstaged))
-    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .clean }
+    XCTAssertNil(support.stageOrUnstageAll())
+    // Uncommitted keeps the fully staged file listed under its staged lane.
+    try await fixture.wait {
+      model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready
+        && model.lastSafeDocument?.files.map(\.lane) == [.staged]
+    }
     XCTAssertNil(model.inlineFailure)
     XCTAssertTrue(try fixture.git(["diff", "--cached", "--", "Value.txt"]).contains("changed ten"))
     XCTAssertEqual(try fixture.git(["diff", "--", "Value.txt"]), "")
@@ -188,14 +192,15 @@ final class NativeChangesPaneSupportTests: XCTestCase {
       let expanded = try await expandContext(support.context, RepositoryRelativePath("Value.txt"), .unstaged, 20)
       XCTAssertGreaterThan(expanded.hunks?.flatMap(\.lines).count ?? 0, file.hunks?.flatMap(\.lines).count ?? 0)
       if stageAll {
-        XCTAssertNil(support.stageOrUnstageAll(.unstaged))
+        XCTAssertNil(support.stageOrUnstageAll())
       } else {
         let apply = try XCTUnwrap(support.provider.applyHunk)
         XCTAssertNil(apply(support.context, file, try XCTUnwrap(file.hunks?.first), nil))
       }
       try await fixture.wait {
         model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.pendingFileOperations.isEmpty
-          && model.presentationState == (stageAll ? .clean : .ready)
+          && model.presentationState == .ready
+          && model.lastSafeDocument?.files.map(\.lane) == (stageAll ? [.staged] : [.staged, .unstaged])
       }
       let afterMutation = model.lastSafeDocument
       gate.resume()
@@ -226,26 +231,6 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil }
     await model.pendingProjectionTask?.value
     XCTAssertTrue(try XCTUnwrap(model.nativeSupport(identity: identity) { _, _, _ in nil }).canMutate)
-  }
-
-  func testAcceptedBulkStageSurvivesModeSwitchDuringExecutionResolution() async throws {
-    let gate = ExecutionGate()
-    let fixture = try await Fixture(gate: gate)
-    defer { gate.resume(); fixture.close() }
-    let model = fixture.model
-    XCTAssertNil(try model.startNativeMutation(.all(.unstaged), identity: fixture.identity()))
-    try await fixture.wait { gate.waiting }
-    model.selectMode(.staged)
-    let generation = model.generation
-    gate.resume()
-    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil }
-    await model.awaitNativeRefreshPublication()
-    XCTAssertEqual(model.generation, generation)
-    XCTAssertEqual(model.context.diffMode, .staged)
-    XCTAssertTrue(model.pendingFileOperations.isEmpty)
-    XCTAssertNil(model.inlineFailure)
-    XCTAssertEqual(model.presentationState, .ready)
-    XCTAssertTrue(try fixture.git(["diff", "--cached", "--name-only"]).contains("Value.txt"))
   }
 
   @MainActor
@@ -327,30 +312,26 @@ final class NativeChangesPaneSupportTests: XCTestCase {
   }
 
   func testIndependentFileStageQueuesThroughConflictWriteAndRefresh() async throws {
-    try await verifyIndependentFileStage(changeMode: false)
-  }
-
-  func testDeferredFileStageSurvivesChangedMode() async throws {
-    try await verifyIndependentFileStage(changeMode: true)
+    try await verifyIndependentFileStage()
   }
 
   func testConflictQueuesBehindIndependentFileStage() async throws {
-    try await verifyIndependentFileStage(changeMode: false, stageFirst: true)
+    try await verifyIndependentFileStage(stageFirst: true)
   }
 
   func testTwoConflictChoicesAndIndependentStageShareRefreshBoundary() async throws {
-    try await verifyIndependentFileStage(changeMode: false, twoRegions: true)
+    try await verifyIndependentFileStage(twoRegions: true)
   }
 
   func testRefreshDuringConflictAndQueuedStageWaitsForWrites() async throws {
-    try await verifyIndependentFileStage(changeMode: false, twoRegions: true, requestRefresh: true)
+    try await verifyIndependentFileStage(twoRegions: true, requestRefresh: true)
   }
 
   func testSharedRefreshQueuedBeforeFileStageAcceptsStatusAndPublishesBeforeWrite() async throws {
-    try await verifyIndependentFileStage(changeMode: false, requestRefresh: true, sharedRefreshFirst: true)
+    try await verifyIndependentFileStage(requestRefresh: true, sharedRefreshFirst: true)
   }
 
-  private func verifyIndependentFileStage(changeMode: Bool, stageFirst: Bool = false,
+  private func verifyIndependentFileStage(stageFirst: Bool = false,
     twoRegions: Bool = false, requestRefresh: Bool = false, sharedRefreshFirst: Bool = false) async throws {
     let gate = RevalidationGate()
     let manualGate = RevalidationGate()
@@ -392,7 +373,6 @@ final class NativeChangesPaneSupportTests: XCTestCase {
         choice: .current), path: "Value.txt")
     }
     XCTAssertFalse(try fixture.git(["diff", "--cached", "--name-only"]).contains("Old.txt"))
-    if changeMode { fixture.model.selectMode(.staged) }
     if requestRefresh {
       manualGate.armed = true
       XCTAssertTrue(fixture.model.canRefresh)
@@ -423,7 +403,6 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     }
     await fixture.model.refreshTask?.value
     XCTAssertNil(fixture.model.inlineFailure)
-    if changeMode { XCTAssertEqual(fixture.model.context.diffMode, .staged) }
     XCTAssertNil(session.state.conflictPreview.conflictActionFailures["Value.txt"])
     XCTAssertEqual(try fixture.git(["show", ":Old.txt"]), "original\n")
     let resolved = try String(contentsOf: fixture.root.appendingPathComponent("Value.txt"), encoding: .utf8)
@@ -537,6 +516,27 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     XCTAssertFalse(try fixture.git(["diff", "--name-only"]).contains("Value.txt"))
   }
 
+  func testRetainedRevertConfirmationRefusesOutsideEditToUnstagedLaneOfPartlyStagedFile() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    let path = fixture.root.appendingPathComponent("Value.txt")
+    try fixture.git(["add", "Value.txt"])
+    try (String(contentsOf: path, encoding: .utf8) + "confirmed unstaged\n").write(to: path, atomically: true, encoding: .utf8)
+    try await fixture.automaticRefresh()
+    XCTAssertEqual(model.lastSafeDocument?.files.filter { $0.displayPath == "Value.txt" }.map(\.lane), [.staged, .unstaged])
+    let support = try XCTUnwrap(model.nativeSupport(identity: fixture.identity()) { _, _, _ in nil })
+    let selected = try XCTUnwrap(support.context.snapshot?.workingTree.changedFiles.filter { $0.path == "Value.txt" })
+    let revert = try XCTUnwrap(support.provider.revert)
+    let edited = try String(contentsOf: path, encoding: .utf8)
+      .replacingOccurrences(of: "confirmed unstaged", with: "outside edit")
+    try edited.write(to: path, atomically: true, encoding: .utf8)
+    try await fixture.automaticRefresh()
+    XCTAssertNotNil(revert(support.context, selected), "The staged lane is unchanged but the unstaged lane is not")
+    try await fixture.wait { model.mutationTasks.isEmpty }
+    XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), edited)
+  }
+
   func testReviewFilePublishesFreshBytesToAcceptedModelBeforeReturning() async throws {
     let fixture = try await Fixture(useNativeSession: true)
     defer { fixture.close() }
@@ -546,10 +546,11 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     let path = fixture.root.appendingPathComponent("Value.txt")
     let changed = try String(contentsOf: path, encoding: .utf8).replacingOccurrences(of: "changed ten", with: "review fresh bytes")
     try changed.write(to: path, atomically: true, encoding: .utf8)
-    let file = try await XCTUnwrap(support.reviewFile)(RepositoryRelativePath("Value.txt"), .unstaged)
-    XCTAssertEqual(fixture.model.baseSnapshot?.document.files.first { $0.displayPath == "Value.txt" }, file)
-    XCTAssertEqual(session.state.document?.files.first { $0.displayPath == "Value.txt" }, file)
-    XCTAssertTrue(file.hunks?.flatMap(\.lines).contains { $0.content.contains("review fresh bytes") } == true)
+    let files = try await XCTUnwrap(support.reviewFile)(RepositoryRelativePath("Value.txt"))
+    XCTAssertEqual(files.map(\.lane), [.unstaged])
+    XCTAssertEqual(fixture.model.baseSnapshot?.document.files.filter { $0.displayPath == "Value.txt" }, files)
+    XCTAssertEqual(session.state.document?.files.filter { $0.displayPath == "Value.txt" }, files)
+    XCTAssertTrue(files.flatMap { $0.hunks ?? [] }.flatMap(\.lines).contains { $0.content.contains("review fresh bytes") })
   }
 
   func testNativeConflictRejectsStaleAuthorityAndSharedUncertainOutcomeBlock() async throws {
@@ -721,7 +722,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
           if await revalidationGate?.consumeFailure() == true { throw GitChangesDiffError.commandFailed }
           return snapshot
         },
-        acquireFileDiff: { try await bundle.changesDiff.acquireFile($0, path: $1) },
+        acquireFileDiff: { try await bundle.changesDiff.acquireFiles($0, path: $1) },
         mutateFile: { action, operationID, requestID in
           switch action.operation {
           case .stage:
@@ -755,7 +756,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
           refreshModel.prepareSharedAcquisition(trigger: .manual)
           let receipt = GitChangesPaneRefreshReceipt(paneContentID: refreshModel.paneContentID,
             capturedRepositoryID: repositoryID, paneAcquisitionGeneration: refreshModel.generation,
-            activeSourceMode: refreshModel.context.diffMode)
+            capturedSource: refreshModel.context.capturedSource)
           return Task { @MainActor [weak refreshModel] in
             await manualRefreshGate?.suspendIfArmed()
             let result = await bundle.refresh.refresh(repoRoot: repositoryID.root, slices: [.workingTree])

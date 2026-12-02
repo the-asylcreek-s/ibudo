@@ -1,13 +1,16 @@
 import Foundation
 
 public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
-  case workingTree(ChangesPaneDiffMode)
+  public static let uncommittedDocumentSourceKey = "git-changes:uncommitted"
+
+  /// Staged and unstaged working-tree changes, shown together per path.
+  case uncommitted
   case commit(objectID: GitObjectID)
   case stash(ref: String, objectID: GitObjectID)
 
   public func hasSameStableIdentity(as other: Self) -> Bool {
     switch (self, other) {
-    case (.workingTree, .workingTree):
+    case (.uncommitted, .uncommitted):
       true
     case (.commit(let objectID), .commit(let otherObjectID)):
       objectID == otherObjectID
@@ -20,7 +23,7 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
 
   public var requiredRefreshSlices: Set<GitRepositoryRefreshSlice> {
     switch self {
-    case .workingTree:
+    case .uncommitted:
       [.workingTree]
     case .commit:
       [.history]
@@ -31,8 +34,8 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
 
   public var acquisitionIdentity: CapturedDiffSourceIdentity {
     switch self {
-    case .workingTree(let mode):
-      .workingTree(mode)
+    case .uncommitted:
+      .uncommitted
     case .commit(let objectID):
       .commit(objectID: objectID)
     case .stash(_, let objectID):
@@ -40,20 +43,16 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
     }
   }
 
-  func replacingWorkingTreeMode(_ mode: ChangesPaneDiffMode) -> Self {
-    guard case .workingTree = self else { return self }
-    return .workingTree(mode)
-  }
-
   private enum CodingKeys: String, CodingKey {
     case kind
-    case mode
     case objectID
     case ref
   }
 
   private enum Kind: String, Codable {
-    case workingTree = "working_tree"
+    case uncommitted
+    // Written before IBD-357 together with an unstaged/staged `mode`; both read as uncommitted.
+    case legacyWorkingTree = "working_tree"
     case commit
     case stash
   }
@@ -61,8 +60,8 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     switch try container.decode(Kind.self, forKey: .kind) {
-    case .workingTree:
-      self = .workingTree(try container.decode(ChangesPaneDiffMode.self, forKey: .mode))
+    case .uncommitted, .legacyWorkingTree:
+      self = .uncommitted
     case .commit:
       self = .commit(objectID: try container.decode(GitObjectID.self, forKey: .objectID))
     case .stash:
@@ -76,9 +75,8 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     switch self {
-    case .workingTree(let mode):
-      try container.encode(Kind.workingTree, forKey: .kind)
-      try container.encode(mode, forKey: .mode)
+    case .uncommitted:
+      try container.encode(Kind.uncommitted, forKey: .kind)
     case .commit(let objectID):
       try container.encode(Kind.commit, forKey: .kind)
       try container.encode(objectID, forKey: .objectID)
@@ -91,9 +89,17 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
 }
 
 public enum CapturedDiffSourceIdentity: Sendable, Equatable, Hashable {
-  case workingTree(ChangesPaneDiffMode)
+  case uncommitted
   case commit(objectID: GitObjectID)
   case stash(objectID: GitObjectID)
+
+  public var diagnosticName: String {
+    switch self {
+    case .uncommitted: "uncommitted"
+    case .commit: "commit"
+    case .stash: "stash"
+    }
+  }
 }
 
 public struct GitHistoryPresentationID: Sendable, Codable, Equatable, Hashable {

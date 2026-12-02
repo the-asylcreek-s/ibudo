@@ -480,15 +480,10 @@ struct GitPanelModel: Equatable, Sendable {
     return request(for: row, actionID: actionID)
   }
 
-  func request(for row: GitPanelChangeRow, actionID: ActionID, lane: DiffLaneIdentity? = nil) -> ActionRequest? {
+  func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
     switch actionID {
     case "git.open_changes":
-      var payload: [String: ActionPayload] = ["path": .string(row.path)]
-      if let lane {
-        let mode: ChangesPaneDiffMode = lane == .staged ? .staged : .workingTree
-        payload["mode"] = .string(mode.rawValue)
-      }
-      return ActionRequest(id: "git.open_changes", payload: payload)
+      return ActionRequest(id: "git.open_changes", payload: ["path": .string(row.path)])
     case "git.stage_file", "git.unstage_file":
       guard row.actionIDs.contains(actionID) else {
         return nil
@@ -724,10 +719,10 @@ struct GitPanelModel: Equatable, Sendable {
       status: file.status,
       statusTitle: statusTitle(for: file),
       pendingTitle: pendingTitle,
-      checkboxState: checkboxState(
-        supportsStage: supportsStage,
-        supportsUnstage: supportsUnstage
-      ),
+      // Conflicts stage through the conflict view once resolved, not the row checkbox.
+      checkboxState: isUnresolvedConflict(file)
+        ? .unavailable
+        : checkboxState(supportsStage: supportsStage, supportsUnstage: supportsUnstage),
       actionIDs: actions,
       canStage: canStage,
       canUnstage: canUnstage

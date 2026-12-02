@@ -74,49 +74,6 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertTrue(model.fileAction(action)?.isEligible == true)
     XCTAssertNil(model.inlineFailure)
   }
-  func testFailedCheckboxCompletionCannotOverwriteModeChangedDuringSharedRefresh() async throws {
-    for suspendPreparation in [true, false] {
-      let harness = ChangesPaneRuntimeHarness()
-      let gate = MutationRefreshGate()
-      let model = harness.makeModel(repoRoot: "/captured/repo", sharedRefresh: true,
-        submitSharedRefresh: { _, _, _ in if !suspendPreparation { await gate.suspend() } })
-      defer { gate.resume(); model.cancel(); harness.cancelAll() }
-      model.startRefresh(operationID: nil, trigger: .automaticRestore)
-      await harness.waitForAcquisitionCount(1)
-      harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"], includeStageAction: true))
-      await harness.waitUntil { model.presentationState == .ready }
-      model.setSharedVisibility(true)
-      let probe = try XCTUnwrap(harness.sharedRefreshRuntime)
-      probe.beforePreparation = {
-        model.prepareSharedAcquisition(trigger: .mutation)
-        if case .changesPane(let receipt) = model.sharedRefreshDemand?.source { probe.preparedRequests = [receipt] }
-      }
-      probe.afterPreparation = { if suspendPreparation { await gate.suspend() } }
-      harness.mutationCompletion = GitOperationCompletion(refreshDomains: [.status],
-        commandStartedDisposition: .failed(GitErrorClassifier.uncertainOutcome(repoRoot: "/captured/repo", family: .stage)),
-        commandStartObserved: false, outcomeUncertain: true)
-      XCTAssertTrue(model.invokeFileAction(try XCTUnwrap(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)))
-      await harness.waitForMutationCount(1)
-      let mutation = try XCTUnwrap(model.mutationTasks.values.first)
-      harness.completeMutation()
-      await harness.waitUntil { gate.waiting }
-      model.selectMode(.staged)
-      // The fake bridge does not submit status, so emulate its normal acquisition preparation.
-      model.prepareSharedAcquisition()
-      let newerGeneration = model.generation
-      let newerRequest = model.requestID
-      gate.resume()
-      await mutation.value
-      XCTAssertEqual(model.generation, newerGeneration)
-      XCTAssertEqual(model.requestID, newerRequest)
-      XCTAssertEqual(model.context.diffMode, .staged)
-      XCTAssertEqual(model.presentationState, .clean)
-      XCTAssertTrue(model.lastSafeDocument?.files.isEmpty == true)
-      XCTAssertNil(model.inlineFailure)
-      XCTAssertTrue(model.pendingFileOperations.isEmpty)
-    }
-  }
-
   @MainActor
   private final class MutationRefreshGate {
     var waiting = false

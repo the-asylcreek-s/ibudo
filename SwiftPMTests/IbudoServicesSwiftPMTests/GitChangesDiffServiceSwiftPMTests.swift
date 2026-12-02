@@ -19,7 +19,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
 
     let snapshot = try await service.acquireMetadata(
-      Self.request(mode: .workingTree, status: status))
+      Self.request(status: status))
 
     let requests = await runner.requests
     #expect(requests.count == 1)
@@ -35,6 +35,24 @@ struct GitChangesDiffServiceSwiftPMTests {
   }
 
   @Test
+  func sidebarStatisticsReadOnlyLanesWithTrackedFiles() async throws {
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: "one.txt", unstagedState: .modified)
+    ])
+    let runner = DiffRecordingRunner(results: [
+      .succeeded(stdout: Data("3\t2\tone.txt\0".utf8), stderr: Data())
+    ])
+    let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
+
+    let stats = try await service.acquireSidebarStatistics(Self.request(status: status))
+
+    let requests = await runner.requests
+    #expect(requests.count == 1, "No staged base or staged numstat without staged tracked files")
+    #expect(requests.first?.arguments.contains("--cached") == false)
+    #expect(stats["one.txt"] == DiffStats(additions: 3, deletions: 2))
+  }
+
+  @Test
   func fileAcquisitionScopesGitDiffToRequestedPath() async throws {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "one.txt", unstagedState: .modified),
@@ -46,8 +64,8 @@ struct GitChangesDiffServiceSwiftPMTests {
     let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
 
     let file = try await service.acquireFile(
-      Self.request(mode: .workingTree, status: status),
-      path: try #require(RepositoryRelativePath(rawValue: "two.txt")))
+      Self.request(status: status),
+      path: try #require(RepositoryRelativePath(rawValue: "two.txt")), lane: .unstaged)
 
     let requests = await runner.requests
     #expect(requests.count == 1)
@@ -75,9 +93,12 @@ struct GitChangesDiffServiceSwiftPMTests {
     let service = GitChangesDiffService(renderPolicy: Self.policy)
 
     let snapshot = try await service.acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
-    #expect(snapshot.document.files.filter { $0.displayPath == "partial.txt" }.count == 1)
+    #expect(
+      snapshot.document.files.filter { $0.displayPath == "partial.txt" }.map(\.lane)
+        == [.staged, .unstaged])
+    #expect(snapshot.document.fileRail?.rows.filter { $0.path.value == "partial.txt" }.count == 1)
     let untracked = try #require(
       snapshot.document.files.first { $0.displayPath == "untracked.txt" })
     #expect(untracked.lane == .unstaged)
@@ -127,7 +148,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.document.files.first { $0.displayPath == "renamed.txt" }?.status == .renamed)
     #expect(snapshot.document.files.first { $0.displayPath == "deleted.txt" }?.status == .deleted)
@@ -154,7 +175,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     let file = try #require(snapshot.document.files.first { $0.displayPath == "partial.txt" })
     let row = try #require(snapshot.document.fileRail?.rows.first)
@@ -180,7 +201,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: linked.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: linked.path, status: status))
 
     #expect(snapshot.repoRoot == GitRepositoryPath.canonicalRoot(linked.path))
     #expect(snapshot.document.files.first?.displayPath == "partial.txt")
@@ -192,11 +213,11 @@ struct GitChangesDiffServiceSwiftPMTests {
     try repo.write("new.txt", "new\n")
     try repo.git(["add", "new.txt"])
     let status = GitWorkingTreeSnapshot(changedFiles: [
-      GitChangedFile(path: "new.txt", status: .added, stagedState: .added, bucket: .staged)
+      GitChangedFile(path: "new.txt", status: .added, stagedState: .added, unstagedState: .none, bucket: .staged)
     ])
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .staged, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.document.files.map(\.displayPath) == ["new.txt"])
     #expect(snapshot.document.files.first?.status == .added)
@@ -214,7 +235,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
     let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
 
-    let snapshot = try await service.acquire(Self.request(mode: .workingTree, status: status))
+    let snapshot = try await service.acquire(Self.request(status: status))
 
     let file = try #require(snapshot.document.files.first)
     #expect(file.hunks == nil)
@@ -227,18 +248,22 @@ struct GitChangesDiffServiceSwiftPMTests {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(
         path: "partial.txt", status: .modified, stagedState: .modified,
-        unstagedState: .modified, bucket: .partiallyStaged, additions: 2, deletions: 1)
+        unstagedState: .modified, bucket: .partiallyStaged, additions: 9, deletions: 9)
     ])
     let runner = DiffRecordingRunner(results: [
-      .succeeded(stdout: Data(Self.unstagedPatch.utf8), stderr: Data())
+      .succeeded(stdout: Data((String(repeating: "a", count: 40) + "\n").utf8), stderr: Data()),
+      .succeeded(stdout: Data(Self.stagedPatch.utf8), stderr: Data()),
+      .succeeded(stdout: Data(Self.unstagedPatch.utf8), stderr: Data()),
     ])
 
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(mode: .workingTree, status: status))
+    ).acquire(Self.request(status: status))
 
-    #expect(snapshot.document.fileRail?.rows.first?.additions == 1)
-    #expect(snapshot.document.fileRail?.rows.first?.deletions == 0)
+    #expect(snapshot.document.files.map(\.lane) == [.staged, .unstaged])
+    #expect(snapshot.document.fileRail?.rows.count == 1)
+    #expect(snapshot.document.fileRail?.rows.first?.additions == 2)
+    #expect(snapshot.document.fileRail?.rows.first?.deletions == 1)
   }
 
   @Test
@@ -265,7 +290,7 @@ struct GitChangesDiffServiceSwiftPMTests {
       let service = GitChangesDiffService(
         commandRunner: DiffRecordingRunner(results: [result]), renderPolicy: Self.policy)
       await #expect(throws: expected) {
-        try await service.acquire(Self.request(mode: .workingTree, status: status))
+        try await service.acquire(Self.request(status: status))
       }
     }
   }
@@ -281,7 +306,7 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+    ).acquire(Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.document.files.first?.fallback != nil)
     #expect(snapshot.document.fileRail?.rows.first == nil)
@@ -297,7 +322,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.document.files.first?.stats.additions == 0)
     #expect(snapshot.document.files.first?.hunks?.first?.lines.isEmpty == true)
@@ -314,7 +339,6 @@ struct GitChangesDiffServiceSwiftPMTests {
       commandRunner: runner, renderPolicy: Self.policy
     ).acquire(
       Self.request(
-        mode: .workingTree,
         status: GitWorkingTreeSnapshot(changedFiles: [conflict])))
 
     #expect(snapshot.document.files.map(\.lane) == [.unstaged])
@@ -334,7 +358,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(mode: .workingTree, status: status))
+    ).acquire(Self.request(status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.count == 2)
@@ -359,7 +383,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(mode: .workingTree, status: status))
+    ).acquire(Self.request(status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt"])
@@ -375,7 +399,7 @@ struct GitChangesDiffServiceSwiftPMTests {
         path: "large.txt", status: .untracked, unstagedState: .untracked, bucket: .untracked)
     ])
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.first?.sizeClass == .renderable)
@@ -395,7 +419,7 @@ struct GitChangesDiffServiceSwiftPMTests {
       })
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt", "three.txt"])
@@ -417,7 +441,7 @@ struct GitChangesDiffServiceSwiftPMTests {
       })
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.count == 2)
@@ -437,7 +461,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
 
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     let file = try #require(snapshot.document.files.first)
     #expect(file.hunks == nil)
@@ -461,7 +485,6 @@ struct GitChangesDiffServiceSwiftPMTests {
       commandRunner: runner, renderPolicy: Self.policy
     ).acquire(
       Self.request(
-        mode: .workingTree,
         status: status,
         statusIdentity: GitChangesStatusIdentity("status-7"),
         pendingOperations: [pending]))
@@ -483,12 +506,12 @@ struct GitChangesDiffServiceSwiftPMTests {
       .succeeded(stdout: Data(Self.stagedPatch.utf8), stderr: Data()),
     ])
     let status = GitWorkingTreeSnapshot(changedFiles: [
-      GitChangedFile(path: "partial.txt", stagedState: .modified, bucket: .staged)
+      GitChangedFile(path: "partial.txt", stagedState: .modified, unstagedState: .none, bucket: .staged)
     ])
 
     _ = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(mode: .staged, status: status))
+    ).acquire(Self.request(status: status))
 
     let requests = await runner.requests
     #expect(requests[1].arguments == ["symbolic-ref", "-q", "HEAD"])
@@ -506,18 +529,18 @@ struct GitChangesDiffServiceSwiftPMTests {
       .failed(exitCode: 128, stdout: Data(), stderr: Data("bad ref".utf8)),
     ])
     let status = GitWorkingTreeSnapshot(changedFiles: [
-      GitChangedFile(path: "partial.txt", stagedState: .modified, bucket: .staged)
+      GitChangedFile(path: "partial.txt", stagedState: .modified, unstagedState: .none, bucket: .staged)
     ])
 
     await #expect(throws: GitChangesDiffError.commandFailed) {
       try await GitChangesDiffService(
         commandRunner: runner, renderPolicy: Self.policy
-      ).acquire(Self.request(mode: .staged, status: status))
+      ).acquire(Self.request(status: status))
     }
     #expect(await runner.requests.count == 3)
   }
 
-  func realRepositoryReturnsCleanLaneSpecificModesForPartialFile() async throws {
+  func realRepositoryReturnsBothCleanLanesForPartialFile() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
     try repo.write("partial.txt", "staged\n")
@@ -530,15 +553,16 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
     let service = GitChangesDiffService(renderPolicy: Self.policy)
 
-    let staged = try await service.acquire(
-      Self.request(repoRoot: repo.root.path, mode: .staged, status: status))
-    let unstaged = try await service.acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+    let snapshot = try await service.acquire(
+      Self.request(repoRoot: repo.root.path, status: status))
 
-    #expect(staged.document.files.map(\.lane) == [.staged])
-    #expect(unstaged.document.files.map(\.lane) == [.unstaged])
-    #expect(staged.document.files.allSatisfy { $0.fallback == nil })
-    #expect(unstaged.document.files.allSatisfy { $0.fallback == nil })
+    #expect(snapshot.document.files.map(\.lane) == [.staged, .unstaged])
+    #expect(snapshot.document.files.allSatisfy { $0.fallback == nil })
+    let row = try #require(snapshot.document.fileRail?.rows.first)
+    #expect(snapshot.document.fileRail?.rows.count == 1)
+    #expect(row.stagedState == .partial)
+    #expect(row.additions == 2)
+    #expect(row.deletions == 1)
   }
 
   func realRepositoryCancellationAndTimeoutAreTyped() async throws {
@@ -548,7 +572,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "partial.txt", unstagedState: .modified)
     ])
-    let request = Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status)
+    let request = Self.request(repoRoot: repo.root.path, status: status)
 
     let cancelled = Task {
       try await GitChangesDiffService(renderPolicy: Self.policy).acquire(request)
@@ -571,7 +595,7 @@ struct GitChangesDiffServiceSwiftPMTests {
       GitChangedFile(path: "partial.txt", unstagedState: .modified)
     ])
     let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
-      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+      Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.document.files.first?.hunks != nil)
     #expect(snapshot.document.files.first?.fallback == nil)
@@ -596,7 +620,7 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     let snapshot = try await GitChangesDiffService(
       renderPolicy: Self.policy
-    ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+    ).acquire(Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.count == 3)
@@ -623,7 +647,7 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     let snapshot = try await GitChangesDiffService(
       renderPolicy: Self.policy
-    ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+    ).acquire(Self.request(repoRoot: repo.root.path, status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.map(\.displayPath).sorted() == paths.sorted())
@@ -654,7 +678,7 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: policy
-    ).acquire(Self.request(mode: .workingTree, status: status))
+    ).acquire(Self.request(status: status))
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.count == 1)
@@ -686,7 +710,7 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: Self.policy
-    ).acquire(Self.request(mode: .workingTree, status: status))
+    ).acquire(Self.request(status: status))
 
     #expect(snapshot.document.files.count == 1)
     #expect(snapshot.document.files.first?.displayPath == "é.txt")
@@ -748,8 +772,8 @@ struct GitChangesDiffServiceSwiftPMTests {
     @Test func untrackedSymlink() async throws {
       try await subject.untrackedSymlinkUsesFallbackInsteadOfFollowingTargetContent()
     }
-    @Test func laneSpecificModes() async throws {
-      try await subject.realRepositoryReturnsCleanLaneSpecificModesForPartialFile()
+    @Test func partialFileLanes() async throws {
+      try await subject.realRepositoryReturnsBothCleanLanesForPartialFile()
     }
     @Test func cancellationAndTimeout() async throws {
       try await subject.realRepositoryCancellationAndTimeoutAreTyped()
@@ -767,7 +791,6 @@ struct GitChangesDiffServiceSwiftPMTests {
 
   private static func request(
     repoRoot: String = "/repo",
-    mode: GitChangesDiffSourceMode,
     status: GitWorkingTreeSnapshot,
     statusIdentity: GitChangesStatusIdentity = GitChangesStatusIdentity("status"),
     pendingOperations: [GitChangesPendingFileOperation] = []
@@ -778,7 +801,6 @@ struct GitChangesDiffServiceSwiftPMTests {
       requestID: GitRequestID("request"),
       documentID: "document",
       generation: 4,
-      sourceMode: mode,
       workingTree: status,
       statusIdentity: statusIdentity,
       pendingOperations: pendingOperations

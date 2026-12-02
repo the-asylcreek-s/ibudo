@@ -8,7 +8,9 @@ extension GitChangedFile {
       && (oldPath.map { RepositoryRelativePath(rawValue: $0) != nil } ?? true)
   }
 
+  /// Ignored entries (`git status --ignored`) are listed but are never unstaged changes.
   public var hasUnstagedChanges: Bool {
-    unstagedState != .none || status == .untracked || bucket == .untracked || partiallyStaged
+    guard status != .ignored, bucket != .ignored, unstagedState != .ignored else { return false }
+    return unstagedState != .none || status == .untracked || bucket == .untracked || partiallyStaged
   }
 }

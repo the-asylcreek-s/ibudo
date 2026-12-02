@@ -250,7 +250,7 @@ final class GitSidebarCommentTests: XCTestCase {
     let comment = try XCTUnwrap(source.comment(anchor: anchor(file.hunks![0].lines[2]), text: "Remote note"))
     XCTAssertEqual(comment.remoteTarget, capturedTarget)
     XCTAssertEqual(comment.location.remote?.launchIdentity, launch)
-    XCTAssertEqual(comment.diffProvenance?.changesContext?.diffMode, .staged)
+    XCTAssertEqual(comment.diffProvenance?.lane, .staged)
     XCTAssertNotNil(source.project(comment))
     XCTAssertNil(GitSidebarCommentSource(context: context(), file: file, remoteTarget: nil).project(comment))
     XCTAssertNil(GitSidebarCommentSource(context: remoteContext, file: file, remoteTarget: target()).project(comment))

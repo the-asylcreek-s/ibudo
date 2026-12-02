@@ -84,7 +84,6 @@ struct GitRepositoryIdentitySwiftPMTests {
       sourceWorkspaceID: WorkspaceID("workspace"), sourceWorkspaceTabID: WorkspaceTabID("tab"),
       sourcePaneContentID: PaneContentID("pane"))
     #expect(context.replacingSelectedFile("file.swift").repositoryID == identity)
-    #expect(context.replacingDiffMode(.staged).repositoryID == identity)
     #expect(context.replacingFileRailState(.default).repositoryID == identity)
     let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: JSONEncoder().encode(context))
     #expect(decoded.hasSameStableIdentity(as: context))

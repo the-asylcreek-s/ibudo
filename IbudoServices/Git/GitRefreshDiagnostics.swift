@@ -384,7 +384,7 @@ public actor GitRefreshDiagnostics {
     if let changes = changesReceipts.first {
       attributes["changes_pane.id"] = .string(bounded(changes.paneContentID.rawValue))
       attributes["pane.generation"] = .number(Double(changes.paneAcquisitionGeneration))
-      attributes["diff.mode"] = .string(changes.activeSourceMode.rawValue)
+      attributes["diff.source"] = .string(changes.capturedSourceIdentity.diagnosticName)
     }
   }
 

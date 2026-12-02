@@ -2,42 +2,45 @@ import Foundation
 import IbudoCore
 
 extension NativeChangesPaneState {
-  var mode: DiffLaneIdentity { document?.changesPane?.sourceMode == .staged ? .staged : .unstaged }
+  /// The lanes a path shows; a loaded conflict view replaces them.
+  func displayedLaneFiles(_ path: String) -> [DiffFile] {
+    conflictPreview.files[path] ?? files(at: path)
+  }
+
   var reviewedPaths: Set<String> {
-    Set((document?.files ?? []).compactMap { file in
-      let displayed = conflictPreview.files[file.displayPath] ?? file
-      guard let fingerprint = reviewed[mode]?[file.displayPath] else { return nil }
-      return displayed.loadState != nil || GitSidebarDiffState.reviewFingerprint(displayed) == fingerprint
-        ? file.displayPath : nil
+    Set(orderedPaths.filter { path in
+      guard let fingerprint = reviewed[path] else { return false }
+      let displayed = displayedLaneFiles(path)
+      return displayed.contains { $0.loadState != nil } || GitSidebarDiffState.reviewFingerprint(displayed) == fingerprint
     })
   }
 
-  func canMarkReviewed(_ file: DiffFile) -> Bool {
-    let file = conflictPreview.files[file.displayPath] ?? file
-    return file.loadState == nil && GitSidebarDiffState.reviewFingerprint(file) != nil
+  func canMarkReviewed(_ path: String) -> Bool {
+    let laneFiles = displayedLaneFiles(path)
+    return laneFiles.allSatisfy { $0.loadState == nil } && GitSidebarDiffState.reviewFingerprint(laneFiles) != nil
   }
 
-  func toggleReviewed(_ file: DiffFile) {
-    let file = conflictPreview.files[file.displayPath] ?? file
-    if reviewed[mode]?[file.displayPath] != nil {
-      reviewed[mode]?[file.displayPath] = nil
-    } else if file.loadState == nil, let fingerprint = GitSidebarDiffState.reviewFingerprint(file) {
-      reviewed[mode, default: [:]][file.displayPath] = fingerprint
+  func toggleReviewed(_ path: String) {
+    let laneFiles = displayedLaneFiles(path)
+    if reviewed[path] != nil {
+      reviewed[path] = nil
+    } else if laneFiles.allSatisfy({ $0.loadState == nil }),
+      let fingerprint = GitSidebarDiffState.reviewFingerprint(laneFiles) {
+      reviewed[path] = fingerprint
     }
   }
 
   func toggleAllReviewed() {
     guard !isMarkingAllReviewed else { return }
     if !reviewedPaths.isEmpty {
-      reviewed[mode] = nil
+      reviewed.removeAll()
       return
     }
-    guard canRead, let document, let support else { return }
+    guard canRead, let support else { return }
     suspendReview()
     let epoch = reviewEpoch
-    let lane = mode
     let identity = identity
-    let paths = document.files.map(\.displayPath)
+    let paths = orderedPaths
     isMarkingAllReviewed = true
     reviewTask = Task { [weak self] in
       defer { if self?.reviewEpoch == epoch { self?.isMarkingAllReviewed = false; self?.reviewAcquiringPath = nil } }
@@ -46,11 +49,11 @@ extension NativeChangesPaneState {
           let relative = RepositoryRelativePath(rawValue: path) else { return }
         // Review reads are sequential and never accumulate another diff cache.
         self?.reviewAcquiringPath = path
-        let file: DiffFile
-        do { file = try await Self.reviewFile(path: relative, support: support, lane: lane) }
+        let laneFiles: [DiffFile]
+        do { laneFiles = try await Self.reviewFiles(path: relative, support: support) }
         catch { continue }
         guard let self, !Task.isCancelled, self.reviewEpoch == epoch, self.identity == identity else { return }
-        self.reviewed[lane, default: [:]][path] = GitSidebarDiffState.reviewFingerprint(file)
+        self.reviewed[path] = GitSidebarDiffState.reviewFingerprint(laneFiles)
       }
     }
   }
@@ -66,44 +69,47 @@ extension NativeChangesPaneState {
     if let previous, isOwnReviewPublication(previous: previous, current: document) { return }
     if !becameReadable, let previous, isReviewHydration(previous: previous, current: document) { return }
     suspendReview()
-    let paths = Set(document.files.map(\.displayPath))
-    reviewed[mode] = reviewed[mode]?.filter { paths.contains($0.key) }
-    for file in document.files where file.loadState == nil {
-      if let fingerprint = reviewed[mode]?[file.displayPath],
-        GitSidebarDiffState.reviewFingerprint(file) != fingerprint {
-        reviewed[mode]?[file.displayPath] = nil
+    let paths = orderedPaths
+    reviewed = reviewed.filter { paths.contains($0.key) }
+    var pending: [String] = []
+    for path in paths {
+      guard let fingerprint = reviewed[path] else { continue }
+      let laneFiles = files(at: path)
+      if laneFiles.contains(where: { $0.loadState != nil }) {
+        pending.append(path)
+      } else if GitSidebarDiffState.reviewFingerprint(laneFiles) != fingerprint {
+        reviewed[path] = nil
       }
     }
-    let pending = document.files.filter { $0.loadState != nil && reviewed[mode]?[$0.displayPath] != nil }
     guard canRead, !pending.isEmpty, let support else { return }
     let epoch = reviewEpoch
-    let lane = mode
     let identity = identity
     reviewTask = Task { [weak self] in
-      for file in pending {
+      for path in pending {
         guard !Task.isCancelled, self?.reviewEpoch == epoch, self?.identity == identity,
-          let path = RepositoryRelativePath(rawValue: file.displayPath) else { return }
-        let loaded: DiffFile
-        do { loaded = try await Self.reviewFile(path: path, support: support, lane: lane) }
+          let relative = RepositoryRelativePath(rawValue: path) else { return }
+        let loaded: [DiffFile]
+        do { loaded = try await Self.reviewFiles(path: relative, support: support) }
         catch { continue }
+        // No lanes means the status could not place the path; like a failed read, that proves nothing.
+        guard !loaded.isEmpty else { continue }
         guard let self, !Task.isCancelled, self.reviewEpoch == epoch, self.identity == identity else { return }
-        if self.reviewed[lane]?[file.displayPath] != GitSidebarDiffState.reviewFingerprint(loaded) {
-          self.reviewed[lane]?[file.displayPath] = nil
+        if self.reviewed[path] != GitSidebarDiffState.reviewFingerprint(loaded) {
+          self.reviewed[path] = nil
         }
       }
     }
   }
 
-  private static func reviewFile(path: RepositoryRelativePath, support: NativeChangesPaneSupport,
-    lane: DiffLaneIdentity) async throws -> DiffFile {
-    if let reviewFile = support.reviewFile { return try await reviewFile(path, lane) }
+  private static func reviewFiles(path: RepositoryRelativePath, support: NativeChangesPaneSupport) async throws -> [DiffFile] {
+    if let reviewFile = support.reviewFile { return try await reviewFile(path) }
     if let conflictFile = support.provider.conflictFile,
       support.context.snapshot?.workingTree.changedFiles.contains(where: {
         $0.path == path.rawValue && ($0.conflict != nil || $0.status == .conflicted)
       }) == true {
-      return try await conflictFile(support.context, path.rawValue).snapshot.diff
+      return [try await conflictFile(support.context, path.rawValue).snapshot.diff]
     }
-    return try await support.provider.file(support.context, path, lane)
+    return try await GitSidebarDiffState.laneFiles(support.context, path: path, provider: support.provider)
   }
 
   private func isOwnReviewPublication(previous: DiffDocument, current: DiffDocument) -> Bool {
@@ -122,8 +128,11 @@ extension NativeChangesPaneState {
       if old == new { return true }
       guard old.loadState != nil, old.displayPath == new.displayPath,
         old.status == new.status, old.lane == new.lane else { return false }
-      if new.loadState == nil, let reviewedFingerprint = reviewed[mode]?[new.displayPath] {
-        return GitSidebarDiffState.reviewFingerprint(new) == reviewedFingerprint
+      let laneFiles = current.files.filter { $0.displayPath == new.displayPath }
+      if laneFiles.allSatisfy({ $0.loadState == nil }), let reviewedFingerprint = reviewed[new.displayPath] {
+        return GitSidebarDiffState.reviewFingerprint(laneFiles.sorted {
+          ($0.lane == .staged ? 0 : 1) < ($1.lane == .staged ? 0 : 1)
+        }) == reviewedFingerprint
       }
       return true
     }
@@ -139,12 +148,12 @@ extension NativeChangesPaneState {
 
   func toggleAllExpanded() {
     if expanded.isEmpty {
-      expanded = Set(displayedFiles.map(\.fileID))
-      displayedFiles.forEach(requestFile)
-      pendingScrollTarget = displayedFiles.first?.fileID
+      expanded = Set(displayedPaths)
+      displayedPaths.forEach { requestPath($0) }
+      pendingScrollTarget = displayedPaths.first
       activation += 1
     } else {
-      pendingScrollTarget = displayedFiles.first?.fileID
+      pendingScrollTarget = displayedPaths.first
       expanded.removeAll()
       clearRestorationFocus()
       activation += 1

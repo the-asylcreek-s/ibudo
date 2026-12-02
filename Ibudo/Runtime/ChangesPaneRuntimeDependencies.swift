@@ -112,8 +112,9 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     @MainActor @Sendable (ChangesPaneContext) async -> Bool
   typealias CurrentStashEntryResolution =
     @Sendable (String, GitObjectID, GitRequestID) async throws -> GitStashEntry?
+  /// Every uncommitted lane of one path, staged first.
   typealias FileDiffAcquisition =
-    @Sendable (GitChangesDiffRequest, RepositoryRelativePath) async throws -> DiffFile
+    @Sendable (GitChangesDiffRequest, RepositoryRelativePath) async throws -> [DiffFile]
   typealias FileMutation =
     @Sendable (GitChangesFileAction, GitOperationID, GitRequestID) async throws
     -> GitOperationCompletion

@@ -23,18 +23,15 @@ public enum ChangesPaneProjectionPhase: String, Sendable, Codable, Equatable {
 }
 
 public struct ChangesPaneProjectionCapabilities: Sendable, Codable, Equatable {
-  public let availableSourceModes: [ChangesPaneDiffMode]
   public let canRefresh: Bool
   public let canRetry: Bool
   public let canToggleFileRail: Bool
 
   public init(
-    availableSourceModes: [ChangesPaneDiffMode],
     canRefresh: Bool,
     canRetry: Bool,
     canToggleFileRail: Bool
   ) {
-    self.availableSourceModes = availableSourceModes
     self.canRefresh = canRefresh
     self.canRetry = canRetry
     self.canToggleFileRail = canToggleFileRail
@@ -70,7 +67,7 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
   public let requestID: String
   public let documentID: String
   public let generation: Int
-  public let sourceMode: ChangesPaneDiffMode
+  public let capturedSource: CapturedDiffSource
   public let selectedRelativeFile: String?
   public let phase: ChangesPaneProjectionPhase
   public let contentState: DiffRendererContentState
@@ -92,7 +89,7 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
     requestID: String,
     documentID: String,
     generation: Int,
-    sourceMode: ChangesPaneDiffMode,
+    capturedSource: CapturedDiffSource,
     selectedRelativeFile: String?,
     phase: ChangesPaneProjectionPhase,
     contentState: DiffRendererContentState,
@@ -113,7 +110,7 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
     self.requestID = requestID
     self.documentID = documentID
     self.generation = generation
-    self.sourceMode = sourceMode
+    self.capturedSource = capturedSource
     self.selectedRelativeFile = selectedRelativeFile
     self.phase = phase
     self.contentState = contentState
@@ -128,7 +125,7 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
   }
   private enum CodingKeys: String, CodingKey {
     case protocolVersion, paneContentID, repositoryID, repositoryDisplayLabel, revision, requestID,
-      documentID, generation, sourceMode, selectedRelativeFile, phase, contentState, summary,
+      documentID, generation, capturedSource, selectedRelativeFile, phase, contentState, summary,
       fileRail, capabilities, pendingOperation, failure, restoreValues, comments,
       commentMutationResult
   }
@@ -145,7 +142,7 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
       requestID: try container.decode(String.self, forKey: .requestID),
       documentID: try container.decode(String.self, forKey: .documentID),
       generation: try container.decode(Int.self, forKey: .generation),
-      sourceMode: try container.decode(ChangesPaneDiffMode.self, forKey: .sourceMode),
+      capturedSource: try container.decode(CapturedDiffSource.self, forKey: .capturedSource),
       selectedRelativeFile: try container.decodeIfPresent(
         String.self, forKey: .selectedRelativeFile),
       phase: try container.decode(ChangesPaneProjectionPhase.self, forKey: .phase),

@@ -70,19 +70,6 @@ extension ChangesPaneRuntimeModel {
     refresh()
   }
 
-  func selectMode(_ mode: ChangesPaneDiffMode) {
-    pendingCommentReveal = nil
-    guard isWorkingTreeSource else { return }
-    guard context.diffMode != mode else { return }
-    if switchModeUsingAcceptedStatus(mode) { return }
-    updateContext(context.replacingDiffMode(mode))
-    if let bridge = dependencies.sharedRefreshBridge {
-      bridge.requestRefresh(for: paneContentID, trigger: .context)
-      return
-    }
-    startRefresh(operationID: nil, trigger: .userAction)
-  }
-
   func setSharedVisibility(_ isVisible: Bool) {
     guard !isClosed else { return }
     let wasVisible = self.isVisible
@@ -138,7 +125,7 @@ extension ChangesPaneRuntimeModel {
       paneContentID: paneContentID,
       capturedRepositoryID: capturedRepositoryID,
       paneAcquisitionGeneration: generation,
-      activeSourceMode: context.diffMode
+      capturedSource: context.capturedSource
     )
     return try? GitRepositoryDemand(
       id: GitRepositoryDemandID("changes:\(paneContentID.rawValue)"),
@@ -265,7 +252,7 @@ extension ChangesPaneRuntimeModel {
       && receipt.paneContentID == paneContentID
       && receipt.capturedRepositoryID == capturedRepositoryID
       && receipt.paneAcquisitionGeneration == generation
-      && receipt.activeSourceMode == context.diffMode
+      && receipt.capturedSourceIdentity == context.capturedSource.acquisitionIdentity
   }
 
   private func handleSharedRefreshFailure(

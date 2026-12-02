@@ -311,7 +311,7 @@ public struct GitWorkingTreeSnapshot: Sendable, Codable, Equatable {
   public var hasUnstagedChanges: Bool {
     statusBuckets.contains(.unstaged)
       || statusBuckets.contains(.partiallyStaged)
-      || changedFiles.contains { $0.unstagedState != .none || $0.partiallyStaged }
+      || changedFiles.contains(where: \.hasUnstagedChanges)
   }
 
   public var hasUntrackedChanges: Bool {

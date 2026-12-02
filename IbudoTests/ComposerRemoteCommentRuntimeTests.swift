@@ -220,7 +220,7 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     model.presentedRequestID = .init("request")
     model.lastSafeDocument = document()
     model.baseSnapshot = GitChangesDiffSnapshot(repoRoot: repository.root, repositoryID: repository,
-      sourceMode: .workingTree, requestID: .init("request"), statusIdentity: .init("request"),
+      requestID: .init("request"), statusIdentity: .init("request"),
       classification: .complete, document: document(), fileActionsByID: [:])
     let identity = DiffRendererIdentity(requestID: "request", paneID: "changes", documentID: "doc", generation: 1)
     var previews: [(ChangesPaneContext, PaneContentID, String)] = []

@@ -221,7 +221,7 @@ extension GitRefreshCoordinatorTests {
       paneContentID: "changes",
       capturedRepositoryID: repositoryID,
       paneAcquisitionGeneration: 0,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
     return try GitRepositoryDemand(
       id: GitRepositoryDemandID("changes:changes"),

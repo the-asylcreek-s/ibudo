@@ -7,14 +7,12 @@ public enum GitActionResult: Equatable, Sendable {
   case failed(ActionDispatchFailure)
 }
 
-/// What `git.open_changes` should show: an optional file, and the lane it was opened from.
+/// What `git.open_changes` should show: an optional file in the Uncommitted scope.
 public struct GitOpenChangesTarget: Equatable, Sendable {
   public let path: String?
-  public let diffMode: ChangesPaneDiffMode?
 
-  public init(path: String? = nil, diffMode: ChangesPaneDiffMode? = nil) {
+  public init(path: String? = nil) {
     self.path = path
-    self.diffMode = diffMode
   }
 }
 
@@ -235,14 +233,7 @@ public struct GitActionHandlers: Sendable {
           guard let value = stringPayload("path", in: request) else { return .invalid(missingGitPath()) }
           path = value
         }
-        var diffMode: ChangesPaneDiffMode?
-        if request.payload["mode"] != nil {
-          guard let value = stringPayload("mode", in: request).flatMap(ChangesPaneDiffMode.init(rawValue:)) else {
-            return .invalid(invalidChangesMode())
-          }
-          diffMode = value
-        }
-        return .valid(GitOpenChangesTarget(path: path, diffMode: diffMode))
+        return .valid(GitOpenChangesTarget(path: path))
       },
       operation: operation
     )
@@ -553,13 +544,6 @@ public struct GitActionHandlers: Sendable {
     ActionUnavailable(
       reason: "No current native Git row target was provided.",
       diagnosticCode: "missing_git_native_target"
-    )
-  }
-
-  public static func invalidChangesMode() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "The Changes mode is not supported.",
-      diagnosticCode: "invalid_git_changes_mode"
     )
   }
 

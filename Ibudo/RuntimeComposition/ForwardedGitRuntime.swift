@@ -252,12 +252,11 @@ final class ForwardedGitRuntime {
   {
     guard let graph, isCurrent else { return .unavailable(ForwardedWorkspaceGraph.gitUnavailable) }
     _ = graph.selectedSurface()
-    let mode = target.diffMode ?? .workingTree
     return coordinator.openChangesPaneFromFocusedContext(
-      actionContext: context, selectedFile: target.path, diffMode: mode,
+      actionContext: context, selectedFile: target.path,
       tabStore: graph.tabStoreForGit,
       focusPane: { paneID, tabID, _ in _ = graph.claimFocus(paneID, in: tabID) },
-      activateFile: { paneID, path in diff.activateChangesFile(path, for: paneID, mode: mode) })
+      activateFile: { paneID, path in diff.activateChangesFile(path, for: paneID) })
   }
 
   private func openPreview(

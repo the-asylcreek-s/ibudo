@@ -28,7 +28,7 @@ final class GitSidebarSyntaxState {
     let current = generation
     guard let expand = provider.contextFile, let highlight = provider.syntaxHighlight,
       let path = RepositoryRelativePath(rawValue: file.displayPath), !file.isBinary, file.fallback == nil else { return }
-    var diagnostic = GitSidebarDiagnostic(.syntax, mode: file.lane ?? .unstaged, path: file.displayPath)
+    var diagnostic = GitSidebarDiagnostic(.syntax, lane: file.lane, path: file.displayPath)
     diagnostic.retainedStaleData = highlights != nil
     defer { provider.diagnose(context, diagnostic) }
     func measuredHighlight(_ side: String, _ text: String, _ language: String) async throws -> [NativeSyntaxToken] {

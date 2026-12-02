@@ -255,7 +255,6 @@ final class GitRuntimeCoordinator {
   func openChangesPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
-    diffMode: ChangesPaneDiffMode = .workingTree,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
     focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
     activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
@@ -268,10 +267,7 @@ final class GitRuntimeCoordinator {
       recordChangesPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
-    let laneFileCount =
-      resolvedContext.snapshot?.workingTree.changedFiles.filter {
-        diffMode == .staged ? $0.stagedState != .none : $0.unstagedState != .none || $0.partiallyStaged
-      }.count ?? 0
+    let fileCount = resolvedContext.snapshot?.workingTree.changedFiles.filter(\.isInUncommittedScope).count ?? 0
     let changesContext = ChangesPaneContext(
       repoRoot: resolvedContext.repoRoot,
       repositoryID: resolvedContext.repositoryID,
@@ -279,8 +275,7 @@ final class GitRuntimeCoordinator {
       sourceWorkspaceTabID: resolvedContext.workspaceTabID,
       sourcePaneContentID: resolvedContext.sourcePaneContentID,
       selectedFile: selectedFile,
-      diffMode: diffMode,
-      fileRailState: .initial(fileCount: laneFileCount)
+      fileRailState: .initial(fileCount: fileCount)
     )
     switch createOrFocusChangesPane(
       context: changesContext,
@@ -359,7 +354,7 @@ final class GitRuntimeCoordinator {
     let resolvedStashObjectID: GitObjectID?
     do {
       switch source {
-      case .workingTree:
+      case .uncommitted:
         return .unavailable(GitActionHandlers.missingResolvedRepo())
       case .commit:
         resolvedStashObjectID = nil
@@ -555,7 +550,7 @@ final class GitRuntimeCoordinator {
   }
 
   private func isCapturedSource(_ source: CapturedDiffSource) -> Bool {
-    if case .workingTree = source { return false }
+    if case .uncommitted = source { return false }
     return true
   }
 
@@ -564,7 +559,7 @@ final class GitRuntimeCoordinator {
     in snapshot: GitRepositorySnapshot
   ) -> Bool {
     switch source {
-    case .workingTree:
+    case .uncommitted:
       return false
     case .commit(let objectID):
       return snapshot.branch.latestCommit?.objectID == objectID
@@ -579,7 +574,7 @@ final class GitRuntimeCoordinator {
     matches source: CapturedDiffSource
   ) -> Bool {
     switch source {
-    case .workingTree:
+    case .uncommitted:
       false
     case .commit:
       resolvedObjectID == nil
@@ -690,7 +685,6 @@ final class GitRuntimeCoordinator {
       sourcePaneContentID: existing.sourcePaneContentID,
       openedFromPanelMode: existing.openedFromPanelMode,
       selectedFile: incoming.selectedFile ?? existing.selectedFile,
-      diffMode: incoming.diffMode,
       displayMode: existing.displayMode,
       fileRailState: existing.fileRailState,
       rendererRestoreState: existing.rendererRestoreState,

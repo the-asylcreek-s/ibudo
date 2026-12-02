@@ -196,27 +196,6 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
     XCTAssertTrue(harness.sessionFactory.sessions.first?.activatedFileIDs.isEmpty == true)
   }
-
-  func testModeChangeSupersedesOldAcquisitionWithoutRecreatingRenderer() async throws {
-    let harness = ChangesPaneRuntimeHarness()
-    let model = harness.makeModel(repoRoot: "/captured/repo")
-    defer {
-      model.cancel()
-      harness.cancelAll()
-    }
-
-    model.load()
-    await harness.waitForAcquisitionCount(1)
-    model.selectMode(.staged)
-    await harness.waitForAcquisitionCount(2)
-    harness.complete(at: 0, with: harness.snapshot(generation: 1, paths: ["Old.swift"]))
-    harness.complete(at: 1, with: harness.snapshot(generation: 2, paths: ["New.swift"]))
-    await harness.waitUntil { model.presentationState == .ready }
-
-    XCTAssertEqual(harness.acquiredModes, [.workingTree, .staged])
-    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.path.rawValue), ["New.swift"])
-    XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
-  }
 }
 
 @MainActor

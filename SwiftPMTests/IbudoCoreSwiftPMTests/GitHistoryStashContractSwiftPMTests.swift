@@ -48,7 +48,7 @@ struct GitHistoryStashContractSwiftPMTests {
     let commitID = try objectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     let stashID = try objectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     let sources: [CapturedDiffSource] = [
-      .workingTree(.staged),
+      .uncommitted,
       .commit(objectID: commitID),
       .stash(
         ref: "stash@{3}",

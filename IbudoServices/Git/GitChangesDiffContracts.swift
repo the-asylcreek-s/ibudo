@@ -1,11 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum GitChangesDiffSourceMode: String, Sendable, Codable, Equatable, CaseIterable {
-  case workingTree = "working_tree"
-  case staged
-}
-
 public enum GitChangesDiffError: Error, Sendable, Equatable {
   case cancelled
   case timeout
@@ -120,7 +115,6 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
   public let requestID: GitRequestID
   public let documentID: String
   public let generation: Int
-  public let sourceMode: GitChangesDiffSourceMode
   public let workingTree: GitWorkingTreeSnapshot
   public let statusIdentity: GitChangesStatusIdentity
   public let pendingOperations: [GitChangesPendingFileOperation]
@@ -133,7 +127,6 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
     requestID: GitRequestID,
     documentID: String,
     generation: Int,
-    sourceMode: GitChangesDiffSourceMode,
     workingTree: GitWorkingTreeSnapshot,
     statusIdentity: GitChangesStatusIdentity,
     pendingOperations: [GitChangesPendingFileOperation] = []
@@ -144,7 +137,6 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
     self.requestID = requestID
     self.documentID = documentID
     self.generation = generation
-    self.sourceMode = sourceMode
     self.workingTree = workingTree
     self.statusIdentity = statusIdentity
     self.pendingOperations = pendingOperations
@@ -154,7 +146,6 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
 public struct GitChangesDiffSnapshot: Sendable, Equatable {
   public let repositoryID: GitRepositoryID
   public let repoRoot: String
-  public let sourceMode: GitChangesDiffSourceMode
   public let requestID: GitRequestID
   public let statusIdentity: GitChangesStatusIdentity
   public let classification: GitChangesDiffSnapshotClassification
@@ -164,7 +155,6 @@ public struct GitChangesDiffSnapshot: Sendable, Equatable {
   public init(
     repoRoot: String,
     repositoryID: GitRepositoryID? = nil,
-    sourceMode: GitChangesDiffSourceMode,
     requestID: GitRequestID,
     statusIdentity: GitChangesStatusIdentity,
     classification: GitChangesDiffSnapshotClassification,
@@ -173,7 +163,6 @@ public struct GitChangesDiffSnapshot: Sendable, Equatable {
   ) {
     self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
     self.repoRoot = self.repositoryID.root
-    self.sourceMode = sourceMode
     self.requestID = requestID
     self.statusIdentity = statusIdentity
     self.classification = classification

@@ -17,10 +17,10 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(
         path: "copied.txt", oldPath: "source.txt", status: .copied,
-        stagedState: .copied, bucket: .staged)
+        stagedState: .copied, unstagedState: .none, bucket: .staged)
     ])
 
-    let snapshot = try await service.acquire(request(repo: repo, mode: .staged, status: status))
+    let snapshot = try await service.acquire(request(repo: repo, status: status))
 
     let copied = try #require(snapshot.document.files.first)
     #expect(copied.status == .copied)
@@ -43,7 +43,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     #expect(workingTree.changedFiles.contains { $0.status == .ignored })
 
     let snapshot = try await service.acquire(
-      request(repo: repo, mode: .workingTree, status: workingTree))
+      request(repo: repo, status: workingTree))
 
     #expect(snapshot.document.files.isEmpty)
     #expect(snapshot.document.fileRail?.rows.isEmpty == true)
@@ -63,7 +63,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     ])
 
     let snapshot = try await service.acquire(
-      request(repo: repo, mode: .workingTree, status: status))
+      request(repo: repo, status: status))
 
     #expect(snapshot.document.files.count == 1)
     #expect(snapshot.document.files.first?.displayPath == "a b.bin")
@@ -85,7 +85,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     ])
 
     let snapshot = try await service.acquire(
-      request(repo: repo, mode: .workingTree, status: status))
+      request(repo: repo, status: status))
 
     let file = try #require(snapshot.document.files.first)
     #expect(snapshot.document.files.count == 1)
@@ -111,7 +111,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     ])
 
     let snapshot = try await service.acquire(
-      request(repo: repo, mode: .workingTree, status: status))
+      request(repo: repo, status: status))
 
     #expect(snapshot.document.files.map(\.displayPath) == ["dir b/foo"])
     #expect(snapshot.document.fileRail?.rows.map(\.path.value) == ["dir b/foo"])
@@ -130,7 +130,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     ])
 
     let snapshot = try await service.acquire(
-      request(repo: repo, mode: .workingTree, status: status))
+      request(repo: repo, status: status))
 
     #expect(snapshot.document.files.map(\.displayPath) == ["foo b/image.bin"])
     #expect(snapshot.document.fileRail?.rows.map(\.path.value) == ["foo b/image.bin"])
@@ -151,16 +151,16 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     let neighbor = GitChangedFile(
       path: "neighbor.txt", status: .modified, unstagedState: .modified)
     let first = request(
-      repo: repo, mode: .workingTree, status: .init(changedFiles: [file, neighbor]))
+      repo: repo, status: .init(changedFiles: [file, neighbor]))
     let refreshed = request(
-      repo: repo, mode: .workingTree, status: .init(changedFiles: [neighbor, file]),
+      repo: repo, status: .init(changedFiles: [neighbor, file]),
       generation: 2)
     let firstMetadata = try await service.acquireMetadata(first)
     let refreshedMetadata = try await service.acquireMetadata(refreshed)
     let firstFile = try await service.acquireFile(
-      first, path: #require(RepositoryRelativePath(rawValue: path)))
+      first, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
     let refreshedFile = try await service.acquireFile(
-      refreshed, path: #require(RepositoryRelativePath(rawValue: path)))
+      refreshed, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
 
     #expect(firstMetadata.document.files[0].fileID == refreshedMetadata.document.files[1].fileID)
     #expect(firstFile.fileID == firstMetadata.document.files[0].fileID)
@@ -179,7 +179,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
 
     try repo.write(path, Data("changed again\n".utf8))
     let changed = try await service.acquireFile(
-      refreshed, path: #require(RepositoryRelativePath(rawValue: path)))
+      refreshed, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
     let changedDocument = try await service.acquire(refreshed).document
     #expect(ComposerDiffSelection.resolve(anchor, in: changedDocument, repoRoot: repo.root.path) == nil)
     #expect(changed.fileID == firstFile.fileID)
@@ -203,12 +203,13 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
         stagedState: .modified, unstagedState: .modified),
       GitChangedFile(path: "new:é.txt", status: .untracked, unstagedState: .untracked),
     ])
-    let initial = try await service.acquire(request(repo: repo, mode: .workingTree, status: status))
+    let initial = try await service.acquire(request(repo: repo, status: status))
     let refreshed = try await service.acquire(
-      request(repo: repo, mode: .workingTree, status: status, generation: 2))
+      request(repo: repo, status: status, generation: 2))
     #expect(initial.document.files == refreshed.document.files)
-    let staged = try await service.acquire(request(repo: repo, mode: .staged, status: status))
-    #expect(staged.document.files.first?.fileID != initial.document.files.first?.fileID)
+    let notes = initial.document.files.filter { $0.displayPath == "notes.txt" }
+    #expect(notes.map(\.lane) == [.staged, .unstaged])
+    #expect(notes[0].fileID != notes[1].fileID)
   }
 
   @Test
@@ -223,13 +224,13 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     try repo.git(["add", "."])
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "renamed.txt", oldPath: "old.txt", status: .renamed,
-        stagedState: .renamed, bucket: .staged)
+        stagedState: .renamed, unstagedState: .none, bucket: .staged)
     ])
-    let first = request(repo: repo, mode: .staged, status: status)
-    let refreshed = request(repo: repo, mode: .staged, status: status, generation: 2)
+    let first = request(repo: repo, status: status)
+    let refreshed = request(repo: repo, status: status, generation: 2)
     let metadata = try await service.acquireMetadata(first)
     let loaded = try await service.acquireFile(
-      refreshed, path: #require(RepositoryRelativePath(rawValue: "renamed.txt")))
+      refreshed, path: #require(RepositoryRelativePath(rawValue: "renamed.txt")), lane: .staged)
     let original = try await service.acquire(first).document.files.first
     #expect(loaded.fileID == metadata.document.files.first?.fileID)
     #expect(loaded.oldDisplayPath == "old.txt")
@@ -253,26 +254,25 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
       GitChangedFile(path: path, status: .modified,
         stagedState: .modified, unstagedState: .modified, bucket: .partiallyStaged)
     ])
-    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let acquisition = request(repo: repo, status: status)
     let file = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
     let stats = try await service.acquireSidebarStatistics(acquisition)
     #expect(file.displayPath == path)
     #expect(file.lane == .unstaged)
     #expect(file.stats == DiffStats(additions: 1, deletions: 0))
-    #expect(stats[path] == file.stats)
     #expect(file.hunks?.flatMap(\.lines).map(\.content) == ["staged", "working"])
-    let stagedRequest = request(repo: repo, mode: .staged, status: status)
-    let staged = try await service.acquireSidebarFile(stagedRequest,
-      path: #require(RepositoryRelativePath(rawValue: path)))
+    let staged = try await service.acquireSidebarFile(acquisition,
+      path: #require(RepositoryRelativePath(rawValue: path)), lane: .staged)
     #expect(staged.lane == .staged)
     #expect(staged.hunks?.flatMap(\.lines).map(\.content) == ["original", "staged"])
     #expect(staged.stats == DiffStats(additions: 1, deletions: 1))
-    #expect(try await service.acquireSidebarStatistics(stagedRequest)[path] == staged.stats)
+    // Row counts add both lanes.
+    #expect(stats[path] == DiffStats(additions: 2, deletions: 1))
 
     try repo.write(path, Data("original\n".utf8))
     let cancelled = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
     #expect(cancelled.hunks?.flatMap(\.lines).map(\.content) == ["staged", "original"])
   }
 
@@ -290,21 +290,19 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
       GitChangedFile(path: "new.txt", status: .untracked,
         unstagedState: .untracked, bucket: .untracked),
     ])
-    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let acquisition = request(repo: repo, status: status)
     let file = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: "staged.txt")))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "staged.txt")), lane: .unstaged)
     let stats = try await service.acquireSidebarStatistics(acquisition)
     #expect(file.stats == DiffStats(additions: 1, deletions: 0))
-    let stagedRequest = request(repo: repo, mode: .staged, status: status)
-    let staged = try await service.acquireSidebarFile(stagedRequest,
-      path: #require(RepositoryRelativePath(rawValue: "staged.txt")))
+    let staged = try await service.acquireSidebarFile(acquisition,
+      path: #require(RepositoryRelativePath(rawValue: "staged.txt")), lane: .staged)
     #expect(staged.stats == DiffStats(additions: 1, deletions: 0))
-    #expect(try await service.acquireSidebarStatistics(stagedRequest)["new.txt"] == nil)
-    #expect(stats["staged.txt"] == file.stats)
+    #expect(stats["staged.txt"] == DiffStats(additions: 2, deletions: 0))
     #expect(stats["new.txt"] == DiffStats(additions: 1, deletions: 0))
     try repo.write("new.txt", Data(repeating: 65, count: 2 * 1_024 * 1_024 + 1))
     let large = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: "new.txt")))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "new.txt")), lane: .unstaged)
     let largeStats = try await service.acquireSidebarStatistics(acquisition)
     #expect(largeStats["new.txt"] == nil)
     #expect(large.hunks == nil)
@@ -320,16 +318,16 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     let status = GitWorkingTreeSnapshot(changedFiles: ["one.txt", "two.txt"].map {
       GitChangedFile(path: $0, status: .untracked, unstagedState: .untracked, bucket: .untracked)
     })
-    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let acquisition = request(repo: repo, status: status)
     let first = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: "one.txt")))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "one.txt")), lane: .unstaged)
     let second = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: "two.txt")))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "two.txt")), lane: .unstaged)
     #expect(first.hunks?.first?.hunkID != second.hunks?.first?.hunkID)
     #expect(first.hunks?.first?.lines.first?.lineID != second.hunks?.first?.lines.first?.lineID)
     try repo.write("one.txt", Data("updated\n".utf8))
     let updated = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: "one.txt")))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "one.txt")), lane: .unstaged)
     #expect(first.fileID == updated.fileID)
     #expect(first.hunks?.first?.hunkID != updated.hunks?.first?.hunkID)
     #expect(updated.hunks?.first?.lines.first?.content == "updated")
@@ -348,23 +346,21 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
       GitChangedFile(path: path, status: .untracked,
         stagedState: .deleted, unstagedState: .untracked, bucket: .partiallyStaged)
     ])
-    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let acquisition = request(repo: repo, status: status)
     let unchanged = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
     #expect(unchanged.stats == DiffStats(additions: 1, deletions: 0))
-    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == unchanged.stats)
-    let stagedRequest = request(repo: repo, mode: .staged, status: status)
-    let deletion = try await service.acquireSidebarFile(stagedRequest,
-      path: #require(RepositoryRelativePath(rawValue: path)))
+    let deletion = try await service.acquireSidebarFile(acquisition,
+      path: #require(RepositoryRelativePath(rawValue: path)), lane: .staged)
     #expect(deletion.stats == DiffStats(additions: 0, deletions: 1))
     #expect(deletion.hunks?.flatMap(\.lines).map(\.kind) == [.deletion])
-    #expect(try await service.acquireSidebarStatistics(stagedRequest)[path] == deletion.stats)
+    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == DiffStats(additions: 1, deletions: 1))
     try repo.write(path, Data("replacement\n".utf8))
     let changed = try await service.acquireSidebarFile(
-      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)), lane: .unstaged)
     #expect(changed.stats == DiffStats(additions: 1, deletions: 0))
     #expect(changed.hunks?.flatMap(\.lines).map(\.content) == ["replacement"])
-    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == changed.stats)
+    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == DiffStats(additions: 1, deletions: 1))
   }
 
   @Test
@@ -381,8 +377,8 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
             unstagedState: staged ? .none : .untracked, bucket: staged ? .staged : .untracked)
         ])
         let file = try await service.acquireSidebarFile(
-          request(repo: repo, mode: staged ? .staged : .workingTree, status: status),
-          path: #require(RepositoryRelativePath(rawValue: "lines.txt")))
+          request(repo: repo, status: status),
+          path: #require(RepositoryRelativePath(rawValue: "lines.txt")), lane: staged ? .staged : .unstaged)
         if count == 10_000 {
           #expect(file.hunks?.flatMap(\.lines).count == count)
           #expect(file.hunks?.last?.lines.last?.newLineNumber == count)
@@ -413,17 +409,17 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
         unstagedState: .modified, bucket: .partiallyStaged)
     ])
     let relative = try #require(RepositoryRelativePath(rawValue: path))
-    for mode in [GitChangesDiffSourceMode.staged, .workingTree] {
-      var request = request(repo: repo, mode: mode, status: status)
-      let compact = try await service.acquireSidebarFile(request, path: relative)
-      let expanded = try await service.acquireSidebarFile(request, path: relative, contextLines: 23)
+    for lane in [DiffLaneIdentity.staged, .unstaged] {
+      var request = request(repo: repo, status: status)
+      let compact = try await service.acquireSidebarFile(request, path: relative, lane: lane)
+      let expanded = try await service.acquireSidebarFile(request, path: relative, lane: lane, contextLines: 23)
       #expect(expanded.hunks!.flatMap(\.lines).count > compact.hunks!.flatMap(\.lines).count)
       #expect(expanded.stats == compact.stats)
       let contents = expanded.hunks!.flatMap(\.lines).map(\.content)
-      #expect(contents.contains(mode == .staged ? "staged forty" : "working hundred"))
-      if mode == .staged { #expect(!contents.contains("working hundred")) }
+      #expect(contents.contains(lane == .staged ? "staged forty" : "working hundred"))
+      if lane == .staged { #expect(!contents.contains("working hundred")) }
       request.contextLines = 23
-      let reopened = try await service.acquireFile(request, path: relative)
+      let reopened = try await service.acquireFile(request, path: relative, lane: lane)
       #expect(reopened.hunks!.flatMap(\.lines).map(\.content) == contents)
       #expect(reopened.lane == expanded.lane)
     }
@@ -444,14 +440,14 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
       GitChangedFile(path: $0, status: .modified, stagedState: .modified,
         unstagedState: .modified, bucket: .partiallyStaged)
     })
-    for mode in [GitChangesDiffSourceMode.staged, .workingTree] {
-      let acquisition = request(repo: repo, mode: mode, status: status)
+    let acquisition = request(repo: repo, status: status)
+    for lane in [DiffLaneIdentity.staged, .unstaged] {
       for path in paths {
         let relative = try #require(RepositoryRelativePath(rawValue: path))
-        let native = try await service.acquireFile(acquisition, path: relative)
-        let sidebar = try await service.acquireSidebarFile(acquisition, path: relative)
+        let native = try await service.acquireFile(acquisition, path: relative, lane: lane)
+        let sidebar = try await service.acquireSidebarFile(acquisition, path: relative, lane: lane)
         let contents = try #require(native.hunks).flatMap(\.lines).map(\.content)
-        #expect(contents.contains("\(mode == .staged ? "staged" : "working") \(path)"))
+        #expect(contents.contains("\(lane == .staged ? "staged" : "working") \(path)"))
         #expect(contents == sidebar.hunks?.flatMap(\.lines).map(\.content))
         #expect(native.stats == sidebar.stats)
       }
@@ -464,14 +460,13 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
 
   private func request(
     repo: RegressionGitRepository,
-    mode: GitChangesDiffSourceMode,
     status: GitWorkingTreeSnapshot,
     generation: Int = 1
   ) -> GitChangesDiffRequest {
     GitChangesDiffRequest(
       repoRoot: repo.root.path, paneContentID: PaneContentID("pane"),
       requestID: GitRequestID("request"), documentID: "document", generation: generation,
-      sourceMode: mode, workingTree: status,
+      workingTree: status,
       statusIdentity: GitChangesStatusIdentity("status"))
   }
 

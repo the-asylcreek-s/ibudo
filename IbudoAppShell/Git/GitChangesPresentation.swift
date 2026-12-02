@@ -95,8 +95,8 @@ struct GitSidebarFileHeader: View {
             .frame(width: 22, height: 22).contentShape(Rectangle())
         }
         .buttonStyle(GitPanelButtonStyle()).disabled(!isEnabled || !canRevert)
-        .help("Revert changes…")
-        .accessibilityLabel("Revert changes in \(row.path)")
+        .help("Revert unstaged changes…")
+        .accessibilityLabel("Revert unstaged changes in \(row.path)")
       }
       IbudoMenuButton(items: { fileActionItems }) {
         Image(systemName: "ellipsis").rotationEffect(.degrees(90))
@@ -159,9 +159,7 @@ struct GitSidebarFileHeader: View {
 
 
 struct GitSidebarDiffToolbar: View {
-  @Binding var mode: DiffLaneIdentity
-  let unstagedCount: Int
-  let stagedCount: Int
+  let uncommittedCount: Int
   let showsFileTree: Bool
   var canShowFileTree = true
   let hasExpandedFiles: Bool
@@ -177,6 +175,8 @@ struct GitSidebarDiffToolbar: View {
   let canToggleViewed: Bool
   let hasViewedFiles: Bool
   let toggleViewed: () -> Void
+  /// Stage all when something is unstaged; otherwise Unstage all.
+  var stagesAll = true
   let canStageOrUnstageAll: Bool
   let stageOrUnstageAll: () -> Void
   var canSelectMode = true
@@ -187,20 +187,10 @@ struct GitSidebarDiffToolbar: View {
   var body: some View {
     HStack(spacing: 8) {
       IbudoMenuButton(fontSize: 12, items: {
-        [
-          .action(title: "Unstaged (\(unstagedCount))", isSelected: mode == .unstaged) {
-            mode = .unstaged
-          },
-          .action(title: "Staged (\(stagedCount))", isSelected: mode == .staged) {
-            mode = .staged
-          },
-        ]
+        [.action(title: uncommittedTitle, isSelected: true) {}]
       }) {
         HStack(spacing: 4) {
-          Text(
-            sourceLabel
-              ?? (mode == .staged ? "Staged (\(stagedCount))" : "Unstaged (\(unstagedCount))")
-          )
+          Text(sourceLabel ?? uncommittedTitle)
           .font(AppChromeStyle.bodyFont(size: 11))
           Image(systemName: "chevron.up.chevron.down")
             .font(.system(size: 9, weight: .medium))
@@ -212,7 +202,7 @@ struct GitSidebarDiffToolbar: View {
       .padding(.horizontal, 10).frame(height: 28)
       .background(AppChromeStyle.selectedTabFill,
         in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-      .accessibilityLabel("Diff mode")
+      .accessibilityLabel("Diff scope")
       .disabled(!isEnabled || !canSelectMode)
       if let connectionLabel {
         Text(connectionLabel)
@@ -225,11 +215,11 @@ struct GitSidebarDiffToolbar: View {
       Spacer(minLength: 0)
       HStack(spacing: 2) {
         icon("Refresh diffs", symbol: "arrow.clockwise", enabled: canRefresh, action: refresh)
-        icon(mode == .staged ? "Unstage all" : "Stage all",
-          symbol: mode == .staged ? "minus.square" : "plus.square",
+        icon(stagesAll ? "Stage all" : "Unstage all",
+          symbol: stagesAll ? "plus.square" : "minus.square",
           enabled: canStageOrUnstageAll, action: stageOrUnstageAll)
         if showsRevert {
-          icon("Revert all changes…", symbol: "arrow.uturn.backward", enabled: canRevert, action: revertAll)
+          icon("Revert unstaged changes…", symbol: "arrow.uturn.backward", enabled: canRevert, action: revertAll)
         }
         icon(hasExpandedFiles ? "Collapse all diffs" : "Expand all diffs",
           symbol: hasExpandedFiles ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.line.horizontal.and.arrow.down",
@@ -247,6 +237,8 @@ struct GitSidebarDiffToolbar: View {
     .padding(.horizontal, 10).padding(.vertical, 6)
     .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
   }
+
+  private var uncommittedTitle: String { "Uncommitted (\(uncommittedCount))" }
 
   private var fileTreeTitle: String {
     guard canShowFileTree else { return "Widen the sidebar to show the file tree" }
@@ -328,7 +320,7 @@ enum GitSidebarDiffFallback {
     }
     switch reason {
     case "no_changes":
-      return "No changes in this mode. Refresh to update the file list."
+      return "No changes to show. Refresh to update the file list."
     case "sidebar_preview_limit":
       return "This diff is too large to preview here."
     case "binary": return binaryMessage

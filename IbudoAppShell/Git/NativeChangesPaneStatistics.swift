@@ -18,10 +18,9 @@ extension NativeChangesPaneState {
     statisticsIdentity = identity
     statisticsFailed = false
     let epoch = statisticsEpoch
-    let mode = mode
     statisticsTask = Task { [weak self] in
       do {
-        let statistics = try await support.provider.statistics(support.context, mode)
+        let statistics = try await support.provider.statistics(support.context)
         guard let self, !Task.isCancelled, self.identity == identity, self.statisticsEpoch == epoch else { return }
         let paths = Set(self.document?.files.map(\.displayPath) ?? [])
         self.fileStatistics = statistics.filter { paths.contains($0.key) }

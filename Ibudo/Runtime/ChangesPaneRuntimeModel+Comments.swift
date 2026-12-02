@@ -78,7 +78,9 @@ extension ChangesPaneRuntimeModel {
       let captured = comment.diffProvenance?.changesContext,
       captured.capturedSource.acquisitionIdentity == context.capturedSource.acquisitionIdentity,
       let path = captured.selectedFile, context.selectedFile == path,
-      let file = document.files.first(where: { $0.displayPath == path }), file.loadState == nil
+      let file = document.files.first(where: {
+        $0.displayPath == path && (comment.diffProvenance?.lane == nil || $0.lane == comment.diffProvenance?.lane)
+      }), file.loadState == nil
     else { return }
     guard
       let hints = ComposerDiffCommentProjection.restoreHints(

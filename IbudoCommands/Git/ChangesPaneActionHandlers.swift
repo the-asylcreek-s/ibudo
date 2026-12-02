@@ -4,7 +4,7 @@ import IbudoCore
 public enum ChangesPaneAction: Sendable, Equatable {
   case refresh
   case selectFile(RepositoryRelativePath)
-  case selectMode(ChangesPaneDiffMode)
+  case showUncommitted
   case toggleFileRail
   case stageSelectedFile
   case unstageSelectedFile
@@ -20,8 +20,7 @@ public enum ChangesPaneActionResult: Sendable, Equatable {
 public enum ChangesPaneActionKind: Sendable, Equatable {
   case refresh
   case selectFile
-  case selectUnstagedMode
-  case selectStagedMode
+  case showUncommitted
   case toggleFileRail
   case stageSelectedFile
   case unstageSelectedFile
@@ -40,9 +39,7 @@ public struct ChangesPaneActionHandlers: Sendable {
   private let actionAvailability: Availability
   public let refresh: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let selectFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  public let selectUnstagedMode:
-    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  public let selectStagedMode:
+  public let showUncommitted:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let toggleFileRail:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -62,8 +59,7 @@ public struct ChangesPaneActionHandlers: Sendable {
     actionAvailability = availability
     refresh = Self.makeAction(.refresh, dispatch: dispatch)
     selectFile = Self.makeSelectFileAction(dispatch: dispatch)
-    selectUnstagedMode = Self.makeAction(.selectMode(.workingTree), dispatch: dispatch)
-    selectStagedMode = Self.makeAction(.selectMode(.staged), dispatch: dispatch)
+    showUncommitted = Self.makeAction(.showUncommitted, dispatch: dispatch)
     toggleFileRail = Self.makeAction(.toggleFileRail, dispatch: dispatch)
     stageSelectedFile = Self.makeAction(.stageSelectedFile, dispatch: dispatch)
     unstageSelectedFile = Self.makeAction(.unstageSelectedFile, dispatch: dispatch)

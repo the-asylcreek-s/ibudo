@@ -17,14 +17,13 @@ struct ChangesPaneProjectionSwiftPMTests {
       requestID: "request-1",
       documentID: "document-1",
       generation: 3,
-      sourceMode: .workingTree,
+      capturedSource: .uncommitted,
       selectedRelativeFile: "Sources/App.swift",
       phase: .refreshing,
       contentState: .stale,
       summary: DiffDocumentSummary(filesChanged: 1, additions: 5, deletions: 9),
       fileRail: rail,
       capabilities: ChangesPaneProjectionCapabilities(
-        availableSourceModes: ChangesPaneDiffMode.allCases,
         canRefresh: false,
         canRetry: false,
         canToggleFileRail: true),
@@ -45,7 +44,6 @@ struct ChangesPaneProjectionSwiftPMTests {
   func paneIntentsRoundTripAsClosedTypedMessages() throws {
     let intents: [DiffRendererIntent] = [
       .refreshChangesPane,
-      .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
       .setChangesPaneFileRailVisibility(
         ChangesPaneFileRailVisibilityIntent(isVisible: false)),
       .retryChangesPane,

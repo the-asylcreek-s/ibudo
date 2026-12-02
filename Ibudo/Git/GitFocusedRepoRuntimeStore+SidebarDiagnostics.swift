@@ -12,7 +12,7 @@ extension GitFocusedRepoRuntimeStore {
       "pane.id": .string(context.sourcePaneContentID.rawValue),
       "context.generation": .number(Double(context.contextGeneration)),
       "request.id": .string(event.requestID),
-      "diff.mode": .string(event.mode.rawValue),
+      "diff.lane": .string(event.lane?.rawValue ?? "all"),
       "endpoint.kind": .string(context.repositoryID.endpoint == .local ? "local" : "ssh"),
       "cache.hit": .bool(event.cacheHit),
       "stale_data.retained": .bool(event.retainedStaleData),
@@ -60,6 +60,6 @@ extension GitFocusedRepoRuntimeStore {
         paneID: context.sourcePaneContentID,
         paneTitle: context.repositoryID.endpoint == .local ? context.sourcePaneTitle : nil,
         repoPath: context.repositoryID.endpoint == .local ? context.repoRoot : nil, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
-      metadata: ["request_id": .string(event.requestID), "diff_mode": .string(event.mode.rawValue)]))
+      metadata: ["request_id": .string(event.requestID), "diff_lane": .string(event.lane?.rawValue ?? "all")]))
   }
 }

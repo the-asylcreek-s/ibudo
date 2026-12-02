@@ -36,7 +36,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       operationQueue: GitOperationQueue(repositoryStore: repositoryStore),
       contextGeneration: { _ in nil })
     store.models[context.workspaceTabID] = model
-    var event = GitSidebarDiagnostic(.load, mode: .unstaged, path: "private-file.swift")
+    var event = GitSidebarDiagnostic(.load, path: "private-file.swift")
     event.outcome = .failed
     event.needsAttention = true
     event.retainedStaleData = true
