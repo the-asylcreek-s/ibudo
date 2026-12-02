@@ -378,7 +378,7 @@ extension GitRefreshCoordinatorTests {
     let attributes = try records.map {
       try XCTUnwrap($0["attributes"] as? [String: Any])
     }
-    XCTAssertEqual(attributes.first?["changes_pane.receipts"] as? String, "changes:7")
+    XCTAssertEqual(attributes.first?["diff_pane.receipts"] as? String, "changes:7")
     XCTAssertEqual(attributes.first?["reconcile.allows_consumer_catch_up"] as? Bool, true)
     XCTAssertFalse(try XCTUnwrap(attributes.first?["repository.identities"] as? String).isEmpty)
     for attribute in attributes.dropFirst().prefix(2) {

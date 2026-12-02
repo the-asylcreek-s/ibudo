@@ -556,7 +556,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
       filePreviewContext: pane.kind == .filePreview
         ? pane.filePreviewContext.map(FilePreviewSessionContextSanitizer.sanitized)
         : nil,
-      changesContext: pane.kind == .changes ? pane.changesContext : nil,
+      changesContext: pane.kind == .diff ? pane.changesContext : nil,
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)
@@ -576,10 +576,15 @@ struct SessionPanePayloadV1: Codable, Equatable {
     case sanitizedEnvironmentOverrides
     case browserContext
     case filePreviewContext
-    case changesContext
+    case changesContext = "diffContext"
     case capturedPanelContext
     case createdAt
     case updatedAt
+  }
+
+  /// Sessions saved before IBD-361 store the Diff pane context under its old name.
+  private enum LegacyCodingKeys: String, CodingKey {
+    case changesContext
   }
 
   init(from decoder: Decoder) throws {
@@ -636,7 +641,10 @@ struct SessionPanePayloadV1: Codable, Equatable {
       FilePreviewPaneContext.self,
       forKey: .filePreviewContext
     )
-    changesContext = try Self.decodeChangesContext(from: container)
+    changesContext =
+      try Self.decodeChangesContext(from: container, forKey: .changesContext)
+      ?? Self.decodeChangesContext(
+        from: decoder.container(keyedBy: LegacyCodingKeys.self), forKey: .changesContext)
     capturedPanelContext = try container.decodeIfPresent(
       EmptySessionPaneContextPayloadV1.self,
       forKey: .capturedPanelContext
@@ -668,18 +676,18 @@ struct SessionPanePayloadV1: Codable, Equatable {
     try container.encode(updatedAt, forKey: .updatedAt)
   }
 
-  private static func decodeChangesContext(
-    from container: KeyedDecodingContainer<CodingKeys>
+  private static func decodeChangesContext<Key: CodingKey>(
+    from container: KeyedDecodingContainer<Key>, forKey key: Key
   ) throws -> ChangesPaneContext? {
-    guard container.contains(.changesContext),
-      !(try container.decodeNil(forKey: .changesContext))
+    guard container.contains(key),
+      !(try container.decodeNil(forKey: key))
     else {
       return nil
     }
     guard
       let legacyContainer = try? container.nestedContainer(
         keyedBy: EmptyCheckCodingKey.self,
-        forKey: .changesContext
+        forKey: key
       )
     else {
       return nil
@@ -687,7 +695,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     guard !legacyContainer.allKeys.isEmpty else {
       return nil
     }
-    return try? container.decode(ChangesPaneContext.self, forKey: .changesContext)
+    return try? container.decode(ChangesPaneContext.self, forKey: key)
   }
 }
 

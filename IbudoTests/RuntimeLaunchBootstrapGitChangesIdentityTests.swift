@@ -25,12 +25,12 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"), context: actionContext),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+        ActionRequest(id: "git.open_diff_pane"), context: actionContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
+        $0.kind == .diff
       })
     let context = try XCTUnwrap(pane.changesContext)
     var restoredPane = pane
@@ -46,12 +46,12 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"), context: actionContext),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+        ActionRequest(id: "git.open_diff_pane"), context: actionContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
 
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .changes }.map(\.id),
+      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.map(\.id),
       [pane.id]
     )
     let surfacePaneID = try XCTUnwrap(surface.paneID(for: pane.id))
@@ -79,20 +79,20 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"), context: actionContext),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+        ActionRequest(id: "git.open_diff_pane"), context: actionContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md")]),
+        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("README.md")]),
         context: actionContext
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
 
     let changesPanes =
       runtime.workspaceTabStore.selectedTab?.paneContents.filter {
-        $0.kind == .changes
+        $0.kind == .diff
       } ?? []
     XCTAssertEqual(changesPanes.count, 1)
     XCTAssertEqual(changesPanes.first?.changesContext?.selectedFile, "README.md")
@@ -107,11 +107,11 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"), context: actionContext),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+        ActionRequest(id: "git.open_diff_pane"), context: actionContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?
         .changesContext?.selectedFile,
       "README.md"
     )
@@ -135,11 +135,11 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
     let actionContext = runtime.currentActionContext()
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"), context: actionContext),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+        ActionRequest(id: "git.open_diff_pane"), context: actionContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     let first = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
     let duplicate = try XCTUnwrap(
       runtime.workspaceTabStore.reserveChangesPaneContent(
         context: try XCTUnwrap(first.changesContext)))
@@ -148,10 +148,10 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
     XCTAssertEqual(surface.performFocus(paneContentID: first.id), .succeeded)
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("Focused.swift")]),
+        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("Focused.swift")]),
         context: actionContext
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     XCTAssertEqual(changesSelectedFile(first.id, runtime: runtime), "Focused.swift")
     XCTAssertNil(changesSelectedFile(duplicate.id, runtime: runtime))
@@ -161,10 +161,10 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
     XCTAssertEqual(surface.performFocus(paneContentID: terminalID), .succeeded)
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("Recent.swift")]),
+        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("Recent.swift")]),
         context: actionContext
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     XCTAssertEqual(changesSelectedFile(first.id, runtime: runtime), "Focused.swift")
     XCTAssertEqual(changesSelectedFile(duplicate.id, runtime: runtime), "Recent.swift")

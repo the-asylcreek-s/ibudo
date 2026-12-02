@@ -17,7 +17,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = session.hostView
     await layout(session.hostView)
-    XCTAssertEqual(session.hostView.identifier?.rawValue, "native-changes-pane")
+    XCTAssertEqual(session.hostView.identifier?.rawValue, "native-diff-pane")
     XCTAssertFalse(descendants(session.hostView).contains { String(describing: type(of: $0)).contains("WKWebView") })
     let text = try XCTUnwrap(descendants(session.hostView).compactMap { $0 as? GitSidebarDiffTextView }.first)
     XCTAssertTrue(text.string.contains("new value"))
@@ -655,7 +655,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let failed = DiffFile(fileID: "file", displayPath: "file.swift", oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: false, isGenerated: false,
       sizeClass: .renderable, sizeReasons: [], hunks: nil,
-      fallback: .unavailable(reason: "git_changes_file_acquisition_failed"))
+      fallback: .unavailable(reason: "git_diff_file_acquisition_failed"))
     let document = replacingFiles(try makeDocument(), files: [failed])
     try state.install(document, identity: identity())
     try state.update(document)

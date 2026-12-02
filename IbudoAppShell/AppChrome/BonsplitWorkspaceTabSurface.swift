@@ -313,7 +313,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       "globe"
     case .filePreview:
       "doc.text"
-    case .changes:
+    case .diff:
       "plus.forwardslash.minus"
     case .sshTerminal:
       "desktopcomputer"
@@ -361,7 +361,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   func tabTooltip(for content: PaneContentRecord) -> String? {
-    guard content.kind == .changes, let context = content.changesContext else {
+    guard content.kind == .diff, let context = content.changesContext else {
       return Self.tabTooltip(for: content, profileDisplayName: sshProfileDisplayName)
     }
     var lines = [tabLeadingBadge(for: content), context.repositoryID.root].compactMap { $0 }
@@ -441,7 +441,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return paneContentRenderer.renderBrowser(request)
     }
 
-    if request.kind == .changes {
+    if request.kind == .diff {
       return paneContentRenderer.renderChanges(request)
     }
 

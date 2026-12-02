@@ -89,7 +89,7 @@ type composerDiffProvenance struct {
 	Anchor             composerJSONObject `json:"anchor"`
 	SelectedTextDigest string             `json:"selectedTextDigest"`
 	Lane               string             `json:"lane,omitempty"`
-	ChangesContext     composerJSONObject `json:"changesContext,omitempty"`
+	DiffContext        composerJSONObject `json:"diffContext,omitempty"`
 	ContextLines       int                `json:"contextLines"`
 }
 

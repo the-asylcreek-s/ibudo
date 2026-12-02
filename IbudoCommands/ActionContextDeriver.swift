@@ -28,8 +28,8 @@ public enum ActionContextDeriver {
       contexts.append(.terminalPane)
     case .filePreview:
       contexts.append(.filePreviewPane)
-    case .changes:
-      contexts.append(.changesPane)
+    case .diff:
+      contexts.append(.diffPane)
     case .browser, .capturedPanel, nil:
       break
     }

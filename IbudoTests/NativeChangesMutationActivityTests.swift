@@ -12,13 +12,13 @@ final class NativeChangesMutationActivityTests: XCTestCase {
       XCTAssertEqual(success.actionID, lane == .staged ? "git.unstage_hunk" : "git.stage_hunk")
       XCTAssertEqual(success.status, .succeeded)
       XCTAssertEqual(success.context.paneID, "captured-pane")
-      XCTAssertEqual(success.context.paneKind, .changes)
+      XCTAssertEqual(success.context.paneKind, .diff)
       XCTAssertEqual(success.context.repoPath, "/repo")
       XCTAssertEqual(success.metadata["command_start_observed"], .bool(true))
       let failure = try XCTUnwrap(draft(mutation, error: CancellationError()))
       XCTAssertEqual(failure.status, .failed)
       XCTAssertEqual(failure.metadata["command_start_observed"], .bool(false))
-      XCTAssertEqual(failure.diagnosticCode, "git_changes_native_mutation_cancelled")
+      XCTAssertEqual(failure.diagnosticCode, "git_diff_native_mutation_cancelled")
       XCTAssertEqual(failure.id, success.id, "An operation has one terminal Activity identity")
     }
   }
@@ -47,7 +47,7 @@ final class NativeChangesMutationActivityTests: XCTestCase {
             completion: failed ? nil : .init(commandStartedDisposition: .succeeded),
             error: failed ? CancellationError() : nil))
           let expected: [String: ActivityMetadataValue] = [
-            "diff.surface": .string("changes_pane"), "hunk.scope": .string("change_block"),
+            "diff.surface": .string("diff_pane"), "hunk.scope": .string("change_block"),
             "diff.mode": .string(lane == .staged ? "staged" : "unstaged"),
             "hunk.old.start": .number(11), "hunk.old.count": .number(1),
             "hunk.new.start": .number(11), "hunk.new.count": .number(2),
@@ -61,8 +61,8 @@ final class NativeChangesMutationActivityTests: XCTestCase {
           }
           XCTAssertEqual(trace["operation.id"], .string("operation"))
           XCTAssertEqual(trace["request.id"], .string("operation"))
-          XCTAssertEqual(trace["pane.kind"], .string("changes"))
-          XCTAssertEqual(trace["diagnostic.code"], failed ? .string("git_changes_native_mutation_cancelled") : nil)
+          XCTAssertEqual(trace["pane.kind"], .string("diff"))
+          XCTAssertEqual(trace["diagnostic.code"], failed ? .string("git_diff_native_mutation_cancelled") : nil)
           XCTAssertFalse(String(describing: event.metadata).contains("private-old"))
           if repository.endpoint != .local {
             XCTAssertNil(event.metadata["file.path"])

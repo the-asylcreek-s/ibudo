@@ -29,7 +29,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertNotNil(model.inlineFailure)
     model.retry()
     await harness.waitForAcquisitionCount(3)
-    XCTAssertEqual(model.paneContentID, "changes-pane")
+    XCTAssertEqual(model.paneContentID, "diff-pane")
   }
 
   func testRefreshFailureRetainsRowsAndCallableActions() async throws {
@@ -446,7 +446,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     await harness.waitForMutationCount(1)
     harness.failMutation()
     await harness.waitUntil {
-      model.inlineFailure?.diagnosticCode == "git_changes_file_action_failed"
+      model.inlineFailure?.diagnosticCode == "git_diff_file_action_failed"
         && harness.fileActionFailureCount == 1
     }
 
@@ -598,7 +598,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(
       failure.repositoryIdentity,
       ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: "/private/secret/repo"))
-    XCTAssertEqual(failure.diagnosticCode, "git_changes_diff_command_failed")
+    XCTAssertEqual(failure.diagnosticCode, "git_diff_diff_command_failed")
     XCTAssertEqual(harness.acquisitionFailureCount, 1)
     XCTAssertFalse(String(describing: failure).contains("/private/secret/repo"))
   }
@@ -639,7 +639,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
       await harness.waitUntil { model.presentationState != .loading }
 
       XCTAssertEqual(model.context.repoRoot, "/captured/repo")
-      XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_changes_repository_unavailable")
+      XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_diff_repository_unavailable")
       XCTAssertEqual(harness.refreshedRepoRoots, ["/captured/repo"])
       model.retry()
       await harness.waitForAcquisitionCount(1)

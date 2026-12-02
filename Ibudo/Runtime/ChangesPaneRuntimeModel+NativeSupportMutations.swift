@@ -156,7 +156,7 @@ extension ChangesPaneRuntimeModel {
         } else {
           let error = error as? GitContractError
           self.inlineFailure = ChangesPaneInlineFailure(message: error?.message ?? "The Git operation failed.",
-            diagnosticCode: error?.diagnosticCode ?? "git_changes_native_mutation_failed")
+            diagnosticCode: error?.diagnosticCode ?? "git_diff_native_mutation_failed")
           self.recordDiagnostic(phase: .fileAction, result: .failed, operationFamily: mutation.family,
             diagnosticCode: self.inlineFailure?.diagnosticCode)
         }

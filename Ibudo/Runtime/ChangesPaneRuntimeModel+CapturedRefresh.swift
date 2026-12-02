@@ -112,7 +112,7 @@ extension ChangesPaneRuntimeModel {
     let request = GitCapturedDiffRequest(
       repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
       requestID: refreshRequestID,
-      documentID: "changes-document:\(paneContentID.rawValue)",
+      documentID: "diff-document:\(paneContentID.rawValue)",
       generation: refreshGeneration,
       source: source
     )

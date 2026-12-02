@@ -41,8 +41,8 @@ final class NativeChangesPaneSession: DiffRendererRuntimeSession {
     state = NativeChangesPaneState(paneID: paneID, intentConsumer: intentConsumer, supportProvider: supportProvider,
       connectionProvider: connectionProvider, scopeProvider: scopeProvider)
     hosting = NativeChangesHostingView(rootView: NativeChangesPaneView(state: state))
-    hosting.identifier = NSUserInterfaceItemIdentifier("native-changes-pane")
-    hosting.setAccessibilityIdentifier("native-changes-pane")
+    hosting.identifier = NSUserInterfaceItemIdentifier("native-diff-pane")
+    hosting.setAccessibilityIdentifier("native-diff-pane")
     hosting.setAccessibilityLabel("Changes")
   }
 
@@ -433,7 +433,7 @@ final class NativeChangesPaneState: ObservableObject {
     let laneFiles = files(at: path)
     let needsRead = laneFiles.contains {
       $0.loadState == .unloaded
-        || (retry && $0.fallback == .unavailable(reason: "git_changes_file_acquisition_failed"))
+        || (retry && $0.fallback == .unavailable(reason: "git_diff_file_acquisition_failed"))
     }
     guard canRead, needsRead, !requestedPaths.contains(path),
       let relativePath = RepositoryRelativePath(rawValue: path) else { return }

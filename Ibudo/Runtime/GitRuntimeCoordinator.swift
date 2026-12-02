@@ -305,7 +305,7 @@ final class GitRuntimeCoordinator {
       let failure = ActionDispatchFailure(
         message: "Changes pane could not be opened.",
         diagnostic: ActionDispatchDiagnostic(
-          actionID: "git.open_changes",
+          actionID: "git.open_diff_pane",
           domain: .git,
           severity: .error,
           recovery: .needsUserAction,
@@ -448,7 +448,7 @@ final class GitRuntimeCoordinator {
         ActionDispatchFailure(
           message: "Changes pane could not be opened.",
           diagnostic: ActionDispatchDiagnostic(
-            actionID: "git.open_captured_changes",
+            actionID: "git.open_captured_diff_pane",
             domain: .git,
             severity: .error,
             recovery: .needsUserAction,
@@ -636,16 +636,16 @@ final class GitRuntimeCoordinator {
             let updatedPane = tabStore.tabs.first(where: { $0.id == workspaceTabID })?
               .paneContents.first(where: { $0.id == existingPane.id })
           else {
-            return .layoutRejected("changes_context_update_missing")
+            return .layoutRejected("diff_context_update_missing")
           }
           existingPane = updatedPane
           surface.updatePaneContent(updatedPane)
         case .tabNotFound(let tabID):
           return .tabNotFound(tabID)
         case .paneNotFound:
-          return .layoutRejected("changes_context_update_missing")
+          return .layoutRejected("diff_context_update_missing")
         case .duplicatePaneContentID:
-          return .layoutRejected("changes_context_update_duplicate")
+          return .layoutRejected("diff_context_update_duplicate")
         }
       }
       switch surface.performFocus(paneContentID: existingPane.id) {
@@ -706,7 +706,7 @@ final class GitRuntimeCoordinator {
 
   private func recordChangesPaneCaptureSucceeded(resolvedContext: GitFocusedRepoContext) {
     runtimeTraceRecorder.startSpan(
-      name: "git.changes_pane.capture_succeeded",
+      name: "git.diff_pane.capture_succeeded",
       category: .action,
       attributes: changesPaneTraceAttributes(
         actionContext: nil,
@@ -722,7 +722,7 @@ final class GitRuntimeCoordinator {
     unavailable: ActionUnavailable = GitActionHandlers.missingResolvedRepo()
   ) {
     runtimeTraceRecorder.startSpan(
-      name: "git.changes_pane.capture_unavailable",
+      name: "git.diff_pane.capture_unavailable",
       category: .action,
       attributes: changesPaneTraceAttributes(
         actionContext: actionContext,
@@ -733,12 +733,12 @@ final class GitRuntimeCoordinator {
     try? activityEventStore?.submit(
       ActivityEventDraft(
         category: .git,
-        eventType: "git.changes_pane.open.unavailable",
+        eventType: "git.diff_pane.open.unavailable",
         severity: .warning,
         status: .blocked,
         summary: "Changes pane could not be opened.",
         message: unavailable.reason,
-        actionID: "git.open_changes",
+        actionID: "git.open_diff_pane",
         diagnosticCode: unavailable.diagnosticCode,
         recovery: .needsUserAction,
         attentionState: .unread,
@@ -756,7 +756,7 @@ final class GitRuntimeCoordinator {
     resolvedContext: GitFocusedRepoContext
   ) {
     runtimeTraceRecorder.startSpan(
-      name: "git.changes_pane.capture_failed",
+      name: "git.diff_pane.capture_failed",
       category: .action,
       attributes: changesPaneTraceAttributes(
         actionContext: actionContext,
@@ -767,12 +767,12 @@ final class GitRuntimeCoordinator {
     try? activityEventStore?.submit(
       ActivityEventDraft(
         category: .git,
-        eventType: "git.changes_pane.open.failed",
+        eventType: "git.diff_pane.open.failed",
         severity: .error,
         status: .failed,
         summary: failure.message,
         message: failure.diagnostic.message,
-        actionID: "git.open_changes",
+        actionID: "git.open_diff_pane",
         diagnosticCode: failure.diagnostic.diagnosticCode,
         recovery: failure.diagnostic.recovery,
         attentionState: .unread,

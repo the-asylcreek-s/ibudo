@@ -123,7 +123,7 @@ enum DiffRuntimeComposition {
     else { hostAlias = nil }
     let context = ActivityEventContext(
       workspaceID: owner?.workspaceID, workspaceTabID: owner?.workspaceTabID,
-      paneID: paneID, paneKind: .changes,
+      paneID: paneID, paneKind: .diff,
       paneTitle: isLocal ? pane?.effectiveTitle : nil, repoPath: isLocal ? changes?.repoRoot : nil,
       hostAlias: hostAlias,
       scopeType: .pane, scopeID: event.paneID)
@@ -160,7 +160,7 @@ enum DiffRuntimeActivityDraftFactory {
       diagnosticCode: event.failureCode,
       recovery: event.phase == .failure ? .retryable : .autoRecovered,
       attentionState: event.phase == .failure ? .unread : .none,
-      context: context ?? ActivityEventContext(paneID: PaneContentID(event.paneID), paneKind: .changes,
+      context: context ?? ActivityEventContext(paneID: PaneContentID(event.paneID), paneKind: .diff,
         scopeType: .pane, scopeID: event.paneID)
     )
   }

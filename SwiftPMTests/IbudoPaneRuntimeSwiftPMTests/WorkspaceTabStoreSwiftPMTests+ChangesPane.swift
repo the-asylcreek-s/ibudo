@@ -31,7 +31,7 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     let tab = try #require(store.selectedTab)
     let pane = try #require(tab.paneContents.first { $0.id == paneID })
-    #expect(pane.kind == .changes)
+    #expect(pane.kind == .diff)
     #expect(pane.changesContext == context)
     #expect(pane.terminalContext == nil)
     #expect(pane.sshTerminalContext == nil)
@@ -40,7 +40,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     #expect(pane.effectiveTitle == "project")
     #expect(tab.focusState.selectedPaneContentID == paneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == terminalPaneID)
-    #expect(PaneKind.changes.isTerminalLike == false)
+    #expect(PaneKind.diff.isTerminalLike == false)
   }
 
   @Test func reusesSameRepoPaneAndUpdatesMutableIntent() throws {
@@ -65,7 +65,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let focused = store.createOrFocusChangesPane(context: context)
 
     #expect(focused == .focusedExisting(firstPaneID))
-    #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 1)
+    #expect(store.selectedTab?.paneContents.filter { $0.kind == .diff }.count == 1)
     #expect(store.selectedTab?.focusState.selectedPaneContentID == firstPaneID)
 
     let restoredContext = ChangesPaneContext(
@@ -78,7 +78,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let restored = store.createOrFocusChangesPane(context: restoredContext)
 
     #expect(restored == .focusedExisting(firstPaneID))
-    #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 1)
+    #expect(store.selectedTab?.paneContents.filter { $0.kind == .diff }.count == 1)
 
     let fileScopedContext = ChangesPaneContext(
       repoRoot: "/workspace/project",
@@ -90,7 +90,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let second = store.createOrFocusChangesPane(context: fileScopedContext)
 
     #expect(second == .focusedExisting(firstPaneID))
-    #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 1)
+    #expect(store.selectedTab?.paneContents.filter { $0.kind == .diff }.count == 1)
     #expect(
       store.selectedTab?.paneContents.first { $0.id == firstPaneID }?.changesContext?.selectedFile
         == "Sources/App.swift"
@@ -167,7 +167,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let result = store.createOrFocusChangesPane(context: nil, in: "tab-1")
 
     #expect(result == .invalidContext)
-    #expect(store.selectedTab?.paneContents.allSatisfy { $0.kind != .changes } == true)
+    #expect(store.selectedTab?.paneContents.allSatisfy { $0.kind != .diff } == true)
   }
 
   @Test func reportsMissingTabWithoutCreatingChangesPane() {
@@ -182,7 +182,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let result = store.createOrFocusChangesPane(context: context, in: "missing-tab")
 
     #expect(result == .tabNotFound("missing-tab"))
-    #expect(store.tabs.flatMap(\.paneContents).allSatisfy { $0.kind != .changes })
+    #expect(store.tabs.flatMap(\.paneContents).allSatisfy { $0.kind != .diff })
   }
 
   @Test func duplicateChangesPanesPreferFocusedThenMostRecentWithoutMutatingOthers() throws {
@@ -207,7 +207,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let second = PaneContentRecord(
       id: browser.id,
       displayIndex: browser.displayIndex,
-      kind: .changes,
+      kind: .diff,
       changesContext: context,
       fallbackTitle: browser.fallbackTitle
     )

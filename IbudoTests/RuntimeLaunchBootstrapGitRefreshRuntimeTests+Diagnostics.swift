@@ -126,7 +126,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let initialWatchCatchUpCount = await harness.acquisitionCount()
     try realizeVisibleChanges(path: "", in: runtime)
     let changesPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.id
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
     await layouts.waitForCount(2)
     let initialWatchCatchUpCompleted = await harness.waitForAcquisitionCount(
@@ -266,7 +266,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let changesReady = await harness.waitForChangesReceiptCount(1)
     XCTAssertTrue(changesReady)
     let changesPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.id
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
 
     await harness.holdNextAcquisition()
@@ -306,7 +306,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     XCTAssertNil(failure.draft.context.workspaceID)
     XCTAssertEqual(failure.draft.context.paneID, changesPaneID)
-    XCTAssertEqual(failure.draft.context.paneKind, .changes)
+    XCTAssertEqual(failure.draft.context.paneKind, .diff)
     let refreshLines = trace.lines.filter { $0.contains("\"name\":\"git.refresh.") }
     let staleLine = try XCTUnwrap(
       refreshLines.last { $0.contains("\"name\":\"git.refresh.stale_discarded\"") },
@@ -316,8 +316,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       trace.lines.last { $0.contains("\"name\":\"git.refresh.failed\"") }
     )
     XCTAssertTrue(staleLine.contains("\"workspace.id\""))
-    XCTAssertFalse(staleLine.contains("\"changes_pane.id\""))
-    XCTAssertTrue(failureLine.contains("\"changes_pane.id\""))
+    XCTAssertFalse(staleLine.contains("\"diff_pane.id\""))
+    XCTAssertTrue(failureLine.contains("\"diff_pane.id\""))
     XCTAssertFalse(failureLine.contains("\"workspace.id\""))
   }
 
@@ -342,7 +342,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let changesReady = await harness.waitForChangesReceiptCount(1)
     XCTAssertTrue(changesReady)
     let changesPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.id
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id
     )
 
     await harness.holdNextAcquisition()
@@ -369,11 +369,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       trace.lines.contains { $0.contains("\"name\":\"git.refresh.stale_discarded\"") }
         && trace.lines.contains {
           $0.contains("\"name\":\"git.refresh.completed\"")
-            && $0.contains("\"changes_pane.id\"")
+            && $0.contains("\"diff_pane.id\"")
         }
         && trace.lines.contains {
-          $0.contains("\"name\":\"git.changes_pane.shared_status\"")
-            && $0.contains("\"diagnostic.code\":\"git_changes_shared_refresh_accepted\"")
+          $0.contains("\"name\":\"git.diff_pane.shared_status\"")
+            && $0.contains("\"diagnostic.code\":\"git_diff_shared_refresh_accepted\"")
             && $0.contains(changesPaneID.rawValue)
         }
     }
@@ -390,12 +390,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let completionLine = try XCTUnwrap(
       trace.lines.last {
         $0.contains("\"name\":\"git.refresh.completed\"")
-          && $0.contains("\"changes_pane.id\"")
+          && $0.contains("\"diff_pane.id\"")
       }
     )
     XCTAssertTrue(staleLine.contains("\"workspace.id\""))
-    XCTAssertFalse(staleLine.contains("\"changes_pane.id\""))
-    XCTAssertTrue(completionLine.contains("\"changes_pane.id\""))
+    XCTAssertFalse(staleLine.contains("\"diff_pane.id\""))
+    XCTAssertTrue(completionLine.contains("\"diff_pane.id\""))
     XCTAssertFalse(completionLine.contains("\"workspace.id\""))
   }
 
@@ -477,7 +477,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   ) async {
     for _ in 0..<200 {
       let count = trace.lines.filter {
-        $0.contains("\"name\":\"git.changes_pane.refresh\"")
+        $0.contains("\"name\":\"git.diff_pane.refresh\"")
           && $0.contains("\"operation.result\":\"succeeded\"")
       }.count
       if count > publishedCount,

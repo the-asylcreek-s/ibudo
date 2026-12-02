@@ -552,7 +552,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       scroll: FilePreviewScrollPosition(line: 7, column: 3, verticalOffset: 98),
       selection: FilePreviewSelection(start: 20, end: 24))
     var changesPane = SessionRestoreFixture.panePayload(
-      id: "pane-changes", tabID: "tab-b", kind: .changes, terminalContext: nil)
+      id: "pane-changes", tabID: "tab-b", kind: .diff, terminalContext: nil)
     changesPane.changesContext = ChangesPaneContext(
       repoRoot: "/repo", sourceWorkspaceID: "base", sourceWorkspaceTabID: "tab-b",
       sourcePaneContentID: "pane-c", selectedFile: "README.md",
@@ -701,12 +701,12 @@ final class SessionRestorePlannerTests: XCTestCase {
     var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     object.removeValue(forKey: "browser")
     object.removeValue(forKey: "filePreview")
-    object.removeValue(forKey: "changes")
+    object.removeValue(forKey: "diff")
     object.removeValue(forKey: "capturedPanel")
     if usesNullReservedContextSlots {
       object["browserContext"] = NSNull()
       object["filePreviewContext"] = NSNull()
-      object["changesContext"] = NSNull()
+      object["diffContext"] = NSNull()
       object["capturedPanelContext"] = NSNull()
     }
     let specData = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])

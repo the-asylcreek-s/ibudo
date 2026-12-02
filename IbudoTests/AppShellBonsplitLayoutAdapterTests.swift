@@ -44,7 +44,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     let context = ChangesPaneContext(repoRoot: "/srv/project", repositoryID: GitRepositoryID(
       root: "/srv/project", endpoint: .ssh(identity)), sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab", sourcePaneContentID: "closed-ssh")
-    var content = PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+    var content = PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .diff,
       changesContext: context, fallbackTitle: "Changes")
     surface.updatePaneContent(content)
     var tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
@@ -91,7 +91,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
       let context = ChangesPaneContext(repoRoot: repository.root, repositoryID: repository,
         sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source",
         capturedSource: .commit(objectID: objectID))
-      surface.updatePaneContent(PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+      surface.updatePaneContent(PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .diff,
         changesContext: context, fallbackTitle: "Changes"))
       let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
       XCTAssertEqual(tab.title, "aaaaaaa · project")
@@ -128,7 +128,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
         filePreviewContext: .init(location: .remote(try RemoteFileLocation(
           sourcePaneContentID: "ssh", launchIdentity: identity, rootPath: "/docs", path: "/docs/file"))),
         fallbackTitle: "file"),
-      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .diff,
         changesContext: .init(repoRoot: "/docs", repositoryID: .init(root: "/docs", endpoint: .ssh(identity)),
           sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh"),
         fallbackTitle: "Changes"),

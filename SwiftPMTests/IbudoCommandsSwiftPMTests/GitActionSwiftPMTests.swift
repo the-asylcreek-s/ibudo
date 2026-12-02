@@ -172,7 +172,7 @@ struct GitActionSwiftPMTests {
       registry: try ActionRegistry.builtIns(gitActions: .unavailable))
 
     for request in [
-      ActionRequest(id: "git.open_changes"),
+      ActionRequest(id: "git.open_diff_pane"),
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
@@ -205,7 +205,7 @@ struct GitActionSwiftPMTests {
         gitActions: GitActionHandlers(
           openChanges: { repo, target, _ in
             expectEqual(target, GitOpenChangesTarget(path: "Sources/App.swift"))
-            calls.append(("git.open_changes", repo))
+            calls.append(("git.open_diff_pane", repo))
             return .succeeded
           },
           refresh: { repo, _ in
@@ -246,7 +246,7 @@ struct GitActionSwiftPMTests {
 
     for request in [
       ActionRequest(
-        id: "git.open_changes", payload: ["path": .string("Sources/App.swift")]),
+        id: "git.open_diff_pane", payload: ["path": .string("Sources/App.swift")]),
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
@@ -269,7 +269,7 @@ struct GitActionSwiftPMTests {
     expectEqual(
       calls.map(\.0),
       [
-        "git.open_changes",
+        "git.open_diff_pane",
         "git.refresh",
         "git.stage_file",
         "git.unstage_file",
@@ -288,7 +288,7 @@ struct GitActionSwiftPMTests {
     )
 
     for request in [
-      ActionRequest(id: "git.open_changes"),
+      ActionRequest(id: "git.open_diff_pane"),
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
@@ -312,7 +312,7 @@ struct GitActionSwiftPMTests {
       registry: try ActionRegistry.builtIns(
         gitActions: GitActionHandlers(
           openChanges: { _, _, _ in
-            calls.append("git.open_changes")
+            calls.append("git.open_diff_pane")
             return .succeeded
           },
           stageFile: { _, _, _ in
@@ -331,7 +331,7 @@ struct GitActionSwiftPMTests {
     )
 
     for request in [
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("")]),
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("")]),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("")]),
     ] {
@@ -345,14 +345,14 @@ struct GitActionSwiftPMTests {
       )
     }
     let removedMode = dispatcher.dispatch(
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("a"), "mode": .string("staged")]),
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("a"), "mode": .string("staged")]),
       context: context)
     guard case .failed(let failure) = removedMode else {
       Issue.record("Expected removed mode payload to fail, got \(removedMode)")
       return
     }
     expectEqual(
-      failure.message, "Invalid payload for action: git.open_changes; unknown payload key: mode")
+      failure.message, "Invalid payload for action: git.open_diff_pane; unknown payload key: mode")
     expectTrue(calls.isEmpty)
   }
 
@@ -385,10 +385,10 @@ struct GitActionSwiftPMTests {
 
     expectEqual(
       dispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string(" README.md ")]),
+        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string(" README.md ")]),
         context: context
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     expectEqual(openChangesPath, " README.md ")
 

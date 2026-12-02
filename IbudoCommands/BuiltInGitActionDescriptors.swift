@@ -8,7 +8,7 @@ extension BuiltInActions {
   ) -> [ActionDescriptor] {
     [
       descriptor(
-        id: "git.open_changes",
+        id: "git.open_diff_pane",
         title: "Open Changes Pane",
         category: .git,
         context: .workspaceTab,

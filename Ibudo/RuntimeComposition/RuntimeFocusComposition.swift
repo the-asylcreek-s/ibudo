@@ -94,7 +94,7 @@ enum RuntimeFocusComposition {
             .first(where: { $0.id == tabID })?
             .paneContents
             .first(where: { $0.id == paneID })?
-            .kind == .changes
+            .kind == .diff
         else {
           return
         }
@@ -329,7 +329,7 @@ enum RuntimeFocusComposition {
               || (window.firstResponder as? NSView)?.isDescendant(of: host) == true
               || isBrowserAddressTextInput(window.firstResponder, paneID: paneID)
           }
-          if paneKind == .changes {
+          if paneKind == .diff {
             let resolvedWindowID =
               foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
                 context.focusedWindowID)

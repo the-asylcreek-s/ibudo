@@ -456,7 +456,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertEqual(
       model.visibleActionIDs,
       [
-        "git.open_changes", "git.refresh", "git.unstage_all", "git.stage_file",
+        "git.open_diff_pane", "git.refresh", "git.unstage_all", "git.stage_file",
         "git.unstage_file", "git.commit",
       ]
     )
@@ -520,14 +520,14 @@ final class GitPanelViewTests: XCTestCase {
       ActionRequest(id: "git.stage_file", payload: ["path": .string("renamed-new.swift")])
     )
     XCTAssertEqual(
-      model.request(forRowPath: "renamed-new.swift", actionID: "git.open_changes"),
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("renamed-new.swift")])
+      model.request(forRowPath: "renamed-new.swift", actionID: "git.open_diff_pane"),
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("renamed-new.swift")])
     )
     XCTAssertEqual(
       model.request(forRowPath: "both.swift", actionID: "git.stage_file"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("both.swift")])
     )
-    XCTAssertNil(model.request(forRowPath: "missing.swift", actionID: "git.open_changes"))
+    XCTAssertNil(model.request(forRowPath: "missing.swift", actionID: "git.open_diff_pane"))
   }
 
   func testUnresolvedConflictHidesStagingWhileResolvedFileMovesToTracked() throws {
@@ -776,7 +776,7 @@ final class GitPanelViewTests: XCTestCase {
         GitPanelRow(label: "Source", value: "Terminal 2"),
       ])
     XCTAssertEqual(resolved.primaryActionTitle, "Open Changes")
-    XCTAssertEqual(resolved.request(for: "git.open_changes"), ActionRequest(id: "git.open_changes"))
+    XCTAssertEqual(resolved.request(for: "git.open_diff_pane"), ActionRequest(id: "git.open_diff_pane"))
 
     let noBranch = GitPanelModel(state: .resolved(context(snapshotBranch: nil)))
     XCTAssertEqual(noBranch.rows.map(\.label), ["Root", "Source"])
@@ -816,7 +816,7 @@ final class GitPanelViewTests: XCTestCase {
       XCTAssertEqual(model.statusTitle, title)
       XCTAssertEqual(model.statusDetail, detail, "reason: \(reason.rawValue)")
       XCTAssertNil(model.primaryActionTitle)
-      XCTAssertNil(model.request(for: "git.open_changes"))
+      XCTAssertNil(model.request(for: "git.open_diff_pane"))
       XCTAssertFalse(model.showsCommitControls)
     }
   }
@@ -846,7 +846,7 @@ final class GitPanelViewTests: XCTestCase {
         GitPanelRow(label: "Source", value: "Terminal 2"),
       ])
     XCTAssertEqual(model.primaryActionTitle, "Open Changes")
-    XCTAssertEqual(model.request(for: "git.open_changes"), ActionRequest(id: "git.open_changes"))
+    XCTAssertEqual(model.request(for: "git.open_diff_pane"), ActionRequest(id: "git.open_diff_pane"))
     XCTAssertTrue(model.visibleActionIDs.contains("git.refresh"))
   }
 
@@ -892,13 +892,13 @@ final class GitPanelViewTests: XCTestCase {
 
     XCTAssertNotNil(view)
     XCTAssertEqual(model.primaryActionTitle, "Open Changes")
-    XCTAssertTrue(model.visibleActionIDs.contains("git.open_changes"))
+    XCTAssertTrue(model.visibleActionIDs.contains("git.open_diff_pane"))
 
     if let request = model.openChangesRequest() {
       _ = view.dispatch(request)
     }
 
-    XCTAssertEqual(dispatchedRequests, [ActionRequest(id: "git.open_changes")])
+    XCTAssertEqual(dispatchedRequests, [ActionRequest(id: "git.open_diff_pane")])
   }
 
   private func target(localCWD: String) -> GitFocusedRepoTarget {

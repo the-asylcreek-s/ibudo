@@ -15,7 +15,7 @@ import (
 )
 
 // Also used by ServerComposerServiceTests.swift to pin the Go/Swift wire shape.
-const composerOwnerFixture = `{"id":"note-1","location":{"kind":"ownerFile","path":"/repo/a.txt","rootPath":"/repo"},"lineRange":{"startLine":2,"endLine":3},"selectedText":"one\ntwo","selectedTextWasTruncated":true,"commentText":"Explain this.","diffSide":"new","diffProvenance":{"sourceKey":"changes","anchor":{"start":{"fileID":"a","lineID":"2","side":"new","offset":0},"end":{"fileID":"a","lineID":"3","side":"new","offset":3}},"selectedTextDigest":"digest","lane":"unstaged","contextLines":3}}`
+const composerOwnerFixture = `{"id":"note-1","location":{"kind":"ownerFile","path":"/repo/a.txt","rootPath":"/repo"},"lineRange":{"startLine":2,"endLine":3},"selectedText":"one\ntwo","selectedTextWasTruncated":true,"commentText":"Explain this.","diffSide":"new","diffProvenance":{"sourceKey":"diff","anchor":{"start":{"fileID":"a","lineID":"2","side":"new","offset":0},"end":{"fileID":"a","lineID":"3","side":"new","offset":3}},"selectedTextDigest":"digest","lane":"unstaged","contextLines":3}}`
 
 const composerSSHFixture = `{"id":"ssh-note","location":{"kind":"ssh","path":"/repo/a.txt","rootPath":"/repo","sourcePaneContentID":"pane","launchIdentity":{"kind":"profile","profileID":"9AE01BE0-9527-4A9C-A1B1-EA9895319DE3","profileRevision":1,"snapshot":{"address":"owner.example","authenticationMode":"agent_or_default","identityFileReferences":[],"supportedOptions":{"setEnv":[]}}},"sourceName":"Owner","sourceTarget":{"locality":"remote","paneContentID":"pane","cwdSource":"ssh_remote","path":"/repo","remoteConnectionGeneration":"76EDC291-CBFE-4FBA-AD84-0DAA7B24F726","remoteCapabilitySessionID":"cap","remoteSession":{"remoteCapabilitySessionID":"cap","paneContentID":"pane","connectionGeneration":"generation"},"remoteTool":{"remoteCapabilitySessionID":"cap","paneContentID":"pane","connectionGeneration":"generation","toolKind":"nvim","toolInstanceID":"tool","toolGeneration":9007199254740993},"registrationGeneration":5}},"lineRange":{"startLine":1,"endLine":1},"selectedText":"a","selectedTextWasTruncated":false,"commentText":"Explain this."}`
 
@@ -209,6 +209,17 @@ func TestComposerLocationWireFixtures(t *testing.T) {
 				t.Fatalf("list after rejection: %+v %s", list, list.Result)
 			}
 		})
+	}
+}
+
+// The app sends the Diff pane context as diffContext (IBD-361); listing must return it unchanged.
+func TestComposerKeepsDiffContext(t *testing.T) {
+	s := composerServer(t)
+	comment := strings.Replace(composerOwnerFixture, `"contextLines":3`, `"diffContext":{"repoRoot":"/repo"},"contextLines":3`, 1)
+	requireComposerChange(t, composerRPC(t, s, "composer.add", `{"workspaceTabID":"tab","comment":`+comment+`}`), true, 1)
+	list := composerRPC(t, s, "composer.list", `{"workspaceTabID":"tab"}`)
+	if list.Error != nil || !strings.Contains(string(list.Result), `"diffContext":{"repoRoot":"/repo"}`) {
+		t.Fatalf("list: %+v %s", list, list.Result)
 	}
 }
 

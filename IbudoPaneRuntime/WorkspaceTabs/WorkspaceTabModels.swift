@@ -101,7 +101,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   }
 
   private var changesDefaultTitle: String? {
-    guard kind == .changes, let changesContext else {
+    guard kind == .diff, let changesContext else {
       return nil
     }
 

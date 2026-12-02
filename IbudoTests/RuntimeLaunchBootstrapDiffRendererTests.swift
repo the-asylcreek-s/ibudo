@@ -607,7 +607,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       buildIdentity: "/private/build", requestID: "/private/request",
       documentID: "/private/document", failureCode: "/private/failure"
     )
-    let context = ActivityEventContext(paneID: PaneContentID(failure.paneID), paneKind: .changes,
+    let context = ActivityEventContext(paneID: PaneContentID(failure.paneID), paneKind: .diff,
       paneTitle: "Changes", repoPath: "/workspace/repo", scopeType: .pane, scopeID: failure.paneID)
     let draft = DiffRuntimeActivityDraftFactory.draft(for: failure, context: context)
     XCTAssertEqual(failure.paneID, "redacted")
@@ -616,7 +616,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     XCTAssertEqual(failure.durationMilliseconds, 86_400_000)
     XCTAssertEqual(draft?.metadata, [:])
     XCTAssertEqual(draft?.context.paneID, PaneContentID(failure.paneID))
-    XCTAssertEqual(draft?.context.paneKind, .changes)
+    XCTAssertEqual(draft?.context.paneKind, .diff)
     XCTAssertEqual(draft?.context.paneTitle, "Changes")
     XCTAssertEqual(draft?.context.repoPath, "/workspace/repo")
     XCTAssertNil(draft?.message)
@@ -641,11 +641,11 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       paneContentID: paneID,
       displayIndex: 1,
       title: "Changes repo",
-      kind: .changes,
+      kind: .diff,
       paneContent: PaneContentRecord(
         id: paneID,
         displayIndex: 1,
-        kind: .changes,
+        kind: .diff,
         changesContext: context,
         fallbackTitle: "Changes repo"
       ),

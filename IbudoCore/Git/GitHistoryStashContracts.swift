@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
-  public static let uncommittedDocumentSourceKey = "git-changes:uncommitted"
+  public static let uncommittedDocumentSourceKey = "git-diff:uncommitted"
 
   /// Staged and unstaged working-tree changes, shown together per path.
   case uncommitted

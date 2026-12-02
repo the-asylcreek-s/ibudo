@@ -79,7 +79,7 @@ struct NativeChangesFileView: View {
   @ViewBuilder
   private func fallbackView(_ fallback: DiffFallback) -> some View {
     switch fallback {
-    case .unavailable(reason: "git_changes_file_acquisition_failed"):
+    case .unavailable(reason: "git_diff_file_acquisition_failed"):
       HStack {
         Text("Diff unavailable.").foregroundStyle(AppChromeStyle.secondaryText)
         Button { state.requestPath(file.displayPath, retry: true) } label: {

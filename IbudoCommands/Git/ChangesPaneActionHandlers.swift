@@ -83,7 +83,7 @@ public struct ChangesPaneActionHandlers: Sendable {
         return .unavailable(
           ActionUnavailable(
             reason: "Changes actions must run on the main thread.",
-            diagnosticCode: "changes_action_off_main_thread"))
+            diagnosticCode: "diff_action_off_main_thread"))
       }
       return MainActor.assumeIsolated { actionAvailability(paneID, kind) }
     }
@@ -92,13 +92,13 @@ public struct ChangesPaneActionHandlers: Sendable {
   public static func missingFocusedPane() -> ActionUnavailable {
     ActionUnavailable(
       reason: "No focused Changes pane is available.",
-      diagnosticCode: "missing_focused_changes_pane")
+      diagnosticCode: "missing_focused_diff_pane")
   }
 
   public static func missingRuntime() -> ActionUnavailable {
     ActionUnavailable(
       reason: "The Changes pane runtime is unavailable.",
-      diagnosticCode: "missing_changes_pane_runtime")
+      diagnosticCode: "missing_diff_pane_runtime")
   }
 
   private static func makeAction(
@@ -121,7 +121,7 @@ public struct ChangesPaneActionHandlers: Sendable {
           failure(
             actionID: request.id,
             message: "The selected Changes path is invalid.",
-            diagnosticCode: "invalid_changes_file_path"))
+            diagnosticCode: "invalid_diff_file_path"))
       }
       return execute(
         request: request, context: context, action: .selectFile(path), dispatch: dispatch)
@@ -142,7 +142,7 @@ public struct ChangesPaneActionHandlers: Sendable {
         failure(
           actionID: request.id,
           message: "Changes actions must run on the main thread.",
-          diagnosticCode: "changes_action_off_main_thread"))
+          diagnosticCode: "diff_action_off_main_thread"))
     }
     return result(
       actionID: request.id,
@@ -150,7 +150,7 @@ public struct ChangesPaneActionHandlers: Sendable {
   }
 
   private static func targetPaneID(in context: ActionContextSnapshot) -> PaneContentID? {
-    guard let pane = context.selectedOrCurrentPane, pane.kind == .changes else { return nil }
+    guard let pane = context.selectedOrCurrentPane, pane.kind == .diff else { return nil }
     return pane.id
   }
 

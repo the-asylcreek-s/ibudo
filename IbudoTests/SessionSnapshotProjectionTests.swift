@@ -445,7 +445,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         PaneContentRecord(
           id: "pane-changes",
           displayIndex: 1,
-          kind: .changes,
+          kind: .diff,
           changesContext: context,
           fallbackTitle: "Changes 1"
         )
@@ -471,14 +471,14 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     let object = try XCTUnwrap(
       JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [String: Any]
     )
-    let changesContext = try XCTUnwrap(object["changesContext"] as? [String: Any])
+    let changesContext = try XCTUnwrap(object["diffContext"] as? [String: Any])
     let payload = try projectionDecoder().decode(
       SessionPanePayloadV1.self,
       from: Data(payloadJSON.utf8)
     )
 
-    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.changes.rawValue)
-    XCTAssertEqual(object["kind"] as? String, PaneKind.changes.rawValue)
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.diff.rawValue)
+    XCTAssertEqual(object["kind"] as? String, PaneKind.diff.rawValue)
     XCTAssertEqual(changesContext["repoRoot"] as? String, "/repo")
     XCTAssertEqual((changesContext["repositoryID"] as? [String: Any])?["root"] as? String, "/repo")
     XCTAssertEqual(changesContext["sourceWorkspaceID"] as? String, "base")

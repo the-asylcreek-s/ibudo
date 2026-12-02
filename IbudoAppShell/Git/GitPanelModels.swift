@@ -413,7 +413,7 @@ struct GitPanelModel: Equatable, Sendable {
   var visibleActionIDs: [ActionID] {
     var ids: [ActionID] = latestCommitRequest == nil ? [] : ["git.open_commit_diff"]
     if primaryActionTitle != nil {
-      ids.append("git.open_changes")
+      ids.append("git.open_diff_pane")
     }
     if refreshTitle != nil {
       ids.append("git.refresh")
@@ -457,8 +457,8 @@ struct GitPanelModel: Equatable, Sendable {
 
   func request(for actionID: ActionID) -> ActionRequest? {
     switch actionID {
-    case "git.open_changes":
-      return primaryActionTitle == nil ? nil : ActionRequest(id: "git.open_changes")
+    case "git.open_diff_pane":
+      return primaryActionTitle == nil ? nil : ActionRequest(id: "git.open_diff_pane")
     case "git.refresh":
       return refreshTitle == nil ? nil : ActionRequest(id: "git.refresh")
     case "git.stage_all":
@@ -487,8 +487,8 @@ struct GitPanelModel: Equatable, Sendable {
 
   func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
     switch actionID {
-    case "git.open_changes":
-      return ActionRequest(id: "git.open_changes", payload: ["path": .string(row.path)])
+    case "git.open_diff_pane":
+      return ActionRequest(id: "git.open_diff_pane", payload: ["path": .string(row.path)])
     case "git.stage_file", "git.unstage_file":
       guard row.actionIDs.contains(actionID) else {
         return nil
@@ -531,7 +531,7 @@ struct GitPanelModel: Equatable, Sendable {
   }
 
   func openChangesRequest() -> ActionRequest? {
-    request(for: "git.open_changes")
+    request(for: "git.open_diff_pane")
   }
 
   private var trimmedCommitDraft: String {

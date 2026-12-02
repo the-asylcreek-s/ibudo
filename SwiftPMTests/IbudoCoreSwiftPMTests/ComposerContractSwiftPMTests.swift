@@ -74,7 +74,7 @@ struct ComposerContractSwiftPMTests {
     #expect(ComposerTargetCapabilities.forPaneKind(.sshTerminal) == expected)
     #expect(ComposerTargetCapabilities.forPaneKind(.browser) == nil)
     #expect(ComposerTargetCapabilities.forPaneKind(.filePreview) == nil)
-    #expect(ComposerTargetCapabilities.forPaneKind(.changes) == nil)
+    #expect(ComposerTargetCapabilities.forPaneKind(.diff) == nil)
     #expect(ComposerTargetCapabilities.forPaneKind(.capturedPanel) == nil)
   }
 

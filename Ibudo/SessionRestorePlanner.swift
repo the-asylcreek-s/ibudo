@@ -200,14 +200,14 @@ struct SessionRestorePlanner {
         fallbackTitle: pane.payload.generatedTitle
       )
       source = .unavailable
-    case .changes(let context):
+    case .diff(let context):
       guard let context else {
         return nil
       }
       record = PaneContentRecord(
         id: pane.id,
         displayIndex: pane.position,
-        kind: .changes,
+        kind: .diff,
         changesContext: context,
         titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.generatedTitle

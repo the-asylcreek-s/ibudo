@@ -38,7 +38,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     let first = model.fileDiffTasks[path]
     harness.completeNextFile(with: .failure(GitChangesDiffError.timeout))
     await first?.value
-    XCTAssertEqual(model.lastSafeDocument?.files.first?.fallback, .unavailable(reason: "git_changes_file_acquisition_failed"))
+    XCTAssertEqual(model.lastSafeDocument?.files.first?.fallback, .unavailable(reason: "git_diff_file_acquisition_failed"))
     XCTAssertTrue(model.requestFileDiff(path))
     XCTAssertFalse(model.requestFileDiff(path), "Concurrent retries must coalesce")
     await harness.waitForFileAcquisitionCount(2)

@@ -27,7 +27,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let payload = SessionPanePayloadV1(
       workspaceTabID: "tab-b",
       paneContentID: paneID.rawValue,
-      kind: PaneKind.changes.rawValue,
+      kind: PaneKind.diff.rawValue,
       generatedTitle: "Changes",
       lastProgramTitle: nil,
       terminalContext: nil,
@@ -54,7 +54,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
         paneContentID: paneID,
         displayIndex: restoredPane.displayIndex,
         title: restoredPane.fallbackTitle,
-        kind: .changes,
+        kind: .diff,
         paneContent: restoredPane,
         isKeyboardFocused: true))
     for _ in 0..<1_000 {

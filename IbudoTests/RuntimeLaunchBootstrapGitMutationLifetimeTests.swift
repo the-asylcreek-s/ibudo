@@ -804,12 +804,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatchMutationLifetime(
-      "git.open_changes",
+      "git.open_diff_pane",
       payload: ["path": .string(path)],
       in: runtime
     )
     let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let surface = try XCTUnwrap(
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(

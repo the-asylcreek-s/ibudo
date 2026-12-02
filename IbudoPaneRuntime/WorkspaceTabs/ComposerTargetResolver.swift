@@ -45,7 +45,7 @@ public enum ComposerTargetResolver {
       "Terminal \(pane.displayIndex) - \(pane.effectiveTitle)"
     case .sshTerminal:
       "SSH \(pane.displayIndex) - \(pane.effectiveTitle)"
-    case .browser, .filePreview, .changes, .capturedPanel:
+    case .browser, .filePreview, .diff, .capturedPanel:
       pane.effectiveTitle
     }
   }

@@ -186,7 +186,7 @@ public actor GitRefreshDiagnostics {
         guard case .changesPane(let receipt) = demand.source else { return nil }
         return "\(Self.bounded(receipt.paneContentID.rawValue)):\(receipt.paneAcquisitionGeneration)"
       }
-      attributes["changes_pane.receipts"] = .string(Set(receipts).sorted().joined(separator: ","))
+      attributes["diff_pane.receipts"] = .string(Set(receipts).sorted().joined(separator: ","))
     }
     if let allowsConsumerCatchUp {
       attributes["reconcile.allows_consumer_catch_up"] = .bool(allowsConsumerCatchUp)
@@ -382,7 +382,7 @@ public actor GitRefreshDiagnostics {
       return changes
     }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
     if let changes = changesReceipts.first {
-      attributes["changes_pane.id"] = .string(bounded(changes.paneContentID.rawValue))
+      attributes["diff_pane.id"] = .string(bounded(changes.paneContentID.rawValue))
       attributes["pane.generation"] = .number(Double(changes.paneAcquisitionGeneration))
       attributes["diff.source"] = .string(changes.capturedSourceIdentity.diagnosticName)
     }

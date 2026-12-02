@@ -35,7 +35,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertFalse(
       harness.diagnostics.contains {
         $0.phase == .acquisition && $0.result == .failed
-          && $0.diagnosticCode == "git_changes_refresh_failed"
+          && $0.diagnosticCode == "git_diff_refresh_failed"
       })
   }
 

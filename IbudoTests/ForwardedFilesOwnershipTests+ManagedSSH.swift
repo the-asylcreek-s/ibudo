@@ -425,17 +425,17 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(resolved.repositoryID.endpoint, .ssh(launch))
     XCTAssertEqual(
       viewer.actionDispatcher.dispatch(
-        .init(id: "git.open_changes", payload: ["path": .string("a.txt")]),
+        .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
         context: graph.actionContext()),
-      .succeeded(.init(actionID: "git.open_changes")))
+      .succeeded(.init(actionID: "git.open_diff_pane")))
     let changes = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
+        $0.kind == .diff
       })
     _ = git.renderChanges(
       .init(
         workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-        kind: .changes, paneContent: changes, isKeyboardFocused: true))
+        kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles {
       git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil
     }
@@ -524,10 +524,10 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
     let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
     _ = git.renderChanges(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+      kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles { git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil }
     let bundle = try XCTUnwrap(git.store.executionRuntime?.capturedBundle(for: changes.id))
     XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
@@ -599,10 +599,10 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: tab))
     XCTAssertEqual(openWorkspaceTabComposerSourceComment(
       tabID: tab, commentID: comment.id, runtime: runtime, projection: nil), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .changes })
+    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
     _ = runtime.diffRuntimeCoordinator.paneContentRenderer { _ in true }(.init(
       workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+      kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles {
       runtime.diffRuntimeCoordinator.changesDocument(for: changes.id)?.files.first?.hunks != nil
     }

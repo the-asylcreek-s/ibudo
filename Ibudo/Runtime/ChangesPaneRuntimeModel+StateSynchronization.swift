@@ -59,17 +59,17 @@ extension ChangesPaneRuntimeModel {
         try await handle.replaceFile(file, in: projected)
         try Task.checkCancellation()
         recordDiagnostic(phase: .fileDelivery, result: .succeeded,
-          diagnosticCode: "git_changes_file_diff_delivered",
+          diagnosticCode: "git_diff_file_diff_delivered",
           fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: file.displayPath))
       } catch {
         if !Task.isCancelled, owns(generation: deliveryGeneration, requestID: deliveryRequestID) {
           inlineFailure = ChangesPaneInlineFailure(
-            message: "The diff could not be displayed.", diagnosticCode: "git_changes_file_diff_delivery_failed")
+            message: "The diff could not be displayed.", diagnosticCode: "git_diff_file_diff_delivery_failed")
           presentationState = pendingFileOperations.isEmpty ? .failure : .pending
           publishProjection()
         }
         recordDiagnostic(phase: .fileDelivery, result: Task.isCancelled ? .cancelled : .failed,
-          diagnosticCode: "git_changes_file_diff_delivery_failed",
+          diagnosticCode: "git_diff_file_diff_delivery_failed",
           fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: file.displayPath))
         return
       }

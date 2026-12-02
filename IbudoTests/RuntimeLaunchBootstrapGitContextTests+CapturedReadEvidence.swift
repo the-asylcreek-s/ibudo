@@ -174,7 +174,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Expected commit pane creation")
     }
     let pane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
 
     _ = try renderCapturedPane(in: setup.runtime)()
@@ -252,7 +252,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     _ = try renderCapturedPane(in: setup.runtime)()
     try await probe.waitForCount(1)
     let pane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     guard
       case .closed = setup.runtime.workspaceTabStore.closePaneContent(
@@ -295,7 +295,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Expected commit pane creation")
     }
     let changesPane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let sourcePaneID = try XCTUnwrap(changesPane.changesContext?.sourcePaneContentID)
     guard
@@ -362,7 +362,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     let tabID = setup.runtime.workspaceTabStore.selectedTabID
     let changesPane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let sourcePaneID = try XCTUnwrap(changesPane.changesContext?.sourcePaneContentID)
     let sourcePane = try XCTUnwrap(
@@ -450,7 +450,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
   private func renderCapturedPane(in runtime: IbudoRuntime) throws -> () -> Void {
     let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let render = runtime.diffRuntimeCoordinator.paneContentRenderer(claimPaneFocus: { _ in true })
     return {
@@ -460,7 +460,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
           paneContentID: pane.id,
           displayIndex: pane.displayIndex,
           title: pane.fallbackTitle,
-          kind: .changes,
+          kind: .diff,
           paneContent: pane,
           isVisible: true,
           isKeyboardFocused: true

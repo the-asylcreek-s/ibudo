@@ -18,8 +18,8 @@ enum ChangesPaneProjectionBuilder {
       rows: [], isVisible: fileRailState.isVisible,
       filterText: fileRailState.filterText, selectedPath: nil)
     return DiffDocument(
-      documentID: "changes-document:\(paneContentID.rawValue)",
-      sourceKey: "changes-pane",
+      documentID: "diff-document:\(paneContentID.rawValue)",
+      sourceKey: "diff-pane",
       generation: generation,
       files: [],
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),

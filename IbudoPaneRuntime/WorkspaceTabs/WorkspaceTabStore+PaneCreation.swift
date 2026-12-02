@@ -242,9 +242,9 @@ extension WorkspaceTabStore {
       case .tabNotFound(let tabID):
         return .tabNotFound(tabID)
       case .notFound:
-        return .layoutRejected("changes_focus_missing")
+        return .layoutRejected("diff_focus_missing")
       case .restored, .cleared:
-        return .layoutRejected("changes_focus_rejected")
+        return .layoutRejected("diff_focus_rejected")
       }
     }
 
@@ -289,7 +289,7 @@ extension WorkspaceTabStore {
     let targetTabID = tabID ?? selectedTabID
     guard let tab = tabs.first(where: { $0.id == targetTabID }) else { return nil }
     let matches = tab.paneContents.filter {
-      $0.kind == .changes
+      $0.kind == .diff
         && $0.changesContext?.hasSameStableIdentity(as: context) == true
     }
     if let selectedPaneID = tab.focusState.selectedPaneContentID,
@@ -430,7 +430,7 @@ extension WorkspaceTabStore {
     return PaneContentRecord(
       id: nextFreshPaneContentID(),
       displayIndex: displayIndex,
-      kind: .changes,
+      kind: .diff,
       changesContext: context,
       fallbackTitle: "Changes \(displayIndex)"
     )

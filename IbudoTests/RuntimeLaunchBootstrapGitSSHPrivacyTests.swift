@@ -82,11 +82,11 @@ final class RuntimeLaunchBootstrapGitSSHPrivacyTests: XCTestCase {
     )
 
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(ActionRequest(id: "git.open_changes"), context: context),
+      runtime.actionDispatcher.dispatch(ActionRequest(id: "git.open_diff_pane"), context: context),
       .unavailable(GitActionHandlers.missingResolvedRepo())
     )
     let event = try XCTUnwrap(try runtime.activityEventStore.recent(limit: 10).first?.draft)
-    XCTAssertEqual(event.actionID, "git.open_changes")
+    XCTAssertEqual(event.actionID, "git.open_diff_pane")
     XCTAssertEqual(event.context.paneKind, .sshTerminal)
     XCTAssertEqual(event.context.scopeType, .panel)
     XCTAssertNil(event.context.paneTitle)

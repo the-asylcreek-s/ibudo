@@ -107,7 +107,7 @@ extension AppShellBonsplitLayoutAdapterTests {
   func testChangesTooltipIsExcludedAndMissingContextFallsBackToTitle() {
     for kind in PaneKind.allCases {
       let content = PaneContentRecord(id: "pane", displayIndex: 1, kind: kind, fallbackTitle: "Pane title")
-      XCTAssertEqual(BonsplitWorkspaceTabSurface.tabTooltip(for: content), kind == .changes ? nil : "Pane title")
+      XCTAssertEqual(BonsplitWorkspaceTabSurface.tabTooltip(for: content), kind == .diff ? nil : "Pane title")
     }
   }
 }

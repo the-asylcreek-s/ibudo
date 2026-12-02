@@ -426,7 +426,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     recordDiagnostic(
       phase: .acquisition, result: .started,
       requestID: refreshRequestID,
-      documentID: "changes-document:\(paneContentID.rawValue)",
+      documentID: "diff-document:\(paneContentID.rawValue)",
       generation: refreshGeneration)
     let dependencies = dependencies.bindRefreshExecution?(operationID, executionReceipt) ?? dependencies
     refreshTask = Task { @MainActor [weak self] in
@@ -449,7 +449,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
           repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
           paneContentID: paneContentID,
           requestID: refreshRequestID,
-          documentID: "changes-document:\(paneContentID.rawValue)",
+          documentID: "diff-document:\(paneContentID.rawValue)",
           generation: refreshGeneration,
           workingTree: status.workingTree,
           statusIdentity: GitChangesStatusIdentity(refreshRequestID.rawValue),
@@ -506,23 +506,23 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         recordDiagnostic(
           phase: .acquisition, result: .cancelled,
           requestID: refreshRequestID,
-          documentID: "changes-document:\(paneContentID.rawValue)",
+          documentID: "diff-document:\(paneContentID.rawValue)",
           generation: refreshGeneration,
-          diagnosticCode: "git_changes_diff_cancelled")
+          diagnosticCode: "git_diff_diff_cancelled")
       } catch GitChangesDiffError.cancelled {
         recordDiagnostic(
           phase: .acquisition, result: .cancelled,
           requestID: refreshRequestID,
-          documentID: "changes-document:\(paneContentID.rawValue)",
+          documentID: "diff-document:\(paneContentID.rawValue)",
           generation: refreshGeneration,
-          diagnosticCode: "git_changes_diff_cancelled")
+          diagnosticCode: "git_diff_diff_cancelled")
       } catch GitChangesDiffError.timeout {
         handleAcquisitionFailure(
-          code: "git_changes_diff_timeout", generation: refreshGeneration,
+          code: "git_diff_diff_timeout", generation: refreshGeneration,
           requestID: refreshRequestID, trigger: trigger)
       } catch GitChangesDiffError.commandFailed {
         handleAcquisitionFailure(
-          code: "git_changes_diff_command_failed", generation: refreshGeneration,
+          code: "git_diff_diff_command_failed", generation: refreshGeneration,
           requestID: refreshRequestID, trigger: trigger)
       } catch ChangesPaneRuntimeError.unavailableRepository {
         handleUnavailableRepository(
@@ -536,7 +536,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
         if !waitForExecutionStartup(error: error, isMutation: trigger == .mutation) {
           handleAcquisitionFailure(
-            code: "git_changes_refresh_failed", generation: refreshGeneration,
+            code: "git_diff_refresh_failed", generation: refreshGeneration,
             requestID: refreshRequestID, trigger: trigger)
         }
       }
@@ -562,7 +562,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     recordDiagnostic(
       phase: .acquisition, result: .failed,
       requestID: refreshRequestID,
-      documentID: "changes-document:\(paneContentID.rawValue)",
+      documentID: "diff-document:\(paneContentID.rawValue)",
       generation: refreshGeneration,
       diagnosticCode: code)
   }
@@ -576,16 +576,16 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     isWaitingForExecution = false
     inlineFailure = ChangesPaneInlineFailure(
       message: "The captured repository is unavailable.",
-      diagnosticCode: "git_changes_repository_unavailable")
+      diagnosticCode: "git_diff_repository_unavailable")
     presentationState = pendingFileOperations.isEmpty ? .unavailable : .pending
     publishProjection()
     if trigger.recordsFailureActivity(for: capturedRepositoryID) { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
       phase: .acquisition, result: .failed,
       requestID: refreshRequestID,
-      documentID: "changes-document:\(paneContentID.rawValue)",
+      documentID: "diff-document:\(paneContentID.rawValue)",
       generation: refreshGeneration,
-      diagnosticCode: "git_changes_repository_unavailable")
+      diagnosticCode: "git_diff_repository_unavailable")
   }
 
   func recordDiagnostic(

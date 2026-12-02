@@ -263,10 +263,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"),
+        ActionRequest(id: "git.open_diff_pane"),
         context: runtime.currentActionContext()
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     try renderVisibleChangesPane(in: runtime)
     await runtime.reconcileGitFocusedRepoRuntime()
@@ -406,7 +406,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    dispatch("git.open_changes", in: runtime)
+    dispatch("git.open_diff_pane", in: runtime)
     let acquisitionCountBeforeChanges = await harness.acquisitionCount()
     try renderVisibleChangesPane(in: runtime)
     let changesDemandRegistered = await harness.waitForAcquisitionCount(
@@ -626,7 +626,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatch(
-      "git.open_changes",
+      "git.open_diff_pane",
       payload: path.isEmpty ? [:] : ["path": .string(path)],
       in: runtime
     )
@@ -636,7 +636,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   @discardableResult
   func renderVisibleChangesPane(in runtime: IbudoRuntime) throws -> PaneContentID {
     let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
     let surface = try XCTUnwrap(
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(
         for: runtime.workspaceTabStore.selectedTabID))

@@ -354,7 +354,7 @@ struct GitPanelNativeChangesList: View {
       // Only the sidebar's size limit hides content the Changes pane can still show.
       if fallback == .metadataOnly(reason: "sidebar_preview_limit") {
         Button("Open full diff") {
-          if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
+          if let request = model.request(for: row, actionID: "git.open_diff_pane") { _ = dispatch(request) }
         }.buttonStyle(GitPanelButtonStyle()).font(AppChromeStyle.bodyFont(size: 11)).padding(.bottom, 12)
       }
     } else if let hunks = file.hunks, !hunks.isEmpty {

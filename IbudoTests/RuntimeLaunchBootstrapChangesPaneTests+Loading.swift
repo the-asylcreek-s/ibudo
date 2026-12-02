@@ -93,10 +93,10 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
 
   func testFileAcquisitionFailureReportsBoundedCauseAndCancellationDoesNotPublishFallback() async throws {
     let cases: [(Error, ChangesPaneRuntimeDiagnosticResult, String)] = [
-      (GitChangesDiffError.timeout, .failed, "git_changes_file_diff_timeout"),
-      (GitChangesDiffError.commandFailed, .failed, "git_changes_file_diff_command_failed"),
-      (GitChangesDiffError.cancelled, .cancelled, "git_changes_file_diff_cancelled"),
-      (CancellationError(), .cancelled, "git_changes_file_diff_cancelled"),
+      (GitChangesDiffError.timeout, .failed, "git_diff_file_diff_timeout"),
+      (GitChangesDiffError.commandFailed, .failed, "git_diff_file_diff_command_failed"),
+      (GitChangesDiffError.cancelled, .cancelled, "git_diff_file_diff_cancelled"),
+      (CancellationError(), .cancelled, "git_diff_file_diff_cancelled"),
     ]
     for (error, result, code) in cases {
       let harness = ChangesPaneRuntimeHarness()
@@ -119,7 +119,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       XCTAssertEqual(diagnostic.requestID, harness.identity(generation: 1).requestID)
       let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
       if result == .failed {
-        XCTAssertEqual(model.lastSafeDocument?.files.first?.fallback, .unavailable(reason: "git_changes_file_acquisition_failed"))
+        XCTAssertEqual(model.lastSafeDocument?.files.first?.fallback, .unavailable(reason: "git_diff_file_acquisition_failed"))
         await harness.waitUntil { session.replacedFiles.last?.fallback != nil }
       } else {
         XCTAssertNil(model.lastSafeDocument?.files.first?.fallback)

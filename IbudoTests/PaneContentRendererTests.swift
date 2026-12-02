@@ -33,7 +33,7 @@ final class PaneContentRendererTests: XCTestCase {
         return AnyView(EmptyView())
       }
     )
-    let surface = PaneContentRendererHarness(kind: .changes).makeSurface(
+    let surface = PaneContentRendererHarness(kind: .diff).makeSurface(
       paneContentRenderer: renderer)
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)

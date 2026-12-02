@@ -16,14 +16,14 @@ struct ChangesPaneActionSwiftPMTests {
     }
 
     let result = handlers.refresh(
-      ActionRequest(id: "git.changes.refresh"),
+      ActionRequest(id: "git.diff.refresh"),
       changesContext(paneID: "captured-changes", repoRoot: "/followed/elsewhere"))
 
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "git.changes.refresh")))
+    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "git.diff.refresh")))
     #expect(recorder.actions == [.init(paneID: "captured-changes", action: .refresh)])
     #expect(
       handlers.refresh(
-        ActionRequest(id: "git.changes.refresh"), terminalContext())
+        ActionRequest(id: "git.diff.refresh"), terminalContext())
         == .unavailable(ChangesPaneActionHandlers.missingFocusedPane()))
   }
 
@@ -39,13 +39,13 @@ struct ChangesPaneActionSwiftPMTests {
     #expect(
       handlers.selectFile(
         ActionRequest(
-          id: "git.changes.select_file", payload: ["path": .string("Sources/App.swift")]),
+          id: "git.diff.select_file", payload: ["path": .string("Sources/App.swift")]),
         context)
-        == .succeeded(ActionDispatchReceipt(actionID: "git.changes.select_file")))
+        == .succeeded(ActionDispatchReceipt(actionID: "git.diff.select_file")))
     #expect(
       handlers.selectFile(
         ActionRequest(
-          id: "git.changes.select_file",
+          id: "git.diff.select_file",
           payload: ["path": .string("../outside"), "repo_root": .string("/forged")]),
         context).isFailed)
     #expect(
@@ -66,14 +66,14 @@ struct ChangesPaneActionSwiftPMTests {
     let context = changesContext(paneID: "changes")
 
     let invocations: [(ActionRequest, (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult)] = [
-      (ActionRequest(id: "git.changes.scope_uncommitted"), handlers.showUncommitted),
-      (ActionRequest(id: "git.changes.toggle_file_rail"), handlers.toggleFileRail),
-      (ActionRequest(id: "git.changes.stage_selected_file"), handlers.stageSelectedFile),
-      (ActionRequest(id: "git.changes.unstage_selected_file"), handlers.unstageSelectedFile),
-      (ActionRequest(id: "git.changes.previous_file"), handlers.previousFile),
-      (ActionRequest(id: "git.changes.next_file"), handlers.nextFile),
-      (ActionRequest(id: "git.changes.previous_hunk"), handlers.previousHunk),
-      (ActionRequest(id: "git.changes.next_hunk"), handlers.nextHunk),
+      (ActionRequest(id: "git.diff.scope_uncommitted"), handlers.showUncommitted),
+      (ActionRequest(id: "git.diff.toggle_file_rail"), handlers.toggleFileRail),
+      (ActionRequest(id: "git.diff.stage_selected_file"), handlers.stageSelectedFile),
+      (ActionRequest(id: "git.diff.unstage_selected_file"), handlers.unstageSelectedFile),
+      (ActionRequest(id: "git.diff.previous_file"), handlers.previousFile),
+      (ActionRequest(id: "git.diff.next_file"), handlers.nextFile),
+      (ActionRequest(id: "git.diff.previous_hunk"), handlers.previousHunk),
+      (ActionRequest(id: "git.diff.next_hunk"), handlers.nextHunk),
     ]
     for (request, invoke) in invocations { _ = invoke(request, context) }
 
@@ -90,7 +90,7 @@ struct ChangesPaneActionSwiftPMTests {
   ) -> ActionContextSnapshot {
     ActionContextSnapshot(
       selectedPane: PaneActionContext(
-        id: paneID, index: 0, kind: .changes, title: "Changes"),
+        id: paneID, index: 0, kind: .diff, title: "Changes"),
       repo: RepoActionContext(root: repoRoot))
   }
 

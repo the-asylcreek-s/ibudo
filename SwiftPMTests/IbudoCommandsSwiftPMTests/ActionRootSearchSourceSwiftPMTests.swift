@@ -414,7 +414,7 @@ struct ActionRootSearchSourceSwiftPMTests {
       )
     ).compactMap(\.actionID)
 
-    expectTrue(actionIDs.contains("git.open_changes"))
+    expectTrue(actionIDs.contains("git.open_diff_pane"))
   }
 
   @Test

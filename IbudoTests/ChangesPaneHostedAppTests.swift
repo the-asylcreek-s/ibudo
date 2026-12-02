@@ -40,7 +40,7 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     defer { window.orderOut(nil); window.contentView = nil }
     do {
       try await waitUntil("initial") { coordinator.changesPresentationState(for: paneID) == .ready }
-      XCTAssertEqual(sessions.latest(paneID)?.hostView.identifier?.rawValue, "native-changes-pane")
+      XCTAssertEqual(sessions.latest(paneID)?.hostView.identifier?.rawValue, "native-diff-pane")
       _ = render(Self.request(paneID: paneID, repoRoot: otherRepo.root.path, selectedFile: "Value.swift"))
       XCTAssertEqual(coordinator.changesContext(for: paneID)?.repoRoot, repo.root.path)
       XCTAssertEqual(coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: paneID), .succeeded)
@@ -148,9 +148,9 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       paneContentID: paneID,
       displayIndex: 1,
       title: "Changes",
-      kind: .changes,
+      kind: .diff,
       paneContent: PaneContentRecord(
-        id: paneID, displayIndex: 1, kind: .changes,
+        id: paneID, displayIndex: 1, kind: .diff,
         changesContext: context, fallbackTitle: "Changes"),
       isKeyboardFocused: true)
   }

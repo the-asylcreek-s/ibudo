@@ -714,7 +714,7 @@ extension CommandRoutingLaunchBootstrap {
               )
             }
           )
-          if request.id == "git.open_changes" {
+          if request.id == "git.open_diff_pane" {
             foundation.runtimeReference.runtime?.recordChangesPaneCaptureUnavailable(
               actionContext: context,
               unavailable: unavailable

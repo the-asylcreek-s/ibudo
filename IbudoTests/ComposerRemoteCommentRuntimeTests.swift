@@ -174,7 +174,7 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
       let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.id == paneID })
       _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(.init(
         workspaceTabID: store.selectedTabID, paneContentID: paneID, displayIndex: 1,
-        title: "Changes", kind: .changes, paneContent: pane, isKeyboardFocused: true))
+        title: "Changes", kind: .diff, paneContent: pane, isKeyboardFocused: true))
       try await waitUntil {
         coordinator.changesPresentationState(for: paneID) == .ready
           && factory.sessions.first?.changesPaneUpdates.last?.capabilities.commentChip == true

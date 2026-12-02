@@ -84,7 +84,7 @@ enum GitRuntimeComposition {
     }
     executions.didRecoverCapturedSource = { paneID, _, sourcePaneID in
       let span = traceRecorder.startSpan(
-        name: "git.changes_pane.connection_recovered",
+        name: "git.diff_pane.connection_recovered",
         category: .asyncService,
         attributes: [
           "pane.id": .string(paneID.rawValue),
@@ -93,11 +93,11 @@ enum GitRuntimeComposition {
       span.finish(status: .succeeded)
       try? activityEventStore?.submit(
         ActivityEventDraft(
-          category: .git, eventType: "git.changes_pane.connection_recovered", severity: .info,
+          category: .git, eventType: "git.diff_pane.connection_recovered", severity: .info,
           status: .succeeded,
           summary: "Remote Changes connection recovered.", attentionState: .none,
           context: ActivityEventContext(
-            paneID: paneID, paneKind: .changes,
+            paneID: paneID, paneKind: .diff,
             scopeType: .pane, scopeID: paneID.rawValue),
           metadata: ["source_pane_id": .string(sourcePaneID.rawValue)]))
     }
@@ -263,13 +263,13 @@ enum GitRuntimeComposition {
         try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
-            eventType: "git.changes_pane.file_action.\(code == nil ? "succeeded" : "failed")",
+            eventType: "git.diff_pane.file_action.\(code == nil ? "succeeded" : "failed")",
             severity: code == nil ? .info : .error, status: code == nil ? .succeeded : .failed,
             summary: code == nil ? "Git file operation completed." : "Git file operation failed.",
             diagnosticCode: code, recovery: code == nil ? nil : .needsUserAction,
             attentionState: code == nil ? .none : .unread,
             context: ActivityEventContext(
-              paneID: action.paneContentID, paneKind: .changes,
+              paneID: action.paneContentID, paneKind: .diff,
               scopeType: .pane, scopeID: action.paneContentID.rawValue),
             metadata: [
               "operation_id": .string(operationID.rawValue),
@@ -318,7 +318,7 @@ enum GitRuntimeComposition {
           slices: [.workingTree],
           operationID: operationID,
           panelMode: "git",
-          diffSource: "changes_pane")
+          diffSource: "diff_pane")
         if let error = outcome.error { throw error }
         guard let snapshot = outcome.snapshot else { throw GitChangesDiffError.commandFailed }
         return snapshot
@@ -402,11 +402,11 @@ enum GitRuntimeComposition {
         try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
-            eventType: "git.changes_pane.file_action.failed",
+            eventType: "git.diff_pane.file_action.failed",
             severity: .error,
             status: .failed,
             summary: "A Changes pane file action failed.",
-            diagnosticCode: "git_changes_file_action_failed",
+            diagnosticCode: "git_diff_file_action_failed",
             recovery: .retryable,
             attentionState: .unread))
       },
@@ -414,11 +414,11 @@ enum GitRuntimeComposition {
         try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
-            eventType: "git.changes_pane.refresh.failed",
+            eventType: "git.diff_pane.refresh.failed",
             severity: .error,
             status: .failed,
             summary: "A Changes pane refresh failed.",
-            diagnosticCode: "git_changes_refresh_failed",
+            diagnosticCode: "git_diff_refresh_failed",
             recovery: .retryable,
             attentionState: .unread))
       },
@@ -487,7 +487,7 @@ enum GitRuntimeComposition {
       },
       recordDiagnostic: { diagnostic in
         let span = traceRecorder.startSpan(
-          name: "git.changes_pane.\(diagnostic.phase.rawValue)",
+          name: "git.diff_pane.\(diagnostic.phase.rawValue)",
           category: .asyncService,
           attributes: diagnostic.traceAttributes)
         switch diagnostic.result {
@@ -893,7 +893,7 @@ enum GitRuntimeComposition {
     if let changes = changesReceipts.first {
       return ActivityEventContext(
         paneID: changes.paneContentID,
-        paneKind: .changes,
+        paneKind: .diff,
         scopeType: .pane,
         scopeID: changes.paneContentID.rawValue
       )

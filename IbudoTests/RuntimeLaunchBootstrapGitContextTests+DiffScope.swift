@@ -133,7 +133,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   }
 
   private func persistedChangesSource(in runtime: IbudoRuntime) -> CapturedDiffSource? {
-    runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.changesContext?.capturedSource
+    runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.changesContext?.capturedSource
   }
 
   private func scopeHarness(_ repo: URL) -> RuntimeGitRefreshHarness {
@@ -166,11 +166,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     ).selectedBonsplitSurface())
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(ActionRequest(id: "git.open_changes"), context: runtime.currentActionContext()),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes")))
+      runtime.actionDispatcher.dispatch(ActionRequest(id: "git.open_diff_pane"), context: runtime.currentActionContext()),
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane")))
     if source != .uncommitted {
       let tabID = runtime.workspaceTabStore.selectedTabID
-      var pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
+      var pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
       pane.changesContext = try XCTUnwrap(pane.changesContext).replacingCapturedSource(source)
       guard case .replaced = runtime.workspaceTabStore.replacePaneContent(pane.id, with: pane, in: tabID) else {
         throw XCTSkip("Could not restore the pane's source")

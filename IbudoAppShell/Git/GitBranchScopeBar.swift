@@ -73,7 +73,7 @@ struct GitBranchScopeBar: View {
     .disabled(!isEnabled)
     .padding(.horizontal, 10).padding(.bottom, 6)
     .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("changes.branch.refs")
+    .accessibilityIdentifier("diff.branch.refs")
   }
 }
 
@@ -159,7 +159,7 @@ struct GitBranchRefPicker: View {
         .focused($searchFocused)
         .padding(AppChromeStyle.innerPadding)
         .accessibilityLabel("Search refs")
-        .accessibilityIdentifier("changes.branch.search")
+        .accessibilityIdentifier("diff.branch.search")
     }
     .font(AppChromeStyle.bodyFont(size: 11))
     .frame(width: 300)
@@ -254,7 +254,7 @@ struct GitBranchScopeEmptyState: View {
         Text("These refs share no commits, so there is no merge base.")
           .foregroundStyle(AppChromeStyle.secondaryText)
         Button("Compare snapshots directly", action: compareDirectly)
-          .help(Self.directHelp).accessibilityIdentifier("changes.branch.compare_directly")
+          .help(Self.directHelp).accessibilityIdentifier("diff.branch.compare_directly")
         Text("Uncommitted work isn't included.").font(AppChromeStyle.bodyFont(size: 10))
           .foregroundStyle(AppChromeStyle.secondaryText)
       case .noAgainstRef:

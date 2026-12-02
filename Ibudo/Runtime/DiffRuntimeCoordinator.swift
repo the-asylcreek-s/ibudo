@@ -464,7 +464,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       : .unavailable(
         ActionUnavailable(
           reason: "The Changes action is unavailable for the current pane state.",
-          diagnosticCode: "changes_action_unavailable"))
+          diagnosticCode: "diff_action_unavailable"))
   }
 
   func changesPaneActionAvailability(
@@ -475,7 +475,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       return .unavailable(
         ActionUnavailable(
           reason: "The Changes action is unavailable for the current pane state.",
-          diagnosticCode: "changes_action_unavailable"))
+          diagnosticCode: "diff_action_unavailable"))
     }
     return .available
   }
@@ -727,7 +727,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       workspaceStore.workspaces.flatMap { workspace in
         workspace.tabStore.tabs.flatMap { tab in
           tab.paneContents.compactMap { pane in
-            pane.kind == .changes ? pane.id : nil
+            pane.kind == .diff ? pane.id : nil
           }
         }
       })

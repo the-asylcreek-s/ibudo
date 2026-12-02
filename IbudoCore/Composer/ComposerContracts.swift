@@ -220,7 +220,7 @@ public struct ComposerTargetCapabilities: Equatable, Sendable {
     switch paneKind {
     case .terminal, .sshTerminal:
       .terminalLike
-    case .browser, .filePreview, .changes, .capturedPanel:
+    case .browser, .filePreview, .diff, .capturedPanel:
       nil
     }
   }

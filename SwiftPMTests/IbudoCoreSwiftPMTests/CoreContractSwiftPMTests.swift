@@ -10,8 +10,18 @@ struct CoreContractSwiftPMTests {
     #expect(PaneKind.sshTerminal.isTerminalLike)
     #expect(!PaneKind.browser.isTerminalLike)
     #expect(!PaneKind.filePreview.isTerminalLike)
-    #expect(!PaneKind.changes.isTerminalLike)
+    #expect(!PaneKind.diff.isTerminalLike)
     #expect(!PaneKind.capturedPanel.isTerminalLike)
+  }
+
+  @Test
+  func storedPaneKindsReadThePreRenameDiffKind() {
+    #expect(PaneKind.diff.rawValue == "diff")
+    #expect(PaneKind(persistedRawValue: "changes") == .diff)
+    #expect(PaneKind(persistedRawValue: "diff") == .diff)
+    #expect(PaneKind(persistedRawValue: "terminal") == .terminal)
+    #expect(PaneKind(persistedRawValue: "unknown") == nil)
+    #expect(PaneKind(rawValue: "changes") == nil)
   }
 
   @Test

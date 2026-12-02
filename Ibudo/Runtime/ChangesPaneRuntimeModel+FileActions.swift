@@ -124,7 +124,7 @@ extension ChangesPaneRuntimeModel {
       } catch {
         if repositoryID.endpoint != .local {
           dependencies.recordRemoteFileMutation(action, operationID, nil,
-            (error as? GitContractError)?.diagnosticCode ?? "git_changes_file_action_failed")
+            (error as? GitContractError)?.diagnosticCode ?? "git_diff_file_action_failed")
         }
         guard let self, !Task.isCancelled, !self.isClosed else { return }
         guard self.pendingFileOperations.removeValue(forKey: operationID) != nil else { return }
@@ -140,12 +140,12 @@ extension ChangesPaneRuntimeModel {
         self.projectPendingFileOperations(render: true)
         self.inlineFailure = ChangesPaneInlineFailure(
           message: "The file could not be updated.",
-          diagnosticCode: "git_changes_file_action_failed")
+          diagnosticCode: "git_diff_file_action_failed")
         dependencies.recordFileActionFailure()
         self.recordDiagnostic(
           phase: .fileAction, result: .failed,
           operationFamily: action.operation.operationFamily,
-          diagnosticCode: "git_changes_file_action_failed")
+          diagnosticCode: "git_diff_file_action_failed")
         self.presentationState =
           self.pendingFileOperations.isEmpty
           ? (self.lastSafeDocument == nil ? .failure : .ready) : .pending

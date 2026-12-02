@@ -29,7 +29,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     let diagnostic = try XCTUnwrap(
       harness.diagnostics.last(where: { $0.phase == .parsingFallback }))
     XCTAssertEqual(diagnostic.result, .succeeded)
-    XCTAssertEqual(diagnostic.diagnosticCode, "git_changes_diff_complete")
+    XCTAssertEqual(diagnostic.diagnosticCode, "git_diff_diff_complete")
     XCTAssertFalse(String(describing: diagnostic).contains("/private/secret/repo"))
     XCTAssertFalse(String(describing: diagnostic).contains("private/source.swift"))
     let parsingIndex = try XCTUnwrap(
@@ -41,8 +41,8 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
 
   func testFileFallbackOverridesCompleteClassificationWithoutLeakingReason() async throws {
     for (reason, code) in [
-      ("parse_failed", "git_changes_diff_parse_failed"),
-      ("/private/raw/parser failure", "git_changes_diff_fallback"),
+      ("parse_failed", "git_diff_diff_parse_failed"),
+      ("/private/raw/parser failure", "git_diff_diff_fallback"),
     ] {
       let harness = ChangesPaneRuntimeHarness()
       let model = harness.makeModel(repoRoot: "/private/secret/repo")
@@ -73,10 +73,10 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
 
   func testDiffErrorsUseStableCodesAndCancellationDoesNotRecordActivity() async throws {
     let cases: [(Error, ChangesPaneRuntimeDiagnosticResult, String, Int)] = [
-      (GitChangesDiffError.timeout, .failed, "git_changes_diff_timeout", 1),
-      (GitChangesDiffError.commandFailed, .failed, "git_changes_diff_command_failed", 1),
-      (GitChangesDiffError.cancelled, .cancelled, "git_changes_diff_cancelled", 0),
-      (CancellationError(), .cancelled, "git_changes_diff_cancelled", 0),
+      (GitChangesDiffError.timeout, .failed, "git_diff_diff_timeout", 1),
+      (GitChangesDiffError.commandFailed, .failed, "git_diff_diff_command_failed", 1),
+      (GitChangesDiffError.cancelled, .cancelled, "git_diff_diff_cancelled", 0),
+      (CancellationError(), .cancelled, "git_diff_diff_cancelled", 0),
     ]
     for (error, result, code, activityCount) in cases {
       let harness = ChangesPaneRuntimeHarness()
@@ -199,7 +199,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       harness.diagnostics.contains {
         $0.phase == .sharedStatus
           && $0.result == .succeeded
-          && $0.diagnosticCode == "git_changes_shared_refresh_accepted"
+          && $0.diagnosticCode == "git_diff_shared_refresh_accepted"
       }
     )
     XCTAssertFalse(String(describing: harness.diagnostics).contains("/private/secret"))

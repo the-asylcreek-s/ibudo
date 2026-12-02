@@ -631,7 +631,7 @@ final class ForwardedWorkspaceGraph {
     surfaceRegistry.cancelPendingInteractionFocus()
     if !pane.kind.isTerminalLike { terminalRuntimeRegistry.cancelPendingFocus() }
     // An observed click inside a Changes pane keeps its focus for when the view reattaches.
-    if pane.kind != .changes || realizeFocus { git?.cancelPendingDiffFocus() }
+    if pane.kind != .diff || realizeFocus { git?.cancelPendingDiffFocus() }
     if realizeFocus, pane.kind.isTerminalLike {
       if isDisplayed, sessionPersistenceCoordinator.acceptsStructuralActions {
         terminalRuntimeRegistry.focus(paneID)
@@ -652,7 +652,7 @@ final class ForwardedWorkspaceGraph {
         pendingPreviewFocus = (paneID, tabID)
       }
     }
-    if realizeFocus, isDisplayed, pane.kind == .changes {
+    if realizeFocus, isDisplayed, pane.kind == .diff {
       _ = git?.diff.realizeFocus(for: paneID, intendedWindowID: nil)
     }
     return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
@@ -736,7 +736,7 @@ final class ForwardedWorkspaceGraph {
           return .rejected(Self.offlineAction.diagnosticCode)
         }
         guard pane == nil || pane?.kind == .terminal || pane?.kind == .browser
-          || (pane?.kind == .changes && git != nil)
+          || (pane?.kind == .diff && git != nil)
           || (pane?.kind == .sshTerminal && terminalBootstrap.managedSSHRuntime != nil)
            || (pane?.kind == .filePreview && files.supports(ForwardedFilesRuntime.previewMethods))
         else {

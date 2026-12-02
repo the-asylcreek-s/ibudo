@@ -92,7 +92,7 @@ extension ChangesPaneRuntimeModel {
         recordDiagnostic(
           phase: .sharedStatus,
           result: .cancelled,
-          diagnosticCode: "git_changes_shared_refresh_cancelled"
+          diagnosticCode: "git_diff_shared_refresh_cancelled"
         )
       }
       cancelSharedDiffWork(retainAcceptedRequest: canRevalidateAcceptedSnapshot)
@@ -118,7 +118,7 @@ extension ChangesPaneRuntimeModel {
     recordDiagnostic(
       phase: .sharedStatus,
       result: .started,
-      diagnosticCode: "git_changes_shared_refresh_requested"
+      diagnosticCode: "git_diff_shared_refresh_requested"
     )
   }
 
@@ -131,7 +131,7 @@ extension ChangesPaneRuntimeModel {
       capturedSource: context.capturedSource
     )
     return try? GitRepositoryDemand(
-      id: GitRepositoryDemandID("changes:\(paneContentID.rawValue)"),
+      id: GitRepositoryDemandID("diff:\(paneContentID.rawValue)"),
       repositoryID: capturedRepositoryID,
       source: .changesPane(receipt)
     )
@@ -151,7 +151,7 @@ extension ChangesPaneRuntimeModel {
       recordDiagnostic(
         phase: .sharedStatus,
         result: .cancelled,
-        diagnosticCode: "git_changes_shared_refresh_cancelled"
+        diagnosticCode: "git_diff_shared_refresh_cancelled"
       )
       return
     }
@@ -161,7 +161,7 @@ extension ChangesPaneRuntimeModel {
         result: .cancelled,
         requestID: outcome.request.requestID,
         diagnosticCode: outcome.error?.diagnosticCode
-          ?? "git_changes_shared_refresh_cancelled"
+          ?? "git_diff_shared_refresh_cancelled"
       )
       return
     }
@@ -169,7 +169,7 @@ extension ChangesPaneRuntimeModel {
       outcome.error == nil || outcome.successfulSlices.contains(.workingTree) else {
       if let error = outcome.error,
         waitForExecutionStartup(error: error, isMutation: trigger == .mutation) { return }
-      let diagnosticCode = outcome.error?.diagnosticCode ?? "git_changes_refresh_failed"
+      let diagnosticCode = outcome.error?.diagnosticCode ?? "git_diff_refresh_failed"
       recordDiagnostic(
         phase: .sharedStatus,
         result: .failed,
@@ -183,7 +183,7 @@ extension ChangesPaneRuntimeModel {
       phase: .sharedStatus,
       result: .succeeded,
       requestID: outcome.request.requestID,
-      diagnosticCode: "git_changes_shared_refresh_accepted"
+      diagnosticCode: "git_diff_shared_refresh_accepted"
     )
     if (trigger == .watcher && (refreshTask != nil || currentDiffRequest != nil))
       || canRevalidateAcceptedSnapshot {
@@ -229,7 +229,7 @@ extension ChangesPaneRuntimeModel {
     inlineFailure = nil
     presentationState = lastSafeDocument == nil ? .loading : .refreshing
     recordDiagnostic(phase: .acquisition, result: .started,
-      diagnosticCode: "git_changes_execution_starting")
+      diagnosticCode: "git_diff_execution_starting")
     publishProjection()
     return true
   }

@@ -20,10 +20,10 @@ extension GitChangesDiffSnapshot {
       if case .unavailable(reason: "parse_failed") = fallback { return true }
       return false
     }) {
-      return "git_changes_diff_parse_failed"
+      return "git_diff_diff_parse_failed"
     }
-    if !fallbacks.isEmpty { return "git_changes_diff_fallback" }
-    return "git_changes_diff_complete"
+    if !fallbacks.isEmpty { return "git_diff_diff_fallback" }
+    return "git_diff_diff_complete"
   }
 }
 

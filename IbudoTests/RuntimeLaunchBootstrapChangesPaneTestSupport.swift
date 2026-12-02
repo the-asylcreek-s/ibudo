@@ -50,7 +50,7 @@ final class ChangesPaneRuntimeHarness {
     submitSharedRefresh: ChangesPaneRuntimeDependencies.SubmitSharedRefresh? = nil, statusRefresh: ChangesPaneRuntimeDependencies.StatusRefresh? = nil
   ) -> ChangesPaneRuntimeModel {
     let handle = DiffRendererRuntimeHandle(
-      paneID: "changes-pane", sessionFactory: sessionFactory)
+      paneID: "diff-pane", sessionFactory: sessionFactory)
     let context = ChangesPaneContext(
       repoRoot: repoRoot,
       repositoryID: repositoryID,
@@ -74,7 +74,7 @@ final class ChangesPaneRuntimeHarness {
       bridge = nil
     }
     return ChangesPaneRuntimeModel(
-      paneContentID: "changes-pane",
+      paneContentID: "diff-pane",
       capturedContext: context,
       handle: handle,
       initialUserReadIntent: initialUserReadIntent,
@@ -204,7 +204,7 @@ final class ChangesPaneRuntimeHarness {
     }
     let document = DiffDocument(
       documentID: request.documentID,
-      sourceKey: "git-changes",
+      sourceKey: "git-diff",
       generation: generation,
       files: files,
       summary: DiffDocumentSummary(filesChanged: paths.count, additions: paths.count, deletions: 0),
@@ -220,7 +220,7 @@ final class ChangesPaneRuntimeHarness {
         actionID: actionID,
         operation: operation,
         repoRoot: request.repoRoot,
-        paneContentID: "changes-pane",
+        paneContentID: "diff-pane",
         documentID: document.documentID,
         generation: generation,
         path: row.path,

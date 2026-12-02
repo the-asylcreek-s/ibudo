@@ -378,7 +378,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       sourceWorkspaceTabID: persistence.runtime.workspaceTabStore.selectedTabID,
       sourcePaneContentID: existing.id)
     let pane = PaneContentRecord(
-      id: existing.id, displayIndex: existing.displayIndex, kind: .changes,
+      id: existing.id, displayIndex: existing.displayIndex, kind: .diff,
       changesContext: context, fallbackTitle: "Changes")
     _ = persistence.runtime.workspaceTabStore.replacePaneContent(
       existing.id, with: pane, in: persistence.runtime.workspaceTabStore.selectedTabID)
@@ -420,7 +420,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       sourceWorkspaceTabID: tab.id,
       sourcePaneContentID: originalPane.id)
     var changesPane = originalPane
-    changesPane.kind = .changes
+    changesPane.kind = .diff
     changesPane.changesContext = context
     XCTAssertEqual(
       tabStore.replacePaneContent(originalPane.id, with: changesPane, in: tab.id),
@@ -652,9 +652,9 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       paneContentID: paneID,
       displayIndex: 1,
       title: "Changes",
-      kind: .changes,
+      kind: .diff,
       paneContent: PaneContentRecord(
-        id: paneID, displayIndex: 1, kind: .changes,
+        id: paneID, displayIndex: 1, kind: .diff,
         changesContext: context, fallbackTitle: "Changes"),
       isVisible: isVisible,
       isKeyboardFocused: true)
@@ -818,7 +818,7 @@ private final class ChangesPaneCompositionRecorder {
     }
     let document = DiffDocument(
       documentID: request.documentID,
-      sourceKey: "git-changes",
+      sourceKey: "git-diff",
       generation: request.generation,
       files: [],
       summary: DiffDocumentSummary(filesChanged: rows.count, additions: rows.count, deletions: 0),

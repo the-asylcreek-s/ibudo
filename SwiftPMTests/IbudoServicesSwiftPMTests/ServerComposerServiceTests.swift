@@ -70,6 +70,10 @@ final class ServerComposerServiceTests: XCTestCase {
         selectedTextDigest: provenance.selectedTextDigest, lane: .staged,
         changesContext: context, contextLines: 25))
     let encoded = try JSONEncoder().encode(ServerComposerComment(comment))
+    let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    let wireProvenance = try XCTUnwrap(wire["diffProvenance"] as? [String: Any])
+    // TerminalServer/host_composer.go keeps the context only under this name.
+    XCTAssertNotNil(wireProvenance["diffContext"])
     let decoded = try JSONDecoder().decode(ServerComposerComment.self, from: encoded)
     XCTAssertEqual(try decoded.sourceComment(), comment)
     XCTAssertEqual(decoded.diffProvenance?.changesContext, context)

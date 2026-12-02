@@ -122,51 +122,51 @@
                       "description" : "Amend Last Commit"
                     },
                     {
-                      "const" : "git.changes.next_file",
+                      "const" : "git.commit",
+                      "description" : "Commit"
+                    },
+                    {
+                      "const" : "git.diff.next_file",
                       "description" : "Next Changed File"
                     },
                     {
-                      "const" : "git.changes.next_hunk",
+                      "const" : "git.diff.next_hunk",
                       "description" : "Next Change Hunk"
                     },
                     {
-                      "const" : "git.changes.previous_file",
+                      "const" : "git.diff.previous_file",
                       "description" : "Previous Changed File"
                     },
                     {
-                      "const" : "git.changes.previous_hunk",
+                      "const" : "git.diff.previous_hunk",
                       "description" : "Previous Change Hunk"
                     },
                     {
-                      "const" : "git.changes.refresh",
+                      "const" : "git.diff.refresh",
                       "description" : "Refresh Changes"
                     },
                     {
-                      "const" : "git.changes.scope_uncommitted",
+                      "const" : "git.diff.scope_uncommitted",
                       "description" : "Show Uncommitted Changes"
                     },
                     {
-                      "const" : "git.changes.stage_selected_file",
+                      "const" : "git.diff.stage_selected_file",
                       "description" : "Stage Selected File"
                     },
                     {
-                      "const" : "git.changes.toggle_file_rail",
+                      "const" : "git.diff.toggle_file_rail",
                       "description" : "Toggle Changed Files"
                     },
                     {
-                      "const" : "git.changes.unstage_selected_file",
+                      "const" : "git.diff.unstage_selected_file",
                       "description" : "Unstage Selected File"
-                    },
-                    {
-                      "const" : "git.commit",
-                      "description" : "Commit"
                     },
                     {
                       "const" : "git.fetch",
                       "description" : "Fetch"
                     },
                     {
-                      "const" : "git.open_changes",
+                      "const" : "git.open_diff_pane",
                       "description" : "Open Changes Pane"
                     },
                     {
@@ -1504,278 +1504,6 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.changes.next_file"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.next_hunk"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.previous_file"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.previous_hunk"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.refresh"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.scope_uncommitted"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.select_file"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-                              "path" : {
-                                "type" : "string"
-                              }
-                            },
-                            "required" : [
-                              "path"
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.stage_selected_file"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.toggle_file_rail"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
-                            "const" : "git.changes.unstage_selected_file"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
                             "const" : "git.checkout_remote_branch"
                           }
                         ],
@@ -1944,6 +1672,278 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.diff.next_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.next_hunk"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.previous_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.previous_hunk"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.refresh"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.scope_uncommitted"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.select_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "path" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "path"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.stage_selected_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.toggle_file_rail"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff.unstage_selected_file"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.discard_selected"
                           }
                         ],
@@ -2031,35 +2031,6 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.open_changes"
-                          }
-                        ],
-                        "minItems" : 1
-                      },
-                      "then" : {
-                        "items" : [
-                          {
-
-                          },
-                          {
-                            "additionalProperties" : false,
-                            "properties" : {
-                              "path" : {
-                                "type" : "string"
-                              }
-                            },
-                            "required" : [
-
-                            ],
-                            "type" : "object"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "if" : {
-                        "items" : [
-                          {
                             "const" : "git.open_checkout_remote_branch_modal"
                           }
                         ],
@@ -2116,6 +2087,35 @@
                             },
                             "required" : [
                               "target_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.open_diff_pane"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "path" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -5698,46 +5698,6 @@
                           "description" : "Apply Stash"
                         },
                         {
-                          "const" : "git.changes.next_file",
-                          "description" : "Next Changed File"
-                        },
-                        {
-                          "const" : "git.changes.next_hunk",
-                          "description" : "Next Change Hunk"
-                        },
-                        {
-                          "const" : "git.changes.previous_file",
-                          "description" : "Previous Changed File"
-                        },
-                        {
-                          "const" : "git.changes.previous_hunk",
-                          "description" : "Previous Change Hunk"
-                        },
-                        {
-                          "const" : "git.changes.refresh",
-                          "description" : "Refresh Changes"
-                        },
-                        {
-                          "const" : "git.changes.scope_uncommitted",
-                          "description" : "Show Uncommitted Changes"
-                        },
-                        {
-                          "const" : "git.changes.select_file",
-                          "description" : "Select Changed File"
-                        },
-                        {
-                          "const" : "git.changes.stage_selected_file",
-                          "description" : "Stage Selected File"
-                        },
-                        {
-                          "const" : "git.changes.toggle_file_rail",
-                          "description" : "Toggle Changed Files"
-                        },
-                        {
-                          "const" : "git.changes.unstage_selected_file",
-                          "description" : "Unstage Selected File"
-                        },
-                        {
                           "const" : "git.checkout_remote_branch",
                           "description" : "Checkout Remote Branch"
                         },
@@ -5758,6 +5718,46 @@
                           "description" : "Delete Branch"
                         },
                         {
+                          "const" : "git.diff.next_file",
+                          "description" : "Next Changed File"
+                        },
+                        {
+                          "const" : "git.diff.next_hunk",
+                          "description" : "Next Change Hunk"
+                        },
+                        {
+                          "const" : "git.diff.previous_file",
+                          "description" : "Previous Changed File"
+                        },
+                        {
+                          "const" : "git.diff.previous_hunk",
+                          "description" : "Previous Change Hunk"
+                        },
+                        {
+                          "const" : "git.diff.refresh",
+                          "description" : "Refresh Changes"
+                        },
+                        {
+                          "const" : "git.diff.scope_uncommitted",
+                          "description" : "Show Uncommitted Changes"
+                        },
+                        {
+                          "const" : "git.diff.select_file",
+                          "description" : "Select Changed File"
+                        },
+                        {
+                          "const" : "git.diff.stage_selected_file",
+                          "description" : "Stage Selected File"
+                        },
+                        {
+                          "const" : "git.diff.toggle_file_rail",
+                          "description" : "Toggle Changed Files"
+                        },
+                        {
+                          "const" : "git.diff.unstage_selected_file",
+                          "description" : "Unstage Selected File"
+                        },
+                        {
                           "const" : "git.discard_selected",
                           "description" : "Discard Selected Changes"
                         },
@@ -5770,16 +5770,16 @@
                           "description" : "Fetch"
                         },
                         {
-                          "const" : "git.open_changes",
-                          "description" : "Open Changes Pane"
-                        },
-                        {
                           "const" : "git.open_checkout_remote_branch_modal",
                           "description" : "Checkout Remote Branch As"
                         },
                         {
                           "const" : "git.open_commit_diff",
                           "description" : "Open Commit Diff"
+                        },
+                        {
+                          "const" : "git.open_diff_pane",
+                          "description" : "Open Changes Pane"
                         },
                         {
                           "const" : "git.open_rename_current_branch_modal",
@@ -6267,7 +6267,7 @@
               "SshPane",
               "BrowserPane",
               "FilePreviewPane",
-              "ChangesPane",
+              "DiffPane",
               "GitPanel",
               "FileTreePanel",
               "SnippetsPanel",

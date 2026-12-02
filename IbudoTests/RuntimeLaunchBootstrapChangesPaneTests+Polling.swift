@@ -105,7 +105,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertEqual(model.presentationState, .ready)
     XCTAssertTrue(model.canRefresh)
     XCTAssertFalse(model.canRetry)
-    XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_changes_revalidation_failed")
+    XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_diff_revalidation_failed")
   }
 
   func testPollingRecoversAfterRendererFailure() async throws {

@@ -145,7 +145,7 @@ struct ComposerDiffSelectionSwiftPMTests {
     #expect(try comment.updatingCommentText("updated").diffProvenance == comment.diffProvenance)
   }
 
-  @Test(arguments: ["git-changes:working_tree", "git-changes:staged"])
+  @Test(arguments: ["git-changes:working_tree", "git-changes:staged", "git-changes:uncommitted"])
   func legacyScopeProvenanceDecodesAsUncommittedKeepingLane(legacyKey: String) throws {
     let provenance = ComposerDiffProvenance(
       sourceKey: legacyKey, anchor: range(.old), selectedTextDigest: "digest", lane: .staged)
@@ -160,6 +160,23 @@ struct ComposerDiffSelectionSwiftPMTests {
     #expect(decoded.lane == .staged)
     #expect(decoded.anchor == provenance.anchor)
     #expect(decoded.contextLines == 3)
+  }
+
+  @Test func diffContextEncodesUnderItsNameAndDecodesFromThePreRenameKey() throws {
+    let context = ChangesPaneContext(repoRoot: "/repo", repositoryID: GitRepositoryID(root: "/repo"),
+      sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "pane")
+    let provenance = ComposerDiffProvenance(
+      sourceKey: "local", anchor: range(.old), selectedTextDigest: "digest", changesContext: context)
+    var object = try #require(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(provenance)) as? [String: Any])
+    #expect(object["changesContext"] == nil)
+    object["changesContext"] = object.removeValue(forKey: "diffContext")
+    #expect(object["changesContext"] != nil)
+
+    let decoded = try JSONDecoder().decode(
+      ComposerDiffProvenance.self, from: JSONSerialization.data(withJSONObject: object))
+
+    #expect(decoded == provenance)
   }
 
   @Test func remoteProjectionKeepsAuthorityAndHistoricalPaths() throws {

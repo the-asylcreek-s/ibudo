@@ -45,7 +45,7 @@ struct NativeChangesPaneView: View {
     .font(AppChromeStyle.bodyFont(size: 11))
     .foregroundStyle(AppChromeStyle.primaryText)
     .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("changes.native.content")
+    .accessibilityIdentifier("diff.native.content")
     .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
       get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
       titleVisibility: .visible, presenting: revertSelection) { selection in
@@ -130,7 +130,7 @@ struct NativeChangesPaneView: View {
       .onChange(of: state.activation) { reveal(using: proxy) }
       .onChange(of: state.revealReadyTarget) { reveal(using: proxy) }
       .onAppear { reveal(using: proxy) }
-      .accessibilityIdentifier("changes.diff")
+      .accessibilityIdentifier("diff.document")
     }
   }
 
@@ -168,7 +168,7 @@ struct NativeChangesPaneView: View {
           if projection.capabilities.canRetry {
             Button { state.send(.retryChangesPane) } label: {
               Text("Retry").font(AppChromeStyle.bodyFont(size: 12))
-            }.modifier(GitPanelActionCursor()).accessibilityIdentifier("changes.retry")
+            }.modifier(GitPanelActionCursor()).accessibilityIdentifier("diff.retry")
           }
         }.padding(12)
       } else if projection.phase == .clean, let branch = state.scope.branch,

@@ -213,7 +213,7 @@ struct SnippetActionSwiftPMTests {
       ActionContextSnapshot(),
       Self.context(kind: .browser),
       Self.context(kind: .filePreview),
-      Self.context(kind: .changes),
+      Self.context(kind: .diff),
       Self.context(kind: .capturedPanel),
       ActionContextSnapshot(activePanelMode: .snippets),
     ] {

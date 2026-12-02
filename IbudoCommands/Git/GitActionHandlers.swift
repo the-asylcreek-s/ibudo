@@ -7,7 +7,7 @@ public enum GitActionResult: Equatable, Sendable {
   case failed(ActionDispatchFailure)
 }
 
-/// What `git.open_changes` should show: an optional file in the Uncommitted scope.
+/// What `git.open_diff_pane` should show: an optional file in the Uncommitted scope.
 public struct GitOpenChangesTarget: Equatable, Sendable {
   public let path: String?
 

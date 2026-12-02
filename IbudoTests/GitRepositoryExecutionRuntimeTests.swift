@@ -506,7 +506,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let remote = try remoteContext(host: "private-host.invalid", pane: "one")
     let id = GitRepositoryID(root: "/private-repository", endpoint: remote.1.endpoint)
     let pane = PaneActionContext(
-      id: "changes", index: 1, kind: .changes,
+      id: "changes", index: 1, kind: .diff,
       title: "private-title", localCWD: "/private-cwd", remoteCWD: "/private-remote")
     let context = ActionContextSnapshot(
       selectedPane: pane, deliveryTargetPane: pane,
@@ -578,7 +578,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       } else {
         harness.failNext()
         await harness.waitUntil { model.presentationState == .failure }
-        XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_changes_diff_command_failed")
+        XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_diff_diff_command_failed")
       }
       XCTAssertEqual(harness.acquisitionFailureCount, 0)
     }
@@ -596,7 +596,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let execution = try await runtime.resolve(
       target(remote.0, runtime: runtime), requestID: GitRequestID("discover"))
     let bundle = try XCTUnwrap(execution.bundle)
-    runtime.capture(bundle, paneID: "changes-pane")
+    runtime.capture(bundle, paneID: "diff-pane")
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(
       repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID, sharedRefresh: true)
@@ -618,10 +618,10 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       ownershipLease: GitRefreshOwnershipLease())
     let availableBundle = await runtime.bundle(for: request)
     XCTAssertTrue(availableBundle === bundle)
-    runtime.retain(tabs: [], panes: ["changes-pane"])
+    runtime.retain(tabs: [], panes: ["diff-pane"])
     let missingBundle = await runtime.bundle(for: request)
     XCTAssertNil(missingBundle)
-    XCTAssertTrue(runtime.capturedBundle(for: "changes-pane") === bundle)
+    XCTAssertTrue(runtime.capturedBundle(for: "diff-pane") === bundle)
     let outcome = await runtime.unavailableRefresh(for: request)
     model.acceptSharedRefresh(outcome, receipt: receipt, slices: [.workingTree], trigger: .manual)
     XCTAssertEqual(outcome.error?.code, .remoteGitUnavailable)

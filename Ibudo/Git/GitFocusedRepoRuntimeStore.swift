@@ -654,7 +654,7 @@ final class GitFocusedRepoRuntimeStore {
   ) -> GitActionResult {
     let span = traceRecorder?.startSpan(
       name: "git.panel.select_tab", category: .action,
-      attributes: ["panel.tab": .string(tab == .history ? "history" : "changes")])
+      attributes: ["panel.tab": .string(tab == .history ? "history" : "diff")])
     let result = withCurrentModel(context: context) { $0.selectPanelTab(tab) }
     span?.finish(status: result == .succeeded ? .succeeded : .failed)
     return result

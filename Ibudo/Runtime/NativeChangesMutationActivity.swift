@@ -39,7 +39,7 @@ enum NativeChangesMutationActivity {
       summary = failed ? "Git operation failed." : "Git operation completed."
     }
     let diagnosticCode = contractError?.diagnosticCode
-      ?? (failure is CancellationError ? "git_changes_native_mutation_cancelled" : failed ? "git_changes_native_mutation_failed" : nil)
+      ?? (failure is CancellationError ? "git_diff_native_mutation_cancelled" : failed ? "git_diff_native_mutation_failed" : nil)
     var metadata: [String: ActivityMetadataValue] = [
       "operation_id": .string(operationID.rawValue), "request_id": .string(operationID.rawValue),
       "command_start_observed": .bool(completion?.commandStartObserved ?? (completion != nil)),
@@ -47,16 +47,16 @@ enum NativeChangesMutationActivity {
     if case .hunk(let file, let hunk, let anchorLine) = mutation {
       if repositoryID.endpoint == .local { metadata["display_name"] = .string(file.displayPath) }
       metadata.merge(GitHunkMutationDiagnostics.metadata(file: file, hunk: hunk,
-        anchorLine: anchorLine, repositoryID: repositoryID, surface: "changes_pane"),
+        anchorLine: anchorLine, repositoryID: repositoryID, surface: "diff_pane"),
         uniquingKeysWith: { _, new in new })
     }
     return ActivityEventDraft(
-      id: "changes-mutation:\(operationID.rawValue)", category: .git,
+      id: "diff-mutation:\(operationID.rawValue)", category: .git,
       eventType: "\(actionID.rawValue).\(failed ? "failed" : "succeeded")",
       severity: failed ? .error : .info, status: failed ? .failed : .succeeded,
       summary: summary, actionID: actionID, diagnosticCode: diagnosticCode,
       recovery: failed ? .needsUserAction : nil, attentionState: failed ? .unread : .none,
-      context: ActivityEventContext(paneID: paneID, paneKind: .changes,
+      context: ActivityEventContext(paneID: paneID, paneKind: .diff,
         repoPath: repositoryID.endpoint == .local ? repositoryID.root : nil,
         scopeType: .pane, scopeID: paneID.rawValue),
       metadata: metadata)
@@ -66,7 +66,7 @@ enum NativeChangesMutationActivity {
     var attributes = GitHunkMutationDiagnostics.traceAttributes(event.metadata.filter { $0.key.contains(".") })
     attributes["action.id"] = event.actionID.map { .string($0.rawValue) }
     attributes["pane.id"] = event.context.paneID.map { .string($0.rawValue) }
-    attributes["pane.kind"] = .string("changes")
+    attributes["pane.kind"] = .string(PaneKind.diff.rawValue)
     if case .string(let id) = event.metadata["operation_id"] { attributes["operation.id"] = .string(id) }
     if case .string(let id) = event.metadata["request_id"] { attributes["request.id"] = .string(id) }
     if let code = event.diagnosticCode { attributes["diagnostic.code"] = .string(code) }

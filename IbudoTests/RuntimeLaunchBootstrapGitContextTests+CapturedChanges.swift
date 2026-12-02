@@ -246,7 +246,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       .succeeded
     )
     let changesPane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let changesPaneID = changesPane.id
     _ = runtime.diffRuntimeCoordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
@@ -255,7 +255,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         paneContentID: changesPaneID,
         displayIndex: changesPane.displayIndex,
         title: changesPane.fallbackTitle,
-        kind: .changes,
+        kind: .diff,
         paneContent: changesPane,
         isVisible: true,
         isKeyboardFocused: false

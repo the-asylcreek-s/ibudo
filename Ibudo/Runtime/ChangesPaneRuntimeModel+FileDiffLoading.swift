@@ -10,7 +10,7 @@ extension ChangesPaneRuntimeModel {
       deferredFileDiffPaths.insert(path)
       return true
     }
-    let failed = DiffFallback.unavailable(reason: "git_changes_file_acquisition_failed")
+    let failed = DiffFallback.unavailable(reason: "git_diff_file_acquisition_failed")
     guard isWorkingTreeSource,
       fileDiffTasks[path] == nil,
       var request = currentDiffRequest,
@@ -55,7 +55,7 @@ extension ChangesPaneRuntimeModel {
         let placeholders = current.document.files.filter { $0.displayPath == path.rawValue }
         guard !placeholders.isEmpty else { return }
         recordDiagnostic(phase: .acquisition, result: .succeeded,
-          requestID: request.requestID, diagnosticCode: "git_changes_file_diff_acquired",
+          requestID: request.requestID, diagnosticCode: "git_diff_file_diff_acquired",
           fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: path.rawValue))
         // Publish once with every lane applied, so a half-loaded document cannot land last.
         let files = loadedLaneFiles(acquired, retaining: placeholders)
@@ -65,11 +65,11 @@ extension ChangesPaneRuntimeModel {
         let cancelled = error is CancellationError || (error as? GitChangesDiffError) == .cancelled
         let diagnosticCode: String
         switch error as? GitChangesDiffError {
-        case .cancelled: diagnosticCode = "git_changes_file_diff_cancelled"
-        case .timeout: diagnosticCode = "git_changes_file_diff_timeout"
-        case .commandFailed: diagnosticCode = "git_changes_file_diff_command_failed"
+        case .cancelled: diagnosticCode = "git_diff_file_diff_cancelled"
+        case .timeout: diagnosticCode = "git_diff_file_diff_timeout"
+        case .commandFailed: diagnosticCode = "git_diff_file_diff_command_failed"
         default:
-          diagnosticCode = cancelled ? "git_changes_file_diff_cancelled" : "git_changes_file_diff_failed"
+          diagnosticCode = cancelled ? "git_diff_file_diff_cancelled" : "git_diff_file_diff_failed"
         }
         recordDiagnostic(
           phase: .acquisition, result: cancelled ? .cancelled : .failed,
@@ -200,7 +200,7 @@ extension ChangesPaneRuntimeModel {
 
   private func unavailableFile(from file: DiffFile) -> DiffFile {
     replacingFile(
-      file, hunks: nil, fallback: .unavailable(reason: "git_changes_file_acquisition_failed"), loadState: nil)
+      file, hunks: nil, fallback: .unavailable(reason: "git_diff_file_acquisition_failed"), loadState: nil)
   }
 
   func loadedFile(_ file: DiffFile, retaining placeholder: DiffFile) -> DiffFile {

@@ -75,7 +75,7 @@ extension ChangesPaneRuntimeModel {
       status: status, executionReceipt: executionReceipt, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity)
     guard automaticRefreshTask == nil else {
       recordDiagnostic(phase: .refresh, result: .started,
-        diagnosticCode: "git_changes_poll_coalesced")
+        diagnosticCode: "git_diff_poll_coalesced")
       return
     }
     let refreshID = UUID()
@@ -110,10 +110,10 @@ extension ChangesPaneRuntimeModel {
   private func reportRevalidationFailure(_ error: Error, userInitiated: Bool, recordsFailureActivity: Bool) {
     let cancelled = error is CancellationError || error as? GitChangesDiffError == .cancelled
     let code: String
-    if cancelled { code = "git_changes_diff_cancelled" }
-    else if userInitiated, error as? GitChangesDiffError == .timeout { code = "git_changes_diff_timeout" }
-    else if userInitiated, error as? GitChangesDiffError == .commandFailed { code = "git_changes_diff_command_failed" }
-    else { code = "git_changes_revalidation_failed" }
+    if cancelled { code = "git_diff_diff_cancelled" }
+    else if userInitiated, error as? GitChangesDiffError == .timeout { code = "git_diff_diff_timeout" }
+    else if userInitiated, error as? GitChangesDiffError == .commandFailed { code = "git_diff_diff_command_failed" }
+    else { code = "git_diff_revalidation_failed" }
     if !cancelled {
       inlineFailure = ChangesPaneInlineFailure(message: "Changes could not be refreshed.", diagnosticCode: code)
       retainAcceptedPresentationAfterRefreshFailure(error)
@@ -167,7 +167,7 @@ extension ChangesPaneRuntimeModel {
       pendingOperations: orderedPendingFileOperations)
     let bound = dependencies.bindRefreshExecution?(nil, refresh.executionReceipt) ?? dependencies
     recordDiagnostic(phase: .refresh, result: .started,
-      diagnosticCode: "git_changes_revalidation_started")
+      diagnosticCode: "git_diff_revalidation_started")
     let metadata = try await bound.acquireDiff(request)
     try Task.checkCancellation()
     guard owns(snapshot: metadata, request: request) else { return }
@@ -260,6 +260,6 @@ extension ChangesPaneRuntimeModel {
     }
     deliverPendingFileActivation()
     recordDiagnostic(phase: .refresh, result: .succeeded,
-      diagnosticCode: contentChanged ? "git_changes_revalidation_changed" : "git_changes_revalidation_unchanged")
+      diagnosticCode: contentChanged ? "git_diff_revalidation_changed" : "git_diff_revalidation_unchanged")
   }
 }

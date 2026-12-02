@@ -157,7 +157,7 @@ struct EffectiveShortcutMapSwiftPMTests {
       [.sshPane, .terminalPane, .workspaceTab, .workspace],
       [.browserPane, .workspaceTab, .workspace],
       [.filePreviewPane, .workspaceTab, .workspace],
-      [.changesPane, .workspaceTab, .workspace],
+      [.diffPane, .workspaceTab, .workspace],
     ]
 
     for contexts in inheritedContexts {

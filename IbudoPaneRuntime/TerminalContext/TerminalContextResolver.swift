@@ -70,7 +70,7 @@ public enum TerminalContextResolver {
         providers: providers,
         now: now
       )
-    case .browser, .filePreview, .changes, .capturedPanel:
+    case .browser, .filePreview, .diff, .capturedPanel:
       return unavailableSnapshot(
         pane: pane,
         workspaceID: workspaceID,
