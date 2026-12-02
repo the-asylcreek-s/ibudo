@@ -721,6 +721,33 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.reviewedPaths.isEmpty)
   }
 
+  func testCapturedScopeNeverStaysLoadingAfterAnAbandonedRead() async throws {
+    let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
+    var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
+    provider.capturedDocument = { _, _ in throw CancellationError() }
+    let state = GitSidebarCapturedDiffState()
+
+    await state.load(context: context([]), source: source, provider: provider)
+    XCTAssertNotNil(state.failure, "A read the provider gave up on surfaces instead of loading forever")
+
+    // The list disappeared and reappeared mid-read: its reset must not discard the result.
+    let started = expectation(description: "read started")
+    var pending: CheckedContinuation<Void, Never>?
+    provider.capturedDocument = { _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+      return DiffDocument(documentID: "captured", sourceKey: "captured", generation: 1, files: [self.reviewFile("x")],
+        summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0), capabilities: .disabled)
+    }
+    let reset = GitSidebarCapturedDiffState()
+    let load = Task { await reset.load(context: context([]), source: source, provider: provider) }
+    await fulfillment(of: [started], timeout: 2)
+    reset.reset()
+    pending?.resume()
+    await load.value
+    XCTAssertEqual(reset.paths, ["same"])
+  }
+
   private func binaryFile(blob: String) -> DiffFile {
     let patch = "diff --git a/same b/same\nindex 000..\(blob) 100644\nBinary files a/same and b/same differ\n"
     return DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,

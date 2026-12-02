@@ -36,13 +36,17 @@ final class GitSidebarCapturedDiffState {
     }
     guard document == nil else { return }
     failure = nil
+    // Only the view's own cancellation discards the result; the view reruns the task then. A
+    // `reset()` while reading (the list disappeared and came straight back) still wants this
+    // source, and a provider that gave up while this task is alive must not leave the spinner.
     do {
       let loaded = try await read(context, source)
-      guard !Task.isCancelled, key == next else { return }
+      guard !Task.isCancelled, key == next || key == nil else { return }
+      key = next
       document = loaded
     } catch {
-      // A cancelled read (the pane moved on) retries when the view's task runs again.
-      guard !Task.isCancelled, key == next, !(error is CancellationError) else { return }
+      guard !Task.isCancelled, key == next || key == nil else { return }
+      key = next
       failure = "Could not load this commit."
     }
   }
