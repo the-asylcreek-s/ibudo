@@ -40,7 +40,6 @@ struct GitSidebarCapturedDiffList: View {
     }
   }
 
-  // `showsCommitControls` is false only while Git is unavailable; the tree has nothing to list then.
   /// A listed file's read; it restarts with the scope's load, so a read cancelled by a same-repository
   /// context change (a retarget or another pane) runs again rather than leaving the file loading.
   struct FileLoadIdentity: Equatable {
@@ -48,6 +47,7 @@ struct GitSidebarCapturedDiffList: View {
     let load: LoadIdentity
   }
 
+  // `showsCommitControls` is false only while Git is unavailable; the tree has nothing to list then.
   private var displaysFileTree: Bool { showsFileTree && fitsFileTree && model.showsCommitControls }
 
   var body: some View {
