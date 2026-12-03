@@ -370,6 +370,39 @@ extension ForwardedFilesOwnershipTests {
     palette.close()
   }
 
+  func testRemotePaletteOpensSnippetAndWorkspaceScopesWithOwnerData() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [.layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows()))],
+      snippetTitle: "Owner snippet")
+    let (viewer, _) = try await makeRuntime(
+      owner: owner,
+      methods: ForwardedWorkspacePanels.snippetsMethods.union(
+        ForwardedWorkspacePanels.snippetReadMethods))
+    try await waitForFiles { viewer.snippets.map(\.title) == ["Owner snippet"] }
+    let palette = viewer.commandPaletteController
+
+    func open(_ id: ActionID) async {
+      XCTAssertEqual(
+        viewer.actionDispatcher.dispatch(
+          ActionRequest(id: id), context: viewer.activeActionContext(focusedWindowID: "main-window")),
+        .succeeded(ActionDispatchReceipt(actionID: id)))
+      XCTAssertTrue(palette.isOpen)
+      await palette.waitForPendingSearchForTesting()
+    }
+
+    await open("palette.scope.snippets")
+    XCTAssertEqual(palette.activeScope?.id, "snippets")
+    XCTAssertEqual(palette.flatRows.map(\.title), ["Owner snippet"])
+    palette.escape()
+    XCTAssertFalse(palette.isOpen)
+
+    await open("palette.scope.workspaces")
+    XCTAssertEqual(palette.activeScope?.id, "workspaces")
+    XCTAssertFalse(palette.flatRows.isEmpty)
+    XCTAssertTrue(palette.flatRows.allSatisfy { PaletteScopes.isWorkspaceRow($0) })
+    palette.close()
+  }
+
   func testRemotePaletteRefusesQueuedPasteAfterTabChanges() async throws {
     let owner = FilesOwnerFixture(
       replies: [
