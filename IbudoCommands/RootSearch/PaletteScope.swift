@@ -9,7 +9,6 @@ public struct PaletteScopeFacts: Equatable, Sendable {
   public var remoteCount: Int
   /// Scopes whose data is still loading; they show "Loading…" instead of the empty text.
   public var loadingScopeIDs: Set<String>
-  // Part A: the scopes built on existing sources.
   public var hasSnippets = false
   public var hasSSHProfiles = false
   public var hasTmux = false
@@ -119,7 +118,6 @@ public enum PaletteScopes {
       unavailableReason: {
         !$0.hasRepository ? "Not in a git repository" : $0.remoteCount == 0 ? "No remotes configured" : nil
       }),
-    // Part A
     PaletteScope(
       id: "snippets", title: "Snippets", symbol: "text.alignleft",
       actionID: "palette.scope.snippets", kinds: [.snippet],

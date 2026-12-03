@@ -69,7 +69,7 @@ struct PaletteScopeSwiftPMTests {
       },
       scopes.map { Optional($0.actionID) })
 
-    // Part A scopes hide their row without data and say why; Workspaces always has data.
+    // The source-backed scopes hide their row without data and say why; Workspaces always has data.
     func reason(_ id: String) -> String? {
       PaletteScopes.scope(id: id)?.unavailableReason(PaletteScopeFacts())
     }
