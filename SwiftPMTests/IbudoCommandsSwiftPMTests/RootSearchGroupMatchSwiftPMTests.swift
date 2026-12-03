@@ -37,6 +37,23 @@ struct RootSearchGroupMatchSwiftPMTests {
   }
 
   @Test
+  func shortQueriesDoNotMatchGroups() {
+    let comment = Self.row(title: "Fix the bug", typeLabel: "Comment", category: "Composer")
+
+    expectEqual(RootSearchFuzzy.score(query: "co", row: comment), nil)
+    expectEqual(RootSearchFuzzy.score(query: "com", row: comment), 600)
+  }
+
+  @Test
+  func fileRowsHaveNoGroupMatch() {
+    let file = Self.row(kind: .file, title: "Event.swift", typeLabel: "File", category: "Files")
+
+    for query in ["fil", "file", "files"] {
+      expectEqual(RootSearchFuzzy.score(query: query, row: file), nil, query)
+    }
+  }
+
+  @Test
   func groupMatchRanksBelowTitleAndHaystackMatches() {
     let groupOnly = Self.row(title: "Fix the bug", typeLabel: "Comment", category: "Composer")
     let textMatch = Self.row(
@@ -78,6 +95,7 @@ struct RootSearchGroupMatchSwiftPMTests {
 
   private static func row(
     id: String = "row",
+    kind: RootSearchResultKind = .action,
     title: String,
     typeLabel: String,
     category: String,
@@ -85,7 +103,7 @@ struct RootSearchGroupMatchSwiftPMTests {
   ) -> RootSearchRow {
     RootSearchRow(
       id: id,
-      kind: .action,
+      kind: kind,
       title: title,
       subtitle: nil,
       category: category,

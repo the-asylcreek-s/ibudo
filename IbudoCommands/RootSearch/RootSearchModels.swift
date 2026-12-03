@@ -165,7 +165,9 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
-      searchableGroups: Self.searchableGroups(typeLabel: typeLabel, category: category),
+      // File rows are ranked by path; a "file" group word would match every candidate.
+      searchableGroups: kind == .file
+        ? [] : Self.searchableGroups(typeLabel: typeLabel, category: category),
       usageID: usageID ?? actionID ?? Self.itemUsageID(id)
     )
   }
