@@ -236,7 +236,7 @@ extension SessionRestoreRowDecoder {
         warn("pane_kind_mismatch", "Pane kind does not match payload", row.id, &warnings)
         return nil
       }
-      guard let kind = PaneKind(rawValue: row.kind) else {
+      guard let kind = PaneKind(persistedRawValue: row.kind) else {
         warn("unknown_pane_kind", "Unknown pane kind pruned", row.id, &warnings)
         return nil
       }
@@ -317,17 +317,17 @@ extension SessionRestoreRowDecoder {
         warn(code, message, recordID, &warnings)
       }
       return .browser(result)
-    case .changes:
-      guard let context = payload.changesContext else {
+    case .diff:
+      guard let context = payload.diffContext else {
         warn(
-          "missing_changes_context",
-          "Changes pane payload is missing captured repo context",
+          "missing_diff_context",
+          "Diff pane payload is missing captured repo context",
           recordID,
           &warnings
         )
-        return .changes(nil)
+        return .diff(nil)
       }
-      return .changes(context)
+      return .diff(context)
     default:
       warn(
         "unsupported_pane_kind",
@@ -744,7 +744,7 @@ enum DecodedSessionPaneContext {
   case sshTerminal(SSHTerminalPaneContext?)
   case filePreview(FilePreviewPaneContext?)
   case browser(DecodedSessionBrowserContext)
-  case changes(ChangesPaneContext?)
+  case diff(DiffPaneContext?)
   case unsupported
 }
 

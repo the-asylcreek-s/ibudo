@@ -40,11 +40,11 @@ import Testing
     #expect(link.fallback == .metadataOnly(reason: "symlink"))
     #expect(try await loader.statistics(repositoryID: context.id, path: "new.txt").additions == 2)
 
-    let diff = try await bundle.changesDiff.acquire(GitChangesDiffRequest(
+    let diff = try await bundle.workingTreeDiff.acquire(GitWorkingTreeDiffRequest(
       repoRoot: context.id.root, repositoryID: context.id, paneContentID: "diff",
       requestID: GitRequestID("changes"), documentID: "changes", generation: 1,
-      sourceMode: .workingTree, workingTree: snapshot.workingTree,
-      statusIdentity: GitChangesStatusIdentity("one")))
+      workingTree: snapshot.workingTree,
+      statusIdentity: GitWorkingTreeStatusIdentity("one")))
     #expect(diff.repositoryID == context.id)
     #expect(diff.document.files.contains { $0.displayPath == "tracked.txt" })
     let captured = try await bundle.capturedDiff.acquire(GitCapturedDiffRequest(

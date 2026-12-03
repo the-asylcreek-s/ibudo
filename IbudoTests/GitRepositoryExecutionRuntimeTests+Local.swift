@@ -130,6 +130,34 @@ extension GitRepositoryExecutionRuntimeTests {
     XCTAssertNil(model.state.resolvedContext?.snapshot)
   }
 
+
+  func testRestoredLocalDiffPaneResolvesServerExecutionBeforeSidebarDiscovery() async throws {
+    let path = "/ibudo-server-restored-" + UUID().uuidString
+    let server = ServerGitService(client: ServerServiceClient(transport: ServerExecutionTransport(root: path)))
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store), server: server,
+      captureRemote: { _ in throw GitRemoteTransportError.unavailable })
+    let repositoryID = GitRepositoryID(serverCanonicalRoot: path)
+    let context = DiffPaneContext(
+      repoRoot: path, repositoryID: repositoryID, sourceWorkspaceID: "workspace",
+      sourceWorkspaceTabID: "tab", sourcePaneContentID: "terminal", selectedFile: "server.txt")
+    let dependencies = DiffPaneRuntimeDependencies(
+      executionIsCurrent: { runtime.isCurrent($0) },
+      resolveExecution: { await runtime.resolveCapturedBundle(for: $0) },
+      bindExecution: { runtime.bindCapturedSource(for: $1, paneID: $0) },
+      refreshStatus: { _, _ in throw GitWorkingTreeDiffError.commandFailed },
+      acquireDiff: { _ in throw GitWorkingTreeDiffError.commandFailed },
+      mutateFile: { _, _, _ in throw GitWorkingTreeDiffError.commandFailed })
+
+    // A restored pane binds before the sidebar has discovered its repository, so no bundle exists yet.
+    let bound = dependencies.bindingExecution(for: "restored-diff", context: context)
+    let resolve = try XCTUnwrap(bound.resolveNativeExecution, "Syntax, statistics and hunk actions need native execution")
+    let bundle = await resolve()
+    XCTAssertEqual(bundle?.repositoryID, repositoryID)
+    XCTAssertNotNil(bundle?.serverBinding)
+  }
 }
 
 private actor ServerExecutionTransport: ServerServiceTransport {

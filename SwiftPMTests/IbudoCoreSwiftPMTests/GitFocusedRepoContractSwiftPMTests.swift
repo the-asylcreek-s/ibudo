@@ -84,8 +84,8 @@ struct GitFocusedRepoContractSwiftPMTests {
   }
 
   @Test
-  func changesPaneContextDefaultsToCapturedWorkingTreeIntent() throws {
-    let context = ChangesPaneContext(
+  func diffPaneContextDefaultsToCapturedWorkingTreeIntent() throws {
+    let context = DiffPaneContext(
       repoRoot: "/Users/asyl/project/./",
       sourceWorkspaceID: "workspace-1",
       sourceWorkspaceTabID: "tab-1",
@@ -96,19 +96,19 @@ struct GitFocusedRepoContractSwiftPMTests {
     #expect(context.repositoryID == GitRepositoryID(root: "/Users/asyl/project"))
     #expect(context.openedFromPanelMode == .git)
     #expect(context.selectedFile == nil)
-    #expect(context.diffMode == .workingTree)
+    #expect(context.capturedSource == .uncommitted)
     #expect(context.displayMode == .unified)
-    #expect(context.rendererRestoreState == ChangesPaneRendererRestoreState())
+    #expect(context.rendererRestoreState == DiffPaneRendererRestoreState())
 
     let data = try JSONEncoder().encode(context)
-    let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: data)
+    let decoded = try JSONDecoder().decode(DiffPaneContext.self, from: data)
 
     #expect(decoded == context)
   }
 
   @Test
-  func changesPaneContextUsesExplicitRepositoryIdentityAndItsCanonicalRoot() {
-    let context = ChangesPaneContext(
+  func diffPaneContextUsesExplicitRepositoryIdentityAndItsCanonicalRoot() {
+    let context = DiffPaneContext(
       repoRoot: "/Users/asyl/project/./",
       repositoryID: GitRepositoryID(root: "/Users/asyl/other-project/./"),
       sourceWorkspaceID: "workspace-1",

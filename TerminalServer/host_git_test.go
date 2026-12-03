@@ -319,7 +319,7 @@ func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
 }
 
 func TestHostGitReadShapesAndMutationLeaseBoundary(t *testing.T) {
-	for _, args := range [][]string{{"stash", "list", "-z"}, {"stash", "show", "-p"}, {"symbolic-ref", "--quiet", "--short", "HEAD"}, {"symbolic-ref", "-q", "refs/remotes/origin/HEAD"}, {"hash-object", "-t", "tree", "/dev/null"}} {
+	for _, args := range [][]string{{"stash", "list", "-z"}, {"stash", "show", "-p"}, {"symbolic-ref", "--quiet", "--short", "HEAD"}, {"symbolic-ref", "-q", "refs/remotes/origin/HEAD"}, {"merge-base", "refs/heads/main", "HEAD"}, {"hash-object", "-t", "tree", "/dev/null"}} {
 		if gitRequiresLease(gitrepository.Request{Method: "git.run", Arguments: args}) {
 			t.Fatalf("read needs lease: %v", args)
 		}

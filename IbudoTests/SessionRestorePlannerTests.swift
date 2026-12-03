@@ -551,13 +551,13 @@ final class SessionRestorePlannerTests: XCTestCase {
       location: try LocalFileLocation(path: "/repo/README.md"),
       scroll: FilePreviewScrollPosition(line: 7, column: 3, verticalOffset: 98),
       selection: FilePreviewSelection(start: 20, end: 24))
-    var changesPane = SessionRestoreFixture.panePayload(
-      id: "pane-changes", tabID: "tab-b", kind: .changes, terminalContext: nil)
-    changesPane.changesContext = ChangesPaneContext(
+    var diffPane = SessionRestoreFixture.panePayload(
+      id: "pane-changes", tabID: "tab-b", kind: .diff, terminalContext: nil)
+    diffPane.diffContext = DiffPaneContext(
       repoRoot: "/repo", sourceWorkspaceID: "base", sourceWorkspaceTabID: "tab-b",
       sourcePaneContentID: "pane-c", selectedFile: "README.md",
-      fileRailState: try ChangesPaneFileRailState(isVisible: true, filterText: "read"),
-      rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "README.md"]))
+      fileRailState: try DiffPaneFileRailState(isVisible: true, filterText: "read"),
+      rendererRestoreState: DiffPaneRendererRestoreState(values: ["focused_file": "README.md"]))
     let legacy = try SessionRestoreFixture.legacyFlatRows(
       selectedTabID: "tab-b",
       tabs: [
@@ -573,7 +573,7 @@ final class SessionRestorePlannerTests: XCTestCase {
           id: "pane-b", tabID: "tab-a", kind: .filePreview, terminalContext: nil,
           filePreviewContext: preview),
         SessionRestoreFixture.panePayload(id: "pane-c", tabID: "tab-b"),
-        changesPane,
+        diffPane,
       ],
       layouts: [
         SessionRestoreFixture.layoutPayload(
@@ -598,7 +598,7 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(
       neutralPanes.first { $0.id == "pane-b" }?.filePreviewContext?.scroll,
       FilePreviewScrollPosition())
-    XCTAssertNil(neutralPanes.first { $0.id == "pane-changes" }?.changesContext?.selectedFile)
+    XCTAssertNil(neutralPanes.first { $0.id == "pane-changes" }?.diffContext?.selectedFile)
     XCTAssertFalse(try XCTUnwrap(shared.workspaceTabs.first).payload.contains("lastProgramTitle"))
     XCTAssertEqual(
       neutral.workspaces.first?.tabs.map { $0.layoutState.root },
@@ -701,12 +701,12 @@ final class SessionRestorePlannerTests: XCTestCase {
     var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     object.removeValue(forKey: "browser")
     object.removeValue(forKey: "filePreview")
-    object.removeValue(forKey: "changes")
+    object.removeValue(forKey: "diff")
     object.removeValue(forKey: "capturedPanel")
     if usesNullReservedContextSlots {
       object["browserContext"] = NSNull()
       object["filePreviewContext"] = NSNull()
-      object["changesContext"] = NSNull()
+      object["diffContext"] = NSNull()
       object["capturedPanelContext"] = NSNull()
     }
     let specData = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])

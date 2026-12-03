@@ -17,7 +17,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
   var fileID = ""
   var comments: [DiffCommentProjection] = []
   var allowsComments = false
-  var commentContext: ChangesPaneContext?
+  var commentContext: DiffPaneContext?
   var pendingSelection: DiffSelectionAnchor?
   var focusRequest = 0
   var selectionGroup: GitSidebarGutterSelection?
@@ -82,7 +82,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
   private let syntaxDrawing = NativeSyntaxDrawing()
   private var fileID = ""
-  private var commentContext: ChangesPaneContext?
+  private var commentContext: DiffPaneContext?
   private var comments: [DiffCommentProjection] = []
   private var allowsComments = false
   private var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
@@ -277,7 +277,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   }
 
   func configureComments(fileID: String, comments: [DiffCommentProjection], allowsComments: Bool,
-    context: ChangesPaneContext? = nil, onComment: @escaping (GitSidebarCommentSelection) -> Void) {
+    context: DiffPaneContext? = nil, onComment: @escaping (GitSidebarCommentSelection) -> Void) {
     if self.fileID != fileID || commentContext != context || !allowsComments {
       menuSelection = nil
       commentStart = nil

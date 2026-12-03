@@ -15,7 +15,7 @@ extension GitRefreshCoordinatorTests {
     let watch = QueuedBranchTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let sidebar = try queuedBranchSidebarDemand(repositoryID)
-    let changes = try queuedBranchChangesDemand(repositoryID)
+    let changes = try queuedBranchDiffDemand(repositoryID)
     let coalescer = GitRefreshCoalescer(
       repositoryStore: GitRepositoryStore(),
       scheduler: scheduler,
@@ -88,7 +88,7 @@ extension GitRefreshCoordinatorTests {
     let watch = QueuedBranchTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let sidebar = try queuedBranchSidebarDemand(repositoryID)
-    let changes = try queuedBranchChangesDemand(repositoryID)
+    let changes = try queuedBranchDiffDemand(repositoryID)
     let coalescer = GitRefreshCoalescer(
       repositoryStore: GitRepositoryStore(),
       scheduler: scheduler,
@@ -214,19 +214,19 @@ extension GitRefreshCoordinatorTests {
     )
   }
 
-  private func queuedBranchChangesDemand(
+  private func queuedBranchDiffDemand(
     _ repositoryID: GitRepositoryID
   ) throws -> GitRepositoryDemand {
-    let receipt = GitChangesPaneRefreshReceipt(
+    let receipt = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: repositoryID,
       paneAcquisitionGeneration: 0,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
     return try GitRepositoryDemand(
       id: GitRepositoryDemandID("changes:changes"),
       repositoryID: repositoryID,
-      source: .changesPane(receipt)
+      source: .diffPane(receipt)
     )
   }
 

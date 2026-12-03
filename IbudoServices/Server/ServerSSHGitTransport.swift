@@ -208,7 +208,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       // Match the owner's known read commands; unknown shapes retain mutation uncertainty.
       switch command {
       case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "rev-list", "log",
-        "diff", "cat-file", "show-ref", "check-ref-format", "ls-remote":
+        "diff", "cat-file", "show-ref", "check-ref-format", "merge-base", "ls-remote":
         return true
       case "config":
         return arguments.count == 3 && arguments[1] == "--get"

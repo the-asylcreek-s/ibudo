@@ -405,7 +405,7 @@ public struct ActivityEventStore: Sendable {
       WorkspaceTabID.init(rawValue:))
     let paneID: PaneContentID? = (row["pane_id"] as String?).flatMap(PaneContentID.init(rawValue:))
     let paneIndexAtCreation: Int? = row["pane_index_at_creation"]
-    let paneKind: PaneKind? = (row["pane_kind"] as String?).flatMap(PaneKind.init(rawValue:))
+    let paneKind: PaneKind? = (row["pane_kind"] as String?).flatMap(PaneKind.init(persistedRawValue:))
     let paneTitle: String? = row["pane_title"]
     let cwd: String? = row["cwd"]
     let repoPath: String? = row["repo_path"]

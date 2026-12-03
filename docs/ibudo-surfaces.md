@@ -55,7 +55,7 @@ Requirements:
 - global browser profile by default
 - per-pane profile override
 
-Browser panes are generic WKWebView surfaces. The Changes pane and standalone diff panel also use WKWebView, but only for bundled Svelte/Pierre diff rendering, not for arbitrary browsing.
+Browser panes are generic WKWebView surfaces. The Diff pane and standalone diff panel also use WKWebView, but only for bundled Svelte/Pierre diff rendering, not for arbitrary browsing.
 
 ## File Tree Panel
 
@@ -127,9 +127,9 @@ Future robust requirements:
 - richer history
 - lazygit-level workflows over time
 
-## Changes Pane
+## Diff Pane
 
-The Changes pane is an expanded version of the changes section in the Git sidebar.
+The Diff pane is an expanded version of the Diff tab in the Git sidebar.
 
 Scope:
 

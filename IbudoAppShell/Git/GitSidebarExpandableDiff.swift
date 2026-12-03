@@ -28,6 +28,7 @@ struct GitSidebarExpandableDiff: View {
     VStack(spacing: 0) {
       ForEach(hunks.indices, id: \.self) { index in
         if let gap = gaps.first(where: { $0.afterHunk == index }) { controls(gap) }
+        if file.lane == .staged { stagedTag }
         ForEach(DiffHunkSection.sections(displayed: hunks[index], originals: file.hunks ?? [])) { section in
           GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
             session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
@@ -68,10 +69,21 @@ struct GitSidebarExpandableDiff: View {
       guard isActive else { return }
       await restoreCommentContext()
     }
-    .task(id: isActive ? GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context)) : nil) {
+    .task(id: isActive ? GitSidebarSyntaxRequest(file: file, context: context) : nil) {
       guard isActive else { return }
       await syntax.load(file: file, context: context, provider: provider)
     }
+  }
+
+  // Staged hunks lead a partly staged file; the tag tells them apart from the unstaged ones below.
+  private var stagedTag: some View {
+    Text("staged")
+      .font(AppChromeStyle.bodyFont(size: 10)).foregroundStyle(AppChromeStyle.secondaryText)
+      .padding(.horizontal, 5).padding(.vertical, 1)
+      .background(AppChromeStyle.selectedTabFill, in: RoundedRectangle(cornerRadius: 4))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.leading, 12).padding(.vertical, 4)
+      .accessibilityLabel("Staged hunk")
   }
 
   private var supportsHunkStaging: Bool {
@@ -125,7 +137,7 @@ struct GitSidebarExpandableDiff: View {
   private var restorationSource: GitSidebarCommentSource? {
     guard let session = provider.commentSession(context, file, 3) else { return nil }
     let count = comments.compactMap { comment -> Int? in
-      guard let provenance = comment.diffProvenance, let source = provenance.changesContext,
+      guard let provenance = comment.diffProvenance, let source = provenance.diffContext,
         source.repositoryID == context.repositoryID, source.selectedFile == file.displayPath,
         source.capturedSource.acquisitionIdentity == session.source.context.capturedSource.acquisitionIdentity,
         comment.remoteTarget == session.source.remoteTarget else { return nil }
@@ -144,7 +156,7 @@ struct GitSidebarExpandableDiff: View {
   private func loadCommentContext(_ count: Int) async throws -> DiffFile {
     guard let load = provider.contextFile, let path = RepositoryRelativePath(rawValue: file.displayPath),
       count <= 10_000 else { throw DiffContextExpansion.Failure.limit }
-    var diagnostic = GitSidebarDiagnostic(.commentContext, mode: file.lane ?? .unstaged, path: file.displayPath)
+    var diagnostic = GitSidebarDiagnostic(.commentContext, lane: file.lane, path: file.displayPath)
     diagnostic.count = count
     defer { provider.diagnose(context, diagnostic) }
     do {
@@ -183,7 +195,7 @@ struct GitSidebarExpandableDiff: View {
       return (session, GitSidebarCommentSelection(anchor: anchor, rect: candidate.rect, opensExisting: candidate.opensExisting))
     } catch {
       guard !Task.isCancelled, !(error is CancellationError) else { return nil }
-      var diagnostic = GitSidebarDiagnostic(.commentContext, mode: file.lane ?? .unstaged, path: file.displayPath)
+      var diagnostic = GitSidebarDiagnostic(.commentContext, lane: file.lane, path: file.displayPath)
       diagnostic.outcome = .failed
       diagnostic.needsAttention = true
       diagnostic.reason = "git_sidebar_comment_range_unavailable"
@@ -200,7 +212,7 @@ struct GitSidebarExpandableDiff: View {
     let count = next.requestedContext(for: gap, direction: direction)
     failure = nil
     task = Task { @MainActor in
-      var diagnostic = GitSidebarDiagnostic(.contextExpansion, mode: file.lane ?? .unstaged, path: file.displayPath)
+      var diagnostic = GitSidebarDiagnostic(.contextExpansion, lane: file.lane, path: file.displayPath)
       diagnostic.count = count
       defer { provider.diagnose(context, diagnostic) }
       defer { if !Task.isCancelled { task = nil } }

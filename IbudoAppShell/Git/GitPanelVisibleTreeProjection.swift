@@ -214,7 +214,7 @@ extension GitPanelModel {
       sections: sections,
       expandedNodeIDs: expandedNodeIDs,
       checkboxRequest: checkboxRequest,
-      openRequest: { request(for: $0, actionID: "git.open_changes") }
+      openRequest: { request(for: $0, actionID: "git.open_diff_pane") }
     )
   }
 }

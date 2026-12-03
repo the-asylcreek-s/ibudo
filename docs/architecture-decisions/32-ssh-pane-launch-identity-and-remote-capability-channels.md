@@ -211,7 +211,7 @@ claiming that process liveness proves authentication. See the [completion eviden
 ## Session display names (2026-10-23)
 
 The launch snapshot also captures the profile display name for SSH panes and their
-remote previews and Changes panes. Display names are presentation metadata and do
+remote previews and Diff panes. Display names are presentation metadata and do
 not participate in connection matching. The address remains the transport target.
 Older snapshots without a name still decode; profile refresh repairs their pane
 labels. Current profile names refresh visible labels without changing the captured

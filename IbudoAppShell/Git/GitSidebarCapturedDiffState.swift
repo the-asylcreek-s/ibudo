@@ -1,0 +1,212 @@
+import IbudoCore
+import SwiftUI
+
+/// The sidebar's read-only scope (a commit or a branch). One captured document carries every
+/// file's hunks, unless the diff was over the read bound: then it lists files, and each is read when
+/// shown. Viewed marks belong to this source only.
+@MainActor @Observable
+final class GitSidebarCapturedDiffState {
+  struct Key: Equatable {
+    let repositoryID: GitRepositoryID
+    let source: CapturedDiffSource
+  }
+
+  private(set) var key: Key?
+  private(set) var document: DiffDocument?
+  private(set) var failure: String?
+  /// What the last branch read resolved.
+  private(set) var branchResolution: GitBranchDiffResolution?
+  /// Branch only, not persisted: diff the snapshots without a merge base. A new source resets it.
+  private(set) var comparesDirectly = false
+  /// Bumped to make the view read the same source again (Refresh, Compare directly).
+  private(set) var reloadToken = 0
+  private(set) var expanded: Set<String> = []
+  /// Listed files read since the document loaded, by file ID.
+  private var loadedFiles: [String: DiffFile] = [:]
+  private var reviewed: [String: String] = [:]
+  @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
+
+  var paths: [String] { NativeDiffPaneState.orderedPaths(in: document) }
+
+  func files(at path: String) -> [DiffFile] {
+    (document?.files ?? []).filter { $0.displayPath == path }.map { loadedFiles[$0.fileID] ?? $0 }
+  }
+
+  /// Reads a listed file. A failed read shows the unavailable fallback until the scope reloads.
+  func loadFile(_ file: DiffFile, context: GitFocusedRepoContext?, provider: GitSidebarDiffProvider) async {
+    guard let context, let key, file.loadState != nil, loadedFiles[file.fileID] == nil,
+      let read = provider.capturedFile else { return }
+    let token = reloadToken
+    let loaded: DiffFile
+    do {
+      loaded = try await read(context, key.source, comparesDirectly, file)
+    } catch is CancellationError {
+      return
+    } catch {
+      loaded = DiffFile(
+        fileID: file.fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath, status: file.status,
+        stats: file.stats, language: nil, isBinary: false, isGenerated: false, sizeClass: file.sizeClass,
+        sizeReasons: [], hunks: nil, fallback: .unavailable(reason: "git_diff_file_acquisition_failed"), lane: file.lane)
+    }
+    guard !Task.isCancelled, self.key == key, reloadToken == token,
+      document?.files.contains(where: { $0.fileID == file.fileID }) == true else { return }
+    loadedFiles[file.fileID] = loaded
+  }
+
+  /// Reads the source unless it is already loaded; a different repository or source starts over.
+  func load(context: GitFocusedRepoContext?, source: CapturedDiffSource, provider: GitSidebarDiffProvider) async {
+    guard let context, let read = provider.capturedDocument else {
+      failure = "This scope is unavailable."
+      return
+    }
+    let next = Key(repositoryID: context.repositoryID, source: source)
+    if key != next {
+      reset()
+      key = next
+    }
+    guard document == nil else { return }
+    failure = nil
+    // Only the view's own cancellation discards the result; the view reruns the task then. A
+    // `reset()` while reading (the list disappeared and came straight back) still wants this
+    // source. A provider that gives up while this task is alive (a brief retarget) is retried,
+    // because commit scope has no Refresh button to recover from a failure.
+    for attempt in 1...Self.abandonedReadAttempts {
+      do {
+        let loaded = try await read(context, source, comparesDirectly)
+        guard !Task.isCancelled, key == next || key == nil else { return }
+        key = next
+        document = loaded.document
+        branchResolution = loaded.branch
+        return
+      } catch is CancellationError where attempt < Self.abandonedReadAttempts {
+        try? await Task.sleep(for: Self.abandonedReadRetryDelay)
+        guard !Task.isCancelled, key == next || key == nil else { return }
+      } catch {
+        guard !Task.isCancelled, key == next || key == nil else { return }
+        key = next
+        failure = source.isBranch ? "Could not load the branch diff." : "Could not load this commit."
+        return
+      }
+    }
+  }
+
+  private static let abandonedReadAttempts = 3
+  private static let abandonedReadRetryDelay: Duration = .milliseconds(250)
+
+  /// Drops the document and everything derived from it: expansion, viewed marks, highlighting.
+  func reset() {
+    key = nil
+    document = nil
+    loadedFiles.removeAll()
+    failure = nil
+    branchResolution = nil
+    comparesDirectly = false
+    expanded.removeAll()
+    reviewed.removeAll()
+    syntaxStates.values.forEach { $0.stop() }
+    syntaxStates.removeAll()
+  }
+
+  /// Reads the source again; a branch re-resolves Automatic and the merge base.
+  func reload() {
+    document = nil
+    loadedFiles.removeAll()
+    failure = nil
+    reloadToken += 1
+  }
+
+  func compareDirectly() {
+    comparesDirectly = true
+    reload()
+  }
+
+  func toggle(_ path: String) {
+    if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
+  }
+
+  func toggleAll(paths: [String]) {
+    expanded = expanded.isEmpty ? Set(paths.prefix(GitSidebarDiffState.multiFileLimit)) : []
+  }
+
+  /// One file at a time: the shown file is the only expanded one.
+  func expandOnly(_ path: String) {
+    expanded = [path]
+  }
+
+  var reviewedPaths: Set<String> { Set(reviewed.keys) }
+
+  func canMarkReviewed(_ path: String) -> Bool {
+    GitSidebarDiffState.reviewFingerprint(files(at: path)) != nil
+  }
+
+  func toggleReviewed(_ path: String) {
+    if reviewed[path] != nil {
+      reviewed[path] = nil
+    } else {
+      reviewed[path] = GitSidebarDiffState.reviewFingerprint(files(at: path))
+    }
+  }
+
+  func toggleAllReviewed() {
+    guard reviewed.isEmpty else {
+      reviewed.removeAll()
+      return
+    }
+    for path in paths { reviewed[path] = GitSidebarDiffState.reviewFingerprint(files(at: path)) }
+  }
+
+  func syntaxState(for path: String) -> GitSidebarSyntaxState {
+    if let state = syntaxStates[path] { return state }
+    let state = GitSidebarSyntaxState()
+    syntaxStates[path] = state
+    return state
+  }
+}
+
+extension GitPanelChangeRow {
+  /// A row for a read-only scope: no checkbox and no staging state.
+  static func readOnly(_ file: DiffFile) -> GitPanelChangeRow {
+    let status: GitFileStatus =
+      switch file.status {
+      case .added: .added
+      case .deleted: .deleted
+      case .renamed: .renamed
+      case .copied: .copied
+      case .unmerged: .conflicted
+      default: .modified
+      }
+    let row = GitPanelModel.row(
+      for: GitChangedFile(path: file.displayPath, oldPath: file.oldDisplayPath, status: status), pending: nil)
+    return GitPanelChangeRow(
+      id: file.displayPath, path: file.displayPath, title: row.title, detail: row.detail, status: row.status,
+      statusTitle: row.statusTitle, pendingTitle: nil, checkboxState: .unavailable, actionIDs: [],
+      canStage: false, canUnstage: false)
+  }
+}
+
+extension GitSidebarDiffProvider {
+  /// A provider for a read-only scope: no staging, reverting, conflicts or working-tree image reads.
+  /// Context reads the scope's source again for one file. Comments anchor to the scope's document.
+  func readOnly(source: CapturedDiffSource, direct: Bool, document: DiffDocument?) -> GitSidebarDiffProvider {
+    var provider = self
+    provider.applyHunk = nil
+    provider.revert = nil
+    provider.conflictFile = nil
+    provider.conflictAction = nil
+    provider.contextFile = nil
+    if let read = capturedContextFile {
+      provider.contextFile = { context, path, _, lines in
+        guard let visible = document?.files.first(where: { $0.displayPath == path.rawValue }) else {
+          throw CancellationError()
+        }
+        return try await read(context, source, direct, visible, lines)
+      }
+    }
+    provider.imageData = nil
+    let comments = capturedCommentSession
+    provider.commentSession = { context, file, lines in
+      document.flatMap { comments(context, source, $0, file, lines) }
+    }
+    return provider
+  }
+}

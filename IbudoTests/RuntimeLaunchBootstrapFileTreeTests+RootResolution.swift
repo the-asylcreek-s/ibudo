@@ -81,7 +81,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     XCTAssertTrue(loadedSecondRoot)
 
-    for kind in [PaneKind.browser, .filePreview, .changes, .capturedPanel] {
+    for kind in [PaneKind.browser, .filePreview, .diff, .capturedPanel] {
       let paneID = try appendNonTerminalPane(kind, to: surface, in: runtime)
       let focusResult = runtime.actionDispatcher.dispatch(
         ActionRequest(

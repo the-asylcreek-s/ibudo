@@ -164,7 +164,7 @@ extension GitRefreshCoordinatorTests {
       removeAllDemand: { _ in }
     )
     let oldSidebar = try watchSidebarDemand(repositoryID)
-    let oldChanges = try watchChangesDemand(repositoryID)
+    let oldChanges = try watchDiffDemand(repositoryID)
     await coordinator.reconcile(demands: [oldSidebar, oldChanges])
 
     let reboundSidebar = try watchSidebarDemand(
@@ -310,7 +310,7 @@ extension GitRefreshCoordinatorTests {
       diagnostics: diagnostics
     )
     await coordinator.reconcileSidebarDemands([try watchSidebarDemand(removedRepositoryID)])
-    await coordinator.reconcileChangesPaneDemands([try watchChangesDemand(watchedRepositoryID)])
+    await coordinator.reconcileDiffPaneDemands([try watchDiffDemand(watchedRepositoryID)])
     let initialCount = await refreshes.effects.count
 
     // The sidebar moves to the watched repository; its reconcile suspends while removing the old one.
@@ -323,8 +323,8 @@ extension GitRefreshCoordinatorTests {
     await traceGate.waitUntilBlocked()
 
     // A changes-pane reconcile that opted out of catch-up supersedes it.
-    await coordinator.reconcileChangesPaneDemands(
-      [try watchChangesDemand(watchedRepositoryID, generation: 1)],
+    await coordinator.reconcileDiffPaneDemands(
+      [try watchDiffDemand(watchedRepositoryID, generation: 1)],
       catchUp: false
     )
     let effects = await refreshes.effects.dropFirst(initialCount)
@@ -332,7 +332,8 @@ extension GitRefreshCoordinatorTests {
     try await sidebarMove.value
 
     XCTAssertEqual(effects.map(\.triggers), [[.context]])
-    XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree]])
+    // The changes pane presents history for its Commits menu.
+    XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree, .history]])
   }
 
   func testSupersededReconcileTracesAwaitReturnAndExit() async throws {
@@ -356,7 +357,7 @@ extension GitRefreshCoordinatorTests {
     gate.arm(for: GitWatchDiagnosticPhase.subscriptionStopped.rawValue)
     let reconcile = Task { @MainActor in
       await coordinator.reconcile(
-        demands: [try self.watchChangesDemand(newRepository, generation: 7)]
+        demands: [try self.watchDiffDemand(newRepository, generation: 7)]
       )
     }
     await gate.waitUntilBlocked()
@@ -377,7 +378,7 @@ extension GitRefreshCoordinatorTests {
     let attributes = try records.map {
       try XCTUnwrap($0["attributes"] as? [String: Any])
     }
-    XCTAssertEqual(attributes.first?["changes_pane.receipts"] as? String, "changes:7")
+    XCTAssertEqual(attributes.first?["diff_pane.receipts"] as? String, "changes:7")
     XCTAssertEqual(attributes.first?["reconcile.allows_consumer_catch_up"] as? Bool, true)
     XCTAssertFalse(try XCTUnwrap(attributes.first?["repository.identities"] as? String).isEmpty)
     for attribute in attributes.dropFirst().prefix(2) {
@@ -409,19 +410,19 @@ extension GitRefreshCoordinatorTests {
     )
   }
 
-  private func watchChangesDemand(
+  private func watchDiffDemand(
     _ repositoryID: GitRepositoryID,
     generation: Int = 0
   ) throws -> GitRepositoryDemand {
     try GitRepositoryDemand(
       id: GitRepositoryDemandID("changes:changes"),
       repositoryID: repositoryID,
-      source: .changesPane(
-        GitChangesPaneRefreshReceipt(
+      source: .diffPane(
+        GitDiffPaneRefreshReceipt(
           paneContentID: "changes",
           capturedRepositoryID: repositoryID,
           paneAcquisitionGeneration: generation,
-          activeSourceMode: .workingTree
+          capturedSource: .uncommitted
         )
       )
     )
@@ -430,7 +431,7 @@ extension GitRefreshCoordinatorTests {
   private func watchReceipt(_ demand: GitRepositoryDemand) -> GitRefreshConsumerReceipt {
     switch demand.source {
     case .sidebar(let receipt): .sidebar(receipt)
-    case .changesPane(let receipt): .changesPane(receipt)
+    case .diffPane(let receipt): .diffPane(receipt)
     }
   }
 

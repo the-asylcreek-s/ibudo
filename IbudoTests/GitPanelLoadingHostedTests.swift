@@ -63,7 +63,7 @@ final class GitPanelLoadingHostedTests: XCTestCase {
       dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) },
       diffContext: context,
       diffProvider: GitSidebarDiffProvider(
-        statistics: { _, _ in [:] },
+        statistics: { _ in [:] },
         file: { _, _, _ in throw CancellationError() }))
   }
 

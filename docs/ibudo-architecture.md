@@ -39,7 +39,7 @@ The local references support this direction:
 
 ## Native Git and diff rendering
 
-The Git panel, Git operation model and Changes pane use native macOS controls. The Changes pane shares the sidebar Changes view's toolbars, file headers, tree and expandable diff/comment components through the existing renderer-session boundary. Its actions retain the pane's captured repository even when the sidebar follows another terminal.
+The Git panel, Git operation model and Diff pane use native macOS controls. The Diff pane shares the sidebar Diff view's toolbars, file headers, tree and expandable diff/comment components through the existing renderer-session boundary. Its actions retain the pane's captured repository even when the sidebar follows another terminal.
 
 The sidebar and socket `git.status` use the same local Git read policy in the terminal server and the Swift fallback runner. Before a status or diff read, the runner asks Git for filter keys from its effective configuration, then uses `GIT_CONFIG_COUNT` key-value pairs to supply empty clean, smudge, and process commands and set `required=false` for each discovered driver. Git 2.54.0 uses the last value for these keys and treats an empty filter command as disabled. The environment pairs override file configuration and accept filter names containing `=`. Both implementations unwrap the `/usr/bin/git` launcher via `xcode-select -p` before applying the sandbox. Apple Git 2.54.0 (Apple Git-157) was verified locally. A file whose stat information changed can appear modified when its clean filter transforms the content, as with Git LFS or git-crypt, and the diff can show raw working-tree content against the index. The policy applies to local reads on macOS, and SSH reads use normal Git behavior on the remote host. [Git config documentation](https://git-scm.com/docs/git-config/2.54.0) and [Git filter implementation](https://github.com/git/git/blob/v2.54.0/convert.c).
 
@@ -74,7 +74,7 @@ Native shell owns:
 - browser pane hosting
 - sidebars
 - Git panel
-- Changes pane
+- Diff pane
 - diff viewer
 - WKWebView lifecycle for diff-rendering panes
 - command palette

@@ -22,7 +22,7 @@ State storage:
 | Pane tab indexes | SQLite | Restore compactly from saved order |
 | Pane tab titles | SQLite | Restore custom titles; last program title is display fallback |
 | Pane slots | SQLite | Recreate split leaves and selected pane tab |
-| Pane contents | SQLite | Recreate terminal/SSH/file/changes panes after app restart |
+| Pane contents | SQLite | Recreate terminal/SSH/file/diff panes after app restart |
 | Terminal cwd | SQLite | Fallback launch directory for creation or recreation; reattachment does not change the surviving shell's cwd |
 | Local terminal process | Terminal server | Reattach while the server survives; recreate a lost shell after server restart |
 | Local terminal screen and scrollback | Terminal server memory | Replay canonical state on attachment; no durable checkpoint across server restart |
@@ -30,7 +30,7 @@ State storage:
 | SSH session process | Runtime only | Not restored |
 | SSH host/config/cwd | SQLite | Restore as fresh reconnect candidate |
 | File preview path | SQLite | Reopen read-only preview |
-| Changes pane repo/file/diff mode | SQLite | Reopen pane and refresh Git state |
+| Diff pane repo/file/diff mode | SQLite | Reopen pane and refresh Git state |
 | Right sidebar state | SQLite | Restore active panel, widths, and collapsed state |
 | Composer draft | Memory/session state | Survives tab switching; crash recovery only across app restart |
 | Comment chips | Composer draft only | Cleared on send/discard/normal app quit |

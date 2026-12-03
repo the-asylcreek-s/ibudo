@@ -52,7 +52,7 @@ public struct ActivityDiagnosticsRestore: Equatable, Sendable {
     case missingSSHTerminalContext = "missing_ssh_terminal_context"
     case invalidSSHTerminalContext = "invalid_ssh_terminal_context"
     case missingFilePreviewContext = "missing_file_preview_context"
-    case missingChangesContext = "missing_changes_context"
+    case missingDiffContext = "missing_diff_context"
     case malformedBrowserContext = "malformed_browser_context"
     case missingBrowserContext = "missing_browser_context"
     case invalidBrowserContext = "invalid_browser_context"

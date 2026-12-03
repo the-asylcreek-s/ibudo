@@ -40,7 +40,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("file_preview.reveal_in_finder"))
     expectTrue(registeredActionIDs.contains("file_preview.open_externally"))
     expectTrue(registeredActionIDs.contains("browser.open_url"))
-    expectTrue(registeredActionIDs.contains("git.open_changes"))
+    expectTrue(registeredActionIDs.contains("git.open_diff_pane"))
     expectTrue(registeredActionIDs.contains("git.refresh"))
     expectTrue(registeredActionIDs.contains("git.stage_file"))
     expectTrue(registeredActionIDs.contains("git.unstage_file"))
@@ -70,17 +70,16 @@ struct BuiltInActionCatalogSwiftPMTests {
       expectTrue(registeredActionIDs.contains(ActionID(actionID)))
     }
     for actionID in [
-      "git.changes.refresh",
-      "git.changes.select_file",
-      "git.changes.mode_unstaged",
-      "git.changes.mode_staged",
-      "git.changes.toggle_file_rail",
-      "git.changes.stage_selected_file",
-      "git.changes.unstage_selected_file",
-      "git.changes.previous_file",
-      "git.changes.next_file",
-      "git.changes.previous_hunk",
-      "git.changes.next_hunk",
+      "git.diff.refresh",
+      "git.diff.select_file",
+      "git.diff.scope_uncommitted",
+      "git.diff.toggle_file_rail",
+      "git.diff.stage_selected_file",
+      "git.diff.unstage_selected_file",
+      "git.diff.previous_file",
+      "git.diff.next_file",
+      "git.diff.previous_hunk",
+      "git.diff.next_hunk",
     ] {
       expectTrue(registeredActionIDs.contains(ActionID(actionID)))
     }
@@ -283,7 +282,7 @@ struct BuiltInActionCatalogSwiftPMTests {
   @Test
   func gitActionsHaveExpectedDescriptorsPayloadsAndSideEffects() throws {
     let registry = try ActionRegistry.builtIns()
-    let openChanges = try #require(registry.descriptor(for: "git.open_changes"))
+    let openDiffPane = try #require(registry.descriptor(for: "git.open_diff_pane"))
     let refresh = try #require(registry.descriptor(for: "git.refresh"))
     let stageFile = try #require(registry.descriptor(for: "git.stage_file"))
     let unstageFile = try #require(registry.descriptor(for: "git.unstage_file"))
@@ -291,7 +290,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     let unstageFolder = try #require(registry.descriptor(for: "git.unstage_folder"))
     let commit = try #require(registry.descriptor(for: "git.commit"))
 
-    expectEqual(openChanges.title, "Open Changes Pane")
+    expectEqual(openDiffPane.title, "Open Diff Pane")
     expectEqual(refresh.title, "Refresh Git")
     expectEqual(stageFile.title, "Stage File")
     expectEqual(unstageFile.title, "Unstage File")
@@ -299,7 +298,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectEqual(unstageFolder.title, "Unstage Folder")
     expectEqual(commit.title, "Commit")
 
-    expectEqual(openChanges.context, .workspaceTab)
+    expectEqual(openDiffPane.context, .workspaceTab)
     for descriptor in [
       refresh, stageFile, unstageFile, stageFolder, unstageFolder, commit,
     ] {
@@ -309,10 +308,9 @@ struct BuiltInActionCatalogSwiftPMTests {
     }
 
     expectEqual(
-      openChanges.payloadSchema.fields,
+      openDiffPane.payloadSchema.fields,
       [
         "path": ActionPayloadField(.string, required: false),
-        "mode": ActionPayloadField(.string, required: false),
       ]
     )
     expectEqual(refresh.payloadSchema, .empty)
@@ -335,7 +333,7 @@ struct BuiltInActionCatalogSwiftPMTests {
       ["message": ActionPayloadField(.string, required: false)]
     )
 
-    expectTrue(openChanges.sideEffects.contains(.mutatesSession))
+    expectTrue(openDiffPane.sideEffects.contains(.mutatesSession))
     expectTrue(refresh.sideEffects.isEmpty)
     expectTrue(stageFile.sideEffects.contains(.mutatesExternalState))
     expectTrue(unstageFile.sideEffects.contains(.mutatesExternalState))
@@ -343,7 +341,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(unstageFolder.sideEffects.contains(.mutatesExternalState))
     expectTrue(commit.sideEffects.contains(.mutatesExternalState))
 
-    expectFalse(openChanges.recordsActivity)
+    expectFalse(openDiffPane.recordsActivity)
     expectTrue(refresh.recordsActivity)
     expectTrue(stageFile.recordsActivity)
     expectTrue(unstageFile.recordsActivity)
@@ -356,10 +354,10 @@ struct BuiltInActionCatalogSwiftPMTests {
   func gitActionPayloadValidationRequiresSnapshotPathAndAllowsDraftBackedCommit() throws {
     let registry = try ActionRegistry.builtIns()
 
-    Self.assertValid(registry.validate(ActionRequest(id: "git.open_changes")))
+    Self.assertValid(registry.validate(ActionRequest(id: "git.open_diff_pane")))
     Self.assertValid(
       registry.validate(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md")])
+        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("README.md")])
       ))
     Self.assertInvalid(
       registry.validate(ActionRequest(id: "git.stage_file")),

@@ -8,17 +8,18 @@ public enum GitSidebarCommentMutation {
 }
 
 public struct GitSidebarCommentSource: Equatable {
-  public let context: ChangesPaneContext
+  public let context: DiffPaneContext
   public let document: DiffDocument
   public let remoteTarget: TerminalContextTarget?
   public let contextLines: Int
 
-  public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?, contextLines: Int = 3) {
-    let mode: ChangesPaneDiffMode = file.lane == .staged ? .staged : .workingTree
-    self.context = ChangesPaneContext(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+  /// `source` and `sourceKey` name a read-only scope's document; the default is Uncommitted.
+  public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?, contextLines: Int = 3,
+    source: CapturedDiffSource = .uncommitted, sourceKey: String = CapturedDiffSource.uncommittedDocumentSourceKey) {
+    self.context = DiffPaneContext(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       sourceWorkspaceID: context.workspaceID, sourceWorkspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID, selectedFile: file.displayPath, diffMode: mode)
-    document = DiffDocument(documentID: "git-sidebar", sourceKey: "git-changes:\(mode.rawValue)",
+      sourcePaneContentID: context.sourcePaneContentID, selectedFile: file.displayPath, capturedSource: source)
+    document = DiffDocument(documentID: "git-sidebar", sourceKey: sourceKey,
       generation: context.contextGeneration, files: [file],
       summary: DiffDocumentSummary(filesChanged: 1, additions: file.stats.additions, deletions: file.stats.deletions),
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0),
@@ -27,7 +28,7 @@ public struct GitSidebarCommentSource: Equatable {
     self.contextLines = contextLines
   }
 
-  public init(context: ChangesPaneContext, document: DiffDocument,
+  public init(context: DiffPaneContext, document: DiffDocument,
     remoteTarget: TerminalContextTarget?, contextLines: Int = 3) {
     self.context = context
     self.document = document
@@ -51,7 +52,7 @@ public struct GitSidebarCommentSource: Equatable {
       location: selection.location, lineRange: selection.lineRange, selectedText: selection.selectedText,
       commentText: text, diffSide: selection.side,
       diffProvenance: ComposerDiffProvenance(sourceKey: document.sourceKey, anchor: anchor,
-        selectedTextDigest: selection.selectedTextDigest, lane: document.files.first?.lane, changesContext: context, contextLines: contextLines),
+        selectedTextDigest: selection.selectedTextDigest, lane: document.files.first?.lane, diffContext: context, contextLines: contextLines),
       remoteTarget: remoteTarget)
   }
 }

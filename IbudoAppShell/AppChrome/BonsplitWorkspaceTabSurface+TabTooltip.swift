@@ -26,7 +26,7 @@ extension BonsplitWorkspaceTabSurface {
       ]
     case .capturedPanel:
       lines = [paneContent.effectiveTitle]
-    case .changes:
+    case .diff:
       return nil
     }
     let information = lines.compactMap { $0 }.filter { !$0.isEmpty }

@@ -12,7 +12,7 @@ public struct GitUntrackedDiffLoader: Sendable {
     repositoryID: GitRepositoryID, path rawPath: String, generation: Int, fileIndex: Int,
     byteLimit: Int? = nil, lineLimit: Int? = nil
   ) async throws -> DiffFile {
-    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
     let fileID = "unstaged:\(generation):untracked:\(fileIndex)"
     guard let path = RepositoryRelativePath(rawValue: rawPath) else {
       return fallback(fileID: fileID, path: "unavailable-untracked-file", reason: "invalid_path")
@@ -26,13 +26,13 @@ public struct GitUntrackedDiffLoader: Sendable {
         // Large binaries such as screenshots keep the binary reason so the sidebar can preview images.
         let head = try? await files.read(
           repositoryID: repositoryID, path: path.value, offset: 0, maxBytes: GitRemoteLimits.chunkBytes)
-        guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+        guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
         return fallback(fileID: fileID, path: path.value,
           reason: head?.contains(0) == true ? "binary" : "sidebar_preview_limit")
       }
       var data = Data()
       while true {
-        guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+        guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
         let chunk = try await files.read(
           repositoryID: repositoryID, path: path.value, offset: Int64(data.count),
           maxBytes: GitRemoteLimits.chunkBytes)
@@ -44,9 +44,9 @@ public struct GitUntrackedDiffLoader: Sendable {
       }
       return render(data: data, path: path.value, fileID: fileID, lineLimit: lineLimit)
     } catch is CancellationError {
-      throw GitChangesDiffError.cancelled
-    } catch GitChangesDiffError.cancelled {
-      throw GitChangesDiffError.cancelled
+      throw GitWorkingTreeDiffError.cancelled
+    } catch GitWorkingTreeDiffError.cancelled {
+      throw GitWorkingTreeDiffError.cancelled
     } catch {
       return fallback(fileID: fileID, path: path.value, reason: "unavailable")
     }
@@ -60,7 +60,7 @@ public struct GitUntrackedDiffLoader: Sendable {
   func statistics(
     repositoryID: GitRepositoryID, path: String, byteLimit: Int?
   ) async throws -> DiffStats? {
-    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
     let empty = DiffStats(additions: 0, deletions: 0)
     do {
       let info = try await files.stat(repositoryID: repositoryID, path: path)
@@ -70,7 +70,7 @@ public struct GitUntrackedDiffLoader: Sendable {
       var additions = 0
       var lastByte: UInt8?
       while true {
-        guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+        guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
         let chunk = try await files.read(
           repositoryID: repositoryID, path: path, offset: offset, maxBytes: GitRemoteLimits.chunkBytes)
         if chunk.isEmpty { break }
@@ -83,9 +83,9 @@ public struct GitUntrackedDiffLoader: Sendable {
       if let lastByte, lastByte != 10 { additions += 1 }
       return DiffStats(additions: additions, deletions: 0)
     } catch is CancellationError {
-      throw GitChangesDiffError.cancelled
-    } catch GitChangesDiffError.cancelled {
-      throw GitChangesDiffError.cancelled
+      throw GitWorkingTreeDiffError.cancelled
+    } catch GitWorkingTreeDiffError.cancelled {
+      throw GitWorkingTreeDiffError.cancelled
     } catch { return empty }
   }
 
@@ -96,7 +96,7 @@ public struct GitUntrackedDiffLoader: Sendable {
     generation: Int,
     fileIndex: Int
   ) throws -> DiffFile {
-    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
     let fileID = "unstaged:\(generation):untracked:\(fileIndex)"
     guard let path = RepositoryRelativePath(rawValue: rawPath) else {
       return fallback(fileID: fileID, path: "unavailable-untracked-file", reason: "invalid_path")
@@ -121,7 +121,7 @@ public struct GitUntrackedDiffLoader: Sendable {
     guard let data = try? Data(contentsOf: fileURL) else {
       return fallback(fileID: fileID, path: path.value, reason: "unavailable")
     }
-    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
     return render(data: data, path: path.value, fileID: fileID)
   }
 
@@ -185,7 +185,7 @@ public struct GitUntrackedDiffLoader: Sendable {
   }
 
   func statistics(repoRoot: String, path rawPath: String) throws -> DiffStats {
-    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
     guard let path = RepositoryRelativePath(rawValue: rawPath) else {
       return DiffStats(additions: 0, deletions: 0)
     }
@@ -209,7 +209,7 @@ public struct GitUntrackedDiffLoader: Sendable {
     var hasContent = false
     var lastByte: UInt8?
     while true {
-      guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+      guard !Task.isCancelled else { throw GitWorkingTreeDiffError.cancelled }
       let chunk = (try? handle.read(upToCount: 65_536)) ?? Data()
       if chunk.isEmpty { break }
       for byte in chunk {

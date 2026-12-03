@@ -14,11 +14,11 @@ extension RuntimeLaunchBootstrapDiffRendererTests {
     let workspaceStore = WorkspaceStore()
     let tab = try XCTUnwrap(workspaceStore.selectedTabStore.selectedTab)
     let originalPane = try XCTUnwrap(tab.paneContents.first)
-    let retainedRail = try ChangesPaneFileRailState(
+    let retainedRail = try DiffPaneFileRailState(
       isVisible: false, filterText: "retained filter")
     let request = Self.renderRequest(
       paneID: originalPane.id,
-      context: ChangesPaneContext(
+      context: DiffPaneContext(
         repoRoot: "/workspace/repo",
         sourceWorkspaceID: "workspace-1",
         sourceWorkspaceTabID: "tab-1",
@@ -62,14 +62,14 @@ extension RuntimeLaunchBootstrapDiffRendererTests {
     let persistedPane = try XCTUnwrap(
       workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
     XCTAssertEqual(
-      persistedPane.changesContext?.rendererRestoreState.values["focused_file"], "file-1")
+      persistedPane.diffContext?.rendererRestoreState.values["focused_file"], "file-1")
     XCTAssertEqual(
-      persistedPane.changesContext?.rendererRestoreState.values["selection_end_offset"], "2")
-    XCTAssertEqual(persistedPane.changesContext?.fileRailState, retainedRail)
+      persistedPane.diffContext?.rendererRestoreState.values["selection_end_offset"], "2")
+    XCTAssertEqual(persistedPane.diffContext?.fileRailState, retainedRail)
     let paneID = try XCTUnwrap(surface.paneID(for: originalPane.id))
     let tabID = try XCTUnwrap(surface.tabID(for: originalPane.id))
     XCTAssertEqual(
-      surface.renderRequest(for: tabID, in: paneID)?.paneContent.changesContext?
+      surface.renderRequest(for: tabID, in: paneID)?.paneContent.diffContext?
         .rendererRestoreState.values["focused_file"],
       "file-1")
     let requestCount = await provider.requestCount

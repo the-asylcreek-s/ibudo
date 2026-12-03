@@ -46,7 +46,7 @@ extension ActionRegistry {
     gitBranchActions: GitBranchActionHandlers = .unavailable,
     remoteSyncActions: GitRemoteSyncActionHandlers = .unavailable,
     gitHubActions: GitHubActionHandlers = .unavailable,
-    changesPaneActions: ChangesPaneActionHandlers = .unavailable,
+    diffPaneActions: DiffPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -70,7 +70,7 @@ extension ActionRegistry {
         gitBranchActions: gitBranchActions,
         remoteSyncActions: remoteSyncActions,
         gitHubActions: gitHubActions,
-        changesPaneActions: changesPaneActions,
+        diffPaneActions: diffPaneActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ) + remoteToolDescriptors)

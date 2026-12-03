@@ -34,7 +34,7 @@ public protocol DiffRendererRuntimeSession: AnyObject {
   var contentProcessTerminationHandler: (@MainActor () -> Void)? { get set }
   func setRendererFailureHandler(_ handler: (@MainActor (DiffRendererIdentity) -> Void)?)
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws
-  func updateChangesPane(_ document: DiffDocument) async throws
+  func updateDiffPane(_ document: DiffDocument) async throws
   func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws
   func activateFile(_ fileID: String) async throws
   func restore(_ hints: DiffRestoreHints) async throws
@@ -48,7 +48,7 @@ public protocol DiffRendererRuntimeSession: AnyObject {
 extension DiffRendererRuntimeSession {
   public func setRendererFailureHandler(_: (@MainActor (DiffRendererIdentity) -> Void)?) {}
   public func restore(_: DiffRestoreHints) async throws {}
-  public func updateChangesPane(_: DiffDocument) async throws {}
+  public func updateDiffPane(_: DiffDocument) async throws {}
   public func replaceFile(_: DiffFile, in _: DiffDocument) async throws {}
   public func activateFile(_: String) async throws {}
   public func restoreHints() async -> DiffRestoreHints? { nil }
@@ -198,13 +198,13 @@ public final class DiffRendererRuntimeHandle {
     }
   }
 
-  public func updateChangesPane(_ document: DiffDocument) async throws {
+  public func updateDiffPane(_ document: DiffDocument) async throws {
     guard state != .released, let identity = currentIdentity, let session,
       identity.documentID == document.documentID,
       identity.generation == document.generation
     else { throw DiffRendererBridgeError.superseded }
     currentDocument = document
-    try await session.updateChangesPane(document)
+    try await session.updateDiffPane(document)
   }
 
   public func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws {
@@ -229,7 +229,7 @@ public final class DiffRendererRuntimeHandle {
 
   public func render(
     request: DiffDocumentRequest,
-    persistedRestoreState: ChangesPaneRendererRestoreState
+    persistedRestoreState: DiffPaneRendererRestoreState
   ) async throws {
     guard state != .released, request.paneID == paneID else {
       throw DiffRendererBridgeError.superseded

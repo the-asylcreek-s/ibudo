@@ -396,9 +396,9 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @MainActor @Test
-  func openChangesIsVisibleFromResolvedWorkspaceTabContext() throws {
+  func openDiffPaneIsVisibleFromResolvedWorkspaceTabContext() throws {
     let registry = try ActionRegistry.builtIns(
-      gitActions: GitActionHandlers(openChanges: { _, _, _ in .succeeded })
+      gitActions: GitActionHandlers(openDiffPane: { _, _, _ in .succeeded })
     )
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
     let context = ActionContextSnapshot(
@@ -414,7 +414,7 @@ struct ActionRootSearchSourceSwiftPMTests {
       )
     ).compactMap(\.actionID)
 
-    expectTrue(actionIDs.contains("git.open_changes"))
+    expectTrue(actionIDs.contains("git.open_diff_pane"))
   }
 
   @Test

@@ -70,7 +70,7 @@ struct ServerActivityRecord: Codable, Sendable {
           workspaceTabID: context.workspaceTabID.map(WorkspaceTabID.init(rawValue:)),
           paneID: context.paneID.map(PaneContentID.init(rawValue:)),
           paneIndexAtCreation: context.paneIndexAtCreation,
-          paneKind: context.paneKind.flatMap(PaneKind.init(rawValue:)),
+          paneKind: context.paneKind.flatMap(PaneKind.init(persistedRawValue:)),
           paneTitle: context.paneTitle,
           cwd: context.cwd, repoPath: context.repoPath, hostAlias: context.hostAlias,
           remoteContext: context.remoteContext,

@@ -37,7 +37,7 @@ enum SSHProfilePaneNames {
             else { continue }
             context.resolvedDisplayLabel = profile.displayName
             updated.sshTerminalContext = context
-          } else if let context = pane.changesContext, case .ssh = context.repositoryID.endpoint {
+          } else if let context = pane.diffContext, case .ssh = context.repositoryID.endpoint {
             didUpdate(tab.id, pane)
             continue
           } else {

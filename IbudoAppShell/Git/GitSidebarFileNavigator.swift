@@ -130,9 +130,9 @@ struct GitSidebarStatusBadge: View {
     let index: Int
     switch row.status {
     case .modified: index = 11
-    case .added, .untracked, .copied: index = 10
+    case .added, .untracked: index = 10
     case .deleted, .conflicted: index = 9
-    case .renamed: index = 12
+    case .renamed, .copied: index = 12
     case .ignored: index = 8
     }
     return Color(hex: IbudoTheme.paletteHex(at: index))

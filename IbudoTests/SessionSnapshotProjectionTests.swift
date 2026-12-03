@@ -432,8 +432,8 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertFalse(payloadJSON.contains("transient failure"))
   }
 
-  func testProjectionPersistsTypedChangesPaneContext() throws {
-    let context = ChangesPaneContext(
+  func testProjectionPersistsTypedDiffPaneContext() throws {
+    let context = DiffPaneContext(
       repoRoot: "/repo/../repo",
       sourceWorkspaceID: WorkspaceStore.defaultWorkspaceID,
       sourceWorkspaceTabID: "tab-a",
@@ -445,8 +445,8 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         PaneContentRecord(
           id: "pane-changes",
           displayIndex: 1,
-          kind: .changes,
-          changesContext: context,
+          kind: .diff,
+          diffContext: context,
           fallbackTitle: "Changes 1"
         )
       ],
@@ -471,24 +471,24 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     let object = try XCTUnwrap(
       JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [String: Any]
     )
-    let changesContext = try XCTUnwrap(object["changesContext"] as? [String: Any])
+    let diffContext = try XCTUnwrap(object["diffContext"] as? [String: Any])
     let payload = try projectionDecoder().decode(
       SessionPanePayloadV1.self,
       from: Data(payloadJSON.utf8)
     )
 
-    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.changes.rawValue)
-    XCTAssertEqual(object["kind"] as? String, PaneKind.changes.rawValue)
-    XCTAssertEqual(changesContext["repoRoot"] as? String, "/repo")
-    XCTAssertEqual((changesContext["repositoryID"] as? [String: Any])?["root"] as? String, "/repo")
-    XCTAssertEqual(changesContext["sourceWorkspaceID"] as? String, "base")
-    XCTAssertEqual(changesContext["sourceWorkspaceTabID"] as? String, "tab-a")
-    XCTAssertEqual(changesContext["sourcePaneContentID"] as? String, "pane-terminal")
-    XCTAssertEqual(changesContext["openedFromPanelMode"] as? String, "git")
-    XCTAssertEqual(changesContext["selectedFile"] as? String, "Sources/App.swift")
-    XCTAssertEqual(changesContext["diffMode"] as? String, "working_tree")
-    XCTAssertEqual(changesContext["displayMode"] as? String, "unified")
-    XCTAssertEqual(payload.changesContext, context)
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.diff.rawValue)
+    XCTAssertEqual(object["kind"] as? String, PaneKind.diff.rawValue)
+    XCTAssertEqual(diffContext["repoRoot"] as? String, "/repo")
+    XCTAssertEqual((diffContext["repositoryID"] as? [String: Any])?["root"] as? String, "/repo")
+    XCTAssertEqual(diffContext["sourceWorkspaceID"] as? String, "base")
+    XCTAssertEqual(diffContext["sourceWorkspaceTabID"] as? String, "tab-a")
+    XCTAssertEqual(diffContext["sourcePaneContentID"] as? String, "pane-terminal")
+    XCTAssertEqual(diffContext["openedFromPanelMode"] as? String, "git")
+    XCTAssertEqual(diffContext["selectedFile"] as? String, "Sources/App.swift")
+    XCTAssertNil(diffContext["diffMode"])
+    XCTAssertEqual(diffContext["displayMode"] as? String, "unified")
+    XCTAssertEqual(payload.diffContext, context)
     XCTAssertNil(payload.terminalContext)
     XCTAssertNil(payload.sshTerminalContext)
   }

@@ -7,20 +7,18 @@ public enum GitActionResult: Equatable, Sendable {
   case failed(ActionDispatchFailure)
 }
 
-/// What `git.open_changes` should show: an optional file, and the lane it was opened from.
-public struct GitOpenChangesTarget: Equatable, Sendable {
+/// What `git.open_diff_pane` should show: an optional file in the Uncommitted scope.
+public struct GitOpenDiffTarget: Equatable, Sendable {
   public let path: String?
-  public let diffMode: ChangesPaneDiffMode?
 
-  public init(path: String? = nil, diffMode: ChangesPaneDiffMode? = nil) {
+  public init(path: String? = nil) {
     self.path = path
-    self.diffMode = diffMode
   }
 }
 
 public struct GitActionHandlers: Sendable {
-  public let openChangesAvailability: ActionAvailabilityEvaluator
-  public let openChanges: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let openDiffPaneAvailability: ActionAvailabilityEvaluator
+  public let openDiffPane: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let refreshAvailability: ActionAvailabilityEvaluator
   public let refresh: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let stageAllAvailability: ActionAvailabilityEvaluator
@@ -47,9 +45,9 @@ public struct GitActionHandlers: Sendable {
   public let stashAction: AsyncActionHandler
 
   public init(
-    openChangesAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
-    openChanges:
-      @escaping @MainActor @Sendable (RepoActionContext, GitOpenChangesTarget, ActionContextSnapshot) ->
+    openDiffPaneAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
+    openDiffPane:
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) ->
       GitActionResult,
     refreshAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
     refresh:
@@ -111,8 +109,8 @@ public struct GitActionHandlers: Sendable {
         .unavailable(unavailableRuntime())
       }
   ) {
-    self.openChangesAvailability = openChangesAvailability
-    self.openChanges = Self.openChangesAction(openChangesAvailability, openChanges)
+    self.openDiffPaneAvailability = openDiffPaneAvailability
+    self.openDiffPane = Self.openDiffPaneAction(openDiffPaneAvailability, openDiffPane)
     self.refreshAvailability = refreshAvailability
     self.refresh = Self.repositoryAction(refreshAvailability, refresh)
     self.stageAllAvailability = stageAllAvailability
@@ -221,28 +219,21 @@ public struct GitActionHandlers: Sendable {
     )
   }
 
-  private static func openChangesAction(
+  private static func openDiffPaneAction(
     _ availability: @escaping ActionAvailabilityEvaluator,
     _ operation:
-      @escaping @MainActor @Sendable (RepoActionContext, GitOpenChangesTarget, ActionContextSnapshot) ->
+      @escaping @MainActor @Sendable (RepoActionContext, GitOpenDiffTarget, ActionContextSnapshot) ->
       GitActionResult
   ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
     action(
       availability,
-      payload: { request -> PayloadResolution<GitOpenChangesTarget> in
+      payload: { request -> PayloadResolution<GitOpenDiffTarget> in
         var path: String?
         if request.payload["path"] != nil {
           guard let value = stringPayload("path", in: request) else { return .invalid(missingGitPath()) }
           path = value
         }
-        var diffMode: ChangesPaneDiffMode?
-        if request.payload["mode"] != nil {
-          guard let value = stringPayload("mode", in: request).flatMap(ChangesPaneDiffMode.init(rawValue:)) else {
-            return .invalid(invalidChangesMode())
-          }
-          diffMode = value
-        }
-        return .valid(GitOpenChangesTarget(path: path, diffMode: diffMode))
+        return .valid(GitOpenDiffTarget(path: path))
       },
       operation: operation
     )
@@ -357,8 +348,8 @@ public struct GitActionHandlers: Sendable {
   }
 
   public static let unavailable = GitActionHandlers(
-    openChangesAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
-    openChanges: { _, _, _ in .unavailable(unavailableRuntime()) },
+    openDiffPaneAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
+    openDiffPane: { _, _, _ in .unavailable(unavailableRuntime()) },
     refreshAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
     stageAllAvailability: unavailableRuntimeAvailability(Self.stageAllAvailability),
     unstageAllAvailability: unavailableRuntimeAvailability(Self.unstageAllAvailability),
@@ -553,13 +544,6 @@ public struct GitActionHandlers: Sendable {
     ActionUnavailable(
       reason: "No current native Git row target was provided.",
       diagnosticCode: "missing_git_native_target"
-    )
-  }
-
-  public static func invalidChangesMode() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "The Changes mode is not supported.",
-      diagnosticCode: "invalid_git_changes_mode"
     )
   }
 

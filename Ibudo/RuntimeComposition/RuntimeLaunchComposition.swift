@@ -153,7 +153,7 @@ enum RuntimeLaunchComposition {
         guard let runtime,
           let owner = runtime.workspaceStore.workspace(containingPaneContentID: paneID),
           let tabID = owner.workspaceTabID, let context = runtime.actionContext(tabID: tabID)
-        else { return "The Changes pane is no longer available." }
+        else { return "The Diff pane is no longer available." }
         return openGitFilePreview(captured.repositoryID, sourcePaneID, path, context)
       }
       let localBinding = inputs.core.localBinding
@@ -168,7 +168,7 @@ enum RuntimeLaunchComposition {
         else { return nil }
         let shared = localBinding?.sharedComposerComments()
         guard localBinding == nil || shared != nil else { return nil }
-        return ChangesPaneCommentOwner(
+        return DiffPaneCommentOwner(
           store: owner.tabStore, tabID: context.workspaceTabID, shared: shared,
           didMutate: { [weak runtime] in runtime?.workspaceProjectionInvalidationObserver?() })
       }
@@ -241,7 +241,7 @@ enum RuntimeLaunchComposition {
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
-      changesPaneRuntimeDependencies: git.workspace.changesRuntimeDependencies,
+      diffPaneRuntimeDependencies: git.workspace.diffPaneRuntimeDependencies,
       snippetStore: foundation.snippetStore,
       serverSnippets: foundation.serverSnippets,
       snippetLoader: foundation.snippetLoader,

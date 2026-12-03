@@ -145,11 +145,11 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       repositoryID: GitRepositoryID(root: "/tmp/project"),
       repoRoot: "/tmp/project"
     )
-    let changes = GitChangesPaneRefreshReceipt(
+    let changes = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 4,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
     let request = try GitCoordinatedRefreshRequest(
       acquisition: GitRepositoryRefreshAcquisitionIdentity(
@@ -160,14 +160,14 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       requestedSlices: [.workingTree],
       invalidatesActiveDiffs: true,
       operationID: nil,
-      consumerReceipts: [.sidebar(sidebar), .changesPane(changes)],
+      consumerReceipts: [.sidebar(sidebar), .diffPane(changes)],
       createdAt: Date(timeIntervalSince1970: 10)
     )
 
     #expect(request.acquisition.generation == 5)
     #expect(request.consumerReceipts.count == 2)
     #expect(request.consumerReceipts.contains(.sidebar(sidebar)))
-    #expect(request.consumerReceipts.contains(.changesPane(changes)))
+    #expect(request.consumerReceipts.contains(.diffPane(changes)))
   }
 
   @Test
@@ -186,18 +186,18 @@ struct GitRefreshRoutingPolicySwiftPMTests {
 
   @Test
   func requestRejectsConsumerReceiptsForAnotherRepository() {
-    let receipt = GitChangesPaneRefreshReceipt(
+    let receipt = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/other"),
       paneAcquisitionGeneration: 1,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
 
     #expect(throws: GitRepositoryWatchContractError.repositoryMismatch) {
       try makeRequest(
         trigger: .manual,
         operationID: nil,
-        consumerReceipts: [.changesPane(receipt)]
+        consumerReceipts: [.diffPane(receipt)]
       )
     }
   }

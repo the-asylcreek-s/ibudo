@@ -71,7 +71,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
 
   func testCapturedChangesContextCreatesPaneScopedProvidersAndRestoreUpdatesReuseThem() async {
     let sessionFactory = DiffRendererFixtureSessionFactory()
-    let providerFactory = ChangesProviderFactoryRecorder()
+    let providerFactory = DiffPaneProviderFactoryRecorder()
     let runtimeStore = DiffRendererRuntimeStore { paneID, provider in
       DiffRendererRuntimeHandle(
         paneID: paneID, sessionFactory: sessionFactory, documentProvider: provider)
@@ -79,17 +79,16 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let coordinator = DiffRuntimeCoordinator(
       workspaceStore: WorkspaceStore(), runtimeStore: runtimeStore,
       documentProviderFactory: providerFactory.makeProvider)
-    let firstContext = ChangesPaneContext(
+    let firstContext = DiffPaneContext(
       repoRoot: "/workspace/one",
       sourceWorkspaceID: "workspace-1",
       sourceWorkspaceTabID: "tab-1",
       sourcePaneContentID: "terminal-1",
       openedFromPanelMode: .git,
       selectedFile: "Sources/One.swift",
-      diffMode: .workingTree,
       displayMode: .unified,
-      rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "one"]))
-    let secondContext = ChangesPaneContext(
+      rendererRestoreState: DiffPaneRendererRestoreState(values: ["focused_file": "one"]))
+    let secondContext = DiffPaneContext(
       repoRoot: "/workspace/two",
       sourceWorkspaceID: "workspace-2",
       sourceWorkspaceTabID: "tab-2",
@@ -101,13 +100,13 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     _ = render(
       Self.renderRequest(
         paneID: "pane-1",
-        context: ChangesPaneContext(
+        context: DiffPaneContext(
           repoRoot: firstContext.repoRoot,
           sourceWorkspaceID: firstContext.sourceWorkspaceID,
           sourceWorkspaceTabID: firstContext.sourceWorkspaceTabID,
           sourcePaneContentID: firstContext.sourcePaneContentID,
           selectedFile: firstContext.selectedFile,
-          rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "later"])))
+          rendererRestoreState: DiffPaneRendererRestoreState(values: ["focused_file": "later"])))
     )
     _ = render(Self.renderRequest(paneID: "pane-2", context: secondContext))
 
@@ -157,7 +156,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let model = DiffRuntimePaneModel(
       handle: handle,
       request: request,
-      persistedRestoreState: ChangesPaneRendererRestoreState()
+      persistedRestoreState: DiffPaneRendererRestoreState()
     )
     let stableHost = model.hostView
 
@@ -199,7 +198,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let model = DiffRuntimePaneModel(
       handle: handle,
       request: request,
-      persistedRestoreState: ChangesPaneRendererRestoreState()
+      persistedRestoreState: DiffPaneRendererRestoreState()
     )
     var degradedPublicationCount = 0
     let stateObservation = model.$state.sink { state in
@@ -260,7 +259,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     var model: DiffRuntimePaneModel? = DiffRuntimePaneModel(
       handle: try XCTUnwrap(handle),
       request: request,
-      persistedRestoreState: ChangesPaneRendererRestoreState()
+      persistedRestoreState: DiffPaneRendererRestoreState()
     )
     weak var weakModel = model
     weak var weakHandle = handle
@@ -292,7 +291,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       runtimeStore: runtimeStore,
       documentProvider: provider
     )
-    let validHints = ChangesPaneRendererRestoreState(values: [
+    let validHints = DiffPaneRendererRestoreState(values: [
       "focused_file": "file-1",
       "focused_hunk": "hunk-1",
       "focused_line": "line-1",
@@ -327,7 +326,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
 
     _ = render(
       Self.renderRequest(
-        restoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "changed"])))
+        restoreState: DiffPaneRendererRestoreState(values: ["focused_file": "changed"])))
     await Task.yield()
     XCTAssertEqual(coordinator.runtimeCount, 1)
     XCTAssertEqual(sessionFactory.session.events, ["render", "restore"])
@@ -335,7 +334,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     _ = render(
       Self.renderRequest(
         paneID: "pane-invalid",
-        restoreState: ChangesPaneRendererRestoreState(values: [
+        restoreState: DiffPaneRendererRestoreState(values: [
           "focused_file": "missing-file",
           "focused_hunk": "missing-hunk",
           "focused_line": "missing-line",
@@ -397,7 +396,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let persistedPane = try XCTUnwrap(
       workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
     XCTAssertEqual(
-      persistedPane.changesContext?.rendererRestoreState.values["selection_start_offset"], "2")
+      persistedPane.diffContext?.rendererRestoreState.values["selection_start_offset"], "2")
   }
 
   func testTerminationCommitsThenFlushesThenReleasesOnceAndIgnoresLateHints() async {
@@ -608,7 +607,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       buildIdentity: "/private/build", requestID: "/private/request",
       documentID: "/private/document", failureCode: "/private/failure"
     )
-    let context = ActivityEventContext(paneID: PaneContentID(failure.paneID), paneKind: .changes,
+    let context = ActivityEventContext(paneID: PaneContentID(failure.paneID), paneKind: .diff,
       paneTitle: "Changes", repoPath: "/workspace/repo", scopeType: .pane, scopeID: failure.paneID)
     let draft = DiffRuntimeActivityDraftFactory.draft(for: failure, context: context)
     XCTAssertEqual(failure.paneID, "redacted")
@@ -617,7 +616,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     XCTAssertEqual(failure.durationMilliseconds, 86_400_000)
     XCTAssertEqual(draft?.metadata, [:])
     XCTAssertEqual(draft?.context.paneID, PaneContentID(failure.paneID))
-    XCTAssertEqual(draft?.context.paneKind, .changes)
+    XCTAssertEqual(draft?.context.paneKind, .diff)
     XCTAssertEqual(draft?.context.paneTitle, "Changes")
     XCTAssertEqual(draft?.context.repoPath, "/workspace/repo")
     XCTAssertNil(draft?.message)
@@ -625,13 +624,13 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
 
   static func renderRequest(
     paneID: PaneContentID = "pane-1",
-    restoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState(),
-    context suppliedContext: ChangesPaneContext? = nil,
+    restoreState: DiffPaneRendererRestoreState = DiffPaneRendererRestoreState(),
+    context suppliedContext: DiffPaneContext? = nil,
     isVisible: Bool = true
   ) -> PaneContentRenderRequest {
     let context =
       suppliedContext
-      ?? ChangesPaneContext(
+      ?? DiffPaneContext(
         repoRoot: "/workspace/repo",
         sourceWorkspaceID: "workspace-1",
         sourceWorkspaceTabID: "tab-1",
@@ -642,12 +641,12 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       paneContentID: paneID,
       displayIndex: 1,
       title: "Changes repo",
-      kind: .changes,
+      kind: .diff,
       paneContent: PaneContentRecord(
         id: paneID,
         displayIndex: 1,
-        kind: .changes,
-        changesContext: context,
+        kind: .diff,
+        diffContext: context,
         fallbackTitle: "Changes repo"
       ),
       isVisible: isVisible,
@@ -816,11 +815,11 @@ final class DiffRendererFixtureProvider: DiffDocumentProviding, @unchecked Senda
 }
 
 @MainActor
-private final class ChangesProviderFactoryRecorder {
-  private(set) var contexts: [ChangesPaneContext] = []
+private final class DiffPaneProviderFactoryRecorder {
+  private(set) var contexts: [DiffPaneContext] = []
   private(set) var providers: [ContextDiffProvider] = []
 
-  func makeProvider(_ context: ChangesPaneContext) -> any DiffDocumentProviding {
+  func makeProvider(_ context: DiffPaneContext) -> any DiffDocumentProviding {
     contexts.append(context)
     let provider = ContextDiffProvider()
     providers.append(provider)

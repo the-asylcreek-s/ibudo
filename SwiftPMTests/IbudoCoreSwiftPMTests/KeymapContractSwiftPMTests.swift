@@ -14,7 +14,7 @@ struct KeymapContractSwiftPMTests {
           "SshPane",
           "BrowserPane",
           "FilePreviewPane",
-          "ChangesPane",
+          "DiffPane",
           "GitPanel",
           "FileTreePanel",
           "SnippetsPanel",

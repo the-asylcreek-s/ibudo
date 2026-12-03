@@ -101,7 +101,7 @@ struct RuntimeLaunchInputs {
     let repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
     let coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher?
-    let capturedDiffAcquisition: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition?
+    let capturedDiffAcquisition: DiffPaneRuntimeDependencies.CapturedDiffAcquisition?
     let watchLayoutResolver:
       (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)?
     let watchStarter:
@@ -127,7 +127,7 @@ struct RuntimeLaunchInputs {
       repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?,
       repositoryRefresh: GitFocusedRepoRuntimeRefresher?,
       coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
-      capturedDiffAcquisition: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
+      capturedDiffAcquisition: DiffPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
       watchLayoutResolver:
         (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
       watchStarter:

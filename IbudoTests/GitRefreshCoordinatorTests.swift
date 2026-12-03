@@ -28,7 +28,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
       }
     )
     let sidebar = try sidebarDemand(repositoryID)
-    let changes = try changesDemand(repositoryID)
+    let changes = try diffDemand(repositoryID)
 
     await coordinator.reconcile(demands: [sidebar, changes])
 
@@ -51,7 +51,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     )
 
     await coordinator.reconcileSidebarDemands([try sidebarDemand(repositoryID)])
-    await coordinator.reconcileChangesPaneDemands([try changesDemand(repositoryID)])
+    await coordinator.reconcileDiffPaneDemands([try diffDemand(repositoryID)])
 
     let receiptCounts = await refreshes.receiptCounts()
     XCTAssertEqual(receiptCounts, [1, 2])
@@ -70,9 +70,9 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     )
 
     await coordinator.reconcileSidebarDemands([try sidebarDemand(repositoryID)])
-    await coordinator.reconcileChangesPaneDemands([try changesDemand(repositoryID)])
-    await coordinator.reconcileChangesPaneDemands(
-      [try changesDemand(repositoryID, generation: 1)],
+    await coordinator.reconcileDiffPaneDemands([try diffDemand(repositoryID)])
+    await coordinator.reconcileDiffPaneDemands(
+      [try diffDemand(repositoryID, generation: 1)],
       catchUp: false
     )
     await coordinator.submitImmediate(
@@ -219,7 +219,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
       },
       removeAllDemand: { _ in }
     )
-    let changes = try changesDemand(repositoryID)
+    let changes = try diffDemand(repositoryID)
     let sidebar = try sidebarDemand(repositoryID)
     let rebound = try sidebarDemand(repositoryID, contextGeneration: 2)
 
@@ -280,7 +280,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     )
 
     await coordinator.reconcile(
-      demands: [try changesDemand(repositoryID)],
+      demands: [try diffDemand(repositoryID)],
       presentedSlices: [repositoryID: [.workingTree]]
     )
     watch.emit(.signal(.headReplacement))
@@ -299,7 +299,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let watch = GitRefreshCoordinatorTestWatch()
     let repositoryID = GitRepositoryID(root: "/tmp/project")
     let sidebar = try sidebarDemand(repositoryID)
-    let changes = try changesDemand(repositoryID)
+    let changes = try diffDemand(repositoryID)
     let coordinator = GitRefreshCoordinator(
       resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
       startWatching: { _ in watch },
@@ -389,7 +389,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     )
 
     await coordinator.reconcile(
-      demands: [try changesDemand(repositoryID)],
+      demands: [try diffDemand(repositoryID)],
       presentedSlices: [repositoryID: [.workingTree]]
     )
     watch.emit(.signal(.headReplacement))
@@ -739,20 +739,20 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     )
   }
 
-  private func changesDemand(
+  private func diffDemand(
     _ repositoryID: GitRepositoryID,
     generation: Int = 0
   ) throws -> GitRepositoryDemand {
-    let receipt = GitChangesPaneRefreshReceipt(
+    let receipt = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: repositoryID,
       paneAcquisitionGeneration: generation,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
     return try GitRepositoryDemand(
       id: GitRepositoryDemandID("changes:changes"),
       repositoryID: repositoryID,
-      source: .changesPane(receipt)
+      source: .diffPane(receipt)
     )
   }
 

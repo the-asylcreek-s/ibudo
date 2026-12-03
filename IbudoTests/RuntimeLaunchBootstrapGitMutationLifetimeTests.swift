@@ -36,7 +36,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       operationQueue: GitOperationQueue(repositoryStore: repositoryStore),
       contextGeneration: { _ in nil })
     store.models[context.workspaceTabID] = model
-    var event = GitSidebarDiagnostic(.load, mode: .unstaged, path: "private-file.swift")
+    var event = GitSidebarDiagnostic(.load, path: "private-file.swift")
     event.outcome = .failed
     event.needsAttention = true
     event.retainedStaleData = true
@@ -721,10 +721,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
       let terminalPaneID = try XCTUnwrap(
         runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
       )
-      try realizeMutationLifetimeChanges(path: file.path, in: runtime)
-      let changesReady = await harness.waitForChangesReceiptCount(1)
+      try realizeMutationLifetimeDiff(path: file.path, in: runtime)
+      let changesReady = await harness.waitForDiffReceiptCount(1)
       XCTAssertTrue(changesReady, transition.rawValue)
-      let initialChangesGeneration = await harness.latestChangesGeneration()
+      let initialDiffGeneration = await harness.latestDiffGeneration()
 
       XCTAssertEqual(
         runtime.actionDispatcher.dispatch(
@@ -770,10 +770,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
         [mutationRequest.operationID],
         transition.rawValue
       )
-      XCTAssertTrue(completedRequest.hasChangesReceipt, transition.rawValue)
+      XCTAssertTrue(completedRequest.hasDiffReceipt, transition.rawValue)
       XCTAssertGreaterThanOrEqual(
-        try XCTUnwrap(completedRequest.latestChangesGeneration),
-        try XCTUnwrap(initialChangesGeneration),
+        try XCTUnwrap(completedRequest.latestDiffGeneration),
+        try XCTUnwrap(initialDiffGeneration),
         transition.rawValue
       )
       let emittedSignalCount = await harness.emittedSignalCount()
@@ -792,7 +792,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
   }
 
-  private func realizeMutationLifetimeChanges(
+  private func realizeMutationLifetimeDiff(
     path: String,
     in runtime: IbudoRuntime
   ) throws {
@@ -804,12 +804,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     dispatchMutationLifetime(
-      "git.open_changes",
+      "git.open_diff_pane",
       payload: ["path": .string(path)],
       in: runtime
     )
     let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let surface = try XCTUnwrap(
       runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(

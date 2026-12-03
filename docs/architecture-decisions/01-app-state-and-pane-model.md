@@ -35,7 +35,7 @@ Context rules:
 - SSH pane content owns its SSH host/config, remote cwd if known, and startup command.
 - Browser pane content owns its URL, profile id, and title.
 - File preview pane content owns its file path and source context.
-- Changes pane content owns the repo path, selected file, and diff mode captured when created.
+- Diff pane content owns the repo path, selected file, and diff mode captured when created.
 - File tree panel follows the focused terminal or SSH cwd.
 - Git panel follows the nearest Git repo from the focused terminal or SSH cwd.
 - Snippets panel is app/global.

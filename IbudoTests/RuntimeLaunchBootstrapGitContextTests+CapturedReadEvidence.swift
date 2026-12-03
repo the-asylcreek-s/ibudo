@@ -13,7 +13,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let setup = try await makeCapturedStashRuntime(latestCommit: commit)
     defer { try? FileManager.default.removeItem(at: setup.repo) }
     let model = try focusedGitModel(in: setup.runtime)
-    XCTAssertEqual(model.selectedPanelTab, .changes)
+    XCTAssertEqual(model.selectedPanelTab, .diff)
     XCTAssertTrue(model.nativeHistoryTargets.isEmpty)
     let target = try XCTUnwrap(model.nativeLatestCommitTarget)
     XCTAssertEqual(model.nativeHistoryTarget(id: target.id)?.source, .commit(objectID: objectID))
@@ -21,7 +21,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       targetID: target.id, stash: false)
     guard case .succeeded = result else { return XCTFail("Expected commit pane: \(result)") }
     XCTAssertEqual(setup.runtime.workspaceTabStore.selectedTab?.paneContents
-      .first(where: { $0.changesContext != nil })?.changesContext?.capturedSource, .commit(objectID: objectID))
+      .first(where: { $0.diffContext != nil })?.diffContext?.capturedSource, .commit(objectID: objectID))
     let replacement = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "5", count: 40)),
       authorName: "Author", subject: "New HEAD")
     let snapshot = try XCTUnwrap(model.state.resolvedContext?.snapshot)
@@ -174,7 +174,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Expected commit pane creation")
     }
     let pane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
 
     _ = try renderCapturedPane(in: setup.runtime)()
@@ -188,7 +188,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertTrue(initialRecorded)
 
-    setup.runtime.diffRuntimeCoordinator.refreshChangesPane(for: pane.id)
+    setup.runtime.diffRuntimeCoordinator.refreshDiffPane(for: pane.id)
     try await probe.waitForCount(2)
     request = try XCTUnwrap(probe.requests.last)
     probe.completeNext(
@@ -252,7 +252,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     _ = try renderCapturedPane(in: setup.runtime)()
     try await probe.waitForCount(1)
     let pane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     guard
       case .closed = setup.runtime.workspaceTabStore.closePaneContent(
@@ -294,10 +294,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     else {
       return XCTFail("Expected commit pane creation")
     }
-    let changesPane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+    let diffPane = try XCTUnwrap(
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
-    let sourcePaneID = try XCTUnwrap(changesPane.changesContext?.sourcePaneContentID)
+    let sourcePaneID = try XCTUnwrap(diffPane.diffContext?.sourcePaneContentID)
     guard
       case .closed = setup.runtime.workspaceTabStore.closePaneContent(
         sourcePaneID,
@@ -321,11 +321,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(recorded)
     XCTAssertEqual(
       setup.runtime.workspaceTabStore.selectedTab?.paneContents
-        .first { $0.id == changesPane.id }?.changesContext?.capturedSource,
+        .first { $0.id == diffPane.id }?.diffContext?.capturedSource,
       .commit(objectID: objectID)
     )
 
-    setup.runtime.diffRuntimeCoordinator.refreshChangesPane(for: changesPane.id)
+    setup.runtime.diffRuntimeCoordinator.refreshDiffPane(for: diffPane.id)
     try await probe.waitForCount(2)
     XCTAssertEqual(
       probe.requests.map(\.source),
@@ -361,10 +361,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Expected commit pane creation")
     }
     let tabID = setup.runtime.workspaceTabStore.selectedTabID
-    let changesPane = try XCTUnwrap(
-      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+    let diffPane = try XCTUnwrap(
+      setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
-    let sourcePaneID = try XCTUnwrap(changesPane.changesContext?.sourcePaneContentID)
+    let sourcePaneID = try XCTUnwrap(diffPane.diffContext?.sourcePaneContentID)
     let sourcePane = try XCTUnwrap(
       setup.runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == sourcePaneID }
     )
@@ -397,10 +397,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(recorded)
     XCTAssertEqual(
       setup.runtime.workspaceTabStore.selectedTab?.paneContents
-        .first { $0.id == changesPane.id }?.changesContext?.capturedSource,
+        .first { $0.id == diffPane.id }?.diffContext?.capturedSource,
       .commit(objectID: objectID)
     )
-    setup.runtime.diffRuntimeCoordinator.refreshChangesPane(for: changesPane.id)
+    setup.runtime.diffRuntimeCoordinator.refreshDiffPane(for: diffPane.id)
     try await probe.waitForCount(2)
     XCTAssertEqual(
       probe.requests.map(\.source),
@@ -450,7 +450,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
   private func renderCapturedPane(in runtime: IbudoRuntime) throws -> () -> Void {
     let pane = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }
     )
     let render = runtime.diffRuntimeCoordinator.paneContentRenderer(claimPaneFocus: { _ in true })
     return {
@@ -460,7 +460,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
           paneContentID: pane.id,
           displayIndex: pane.displayIndex,
           title: pane.fallbackTitle,
-          kind: .changes,
+          kind: .diff,
           paneContent: pane,
           isVisible: true,
           isKeyboardFocused: true

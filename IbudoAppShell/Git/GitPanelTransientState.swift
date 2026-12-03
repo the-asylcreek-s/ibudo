@@ -23,7 +23,7 @@ public enum GitPanelPendingRowOperation: String, Sendable, Equatable {
 }
 
 public enum GitPanelTab: String, CaseIterable, Identifiable, Sendable, Equatable {
-  case changes = "Changes"
+  case diff = "Diff"
   case history = "History, Stash, PR"
 
   public var id: String { rawValue }
@@ -44,6 +44,7 @@ public enum GitPanelInteraction: Sendable, Equatable {
   case toggleExpandedNodeID(String, defaultNodeIDs: Set<String>)
   case setScrollAnchor(String?)
   case selectPullRequestFilter(GitHubPullRequestFilter)
+  case selectDiffScope(CapturedDiffSource)
 }
 
 public struct GitPanelInlineFailure: Sendable, Equatable {
@@ -100,6 +101,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let remoteSyncProjection: GitPanelRemoteSyncProjection?
   public let remoteSyncAvailability: GitRemoteSyncActionAvailability?
   public let remoteSyncHasTrackingAuthority: Bool?
+  /// The Changes tab's scope; not persisted, and Uncommitted after a repository change.
+  public let diffScope: CapturedDiffSource
+  public let diffScopeHistory: GitDiffScopeHistory
 
   public init(
     repositoryCandidates: [GitRepositoryID] = [],
@@ -113,7 +117,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     ownerRepositoryKey: GitRepositoryKey? = nil,
     repositoryKey: String? = nil,
     stashPickerOwnerID: String? = nil,
-    selectedTab: GitPanelTab = .changes,
+    selectedTab: GitPanelTab = .diff,
     selectedPath: String? = nil,
     expandedNodeIDs: Set<String>? = nil,
     scrollAnchor: String? = nil,
@@ -133,7 +137,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
     pullRequestsProjection: GitPanelPullRequestsProjection? = nil,
     remoteSyncProjection: GitPanelRemoteSyncProjection? = nil,
     remoteSyncAvailability: GitRemoteSyncActionAvailability? = nil,
-    remoteSyncHasTrackingAuthority: Bool? = nil
+    remoteSyncHasTrackingAuthority: Bool? = nil,
+    diffScope: CapturedDiffSource = .uncommitted,
+    diffScopeHistory: GitDiffScopeHistory = .loading
   ) {
     self.repositoryCandidates = repositoryCandidates
     self.repositoryDiscoveryPath = repositoryDiscoveryPath
@@ -166,6 +172,8 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.remoteSyncProjection = remoteSyncProjection
     self.remoteSyncAvailability = remoteSyncAvailability
     self.remoteSyncHasTrackingAuthority = remoteSyncHasTrackingAuthority
+    self.diffScope = diffScope
+    self.diffScopeHistory = diffScopeHistory
   }
 }
 
@@ -177,13 +185,13 @@ extension GitPanelModel {
   var workingTreeRefreshMessage: String? {
     switch workingTreeRefreshPhase {
     case .loading:
-      hasRepositorySnapshot && sections.isEmpty ? "Loading changes…" : nil
+      hasRepositorySnapshot && sections.isEmpty ? "Loading diff…" : nil
     case .revalidating:
       nil
     case .failed:
       hasRepositorySnapshot
-        ? "Changes refresh failed. Showing cached data."
-        : "Changes unavailable."
+        ? "Diff refresh failed. Showing cached data."
+        : "Diff unavailable."
     case .idle:
       nil
     }

@@ -91,7 +91,7 @@ Shortcut contexts:
 | `TerminalPane` | Local terminal pane actions |
 | `SshPane` | SSH terminal pane actions |
 | `FilePreviewPane` | Preview pane actions |
-| `ChangesPane` | Changes pane actions |
+| `DiffPane` | Diff pane actions |
 | `GitPanel` | Stage, unstage, commit, fetch, pull, push |
 | `FileTreePanel` | Create, rename, delete, open terminal here |
 | `SnippetsPanel` | Copy, paste, manage snippets |

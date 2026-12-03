@@ -10,7 +10,7 @@ import IbudoTerminalRuntime
 struct WorkspaceGitRuntimeAssembly {
   let runtimeStore: GitFocusedRepoRuntimeStore
   let refreshCoordinator: GitRefreshCoordinator
-  let changesRuntimeDependencies: ChangesPaneRuntimeDependencies
+  let diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies
   let operationQueue: GitOperationQueue
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator
   let remoteSyncAuthority: GitRemoteSyncAuthorityAcquiring
@@ -33,7 +33,7 @@ enum GitRuntimeComposition {
       -> ResolvedTerminalContextSnapshot?,
     isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
     allowsViewerFiles: Bool = true,
-    copyText: @escaping ChangesPaneRuntimeDependencies.CopyText,
+    copyText: @escaping DiffPaneRuntimeDependencies.CopyText,
     refreshGitHub: @escaping @MainActor (GitRepositoryID, GitRemoteSyncGitHubRefreshEffect) async -> Void
       = { _, _ in }
   ) -> WorkspaceGitRuntimeAssembly {
@@ -84,7 +84,7 @@ enum GitRuntimeComposition {
     }
     executions.didRecoverCapturedSource = { paneID, _, sourcePaneID in
       let span = traceRecorder.startSpan(
-        name: "git.changes_pane.connection_recovered",
+        name: "git.diff_pane.connection_recovered",
         category: .asyncService,
         attributes: [
           "pane.id": .string(paneID.rawValue),
@@ -93,11 +93,11 @@ enum GitRuntimeComposition {
       span.finish(status: .succeeded)
       try? activityEventStore?.submit(
         ActivityEventDraft(
-          category: .git, eventType: "git.changes_pane.connection_recovered", severity: .info,
+          category: .git, eventType: "git.diff_pane.connection_recovered", severity: .info,
           status: .succeeded,
-          summary: "Remote Changes connection recovered.", attentionState: .none,
+          summary: "Remote Diff connection recovered.", attentionState: .none,
           context: ActivityEventContext(
-            paneID: paneID, paneKind: .changes,
+            paneID: paneID, paneKind: .diff,
             scopeType: .pane, scopeID: paneID.rawValue),
           metadata: ["source_pane_id": .string(sourcePaneID.rawValue)]))
     }
@@ -114,12 +114,11 @@ enum GitRuntimeComposition {
         commandRunner: gitCommandRunner, operationQueue: operationQueue,
         diagnostics: GitDiagnostics(traceRecorder: traceRecorder)
       )
-    let diffService = GitChangesDiffService(
-      commandRunner: gitCommandRunner,
-      untrackedLoader: GitUntrackedDiffLoader(
-        files: server.map { ServerGitRepositoryFiles(server: $0) }
-          ?? GitLocalRepositoryFiles(commandRunner: gitCommandRunner)))
-    let capturedDiffService = GitCapturedDiffService(commandRunner: gitCommandRunner)
+    let repositoryFiles: any GitRepositoryFiles = server.map { ServerGitRepositoryFiles(server: $0) }
+      ?? GitLocalRepositoryFiles(commandRunner: gitCommandRunner)
+    let diffService = GitWorkingTreeDiffService(
+      commandRunner: gitCommandRunner, untrackedLoader: GitUntrackedDiffLoader(files: repositoryFiles))
+    let capturedDiffService = GitCapturedDiffService(commandRunner: gitCommandRunner, files: repositoryFiles)
     let capturedContextResolver = GitRepositoryResolver(commandRunner: gitCommandRunner)
     let refreshDiagnostics = GitRefreshDiagnostics(
       traceRecorder: traceRecorder,
@@ -130,7 +129,7 @@ enum GitRuntimeComposition {
       }
     )
     let coordinatorReference = GitRefreshCoordinatorReference()
-    let changesRefreshBridge = ChangesPaneSharedRefreshBridge()
+    let diffRefreshBridge = DiffPaneSharedRefreshBridge()
     let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
     if inputs?.repositoryRefresh == nil {
       coordinatedRefresh = { repositoryID, effect, originatingReceipt, onResolvedSlices in
@@ -152,7 +151,7 @@ enum GitRuntimeComposition {
         if resolvedEffect.triggers.contains(.mutation),
           resolvedEffect.repositorySlices.contains(.workingTree)
         {
-          await changesRefreshBridge.prepareForMutation(
+          await diffRefreshBridge.prepareForMutation(
             repositoryID: repositoryID,
             effect: resolvedEffect
           )
@@ -239,19 +238,19 @@ enum GitRuntimeComposition {
       endCoordinatedMutation = nil
     }
 
-    let bindChangesExecution:
-      (@MainActor @Sendable (PaneContentID, ChangesPaneContext) -> GitRepositoryServiceBundle?)?
+    let bindDiffExecution:
+      (@MainActor @Sendable (PaneContentID, DiffPaneContext) -> GitRepositoryServiceBundle?)?
     if usesBoundExecution {
-      bindChangesExecution = { paneID, context in
+      bindDiffExecution = { paneID, context in
         executions.bindCapturedSource(for: context, paneID: paneID)
       }
     } else {
-      bindChangesExecution = nil
+      bindDiffExecution = nil
     }
-    let fallbackCapturedDiff: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition = {
+    let fallbackCapturedDiff: DiffPaneRuntimeDependencies.CapturedDiffAcquisition = {
       try await capturedDiffService.acquire($0)
     }
-    let changesRuntimeDependencies = ChangesPaneRuntimeDependencies(
+    let diffPaneRuntimeDependencies = DiffPaneRuntimeDependencies(
       allowsViewerFiles: allowsViewerFiles,
       fileOperationBoundary: { operationID, bundle in
         executions.bindOperation(operationID, bundle: bundle)
@@ -264,13 +263,13 @@ enum GitRuntimeComposition {
         try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
-            eventType: "git.changes_pane.file_action.\(code == nil ? "succeeded" : "failed")",
+            eventType: "git.diff_pane.file_action.\(code == nil ? "succeeded" : "failed")",
             severity: code == nil ? .info : .error, status: code == nil ? .succeeded : .failed,
             summary: code == nil ? "Git file operation completed." : "Git file operation failed.",
             diagnosticCode: code, recovery: code == nil ? nil : .needsUserAction,
             attentionState: code == nil ? .none : .unread,
             context: ActivityEventContext(
-              paneID: action.paneContentID, paneKind: .changes,
+              paneID: action.paneContentID, paneKind: .diff,
               scopeType: .pane, scopeID: action.paneContentID.rawValue),
             metadata: [
               "operation_id": .string(operationID.rawValue),
@@ -282,7 +281,7 @@ enum GitRuntimeComposition {
       recordNativeMutationOutcome: {
         mutation, paneID, repositoryID, operationID, completion, error in
         guard
-          let draft = NativeChangesMutationActivity.draft(
+          let draft = NativeDiffMutationActivity.draft(
             for: mutation, paneID: paneID,
             repositoryID: repositoryID, operationID: operationID, completion: completion,
             error: error)
@@ -290,7 +289,7 @@ enum GitRuntimeComposition {
         if case .hunk = mutation {
           traceRecorder.startSpan(
             name: draft.eventType, category: .action,
-            attributes: NativeChangesMutationActivity.traceAttributes(for: draft)
+            attributes: NativeDiffMutationActivity.traceAttributes(for: draft)
           )
           .finish(status: draft.status == .succeeded ? .succeeded : .failed)
         }
@@ -312,22 +311,28 @@ enum GitRuntimeComposition {
       executionIsCurrent: { executions.isCurrent($0) },
       operationExecution: { executions.operationBundle(for: $0) },
       resolveExecution: { await executions.resolveCapturedBundle(for: $0) },
-      bindExecution: bindChangesExecution,
+      bindExecution: bindDiffExecution,
       refreshStatus: { repoRoot, operationID in
         let outcome = await refreshService.refresh(
           repoRoot: repoRoot,
           slices: [.workingTree],
           operationID: operationID,
           panelMode: "git",
-          diffSource: "changes_pane")
+          diffSource: "diff_pane")
         if let error = outcome.error { throw error }
-        guard let snapshot = outcome.snapshot else { throw GitChangesDiffError.commandFailed }
+        guard let snapshot = outcome.snapshot else { throw GitWorkingTreeDiffError.commandFailed }
         return snapshot
       },
       acquireDiff: { request in
         try await diffService.acquireMetadata(request)
       },
       acquireCapturedDiff: inputs?.capturedDiffAcquisition ?? fallbackCapturedDiff,
+      readRecentHistory: { repoRoot, requestID in
+        try await refreshService.recentHistory(repoRoot: repoRoot, requestID: requestID).get()
+      },
+      readBranches: { repoRoot, requestID in
+        try await refreshService.branches(repoRoot: repoRoot, requestID: requestID).get()
+      },
       validateCapturedContext: { context in
         let resolution: GitRepositoryResolution
         if let server {
@@ -348,7 +353,7 @@ enum GitRuntimeComposition {
         )
       },
       acquireFileDiff: { request, path in
-        try await diffService.acquireFile(request, path: path)
+        try await diffService.acquireFiles(request, path: path)
       },
       mutateFile: { action, operationID, requestID in
         let request = GitFocusedRepoRuntimeFileMutationRequest(
@@ -378,9 +383,9 @@ enum GitRuntimeComposition {
             requestID: requestID)
         }
       },
-      sharedRefreshBridge: changesRefreshBridge,
+      sharedRefreshBridge: diffRefreshBridge,
       reconcileSharedDemands: { demands, catchUp in
-        await coordinatorReference.coordinator?.reconcileChangesPaneDemands(
+        await coordinatorReference.coordinator?.reconcileDiffPaneDemands(
           demands,
           catchUp: catchUp
         )
@@ -397,11 +402,11 @@ enum GitRuntimeComposition {
         try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
-            eventType: "git.changes_pane.file_action.failed",
+            eventType: "git.diff_pane.file_action.failed",
             severity: .error,
             status: .failed,
-            summary: "A Changes pane file action failed.",
-            diagnosticCode: "git_changes_file_action_failed",
+            summary: "A Diff pane file action failed.",
+            diagnosticCode: "git_diff_file_action_failed",
             recovery: .retryable,
             attentionState: .unread))
       },
@@ -409,11 +414,11 @@ enum GitRuntimeComposition {
         try? activityEventStore?.submit(
           ActivityEventDraft(
             category: .git,
-            eventType: "git.changes_pane.refresh.failed",
+            eventType: "git.diff_pane.refresh.failed",
             severity: .error,
             status: .failed,
-            summary: "A Changes pane refresh failed.",
-            diagnosticCode: "git_changes_refresh_failed",
+            summary: "A Diff pane refresh failed.",
+            diagnosticCode: "git_diff_refresh_failed",
             recovery: .retryable,
             attentionState: .unread))
       },
@@ -482,7 +487,7 @@ enum GitRuntimeComposition {
       },
       recordDiagnostic: { diagnostic in
         let span = traceRecorder.startSpan(
-          name: "git.changes_pane.\(diagnostic.phase.rawValue)",
+          name: "git.diff_pane.\(diagnostic.phase.rawValue)",
           category: .asyncService,
           attributes: diagnostic.traceAttributes)
         switch diagnostic.result {
@@ -650,6 +655,7 @@ enum GitRuntimeComposition {
       didComplete: { result in
         await MainActor.run {
           guard isCurrent() else { return }
+          coordinatorReference.coordinator?.recordCompletedRefresh(result)
           executions.publishRepositoryStatus(result)
           let receipts =
             coordinatorReference.coordinator?.publishableReceipts(
@@ -660,7 +666,7 @@ enum GitRuntimeComposition {
             result,
             consumerReceipts: receipts
           )
-          changesRefreshBridge.publish(result, receipts: receipts)
+          diffRefreshBridge.publish(result, receipts: receipts)
         }
       },
       lifecycle: { diagnostic in
@@ -811,7 +817,7 @@ enum GitRuntimeComposition {
 
     return WorkspaceGitRuntimeAssembly(
       runtimeStore: runtimeStore, refreshCoordinator: refreshCoordinator,
-      changesRuntimeDependencies: changesRuntimeDependencies, operationQueue: operationQueue,
+      diffPaneRuntimeDependencies: diffPaneRuntimeDependencies, operationQueue: operationQueue,
       remoteSyncWorkflowCoordinator: remoteSyncWorkflowCoordinator,
       remoteSyncAuthority: remoteSyncAuthority, commandRunner: gitCommandRunner,
       repositoryStore: repositoryStore, executions: executions)
@@ -879,15 +885,15 @@ enum GitRuntimeComposition {
         scopeID: PanelModeID.git.rawValue
       )
     }
-    let changesReceipts = receipts.compactMap {
-      receipt -> GitChangesPaneRefreshReceipt? in
-      guard case .changesPane(let changes) = receipt else { return nil }
+    let diffReceipts = receipts.compactMap {
+      receipt -> GitDiffPaneRefreshReceipt? in
+      guard case .diffPane(let changes) = receipt else { return nil }
       return changes
     }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
-    if let changes = changesReceipts.first {
+    if let changes = diffReceipts.first {
       return ActivityEventContext(
         paneID: changes.paneContentID,
-        paneKind: .changes,
+        paneKind: .diff,
         scopeType: .pane,
         scopeID: changes.paneContentID.rawValue
       )
@@ -901,12 +907,11 @@ private final class GitRefreshCoordinatorReference {
   weak var coordinator: GitRefreshCoordinator?
 }
 
-extension ChangesPaneRuntimeDiagnostic {
+extension DiffPaneRuntimeDiagnostic {
   fileprivate var traceAttributes: [String: RuntimeTraceAttributeValue] {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "pane.id": .string(paneID),
       "repository.identity": .string(repositoryIdentity),
-      "diff.mode": .string(sourceMode.rawValue),
       "diff.generation": .number(Double(generation)),
       "operation.result": .string(result.rawValue),
     ]

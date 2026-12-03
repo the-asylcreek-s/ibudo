@@ -43,7 +43,7 @@ public enum BuiltInActions {
     gitBranchActions: GitBranchActionHandlers = .unavailable,
     remoteSyncActions: GitRemoteSyncActionHandlers = .unavailable,
     gitHubActions: GitHubActionHandlers = .unavailable,
-    changesPaneActions: ChangesPaneActionHandlers = .unavailable,
+    diffPaneActions: DiffPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
@@ -66,7 +66,7 @@ public enum BuiltInActions {
       gitBranchActions: gitBranchActions,
       remoteSyncActions: remoteSyncActions,
       gitHubActions: gitHubActions,
-      changesPaneActions: changesPaneActions,
+      diffPaneActions: diffPaneActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
@@ -102,7 +102,7 @@ public enum BuiltInActions {
     gitBranchActions: GitBranchActionHandlers,
     remoteSyncActions: GitRemoteSyncActionHandlers,
     gitHubActions: GitHubActionHandlers,
-    changesPaneActions: ChangesPaneActionHandlers,
+    diffPaneActions: DiffPaneActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
@@ -132,7 +132,7 @@ public enum BuiltInActions {
       + gitDescriptors(actions: gitActions, branchActions: gitBranchActions)
       + gitRemoteSyncDescriptors(actions: remoteSyncActions)
       + gitHubDescriptors(actions: gitHubActions)
-      + changesPaneDescriptors(actions: changesPaneActions)
+      + diffPaneDescriptors(actions: diffPaneActions)
   }
 
   static func descriptor(

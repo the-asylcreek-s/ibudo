@@ -425,29 +425,29 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertEqual(resolved.repositoryID.endpoint, .ssh(launch))
     XCTAssertEqual(
       viewer.actionDispatcher.dispatch(
-        .init(id: "git.open_changes", payload: ["path": .string("a.txt")]),
+        .init(id: "git.open_diff_pane", payload: ["path": .string("a.txt")]),
         context: graph.actionContext()),
-      .succeeded(.init(actionID: "git.open_changes")))
+      .succeeded(.init(actionID: "git.open_diff_pane")))
     let changes = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
+        $0.kind == .diff
       })
-    _ = git.renderChanges(
+    _ = git.renderDiff(
       .init(
         workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-        kind: .changes, paneContent: changes, isKeyboardFocused: true))
+        kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles {
-      git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil
+      git.diff.diffDocument(for: changes.id)?.files.first?.hunks != nil
     }
-    let document = try XCTUnwrap(git.diff.changesDocument(for: changes.id))
+    let document = try XCTUnwrap(git.diff.diffDocument(for: changes.id))
     XCTAssertTrue(
       String(decoding: try JSONEncoder().encode(document), as: UTF8.self).contains(
         "only-on-remote-owner"))
 
     await ssh.allowCapturedFileReads(root: "/repo")
     let repo = try XCTUnwrap(git.store.model(for: tab)?.state.resolvedContext)
-    let changesIdentity = try XCTUnwrap(git.diff.changesNativeActionIdentity(for: changes.id))
-    let native = try XCTUnwrap(git.diff.nativeChangesSupport(identity: changesIdentity))
+    let changesIdentity = try XCTUnwrap(git.diff.diffNativeActionIdentity(for: changes.id))
+    let native = try XCTUnwrap(git.diff.nativeDiffSupport(identity: changesIdentity))
     XCTAssertNil(native.provider.performFileAction(native.context, "a.txt", .openPreview))
     let preview = try XCTUnwrap(
       graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview })
@@ -524,11 +524,11 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(graph.composerCommentSourceIsAvailable(comment, tabID: tabID))
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
     let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
-    _ = git.renderChanges(.init(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: changes, isKeyboardFocused: true))
-    try await waitForFiles { git.diff.changesDocument(for: changes.id)?.files.first?.hunks != nil }
+      kind: .diff, paneContent: changes, isKeyboardFocused: true))
+    try await waitForFiles { git.diff.diffDocument(for: changes.id)?.files.first?.hunks != nil }
     let bundle = try XCTUnwrap(git.store.executionRuntime?.capturedBundle(for: changes.id))
     XCTAssertEqual(bundle.repositoryID, repo.repositoryID)
     XCTAssertTrue(comment.matchesLiveRemoteTarget(bundle.receipt?.terminalTarget))
@@ -599,12 +599,12 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertTrue(runtime.composerCommentSourceIsAvailable(comment, tabID: tab))
     XCTAssertEqual(openWorkspaceTabComposerSourceComment(
       tabID: tab, commentID: comment.id, runtime: runtime, projection: nil), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .changes })
+    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
     _ = runtime.diffRuntimeCoordinator.paneContentRenderer { _ in true }(.init(
       workspaceTabID: tab, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+      kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitForFiles {
-      runtime.diffRuntimeCoordinator.changesDocument(for: changes.id)?.files.first?.hunks != nil
+      runtime.diffRuntimeCoordinator.diffDocument(for: changes.id)?.files.first?.hunks != nil
     }
     let bundle = try XCTUnwrap(execution.capturedBundle(for: changes.id))
     XCTAssertEqual(bundle.repositoryID, repo.repositoryID)

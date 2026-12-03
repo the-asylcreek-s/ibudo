@@ -145,6 +145,40 @@ struct ComposerDiffSelectionSwiftPMTests {
     #expect(try comment.updatingCommentText("updated").diffProvenance == comment.diffProvenance)
   }
 
+  @Test(arguments: ["git-changes:working_tree", "git-changes:staged", "git-changes:uncommitted"])
+  func legacyScopeProvenanceDecodesAsUncommittedKeepingLane(legacyKey: String) throws {
+    let provenance = ComposerDiffProvenance(
+      sourceKey: legacyKey, anchor: range(.old), selectedTextDigest: "digest", lane: .staged)
+    var object = try #require(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(provenance)) as? [String: Any])
+    object.removeValue(forKey: "contextLines")
+
+    let decoded = try JSONDecoder().decode(
+      ComposerDiffProvenance.self, from: JSONSerialization.data(withJSONObject: object))
+
+    #expect(decoded.sourceKey == CapturedDiffSource.uncommittedDocumentSourceKey)
+    #expect(decoded.lane == .staged)
+    #expect(decoded.anchor == provenance.anchor)
+    #expect(decoded.contextLines == 3)
+  }
+
+  @Test func diffContextEncodesUnderItsNameAndDecodesFromThePreRenameKey() throws {
+    let context = DiffPaneContext(repoRoot: "/repo", repositoryID: GitRepositoryID(root: "/repo"),
+      sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "pane")
+    let provenance = ComposerDiffProvenance(
+      sourceKey: "local", anchor: range(.old), selectedTextDigest: "digest", diffContext: context)
+    var object = try #require(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(provenance)) as? [String: Any])
+    #expect(object["changesContext"] == nil)
+    object["changesContext"] = object.removeValue(forKey: "diffContext")
+    #expect(object["changesContext"] != nil)
+
+    let decoded = try JSONDecoder().decode(
+      ComposerDiffProvenance.self, from: JSONSerialization.data(withJSONObject: object))
+
+    #expect(decoded == provenance)
+  }
+
   @Test func remoteProjectionKeepsAuthorityAndHistoricalPaths() throws {
     let launch = SSHPaneLaunchIdentity.testProfile(address: "remote")
     let repository = GitRepositoryID(root: "/repo", endpoint: .ssh(launch))
@@ -160,7 +194,7 @@ struct ComposerDiffSelectionSwiftPMTests {
       lineRange: selection.lineRange, selectedText: selection.selectedText, commentText: "Review",
       diffSide: .old, diffProvenance: ComposerDiffProvenance(sourceKey: "local",
         anchor: range(.old), selectedTextDigest: selection.selectedTextDigest,
-        changesContext: ChangesPaneContext(repoRoot: "/repo", repositoryID: repository,
+        diffContext: DiffPaneContext(repoRoot: "/repo", repositoryID: repository,
           sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh-a",
           selectedFile: "New.swift")), remoteTarget: target)
     #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",

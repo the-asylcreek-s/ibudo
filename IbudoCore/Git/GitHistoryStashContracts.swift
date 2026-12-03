@@ -1,18 +1,25 @@
 import Foundation
 
 public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
-  case workingTree(ChangesPaneDiffMode)
+  public static let uncommittedDocumentSourceKey = "git-diff:uncommitted"
+
+  /// Staged and unstaged working-tree changes, shown together per path.
+  case uncommitted
   case commit(objectID: GitObjectID)
   case stash(ref: String, objectID: GitObjectID)
+  /// The branch diff: `base` against the merge base with `against` (IBD-360).
+  case branch(GitBranchScopeRefs)
 
   public func hasSameStableIdentity(as other: Self) -> Bool {
     switch (self, other) {
-    case (.workingTree, .workingTree):
+    case (.uncommitted, .uncommitted):
       true
     case (.commit(let objectID), .commit(let otherObjectID)):
       objectID == otherObjectID
     case (.stash(_, let objectID), .stash(_, let otherObjectID)):
       objectID == otherObjectID
+    case (.branch(let refs), .branch(let otherRefs)):
+      refs == otherRefs
     default:
       false
     }
@@ -20,49 +27,53 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
 
   public var requiredRefreshSlices: Set<GitRepositoryRefreshSlice> {
     switch self {
-    case .workingTree:
+    case .uncommitted:
       [.workingTree]
     case .commit:
       [.history]
     case .stash:
       [.stash]
+    // A branch pane reads everything itself, on load, ref change and manual refresh.
+    case .branch:
+      []
     }
   }
 
   public var acquisitionIdentity: CapturedDiffSourceIdentity {
     switch self {
-    case .workingTree(let mode):
-      .workingTree(mode)
+    case .uncommitted:
+      .uncommitted
     case .commit(let objectID):
       .commit(objectID: objectID)
     case .stash(_, let objectID):
       .stash(objectID: objectID)
+    case .branch(let refs):
+      .branch(refs)
     }
-  }
-
-  func replacingWorkingTreeMode(_ mode: ChangesPaneDiffMode) -> Self {
-    guard case .workingTree = self else { return self }
-    return .workingTree(mode)
   }
 
   private enum CodingKeys: String, CodingKey {
     case kind
-    case mode
     case objectID
     case ref
+    case base
+    case against
   }
 
   private enum Kind: String, Codable {
-    case workingTree = "working_tree"
+    case uncommitted
+    // Written before IBD-357 together with an unstaged/staged `mode`; both read as uncommitted.
+    case legacyWorkingTree = "working_tree"
     case commit
     case stash
+    case branch
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     switch try container.decode(Kind.self, forKey: .kind) {
-    case .workingTree:
-      self = .workingTree(try container.decode(ChangesPaneDiffMode.self, forKey: .mode))
+    case .uncommitted, .legacyWorkingTree:
+      self = .uncommitted
     case .commit:
       self = .commit(objectID: try container.decode(GitObjectID.self, forKey: .objectID))
     case .stash:
@@ -70,15 +81,19 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
         ref: try container.decode(String.self, forKey: .ref),
         objectID: try container.decode(GitObjectID.self, forKey: .objectID)
       )
+    case .branch:
+      self = .branch(
+        GitBranchScopeRefs(
+          base: try container.decodeIfPresent(String.self, forKey: .base),
+          against: try container.decodeIfPresent(String.self, forKey: .against)))
     }
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     switch self {
-    case .workingTree(let mode):
-      try container.encode(Kind.workingTree, forKey: .kind)
-      try container.encode(mode, forKey: .mode)
+    case .uncommitted:
+      try container.encode(Kind.uncommitted, forKey: .kind)
     case .commit(let objectID):
       try container.encode(Kind.commit, forKey: .kind)
       try container.encode(objectID, forKey: .objectID)
@@ -86,14 +101,41 @@ public enum CapturedDiffSource: Sendable, Codable, Equatable, Hashable {
       try container.encode(Kind.stash, forKey: .kind)
       try container.encode(ref, forKey: .ref)
       try container.encode(objectID, forKey: .objectID)
+    case .branch(let refs):
+      try container.encode(Kind.branch, forKey: .kind)
+      try container.encodeIfPresent(refs.base, forKey: .base)
+      try container.encodeIfPresent(refs.against, forKey: .against)
     }
   }
 }
 
+/// The two sides of a branch diff, as full ref names (`refs/heads/x`, `refs/remotes/origin/x`).
+public struct GitBranchScopeRefs: Sendable, Codable, Equatable, Hashable {
+  /// Nil is the checkout: the current branch, or HEAD when detached. Includes uncommitted work.
+  public var base: String?
+  /// Nil is Automatic: the repository's default branch, resolved on every read.
+  public var against: String?
+
+  public init(base: String? = nil, against: String? = nil) {
+    self.base = base
+    self.against = against
+  }
+}
+
 public enum CapturedDiffSourceIdentity: Sendable, Equatable, Hashable {
-  case workingTree(ChangesPaneDiffMode)
+  case uncommitted
   case commit(objectID: GitObjectID)
   case stash(objectID: GitObjectID)
+  case branch(GitBranchScopeRefs)
+
+  public var diagnosticName: String {
+    switch self {
+    case .uncommitted: "uncommitted"
+    case .commit: "commit"
+    case .stash: "stash"
+    case .branch: "branch"
+    }
+  }
 }
 
 public struct GitHistoryPresentationID: Sendable, Codable, Equatable, Hashable {

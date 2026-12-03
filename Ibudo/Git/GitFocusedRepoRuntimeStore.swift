@@ -15,12 +15,14 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored var openSidebarFilePreview:
     (@MainActor (GitFocusedRepoContext, String) -> String?)?
   @ObservationIgnored var sidebarCommentOwner:
-    ((GitFocusedRepoContext) -> ChangesPaneCommentOwner?)?
+    ((GitFocusedRepoContext) -> DiffPaneCommentOwner?)?
   @ObservationIgnored var didUpdateResolvedContext: ((GitFocusedRepoContext) -> Void)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var conflictSession = GitConflictSessionState()
   var allowsViewerFiles = true
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
+  /// Per-tab sidebar scope; transient, see `sidebarDiffScope(for:)`.
+  var sidebarDiffScopes: [WorkspaceTabID: (repositoryID: GitRepositoryID, source: CapturedDiffSource)] = [:]
   var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   var stashMutationOwnership = GitStashMutationOwnership()
   var stashMutationModelOwners: [GitOperationID: Set<WorkspaceTabID>] = [:]
@@ -252,9 +254,11 @@ final class GitFocusedRepoRuntimeStore {
     else {
       return []
     }
+    // History backs the Changes scope menu's Commits list. It is a materialized slice, so it
+    // reloads on HEAD and ref changes, not on working-tree edits.
     return model.selectedPanelTab == .history
       ? Set(GitRepositoryRefreshSlice.allCases)
-      : [.branch, .workingTree]
+      : [.branch, .workingTree, .history]
   }
 
   func refreshFocusedRepo(context: ActionContextSnapshot) -> GitActionResult {
@@ -432,7 +436,7 @@ final class GitFocusedRepoRuntimeStore {
       }
       let evidence = GitStashMutationEvidence(
         requestID: request.requestID,
-        sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: UUID().uuidString),
+        sourceFingerprint: DiffPaneRuntimeDiagnostic.repositoryIdentity(for: UUID().uuidString),
         presentationGeneration: nil,
         originatingReceipt: originatingReceipt,
         startedAt: .now
@@ -522,7 +526,7 @@ final class GitFocusedRepoRuntimeStore {
       }
       let evidence = GitStashMutationEvidence(
         requestID: request.requestID,
-        sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
+        sourceFingerprint: DiffPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
         presentationGeneration: target.presentationGeneration,
         originatingReceipt: originatingReceipt,
         startedAt: .now,
@@ -650,7 +654,7 @@ final class GitFocusedRepoRuntimeStore {
   ) -> GitActionResult {
     let span = traceRecorder?.startSpan(
       name: "git.panel.select_tab", category: .action,
-      attributes: ["panel.tab": .string(tab == .history ? "history" : "changes")])
+      attributes: ["panel.tab": .string(tab == .history ? "history" : "diff")])
     let result = withCurrentModel(context: context) { $0.selectPanelTab(tab) }
     span?.finish(status: result == .succeeded ? .succeeded : .failed)
     return result

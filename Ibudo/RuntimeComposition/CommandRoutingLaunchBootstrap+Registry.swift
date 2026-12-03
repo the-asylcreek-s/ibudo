@@ -105,7 +105,7 @@ extension CommandRoutingLaunchBootstrap {
         gitBranchActions: makeGitBranchActions(),
         remoteSyncActions: makeGitRemoteSyncActions(),
         gitHubActions: makeGitHubActions(),
-        changesPaneActions: makeChangesPaneActions(),
+        diffPaneActions: makeDiffPaneActions(),
         sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
         snippetActions: dependencies.earlyHandlers.snippetActions
       )
@@ -384,9 +384,9 @@ extension CommandRoutingLaunchBootstrap {
       let reference = foundation.runtimeReference
       return .make(
         store: { reference.runtime?.gitFocusedRepoRuntimeStore },
-        openChanges: { context, target in
-          reference.runtime?.openChangesPaneFromFocusedGitContext(
-            actionContext: context, selectedFile: target.path, diffMode: target.diffMode)
+        openDiffPane: { context, target in
+          reference.runtime?.openDiffPaneFromFocusedGitContext(
+            actionContext: context, selectedFile: target.path)
             ?? .unavailable(GitActionHandlers.unavailableRuntime())
         },
         openNativeDiff: { context, targetID, stash in
@@ -413,20 +413,20 @@ extension CommandRoutingLaunchBootstrap {
       }
     }
 
-    private func makeChangesPaneActions() -> ChangesPaneActionHandlers {
+    private func makeDiffPaneActions() -> DiffPaneActionHandlers {
       let runtimeReference = foundation.runtimeReference
-      return ChangesPaneActionHandlers(
+      return DiffPaneActionHandlers(
         availability: { paneID, kind in
           guard let runtime = runtimeReference.runtime else {
-            return .unavailable(ChangesPaneActionHandlers.missingRuntime())
+            return .unavailable(DiffPaneActionHandlers.missingRuntime())
           }
-          return runtime.changesPaneActionAvailability(kind, paneID: paneID)
+          return runtime.diffPaneActionAvailability(kind, paneID: paneID)
         },
         dispatch: { paneID, action in
           guard let runtime = runtimeReference.runtime else {
-            return .unavailable(ChangesPaneActionHandlers.missingRuntime())
+            return .unavailable(DiffPaneActionHandlers.missingRuntime())
           }
-          return runtime.dispatchChangesPaneAction(action, paneID: paneID)
+          return runtime.dispatchDiffPaneAction(action, paneID: paneID)
         })
     }
 
@@ -758,8 +758,8 @@ extension CommandRoutingLaunchBootstrap {
       fileTreeActions: graph.files.tree.actions(),
       gitActions: .make(
         store: { [weak graph] in graph?.git?.store },
-        openChanges: { [weak graph] context, target in
-          graph?.git?.openChanges(context, target: target)
+        openDiffPane: { [weak graph] context, target in
+          graph?.git?.openDiffPane(context, target: target)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         },
         openNativeDiff: { [weak graph] context, targetID, stash in
@@ -778,13 +778,13 @@ extension CommandRoutingLaunchBootstrap {
         else { return nil }
         return graph.git?.github?.coordinator(for: id)
       },
-      changesPaneActions: ChangesPaneActionHandlers(
+      diffPaneActions: DiffPaneActionHandlers(
         availability: { [weak graph] paneID, kind in
-          graph?.git?.diff.changesPaneActionAvailability(kind, for: paneID)
+          graph?.git?.diff.diffPaneActionAvailability(kind, for: paneID)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         },
         dispatch: { [weak graph] paneID, action in
-          graph?.git?.diff.dispatchChangesPaneAction(action, for: paneID)
+          graph?.git?.diff.dispatchDiffPaneAction(action, for: paneID)
             ?? .unavailable(ForwardedWorkspaceGraph.gitUnavailable)
         }),
       snippetActions: graph.panels.snippetActions())

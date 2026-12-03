@@ -88,16 +88,16 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     authority.target = target
     let repository = GitRepositoryID(root: "/project", endpoint: .ssh(.testProfile(address: "remote")))
     let store = WorkspaceTabStore()
-    let factory = ChangesPaneRuntimeSessionFactory()
+    let factory = DiffPaneRuntimeSessionFactory()
     let handle = DiffRendererRuntimeHandle(paneID: "changes", sessionFactory: factory)
-    let context = ChangesPaneContext(repoRoot: "/project", repositoryID: repository,
+    let context = DiffPaneContext(repoRoot: "/project", repositoryID: repository,
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: store.selectedTabID,
       sourcePaneContentID: "ssh", selectedFile: "file.swift")
-    let model = ChangesPaneRuntimeModel(paneContentID: "changes", capturedContext: context, handle: handle,
-      dependencies: ChangesPaneRuntimeDependencies(commentTarget: { authority.target },
+    let model = DiffPaneRuntimeModel(paneContentID: "changes", capturedContext: context, handle: handle,
+      dependencies: DiffPaneRuntimeDependencies(commentTarget: { authority.target },
         commentSourceIsCurrent: { authority.current }, refreshStatus: { _, _ in throw TestError.unused },
         acquireDiff: { _ in throw TestError.unused }, mutateFile: { _, _, _ in throw TestError.unused }))
-    model.commentOwner = { ChangesPaneCommentOwner(store: store, tabID: store.selectedTabID) }
+    model.commentOwner = { DiffPaneCommentOwner(store: store, tabID: store.selectedTabID) }
     model.presentationState = .ready
     model.presentedRequestID = .init("request")
     model.lastSafeDocument = document()
@@ -134,15 +134,15 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
       let repository = GitRepositoryID(root: "/project", endpoint: .ssh(launch))
       let workspace = WorkspaceStore()
       let store = workspace.selectedTabStore
-      let factory = ChangesPaneRuntimeSessionFactory()
-      let context = ChangesPaneContext(repoRoot: "/project", repositoryID: repository,
+      let factory = DiffPaneRuntimeSessionFactory()
+      let context = DiffPaneContext(repoRoot: "/project", repositoryID: repository,
         sourceWorkspaceID: workspace.selectedWorkspaceID, sourceWorkspaceTabID: store.selectedTabID,
         sourcePaneContentID: "ssh", selectedFile: "file.swift", capturedSource: source)
-      guard case .created(let paneID) = store.createOrFocusChangesPane(context: context) else {
+      guard case .created(let paneID) = store.createOrFocusDiffPane(context: context) else {
         return XCTFail("Changes creation failed")
       }
       let template = document()
-      let dependencies = ChangesPaneRuntimeDependencies(commentTarget: { target },
+      let dependencies = DiffPaneRuntimeDependencies(commentTarget: { target },
         commentSourceIsCurrent: { authority.current }, refreshStatus: { _, _ in throw TestError.unused },
         acquireDiff: { _ in throw TestError.unused }, acquireCapturedDiff: { request in
           await MainActor.run { authority.acquisitions += 1 }
@@ -161,7 +161,7 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
       let coordinator = DiffRuntimeCoordinator(workspaceStore: workspace,
         runtimeStore: DiffRendererRuntimeStore { id in
           DiffRendererRuntimeHandle(paneID: id, sessionFactory: factory)
-        }, documentProviderFactory: nil, changesRuntimeDependencies: dependencies)
+        }, documentProviderFactory: nil, diffPaneRuntimeDependencies: dependencies)
       let range = DiffSelectionAnchor(start: .init(fileID: "file", lineID: "line", side: .new, offset: 0),
         end: .init(fileID: "file", lineID: "line", side: .new, offset: 4))
       let selection = try XCTUnwrap(ComposerDiffSelection.resolve(range, in: template,
@@ -169,34 +169,34 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
       let comment = try ComposerSourceComment(id: .init("saved"), location: selection.location,
         lineRange: selection.lineRange, selectedText: selection.selectedText, commentText: "Saved",
         diffSide: .new, diffProvenance: .init(sourceKey: template.sourceKey, anchor: range,
-          selectedTextDigest: selection.selectedTextDigest, changesContext: context), remoteTarget: target)
+          selectedTextDigest: selection.selectedTextDigest, diffContext: context), remoteTarget: target)
       _ = store.addComposerSourceComment(comment, for: store.selectedTabID)
       let pane = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.id == paneID })
       _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(.init(
         workspaceTabID: store.selectedTabID, paneContentID: paneID, displayIndex: 1,
-        title: "Changes", kind: .changes, paneContent: pane, isKeyboardFocused: true))
+        title: "Changes", kind: .diff, paneContent: pane, isKeyboardFocused: true))
       try await waitUntil {
-        coordinator.changesPresentationState(for: paneID) == .ready
-          && factory.sessions.first?.changesPaneUpdates.last?.capabilities.commentChip == true
+        coordinator.diffPanePresentationState(for: paneID) == .ready
+          && factory.sessions.first?.diffPaneUpdates.last?.capabilities.commentChip == true
       }
       let session = try XCTUnwrap(factory.sessions.first)
-      XCTAssertEqual(session.renderedDocuments.last?.changesPane?.comments.count, 1)
-      let updateCount = session.changesPaneUpdates.count
+      XCTAssertEqual(session.renderedDocuments.last?.diffPane?.comments.count, 1)
+      let updateCount = session.diffPaneUpdates.count
       coordinator.reconcileCommentSources()
       for _ in 0..<10 { await Task.yield() }
-      XCTAssertEqual(session.changesPaneUpdates.count, updateCount)
+      XCTAssertEqual(session.diffPaneUpdates.count, updateCount)
       authority.current = false
       coordinator.scheduleReconcile()
-      try await waitUntil { session.changesPaneUpdates.count > updateCount }
-      let published = try XCTUnwrap(session.changesPaneUpdates.last)
+      try await waitUntil { session.diffPaneUpdates.count > updateCount }
+      let published = try XCTUnwrap(session.diffPaneUpdates.last)
       XCTAssertFalse(published.capabilities.commentChip)
-      XCTAssertTrue(published.changesPane?.comments.isEmpty == true)
+      XCTAssertTrue(published.diffPane?.comments.isEmpty == true)
       XCTAssertEqual(store.selectedTabComposerState?.composerDraft.sourceComments, [comment])
       XCTAssertEqual(authority.acquisitions, 1)
-      let count = session.changesPaneUpdates.count
+      let count = session.diffPaneUpdates.count
       coordinator.reconcileCommentSources()
       for _ in 0..<10 { await Task.yield() }
-      XCTAssertEqual(session.changesPaneUpdates.count, count)
+      XCTAssertEqual(session.diffPaneUpdates.count, count)
       await coordinator.releaseAll()
     }
   }
@@ -205,12 +205,12 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     let authority = Authority()
     authority.target = target(pane: "replacement-ssh")
     let repository = GitRepositoryID(root: "/project", endpoint: .ssh(.testProfile(address: "remote")))
-    let context = ChangesPaneContext(repoRoot: repository.root, repositoryID: repository,
+    let context = DiffPaneContext(repoRoot: repository.root, repositoryID: repository,
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "original-ssh", selectedFile: "file.swift")
-    let model = ChangesPaneRuntimeModel(paneContentID: "changes", capturedContext: context,
-      handle: DiffRendererRuntimeHandle(paneID: "changes", sessionFactory: ChangesPaneRuntimeSessionFactory()),
-      dependencies: ChangesPaneRuntimeDependencies(commentTarget: { authority.target },
+    let model = DiffPaneRuntimeModel(paneContentID: "changes", capturedContext: context,
+      handle: DiffRendererRuntimeHandle(paneID: "changes", sessionFactory: DiffPaneRuntimeSessionFactory()),
+      dependencies: DiffPaneRuntimeDependencies(commentTarget: { authority.target },
         commentSourceIsCurrent: { authority.current }, refreshStatus: { _, _ in throw TestError.unused },
         acquireDiff: { _ in throw TestError.unused }, mutateFile: { _, _, _ in throw TestError.unused }))
     defer { model.cancel() }
@@ -219,11 +219,11 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     model.requestID = .init("request")
     model.presentedRequestID = .init("request")
     model.lastSafeDocument = document()
-    model.baseSnapshot = GitChangesDiffSnapshot(repoRoot: repository.root, repositoryID: repository,
-      sourceMode: .workingTree, requestID: .init("request"), statusIdentity: .init("request"),
+    model.baseSnapshot = GitWorkingTreeDiffSnapshot(repoRoot: repository.root, repositoryID: repository,
+      requestID: .init("request"), statusIdentity: .init("request"),
       classification: .complete, document: document(), fileActionsByID: [:])
     let identity = DiffRendererIdentity(requestID: "request", paneID: "changes", documentID: "doc", generation: 1)
-    var previews: [(ChangesPaneContext, PaneContentID, String)] = []
+    var previews: [(DiffPaneContext, PaneContentID, String)] = []
     let support = try XCTUnwrap(model.nativeSupport(identity: identity) { captured, source, path in
       previews.append((captured, source, path))
       return nil

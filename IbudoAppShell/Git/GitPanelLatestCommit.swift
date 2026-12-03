@@ -24,7 +24,7 @@ struct GitPanelLatestCommit: View {
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(AppChromeStyle.tertiaryText)
     .accessibilityLabel("Last commit: \(commit.subject)")
-    .accessibilityHint("Open commit diff in a Changes pane")
+    .accessibilityHint("Open commit in a Diff pane")
     .accessibilityIdentifier("git-latest-commit")
     .onHover { hovering in
       isFooterHovered = hovering

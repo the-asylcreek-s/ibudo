@@ -8,9 +8,9 @@ Status: agreed.
 - Do not use libgit2 initially.
 - Git sidebar follows the nearest Git repo from the focused local or managed SSH terminal cwd.
 - When the focused local terminal cwd is inside a repo subdirectory, the Git panel resolves to the repo root and operates on the whole repository.
-- Changes panes capture the repo root they were created for and do not retarget when focus changes.
-- Changes panes, including captured commit and stash diffs, use native AppKit text and SwiftUI controls through `DiffRendererRuntimeSession`.
-- The pane shares the Git sidebar Changes view's toolbars, file headers, tree, context expansion, hunk actions and comment popover. History, branch/network controls and the commit box stay outside the pane.
+- Diff panes capture the repo root they were created for and do not retarget when focus changes.
+- Diff panes, including captured commit and stash diffs, use native AppKit text and SwiftUI controls through `DiffRendererRuntimeSession`.
+- The pane shares the Git sidebar Diff view's toolbars, file headers, tree, context expansion, hunk actions and comment popover. History, branch/network controls and the commit box stay outside the pane.
 - Pane actions bind to the captured repository and managed execution target, not the sidebar's currently focused terminal. Captured comparisons are read-only; Finder and external application actions require a local repository.
 - PR review panes are not part of the agreed Ibudo shape.
 - GitHub PR list/create/open actions belong in the Git sidebar/panel model, not a PR review pane.
@@ -36,7 +36,7 @@ Surface ownership:
 | Surface | Scope | Behavior |
 | --- | --- | --- |
 | Git sidebar panel | Focused local terminal repo | Compact daily Git control center |
-| Changes pane | Captured repo root | Spacious diff/staging surface with its own selected file/diff mode |
+| Diff pane | Captured repo root | Spacious diff/staging surface with its own selected file/diff mode |
 | Diff viewer | Given repo/source/file | Native pane host and text views with lazy loading and comments |
 | Branch picker | Current Git panel repo | Fast switch/create branch flow |
 | Commit/history/stash pickers | Current Git panel repo | Modal/picker flows, not permanent panes |
@@ -49,7 +49,7 @@ Git sidebar panel structure:
 | --- | --- |
 | Header | repo name/root, current branch, refresh/fetch, overflow menu |
 | Sync | ahead/behind, fetch, pull, push, publish branch |
-| Changes | staged, unstaged, untracked, counts, stage all/unstage all, open Changes pane |
+| Diff tab | staged, unstaged, untracked, counts, stage all/unstage all, open Diff pane |
 | Commit | message box, commit staged, commit all tracked |
 | History | recent commits preview, open commit diff |
 | Stashes | stash count, view/apply/pop/drop |
@@ -61,7 +61,7 @@ Git operation model:
 | --- | --- | --- |
 | Status/changed files | `GitRepositoryModel` | Parse structured CLI output, prefer porcelain/null-delimited formats |
 | Stage/unstage file | `GitOperationQueue` | Refresh affected status and diff state after completion |
-| Stage/unstage hunk | `GitOperationQueue` | Day one in the Changes pane with stale-state checks |
+| Stage/unstage hunk | `GitOperationQueue` | Day one in the Diff pane with stale-state checks |
 | Stage/unstage line/range | `GitOperationQueue` | Deferred |
 | Discard/restore | `GitOperationQueue` | Require destructive confirmation in UI/action layer |
 | Commit/amend | `GitOperationQueue` | Commit exactly what is staged; run through Git CLI so hooks/config/user identity apply |
@@ -94,7 +94,7 @@ Changes buckets:
 - Untracked files are not mixed into `Unstaged`.
 - Untracked destructive actions use trash/delete semantics, not restore semantics.
 - Sidebar supports file-level staging.
-- Changes pane supports file-level and hunk-level staging.
+- Diff pane supports file-level and hunk-level staging.
 - Line-level staging is deferred.
 - File checkboxes can be tri-state: checked is staged, unchecked is unstaged, mixed is partially staged or both staged and unstaged.
 
@@ -269,7 +269,7 @@ History behavior:
 | Reset/revert/cherry-pick | no, command palette later |
 | Git graph | no, deferred |
 
-- File history is reachable from file tree, Git panel rows, Changes pane rows, and command palette.
+- File history is reachable from file tree, Git panel rows, Diff pane rows, and command palette.
 
 Git panel layout behavior:
 
@@ -285,18 +285,18 @@ Git panel layout behavior:
 | Mini diff preview | Not shown in Git sidebar |
 
 - Git sidebar stays operational.
-- Diff detail belongs in the Changes pane.
+- Diff detail belongs in the Diff pane.
 
 Selection and cross-surface behavior:
 
 | Action | Behavior |
 | --- | --- |
 | Click changed file row | Select row |
-| Enter/double click changed file row | Open/focus Changes pane at file |
+| Enter/double click changed file row | Open/focus Diff pane at file |
 | Stage checkbox | Stage/unstage without opening diff |
-| Open Changes Pane button | Opens captured repo Changes pane |
-| Existing Changes pane for repo | Focus it and preserve current mode unless action targets a file |
-| Git panel retargets repo | Existing Changes panes do not retarget |
+| Open Diff Pane button | Opens captured repo Diff pane |
+| Existing Diff pane for repo | Focus it and preserve current mode unless action targets a file |
+| Git panel retargets repo | Existing Diff panes do not retarget |
 | Comment chip from diff | Composer-owned and cleared on send |
 
 Diff model:
@@ -322,7 +322,7 @@ DiffHunk
   lines[]
 ```
 
-Changes pane diff modes:
+Diff pane diff modes:
 
 | Mode | Purpose |
 | --- | --- |
@@ -332,9 +332,9 @@ Changes pane diff modes:
 
 Diff display style:
 
-- The current Changes pane contract is unified diff display.
+- The current Diff pane contract is unified diff display.
 
-Changes pane source model:
+Diff pane source model:
 
 | Diff source | Day one |
 | --- | --- |
@@ -347,7 +347,7 @@ Changes pane source model:
 | Branch/range diff | no |
 | PR diff | no |
 
-Changes pane structure:
+Diff pane structure:
 
 | Region | Purpose |
 | --- | --- |
@@ -392,7 +392,7 @@ Stale diff and patch safety:
 
 - Hunk operations apply patches and must not run against stale diff state.
 
-Changes pane actions:
+Diff pane actions:
 
 | Action | Binding shape |
 | --- | --- |
@@ -420,7 +420,7 @@ Diff rendering implementation:
 | Large diff fallback | Metadata plus `Load full diff` when renderable; raw patch fallback if parse fails |
 | Patch application | Use `git apply --cached` and reverse patches for hunk stage/unstage/discard |
 
-- Production Changes panes use `NativeChangesPaneSessionFactory`. WebKit remains available for explicit legacy renderer tests.
+- Production Diff panes use `NativeDiffPaneSessionFactory`. WebKit remains available for explicit legacy renderer tests.
 - The renderer receives typed payloads from native services and emits selection/action intents back to native.
 - Native services remain authoritative for Git state, patch freshness, staging, unstaging, discard, comment chip ownership, command routing, and pane lifecycle.
 - The renderer supports incremental file replacement, stable file identity, native selection restoration and lifecycle cleanup.
@@ -475,7 +475,7 @@ Comment chip behavior in diffs:
 | Stale anchor | Keep comment editable/deletable and mark stale |
 | Send composer | Serialize comments section and clear chips |
 | Discard composer | Clear chips |
-| Close Changes pane | Preserve chips because composer owns them |
+| Close Diff pane | Preserve chips because composer owns them |
 
 CLI behavior:
 

@@ -20,7 +20,7 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
   func testRestoredChangesCanBindAfterSSHBecomesAvailableAndRecordsOnlyOneRecovery() async throws {
     let fixture = try RecoveryFixture()
     fixture.live = []
-    let context = fixture.changesContext
+    let context = fixture.diffContext
     XCTAssertNil(fixture.runtime.bindCapturedSource(for: context, paneID: "changes"))
     let unavailable = await fixture.runtime.resolveCapturedBundle(for: "changes")
     XCTAssertNil(unavailable)
@@ -54,7 +54,7 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
     _ = try await fixture.capture()
     fixture.live = [fixture.context(pane: "replacement", cwd: "/unrelated")]
     let recovered = await fixture.runtime.resolveCapturedBundle(for: "changes")
-    XCTAssertEqual(recovered?.repositoryID, fixture.changesContext.repositoryID)
+    XCTAssertEqual(recovered?.repositoryID, fixture.diffContext.repositoryID)
     let cwd = await fixture.transport.lastDiscoveryCWD
     XCTAssertEqual(cwd, "/work/repo")
   }
@@ -80,8 +80,8 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
   func testSharedStatusFromAnotherConnectionUsesSavedRepositoryForReadsOnly() async throws {
     let fixture = try RecoveryFixture()
     let bundle = try await fixture.capture()
-    let context = fixture.changesContext
-    let deps = ChangesPaneRuntimeDependencies(
+    let context = fixture.diffContext
+    let deps = DiffPaneRuntimeDependencies(
       executionIsCurrent: { fixture.runtime.isCurrent($0) },
       operationExecution: { fixture.runtime.operationBundle(for: $0) },
       resolveExecution: { await fixture.runtime.resolveCapturedBundle(for: $0) },
@@ -93,9 +93,9 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
     let other = fixture.context(pane: "other", cwd: "/elsewhere")
     let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: fixture.endpoint,
       terminalTarget: other.contextTarget, repositoryRoot: context.repoRoot))
-    let request = GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+    let request = GitWorkingTreeDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document", generation: 1,
-      sourceMode: .workingTree, workingTree: GitWorkingTreeSnapshot(), statusIdentity: GitChangesStatusIdentity("accepted"))
+      workingTree: GitWorkingTreeSnapshot(), statusIdentity: GitWorkingTreeStatusIdentity("accepted"))
     let read = try XCTUnwrap(deps.bindRefreshExecution?(nil, receipt))
     _ = try await read.acquireDiff(request)
     fixture.runtime.bindOperation(GitOperationID("mutation"), bundle: bundle)
@@ -173,8 +173,8 @@ private final class RecoveryFixture {
       remoteCapabilitySessionID: UUID().uuidString,
       remoteCWD: RemoteLocation(authority: "recovery.invalid", path: cwd, trust: .reported), cwdSource: .sshRemote)
   }
-  var changesContext: ChangesPaneContext {
-    ChangesPaneContext(repoRoot: "/work/repo", repositoryID: GitRepositoryID(root: "/work/repo", endpoint: endpoint),
+  var diffContext: DiffPaneContext {
+    DiffPaneContext(repoRoot: "/work/repo", repositoryID: GitRepositoryID(root: "/work/repo", endpoint: endpoint),
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source")
   }
   func capture() async throws -> GitRepositoryServiceBundle {

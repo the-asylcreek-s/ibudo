@@ -22,7 +22,7 @@ final class DiffRuntimePaneModel: ObservableObject {
   @Published private(set) var hostView: NSView?
   let handle: DiffRendererRuntimeHandle
   private let request: DiffDocumentRequest
-  private let persistedRestoreState: ChangesPaneRendererRestoreState
+  private let persistedRestoreState: DiffPaneRendererRestoreState
   private var loadTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
   private var retryOperationID: UUID?
@@ -31,7 +31,7 @@ final class DiffRuntimePaneModel: ObservableObject {
   init(
     handle: DiffRendererRuntimeHandle,
     request: DiffDocumentRequest,
-    persistedRestoreState: ChangesPaneRendererRestoreState
+    persistedRestoreState: DiffPaneRendererRestoreState
   ) {
     self.handle = handle
     self.request = request
@@ -126,25 +126,27 @@ final class DiffRuntimePaneModel: ObservableObject {
 }
 
 @MainActor
-final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
+final class DiffRuntimeCoordinator: DiffPaneSharedRefreshRuntime {
   typealias DocumentProviderFactory =
-    @MainActor (ChangesPaneContext) -> any DiffDocumentProviding
+    @MainActor (DiffPaneContext) -> any DiffDocumentProviding
 
   private let workspaceStore: WorkspaceStore
   private let runtimeStore: DiffRendererRuntimeStore
   private let documentProviderFactory: DocumentProviderFactory?
-  private let changesRuntimeDependencies: ChangesPaneRuntimeDependencies?
+  private let diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies?
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry?
   private var models: [PaneContentID: DiffRuntimePaneModel] = [:]
   weak var nativeConflictStore: GitFocusedRepoRuntimeStore?
   var sshProfileDisplayName: (UUID) -> String? = { _ in nil }
-  var openNativeFilePreview: (@MainActor (PaneContentID, ChangesPaneContext, PaneContentID, String) -> String?)?
-  private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
-  private var visibleChangesPaneIDs: Set<PaneContentID> = []
-  private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
+  var openNativeFilePreview: (@MainActor (PaneContentID, DiffPaneContext, PaneContentID, String) -> String?)?
+  private var diffPaneModels: [PaneContentID: DiffPaneRuntimeModel] = [:]
+  /// The latest shared refresh of each repository an open changes pane shows; the scope menu reads it.
+  private var scopeRepositoryModels: [GitRepositoryID: GitRepositoryStoreModel] = [:]
+  private var visibleDiffPaneIDs: Set<PaneContentID> = []
+  private var pendingDiffFileActivations: [PaneContentID: [String]] = [:]
   private var pendingCommentReveals: [PaneContentID: ComposerSourceComment] = [:]
-  private var pendingCapturedUserReadIntents: [PaneContentID: CapturedChangesUserReadIntent] = [:]
+  private var pendingCapturedUserReadIntents: [PaneContentID: CapturedDiffUserReadIntent] = [:]
   private var isTerminating = false
   var sharedComments: ((WorkspaceTabID) -> SharedComposerComments?)?
   private let supportsComposerComments: Bool
@@ -154,7 +156,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     workspaceStore: WorkspaceStore,
     runtimeStore: DiffRendererRuntimeStore,
     documentProviderFactory: DocumentProviderFactory?,
-    changesRuntimeDependencies: ChangesPaneRuntimeDependencies? = nil,
+    diffPaneRuntimeDependencies: DiffPaneRuntimeDependencies? = nil,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator? = nil,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry? = nil,
     supportsComposerComments: Bool = true,
@@ -165,10 +167,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     self.workspaceStore = workspaceStore
     self.runtimeStore = runtimeStore
     self.documentProviderFactory = documentProviderFactory
-    self.changesRuntimeDependencies = changesRuntimeDependencies
+    self.diffPaneRuntimeDependencies = diffPaneRuntimeDependencies
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
-    changesRuntimeDependencies?.sharedRefreshBridge?.bind(self)
+    diffPaneRuntimeDependencies?.sharedRefreshBridge?.bind(self)
   }
 
   convenience init(
@@ -186,24 +188,24 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     claimPaneFocus: @escaping @MainActor (PaneContentID) -> Bool
   ) -> (PaneContentRenderRequest) -> AnyView {
     { [weak self] request in
-      guard let self, let context = request.paneContent.changesContext else {
+      guard let self, let context = request.paneContent.diffContext else {
         return AnyView(DiffRendererUnavailableView())
       }
       guard !self.isTerminating else { return AnyView(DiffRendererUnavailableView()) }
-      if self.documentProviderFactory == nil, self.changesRuntimeDependencies != nil {
-        let model = self.changesModel(for: request.paneContentID, context: context)
+      if self.documentProviderFactory == nil, self.diffPaneRuntimeDependencies != nil {
+        let model = self.diffPaneModel(for: request.paneContentID, context: context)
         model.handle.setPaneFocusClaim { claimPaneFocus(request.paneContentID) }
         model.handle.setVisible(request.isVisible)
-        self.setChangesPaneVisible(request.isVisible, paneID: request.paneContentID)
+        self.setDiffPaneVisible(request.isVisible, paneID: request.paneContentID)
         model.load()
         return AnyView(
-          ChangesRuntimePaneBridge(
+          DiffPaneRuntimeBridge(
             model: model,
             isVisible: request.isVisible,
             isKeyboardFocused: request.isKeyboardFocused,
             keyboardFocusRevision: request.keyboardFocusRevision,
             setRuntimeVisible: { [weak self] isVisible in
-              self?.setChangesPaneVisible(isVisible, paneID: request.paneContentID)
+              self?.setDiffPaneVisible(isVisible, paneID: request.paneContentID)
             },
             claimPaneFocus: { claimPaneFocus(request.paneContentID) }))
       }
@@ -224,13 +226,19 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
 
   func releaseRuntime(for paneID: PaneContentID) {
     models.removeValue(forKey: paneID)?.cancel()
-    changesModels.removeValue(forKey: paneID)?.cancel()
-    visibleChangesPaneIDs.remove(paneID)
-    scheduleChangesDemandReconcile()
+    diffPaneModels.removeValue(forKey: paneID)?.cancel()
+    visibleDiffPaneIDs.remove(paneID)
+    scheduleDiffDemandReconcile()
     pendingCommentReveals.removeValue(forKey: paneID)
-    pendingChangesFileActivations.removeValue(forKey: paneID)
+    pendingDiffFileActivations.removeValue(forKey: paneID)
     pendingCapturedUserReadIntents.removeValue(forKey: paneID)
+    pruneScopeRepositoryModels()
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
+  }
+
+  private func pruneScopeRepositoryModels() {
+    let shownRepositories = Set(diffPaneModels.values.map(\.context.repositoryID))
+    scopeRepositoryModels = scopeRepositoryModels.filter { shownRepositories.contains($0.key) }
   }
 
   func realizeFocus(for paneID: PaneContentID, intendedWindowID: String?) -> Bool {
@@ -252,29 +260,30 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   func releaseAll() async {
     models.values.forEach { $0.cancel() }
     models.removeAll()
-    changesModels.values.forEach { $0.cancel() }
-    changesModels.removeAll()
-    visibleChangesPaneIDs.removeAll()
-    pendingChangesFileActivations.removeAll()
+    diffPaneModels.values.forEach { $0.cancel() }
+    diffPaneModels.removeAll()
+    scopeRepositoryModels.removeAll()
+    visibleDiffPaneIDs.removeAll()
+    pendingDiffFileActivations.removeAll()
     pendingCommentReveals.removeAll()
-    await reconcileChangesDemands()
+    await reconcileDiffDemands()
     await runtimeStore.releaseAll()
   }
 
   func commitRestoreHints() async {
     let handles = models.mapValues(\.handle).merging(
-      changesModels.mapValues(\.handle), uniquingKeysWith: { current, _ in current })
+      diffPaneModels.mapValues(\.handle), uniquingKeysWith: { current, _ in current })
     for (paneID, handle) in handles {
       guard let hints = await handle.validatedRestoreHints(),
         let owner = workspaceStore.workspace(containingPaneContentID: paneID),
         let tabID = owner.workspaceTabID,
         let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
         let pane = tab.paneContents.first(where: { $0.id == paneID }),
-        let context = pane.changesContext
+        let context = pane.diffContext
       else { continue }
       var updatedPane = pane
-      updatedPane.changesContext = context.replacingRendererRestoreState(
-        ChangesPaneRendererRestoreState(values: Self.values(from: hints)))
+      updatedPane.diffContext = context.replacingRendererRestoreState(
+        DiffPaneRendererRestoreState(values: Self.values(from: hints)))
       guard
         case .replaced = owner.tabStore.replacePaneContent(
           paneID, with: updatedPane, in: tabID)
@@ -287,16 +296,16 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     guard !isTerminating else { return }
     isTerminating = true
     models.values.forEach { $0.cancel() }
-    changesModels.values.forEach { $0.cancel() }
-    visibleChangesPaneIDs.removeAll()
-    pendingChangesFileActivations.removeAll()
+    diffPaneModels.values.forEach { $0.cancel() }
+    visibleDiffPaneIDs.removeAll()
+    pendingDiffFileActivations.removeAll()
     pendingCommentReveals.removeAll()
-    scheduleChangesDemandReconcile()
+    scheduleDiffDemandReconcile()
   }
 
   func state(for paneID: PaneContentID) -> DiffRuntimePaneModel.State? {
     if let state = models[paneID]?.state { return state }
-    guard let state = changesModels[paneID]?.presentationState else { return nil }
+    guard let state = diffPaneModels[paneID]?.presentationState else { return nil }
     switch state {
     case .loading: return .loading
     case .unavailable: return .unavailable
@@ -306,31 +315,31 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   }
 
   #if DEBUG
-    func changesNativeActionIdentity(for paneID: PaneContentID) -> DiffRendererIdentity? {
-      try? changesModels[paneID]?.currentNativeActionIdentity()
+    func diffNativeActionIdentity(for paneID: PaneContentID) -> DiffRendererIdentity? {
+      try? diffPaneModels[paneID]?.currentNativeActionIdentity()
     }
 
-    func changesDocument(for paneID: PaneContentID) -> DiffDocument? {
-      changesModels[paneID]?.lastSafeDocument
+    func diffDocument(for paneID: PaneContentID) -> DiffDocument? {
+      diffPaneModels[paneID]?.lastSafeDocument
     }
   #endif
 
-  func changesPresentationState(for paneID: PaneContentID) -> ChangesPanePresentationState? {
-    changesModels[paneID]?.presentationState
+  func diffPanePresentationState(for paneID: PaneContentID) -> DiffPanePresentationState? {
+    diffPaneModels[paneID]?.presentationState
   }
-  func changesContext(for paneID: PaneContentID) -> ChangesPaneContext? {
-    changesModels[paneID]?.context
+  func diffContext(for paneID: PaneContentID) -> DiffPaneContext? {
+    diffPaneModels[paneID]?.context
   }
-  func nativeChangesConnection(paneID: String) -> (label: String, tooltip: String)? {
-    guard let context = changesModels[PaneContentID(paneID)]?.context,
-      let label = BonsplitWorkspaceTabSurface.changesConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
+  func nativeDiffConnection(paneID: String) -> (label: String, tooltip: String)? {
+    guard let context = diffPaneModels[PaneContentID(paneID)]?.context,
+      let label = BonsplitWorkspaceTabSurface.diffConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
     else { return nil }
     return (label, label + "\n" + context.repositoryID.root)
   }
 
-  func nativeChangesSupport(identity: DiffRendererIdentity) -> NativeChangesPaneSupport? {
-    changesModels[PaneContentID(identity.paneID)]?.nativeSupport(identity: identity,
-      connectionLabel: nativeChangesConnection(paneID: identity.paneID)?.label,
+  func nativeDiffSupport(identity: DiffRendererIdentity) -> NativeDiffPaneSupport? {
+    diffPaneModels[PaneContentID(identity.paneID)]?.nativeSupport(identity: identity,
+      connectionLabel: nativeDiffConnection(paneID: identity.paneID)?.label,
       conflictStore: nativeConflictStore, allowsOwnerFilePreview: openNativeFilePreview != nil
     ) { [weak self] context, sourcePaneID, path in
       guard let open = self?.openNativeFilePreview else { return "File preview is unavailable." }
@@ -338,52 +347,98 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     }
   }
 
-  func refreshChangesPane(for paneID: PaneContentID) { changesModels[paneID]?.refresh() }
+  func refreshDiffPane(for paneID: PaneContentID) { diffPaneModels[paneID]?.refresh() }
 
-  func resumeChangesAfterExecutionStartup(for sourcePaneID: PaneContentID) {
-    for model in changesModels.values where model.context.sourcePaneContentID == sourcePaneID {
+  /// The pane header's scope menu. Its counts and commits are read when the menu opens, from the
+  /// shared refreshes this pane's repository receives (or a one-shot read for a commit pane).
+  func nativeDiffScope(paneID: String) -> GitDiffScopeMenu? {
+    let paneID = PaneContentID(paneID)
+    guard !isTerminating, let context = diffPaneModels[paneID]?.context else { return nil }
+    if case .stash = context.capturedSource { return nil }
+    var menu = GitDiffScopeMenu(
+      selection: context.capturedSource,
+      // A commit pane takes no shared refreshes: without one from another pane, no count.
+      uncommittedCount: { [weak self] in
+        let changed = self?.scopeRepositoryModels[context.repositoryID]?.currentSnapshot.workingTree.changedFiles
+        return changed?.filter(\.isInUncommittedScope).count
+      },
+      commits: { [weak self] in
+        if let history = self?.diffPaneModels[paneID]?.scopeHistory { return history.commits() }
+        guard let model = self?.scopeRepositoryModels[context.repositoryID] else { return .loading }
+        return GitDiffScopeHistory(repositoryModel: model).commits()
+      },
+      select: { [weak self] source in self?.selectDiffScope(source, for: paneID) })
+    if case .branch(let refs) = context.capturedSource, let model = diffPaneModels[paneID] {
+      menu.branch = GitBranchScopeControl(
+        refs: refs, resolution: model.branchResolution, stats: nil,
+        refList: { [weak model] in await model?.branchScopeRefList() },
+        select: { [weak self] refs in self?.selectDiffScope(.branch(refs), for: paneID) },
+        compareDirectly: { [weak model] in model?.compareBranchDirectly() })
+      menu.branch?.isDirect = model.comparesBranchDirectly
+    }
+    return menu
+  }
+
+  /// Switches a pane between scopes (or a branch pane between refs) in place. The pane keeps its renderer;
+  /// its runtime model is replaced because every cached snapshot belongs to the old source.
+  @discardableResult
+  func selectDiffScope(_ source: CapturedDiffSource, for paneID: PaneContentID) -> Bool {
+    guard !isTerminating, let model = diffPaneModels[paneID] else { return false }
+    if case .stash = model.context.capturedSource { return false }
+    if case .stash = source { return false }
+    guard !model.context.capturedSource.hasSameStableIdentity(as: source) else { return true }
+    let context = model.context.replacingCapturedSource(source).replacingSelectedFile(nil)
+      .replacingRendererRestoreState(DiffPaneRendererRestoreState())
+    model.cancel()
+    diffPaneModels.removeValue(forKey: paneID)
+    let wasVisible = visibleDiffPaneIDs.remove(paneID) != nil
+    persist(context: context, for: paneID)
+    let replacement = diffPaneModel(for: paneID, context: context)
+    replacement.load()
+    if wasVisible { setDiffPaneVisible(true, paneID: paneID) }
+    scheduleDiffDemandReconcile()
+    return true
+  }
+
+  func resumeDiffAfterExecutionStartup(for sourcePaneID: PaneContentID) {
+    for model in diffPaneModels.values where model.context.sourcePaneContentID == sourcePaneID {
       model.resumeAfterExecutionStartup()
     }
   }
 
   func registerCapturedUserReadIntent(
-    _ intent: CapturedChangesUserReadIntent,
+    _ intent: CapturedDiffUserReadIntent,
     for paneID: PaneContentID
   ) {
-    guard changesModels[paneID] == nil else { return }
+    guard diffPaneModels[paneID] == nil else { return }
     pendingCapturedUserReadIntents[paneID] = intent
   }
-  func selectChangesPaneMode(_ mode: ChangesPaneDiffMode, for paneID: PaneContentID) {
-    changesModels[paneID]?.selectMode(mode)
-  }
-  func toggleChangesPaneRail(for paneID: PaneContentID) { changesModels[paneID]?.toggleFileRail() }
+  func toggleDiffPaneRail(for paneID: PaneContentID) { diffPaneModels[paneID]?.toggleFileRail() }
   func revealComposerComment(_ comment: ComposerSourceComment, for paneID: PaneContentID) {
-    guard let model = changesModels[paneID] else {
+    guard let model = diffPaneModels[paneID] else {
       pendingCommentReveals[paneID] = comment
       return
     }
-    if let captured = comment.diffProvenance?.changesContext {
+    if let captured = comment.diffProvenance?.diffContext {
       model.applyPersistedIntent(captured)
     }
     model.revealComposerComment(comment)
   }
 
-  func activateChangesFile(_ path: String, for paneID: PaneContentID, mode: ChangesPaneDiffMode? = nil) {
-    guard let model = changesModels[paneID] else {
-      pendingChangesFileActivations[paneID, default: []].append(path)
+  func activateDiffFile(_ path: String, for paneID: PaneContentID) {
+    guard let model = diffPaneModels[paneID] else {
+      pendingDiffFileActivations[paneID, default: []].append(path)
       return
     }
-    // A live model persists its own context on activation, so it must take the lane first.
-    if let mode { model.selectMode(mode) }
     model.activateFile(path)
   }
 
-  func dispatchChangesPaneAction(
-    _ action: ChangesPaneAction,
+  func dispatchDiffPaneAction(
+    _ action: DiffPaneAction,
     for paneID: PaneContentID
-  ) -> ChangesPaneActionResult {
-    guard let model = changesModels[paneID] else {
-      return .unavailable(ChangesPaneActionHandlers.missingRuntime())
+  ) -> DiffPaneActionResult {
+    guard let model = diffPaneModels[paneID] else {
+      return .unavailable(DiffPaneActionHandlers.missingRuntime())
     }
     let succeeded: Bool
     switch action {
@@ -392,9 +447,8 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       succeeded = true
     case .selectFile(let path):
       succeeded = model.selectFile(path, origin: .native)
-    case .selectMode(let mode):
-      model.selectMode(mode)
-      succeeded = true
+    case .showUncommitted:
+      succeeded = selectDiffScope(.uncommitted, for: paneID)
     case .toggleFileRail:
       model.toggleFileRail()
       succeeded = true
@@ -409,19 +463,19 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       ? .succeeded
       : .unavailable(
         ActionUnavailable(
-          reason: "The Changes action is unavailable for the current pane state.",
-          diagnosticCode: "changes_action_unavailable"))
+          reason: "The Diff action is unavailable for the current pane state.",
+          diagnosticCode: "diff_action_unavailable"))
   }
 
-  func changesPaneActionAvailability(
-    _ kind: ChangesPaneActionKind,
+  func diffPaneActionAvailability(
+    _ kind: DiffPaneActionKind,
     for paneID: PaneContentID
   ) -> ActionAvailability {
-    guard let model = changesModels[paneID], model.isActionAvailable(kind) else {
+    guard let model = diffPaneModels[paneID], model.isActionAvailable(kind) else {
       return .unavailable(
         ActionUnavailable(
-          reason: "The Changes action is unavailable for the current pane state.",
-          diagnosticCode: "changes_action_unavailable"))
+          reason: "The Diff action is unavailable for the current pane state.",
+          diagnosticCode: "diff_action_unavailable"))
     }
     return .available
   }
@@ -431,7 +485,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     identity: DiffRendererIdentity
   ) -> Bool? {
     let paneID = PaneContentID(rawValue: identity.paneID)
-    guard let model = changesModels[paneID] else { return nil }
+    guard let model = diffPaneModels[paneID] else { return nil }
     return model.consumeRendererIntent(intent, identity: identity)
   }
 
@@ -439,7 +493,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
 
   private func model(
     for paneID: PaneContentID,
-    context: ChangesPaneContext
+    context: DiffPaneContext
   ) -> DiffRuntimePaneModel {
     if let existing = models[paneID] { return existing }
     guard let documentProviderFactory else {
@@ -464,32 +518,32 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     return model
   }
 
-  private func changesModel(
+  private func diffPaneModel(
     for paneID: PaneContentID,
-    context: ChangesPaneContext
-  ) -> ChangesPaneRuntimeModel {
-    if let existing = changesModels[paneID] {
+    context: DiffPaneContext
+  ) -> DiffPaneRuntimeModel {
+    if let existing = diffPaneModels[paneID] {
       existing.applyPersistedIntent(context)
       return existing
     }
-    guard let changesRuntimeDependencies else {
-      preconditionFailure("Changes runtime dependencies are unavailable")
+    guard let diffPaneRuntimeDependencies else {
+      preconditionFailure("Diff runtime dependencies are unavailable")
     }
     let handle = runtimeStore.prepareHandle(
       for: paneID.rawValue,
       documentProvider: UnavailableDiffDocumentProvider())
-    let model = ChangesPaneRuntimeModel(
+    let model = DiffPaneRuntimeModel(
       paneContentID: paneID,
       capturedContext: context,
       handle: handle,
       initialUserReadIntent: pendingCapturedUserReadIntents.removeValue(forKey: paneID),
-      dependencies: changesRuntimeDependencies,
+      dependencies: diffPaneRuntimeDependencies,
       contextDidChange: { [weak self] context in
         self?.persist(context: context, for: paneID)
       })
     if supportsComposerComments { configureComments(for: model, paneID: paneID) }
-    changesModels[paneID] = model
-    pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach { model.activateFile($0) }
+    diffPaneModels[paneID] = model
+    pendingDiffFileActivations.removeValue(forKey: paneID)?.forEach { model.activateFile($0) }
     if let comment = pendingCommentReveals.removeValue(forKey: paneID) {
       model.revealComposerComment(comment)
     }
@@ -497,24 +551,24 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   }
 
   func reconcileCommentSources() {
-    for model in changesModels.values { model.reconcileCommentSourceAvailability() }
+    for model in diffPaneModels.values { model.reconcileCommentSourceAvailability() }
   }
 
   func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {
-    changesModels.values.contains { $0.ownsCommentEditorKeyEquivalent(event) }
+    diffPaneModels.values.contains { $0.ownsCommentEditorKeyEquivalent(event) }
   }
 
-  private func configureComments(for model: ChangesPaneRuntimeModel, paneID: PaneContentID) {
+  private func configureComments(for model: DiffPaneRuntimeModel, paneID: PaneContentID) {
     model.commentOwner = { [weak self, weak model] in
       guard let self, let model, !model.isClosed,
         let owner = self.workspaceStore.workspace(containingPaneContentID: paneID),
         let tabID = owner.workspaceTabID,
         let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
-        tab.paneContents.contains(where: { $0.id == paneID && $0.changesContext == model.context })
+        tab.paneContents.contains(where: { $0.id == paneID && $0.diffContext == model.context })
       else { return nil }
       let shared = self.sharedComments?(tabID)
       guard self.sharedComments == nil || shared != nil else { return nil }
-      return ChangesPaneCommentOwner(
+      return DiffPaneCommentOwner(
         store: owner.tabStore, tabID: tabID, shared: shared,
         didMutate: self.refreshWorkspaceProjection)
     }
@@ -529,71 +583,72 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     }
   }
 
-  private func setChangesPaneVisible(_ isVisible: Bool, paneID: PaneContentID) {
-    guard let model = changesModels[paneID] else { return }
-    let wasVisible = visibleChangesPaneIDs.contains(paneID)
+  private func setDiffPaneVisible(_ isVisible: Bool, paneID: PaneContentID) {
+    guard let model = diffPaneModels[paneID] else { return }
+    let wasVisible = visibleDiffPaneIDs.contains(paneID)
     guard wasVisible != isVisible else { return }
     if isVisible {
-      visibleChangesPaneIDs.insert(paneID)
+      visibleDiffPaneIDs.insert(paneID)
     } else {
-      visibleChangesPaneIDs.remove(paneID)
+      visibleDiffPaneIDs.remove(paneID)
     }
     model.setSharedVisibility(isVisible)
     if isVisible { submitSharedRefresh(for: model, trigger: .context) }
-    scheduleChangesDemandReconcile()
+    scheduleDiffDemandReconcile()
   }
 
-  private func scheduleChangesDemandReconcile() {
+  private func scheduleDiffDemandReconcile() {
     Task { @MainActor [weak self] in
-      await self?.reconcileChangesDemands()
+      await self?.reconcileDiffDemands()
     }
   }
 
   // Every new pane receipt is loaded directly by its caller, so reconciles skip
   // changes-pane catch-up; a newly installed watch still catches up.
-  private func reconcileChangesDemands() async {
-    guard let reconcileSharedDemands = changesRuntimeDependencies?.reconcileSharedDemands else {
+  private func reconcileDiffDemands() async {
+    guard let reconcileSharedDemands = diffPaneRuntimeDependencies?.reconcileSharedDemands else {
       return
     }
     let demands = Set(
-      visibleChangesPaneIDs.compactMap { changesModels[$0]?.sharedRefreshDemand }
+      visibleDiffPaneIDs.compactMap { diffPaneModels[$0]?.sharedRefreshDemand }
     )
     await reconcileSharedDemands(demands, false)
   }
 
-  func reconcileSharedChangesDemands() {
-    scheduleChangesDemandReconcile()
+  func reconcileSharedDiffDemands() {
+    scheduleDiffDemandReconcile()
   }
 
   func requestSharedRefresh(
     for paneID: PaneContentID,
     trigger: GitRepositoryRefreshTrigger
   ) -> Task<Void, Never>? {
-    guard let model = changesModels[paneID], model.isVisible else { return nil }
+    guard let model = diffPaneModels[paneID], model.isVisible else { return nil }
     model.prepareSharedAcquisition(trigger: trigger)
-    scheduleChangesDemandReconcile()
+    scheduleDiffDemandReconcile()
     return submitSharedRefresh(for: model, trigger: trigger)
   }
 
   @discardableResult
   private func submitSharedRefresh(
-    for model: ChangesPaneRuntimeModel,
+    for model: DiffPaneRuntimeModel,
     trigger: GitRepositoryRefreshTrigger
   ) -> Task<Void, Never>? {
     guard let demand = model.sharedRefreshDemand,
-      case .changesPane(let receipt) = demand.source,
-      let submit = changesRuntimeDependencies?.submitSharedRefresh
+      case .diffPane(let receipt) = demand.source,
+      let submit = diffPaneRuntimeDependencies?.submitSharedRefresh
     else { return nil }
     // Capture the receipt before suspension; publication rejects a superseded acquisition.
     return Task { @MainActor in
       await submit(
         demand.repositoryID,
         GitRepositoryRefreshEffect(
-          repositorySlices: [.workingTree],
+          // A manual refresh also updates the scope menu's Commits; remote polls may not read HEAD.
+          repositorySlices: trigger == .manual ? [.workingTree, .history] : [.workingTree],
           invalidatesActiveDiffs: true,
           triggers: [trigger],
           requestCount: 1),
-        [.changesPane(receipt)]
+        [.diffPane(receipt)]
       )
     }
   }
@@ -601,15 +656,15 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   func prepareForSharedMutation(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect
-  ) async -> Set<GitChangesPaneRefreshReceipt> {
+  ) async -> Set<GitDiffPaneRefreshReceipt> {
     guard effect.repositorySlices.contains(.workingTree) else { return [] }
-    var preparedRequests: Set<GitChangesPaneRefreshReceipt> = []
-    for model in changesModels.values
+    var preparedRequests: Set<GitDiffPaneRefreshReceipt> = []
+    for model in diffPaneModels.values
     where model.isVisible && model.sharedRefreshDemand?.repositoryID == repositoryID {
       model.prepareSharedAcquisition(trigger: .mutation)
-      if case .changesPane(let receipt) = model.sharedRefreshDemand?.source { preparedRequests.insert(receipt) }
+      if case .diffPane(let receipt) = model.sharedRefreshDemand?.source { preparedRequests.insert(receipt) }
     }
-    await reconcileChangesDemands()
+    await reconcileDiffDemands()
     return preparedRequests
   }
 
@@ -617,13 +672,19 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     _ result: GitCoalescedRefreshResult,
     receipts: Set<GitRefreshConsumerReceipt>
   ) {
+    let repositoryID = result.request.acquisition.repositoryID
+    if let model = result.outcome?.model,
+      diffPaneModels.values.contains(where: { $0.context.repositoryID == repositoryID })
+    {
+      scopeRepositoryModels[repositoryID] = model
+    }
     if result.request.requestedSlices.contains(.stash),
       let outcome = result.outcome,
       outcome.error == nil,
       let snapshot = outcome.snapshot,
       snapshot.availability.state == .available
     {
-      for model in changesModels.values {
+      for model in diffPaneModels.values {
         model.acceptCapturedRepositoryRefresh(
           snapshot,
           slices: result.request.requestedSlices
@@ -638,27 +699,27 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
         ? .manual
         : result.request.effect.triggers.contains(.watcher) ? .watcher : .context
     for receipt in receipts {
-      guard case .changesPane(let changesReceipt) = receipt else { continue }
-      changesModels[changesReceipt.paneContentID]?.acceptSharedRefresh(
+      guard case .diffPane(let diffReceipt) = receipt else { continue }
+      diffPaneModels[diffReceipt.paneContentID]?.acceptSharedRefresh(
         result.outcome,
-        receipt: changesReceipt,
+        receipt: diffReceipt,
         slices: result.request.requestedSlices,
         trigger: trigger
       )
     }
   }
 
-  private func persist(context: ChangesPaneContext, for paneID: PaneContentID) {
+  private func persist(context: DiffPaneContext, for paneID: PaneContentID) {
     guard let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
       let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
       var pane = tab.paneContents.first(where: { $0.id == paneID })
     else { return }
-    pane.changesContext = context
+    pane.diffContext = context
     guard case .replaced = owner.tabStore.replacePaneContent(paneID, with: pane, in: tabID)
     else { return }
     bonsplitWorkspaceTabSurfaceRegistry?.surface(for: tabID)?.updatePaneContent(pane)
-    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "changes.intent")
+    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "diff.intent")
   }
 
   private func reconcile() async {
@@ -666,22 +727,23 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       workspaceStore.workspaces.flatMap { workspace in
         workspace.tabStore.tabs.flatMap { tab in
           tab.paneContents.compactMap { pane in
-            pane.kind == .changes ? pane.id : nil
+            pane.kind == .diff ? pane.id : nil
           }
         }
       })
     for paneID in Set(models.keys).subtracting(livePaneIDs) {
       models.removeValue(forKey: paneID)?.cancel()
     }
-    for paneID in Set(changesModels.keys).subtracting(livePaneIDs) {
-      changesModels.removeValue(forKey: paneID)?.cancel()
-      visibleChangesPaneIDs.remove(paneID)
-      pendingChangesFileActivations.removeValue(forKey: paneID)
+    for paneID in Set(diffPaneModels.keys).subtracting(livePaneIDs) {
+      diffPaneModels.removeValue(forKey: paneID)?.cancel()
+      visibleDiffPaneIDs.remove(paneID)
+      pendingDiffFileActivations.removeValue(forKey: paneID)
       pendingCommentReveals.removeValue(forKey: paneID)
       pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     }
+    pruneScopeRepositoryModels()
     reconcileCommentSources()
-    await reconcileChangesDemands()
+    await reconcileDiffDemands()
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))
   }
 
@@ -718,13 +780,13 @@ private struct DiffRuntimePaneBridge: View {
     Group {
       switch model.state {
       case .loading:
-        ProgressView("Preparing Changes…")
+        ProgressView("Preparing Diff…")
           .font(IbudoTheme.swiftUIFont(size: 12))
       case .unavailable:
         DiffRendererUnavailableView()
       case .degraded:
         VStack(spacing: 8) {
-          Text("Changes renderer is unavailable.")
+          Text("Diff renderer is unavailable.")
           Button(action: model.retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 12)) }
         }
         .font(IbudoTheme.swiftUIFont(size: 12))
@@ -747,12 +809,12 @@ private struct DiffRuntimePaneBridge: View {
 }
 
 @MainActor
-enum ChangesPaneRuntimeSurface: Equatable {
+enum DiffPaneRuntimeSurface: Equatable {
   case loading
   case renderer
   case degraded
 
-  init(presentationState: ChangesPanePresentationState) {
+  init(presentationState: DiffPanePresentationState) {
     switch presentationState {
     case .loading:
       self = .loading
@@ -765,8 +827,8 @@ enum ChangesPaneRuntimeSurface: Equatable {
 }
 
 @MainActor
-private struct ChangesRuntimePaneBridge: View {
-  @ObservedObject var model: ChangesPaneRuntimeModel
+private struct DiffPaneRuntimeBridge: View {
+  @ObservedObject var model: DiffPaneRuntimeModel
   let isVisible: Bool
   let isKeyboardFocused: Bool
   let keyboardFocusRevision: UInt64
@@ -775,13 +837,13 @@ private struct ChangesRuntimePaneBridge: View {
 
   var body: some View {
     Group {
-      switch ChangesPaneRuntimeSurface(presentationState: model.presentationState) {
+      switch DiffPaneRuntimeSurface(presentationState: model.presentationState) {
       case .loading:
-        ProgressView("Preparing Changes…")
+        ProgressView("Preparing Diff…")
           .font(IbudoTheme.swiftUIFont(size: 12))
       case .degraded:
         VStack(spacing: 8) {
-          Text("Changes renderer is unavailable.")
+          Text("Diff renderer is unavailable.")
           Button(action: model.retry) { Text("Retry").font(IbudoTheme.swiftUIFont(size: 12)) }
         }
         .font(IbudoTheme.swiftUIFont(size: 12))
@@ -811,7 +873,7 @@ private struct ChangesRuntimePaneBridge: View {
 private struct DiffRendererUnavailableView: View {
   var body: some View {
     ContentUnavailableView(
-      "Changes Unavailable",
+      "Diff Unavailable",
       systemImage: "arrow.left.arrow.right",
       description: Text("Repository diff content will be provided by the next Git workflow.")
     )
@@ -820,21 +882,21 @@ private struct DiffRendererUnavailableView: View {
 }
 
 extension IbudoRuntime {
-  func changesPaneActionAvailability(
-    _ kind: ChangesPaneActionKind,
+  func diffPaneActionAvailability(
+    _ kind: DiffPaneActionKind,
     paneID: PaneContentID
   ) -> ActionAvailability {
-    diffRuntimeCoordinator.changesPaneActionAvailability(kind, for: paneID)
+    diffRuntimeCoordinator.diffPaneActionAvailability(kind, for: paneID)
   }
 
-  func dispatchChangesPaneAction(
-    _ action: ChangesPaneAction,
+  func dispatchDiffPaneAction(
+    _ action: DiffPaneAction,
     paneID: PaneContentID
-  ) -> ChangesPaneActionResult {
-    diffRuntimeCoordinator.dispatchChangesPaneAction(action, for: paneID)
+  ) -> DiffPaneActionResult {
+    diffRuntimeCoordinator.dispatchDiffPaneAction(action, for: paneID)
   }
 
-  func consumeChangesRendererIntent(
+  func consumeDiffRendererIntent(
     _ intent: DiffRendererIntent,
     identity: DiffRendererIdentity
   ) -> Bool? {

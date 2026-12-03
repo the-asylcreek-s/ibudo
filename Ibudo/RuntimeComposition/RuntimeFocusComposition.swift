@@ -83,7 +83,7 @@ enum RuntimeFocusComposition {
         }
         terminalRuntimeRegistry.focus(paneID, intendedWindowID: intendedWindowID)
       }
-      func focusChangesRuntimeIfNeeded(
+      func focusDiffRuntimeIfNeeded(
         paneID: PaneContentID,
         tabID: WorkspaceTabID,
         store: WorkspaceTabStore,
@@ -94,7 +94,7 @@ enum RuntimeFocusComposition {
             .first(where: { $0.id == tabID })?
             .paneContents
             .first(where: { $0.id == paneID })?
-            .kind == .changes
+            .kind == .diff
         else {
           return
         }
@@ -166,7 +166,7 @@ enum RuntimeFocusComposition {
                   .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
               )
             }
-            focusChangesRuntimeIfNeeded(
+            focusDiffRuntimeIfNeeded(
               paneID: paneID,
               tabID: tabID,
               store: store,
@@ -199,7 +199,7 @@ enum RuntimeFocusComposition {
                   .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
               )
             }
-            focusChangesRuntimeIfNeeded(
+            focusDiffRuntimeIfNeeded(
               paneID: paneID,
               tabID: tabID,
               store: store,
@@ -240,7 +240,7 @@ enum RuntimeFocusComposition {
               intendedWindowID: foundation.runtimeReference.runtime?.focusTransitionCoordinator
                 .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
             )
-            focusChangesRuntimeIfNeeded(
+            focusDiffRuntimeIfNeeded(
               paneID: paneID,
               tabID: tabID,
               store: store,
@@ -329,7 +329,7 @@ enum RuntimeFocusComposition {
               || (window.firstResponder as? NSView)?.isDescendant(of: host) == true
               || isBrowserAddressTextInput(window.firstResponder, paneID: paneID)
           }
-          if paneKind == .changes {
+          if paneKind == .diff {
             let resolvedWindowID =
               foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
                 context.focusedWindowID)

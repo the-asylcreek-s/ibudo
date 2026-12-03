@@ -57,10 +57,10 @@ struct DiffRestoreHintValidatorSwiftPMTests {
 
     #expect(
       DiffRestoreHintValidator.hints(
-        from: ChangesPaneRendererRestoreState(values: contentBearing), in: document()) == nil)
+        from: DiffPaneRendererRestoreState(values: contentBearing), in: document()) == nil)
     #expect(
       DiffRestoreHintValidator.hints(
-        from: ChangesPaneRendererRestoreState(values: unrecognized), in: document()) == nil)
+        from: DiffPaneRendererRestoreState(values: unrecognized), in: document()) == nil)
   }
 
   @Test("rejects a focused line outside its declared hunk")
@@ -71,7 +71,7 @@ struct DiffRestoreHintValidatorSwiftPMTests {
     values["focused_line"] = "stale"
 
     let hints = DiffRestoreHintValidator.hints(
-      from: ChangesPaneRendererRestoreState(values: values), in: document())
+      from: DiffPaneRendererRestoreState(values: values), in: document())
 
     #expect(hints?.focusedTarget == nil)
     #expect(hints?.selection != nil)

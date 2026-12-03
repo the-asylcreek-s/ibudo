@@ -68,15 +68,15 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
 
     let dispatcher = localRuntime.actionDispatcher
     assertSuccess(dispatcher.dispatch(
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("owner.txt")]),
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")]),
       context: graph.actionContext()))
     let pane = try XCTUnwrap(graph.workspaceStore.selectedTabStore.selectedTab?.paneContents
-      .first { $0.kind == .changes })
-    _ = git.renderChanges(PaneContentRenderRequest(
+      .first { $0.kind == .diff })
+    _ = git.renderDiff(PaneContentRenderRequest(
       workspaceTabID: tabID, paneContentID: pane.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: pane, isKeyboardFocused: true))
-    try await waitUntil { git.diff.changesDocument(for: pane.id)?.files.first?.hunks != nil }
-    let document = try XCTUnwrap(git.diff.changesDocument(for: pane.id))
+      kind: .diff, paneContent: pane, isKeyboardFocused: true))
+    try await waitUntil { git.diff.diffDocument(for: pane.id)?.files.first?.hunks != nil }
+    let document = try XCTUnwrap(git.diff.diffDocument(for: pane.id))
     XCTAssertEqual(document.files.map(\.displayPath), ["owner.txt"])
     let diff = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
     XCTAssertTrue(diff.contains("only-on-mini"))
@@ -123,7 +123,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let palette = viewer.commandPaletteController
     defer { if palette.isOpen { palette.close() } }
 
-    for id: ActionID in ["git.refresh", "git.open_changes"] {
+    for id: ActionID in ["git.refresh", "git.open_diff_pane"] {
       assertSuccess(viewer.actionDispatcher.dispatch(
         ActionRequest(id: "command_palette.open"),
         context: viewer.activeActionContext(focusedWindowID: "main-window")))
@@ -144,7 +144,7 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
       XCTAssertFalse(palette.isOpen)
     }
     XCTAssertTrue(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains { $0.kind == .changes }
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.contains { $0.kind == .diff }
         == true)
   }
 
@@ -322,11 +322,11 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     let viewerCallsBeforeReveal = await fixture.local.gitRequests
     let ownerCallsBeforeReveal = await fixture.remote.gitRequests
     XCTAssertEqual(graph.openComposerSourceComment(comment.id, tabID: tabID), .updated)
-    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .changes })
-    XCTAssertEqual(changes.changesContext?.selectedFile, "owner.txt")
-    _ = git.renderChanges(.init(
+    let changes = try XCTUnwrap(store.selectedTab?.paneContents.first { $0.kind == .diff })
+    XCTAssertEqual(changes.diffContext?.selectedFile, "owner.txt")
+    _ = git.renderDiff(.init(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+      kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitUntil { await fixture.remote.gitRequests > ownerCallsBeforeReveal }
     let viewerCallsAfterReveal = await fixture.local.gitRequests
     let viewerComments = await fixture.local.composerAdds
@@ -356,19 +356,19 @@ final class ForwardedGitOwnershipTests: ForwardedGitWorkspaceTestCase {
     }
 
     assertSuccess(graph.dispatch(
-      ActionRequest(id: "git.open_changes", payload: ["path": .string("owner.txt")])))
+      ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("owner.txt")])))
     let changes = try XCTUnwrap(
-      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .changes })
-    _ = git.renderChanges(PaneContentRenderRequest(
+      graph.workspaceStore.selectedTabStore.selectedTab?.paneContents.first { $0.kind == .diff })
+    _ = git.renderDiff(PaneContentRenderRequest(
       workspaceTabID: tabID, paneContentID: changes.id, displayIndex: 0, title: "Changes",
-      kind: .changes, paneContent: changes, isKeyboardFocused: true))
+      kind: .diff, paneContent: changes, isKeyboardFocused: true))
     try await waitUntil {
-      git.diff.changesNativeActionIdentity(for: changes.id).flatMap {
-        git.diff.nativeChangesSupport(identity: $0)
+      git.diff.diffNativeActionIdentity(for: changes.id).flatMap {
+        git.diff.nativeDiffSupport(identity: $0)
       } != nil
     }
-    let identity = try XCTUnwrap(git.diff.changesNativeActionIdentity(for: changes.id))
-    let support = try XCTUnwrap(git.diff.nativeChangesSupport(identity: identity))
+    let identity = try XCTUnwrap(git.diff.diffNativeActionIdentity(for: changes.id))
+    let support = try XCTUnwrap(git.diff.nativeDiffSupport(identity: identity))
     XCTAssertTrue(support.provider.allowsOwnerFilePreview)
     XCTAssertFalse(support.provider.allowsViewerFiles)
     XCTAssertNil(support.provider.performFileAction(support.context, "owner.txt", .openPreview))

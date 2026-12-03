@@ -11,10 +11,9 @@ struct GitPanelView: View {
   @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
   @State private var avatarContext: GitPanelAvatarIdentity?
   @State private var diffPreview = GitSidebarDiffState()
-  @State private var diffMode: DiffLaneIdentity = .unstaged
   @State private var showsFileTree = false
   @State private var hasShownHistory = false
-  @State private var hasShownChanges = false
+  @State private var hasShownDiff = false
   @State private var showsHistory = true
   @State private var showsStashes = true
   @State private var showsPullRequests = true
@@ -99,7 +98,7 @@ struct GitPanelView: View {
         }
       }
 
-      if model.selectedTab == .changes, model.isWorkingTreeTruncated {
+      if model.selectedTab == .diff, model.isWorkingTreeTruncated {
         GitPanelSectionRefreshMessage(message: "Git status is incomplete. Some changes may be missing.")
           .padding(10)
       }
@@ -168,26 +167,26 @@ struct GitPanelView: View {
           .disabled(model.selectedTab != .history)
           .accessibilityHidden(model.selectedTab != .history)
         }
-        if hasShownChanges || model.selectedTab == .changes {
-          GitPanelNativeChangesList(
+        if hasShownDiff || model.selectedTab == .diff {
+          GitPanelNativeDiffList(
             model: model,
-            preview: diffPreview, mode: $diffMode, showsFileTree: $showsFileTree,
+            preview: diffPreview, showsFileTree: $showsFileTree,
             context: diffContext,
             provider: diffProvider,
             sourceComments: sourceComments,
             dispatch: dispatch,
             updateInteraction: updateInteraction
           )
-          .opacity(model.selectedTab == .changes ? 1 : 0)
-          .allowsHitTesting(model.selectedTab == .changes)
-          .disabled(model.selectedTab != .changes)
-          .accessibilityHidden(model.selectedTab != .changes)
+          .opacity(model.selectedTab == .diff ? 1 : 0)
+          .allowsHitTesting(model.selectedTab == .diff)
+          .disabled(model.selectedTab != .diff)
+          .accessibilityHidden(model.selectedTab != .diff)
           .onChange(of: model.selectedTab) { _, tab in
-            if tab == .changes { tabAppeared(.changes) }
+            if tab == .diff { tabAppeared(.diff) }
           }
           .onAppear {
-            hasShownChanges = true
-            tabAppeared(.changes)
+            hasShownDiff = true
+            tabAppeared(.diff)
           }
         }
       }

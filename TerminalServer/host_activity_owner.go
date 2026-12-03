@@ -89,7 +89,7 @@ func validOwnerActivityAppend(req hostActivityAppend) bool {
 	if _, err := time.Parse(time.RFC3339Nano, r.OccurredAt); err != nil {
 		return false
 	}
-	if c.PaneKind != nil && !activityValueIn(*c.PaneKind, "terminal", "sshTerminal", "browser", "filePreview", "changes", "capturedPanel") {
+	if c.PaneKind != nil && !activityValueIn(*c.PaneKind, "terminal", "sshTerminal", "browser", "filePreview", "diff", "capturedPanel") {
 		return false
 	}
 	if c.ScopeType != nil && !activityValueIn(*c.ScopeType, "app", "workspace", "tab", "pane", "panel", "repo", "host", "action") {

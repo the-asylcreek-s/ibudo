@@ -139,11 +139,11 @@ struct GitRepositoryWatchContractSwiftPMTests {
       repositoryID: GitRepositoryID(root: "/tmp/project"),
       repoRoot: "/tmp/project/."
     )
-    let changes = GitChangesPaneRefreshReceipt(
+    let changes = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 7,
-      activeSourceMode: .staged
+      capturedSource: .uncommitted
     )
     let acquisition = GitRepositoryRefreshAcquisitionIdentity(
       repositoryID: GitRepositoryID(root: "/tmp/project"),
@@ -152,7 +152,7 @@ struct GitRepositoryWatchContractSwiftPMTests {
     let demand = try GitRepositoryDemand(
       id: GitRepositoryDemandID("demand"),
       repositoryID: GitRepositoryID(root: "/tmp/project"),
-      source: .changesPane(changes)
+      source: .diffPane(changes)
     )
 
     #expect(
@@ -161,25 +161,25 @@ struct GitRepositoryWatchContractSwiftPMTests {
     #expect(sidebar.workspaceID == WorkspaceID("workspace"))
     #expect(sidebar.terminalProviderGeneration == 9)
     #expect(changes.capturedRepositoryID == acquisition.repositoryID)
-    #expect(changes.activeSourceMode == .staged)
-    #expect(demand.source == .changesPane(changes))
+    #expect(changes.capturedSourceIdentity == .uncommitted)
+    #expect(demand.source == .diffPane(changes))
     #expect(acquisition.generation == 12)
   }
 
   @Test
   func demandRejectsARepositoryThatDoesNotMatchItsConsumerReceipt() {
-    let changes = GitChangesPaneRefreshReceipt(
+    let changes = GitDiffPaneRefreshReceipt(
       paneContentID: "changes",
       capturedRepositoryID: GitRepositoryID(root: "/tmp/project"),
       paneAcquisitionGeneration: 1,
-      activeSourceMode: .workingTree
+      capturedSource: .uncommitted
     )
 
     #expect(throws: GitRepositoryWatchContractError.repositoryMismatch) {
       try GitRepositoryDemand(
         id: GitRepositoryDemandID("demand"),
         repositoryID: GitRepositoryID(root: "/tmp/other"),
-        source: .changesPane(changes)
+        source: .diffPane(changes)
       )
     }
   }

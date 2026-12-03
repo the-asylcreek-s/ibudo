@@ -47,7 +47,7 @@ Core action contexts:
 | `TerminalPane` | Focused local terminal pane actions |
 | `SshPane` | Focused SSH terminal pane actions |
 | `FilePreviewPane` | Focused file preview pane actions |
-| `ChangesPane` | Focused changes pane actions |
+| `DiffPane` | Focused Diff pane actions |
 | `GitPanel` | Git right-sidebar panel actions |
 | `FileTreePanel` | File tree right-sidebar panel actions |
 | `SnippetsPanel` | Snippets right-sidebar panel actions |

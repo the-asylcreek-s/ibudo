@@ -407,7 +407,7 @@ final class IbudoAppLaunch {
           workspaceTabActionContextProjection?.composerProjection(for: $0)
         },
         renderBrowser: initializedRuntime.browserPaneContentRenderer(),
-        renderChanges: initializedRuntime.diffPaneContentRenderer(),
+        renderDiff: initializedRuntime.diffPaneContentRenderer(),
         onObservedFocus: { paneContentID in
           guard let owner = initializedRuntime.paneOwner(for: paneContentID),
             let tabID = owner.workspaceTabID

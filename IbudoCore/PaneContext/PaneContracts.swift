@@ -3,14 +3,19 @@ public enum PaneKind: String, CaseIterable, Sendable {
   case sshTerminal
   case browser
   case filePreview
-  case changes
+  case diff
   case capturedPanel
+
+  /// Reads a stored kind. Sessions and activity saved before IBD-361 call the Diff pane "changes".
+  public init?(persistedRawValue: String) {
+    self.init(rawValue: persistedRawValue == "changes" ? PaneKind.diff.rawValue : persistedRawValue)
+  }
 
   public var isTerminalLike: Bool {
     switch self {
     case .terminal, .sshTerminal:
       true
-    case .browser, .filePreview, .changes, .capturedPanel:
+    case .browser, .filePreview, .diff, .capturedPanel:
       false
     }
   }

@@ -322,7 +322,7 @@ enum SessionRestoreFixture {
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
       browserContext: nil,
       filePreviewContext: filePreviewContext,
-      changesContext: nil,
+      diffContext: nil,
       capturedPanelContext: nil,
       createdAt: now,
       updatedAt: now

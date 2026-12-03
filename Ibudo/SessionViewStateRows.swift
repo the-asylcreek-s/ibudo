@@ -39,12 +39,12 @@ struct SessionViewState: Codable {
     var selection: FilePreviewSelection?
   }
 
-  struct Changes: Codable {
+  struct DiffPane: Codable {
     var tabID: String
     var selectedFile: String?
-    var displayMode: ChangesPaneDisplayMode
-    var fileRail: ChangesPaneFileRailState
-    var renderer: ChangesPaneRendererRestoreState
+    var displayMode: DiffPaneDisplayMode
+    var fileRail: DiffPaneFileRailState
+    var renderer: DiffPaneRendererRestoreState
   }
 
   var version = 1
@@ -53,7 +53,32 @@ struct SessionViewState: Codable {
   var tabs: [String: Tab] = [:]
   var layouts: [String: Layout] = [:]
   var previews: [String: Preview] = [:]
-  var changes: [String: Changes] = [:]
+  var diffPanes: [String: DiffPane] = [:]
+
+  private enum CodingKeys: String, CodingKey {
+    case version, windows, workspaces, tabs, layouts, previews
+    case diffPanes = "diff"
+  }
+
+  /// Files written before IBD-361 keep Diff pane state under its old name.
+  private enum LegacyCodingKeys: String, CodingKey {
+    case changes
+  }
+}
+
+extension SessionViewState {
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    version = try container.decode(Int.self, forKey: .version)
+    windows = try container.decode([String: Window].self, forKey: .windows)
+    workspaces = try container.decode([String: Workspace].self, forKey: .workspaces)
+    tabs = try container.decode([String: Tab].self, forKey: .tabs)
+    layouts = try container.decode([String: Layout].self, forKey: .layouts)
+    previews = try container.decode([String: Preview].self, forKey: .previews)
+    diffPanes =
+      try container.decodeIfPresent([String: DiffPane].self, forKey: .diffPanes)
+      ?? decoder.container(keyedBy: LegacyCodingKeys.self).decode([String: DiffPane].self, forKey: .changes)
+  }
 }
 
 @MainActor
@@ -117,8 +142,8 @@ enum SessionViewStateRows {
         result.previews[pane.id.rawValue] = SessionViewState.Preview(
           tabID: pane.workspaceTabID.rawValue, scroll: context.scroll, selection: context.selection)
       }
-      if case .changes(let context?) = pane.context {
-        result.changes[pane.id.rawValue] = SessionViewState.Changes(
+      if case .diff(let context?) = pane.context {
+        result.diffPanes[pane.id.rawValue] = SessionViewState.DiffPane(
           tabID: pane.workspaceTabID.rawValue, selectedFile: context.selectedFile,
           displayMode: context.displayMode, fileRail: context.fileRailState,
           renderer: context.rendererRestoreState)
@@ -313,16 +338,19 @@ enum SessionViewStateRows {
           preview["selection"] = try view?.selection.map(fragment)
           json["filePreviewContext"] = preview
         }
-        if var changes = json["changesContext"] as? JSON {
-          let view = state?.changes[row.id].flatMap {
-            $0.tabID == row.workspaceTabID && row.kind == PaneKind.changes.rawValue ? $0 : nil
+        // Rows saved before IBD-361 keep the old key until the next capture rewrites them.
+        let diffContextKey =
+          json["diffContext"] == nil && json["changesContext"] != nil ? "changesContext" : "diffContext"
+        if var changes = json[diffContextKey] as? JSON {
+          let view = state?.diffPanes[row.id].flatMap {
+            $0.tabID == row.workspaceTabID && PaneKind(persistedRawValue: row.kind) == .diff ? $0 : nil
           }
           changes["selectedFile"] = view?.selectedFile
           changes["displayMode"] = (view?.displayMode ?? .unified).rawValue
           changes["fileRailState"] = try view.map { try fragment($0.fileRail) }
           changes["rendererRestoreState"] = try fragment(
-            view?.renderer ?? ChangesPaneRendererRestoreState())
-          json["changesContext"] = changes
+            view?.renderer ?? DiffPaneRendererRestoreState())
+          json[diffContextKey] = changes
         }
       }
       return SessionPaneTabRow(

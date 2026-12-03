@@ -33,7 +33,8 @@ struct GitPanelChangeRow: Equatable, Identifiable, Sendable {
     case .modified: "M"
     case .renamed: "R"
     case .deleted: "D"
-    case .added, .copied, .untracked: "A"
+    case .copied: "C"
+    case .added, .untracked: "A"
     case .conflicted: "!"
     case .ignored: ""
     }

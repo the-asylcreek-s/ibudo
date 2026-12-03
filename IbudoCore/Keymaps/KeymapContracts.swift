@@ -162,7 +162,7 @@ public enum KeymapContext: String, CaseIterable, Sendable {
   case sshPane = "SshPane"
   case browserPane = "BrowserPane"
   case filePreviewPane = "FilePreviewPane"
-  case changesPane = "ChangesPane"
+  case diffPane = "DiffPane"
   case gitPanel = "GitPanel"
   case fileTreePanel = "FileTreePanel"
   case snippetsPanel = "SnippetsPanel"

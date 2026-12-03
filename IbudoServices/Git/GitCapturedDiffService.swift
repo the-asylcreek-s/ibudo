@@ -5,6 +5,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
   public static let defaultPatchLimit = 8_388_608
 
   private let commandRunner: any GitCommandRunning
+  private let files: any GitRepositoryFiles
   private let parser: GitUnifiedPatchParser
   private let timeout: TimeInterval
   private let patchLimit: Int
@@ -12,12 +13,15 @@ public final class GitCapturedDiffService: @unchecked Sendable {
 
   public init(
     commandRunner: any GitCommandRunning = GitProcessCommandRunner(),
+    files: (any GitRepositoryFiles)? = nil,
     parser: GitUnifiedPatchParser = GitUnifiedPatchParser(),
     timeout: TimeInterval = 10,
     patchLimit: Int = GitCapturedDiffService.defaultPatchLimit,
-    renderPolicy: DiffRenderPolicy = GitChangesDiffService.defaultRenderPolicy
+    renderPolicy: DiffRenderPolicy = GitWorkingTreeDiffService.defaultRenderPolicy
   ) {
     self.commandRunner = commandRunner
+    // Only the branch scope reads files (untracked content).
+    self.files = files ?? GitLocalRepositoryFiles(commandRunner: commandRunner)
     self.parser = parser
     self.timeout = timeout
     self.patchLimit = max(1, patchLimit)
@@ -32,21 +36,30 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       : commandRunner.boundRepositoryID == request.repositoryID
     else { throw GitCapturedDiffError.objectUnavailable }
     guard !Task.isCancelled else { throw GitCapturedDiffError.cancelled }
+    if case .branch(let refs, let direct) = request.source {
+      return try await acquireBranch(request, refs: refs, direct: direct)
+    }
+    guard let sourceObjectID = request.source.objectID else { throw GitCapturedDiffError.objectUnavailable }
     let parents = try await validatedParents(
       repoRoot: request.repoRoot,
-      objectID: request.source.objectID,
+      objectID: sourceObjectID,
       requestID: request.requestID
     )
     let patch: Data
     switch request.source {
     case .commit(let objectID):
       let base = parents.first ?? emptyTreeObjectID(for: objectID)
-      patch = try await readPatch(
-        repoRoot: request.repoRoot,
-        base: base,
-        target: objectID.rawValue,
-        requestID: request.requestID
-      )
+      do {
+        patch = try await readPatch(
+          repoRoot: request.repoRoot,
+          base: base,
+          target: objectID.rawValue,
+          request: request
+        )
+      } catch GitCapturedDiffError.outputBound where request.path == nil {
+        let listed = try await listFiles(base: base, target: objectID.rawValue, request: request)
+        return try snapshot(request, patch: Data(), listed: listed)
+      }
     case .stash(let objectID):
       guard parents.count == 2 || parents.count == 3 else {
         throw GitCapturedDiffError.objectUnavailable
@@ -55,7 +68,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
         repoRoot: request.repoRoot,
         base: parents[0],
         target: objectID.rawValue,
-        requestID: request.requestID
+        request: request
       )
       if parents.count == 3 {
         let remainingLimit = max(0, patchLimit - data.count - (data.isEmpty ? 0 : 1))
@@ -63,7 +76,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
           repoRoot: request.repoRoot,
           base: emptyTreeObjectID(for: objectID),
           target: parents[2],
-          requestID: request.requestID,
+          request: request,
           stdoutLimit: remainingLimit
         )
         let separatorCount = data.isEmpty || untracked.isEmpty ? 0 : 1
@@ -74,7 +87,46 @@ public final class GitCapturedDiffService: @unchecked Sendable {
         data.append(untracked)
       }
       patch = data
+    case .branch:
+      throw GitCapturedDiffError.objectUnavailable
     }
+    return try snapshot(request, patch: patch)
+  }
+
+  private func acquireBranch(
+    _ request: GitCapturedDiffRequest, refs: GitBranchScopeRefs, direct: Bool
+  ) async throws -> GitCapturedDiffSnapshot {
+    let output = try await GitBranchDiffReader(
+      runner: commandRunner, files: files, timeout: timeout, patchLimit: patchLimit
+    ).read(
+      refs: refs, direct: direct, repositoryID: request.repositoryID, requestID: request.requestID,
+      generation: request.generation, contextLines: request.contextLines, pathspecs: request.pathspecs)
+    return try snapshot(
+      request, patch: output.patch, listed: output.listed, untracked: output.untracked, branch: output.resolution)
+  }
+
+  /// `visible` with the sidebar's "too large to preview" fallback, for a listed file whose own patch is
+  /// over the bound.
+  public static func tooLargeFile(_ visible: DiffFile) -> DiffFile {
+    DiffFile(
+      fileID: visible.fileID, displayPath: visible.displayPath, oldDisplayPath: visible.oldDisplayPath,
+      status: visible.status, stats: visible.stats, language: visible.language, isBinary: visible.isBinary,
+      isGenerated: visible.isGenerated, sizeClass: .unrenderable, sizeReasons: visible.sizeReasons, hunks: nil,
+      fallback: .metadataOnly(reason: "sidebar_preview_limit"), lane: visible.lane)
+  }
+
+  /// Status and counts of `git diff <base> [<target>]`, for a patch over the bound.
+  private func listFiles(base: String, target: String?, request: GitCapturedDiffRequest) async throws -> [DiffFile] {
+    let output = try await run(
+      repoRoot: request.repoRoot, arguments: GitCapturedDiffListing.arguments(base: base, target: target),
+      requestID: request.requestID, stdoutLimit: patchLimit, objectRead: false)
+    return try GitCapturedDiffListing.files(output, generation: request.generation)
+  }
+
+  private func snapshot(
+    _ request: GitCapturedDiffRequest, patch: Data, listed: [DiffFile] = [], untracked: [DiffFile] = [],
+    branch: GitBranchDiffResolution? = nil
+  ) throws -> GitCapturedDiffSnapshot {
     guard !Task.isCancelled else { throw GitCapturedDiffError.cancelled }
 
     let parsed = parser.parse(
@@ -86,17 +138,21 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     if !patch.isEmpty, parsed.files.isEmpty {
       throw GitCapturedDiffError.parseFailure
     }
-    let rail = try makeFileRail(files: parsed.files, generation: request.generation)
+    // A path git reports as deleted can still be on disk untracked; the patch keeps it once.
+    let tracked = parsed.files + listed
+    let patchPaths = Set(tracked.map(\.displayPath))
+    let files = tracked + untracked.filter { !patchPaths.contains($0.displayPath) }
+    let rail = try makeFileRail(files: files, generation: request.generation)
     let summary = DiffDocumentSummary(
       filesChanged: rail.rows.count,
-      additions: parsed.files.reduce(0) { $0 + $1.stats.additions },
-      deletions: parsed.files.reduce(0) { $0 + $1.stats.deletions }
+      additions: files.reduce(0) { $0 + $1.stats.additions },
+      deletions: files.reduce(0) { $0 + $1.stats.deletions }
     )
     let document = DiffDocument(
       documentID: request.documentID,
       sourceKey: "git-captured:\(fingerprint(request.source))",
       generation: request.generation,
-      files: parsed.files,
+      files: files,
       summary: summary,
       renderPolicy: renderPolicy,
       capabilities: DiffRendererCapabilities(navigation: true, copy: true, commentChip: true),
@@ -107,7 +163,8 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       requestID: request.requestID,
       source: request.source,
       classification: parsed.classification,
-      document: document
+      document: document,
+      branch: branch
     )
   }
 
@@ -209,20 +266,29 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     repoRoot: String,
     base: String,
     target: String,
-    requestID: GitRequestID,
+    request: GitCapturedDiffRequest,
     stdoutLimit: Int? = nil
   ) async throws -> Data {
     try await run(
       repoRoot: repoRoot,
-      arguments: [
-        "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
-        "--find-renames", "--find-copies-harder", "--unified=3",
-        "--src-prefix=a/", "--dst-prefix=b/", base, target, "--",
-      ],
-      requestID: requestID,
+      arguments: Self.patchArguments(
+        base: base, target: target, contextLines: request.contextLines, pathspecs: request.pathspecs),
+      requestID: request.requestID,
       stdoutLimit: stdoutLimit ?? patchLimit,
       objectRead: false
     )
+  }
+
+  /// `git diff <base> [<target>] -- [<path>...]`; without a target git diffs the working tree.
+  /// Paths are literal, so names with pathspec magic match only themselves.
+  static func patchArguments(
+    base: String, target: String?, contextLines: Int? = nil, pathspecs: [String] = []
+  ) -> [String] {
+    (pathspecs.isEmpty ? [] : ["--literal-pathspecs"]) + [
+      "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
+      "--find-renames", "--find-copies-harder", "--unified=\(max(0, contextLines ?? 3))",
+      "--src-prefix=a/", "--dst-prefix=b/", base,
+    ] + (target.map { [$0] } ?? []) + ["--"] + pathspecs
   }
 
   private func run(
@@ -292,7 +358,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
   private func fingerprint(_ source: GitCapturedDiffSource) -> String {
     var value: UInt64 = 14_695_981_039_346_656_037
     let prefix = sourceTag(source)
-    for byte in (prefix + source.objectID.rawValue).utf8 {
+    for byte in (prefix + sourceIdentity(source)).utf8 {
       value ^= UInt64(byte)
       value &*= 1_099_511_628_211
     }
@@ -305,6 +371,15 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       "commit:"
     case .stash:
       "stash:"
+    case .branch:
+      "branch:"
+    }
+  }
+
+  private func sourceIdentity(_ source: GitCapturedDiffSource) -> String {
+    switch source {
+    case .commit(let objectID), .stash(let objectID): objectID.rawValue
+    case .branch(let refs, let direct): "\(refs.base ?? "")\u{0}\(refs.against ?? "")\u{0}\(direct)"
     }
   }
 

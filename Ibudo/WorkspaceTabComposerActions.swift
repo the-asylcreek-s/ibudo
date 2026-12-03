@@ -95,7 +95,7 @@ func openWorkspaceTabComposerSourceComment(
     let opened = openComposerDiffComment(
       commentID: commentID, tabID: tabID, store: store,
       openPane: { capturedContext in
-        runtime.gitRuntimeCoordinator.createOrFocusChangesPane(
+        runtime.gitRuntimeCoordinator.createOrFocusDiffPane(
           context: capturedContext, in: tabID, tabStore: store)
       },
       reveal: { paneID, comment in
@@ -171,17 +171,17 @@ func recordWorkspaceTabComposerFocusTrace(
 @discardableResult
 func openComposerDiffComment(
   commentID: ComposerSourceCommentID, tabID: WorkspaceTabID, store: WorkspaceTabStore,
-  openPane: (ChangesPaneContext) -> WorkspaceTabChangesPaneCreateResult,
+  openPane: (DiffPaneContext) -> WorkspaceTabDiffPaneCreateResult,
   reveal: (PaneContentID, ComposerSourceComment) -> Void
 ) -> Bool {
   guard
     let comment = store.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID }),
-    comment.diffSide != nil, let context = comment.diffProvenance?.changesContext,
+    comment.diffSide != nil, let context = comment.diffProvenance?.diffContext,
     context.repoRoot == comment.location.rootPath,
     context.selectedFile != nil
   else { return false }
-  let target = context.replacingRendererRestoreState(ChangesPaneRendererRestoreState())
+  let target = context.replacingRendererRestoreState(DiffPaneRendererRestoreState())
   switch openPane(target) {
   case .created(let paneID), .focusedExisting(let paneID):
     reveal(paneID, comment)
@@ -232,7 +232,7 @@ extension IbudoRuntime {
       $0.id == remote.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == remote.launchIdentity
     }) else { return false }
     if comment.diffSide != nil {
-      guard let captured = comment.diffProvenance?.changesContext,
+      guard let captured = comment.diffProvenance?.diffContext,
         captured.sourceWorkspaceID == context.workspaceID, captured.sourceWorkspaceTabID == tabID
       else { return false }
       if gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil { return true }
@@ -280,7 +280,7 @@ extension ForwardedWorkspaceGraph {
     if comment.diffSide == nil {
       return files.liveCommentTarget(comment, location: remote, tabID: tabID) != nil
     }
-    guard let git, ownsDisplayedGit(), let context = comment.diffProvenance?.changesContext,
+    guard let git, ownsDisplayedGit(), let context = comment.diffProvenance?.diffContext,
       context.sourceWorkspaceID == workspaceStore.selectedWorkspaceID, context.sourceWorkspaceTabID == tabID,
       tab.paneContents.contains(where: {
         $0.id == remote.sourcePaneContentID && $0.sshTerminalContext?.launchIdentity == remote.launchIdentity
@@ -313,7 +313,7 @@ extension ForwardedWorkspaceGraph {
     if comment.diffSide != nil, let git {
       let opened = openComposerDiffComment(
         commentID: commentID, tabID: tabID, store: store,
-        openPane: { git.coordinator.createOrFocusChangesPane(context: $0, in: tabID, tabStore: store) },
+        openPane: { git.coordinator.createOrFocusDiffPane(context: $0, in: tabID, tabStore: store) },
         reveal: { paneID, comment in
           let execution = git.store.executionRuntime
           if let bundle = execution?.commentBundle(for: comment) {
@@ -346,8 +346,8 @@ extension ForwardedWorkspaceGraph {
 
 private func ownerFileDiffContext(
   _ comment: ComposerSourceComment, in tab: WorkspaceTabRecord, workspaceID: WorkspaceID
-) -> ChangesPaneContext? {
-  guard let file = comment.location.ownerFile, let context = comment.diffProvenance?.changesContext,
+) -> DiffPaneContext? {
+  guard let file = comment.location.ownerFile, let context = comment.diffProvenance?.diffContext,
     context.repositoryID.endpoint == .local, context.repoRoot == file.rootPath,
     context.sourceWorkspaceID == workspaceID, context.sourceWorkspaceTabID == tab.id,
     tab.paneContents.contains(where: { $0.id == context.sourcePaneContentID && $0.kind == .terminal }),

@@ -8,17 +8,16 @@ extension BuiltInActions {
   ) -> [ActionDescriptor] {
     [
       descriptor(
-        id: "git.open_changes",
-        title: "Open Changes Pane",
+        id: "git.open_diff_pane",
+        title: "Open Diff Pane",
         category: .git,
         context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [
           "path": ActionPayloadField(.string, required: false),
-          "mode": ActionPayloadField(.string, required: false),
         ]),
         sideEffects: [.mutatesSession],
-        availability: actions.openChangesAvailability,
-        handler: { request, context, _ in actions.openChanges(request, context) }
+        availability: actions.openDiffPaneAvailability,
+        handler: { request, context, _ in actions.openDiffPane(request, context) }
       ),
       descriptor(
         id: "git.refresh",

@@ -24,7 +24,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     commandRunner: GitCommandRunning = GitProcessCommandRunner(),
     diagnostics: GitDiagnostics? = nil,
     timeout: TimeInterval = 5,
-    maxHistoryCount: Int = 50,
+    maxHistoryCount: Int = GitRepositorySnapshot.recentHistoryLimit,
     maxStashCount: Int? = nil,
     beforeStoreAcceptance: @escaping @Sendable () async -> Void = {}
   ) {
@@ -606,6 +606,20 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       return GitHistoryParser.parseHistory(output, repoRoot: repoRoot, maximumCount: 1, includesBody: true).map { $0.first }
     case .failure(let error): return .failure(error)
     }
+  }
+
+  /// HEAD's recent commits (the history slice's read), without touching the repository store.
+  /// Local and remote-tracking branches (`for-each-ref`), for the branch scope's ref picker.
+  public func branches(
+    repoRoot: String, requestID: GitRequestID
+  ) async -> Result<[GitBranchEntry], GitContractError> {
+    await readBranches(repoRoot: repoRoot, requestID: requestID).map(\.entries)
+  }
+
+  public func recentHistory(
+    repoRoot: String, requestID: GitRequestID
+  ) async -> Result<[GitHistoryEntry], GitContractError> {
+    await readHistory(repoRoot: repoRoot, requestID: requestID)
   }
 
   private func readHistory(

@@ -5,6 +5,14 @@ import Observation
 struct GitSidebarSyntaxRequest: Equatable {
   let file: DiffFile
   let revision: GitSidebarDiffRevision
+  /// Native providers reject reads for any other request, so a load they rejected must rerun under the next one.
+  let requestID: GitRequestID
+
+  init(file: DiffFile, context: GitFocusedRepoContext) {
+    self.file = file
+    revision = GitSidebarDiffRevision(context)
+    requestID = context.requestID
+  }
 }
 
 @MainActor @Observable
@@ -17,7 +25,7 @@ final class GitSidebarSyntaxState {
   private var hasReportedFailure = false
 
   func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
-    let next = GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))
+    let next = GitSidebarSyntaxRequest(file: file, context: context)
     if request?.file != file || request?.revision.presentation != next.revision.presentation {
       highlights = nil
       highlightedSource = nil
@@ -26,9 +34,13 @@ final class GitSidebarSyntaxState {
     request = next
     generation = UUID()
     let current = generation
-    guard let expand = provider.contextFile, let highlight = provider.syntaxHighlight,
-      let path = RepositoryRelativePath(rawValue: file.displayPath), !file.isBinary, file.fallback == nil else { return }
-    var diagnostic = GitSidebarDiagnostic(.syntax, mode: file.lane ?? .unstaged, path: file.displayPath)
+    guard let path = RepositoryRelativePath(rawValue: file.displayPath), !file.isBinary, file.fallback == nil else { return }
+    var diagnostic = GitSidebarDiagnostic(.syntax, lane: file.lane, path: file.displayPath)
+    guard let expand = provider.contextFile, let highlight = provider.syntaxHighlight else {
+      diagnostic.reason = "syntax_provider_unavailable"
+      provider.diagnose(context, diagnostic)
+      return
+    }
     diagnostic.retainedStaleData = highlights != nil
     defer { provider.diagnose(context, diagnostic) }
     func measuredHighlight(_ side: String, _ text: String, _ language: String) async throws -> [NativeSyntaxToken] {
@@ -73,6 +85,8 @@ final class GitSidebarSyntaxState {
       hasReportedFailure = false
       diagnostic.count = old.count + new.count
     } catch {
+      // The error type only; descriptions can carry source paths.
+      diagnostic.reason = String(describing: type(of: error))
       guard !Task.isCancelled, !(error is CancellationError), generation == current else {
         diagnostic.outcome = Task.isCancelled || error is CancellationError ? .cancelled : .stale
         return

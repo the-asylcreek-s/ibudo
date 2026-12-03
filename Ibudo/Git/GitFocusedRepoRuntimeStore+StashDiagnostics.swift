@@ -230,7 +230,7 @@ extension GitFocusedRepoRuntimeStore {
         ),
         metadata: [
           "repository_identity": .string(
-            ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)),
+            DiffPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)),
           "surface_receipt": .string(
             "\(context.workspaceTabID.rawValue):\(context.sourcePaneContentID.rawValue)"),
           "source_kind": .string("stash"),
@@ -259,7 +259,7 @@ extension GitFocusedRepoRuntimeStore {
   ) {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "repository.identity": .string(
-        ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)),
+        DiffPaneRuntimeDiagnostic.repositoryIdentity(for: context.repoRoot)),
       "surface.receipt": .string(
         "\(context.workspaceTabID.rawValue):\(context.sourcePaneContentID.rawValue)"),
       "source.kind": .string("stash"),

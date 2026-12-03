@@ -110,11 +110,11 @@ Initial Git surface should include:
 - Pull
 - Push
 
-## Changes Pane And Comment Chips
+## Diff Pane And Comment Chips
 
-- The Changes pane is an expanded version of the changes section in the Git sidebar.
-- The Changes pane is scoped to the repo/cwd context it was created for.
-- The Changes pane uses a native pane host with a WKWebView renderer built with Svelte and Pierre Diffs.
+- The Diff pane is an expanded version of the Diff tab in the Git sidebar.
+- The Diff pane is scoped to the repo/cwd context it was created for.
+- The Diff pane uses a native pane host with a WKWebView renderer built with Svelte and Pierre Diffs.
 - Git state, staging, discard, stale checks, and composer comment chips remain native/app-owned.
 - Ibudo will not include PR review panes.
 - Comment chips are ephemeral composer-owned file or diff selections.

@@ -200,15 +200,15 @@ struct SessionRestorePlanner {
         fallbackTitle: pane.payload.generatedTitle
       )
       source = .unavailable
-    case .changes(let context):
+    case .diff(let context):
       guard let context else {
         return nil
       }
       record = PaneContentRecord(
         id: pane.id,
         displayIndex: pane.position,
-        kind: .changes,
-        changesContext: context,
+        kind: .diff,
+        diffContext: context,
         titleOverride: pane.payload.titleOverride,
         fallbackTitle: pane.payload.generatedTitle
       )
@@ -276,7 +276,7 @@ struct SessionRestorePlanner {
       sanitizedEnvironmentOverrides: [:],
       browserContext: nil,
       filePreviewContext: nil,
-      changesContext: nil,
+      diffContext: nil,
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)

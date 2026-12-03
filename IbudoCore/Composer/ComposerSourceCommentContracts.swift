@@ -63,20 +63,51 @@ public struct ComposerDiffProvenance: Codable, Equatable, Sendable {
   public let anchor: DiffSelectionAnchor
   public let selectedTextDigest: String
   public let lane: DiffLaneIdentity?
-  public let changesContext: ChangesPaneContext?
+  public let diffContext: DiffPaneContext?
   public let contextLines: Int
 
   public init(
     sourceKey: String, anchor: DiffSelectionAnchor, selectedTextDigest: String,
-    lane: DiffLaneIdentity? = nil, changesContext: ChangesPaneContext? = nil, contextLines: Int = 3
+    lane: DiffLaneIdentity? = nil, diffContext: DiffPaneContext? = nil, contextLines: Int = 3
   ) {
     self.sourceKey = sourceKey
     self.anchor = anchor
     self.selectedTextDigest = selectedTextDigest
     self.lane = lane
-    self.changesContext = changesContext
+    self.diffContext = diffContext
     self.contextLines = min(10_000, max(3, contextLines))
   }
+
+  private enum CodingKeys: String, CodingKey {
+    case sourceKey, anchor, selectedTextDigest, lane, contextLines
+    case diffContext
+  }
+
+  /// The Diff pane was called Changes before IBD-361; the server may still hold comments in that shape.
+  private enum LegacyCodingKeys: String, CodingKey {
+    case changesContext
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let sourceKey = try container.decode(String.self, forKey: .sourceKey)
+    self.init(
+      // Comments captured under the removed Unstaged/Staged scopes, or before the IBD-361 rename, belong to
+      // Uncommitted; `lane` keeps their side.
+      sourceKey: Self.legacyUncommittedSourceKeys.contains(sourceKey)
+        ? CapturedDiffSource.uncommittedDocumentSourceKey : sourceKey,
+      anchor: try container.decode(DiffSelectionAnchor.self, forKey: .anchor),
+      selectedTextDigest: try container.decode(String.self, forKey: .selectedTextDigest),
+      lane: try container.decodeIfPresent(DiffLaneIdentity.self, forKey: .lane),
+      diffContext: try container.decodeIfPresent(DiffPaneContext.self, forKey: .diffContext)
+        ?? decoder.container(keyedBy: LegacyCodingKeys.self)
+        .decodeIfPresent(DiffPaneContext.self, forKey: .changesContext),
+      contextLines: try container.decodeIfPresent(Int.self, forKey: .contextLines) ?? 3)
+  }
+
+  private static let legacyUncommittedSourceKeys: Set<String> = [
+    "git-changes:working_tree", "git-changes:staged", "git-changes:uncommitted",
+  ]
 }
 
 public enum ComposerSourceLocation: Equatable, Sendable {
@@ -155,7 +186,7 @@ public struct ComposerSourceComment: Equatable, Sendable {
           throw ComposerSourceCommentValidationError.invalidSource
         }
       } else {
-        guard let context = diffProvenance?.changesContext,
+        guard let context = diffProvenance?.diffContext,
           context.repositoryID
             == GitRepositoryID(root: remote.rootPath, endpoint: .ssh(remote.launchIdentity)),
           context.sourcePaneContentID == remote.sourcePaneContentID

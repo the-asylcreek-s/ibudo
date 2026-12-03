@@ -33,7 +33,7 @@ struct GitFocusedRepoRefreshAcceptance: Sendable, Equatable {
 }
 
 enum GitFocusedRepoPanelTab: String, Sendable, Codable, Equatable {
-  case changes
+  case diff
   case history
 }
 

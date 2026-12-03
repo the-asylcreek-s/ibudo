@@ -549,7 +549,7 @@ extension IbudoRuntime {
           diagnosticCode: "pane_focus_target_missing"
         ))
     }
-    if paneContext.kind == .changes,
+    if paneContext.kind == .diff,
       paneHasKeyboardFocus(paneID, tabID: tabID, context: focusContext)
     {
       return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))

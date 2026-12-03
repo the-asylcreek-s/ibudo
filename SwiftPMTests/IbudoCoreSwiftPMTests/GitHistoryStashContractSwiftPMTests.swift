@@ -48,7 +48,7 @@ struct GitHistoryStashContractSwiftPMTests {
     let commitID = try objectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     let stashID = try objectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     let sources: [CapturedDiffSource] = [
-      .workingTree(.staged),
+      .uncommitted,
       .commit(objectID: commitID),
       .stash(
         ref: "stash@{3}",
@@ -381,7 +381,7 @@ struct GitHistoryStashContractSwiftPMTests {
   func capturedPaneReceiptUsesExactSourceIdentityAndAcceptedSlices() throws {
     let repositoryID = GitRepositoryID(root: "/workspace/project")
     let objectID = try objectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    let commit = GitChangesPaneRefreshReceipt(
+    let commit = GitDiffPaneRefreshReceipt(
       paneContentID: "pane-1",
       capturedRepositoryID: repositoryID,
       paneAcquisitionGeneration: 4,
@@ -389,7 +389,7 @@ struct GitHistoryStashContractSwiftPMTests {
         objectID: objectID
       )
     )
-    let stash = GitChangesPaneRefreshReceipt(
+    let stash = GitDiffPaneRefreshReceipt(
       paneContentID: "pane-1",
       capturedRepositoryID: repositoryID,
       paneAcquisitionGeneration: 4,

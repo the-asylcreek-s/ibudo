@@ -183,10 +183,10 @@ public actor GitRefreshDiagnostics {
         Set(demands.map { Self.repositoryIdentity($0.repositoryID) }).sorted().joined(separator: ",")
       )
       let receipts = demands.compactMap { demand -> String? in
-        guard case .changesPane(let receipt) = demand.source else { return nil }
+        guard case .diffPane(let receipt) = demand.source else { return nil }
         return "\(Self.bounded(receipt.paneContentID.rawValue)):\(receipt.paneAcquisitionGeneration)"
       }
-      attributes["changes_pane.receipts"] = .string(Set(receipts).sorted().joined(separator: ","))
+      attributes["diff_pane.receipts"] = .string(Set(receipts).sorted().joined(separator: ","))
     }
     if let allowsConsumerCatchUp {
       attributes["reconcile.allows_consumer_catch_up"] = .bool(allowsConsumerCatchUp)
@@ -376,15 +376,15 @@ public actor GitRefreshDiagnostics {
         attributes["terminal_provider.generation"] = .number(Double(generation))
       }
     }
-    let changesReceipts = receipts.compactMap {
-      receipt -> GitChangesPaneRefreshReceipt? in
-      guard case .changesPane(let changes) = receipt else { return nil }
+    let diffReceipts = receipts.compactMap {
+      receipt -> GitDiffPaneRefreshReceipt? in
+      guard case .diffPane(let changes) = receipt else { return nil }
       return changes
     }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
-    if let changes = changesReceipts.first {
-      attributes["changes_pane.id"] = .string(bounded(changes.paneContentID.rawValue))
+    if let changes = diffReceipts.first {
+      attributes["diff_pane.id"] = .string(bounded(changes.paneContentID.rawValue))
       attributes["pane.generation"] = .number(Double(changes.paneAcquisitionGeneration))
-      attributes["diff.mode"] = .string(changes.activeSourceMode.rawValue)
+      attributes["diff.source"] = .string(changes.capturedSourceIdentity.diagnosticName)
     }
   }
 

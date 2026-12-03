@@ -45,6 +45,35 @@ struct GitCapturedDiffServiceSwiftPMTests {
   }
 
   @Test
+  func perPathContextReadReturnsTheWholeFileOfACommit() async throws {
+    let repo = try CapturedDiffTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let old = (1...40).map { "line \($0)" }
+    var new = old
+    new[19] = "changed"
+    try repo.write("code.swift", old.joined(separator: "\n") + "\n")
+    try repo.git(["add", "code.swift"])
+    try repo.git(["commit", "-m", "add code"])
+    try repo.write("code.swift", new.joined(separator: "\n") + "\n")
+    try repo.write("tracked.txt", "other\n")
+    try repo.git(["commit", "-am", "edit"])
+    let commit = try repo.objectID("HEAD")
+    let service = GitCapturedDiffService(renderPolicy: Self.policy)
+    let visible = try #require(try await service.acquire(repo.request(source: .commit(objectID: commit)))
+      .document.files.first { $0.displayPath == "code.swift" })
+
+    let snapshot = try await service.acquire(GitCapturedDiffRequest(
+      repoRoot: repo.root.path, requestID: GitRequestID(UUID().uuidString), documentID: "context",
+      generation: 1, source: .commit(objectID: commit),
+      path: RepositoryRelativePath(rawValue: "code.swift"), contextLines: 10_000))
+
+    #expect(snapshot.document.files.map(\.displayPath) == ["code.swift"])
+    let source = try DiffSyntaxSource(visible: visible, expanded: try snapshot.contextFile(for: visible))
+    #expect(source.oldText == old.joined(separator: "\n"))
+    #expect(source.newText == new.joined(separator: "\n"))
+  }
+
+  @Test
   func capturedCommitDoesNotFollowHeadOrBranchMovement() async throws {
     let repo = try CapturedDiffTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -158,20 +187,39 @@ struct GitCapturedDiffServiceSwiftPMTests {
   }
 
   @Test
-  func boundedPatchOutputIsClassifiedWithoutReturningPartialDocument() async throws {
+  func patchOverTheBoundListsFilesAndLoadsEachOnDemand() async throws {
     let repo = try CapturedDiffTemporaryGitRepository()
     defer { try? repo.remove() }
+    try repo.write("small.txt", "one\ntwo\nthree\nfour\n")
+    try repo.git(["add", "small.txt"])
+    try repo.git(["commit", "-m", "small"])
     try repo.write("tracked.txt", String(repeating: "changed\n", count: 100))
+    try repo.git(["mv", "small.txt", "moved.txt"])
+    try repo.write("moved.txt", "one\ntwo\nthree\nfive\n")
     try repo.git(["commit", "-am", "large"])
-    let objectID = try repo.objectID("HEAD")
-    let service = GitCapturedDiffService(
-      patchLimit: 64,
-      renderPolicy: Self.policy
-    )
+    let commit = try repo.objectID("HEAD")
+    let service = GitCapturedDiffService(patchLimit: 512, renderPolicy: Self.policy)
 
-    await #expect(throws: GitCapturedDiffError.outputBound) {
-      try await service.acquire(repo.request(source: .commit(objectID: objectID)))
+    let listed = try await service.acquire(repo.request(source: .commit(objectID: commit))).document
+    #expect(listed.files.map(\.displayPath) == ["moved.txt", "tracked.txt"])
+    #expect(listed.files.map(\.status) == [.renamed, .modified])
+    #expect(listed.files.map(\.oldDisplayPath) == ["small.txt", nil])
+    #expect(listed.files.map(\.stats) == [DiffStats(additions: 1, deletions: 1), DiffStats(additions: 100, deletions: 1)])
+    #expect(listed.files.allSatisfy { $0.loadState == .unloaded && $0.hunks == nil })
+    #expect(listed.summary.additions == 101)
+
+    func load(_ visible: DiffFile) async throws -> DiffFile {
+      try await service.acquire(GitCapturedDiffRequest(
+        repoRoot: repo.root.path, requestID: GitRequestID(UUID().uuidString), documentID: "file", generation: 1,
+        source: .commit(objectID: commit), path: RepositoryRelativePath(rawValue: visible.displayPath),
+        oldPath: visible.oldDisplayPath.flatMap(RepositoryRelativePath.init(rawValue:)))).contextFile(for: visible)
     }
+    let moved = try await load(listed.files[0])
+    #expect(moved.fileID == listed.files[0].fileID)
+    #expect(moved.loadState == nil && moved.fallback == nil)
+    #expect(moved.hunks?.flatMap(\.lines).map(\.content).contains("five") == true)
+    // A single file over the bound still fails; callers show `tooLargeFile` for it.
+    await #expect(throws: GitCapturedDiffError.outputBound) { try await load(listed.files[1]) }
   }
 
   @Test

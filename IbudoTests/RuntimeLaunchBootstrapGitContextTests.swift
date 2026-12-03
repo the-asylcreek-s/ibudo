@@ -206,7 +206,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     }
   }
 
-  func testOpenChangesActionCreatesCapturedChangesPaneFromResolvedRepo() async throws {
+  func testOpenDiffPaneActionCreatesCapturedDiffPaneFromResolvedRepo() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let traceLines = InMemoryTraceLineSink()
@@ -214,24 +214,24 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.open_changes"),
+      ActionRequest(id: "git.open_diff_pane"),
       context: runtime.currentActionContext()
     )
 
     XCTAssertEqual(
       result,
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
+        $0.kind == .diff
       })
-    XCTAssertEqual(pane.changesContext?.repoRoot, canonicalPath(repo))
-    XCTAssertEqual(pane.changesContext?.sourcePaneContentID, "pane-1")
+    XCTAssertEqual(pane.diffContext?.repoRoot, canonicalPath(repo))
+    XCTAssertEqual(pane.diffContext?.sourcePaneContentID, "pane-1")
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, pane.id)
     let trace = try parseTraceObject(
       from: traceLines.lines,
-      named: "git.changes_pane.capture_succeeded"
+      named: "git.diff_pane.capture_succeeded"
     )
     let attributes = try XCTUnwrap(trace["attributes"] as? [String: Any])
     XCTAssertEqual(
@@ -242,7 +242,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(attributes["panel.mode"] as? String, "git")
     XCTAssertEqual(
       attributes["repository.identity"] as? String,
-      ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: canonicalPath(repo)))
+      DiffPaneRuntimeDiagnostic.repositoryIdentity(for: canonicalPath(repo)))
     XCTAssertNil(attributes["cwd.path"])
     XCTAssertNil(attributes["cwd.source"])
     XCTAssertNil(attributes["repo.root"])
@@ -252,29 +252,30 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
   }
 
-  func testOpenChangesActionCarriesSelectedFileAndLaneIntoCapturedChangesPane() async throws {
+  func testOpenDiffPaneActionCarriesSelectedFileIntoUncommittedDiffPane() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
 
     await runtime.reconcileGitFocusedRepoRuntime()
-    func open(_ mode: ChangesPaneDiffMode) throws -> ChangesPaneContext? {
+    func open() throws -> DiffPaneContext? {
       let result = runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md"), "mode": .string(mode.rawValue)]),
+        ActionRequest(id: "git.open_diff_pane", payload: ["path": .string("README.md")]),
         context: runtime.currentActionContext())
-      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.open_changes")))
-      return try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }).changesContext
+      XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane")))
+      return try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }).diffContext
     }
 
-    let opened = try open(.staged)
+    let opened = try open()
     XCTAssertEqual(opened?.repoRoot, canonicalPath(repo))
     XCTAssertEqual(opened?.selectedFile, "README.md")
-    XCTAssertEqual(opened?.diffMode, .staged)
-    // Reopening from the other lane reuses the pane and switches it.
-    XCTAssertEqual(try open(.workingTree)?.diffMode, .workingTree)
+    XCTAssertEqual(opened?.capturedSource, .uncommitted)
+    // Reopening reuses the pane.
+    XCTAssertEqual(try open()?.capturedSource, .uncommitted)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.count, 1)
   }
 
-  func testOpenChangesActionSelectsCapturedPaneWithFocusPendingWithoutHost()
+  func testOpenDiffPaneActionSelectsCapturedPaneWithFocusPendingWithoutHost()
     async throws
   {
     let repo = try makeGitRepository()
@@ -293,34 +294,34 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.open_changes"),
+      ActionRequest(id: "git.open_diff_pane"),
       context: runtime.currentActionContext()
     )
 
     XCTAssertEqual(
       result,
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
+        $0.kind == .diff
       })
     let surfacePaneID = try XCTUnwrap(surface.paneID(for: pane.id))
     let surfaceTabID = try XCTUnwrap(surface.tabID(for: pane.id))
-    XCTAssertEqual(pane.changesContext?.repoRoot, canonicalPath(repo))
+    XCTAssertEqual(pane.diffContext?.repoRoot, canonicalPath(repo))
     XCTAssertEqual(surface.controller.selectedTab(inPane: surfacePaneID)?.id, surfaceTabID)
     XCTAssertNil(surface.controller.keyboardFocusedPaneId)
     XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
-  func testOpenChangesActionUnavailableWithoutResolvedRepoDoesNotCreatePane() async throws {
+  func testOpenDiffPaneActionUnavailableWithoutResolvedRepoDoesNotCreatePane() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let traceLines = InMemoryTraceLineSink()
     let runtime = try makeRuntime(defaultTerminalCWD: directory.path, lineSink: traceLines.enqueue)
 
     await runtime.reconcileGitFocusedRepoRuntime()
-    let result = runtime.openChangesPaneFromFocusedGitContext(
+    let result = runtime.openDiffPaneFromFocusedGitContext(
       actionContext: runtime.currentActionContext()
     )
 
@@ -333,12 +334,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
         ))
     )
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .changes }.count,
+      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .diff }.count,
       0
     )
     let trace = try parseTraceObject(
       from: traceLines.lines,
-      named: "git.changes_pane.capture_unavailable"
+      named: "git.diff_pane.capture_unavailable"
     )
     let attributes = try XCTUnwrap(trace["attributes"] as? [String: Any])
     XCTAssertEqual(
@@ -355,8 +356,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(events.count, 1)
     let event = events[0].draft
     XCTAssertEqual(event.category, .git)
-    XCTAssertEqual(event.eventType, "git.changes_pane.open.unavailable")
-    XCTAssertEqual(event.actionID, "git.open_changes")
+    XCTAssertEqual(event.eventType, "git.diff_pane.open.unavailable")
+    XCTAssertEqual(event.actionID, "git.open_diff_pane")
     XCTAssertEqual(event.diagnosticCode, "missing_resolved_git_context")
     XCTAssertEqual(event.context.scopeType, .panel)
     XCTAssertEqual(event.context.scopeID, "git")
@@ -386,7 +387,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       ))
   }
 
-  func testOpenChangesActionCreatesPaneFromRefreshFailedRepoContext() async throws {
+  func testOpenDiffPaneActionCreatesPaneFromRefreshFailedRepoContext() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
@@ -398,23 +399,23 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       with: .refreshFailed(context: context, error: refreshFailedError())
     )
     let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "git.open_changes"),
+      ActionRequest(id: "git.open_diff_pane"),
       context: runtime.currentActionContext()
     )
 
     XCTAssertEqual(
       result,
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first {
-        $0.kind == .changes
+        $0.kind == .diff
       })
-    XCTAssertEqual(pane.changesContext?.repoRoot, canonicalPath(repo))
+    XCTAssertEqual(pane.diffContext?.repoRoot, canonicalPath(repo))
     XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
   }
 
-  func testExistingChangesPaneKeepsCapturedRepoAfterFocusedRepoMoves() async throws {
+  func testExistingDiffPaneKeepsCapturedRepoAfterFocusedRepoMoves() async throws {
     let firstRepo = try makeGitRepository()
     let secondRepo = try makeGitRepository()
     defer {
@@ -428,15 +429,15 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"),
+        ActionRequest(id: "git.open_diff_pane"),
         context: runtime.currentActionContext()
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
+      .succeeded(ActionDispatchReceipt(actionID: "git.open_diff_pane"))
     )
-    let changesPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.id)
+    let diffPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .diff }?.id)
     XCTAssertEqual(
-      changesPane(in: runtime, paneID: changesPaneID)?.repoRoot, canonicalPath(firstRepo))
+      diffPane(in: runtime, paneID: diffPaneID)?.repoRoot, canonicalPath(firstRepo))
 
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondRepo.path),
@@ -446,7 +447,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
 
     XCTAssertEqual(runtime.currentActionContext().repo?.root, canonicalPath(secondRepo))
     XCTAssertEqual(
-      changesPane(in: runtime, paneID: changesPaneID)?.repoRoot, canonicalPath(firstRepo))
+      diffPane(in: runtime, paneID: diffPaneID)?.repoRoot, canonicalPath(firstRepo))
   }
 
   func testNonTerminalFocusDoesNotRetargetAwayFromLastTerminalLikeRepo() async throws {
@@ -471,7 +472,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     await runtime.reconcileGitFocusedRepoRuntime()
     XCTAssertEqual(try resolvedContext(in: runtime).repoRoot, canonicalPath(repo))
 
-    for kind in [PaneKind.browser, .filePreview, .changes, .capturedPanel] {
+    for kind in [PaneKind.browser, .filePreview, .diff, .capturedPanel] {
       let paneID = try appendNonTerminalPane(kind, to: surface, in: runtime)
       let focusResult = runtime.actionDispatcher.dispatch(
         ActionRequest(
@@ -786,7 +787,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
     XCTAssertNil(runtime.currentActionContext().repo)
     XCTAssertEqual(
-      runtime.openChangesPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
+      runtime.openDiffPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
       .unavailable(GitActionHandlers.missingResolvedRepo())
     )
 
@@ -799,7 +800,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
     XCTAssertNil(runtime.currentActionContext().repo)
     XCTAssertEqual(
-      runtime.openChangesPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
+      runtime.openDiffPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
       .unavailable(GitActionHandlers.missingResolvedRepo())
     )
     try replaceSelectedPane(
@@ -812,7 +813,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
     XCTAssertNil(runtime.currentActionContext().repo)
     XCTAssertEqual(
-      runtime.openChangesPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
+      runtime.openDiffPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
       .unavailable(GitActionHandlers.missingResolvedRepo())
     )
   }
@@ -883,8 +884,8 @@ private func appendNonTerminalPane(
     }?.id
   )
   let context =
-    kind == .changes
-    ? ChangesPaneContext(
+    kind == .diff
+    ? DiffPaneContext(
       repoRoot: "/tmp/repo",
       sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: tabID,
@@ -898,7 +899,7 @@ private func appendNonTerminalPane(
     id: paneID,
     displayIndex: existingPane.displayIndex,
     kind: kind,
-    changesContext: context,
+    diffContext: context,
     fallbackTitle: kind.rawValue
   )
   guard
@@ -932,11 +933,11 @@ private func replacePane(
 }
 
 @MainActor
-private func changesPane(
+private func diffPane(
   in runtime: IbudoRuntime,
   paneID: PaneContentID
-) -> ChangesPaneContext? {
-  runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == paneID }?.changesContext
+) -> DiffPaneContext? {
+  runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == paneID }?.diffContext
 }
 
 private actor RecordingGitFocusedResolver {

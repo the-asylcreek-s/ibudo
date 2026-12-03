@@ -34,7 +34,7 @@ public final class GitRepositoryServiceBundle: Sendable {
   public let refresh: GitRepositoryRefreshService
   public let mutation: GitRepositoryMutationService
   public let stash: GitStashMutationService
-  public let changesDiff: GitChangesDiffService
+  public let workingTreeDiff: GitWorkingTreeDiffService
   public let imagePreview: GitImagePreviewReader
   public let capturedDiff: GitCapturedDiffService
   public let conflicts: GitConflictResolutionService
@@ -120,10 +120,10 @@ public final class GitRepositoryServiceBundle: Sendable {
       commandRunner: runner, operationQueue: operationQueue, diagnostics: diagnostics)
     stash = GitStashMutationService(
       commandRunner: runner, operationQueue: operationQueue, diagnostics: diagnostics)
-    changesDiff = GitChangesDiffService(
+    workingTreeDiff = GitWorkingTreeDiffService(
       commandRunner: runner, untrackedLoader: GitUntrackedDiffLoader(files: files))
     imagePreview = GitImagePreviewReader(commandRunner: runner, files: files)
-    capturedDiff = GitCapturedDiffService(commandRunner: runner)
+    capturedDiff = GitCapturedDiffService(commandRunner: runner, files: files)
     conflicts = GitConflictResolutionService(
       repositoryID: repositoryID, commandRunner: runner,
       files: files, operationQueue: operationQueue)

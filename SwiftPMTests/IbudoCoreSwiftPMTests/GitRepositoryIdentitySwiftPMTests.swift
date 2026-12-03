@@ -79,16 +79,15 @@ struct GitRepositoryIdentitySwiftPMTests {
   @Test
   func changesCopiesPreserveEndpointAndStableIdentity() throws {
     let identity = GitRepositoryID(root: "/workspace/project", endpoint: try endpoint())
-    let context = ChangesPaneContext(
+    let context = DiffPaneContext(
       repoRoot: identity.root, repositoryID: identity,
       sourceWorkspaceID: WorkspaceID("workspace"), sourceWorkspaceTabID: WorkspaceTabID("tab"),
       sourcePaneContentID: PaneContentID("pane"))
     #expect(context.replacingSelectedFile("file.swift").repositoryID == identity)
-    #expect(context.replacingDiffMode(.staged).repositoryID == identity)
     #expect(context.replacingFileRailState(.default).repositoryID == identity)
-    let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: JSONEncoder().encode(context))
+    let decoded = try JSONDecoder().decode(DiffPaneContext.self, from: JSONEncoder().encode(context))
     #expect(decoded.hasSameStableIdentity(as: context))
-    let local = ChangesPaneContext(
+    let local = DiffPaneContext(
       repoRoot: identity.root, sourceWorkspaceID: WorkspaceID("workspace"),
       sourceWorkspaceTabID: WorkspaceTabID("tab"), sourcePaneContentID: PaneContentID("pane"))
     #expect(!context.hasSameStableIdentity(as: local))

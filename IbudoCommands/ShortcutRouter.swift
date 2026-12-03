@@ -501,7 +501,7 @@ public struct ShortcutRouter: Sendable {
 
   private static let paneKeymapContexts: Set<KeymapContext> = [
     .browserPane,
-    .changesPane,
+    .diffPane,
     .filePreviewPane,
     .sshPane,
     .terminalPane,

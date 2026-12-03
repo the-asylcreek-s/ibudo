@@ -11,10 +11,10 @@ struct UnavailableDiffDocumentProvider: DiffDocumentProviding {
   ) -> any DiffDocumentProviderOperation {
     let operation = DiffDocumentProviderOperationTicket(request: request)
     let reason =
-      "Repository diff content is unavailable until the Git Changes workflow provides it."
+      "Repository diff content is unavailable until the Git Diff workflow provides it."
     let file = DiffFile(
       fileID: "unavailable",
-      displayPath: "Changes",
+      displayPath: "Diff",
       oldDisplayPath: nil,
       status: .unknown,
       stats: DiffStats(additions: 0, deletions: 0),
@@ -63,14 +63,16 @@ enum DiffRuntimeComposition {
     if let supplied = inputs.sessionFactory {
       sessionFactory = supplied
     } else {
-      sessionFactory = NativeChangesPaneSessionFactory(
+      sessionFactory = NativeDiffPaneSessionFactory(
         intentConsumer: RuntimeDiffRendererIntentConsumer(
           runtimeReference: foundation.runtimeReference,
           fallback: inputs.intentConsumer),
         supportProvider: { identity in
-          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesSupport(identity: identity)
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffSupport(identity: identity)
         }, connectionProvider: { paneID in
-          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesConnection(paneID: paneID)
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffConnection(paneID: paneID)
+        }, scopeProvider: { paneID in
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeDiffScope(paneID: paneID)
         })
     }
     let store = DiffRendererRuntimeStore { paneID, provider in
@@ -114,14 +116,14 @@ enum DiffRuntimeComposition {
     let owner = runtime?.paneOwner(for: paneID)
     let pane = owner?.tabStore.tabs.first { $0.id == owner?.workspaceTabID }?
       .paneContents.first { $0.id == paneID }
-    let changes = runtime?.diffRuntimeCoordinator.changesContext(for: paneID) ?? pane?.changesContext
+    let changes = runtime?.diffRuntimeCoordinator.diffContext(for: paneID) ?? pane?.diffContext
     let isLocal = changes?.repositoryID.endpoint == .local
     let hostAlias: String?
     if case .ssh(let identity) = changes?.repositoryID.endpoint { hostAlias = identity.displayLabel }
     else { hostAlias = nil }
     let context = ActivityEventContext(
       workspaceID: owner?.workspaceID, workspaceTabID: owner?.workspaceTabID,
-      paneID: paneID, paneKind: .changes,
+      paneID: paneID, paneKind: .diff,
       paneTitle: isLocal ? pane?.effectiveTitle : nil, repoPath: isLocal ? changes?.repoRoot : nil,
       hostAlias: hostAlias,
       scopeType: .pane, scopeID: event.paneID)
@@ -137,7 +139,7 @@ private struct RuntimeDiffRendererIntentConsumer: DiffRendererIntentConsuming {
   func consume(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) async {
     let routed = await MainActor.run {
       guard let runtime = runtimeReference.runtime else { return nil as Bool? }
-      return runtime.consumeChangesRendererIntent(intent, identity: identity)
+      return runtime.consumeDiffRendererIntent(intent, identity: identity)
     }
     if routed == nil { await fallback.consume(intent, identity: identity) }
   }
@@ -153,12 +155,12 @@ enum DiffRuntimeActivityDraftFactory {
       severity: event.phase == .failure ? .error : .success,
       status: event.phase == .failure ? .failed : .recovered,
       summary: event.phase == .failure
-        ? "Changes renderer entered a degraded state."
-        : "Changes renderer recovered.",
+        ? "Diff renderer entered a degraded state."
+        : "Diff renderer recovered.",
       diagnosticCode: event.failureCode,
       recovery: event.phase == .failure ? .retryable : .autoRecovered,
       attentionState: event.phase == .failure ? .unread : .none,
-      context: context ?? ActivityEventContext(paneID: PaneContentID(event.paneID), paneKind: .changes,
+      context: context ?? ActivityEventContext(paneID: PaneContentID(event.paneID), paneKind: .diff,
         scopeType: .pane, scopeID: event.paneID)
     )
   }

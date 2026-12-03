@@ -8,17 +8,17 @@ import IbudoServices
 extension GitFocusedRepoRuntimeStore {
   var sidebarDiffProvider: GitSidebarDiffProvider {
     var provider = GitSidebarDiffProvider(
-      statistics: { [weak self] context, mode in
+      statistics: { [weak self] context in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
-        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.sidebarRequest(context, mode: mode))
+        let result = try await bundle.workingTreeDiff.acquireSidebarStatistics(self.sidebarRequest(context))
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
       },
-      file: { [weak self] context, path, mode in
+      file: { [weak self] context, path, lane in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
-        let result = try await bundle.changesDiff.acquireSidebarFile(self.sidebarRequest(context, mode: mode), path: path)
+        let result = try await bundle.workingTreeDiff.acquireSidebarFile(self.sidebarRequest(context), path: path, lane: lane)
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
       },
@@ -50,19 +50,19 @@ extension GitFocusedRepoRuntimeStore {
       guard let self else { return "The repository context is unavailable." }
       return self.revertSidebarFiles(context, files: files)
     }
-    provider.contextFile = { [weak self] context, path, mode, lines in
+    provider.contextFile = { [weak self] context, path, lane, lines in
       guard let self else { throw CancellationError() }
       let bundle = try self.sidebarBundle(context)
-      let result = try await bundle.changesDiff.acquireSidebarFile(
-        self.sidebarRequest(context, mode: mode), path: path, contextLines: lines)
+      let result = try await bundle.workingTreeDiff.acquireSidebarFile(
+        self.sidebarRequest(context), path: path, lane: lane, contextLines: lines)
       guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
       return result
     }
-    provider.imageData = { [weak self] context, path, mode in
+    provider.imageData = { [weak self] context, path, lane in
       guard let self else { throw CancellationError() }
       let bundle = try self.sidebarBundle(context)
       do {
-        let data = try await bundle.imagePreview.read(self.sidebarRequest(context, mode: mode), path: path)
+        let data = try await bundle.imagePreview.read(self.sidebarRequest(context), path: path, lane: lane)
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return data
       } catch {
@@ -72,6 +72,22 @@ extension GitFocusedRepoRuntimeStore {
     }
     provider.commentSession = { [weak self] context, file, lines in
       self?.sidebarCommentSession(context, file: file, contextLines: lines)
+    }
+    provider.capturedDocument = { [weak self] context, source, direct in
+      guard let self else { throw CancellationError() }
+      return try await self.sidebarCapturedDocument(context, source: source, direct: direct)
+    }
+    provider.capturedContextFile = { [weak self] context, source, direct, visible, lines in
+      guard let self else { throw CancellationError() }
+      return try await self.sidebarCapturedContextFile(
+        context, source: source, direct: direct, visible: visible, contextLines: lines)
+    }
+    provider.capturedFile = { [weak self] context, source, direct, visible in
+      guard let self else { throw CancellationError() }
+      return try await self.sidebarCapturedFile(context, source: source, direct: direct, visible: visible)
+    }
+    provider.capturedCommentSession = { [weak self] context, source, document, file, lines in
+      self?.sidebarCommentSession(context, file: file, contextLines: lines, captured: (source, document.sourceKey))
     }
     provider.syntaxHighlight = { source, language in
       try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
@@ -128,11 +144,11 @@ extension GitFocusedRepoRuntimeStore {
     return bundle
   }
 
-  private func sidebarRequest(_ context: GitFocusedRepoContext, mode: DiffLaneIdentity) -> GitChangesDiffRequest {
-    GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+  private func sidebarRequest(_ context: GitFocusedRepoContext) -> GitWorkingTreeDiffRequest {
+    GitWorkingTreeDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       paneContentID: context.sourcePaneContentID, requestID: GitRequestID(UUID().uuidString),
-      documentID: "git-sidebar", generation: context.contextGeneration, sourceMode: mode == .staged ? .staged : .workingTree,
+      documentID: "git-sidebar", generation: context.contextGeneration,
       workingTree: context.snapshot?.workingTree ?? GitWorkingTreeSnapshot(),
-      statusIdentity: GitChangesStatusIdentity(context.requestID.rawValue))
+      statusIdentity: GitWorkingTreeStatusIdentity(context.requestID.rawValue))
   }
 }

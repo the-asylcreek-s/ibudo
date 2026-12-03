@@ -279,7 +279,7 @@ public struct TmuxActionHandlers: Sendable {
       return TmuxResolvedPaneContext(paneID: pane.id, tmux: resolved.tmux)
     case .sshTerminal:
       throw TmuxActionPayloadError.unsupportedPaneKind
-    case .browser, .filePreview, .changes, .capturedPanel:
+    case .browser, .filePreview, .diff, .capturedPanel:
       throw TmuxActionPayloadError.invalidContext
     }
   }

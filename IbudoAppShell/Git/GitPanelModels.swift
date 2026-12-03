@@ -63,6 +63,8 @@ struct GitPanelModel: Equatable, Sendable {
   let workingTreeRefreshPhase: GitPanelRefreshPhase
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
+  let diffScope: CapturedDiffSource
+  let diffScopeHistory: GitDiffScopeHistory
   let repositoryPicker: GitPanelRepositoryPickerModel
   let branchPicker: GitBranchPickerModel
   let remoteSync: GitPanelRemoteSyncModel?
@@ -78,6 +80,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.workingTreeRefreshPhase == rhs.workingTreeRefreshPhase
       && lhs.historyRefreshPhase == rhs.historyRefreshPhase
       && lhs.stashRefreshPhase == rhs.stashRefreshPhase
+      && lhs.diffScope == rhs.diffScope && lhs.diffScopeHistory == rhs.diffScopeHistory
       && lhs.repositoryPicker == rhs.repositoryPicker
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
@@ -156,6 +159,8 @@ struct GitPanelModel: Equatable, Sendable {
     workingTreeRefreshPhase = transient.workingTreeRefreshPhase
     historyRefreshPhase = transient.historyRefreshPhase
     stashRefreshPhase = transient.stashRefreshPhase
+    diffScope = transient.diffScope
+    diffScopeHistory = transient.diffScopeHistory
     isStashOperationPending = transient.isStashOperationPending
     branchPicker = GitBranchPickerModel(state: state, transient: transient)
     let repositoryPickerIdentity = branchPicker.identity.flatMap { identity -> GitBranchPickerIdentity? in
@@ -223,7 +228,7 @@ struct GitPanelModel: Equatable, Sendable {
       statusDetail = nil
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
-      primaryActionTitle = "Open Changes"
+      primaryActionTitle = "Open Diff"
       refreshTitle = "Refresh"
       refreshStateTitle = resolved.refreshStateTitle
       sections = resolved.sections
@@ -278,7 +283,7 @@ struct GitPanelModel: Equatable, Sendable {
       statusDetail = "Using the last resolved repository context."
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
-      primaryActionTitle = "Open Changes"
+      primaryActionTitle = "Open Diff"
       refreshTitle = "Refresh"
       refreshStateTitle = "Failed"
       sections = resolved.sections
@@ -408,7 +413,7 @@ struct GitPanelModel: Equatable, Sendable {
   var visibleActionIDs: [ActionID] {
     var ids: [ActionID] = latestCommitRequest == nil ? [] : ["git.open_commit_diff"]
     if primaryActionTitle != nil {
-      ids.append("git.open_changes")
+      ids.append("git.open_diff_pane")
     }
     if refreshTitle != nil {
       ids.append("git.refresh")
@@ -452,8 +457,8 @@ struct GitPanelModel: Equatable, Sendable {
 
   func request(for actionID: ActionID) -> ActionRequest? {
     switch actionID {
-    case "git.open_changes":
-      return primaryActionTitle == nil ? nil : ActionRequest(id: "git.open_changes")
+    case "git.open_diff_pane":
+      return primaryActionTitle == nil ? nil : ActionRequest(id: "git.open_diff_pane")
     case "git.refresh":
       return refreshTitle == nil ? nil : ActionRequest(id: "git.refresh")
     case "git.stage_all":
@@ -480,15 +485,10 @@ struct GitPanelModel: Equatable, Sendable {
     return request(for: row, actionID: actionID)
   }
 
-  func request(for row: GitPanelChangeRow, actionID: ActionID, lane: DiffLaneIdentity? = nil) -> ActionRequest? {
+  func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
     switch actionID {
-    case "git.open_changes":
-      var payload: [String: ActionPayload] = ["path": .string(row.path)]
-      if let lane {
-        let mode: ChangesPaneDiffMode = lane == .staged ? .staged : .workingTree
-        payload["mode"] = .string(mode.rawValue)
-      }
-      return ActionRequest(id: "git.open_changes", payload: payload)
+    case "git.open_diff_pane":
+      return ActionRequest(id: "git.open_diff_pane", payload: ["path": .string(row.path)])
     case "git.stage_file", "git.unstage_file":
       guard row.actionIDs.contains(actionID) else {
         return nil
@@ -530,8 +530,8 @@ struct GitPanelModel: Equatable, Sendable {
     sections.flatMap(\.rows).first { $0.path == path }
   }
 
-  func openChangesRequest() -> ActionRequest? {
-    request(for: "git.open_changes")
+  func openDiffPaneRequest() -> ActionRequest? {
+    request(for: "git.open_diff_pane")
   }
 
   private var trimmedCommitDraft: String {
@@ -724,10 +724,10 @@ struct GitPanelModel: Equatable, Sendable {
       status: file.status,
       statusTitle: statusTitle(for: file),
       pendingTitle: pendingTitle,
-      checkboxState: checkboxState(
-        supportsStage: supportsStage,
-        supportsUnstage: supportsUnstage
-      ),
+      // Conflicts stage through the conflict view once resolved, not the row checkbox.
+      checkboxState: isUnresolvedConflict(file)
+        ? .unavailable
+        : checkboxState(supportsStage: supportsStage, supportsUnstage: supportsUnstage),
       actionIDs: actions,
       canStage: canStage,
       canUnstage: canUnstage

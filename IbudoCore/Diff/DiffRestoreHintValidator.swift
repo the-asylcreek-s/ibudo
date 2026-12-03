@@ -7,7 +7,7 @@ public enum DiffRestoreHintValidator {
   ]
 
   public static func hints(
-    from state: ChangesPaneRendererRestoreState,
+    from state: DiffPaneRendererRestoreState,
     in document: DiffDocument
   ) -> DiffRestoreHints? {
     guard Set(state.values.keys).isSubset(of: persistedKeys) else { return nil }

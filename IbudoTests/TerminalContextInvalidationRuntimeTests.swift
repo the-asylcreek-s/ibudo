@@ -64,7 +64,7 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
       stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false,
       isGenerated: false, sizeClass: .renderable, sizeReasons: [], hunks: [], fallback: nil)
     let diffs = GitSidebarDiffProvider(
-      statistics: { _, _ in [:] }, file: { _, _, _ in diff })
+      statistics: { _ in [:] }, file: { _, _, _ in diff })
     await sidebar.reload(context: before, provider: diffs)
     sidebar.toggle("README.md", fileCount: 1, provider: diffs)
     let loaded = await waitUntilGitContext { sidebar.files["README.md"] != nil }

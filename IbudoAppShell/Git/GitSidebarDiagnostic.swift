@@ -18,7 +18,8 @@ public struct GitSidebarDiagnostic: Sendable {
   }
 
   public let operation: Operation
-  public let mode: DiffLaneIdentity
+  /// The lane of the file the operation read, when it read one lane.
+  public let lane: DiffLaneIdentity?
   public let path: String?
   public let requestID = UUID().uuidString
   public let startedAt = Date()
@@ -39,9 +40,9 @@ public struct GitSidebarDiagnostic: Sendable {
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
   }
 
-  public init(_ operation: Operation, mode: DiffLaneIdentity, path: String? = nil) {
+  public init(_ operation: Operation, lane: DiffLaneIdentity? = nil, path: String? = nil) {
     self.operation = operation
-    self.mode = mode
+    self.lane = lane
     self.path = path
   }
 }
