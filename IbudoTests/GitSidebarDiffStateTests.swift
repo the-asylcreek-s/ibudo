@@ -773,6 +773,18 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertFalse(state.comparesDirectly)
   }
 
+  func testCapturedScopeStatusRefreshDoesNotRestartAnInFlightRead() throws {
+    let source = CapturedDiffSource.branch(GitBranchScopeRefs())
+    func identity(_ context: GitFocusedRepoContext) -> GitSidebarCapturedDiffList.LoadIdentity {
+      .init(context: context, source: source, isActive: true, reloadToken: 0)
+    }
+    let loaded = identity(context([]))
+    XCTAssertEqual(identity(context([], resolvedAt: Date(timeIntervalSince1970: 6))), loaded,
+      "A status refresh only moves updatedAt; restarting would cancel a read longer than the refresh interval")
+    XCTAssertNotEqual(identity(context([], generation: 2)), loaded)
+    XCTAssertNotEqual(identity(context([], pane: "other")), loaded)
+  }
+
   func testCapturedScopeNeverStaysLoadingAfterAnAbandonedRead() async throws {
     let source = CapturedDiffSource.commit(objectID: try GitObjectID(String(repeating: "a", count: 40)))
     var provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _, _ in self.reviewFile("x") })
@@ -846,7 +858,8 @@ final class GitSidebarDiffStateTests: XCTestCase {
 
   private func context(_ files: [GitChangedFile], root: String = "/test",
     pane: PaneContentID = "pane", generation: Int = 1, cwd: String? = nil,
-    tab: WorkspaceTabID = "tab", endpoint: GitRepositoryEndpoint = .local) -> GitFocusedRepoContext {
+    tab: WorkspaceTabID = "tab", endpoint: GitRepositoryEndpoint = .local,
+    resolvedAt: Date = Date(timeIntervalSince1970: 1)) -> GitFocusedRepoContext {
     let repositoryID = GitRepositoryID(root: root, endpoint: endpoint)
     let snapshot = GitRepositorySnapshot(repositoryID: repositoryID, displayName: "test",
       branch: GitBranchSnapshot(currentName: "main"),
@@ -856,6 +869,6 @@ final class GitSidebarDiffStateTests: XCTestCase {
       sourcePaneContentID: pane, sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
       localCWD: cwd ?? root, cwdSource: .shellReported, terminalProviderGeneration: 1,
       repositoryID: repositoryID, repoRoot: root, pathKind: .directory, snapshot: snapshot,
-      resolvedAt: Date(timeIntervalSince1970: 1), requestID: GitRequestID("request"), contextGeneration: generation)
+      resolvedAt: resolvedAt, requestID: GitRequestID("request"), contextGeneration: generation)
   }
 }

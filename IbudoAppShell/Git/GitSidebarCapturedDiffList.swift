@@ -21,12 +21,23 @@ struct GitSidebarCapturedDiffList: View {
   private var provider: GitSidebarDiffProvider { baseProvider.readOnly(
     source: source, direct: state.comparesDirectly, document: state.document) }
 
-  private struct LoadIdentity: Equatable {
+  /// Status refreshes move only `updatedAt`; keying on it would cancel any read longer than the refresh interval.
+  struct LoadIdentity: Equatable {
     let repositoryID: GitRepositoryID?
     let source: CapturedDiffSource
-    let revision: GitSidebarDiffRevision?
+    let sourcePaneContentID: PaneContentID?
+    let contextGeneration: Int?
     let isActive: Bool
     let reloadToken: Int
+
+    init(context: GitFocusedRepoContext?, source: CapturedDiffSource, isActive: Bool, reloadToken: Int) {
+      repositoryID = context?.repositoryID
+      self.source = source
+      sourcePaneContentID = isActive ? context?.sourcePaneContentID : nil
+      contextGeneration = isActive ? context?.contextGeneration : nil
+      self.isActive = isActive
+      self.reloadToken = reloadToken
+    }
   }
 
   private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
@@ -63,9 +74,7 @@ struct GitSidebarCapturedDiffList: View {
         }
       }
     }
-    .task(id: LoadIdentity(repositoryID: context?.repositoryID, source: source,
-      revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil, isActive: isActive,
-      reloadToken: state.reloadToken)) {
+    .task(id: LoadIdentity(context: context, source: source, isActive: isActive, reloadToken: state.reloadToken)) {
       guard isActive else { return }
       await state.load(context: context, source: source, provider: baseProvider)
     }
