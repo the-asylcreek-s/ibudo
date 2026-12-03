@@ -85,6 +85,20 @@ extension RuntimeLaunchBootstrapTests {
     guard case .ready = model.status else { return XCTFail("Status was \(model.status)") }
   }
 
+  func testNonFileScopeDoesNotWaitForAnIndexNothingBuilds() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let (runtime, context, model) = try await Self.reconciledFileSearchRuntime(root: rootURL)
+    let palette = runtime.commandPaletteController
+
+    palette.open(context: context, scope: PaletteScopes.scope(id: "commands"))
+    palette.updateQuery("zzqqxxnomatch")
+    await palette.waitForPendingSearchForTesting()
+
+    XCTAssertEqual(model.status, .idle, "A commands search must not scan the root.")
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "No matching commands")
+  }
+
   private static func reconciledFileSearchRuntime(root rootURL: URL) async throws -> (
     IbudoRuntime, ActionContextSnapshot, FileSearchRuntimeModel
   ) {

@@ -234,11 +234,16 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
   }
 
   func hasPendingFileIndex() -> Bool {
-    guard inputs.runtimeReference.runtime?.workspaceServices.isLocal != false,
+    guard scopeSearchesFiles,
+      inputs.runtimeReference.runtime?.workspaceServices.isLocal != false,
       let context = inputs.controllerReference.controller?.openedContext,
-      let tabID = paletteFileSearchTabID(context)
+      let tabID = paletteFileSearchTabID(context),
+      let status = inputs.fileSearchRuntimeStore.model(for: tabID)?.status,
+      status.isAwaitingIndex
     else { return false }
-    return inputs.fileSearchRuntimeStore.model(for: tabID)?.status.isAwaitingIndex == true
+    // An unrequested root stays idle; nothing is building it.
+    if case .idle = status { return inputs.fileSearchRuntimeStore.isIndexWanted(tabID: tabID) }
+    return true
   }
 
   private func addingFileSearchNote(

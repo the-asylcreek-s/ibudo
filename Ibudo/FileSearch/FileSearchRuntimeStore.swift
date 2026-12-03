@@ -277,6 +277,13 @@ final class FileSearchRuntimeStore {
     }
   }
 
+  /// Whether a search has asked for the tab's current root. An unwanted root stays `.idle`, so
+  /// that status alone does not mean an index is coming.
+  func isIndexWanted(tabID: WorkspaceTabID) -> Bool {
+    guard let root = models[tabID]?.rootIdentity else { return false }
+    return wantedRoots.contains(WantedRoot(root))
+  }
+
   /// Asks for the selected tab's index: a search needs it. Only the first request for a root
   /// scans; later ones are left to reconcile and the file watcher. A repeat scan on every search
   /// would loop for a root that stays unavailable: each scan changes the status, which refreshes
