@@ -529,7 +529,8 @@ private struct CommandPaletteRows: View {
               CommandPaletteRow(
                 row: indexedRow.row,
                 isSelected: indexedRow.index == model.selectedIndex,
-                numberHint: showsNumberHints && indexedRow.index < 9 ? indexedRow.index + 1 : nil
+                showsNumberHints: showsNumberHints,
+                numberHint: indexedRow.index < 9 ? indexedRow.index + 1 : nil
               )
             }
             .buttonStyle(.plain)

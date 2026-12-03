@@ -4,7 +4,8 @@ import SwiftUI
 struct CommandPaletteRow: View {
   let row: RootSearchRow
   let isSelected: Bool
-  /// The ⌘N digit shown instead of the row's usual trailing content, while the hints are visible.
+  /// While the hints show, rows 1…9 swap their trailing content for the ⌘N digit and later rows show none.
+  var showsNumberHints = false
   var numberHint: Int?
 
   var body: some View {
@@ -29,7 +30,7 @@ struct CommandPaletteRow: View {
 
       Spacer(minLength: 8)
 
-      CommandPaletteRowTrailing(row: row, numberHint: numberHint)
+      CommandPaletteRowTrailing(row: row, showsNumberHints: showsNumberHints, numberHint: numberHint)
     }
     .padding(.horizontal, 10)
     .frame(height: CommandPaletteListLayout.rowHeight)
@@ -49,11 +50,14 @@ struct CommandPaletteRow: View {
 /// Right-hand column of a row: the shortcut as keys, else the row's type label.
 struct CommandPaletteRowTrailing: View {
   let row: RootSearchRow
+  var showsNumberHints = false
   var numberHint: Int?
 
   var body: some View {
-    if let numberHint {
-      CommandPaletteKeyCap(text: String(numberHint), tint: .numberHint)
+    if showsNumberHints {
+      if let numberHint {
+        CommandPaletteKeyCap(text: String(numberHint), tint: .numberHint)
+      }
     } else if let shortcut = row.shortcut {
       CommandPaletteShortcutKeys(display: shortcut)
     } else {
