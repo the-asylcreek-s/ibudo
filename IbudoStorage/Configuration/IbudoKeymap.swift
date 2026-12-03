@@ -105,44 +105,44 @@ extension IbudoKeymap {
       context: .workspaceTab, shortcut: Shortcut("cmd-shift-t"),
       value: .action("terminal.new_pane", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-d"),
+      context: .pane, shortcut: Shortcut("cmd-d"),
       value: .action("pane.split_right", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-shift-d"),
+      context: .pane, shortcut: Shortcut("cmd-shift-d"),
       value: .action("pane.split_down", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-left"),
+      context: .pane, shortcut: Shortcut("cmd-option-left"),
       value: .action("pane.focus_left", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-right"),
+      context: .pane, shortcut: Shortcut("cmd-option-right"),
       value: .action("pane.focus_right", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-up"),
+      context: .pane, shortcut: Shortcut("cmd-option-up"),
       value: .action("pane.focus_up", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-down"),
+      context: .pane, shortcut: Shortcut("cmd-option-down"),
       value: .action("pane.focus_down", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-left"),
+      context: .pane, shortcut: Shortcut("ctrl-option-left"),
       value: .action("pane.move_left", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-right"),
+      context: .pane, shortcut: Shortcut("ctrl-option-right"),
       value: .action("pane.move_right", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-up"),
+      context: .pane, shortcut: Shortcut("ctrl-option-up"),
       value: .action("pane.move_up", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("ctrl-option-down"),
+      context: .pane, shortcut: Shortcut("ctrl-option-down"),
       value: .action("pane.move_down", payload: [:])),
     KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-option-return"),
+      context: .pane, shortcut: Shortcut("cmd-option-return"),
       value: .action("pane.toggle_maximize", payload: [:])),
+    KeymapBinding(
+      context: .pane, shortcut: Shortcut("cmd-w"),
+      value: .action("pane.close", payload: [:])),
     KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-k"),
       value: .action("terminal.clear", payload: [:])),
-    KeymapBinding(
-      context: .terminalPane, shortcut: Shortcut("cmd-w"),
-      value: .action("pane.close", payload: [:])),
     KeymapBinding(
       context: .browserPane, shortcut: Shortcut("cmd-["),
       value: .action("browser.back", payload: [:])),

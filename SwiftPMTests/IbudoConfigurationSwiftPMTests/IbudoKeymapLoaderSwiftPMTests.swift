@@ -69,7 +69,7 @@ struct IbudoKeymapLoaderSwiftPMTests {
     #expect(value(.terminalPane, "cmd-k") == [.action("pane.rename", payload: [:])])
     #expect(value(.terminalPane, "cmd-d") == [.disabled])
     #expect(value(.workspaceTab, "cmd-w") == [.action("pane.close", payload: [:])])
-    #expect(value(.terminalPane, "cmd-w").isEmpty, "shadowed by the WorkspaceTab binding")
+    #expect(value(.pane, "cmd-w").isEmpty, "shadowed by the WorkspaceTab binding")
     #expect(value(.workspace, "cmd-9") == [.action("settings.open", payload: [:])])
     #expect(value(.workspace, "cmd-1").count == 1, "untouched defaults stay")
   }

@@ -39,7 +39,7 @@ This is a small example. Use an action string when no required payload is needed
 
 - A binding with the same shortcut (or leader sequence) in the same context replaces the default.
 - `"cmd-t": null` removes a default. To drop one you can no longer see, copy its shortcut and context and set it to `null`.
-- A default is also dropped when your file binds the same shortcut in an overlapping context. `Workspace` and `WorkspaceTab` overlap every context, so your `WorkspaceTab` `cmd-w` replaces a default `TerminalPane` `cmd-w` instead of conflicting with it.
+- A default is also dropped when your file binds the same shortcut in an overlapping context. `Workspace` and `WorkspaceTab` overlap every context, so your `WorkspaceTab` `cmd-w` replaces a default `Pane` `cmd-w` instead of conflicting with it.
 - A leader group name you declare replaces the default's name. A group disappears once every binding under it is removed.
 - Order is the surviving defaults, then your entries in file order. Among your own entries a later duplicate wins.
 - An empty keymap (`[]`) means just the defaults. If the file fails to load, Ibudo uses the defaults and reports the error.
