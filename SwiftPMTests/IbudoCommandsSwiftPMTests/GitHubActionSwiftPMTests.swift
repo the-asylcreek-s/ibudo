@@ -385,6 +385,14 @@ struct GitHubActionSwiftPMTests {
       [summary], targetIDs: [id: "pr-7-target"], idPrefix: "github:local", context: inRepo)
     expectEqual(rows.map(\.id), ["github:local:pr-7-target"])
     expectEqual(rows.map(\.title), ["#7 Fix palette"])
+    expectEqual(rows.map(\.kind), [.pullRequest])
+    expectEqual(
+      rows.first?.secondaryActions.map(\.actionID),
+      [
+        "github.open_pull_request", "github.open_pull_request", "github.checkout_pull_request",
+        "github.close_pull_request", "github.open_merge_pull_request_modal",
+        "github.copy_pull_request_url",
+      ])
     expectEqual(source.pullRequestRows(
       [summary], targetIDs: [:], idPrefix: "github:local", context: inRepo).count, 0)
     expectEqual(source.pullRequestRows(

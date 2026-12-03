@@ -77,12 +77,40 @@ public struct GitHubActionRootSearchSource: Sendable {
         == .available
       else { return nil }
       return RootSearchRow(
-        id: "\(idPrefix):\(target)", kind: .action,
+        id: "\(idPrefix):\(target)", kind: .pullRequest,
         title: "#\(summary.id.number) \(summary.title)", subtitle: "Pull request",
-        category: "GitHub", typeLabel: "Pull Request", actionID: action, context: .gitPanel,
+        category: "GitHub", typeLabel: RootSearchResultKind.pullRequest.typeLabel,
+        actionID: action, context: .gitPanel,
         primaryAction: RootSearchAction(title: "Open", actionID: action, payload: payload, enabled: true),
-        secondaryActions: [])
+        secondaryActions: secondaryActions(target: target, context: context))
     }
+  }
+
+  private func secondaryActions(
+    target: String, context: RootSearchContext
+  ) -> [RootSearchAction] {
+    let base: [String: ActionPayload] = ["target_id": .string(target)]
+    func action(
+      _ title: String, _ id: ActionID, extra: [String: ActionPayload] = [:]
+    ) -> RootSearchAction {
+      let payload = base.merging(extra) { $1 }
+      let enabled =
+        availability(ActionRequest(id: id, payload: payload), context.capturedActionContext)
+        == .available
+      return RootSearchAction(title: title, actionID: id, payload: payload, enabled: enabled)
+    }
+    return [
+      action(
+        "Open in Browser Pane", "github.open_pull_request",
+        extra: ["destination": .string(GitHubPullRequestOpenDestination.embeddedBrowser.rawValue)]),
+      action(
+        "Open in Default Browser", "github.open_pull_request",
+        extra: ["destination": .string(GitHubPullRequestOpenDestination.systemBrowser.rawValue)]),
+      action("Checkout", "github.checkout_pull_request"),
+      action("Close Pull Request", "github.close_pull_request"),
+      action("Merge…", "github.open_merge_pull_request_modal"),
+      action("Copy URL", "github.copy_pull_request_url"),
+    ]
   }
 
   private func row(

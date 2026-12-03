@@ -9,6 +9,10 @@ enum CommandPaletteRowIcon {
     case .ssh: PaneKind.sshTerminal.symbolName
     case .file: "doc"
     case .gitBranch: "arrow.triangle.branch"
+    case .pullRequest: "arrow.triangle.pull"
+    case .gitStash: "tray.full"
+    case .gitCommit: "smallcircle.filled.circle"
+    case .gitRemote: "cloud"
     case .comment: "text.bubble"
     case .snippet: "text.alignleft"
     case .pane: "rectangle.split.2x1"
@@ -38,7 +42,7 @@ enum CommandPaletteRowIcon {
     switch kind {
     case .ssh: Color(hex: IbudoTheme.paletteHex(at: 14))
     case .file: Color(hex: IbudoTheme.paletteHex(at: 12))
-    case .gitBranch: IbudoTheme.orange
+    case .gitBranch, .pullRequest, .gitStash, .gitCommit, .gitRemote: IbudoTheme.orange
     case .comment: Color(hex: IbudoTheme.paletteHex(at: 13))
     case .action, .snippet, .pane, .recentLocation, .diagnostic, .scope: nil
     }

@@ -46,6 +46,10 @@ public enum RootSearchResultKind: Equatable, Sendable {
   case ssh
   case pane
   case gitBranch
+  case pullRequest
+  case gitStash
+  case gitCommit
+  case gitRemote
   case recentLocation
   case diagnostic
   case comment
@@ -67,6 +71,14 @@ public enum RootSearchResultKind: Equatable, Sendable {
       "Pane"
     case .gitBranch:
       "Branch"
+    case .pullRequest:
+      "Pull Request"
+    case .gitStash:
+      "Stash"
+    case .gitCommit:
+      "Commit"
+    case .gitRemote:
+      "Remote"
     case .recentLocation:
       "Recent"
     case .diagnostic:
