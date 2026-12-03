@@ -11,7 +11,6 @@ extension DiffPaneRuntimeDependencies {
       if let resolveExecution { return await resolveExecution(paneID) }
       return bindExecution(paneID, context)
     }
-    guard initialBundle != nil || context.repositoryID.endpoint != .local else { return self }
     return usingExecution(for: paneID, context: context, commentBundle: initialBundle, resolve: resolve, bindRefresh: { operationID, receipt in
       let captured = if let operationID { operationExecution?(operationID) }
         else { bindExecution(paneID, context) }
