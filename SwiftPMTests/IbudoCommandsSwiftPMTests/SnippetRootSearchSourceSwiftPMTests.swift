@@ -97,7 +97,7 @@ struct SnippetRootSearchSourceSwiftPMTests {
     ]).rows(context: .empty)
     let engine = RootSearchEngine()
 
-    for query in ["snippet", "paste", "copy", "edit"] {
+    for query in ["paste", "copy", "edit"] {
       expectTrue(
         Self.ids(
           engine.search(RootSearchQuery(query), rows: rows, usage: [:], context: .empty, limit: 10)
@@ -106,6 +106,13 @@ struct SnippetRootSearchSourceSwiftPMTests {
         "query \(query) should not match snippet rows through hidden action IDs"
       )
     }
+    // "snippet" matches every row through the group label, not through hidden action IDs.
+    expectEqual(
+      Self.ids(
+        engine.search(
+          RootSearchQuery("snippet"), rows: rows, usage: [:], context: .empty, limit: 10)
+      ).count,
+      2)
   }
 
   private static func ids(_ result: RootSearchResult) -> [String] {

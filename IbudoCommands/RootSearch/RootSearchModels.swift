@@ -118,6 +118,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   let searchableTitle: String
   let searchableActionID: String
   let searchableHaystack: String
+  let searchableGroups: [String]
 
   public init(
     id: String,
@@ -164,8 +165,23 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
+      searchableGroups: Self.searchableGroups(typeLabel: typeLabel, category: category),
       usageID: usageID ?? actionID ?? Self.itemUsageID(id)
     )
+  }
+
+  /// Full labels plus their words, so "File Preview" matches `file prev` and `preview`.
+  /// Every command row carries "Command" and "Navigation"; matching them would list all commands.
+  private static func searchableGroups(typeLabel: String, category: String) -> [String] {
+    var groups: [String] = []
+    for label in [typeLabel, category].map({ $0.lowercased() })
+    where label != "command" && label != "navigation" {
+      let words = label.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+      for group in [label] + words where !groups.contains(group) {
+        groups.append(group)
+      }
+    }
+    return groups
   }
 
   private init(
@@ -185,6 +201,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     searchableTitle: String,
     searchableActionID: String,
     searchableHaystack: String,
+    searchableGroups: [String],
     usageID: ActionID
   ) {
     self.id = id
@@ -204,6 +221,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.searchableTitle = searchableTitle
     self.searchableActionID = searchableActionID
     self.searchableHaystack = searchableHaystack
+    self.searchableGroups = searchableGroups
   }
 
   // Length prefixes keep scope and item components unambiguous.
@@ -240,6 +258,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
       searchableHaystack: searchableHaystack,
+      searchableGroups: searchableGroups,
       usageID: usageID
     )
   }
