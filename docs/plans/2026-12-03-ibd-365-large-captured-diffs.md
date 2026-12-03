@@ -11,21 +11,23 @@
 ### Listing fallback (service)
 
 - `GitCapturedDiffService.acquire` keeps today's single read. Only when a whole-diff read (no `path`)
-  hits `outputBound` does it read a listing of the same comparison:
-  `git diff --no-ext-diff --no-textconv --name-status -z --find-renames --find-copies-harder <base> [<target>] --`
-  and the same with `--numstat -z`. The base/target pair is the one the patch read used, so the
+  hits `outputBound` does it read a listing of the same comparison, in one read:
+  `git diff --no-ext-diff --no-textconv --raw --numstat -z --find-renames --find-copies-harder <base> [<target>] --`.
+  Because it is one read, a working-tree comparison can't change between the statuses and the counts.
+  The base/target pair is the one the patch read used, so the
   merge-base, direct-snapshot and working-tree semantics carry over unchanged.
 - Listed files carry status, old path and counts, with no hunks and `loadState: .unloaded`.
 - The branch scope's untracked files are read exactly as today (each is already bounded at 2 MiB).
 - Stash keeps failing over the bound. It isn't a sidebar scope, and its two-read union is out of scope.
-- New `GitCapturedDiffListing` (pure): builds the argument lists and parses the two `-z` outputs.
+- New `GitCapturedDiffListing` (pure): builds the arguments and parses the raw and numstat
+  records. Pairs must name the same paths, and truncated output is a parse failure.
 - A file is loaded by the existing path-scoped read (the IBD-364 `path`/`oldPath`) and `contextFile(for:)`.
   A path whose own patch still exceeds `patchLimit` throws `outputBound`. Callers then show
   `GitCapturedDiffService.tooLargeFile(visible)`, which is `.metadataOnly(reason: "sidebar_preview_limit")`,
   the existing "too large to preview" fallback.
 
 No allow-list change: `diff` is allowed for every argument shape on every transport, and
-`--numstat -z` is already used by `GitWorkingTreeDiffService`.
+`ServerSSHGitTransport.isReadOnly` classifies by subcommand. Nothing filters `--raw` or `--numstat`.
 
 ### Sidebar
 

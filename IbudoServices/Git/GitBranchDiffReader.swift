@@ -84,12 +84,8 @@ struct GitBranchDiffReader: Sendable {
   private func listFiles(
     base: String, target: String?, _ repositoryID: GitRepositoryID, _ requestID: GitRequestID, generation: Int
   ) async throws -> [DiffFile] {
-    var outputs: [Data] = []
-    for format in GitCapturedDiffListing.formats {
-      outputs.append(try await diff(
-        GitCapturedDiffListing.arguments(format: format, base: base, target: target), repositoryID, requestID))
-    }
-    return try GitCapturedDiffListing.files(nameStatus: outputs[0], numstat: outputs[1], generation: generation)
+    let output = try await diff(GitCapturedDiffListing.arguments(base: base, target: target), repositoryID, requestID)
+    return try GitCapturedDiffListing.files(output, generation: generation)
   }
 
   private func diff(_ arguments: [String], _ repositoryID: GitRepositoryID, _ requestID: GitRequestID) async throws -> Data {

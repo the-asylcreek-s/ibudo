@@ -117,14 +117,10 @@ public final class GitCapturedDiffService: @unchecked Sendable {
 
   /// Status and counts of `git diff <base> [<target>]`, for a patch over the bound.
   private func listFiles(base: String, target: String?, request: GitCapturedDiffRequest) async throws -> [DiffFile] {
-    var outputs: [Data] = []
-    for format in GitCapturedDiffListing.formats {
-      outputs.append(try await run(
-        repoRoot: request.repoRoot,
-        arguments: GitCapturedDiffListing.arguments(format: format, base: base, target: target),
-        requestID: request.requestID, stdoutLimit: patchLimit, objectRead: false))
-    }
-    return try GitCapturedDiffListing.files(nameStatus: outputs[0], numstat: outputs[1], generation: request.generation)
+    let output = try await run(
+      repoRoot: request.repoRoot, arguments: GitCapturedDiffListing.arguments(base: base, target: target),
+      requestID: request.requestID, stdoutLimit: patchLimit, objectRead: false)
+    return try GitCapturedDiffListing.files(output, generation: request.generation)
   }
 
   private func snapshot(

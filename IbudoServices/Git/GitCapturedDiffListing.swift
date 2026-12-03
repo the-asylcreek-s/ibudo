@@ -4,25 +4,60 @@ import IbudoCore
 /// A captured diff too large to read whole: each file's status, old path and counts, without hunks.
 /// Files are `.unloaded`; a path-scoped read of the same comparison fills one in.
 enum GitCapturedDiffListing {
-  /// `git diff <format> -z <base> [<target>] --`, pairing renames and copies as the patch read does.
-  static func arguments(format: String, base: String, target: String?) -> [String] {
-    ["diff", "--no-ext-diff", "--no-textconv", format, "-z", "--find-renames", "--find-copies-harder", base]
-      + (target.map { [$0] } ?? []) + ["--"]
+  /// `git diff --raw --numstat -z <base> [<target>] --`, pairing renames and copies as the patch read does.
+  /// One read, so a working-tree comparison can't change between the statuses and the counts.
+  static func arguments(base: String, target: String?) -> [String] {
+    ["diff", "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-z", "--find-renames",
+     "--find-copies-harder", base] + (target.map { [$0] } ?? []) + ["--"]
   }
 
-  static let formats = ["--name-status", "--numstat"]
+  private struct Entry {
+    let status: DiffFileStatus
+    let path: String
+    let oldPath: String?
+  }
 
-  /// Git emits both formats in the same order; a mismatch is a parse failure.
-  static func files(nameStatus: Data, numstat: Data, generation: Int) throws -> [DiffFile] {
-    let entries = try parseNameStatus(nameStatus)
-    let stats = try parseNumstat(numstat)
+  /// Git emits every raw record, then every numstat record, in the same order. Each pair must name the
+  /// same paths; anything else, including truncated output, is a parse failure.
+  static func files(_ output: Data, generation: Int) throws -> [DiffFile] {
+    var fields = try fields(output)[...]
+    func next() throws -> String {
+      guard let field = fields.popFirst() else { throw GitCapturedDiffError.parseFailure }
+      return field
+    }
+    var entries: [Entry] = []
+    var stats: [(counts: DiffStats, path: String, oldPath: String?)] = []
+    while let field = fields.popFirst() {
+      if field.hasPrefix(":") {
+        // `:<old mode> <new mode> <old id> <new id> <status>\0<path>\0`, plus `<new path>\0` for R and C.
+        guard let letter = field.split(separator: " ").last?.first else { throw GitCapturedDiffError.parseFailure }
+        let path = try next()
+        if letter == "R" || letter == "C" {
+          entries.append(Entry(status: letter == "R" ? .renamed : .copied, path: try next(), oldPath: path))
+        } else {
+          entries.append(Entry(status: status(letter), path: path, oldPath: nil))
+        }
+      } else {
+        // `<add>\t<del>\t<path>\0`, or `<add>\t<del>\t\0<old>\0<new>\0`; binary counts are `-`.
+        let parts = field.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3 else { throw GitCapturedDiffError.parseFailure }
+        let counts = DiffStats(additions: Int(parts[0]) ?? 0, deletions: Int(parts[1]) ?? 0)
+        if parts[2].isEmpty {
+          let oldPath = try next()
+          stats.append((counts, try next(), oldPath))
+        } else {
+          stats.append((counts, String(parts[2]), nil))
+        }
+      }
+    }
     guard entries.count == stats.count else { throw GitCapturedDiffError.parseFailure }
-    return zip(entries, stats).enumerated().map { index, pair in
-      DiffFile(
-        fileID: "captured:\(generation):listed:\(index)", displayPath: pair.0.path,
-        oldDisplayPath: pair.0.oldPath, status: pair.0.status, stats: pair.1, language: nil,
-        isBinary: false, isGenerated: false, sizeClass: .renderable, sizeReasons: [], hunks: nil,
-        fallback: nil, lane: .unstaged, loadState: .unloaded)
+    return try zip(entries, stats).enumerated().map { index, pair in
+      let (entry, counted) = pair
+      guard counted.path == entry.path, counted.oldPath == entry.oldPath else { throw GitCapturedDiffError.parseFailure }
+      return DiffFile(
+        fileID: "captured:\(generation):listed:\(index)", displayPath: entry.path, oldDisplayPath: entry.oldPath,
+        status: entry.status, stats: counted.counts, language: nil, isBinary: false, isGenerated: false,
+        sizeClass: .renderable, sizeReasons: [], hunks: nil, fallback: nil, lane: .unstaged, loadState: .unloaded)
     }
   }
 
@@ -33,43 +68,6 @@ enum GitCapturedDiffListing {
       guard let value = String(data: Data($0), encoding: .utf8) else { throw GitCapturedDiffError.parseFailure }
       return value
     }
-  }
-
-  /// `<status>\0<path>\0`, or `R<score>\0<old>\0<new>\0` for renames and copies.
-  private static func parseNameStatus(_ data: Data) throws
-    -> [(status: DiffFileStatus, path: String, oldPath: String?)]
-  {
-    let fields = try fields(data)
-    var entries: [(DiffFileStatus, String, String?)] = []
-    var index = 0
-    while index < fields.count {
-      guard let letter = fields[index].first, index + 1 < fields.count else {
-        throw GitCapturedDiffError.parseFailure
-      }
-      if letter == "R" || letter == "C" {
-        guard index + 2 < fields.count else { throw GitCapturedDiffError.parseFailure }
-        entries.append((letter == "R" ? .renamed : .copied, fields[index + 2], fields[index + 1]))
-        index += 3
-      } else {
-        entries.append((status(letter), fields[index + 1], nil))
-        index += 2
-      }
-    }
-    return entries
-  }
-
-  /// `<add>\t<del>\t<path>\0`, or `<add>\t<del>\t\0<old>\0<new>\0`; binary counts are `-`.
-  private static func parseNumstat(_ data: Data) throws -> [DiffStats] {
-    let fields = try fields(data)
-    var stats: [DiffStats] = []
-    var index = 0
-    while index < fields.count {
-      let parts = fields[index].split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-      guard parts.count == 3 else { throw GitCapturedDiffError.parseFailure }
-      stats.append(DiffStats(additions: Int(parts[0]) ?? 0, deletions: Int(parts[1]) ?? 0))
-      index += parts[2].isEmpty ? 3 : 1
-    }
-    return stats
   }
 
   private static func status(_ letter: Character) -> DiffFileStatus {
