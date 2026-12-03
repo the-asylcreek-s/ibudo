@@ -72,7 +72,7 @@ public final class CommandPaletteController {
       validateActionList()
     }
   }
-  public private(set) var feedback: String? {
+  public internal(set) var feedback: String? {
     didSet { syncRenderModel() }
   }
   public private(set) var isActionListOpen = false
@@ -81,7 +81,8 @@ public final class CommandPaletteController {
   public private(set) var actionListSelectedIndex = 0
   public private(set) var actionListSelectionScrollMotion = CommandPaletteSelectionScrollMotion()
   public private(set) var actionListActions: [RootSearchAction] = []
-  public private(set) var parentSearchFocusRequestToken = 0
+  public internal(set) var parentSearchFocusRequestToken = 0
+  public internal(set) var stepState = PaletteStepState()
   public private(set) var renderModel = CommandPaletteRenderModel(
     indexedResults: CommandPaletteIndexedResults(sections: []),
     selectedIndex: 0,
@@ -91,6 +92,8 @@ public final class CommandPaletteController {
   @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored let searchState: CommandPaletteSearchState
   @ObservationIgnored public var hasPendingSearchSource: @MainActor () -> Bool = { false }
+  /// What the palette can search right now; decides which scope rows appear.
+  @ObservationIgnored public var scopeFacts: @MainActor () -> PaletteScopeFacts = { .init() }
   @ObservationIgnored public var prepareDispatchRequest:
     @MainActor (ActionRequest) -> ActionRequest = { $0 }
   @ObservationIgnored private let dispatch:
@@ -259,7 +262,8 @@ public final class CommandPaletteController {
     self.recordUsage = recordUsage
   }
 
-  public func open(context: ActionContextSnapshot) {
+  /// A key binding passes `scope` to open straight into it.
+  public func open(context: ActionContextSnapshot, scope: PaletteScope? = nil) {
     guard !(isOpen && isActionListOpen) else {
       return
     }
@@ -290,6 +294,8 @@ public final class CommandPaletteController {
       window: currentFocusWindow(),
       actionContext: context
     )
+    stepState.reset()
+    if let scope { stepState.enter(scope, from: "", byBinding: true) }
     query = ""
     selectedIndex = 0
     feedback = nil
@@ -307,6 +313,7 @@ public final class CommandPaletteController {
     cancelPendingSearch()
     closeActionList()
     isOpen = false
+    stepState.reset()
     query = ""
     selectedIndex = 0
     openedContext = nil
@@ -390,6 +397,7 @@ public final class CommandPaletteController {
       return
     }
     pinSearchSelection()
+    if enterSelectedScope() { return }
     guard let action = selectedRow?.primaryAction else {
       return
     }

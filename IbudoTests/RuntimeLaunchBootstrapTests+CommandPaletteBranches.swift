@@ -327,6 +327,61 @@ extension RuntimeLaunchBootstrapTests {
       ["first-topic"]
     )
   }
+
+  func testBranchScopeListsOnlyBranchesAndExplainsAMissingRepository() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let model = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == GitRepositoryID(root: repoRoot) ? model : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: model)
+      }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let palette = runtime.commandPaletteController
+    let context = runtime.currentActionContext()
+
+    palette.open(context: context)
+    palette.updateQuery("bra")
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.selectedRow?.kind, .scope)
+    palette.tab()
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertEqual(palette.query, "")
+    XCTAssertEqual(Set(palette.flatRows.map(\.title)), ["main", "topic"])
+    XCTAssertTrue(palette.flatRows.allSatisfy { $0.kind == .gitBranch })
+    palette.escape()
+    XCTAssertEqual(palette.query, "bra")
+    XCTAssertNil(palette.activeScope)
+    palette.close()
+
+    let branches = try XCTUnwrap(PaletteScopes.scope(id: "branches"))
+    palette.open(context: context, scope: branches)
+    await palette.waitForPendingSearchForTesting()
+    XCTAssertTrue(palette.flatRows.allSatisfy { $0.kind == .gitBranch })
+    palette.escape()
+    XCTAssertFalse(palette.isOpen)
+
+    let plain = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: plain) }
+    let outside = try makeRuntime(defaultTerminalCWD: canonicalPath(plain))
+    let outsidePalette = outside.commandPaletteController
+    let outsideContext = outside.currentActionContext()
+    outsidePalette.open(context: outsideContext)
+    outsidePalette.updateQuery("bra")
+    await outsidePalette.waitForPendingSearchForTesting()
+    XCTAssertFalse(outsidePalette.flatRows.contains { $0.kind == .scope })
+    outsidePalette.close()
+    outsidePalette.open(context: outsideContext, scope: branches)
+    await outsidePalette.waitForPendingSearchForTesting()
+    XCTAssertEqual(outsidePalette.renderModel.emptyResultsMessage, "Not in a git repository")
+    XCTAssertNil(outsidePalette.feedback)
+  }
 }
 
 private func paletteBranchModel(

@@ -88,7 +88,8 @@ public struct CommandPaletteRenderModel: Equatable {
 
   var emptyResultsMessage: String? {
     guard flatRows.isEmpty else { return nil }
-    return isSearching ? "Searching…" : "No results"
+    if isSearching { return "Searching…" }
+    return sections.lazy.compactMap(\.emptyMessage).first ?? "No results"
   }
 
   var selectionScrollRequest: CommandPaletteSelectionScrollRequest {
@@ -468,13 +469,25 @@ private struct CommandPalettePanel: View {
           .font(.system(size: 13, weight: .regular))
           .foregroundStyle(AppChromeStyle.secondaryText)
 
+        if let scope = controller.activeScope {
+          Text("\(scope.title) ›")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+        }
+
         CommandPaletteSearchField(
           text: $controller.query,
+          placeholder: controller.activeScope?.placeholder ?? "Search commands, files, branches…",
           focusRequestToken: controller.parentSearchFocusRequestToken,
           isFocusActive: controller.isOpen && !controller.isActionListOpen,
           onTextChange: controller.updateQuery,
           onSubmit: controller.runSelected,
-          onEscape: controller.close,
+          onEscape: controller.escape,
+          onTab: controller.tab,
+          onBackspaceEmpty: controller.backspaceOnEmptyQuery,
           onNavigation: { intent in
             controller.moveSelection(intent, pageStep: CommandPaletteListLayout.mainPageStep)
           },

@@ -5,6 +5,7 @@ extension BuiltInActions {
   static func commandPaletteDescriptors(
     availability: @escaping ActionAvailabilityEvaluator,
     handler: ActionHandler?,
+    scopeHandler: (@Sendable (ActionContextSnapshot, PaletteScope) -> ActionDispatchResult)? = nil,
     settingsHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     addServerHandler: (@Sendable (ActionContextSnapshot) -> ActionDispatchResult)? = nil,
     setServerEnabledAvailability: ActionAvailabilityEvaluator? = nil,
@@ -30,6 +31,26 @@ extension BuiltInActions {
         availability: availability,
         handler: handler
       ),
+    ]
+      + PaletteScopes.all.map { scope in
+        descriptor(
+          id: scope.actionID,
+          title: "Search \(scope.title)",
+          category: .commandPalette,
+          context: .workspace,
+          availability: { request, context in
+            scopeHandler == nil
+              ? .unavailable(
+                ActionUnavailable(
+                  reason: "Command palette UI is not available.",
+                  diagnosticCode: "missing_command_palette_ui"))
+              : availability(request, context)
+          },
+          handler: scopeHandler.map { open in
+            { @Sendable _, context, _ in open(context, scope) }
+          })
+      }
+      + [
       descriptor(
         id: "settings.open",
         title: "Open Settings",

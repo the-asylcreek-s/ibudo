@@ -105,6 +105,9 @@ extension CommandRoutingLaunchBootstrap {
       openCommandPalette: { context in
         openCommandPalette(context, inputs: inputs)
       },
+      openPaletteScope: { context, scope in
+        openCommandPalette(context, scope: scope, inputs: inputs)
+      },
       copyActionContext: { context in
         copyActionContext(context, inputs: inputs)
       },
@@ -136,6 +139,7 @@ extension CommandRoutingLaunchBootstrap {
 
   private nonisolated static func openCommandPalette(
     _ context: ActionContextSnapshot,
+    scope: PaletteScope? = nil,
     inputs: RuntimeLaunchShellActionInputs
   ) -> ActionDispatchResult {
     if shouldPreflightCwdSensitiveContext(
@@ -151,17 +155,17 @@ extension CommandRoutingLaunchBootstrap {
           guard inputs.workspaceServicesIdentity() == owner else { return }
           let span = inputs.runtimeTraceRecorder.startSpan(
             name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-          inputs.controllerReference.controller?.open(context: context)
+          inputs.controllerReference.controller?.open(context: context, scope: scope)
           span.finish(status: .succeeded)
         }
       }
     } else {
       let span = inputs.runtimeTraceRecorder.startSpan(
         name: "palette.open", category: .action, attributes: contextAttributes(for: context))
-      runOnMainActor { inputs.controllerReference.controller?.open(context: context) }
+      runOnMainActor { inputs.controllerReference.controller?.open(context: context, scope: scope) }
       span.finish(status: .succeeded)
     }
-    return .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    return .succeeded(ActionDispatchReceipt(actionID: scope?.actionID ?? "command_palette.open"))
   }
 
   private nonisolated static func copyActionContext(
@@ -435,6 +439,7 @@ extension CommandRoutingLaunchBootstrap {
         }
       )
       controller.trackWorkspaceIdentity { inputs.runtimeReference.runtime?.paletteWorkspaceIdentity }
+      controller.scopeFacts = { scopeFacts() }
       controller.prepareDispatchRequest = captureForwardedPaneCloseTarget
       return controller
     }

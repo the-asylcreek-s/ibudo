@@ -38,32 +38,41 @@ public enum CommandPaletteFocusDiagnostics {
 
 public struct CommandPaletteSearchField: NSViewRepresentable {
   @Binding var text: String
+  let placeholder: String
   let focusRequestToken: Int
   let isFocusActive: Bool
   let onTextChange: (String) -> Void
   let onSubmit: () -> Void
   let onEscape: () -> Void
+  let onTab: () -> Void
+  let onBackspaceEmpty: () -> Bool
   let onNavigation: (CommandPaletteNavigationIntent) -> Void
   let onActions: () -> Void
   let onRunRow: (Int) -> Void
 
   public init(
     text: Binding<String>,
+    placeholder: String = "Search commands, files, branches…",
     focusRequestToken: Int = 0,
     isFocusActive: Bool = true,
     onTextChange: @escaping (String) -> Void,
     onSubmit: @escaping () -> Void,
     onEscape: @escaping () -> Void,
+    onTab: @escaping () -> Void = {},
+    onBackspaceEmpty: @escaping () -> Bool = { false },
     onNavigation: @escaping (CommandPaletteNavigationIntent) -> Void,
     onActions: @escaping () -> Void,
     onRunRow: @escaping (Int) -> Void = { _ in }
   ) {
     _text = text
+    self.placeholder = placeholder
     self.focusRequestToken = focusRequestToken
     self.isFocusActive = isFocusActive
     self.onTextChange = onTextChange
     self.onSubmit = onSubmit
     self.onEscape = onEscape
+    self.onTab = onTab
+    self.onBackspaceEmpty = onBackspaceEmpty
     self.onNavigation = onNavigation
     self.onActions = onActions
     self.onRunRow = onRunRow
@@ -76,7 +85,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     field.drawsBackground = false
     field.focusRingType = .none
     field.applyThemeStyling()
-    field.placeholderString = "Search commands, files, branches…"
+    field.placeholderString = placeholder
     field.onSubmit = onSubmit
     field.onEscape = onEscape
     field.onNavigation = onNavigation
@@ -97,6 +106,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     }
     if let field = nsView as? CommandPaletteNSTextField {
       field.isFocusActive = isFocusActive
+      if field.placeholderString != placeholder { field.placeholderString = placeholder }
       field.applyThemeStyling()
       field.onSubmit = onSubmit
       field.onEscape = onEscape
@@ -153,7 +163,10 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       }
 
       switch commandSelector {
-      case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+      case #selector(NSResponder.insertTab(_:)):
+        parent.onTab()
+        return true
+      case #selector(NSResponder.insertBacktab(_:)):
         return true
       case #selector(NSResponder.cancelOperation(_:)):
         parent.onEscape()
@@ -161,6 +174,8 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       case #selector(NSResponder.insertNewline(_:)):
         parent.onSubmit()
         return true
+      case #selector(NSResponder.deleteBackward(_:)):
+        return textView.string.isEmpty && parent.onBackspaceEmpty()
       default:
         return false
       }

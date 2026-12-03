@@ -39,10 +39,10 @@ final class RemoteServersRuntime {
   typealias ActionTarget = WorkspaceServices
   @TaskLocal nonisolated static var actionTarget: ActionTarget?
 
-  nonisolated static let appWideActionIDs: Set<ActionID> = [
+  nonisolated static let appWideActionIDs: Set<ActionID> = Set<ActionID>([
     "command_palette.open", "settings.open", "settings.get", "settings.set", "settings.reset",
     "servers.add", "servers.turn_on", "servers.turn_off", "usage.show_report",
-  ]
+  ]).union(PaletteScopes.all.map(\.actionID))
 
   var workspaceServices: WorkspaceServices {
     guard let activeServerID else { return .local }

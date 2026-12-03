@@ -763,7 +763,9 @@ extension CommandRoutingLaunchBootstrap {
             id: registry.canonicalID(for: request.id), payload: request.payload)
           guard let runtime = runtimeReference.runtime else { return nil }
           let servers = runtime.remoteServers
-          if canonical.id == "command_palette.open", !servers.routedActionTarget.isLocal {
+          if canonical.id == "command_palette.open" || PaletteScopes.isScopeAction(canonical.id),
+            !servers.routedActionTarget.isLocal
+          {
             // The palette's local focus coordinator must never capture a forwarded pane ID.
             let appContext = ActionContextSnapshot(focusedWindowID: context.focusedWindowID)
             return ActionDispatcher.Route(

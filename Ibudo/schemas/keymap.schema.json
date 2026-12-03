@@ -210,6 +210,18 @@
                       "description" : "Unstage All"
                     },
                     {
+                      "const" : "palette.scope.branches",
+                      "description" : "Search Branches"
+                    },
+                    {
+                      "const" : "palette.scope.commands",
+                      "description" : "Search Commands"
+                    },
+                    {
+                      "const" : "palette.scope.files",
+                      "description" : "Search Files"
+                    },
+                    {
                       "const" : "pane.clear_title",
                       "description" : "Clear Pane Title"
                     },
@@ -3035,6 +3047,87 @@
                             },
                             "required" : [
                               "key"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.branches"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.commands"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.files"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -6062,6 +6155,18 @@
                         {
                           "const" : "input.send_key",
                           "description" : "Send Key"
+                        },
+                        {
+                          "const" : "palette.scope.branches",
+                          "description" : "Search Branches"
+                        },
+                        {
+                          "const" : "palette.scope.commands",
+                          "description" : "Search Commands"
+                        },
+                        {
+                          "const" : "palette.scope.files",
+                          "description" : "Search Files"
                         },
                         {
                           "const" : "pane.clear_title",

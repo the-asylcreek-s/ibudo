@@ -32,9 +32,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       ? sshTarget != nil : forwardedIndexTabID(graph, context: captured) != nil)
     let sections = RootSearchEngine().search(
       query, rows: readyRows(forwardedRows(graph, context: context), waitingForFiles: waitsForFiles),
-      usage: inputs.usageScoreCache.scores, context: context, limit: 50
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50, kinds: activeScopeKinds
     ).sections
-    guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil else { return sections }
+    guard !query.normalized.isEmpty, searchesSSH, sshTarget == nil, scopeSearchesFiles
+    else { return sections }
     return sections + [
       RootSearchSection(title: "Files", rows: [], note: SSHPaletteFileSource.unavailableNote)
     ]
@@ -52,8 +53,9 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let searchesSSH = isSSHFileSearchContext(captured)
     let sshTarget = graph.files.sshPaletteTarget(in: captured)
     let focusRevision = graph.focusRevision
+    let scopeKinds = activeScopeKinds
     let remoteSection: RootSearchSection? =
-      if searchesSSH {
+      if searchesSSH, scopeSearchesFiles {
         await graph.files.searchSSHFiles(query, context: captured, target: sshTarget)
       } else {
         nil
@@ -84,7 +86,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       usage: inputs.usageScoreCache.scores, fileRoot: index?.rootIdentity,
       fileRecords: index?.records ?? [], allowsViewerPaths: false,
       forwardedNvimPayload: searchesSSH ? nil : graph.tools.nvimFilePayload(in: captured),
-      separatelyRankedFiles: remoteSection?.rows ?? [])
+      separatelyRankedFiles: remoteSection?.rows ?? [], kinds: scopeKinds)
     guard let result = try? await CommandPaletteRootSearchEvaluator().evaluate(snapshot),
       isCurrent(),
       CommandPaletteGitBranchInput.capture(store: graph.git?.store, context: captured) == branchInput
@@ -202,7 +204,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
         + retained.filter { $0.kind == .gitBranch }
         + githubRows(capturedContext: captured, searchContext: context)
         + retained.filter { $0.kind == .file },
-      usage: inputs.usageScoreCache.scores, context: context, limit: 50
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50, kinds: activeScopeKinds
     ).sections
     let materialized = CommandPaletteGitBranchCache.materialize(
       sections, snapshot: searchSources.branches, context: captured,
@@ -237,7 +239,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     to sections: [RootSearchSection], query: RootSearchQuery,
     status: FileSearchIndexStatus? = nil, rootPath: String? = nil
   ) -> [RootSearchSection] {
-    guard !query.normalized.isEmpty else { return sections }
+    guard !query.normalized.isEmpty, scopeSearchesFiles else { return sections }
     let rows = sections.flatMap(\.rows)
     guard case .limited(let summary) = status,
       rows.isEmpty || rows.contains(where: { $0.kind == .file })
@@ -288,6 +290,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let ready = nonFileRows(searchContext: context)
     let github = githubRows(capturedContext: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores
+    let scopeKinds = activeScopeKinds
+    let searchesFiles = scopeSearchesFiles
     let branchInput = CommandPaletteGitBranchInput.capture(
       store: inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore, context: captured)
     let searchesSSH = isSSHFileSearchContext(captured)
@@ -316,6 +320,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     await CommandPaletteSearchSources.enrich(
       git: { try await branchCache.snapshot(for: branchInput) },
       files: {
+        guard searchesFiles else { return CommandPaletteFileSearchResult() }
         if searchesSSH { return await searchSSHFiles(query, context: captured) }
         return try await CommandPaletteFileSearchResult(
           rows: CommandPaletteRootSearchEvaluator().fileRows(snapshot))
@@ -371,7 +376,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       let rankStart = clock.now
       let sections = try? await CommandPaletteRootSearchEvaluator.rank(
         query, rows: rows, usage: usage, context: context, limit: 50,
-        separatelyRankedFiles: remoteFileSection?.rows ?? [])
+        separatelyRankedFiles: remoteFileSection?.rows ?? [], kinds: scopeKinds)
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {
@@ -424,6 +429,32 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       branchCandidateCount: searchSources.branches?.candidates.count ?? 0,
       branchPreparationMilliseconds: branchMilliseconds,
       branchMaterializeMilliseconds: materializeMilliseconds)
+  }
+
+  /// Kinds the open palette scope shows; nil outside a scope.
+  var activeScopeKinds: Set<RootSearchResultKind>? {
+    inputs.controllerReference.controller?.activeScope?.kinds
+  }
+
+  var scopeSearchesFiles: Bool { activeScopeKinds?.contains(.file) != false }
+
+  /// Cheap per-publication check of what the scopes could search; no index or git work.
+  func scopeFacts() -> PaletteScopeFacts {
+    switch inputs.runtimeReference.runtime?.workspaceServices ?? .local {
+    case .local:
+      return PaletteScopeFacts(
+        hasRepository: inputs.controllerReference.controller?.openedContext?.repo != nil,
+        hasFileSource: sourceIdentity().fileRootPath != nil)
+    case .forwarded(let graph):
+      let captured = graph.actionContext(focusedWindowID: "main-window")
+      let hasFiles =
+        isSSHFileSearchContext(captured)
+        ? graph.files.sshPaletteTarget(in: captured) != nil
+        : forwardedIndexTabID(graph, context: captured) != nil
+      return PaletteScopeFacts(hasRepository: captured.repo != nil, hasFileSource: hasFiles)
+    case .unavailable:
+      return PaletteScopeFacts()
+    }
   }
 
   func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)

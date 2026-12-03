@@ -326,6 +326,50 @@ extension ForwardedFilesOwnershipTests {
     XCTAssertNotEqual(updated.showStaticNoise, filters.showStaticNoise)
   }
 
+  func testRemotePaletteOpensScopesThroughTheirKeyBindingActions() async throws {
+    let owner = FilesOwnerFixture(
+      replies: [
+        .layout("remote", ServerSessionSnapshot(rows: try Self.workspaceRows())),
+        .mutation("files"),
+      ],
+      files: ["/repo/owner.txt": "owner bytes"])
+    let (viewer, graph) = try await makeRuntime(owner: owner, methods: Self.fileMethods)
+    XCTAssertEqual(
+      graph.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar")),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar")))
+    try await waitForFiles {
+      graph.files.tree.presentation().state.rootContext?.rootPath == "/repo"
+    }
+    let palette = viewer.commandPaletteController
+
+    func open(_ id: ActionID, query: String) async {
+      let context = viewer.activeActionContext(focusedWindowID: "main-window")
+      XCTAssertEqual(
+        viewer.actionDispatcher.dispatch(ActionRequest(id: id), context: context),
+        .succeeded(ActionDispatchReceipt(actionID: id)))
+      XCTAssertTrue(palette.isOpen)
+      XCTAssertEqual(palette.openedContext, ActionContextSnapshot(focusedWindowID: "main-window"))
+      palette.updateQuery(query)
+      await palette.waitForPendingSearchForTesting()
+    }
+
+    await open("palette.scope.files", query: "owner")
+    XCTAssertEqual(palette.activeScope?.id, "files")
+    XCTAssertEqual(palette.flatRows.map(\.kind), [.file])
+    palette.escape()
+    XCTAssertFalse(palette.isOpen)
+
+    await open("palette.scope.commands", query: "settings")
+    XCTAssertEqual(palette.activeScope?.id, "commands")
+    XCTAssertFalse(palette.flatRows.isEmpty)
+    XCTAssertTrue(palette.flatRows.allSatisfy { $0.kind == .action })
+    palette.escape()
+
+    await open("palette.scope.branches", query: "")
+    XCTAssertEqual(palette.renderModel.emptyResultsMessage, "Not in a git repository")
+    palette.close()
+  }
+
   func testRemotePaletteRefusesQueuedPasteAfterTabChanges() async throws {
     let owner = FilesOwnerFixture(
       replies: [

@@ -78,15 +78,16 @@ public enum PaletteScopes {
   }
 
   /// Scope rows whose name starts with the query (two characters minimum), registry order.
-  /// Scopes without data get no row.
-  public static func rows(matching query: RootSearchQuery, facts: PaletteScopeFacts)
-    -> [RootSearchRow]
-  {
+  /// Scopes without data get no row. `facts` is read only when a name matches, so most keystrokes skip it.
+  public static func rows(
+    matching query: RootSearchQuery, facts: @autoclosure () -> PaletteScopeFacts
+  ) -> [RootSearchRow] {
     let normalized = query.normalized
     guard normalized.count >= 2 else { return [] }
-    return all.filter {
-      $0.title.lowercased().hasPrefix(normalized) && $0.unavailableReason(facts) == nil
-    }.map(row)
+    let matches = all.filter { $0.title.lowercased().hasPrefix(normalized) }
+    guard !matches.isEmpty else { return [] }
+    let facts = facts()
+    return matches.filter { $0.unavailableReason(facts) == nil }.map(row)
   }
 
   private static func row(_ scope: PaletteScope) -> RootSearchRow {

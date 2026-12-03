@@ -130,6 +130,7 @@ public enum BuiltInActions {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
       handler: { _, context, _ in shellActions.openCommandPalette(context) },
+      scopeHandler: shellActions.openPaletteScope,
       settingsHandler: shellActions.openSettings,
       addServerHandler: shellActions.addServer,
       setServerEnabledAvailability: shellActions.setServerEnabledAvailability,

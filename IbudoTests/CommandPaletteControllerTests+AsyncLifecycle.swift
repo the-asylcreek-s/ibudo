@@ -187,7 +187,7 @@ extension CommandPaletteControllerTests {
     )
     controller.open(context: ActionContextSnapshot(
       focusedWindowID: "window", repo: RepoActionContext(root: "/repo")))
-    controller.updateQuery("co")
+    controller.updateQuery("git")
     controller.moveSelection(1)
     XCTAssertEqual(controller.selectedRow?.id, second.id)
     controller.openActionList()
@@ -195,7 +195,7 @@ extension CommandPaletteControllerTests {
     controller.refreshResultsIfOpen(
       updatingRepo: RepoActionContext(root: "/repo", hasStagedChanges: true))
 
-    XCTAssertEqual(controller.query, "co")
+    XCTAssertEqual(controller.query, "git")
     XCTAssertEqual(controller.flatRows.map(\.id), [commit.id, first.id, second.id])
     XCTAssertEqual(controller.selectedRow?.id, second.id)
     XCTAssertTrue(controller.isActionListOpen)
