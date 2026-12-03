@@ -121,16 +121,24 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 	stopped := false
 	// Breadth-first: a limited index covers every top-level folder before any folder goes deep.
 	type queued struct {
-		name  string
-		level int
+		name   string
+		level  int
+		ignore *ignoreStack
 	}
-	queue := []queued{{".", 0}}
-	scan := func(name string, level int) error {
+	global := globalIgnoreSet()
+	queue := []queued{{".", 0, containingIgnoreStack(canonical, global)}}
+	scan := func(entry queued) error {
+		name, level, ignore := entry.name, entry.level, entry.ignore
 		f, err := openLocalDirectory(root, name)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
+		directory := filepath.Join(canonical, name)
+		if level > 0 && pathExists(filepath.Join(directory, ".git")) {
+			ignore = repositoryIgnoreStack(directory, global)
+		}
+		ignore = ignore.withGitignore(directory)
 		for {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -172,6 +180,10 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 					result.Skipped++
 					continue
 				}
+				if ignore.isIgnored(child.Name(), info.IsDir()) {
+					result.Skipped++
+					continue
+				}
 				relative := filepath.Join(name, child.Name())
 				absolute := filepath.Join(path, relative)
 				if !validPath(absolute) {
@@ -187,7 +199,7 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 				result.Records = append(result.Records, LocalSearchRecord{absolute, metadata(info).Kind, info.Size(), float64(info.ModTime().UnixNano()) / 1e9})
 				result.Depth = max(result.Depth, level+1)
 				if info.IsDir() {
-					queue = append(queue, queued{relative, level + 1})
+					queue = append(queue, queued{relative, level + 1, ignore.entering(child.Name())})
 				}
 			}
 			if err == io.EOF {
@@ -196,7 +208,7 @@ func LocalSearch(ctx context.Context, path string, count, depth, milliseconds in
 		}
 	}
 	for i := 0; i < len(queue) && !stopped; i++ {
-		if err := scan(queue[i].name, queue[i].level); err != nil {
+		if err := scan(queue[i]); err != nil {
 			if i == 0 || ctx.Err() != nil {
 				return result, errorCode(err)
 			}
