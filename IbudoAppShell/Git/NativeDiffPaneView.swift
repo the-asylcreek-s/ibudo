@@ -24,7 +24,9 @@ struct NativeDiffPaneView: View {
         HSplitView {
           GeometryReader { geometry in contents(document, width: geometry.size.width) }
             .frame(minWidth: 120, maxWidth: .infinity)
-          if state.railVisible, document.fileRail != nil {
+          // A failed read with nothing to list shows only the failure, not an empty rail.
+          if state.railVisible, document.fileRail != nil,
+            !(state.rows.isEmpty && document.diffPane?.failure != nil) {
             GitSidebarFileNavigator(rows: state.rows,
               selectedPath: state.orderedPaths.count > GitSidebarDiffState.multiFileLimit ? state.displayedPaths.first : document.fileRail?.selectedPath?.rawValue,
               statistics: state.statistics, reviewedPaths: state.reviewedPaths, isEnabled: state.isVisible,
