@@ -166,7 +166,7 @@ No aliases for old IDs.
 |---|---|
 | `git.open_changes` | `git.open_diff_pane` |
 | `git.open_captured_changes` (activity action ID, `GitRuntimeCoordinator.swift:451`; missed by the first inventory) | `git.open_captured_diff_pane` |
-| `git.changes.refresh`, `.select_file`, `.scope_uncommitted`, `.toggle_file_rail`, `.stage_selected_file`, `.unstage_selected_file`, `.previous_file`, `.next_file`, `.previous_hunk`, `.next_hunk` | `git.diff.<same suffix>` |
+| `git.changes.refresh`, `.select_file`, `.scope_uncommitted`, `.toggle_file_rail`, `.stage_selected_file`, `.unstage_selected_file`, `.previous_file`, `.next_file`, `.previous_hunk`, `.next_hunk` | `git.diff_pane.<same suffix>` |
 | keymap context `ChangesPane` | `DiffPane` |
 | trace/activity events `git.changes_pane.{capture_succeeded, capture_unavailable, capture_failed, open.unavailable, open.failed, connection_recovered, file_action.*, refresh.failed}` and the dynamic `git.changes_pane.\(phase)` (`GitRuntimeComposition.swift:266,490`) | `git.diff_pane.*` |
 | trace attributes `changes_pane.id`, `changes_pane.receipts`, `changes_pane.refresh`, `changes_pane.shared_status`, scope `changes_pane_runtime` | `diff_pane.*`, `diff_pane_runtime` |
@@ -267,11 +267,11 @@ Live check on the user's install, after the user restarts the server:
         "<leader> p c": "git.open_diff_pane",
 ```
 
-Optionally rebind to `"<leader> p d"`. If the user later adds Diff-pane bindings, the context is `"DiffPane"` and the actions are `git.diff.*`. Until the line is updated, the app reports one `unknownActionID` keymap warning and that binding is skipped. The rest of the file still loads.
+Optionally rebind to `"<leader> p d"`. If the user later adds Diff-pane bindings, the context is `"DiffPane"` and the actions are `git.diff_pane.*`. Until the line is updated, the app reports one `unknownActionID` keymap warning and that binding is skipped. The rest of the file still loads.
 
 ## Decisions (approved)
 
 - **D1. Sidebar tab: renamed.** "Changes" becomes "Diff": `GitPanelTab.diff`, `GitFocusedRepoPanelTab.diff`, `panel.tab = "diff"`, `GitPanelDiffList`, `GitPanelNativeDiffList`, `GitSidebarCapturedDiffList`, `GitSidebarFilePresentation.swift`, and the sidebar strings above. The scope menu lives in this tab. Nothing about the tab is persisted.
 - **D2. Wire: renamed.** `"diff"` in the Go allow-list and `diffContext` in the composer. We rely on the outdated-server screen; no tolerance for old names on the wire.
 - **D3. Titles kept.** "Show Uncommitted Changes" and the "Changed File" / "Change Hunk" titles stay.
-- **ID change.** The open command is `git.open_diff_pane` and the activity ID is `git.open_captured_diff_pane`. `git.diff.*` is unchanged from the plan.
+- **ID change.** The open command is `git.open_diff_pane` and the activity ID is `git.open_captured_diff_pane`. The planned `git.diff` action family became `git.diff_pane.*` (IBD-376).

@@ -28,7 +28,7 @@ enum CommandPaletteRowIcon {
 
   private static func isDiffAction(_ row: RootSearchRow) -> Bool {
     guard let id = actionID(of: row)?.rawValue else { return false }
-    return id == "git.open_diff_pane" || id.hasPrefix("git.diff.")
+    return id == "git.open_diff_pane" || id.hasPrefix("git.diff_pane.")
   }
 
   /// Tinted tiles mark kinds that are not commands; everything else stays neutral.

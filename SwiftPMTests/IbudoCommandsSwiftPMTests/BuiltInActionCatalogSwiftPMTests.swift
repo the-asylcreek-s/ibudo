@@ -70,16 +70,16 @@ struct BuiltInActionCatalogSwiftPMTests {
       expectTrue(registeredActionIDs.contains(ActionID(actionID)))
     }
     for actionID in [
-      "git.diff.refresh",
-      "git.diff.select_file",
-      "git.diff.scope_uncommitted",
-      "git.diff.toggle_file_rail",
-      "git.diff.stage_selected_file",
-      "git.diff.unstage_selected_file",
-      "git.diff.previous_file",
-      "git.diff.next_file",
-      "git.diff.previous_hunk",
-      "git.diff.next_hunk",
+      "git.diff_pane.refresh",
+      "git.diff_pane.select_file",
+      "git.diff_pane.scope_uncommitted",
+      "git.diff_pane.toggle_file_rail",
+      "git.diff_pane.stage_selected_file",
+      "git.diff_pane.unstage_selected_file",
+      "git.diff_pane.previous_file",
+      "git.diff_pane.next_file",
+      "git.diff_pane.previous_hunk",
+      "git.diff_pane.next_hunk",
     ] {
       expectTrue(registeredActionIDs.contains(ActionID(actionID)))
     }
