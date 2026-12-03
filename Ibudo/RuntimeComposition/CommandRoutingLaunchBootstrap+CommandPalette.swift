@@ -70,6 +70,9 @@ extension CommandRoutingLaunchBootstrap {
     )
     localControlReads?.search = builder.addressedSearch
     let controller = builder.makeController()
+    CommandPaletteNumberHints.configureShared(
+      delayMilliseconds: (dependencies.inputs.core.configuration?.config ?? .defaults).keymap
+        .paletteNumberHintDelayMilliseconds)
     controller.hasPendingSearchSource = builder.hasPendingFileIndex
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in

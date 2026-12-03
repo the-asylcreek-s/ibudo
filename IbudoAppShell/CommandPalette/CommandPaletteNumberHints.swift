@@ -4,7 +4,14 @@ import Observation
 /// Whether the ⌘N row-number badges are showing: ⌘ held alone for the delay, hidden by anything else.
 @MainActor
 @Observable
-final class CommandPaletteNumberHints {
+public final class CommandPaletteNumberHints {
+  /// The palette is a single window-level surface, so one instance serves it; the bootstrap sets the delay.
+  public private(set) static var shared = CommandPaletteNumberHints(delayMilliseconds: 300)
+
+  public static func configureShared(delayMilliseconds: Int) {
+    shared = CommandPaletteNumberHints(delayMilliseconds: delayMilliseconds)
+  }
+
   private(set) var isVisible = false
 
   @ObservationIgnored private let delay: Duration

@@ -4,6 +4,8 @@ import SwiftUI
 struct CommandPaletteRow: View {
   let row: RootSearchRow
   let isSelected: Bool
+  /// The ⌘N digit shown instead of the row's usual trailing content, while the hints are visible.
+  var numberHint: Int?
 
   var body: some View {
     HStack(spacing: 10) {
@@ -27,7 +29,7 @@ struct CommandPaletteRow: View {
 
       Spacer(minLength: 8)
 
-      CommandPaletteRowTrailing(row: row)
+      CommandPaletteRowTrailing(row: row, numberHint: numberHint)
     }
     .padding(.horizontal, 10)
     .frame(height: CommandPaletteListLayout.rowHeight)
@@ -47,9 +49,12 @@ struct CommandPaletteRow: View {
 /// Right-hand column of a row: the shortcut as keys, else the row's type label.
 struct CommandPaletteRowTrailing: View {
   let row: RootSearchRow
+  var numberHint: Int?
 
   var body: some View {
-    if let shortcut = row.shortcut {
+    if let numberHint {
+      CommandPaletteKeyCap(text: String(numberHint), tint: .numberHint)
+    } else if let shortcut = row.shortcut {
       CommandPaletteShortcutKeys(display: shortcut)
     } else {
       Text(row.typeLabel)
@@ -82,22 +87,34 @@ struct CommandPaletteShortcutKeys: View {
 struct CommandPaletteKeyCap: View {
   let text: String
   var isLeader = false
+  /// Overrides the text, fill and border colours; used by the ⌘N row-number hints.
+  var tint: Color?
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
     Text(text)
       .font(AppChromeStyle.labelFont(size: 10.5, weight: .regular))
-      .foregroundStyle(isLeader ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
+      .foregroundStyle(
+        tint ?? (isLeader ? AppChromeStyle.primaryText : AppChromeStyle.secondaryText)
+      )
       .lineLimit(1)
       .padding(.horizontal, 4)
       .frame(minWidth: 17, minHeight: 17, maxHeight: 17)
       .background(
-        isLeader ? IbudoTheme.accent.opacity(0.22) : IbudoTheme.foreground.opacity(0.05), in: shape
+        tint?.opacity(0.12)
+          ?? (isLeader ? IbudoTheme.accent.opacity(0.22) : IbudoTheme.foreground.opacity(0.05)),
+        in: shape
       )
       .overlay {
         shape.strokeBorder(
-          isLeader ? IbudoTheme.accent.opacity(0.5) : IbudoTheme.foreground.opacity(0.16),
+          tint?.opacity(0.45)
+            ?? (isLeader ? IbudoTheme.accent.opacity(0.5) : IbudoTheme.foreground.opacity(0.16)),
           lineWidth: 1)
       }
   }
+}
+
+extension Color {
+  /// #fabd2f
+  static let numberHint = Color(red: 0xfa / 255, green: 0xbd / 255, blue: 0x2f / 255)
 }

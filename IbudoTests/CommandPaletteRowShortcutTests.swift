@@ -1,4 +1,7 @@
 import AppKit
+import IbudoCommands
+import IbudoCore
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -33,6 +36,45 @@ final class CommandPaletteRowShortcutTests: XCTestCase {
         CommandPaletteShortcuts.runRow(for: try key(characters, code: 20, modifiers: modifiers)),
         "\(modifiers) \(characters)")
     }
+  }
+
+  func testCommandDigitInHostedPaletteFieldRunsTheThirdRow() throws {
+    var dispatched: [ActionID] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [
+          RootSearchSection(
+            title: "Results",
+            rows: ["test.one", "test.two", "test.three"].map { RootSearchRowFixture.action(actionID: $0) })
+        ]
+      },
+      dispatch: { request, _ in
+        dispatched.append(request.id)
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      recordUsage: { _ in }
+    )
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    let hosting = NSHostingView(rootView: CommandPaletteOverlay(controller: controller))
+    window.contentView = hosting
+    controller.open(context: ActionContextSnapshot())
+    hosting.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    let field = try XCTUnwrap(Self.firstSubview(of: CommandPaletteNSTextField.self, in: hosting))
+
+    XCTAssertTrue(field.performKeyEquivalent(with: try key("3", code: 20, modifiers: .command)))
+
+    XCTAssertEqual(dispatched, ["test.three"])
+  }
+
+  private static func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {
+    if let match = view as? T { return match }
+    for subview in view.subviews {
+      if let match = firstSubview(of: type, in: subview) { return match }
+    }
+    return nil
   }
 
   func testActionListFieldConsumesCommandDigits() throws {

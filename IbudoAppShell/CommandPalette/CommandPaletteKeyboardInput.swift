@@ -71,6 +71,7 @@ public enum CommandPaletteKeyboardInput {
 
 struct CommandPaletteKeyboardHost: NSViewRepresentable {
   let controller: CommandPaletteController
+  let hints: CommandPaletteNumberHints
 
   func makeNSView(context: Context) -> CommandPaletteKeyboardHostView {
     let view = CommandPaletteKeyboardHostView()
@@ -82,6 +83,7 @@ struct CommandPaletteKeyboardHost: NSViewRepresentable {
     view.isOpen = { [weak controller] in controller?.isOpen == true }
     view.dismissFromOutside = { [weak controller] in controller?.dismissFromOutsideClick() }
     view.close = { [weak controller] in controller?.close() }
+    view.hints = hints
   }
 }
 
@@ -89,13 +91,19 @@ final class CommandPaletteKeyboardHostView: NSView {
   var isOpen: () -> Bool = { false }
   var dismissFromOutside: () -> Void = {}
   var close: () -> Void = {}
+  var hints: CommandPaletteNumberHints?
   private let outsideInteraction = CommandPaletteOutsideInteractionMonitor()
+  private let modifierMonitor = CommandPaletteModifierMonitor()
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard let window else {
       outsideInteraction.remove()
+      modifierMonitor.remove()
       return
+    }
+    if let hints {
+      modifierMonitor.install(window: window, hints: hints, isOpen: { [weak self] in self?.isOpen() == true })
     }
     CommandPaletteKeyboardInput.register(self)
     outsideInteraction.install(window: window, isOpen: { [weak self] in self?.isOpen() == true },

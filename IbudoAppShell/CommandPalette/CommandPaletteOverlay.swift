@@ -268,8 +268,11 @@ public struct CommandPaletteOverlay: View {
 
   public var body: some View {
     ZStack { paletteContent }
-      .background(CommandPaletteKeyboardHost(controller: controller))
+      .background(CommandPaletteKeyboardHost(controller: controller, hints: hints))
+      .onChange(of: controller.isOpen) { hints.reset() }
   }
+
+  private var hints: CommandPaletteNumberHints { .shared }
 
   @ViewBuilder
   private var paletteContent: some View {
@@ -283,7 +286,7 @@ public struct CommandPaletteOverlay: View {
 
           GlassEffectContainer {
             ZStack(alignment: .topTrailing) {
-              CommandPalettePanel(controller: controller)
+              CommandPalettePanel(controller: controller, hints: hints)
                 .frame(width: CommandPaletteActionListLayout.paletteWidth)
                 // While the action list owns input, the root panel counts as outside it.
                 .background { if !controller.isActionListOpen { CommandPaletteSurface() } }
@@ -450,6 +453,7 @@ private struct CommandPaletteActionListPanel: View {
 
 private struct CommandPalettePanel: View {
   @Bindable var controller: CommandPaletteController
+  let hints: CommandPaletteNumberHints
 
   var body: some View {
     VStack(spacing: 0) {
@@ -468,7 +472,8 @@ private struct CommandPalettePanel: View {
           onNavigation: { intent in
             controller.moveSelection(intent, pageStep: CommandPaletteListLayout.mainPageStep)
           },
-          onActions: controller.openActionList
+          onActions: controller.openActionList,
+          onRunRow: { controller.runRow(at: $0) }
         )
       }
       .frame(height: CommandPaletteListLayout.searchFieldHeight)
@@ -476,7 +481,7 @@ private struct CommandPalettePanel: View {
 
       Divider()
 
-      CommandPaletteRows(model: controller.renderModel) { indexedRow in
+      CommandPaletteRows(model: controller.renderModel, showsNumberHints: hints.isVisible) { indexedRow in
         controller.runRow(at: indexedRow.index, renderedRowID: indexedRow.id)
       }
     }
@@ -493,6 +498,7 @@ private struct CommandPalettePanel: View {
 
 private struct CommandPaletteRows: View {
   let model: CommandPaletteRenderModel
+  let showsNumberHints: Bool
   let onRun: (CommandPaletteIndexedRow) -> Void
   @State private var scrollPosition = ScrollPosition()
   @State private var scrollOffset: CGFloat = 0
@@ -522,7 +528,8 @@ private struct CommandPaletteRows: View {
             } label: {
               CommandPaletteRow(
                 row: indexedRow.row,
-                isSelected: indexedRow.index == model.selectedIndex
+                isSelected: indexedRow.index == model.selectedIndex,
+                numberHint: showsNumberHints && indexedRow.index < 9 ? indexedRow.index + 1 : nil
               )
             }
             .buttonStyle(.plain)
