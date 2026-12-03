@@ -39,6 +39,7 @@ extension CommandPaletteRowIcon {
     "pane.move_up": "arrow.up.to.line",
     "pane.move_down": "arrow.down.to.line",
     "pane.clear_title": "pencil.slash",
+    "pane.copy_id": "doc.on.doc",
     "pane.toggle_maximize": "arrow.up.left.and.arrow.down.right",
     "workspace_tab.next": "chevron.right.square",
     "workspace_tab.previous": "chevron.left.square",

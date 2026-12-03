@@ -113,9 +113,7 @@ extension BonsplitWorkspaceTabSurface {
   ) {
     guard let paneContentID = tabIDMap[tab.id] else { return }
     switch action {
-    case .copyID:
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(paneReference(for: paneContentID), forType: .string)
+    case .copyID: _ = dispatch(action: "pane.copy_id", paneContentID: paneContentID)
     case .rename:
       guard
         let title = AppShellTitleRenamePrompt.title(
@@ -141,7 +139,7 @@ extension BonsplitWorkspaceTabSurface {
 
   /// `<installationID>/pane:<uuid>` names the owning server, so the ID still resolves
   /// when an agent on another Mac, or a viewer of a forwarded workspace, uses it.
-  func paneReference(for paneContentID: PaneContentID) -> String {
+  public func paneReference(for paneContentID: PaneContentID) -> String {
     let handle = "pane:\(paneContentID.rawValue)"
     guard let serverID = paneOwnerServerID(), !serverID.isEmpty else { return handle }
     return "\(serverID)/\(handle)"

@@ -704,6 +704,41 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
   }
 
+  func testPaneCopyIDCopiesTheTabMenuReferenceOfTheSelectedPane() throws {
+    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    surface.paneOwnerServerID = { "server-7" }
+    var copied: [String] = []
+    let registry = try ActionRegistry.builtIns(
+      paneActions: .storeBacked(
+        store: runtime.workspaceTabStore,
+        surfaceForTab: { _ in surface },
+        copyToPasteboard: { copied.append($0); return true }))
+    let dispatcher = ActionDispatcher(registry: registry)
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let selectedID = try XCTUnwrap(context.selectedOrCurrentPane?.id)
+
+    XCTAssertEqual(
+      dispatcher.dispatch(ActionRequest(id: "pane.copy_id"), context: context),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.copy_id")))
+    XCTAssertEqual(copied, ["server-7/pane:\(selectedID.rawValue)"])
+    XCTAssertEqual(copied, [surface.paneReference(for: selectedID)])
+  }
+
+  func testPaneCopyIDIsUnavailableWithoutAPane() throws {
+    var copied: [String] = []
+    let registry = try ActionRegistry.builtIns(
+      paneActions: .storeBacked(
+        store: WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab")),
+        surfaceForTab: { _ in nil },
+        copyToPasteboard: { copied.append($0); return true }))
+
+    let result = ActionDispatcher(registry: registry).dispatch(
+      ActionRequest(id: "pane.copy_id"), context: ActionContextSnapshot())
+
+    guard case .unavailable = result else { return XCTFail("Expected unavailable, got \(result)") }
+    XCTAssertTrue(copied.isEmpty)
+  }
+
   func testPaneRenameMutatesSelectedWorkspaceOnly() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

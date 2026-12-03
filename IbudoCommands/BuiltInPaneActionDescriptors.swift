@@ -322,7 +322,17 @@ extension BuiltInActions {
         sideEffects: [.mutatesSession],
         availability: actions.toggleMaximizeAvailability,
         handler: actions.toggleMaximize
-      )
+      ),
+      descriptor(
+        id: "pane.copy_id",
+        title: "Copy Pane ID",
+        category: .pane,
+        context: .pane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.copyIDAvailability,
+        handler: actions.copyID
+      ),
     ]
   }
 

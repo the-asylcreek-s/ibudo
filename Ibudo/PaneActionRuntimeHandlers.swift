@@ -31,6 +31,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?
   let onPaneClosed: PaneClosedHandler?
   let onTabClosed: WorkspaceTabClosedHandler?
+  let copyToPasteboard: @MainActor (String) -> Bool
 
   @MainActor
   func store() -> WorkspaceTabStore {
@@ -52,7 +53,8 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       isPaneKeyboardFocused: isPaneKeyboardFocused,
       onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed
+      onTabClosed: onTabClosed,
+      copyToPasteboard: copyToPasteboard
     )
   }
 }
@@ -70,7 +72,8 @@ extension PaneActionHandlers {
     onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
-    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
+    copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
     storeBacked(
       storeProvider: { store },
@@ -83,7 +86,8 @@ extension PaneActionHandlers {
       onTabClosed: onTabClosed,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       isPaneKeyboardFocused: isPaneKeyboardFocused,
-      surfaceForTab: surfaceForTab
+      surfaceForTab: surfaceForTab,
+      copyToPasteboard: copyToPasteboard
     )
   }
 
@@ -99,7 +103,8 @@ extension PaneActionHandlers {
     onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
-    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
+    copyToPasteboard: @escaping @MainActor (String) -> Bool = PaneActionHandlers.copyToGeneralPasteboard
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
       storeProvider: storeProvider,
@@ -113,7 +118,8 @@ extension PaneActionHandlers {
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       isPaneKeyboardFocused: isPaneKeyboardFocused,
       onPaneClosed: onPaneClosed,
-      onTabClosed: onTabClosed
+      onTabClosed: onTabClosed,
+      copyToPasteboard: copyToPasteboard
     )
 
     return PaneActionHandlers(
@@ -158,6 +164,8 @@ extension PaneActionHandlers {
       clearTitle: clearTitleHandler(runtime),
       toggleMaximizeAvailability: maximizeAvailability(runtime),
       toggleMaximize: toggleMaximizeHandler(runtime),
+      copyIDAvailability: focusedAvailability(runtime),
+      copyID: copyIDHandler(runtime),
       tabNextAvailability: tabNavigationAvailability(runtime, direction: 1),
       tabNext: tabNavigationHandler(runtime, offset: 1, navigation: "next"),
       tabPreviousAvailability: tabNavigationAvailability(runtime, direction: -1),
@@ -598,6 +606,16 @@ extension PaneActionHandlers {
         store: runtime.store(),
         terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
         surfaceForTab: runtime.surfaceForTab
+      )
+    }
+  }
+
+  private static func copyIDHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.copy_id") { _, target, runtime, _, _ in
+      dispatchCopyID(
+        target: target,
+        surfaceForTab: runtime.surfaceForTab,
+        copy: runtime.copyToPasteboard
       )
     }
   }

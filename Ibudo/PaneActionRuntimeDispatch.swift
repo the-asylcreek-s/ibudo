@@ -1,3 +1,4 @@
+import AppKit
 import Bonsplit
 import Foundation
 import IbudoAppShell
@@ -434,6 +435,29 @@ extension PaneActionHandlers {
     case .paneNotFound:
       return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
     }
+  }
+
+  static func copyToGeneralPasteboard(_ text: String) -> Bool {
+    NSPasteboard.general.clearContents()
+    return NSPasteboard.general.setString(text, forType: .string)
+  }
+
+  /// Copies the ID the pane tab menu shows, which names the owning server for forwarded panes.
+  static func dispatchCopyID(
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
+    copy: @MainActor (String) -> Bool
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID, let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else { return .unavailable(missingPaneSurface) }
+    guard copy(surface.paneReference(for: paneID)) else {
+      return paneUnavailable(
+        reason: "Could not copy the pane ID.", diagnosticCode: "pane_copy_id_failed")
+    }
+    return succeeded("pane.copy_id")
   }
 
   private static func refreshPanePresentation(

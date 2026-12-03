@@ -218,6 +218,10 @@
                       "description" : "Close Pane"
                     },
                     {
+                      "const" : "pane.copy_id",
+                      "description" : "Copy Pane ID"
+                    },
+                    {
                       "const" : "pane.focus_down",
                       "description" : "Focus Down Split"
                     },
@@ -3074,6 +3078,38 @@
                         "items" : [
                           {
                             "const" : "pane.close"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "pane.copy_id"
                           }
                         ],
                         "minItems" : 1
@@ -6034,6 +6070,10 @@
                         {
                           "const" : "pane.close",
                           "description" : "Close Pane"
+                        },
+                        {
+                          "const" : "pane.copy_id",
+                          "description" : "Copy Pane ID"
                         },
                         {
                           "const" : "pane.focus",

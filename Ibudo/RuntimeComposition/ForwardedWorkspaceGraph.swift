@@ -577,7 +577,7 @@ final class ForwardedWorkspaceGraph {
     return files.actionRefusal(id) ?? panels.actionRefusal(id)
   }
 
-  // These actions select within the retained view and make no host service request.
+  // These actions act on the retained view and make no host service request.
   func allowsOfflineNavigation(_ id: ActionID) -> Bool {
     guard !retired else { return false }
     if ForwardedWorkspacePanels.sidebarMethods[id] != nil || id == ForwardedFilesRuntime.sidebarAction { return true }
@@ -585,7 +585,7 @@ final class ForwardedWorkspaceGraph {
     case "workspace.select", "workspace.next", "workspace.previous",
       "workspace_tab.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.goto",
       "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
-      "pane.focus_in_slot", "workspace_tab.toggle_git_sidebar":
+      "pane.focus_in_slot", "pane.copy_id", "workspace_tab.toggle_git_sidebar":
       return true
     default:
       return false

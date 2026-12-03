@@ -47,6 +47,7 @@ struct PaneActionSwiftPMTests {
       "pane.rename",
       "pane.clear_title",
       "pane.toggle_maximize",
+      "pane.copy_id",
       "workspace_tab.next",
       "workspace_tab.previous",
       "workspace_tab.goto",
@@ -58,6 +59,17 @@ struct PaneActionSwiftPMTests {
 
     expectNil(registry.descriptor(for: "workspace_tab.first"))
     expectNil(registry.descriptor(for: "workspace_tab.last"))
+  }
+
+  @Test
+  func copyPaneIDIsAPaneContextAction() throws {
+    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
+    let descriptor = try #require(registry.descriptor(for: "pane.copy_id"))
+
+    expectEqual(descriptor.title, "Copy Pane ID")
+    expectEqual(descriptor.category, .pane)
+    expectEqual(descriptor.context, .pane)
+    expectEqual(descriptor.sideEffects.contains(.mutatesExternalState), true)
   }
 
   @Test
@@ -201,6 +213,7 @@ private func paneActionHandlers(
   rename: @escaping ActionHandler = testPaneUnavailableHandler,
   clearTitle: @escaping ActionHandler = testPaneUnavailableHandler,
   toggleMaximize: @escaping ActionHandler = testPaneUnavailableHandler,
+  copyID: @escaping ActionHandler = testPaneUnavailableHandler,
   tabNext: @escaping ActionHandler = testPaneUnavailableHandler,
   tabPrevious: @escaping ActionHandler = testPaneUnavailableHandler,
   tabGoto: @escaping ActionHandler = testPaneUnavailableHandler
@@ -244,6 +257,8 @@ private func paneActionHandlers(
     clearTitle: clearTitle,
     toggleMaximizeAvailability: { _, _ in .available },
     toggleMaximize: toggleMaximize,
+    copyIDAvailability: { _, _ in .available },
+    copyID: copyID,
     tabNextAvailability: { _, _ in .available },
     tabNext: tabNext,
     tabPreviousAvailability: { _, _ in .available },
