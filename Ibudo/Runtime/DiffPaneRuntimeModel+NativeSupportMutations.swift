@@ -17,6 +17,23 @@ enum NativeDiffMutation {
 }
 
 extension DiffPaneRuntimeModel {
+  /// Whether a bulk action (stage, unstage or revert all) can start now and has something to act on.
+  func nativeBulkActionAvailable(hasChanges: (GitWorkingTreeSnapshot) -> Bool) -> Bool {
+    guard let identity = try? currentNativeActionIdentity(), canMutateNative(identity),
+      nativeBulkOperationIDs.isEmpty,
+      !pendingFileOperations.values.contains(where: { $0.family != .resolve }),
+      let workingTree = statusSnapshot?.workingTree else { return false }
+    return hasChanges(workingTree)
+  }
+
+  /// Stages every unstaged change, or unstages every staged one. Returns a failure message, or nil once started.
+  func startNativeStageAll(_ stages: Bool) -> String? {
+    guard let identity = try? currentNativeActionIdentity() else {
+      return "The Diff pane is busy or stale. Refresh and try again."
+    }
+    return startNativeMutation(.all(stages ? .unstaged : .staged), identity: identity)
+  }
+
   func startNativeMutation(_ mutation: NativeDiffMutation, identity: DiffRendererIdentity) -> String? {
     guard canMutateNative(identity), nativeBulkOperationIDs.isEmpty,
       let status = statusSnapshot else {

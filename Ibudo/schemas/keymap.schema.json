@@ -146,8 +146,16 @@
                       "description" : "Refresh Diff"
                     },
                     {
+                      "const" : "git.diff_pane.revert_all",
+                      "description" : "Revert All in Diff"
+                    },
+                    {
                       "const" : "git.diff_pane.scope_uncommitted",
                       "description" : "Show Uncommitted Changes"
+                    },
+                    {
+                      "const" : "git.diff_pane.stage_all",
+                      "description" : "Stage All in Diff"
                     },
                     {
                       "const" : "git.diff_pane.stage_selected_file",
@@ -156,6 +164,10 @@
                     {
                       "const" : "git.diff_pane.toggle_file_rail",
                       "description" : "Toggle Changed Files"
+                    },
+                    {
+                      "const" : "git.diff_pane.unstage_all",
+                      "description" : "Unstage All in Diff"
                     },
                     {
                       "const" : "git.diff_pane.unstage_selected_file",
@@ -184,6 +196,10 @@
                     {
                       "const" : "git.refresh",
                       "description" : "Refresh Git"
+                    },
+                    {
+                      "const" : "git.revert_all",
+                      "description" : "Revert All"
                     },
                     {
                       "const" : "git.stage_all",
@@ -1811,6 +1827,33 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "git.diff_pane.revert_all"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "git.diff_pane.scope_uncommitted"
                           }
                         ],
@@ -1857,6 +1900,33 @@
                             },
                             "required" : [
                               "path"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.diff_pane.stage_all"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -1921,7 +1991,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.diff_pane.unstage_selected_file"
+                            "const" : "git.diff_pane.unstage_all"
                           }
                         ],
                         "minItems" : 1
@@ -1948,7 +2018,7 @@
                       "if" : {
                         "items" : [
                           {
-                            "const" : "git.discard_selected"
+                            "const" : "git.diff_pane.unstage_selected_file"
                           }
                         ],
                         "minItems" : 1
@@ -1961,12 +2031,10 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
-                              "target" : {
-                                "type" : "string"
-                              }
+
                             },
                             "required" : [
-                              "target"
+
                             ],
                             "type" : "object"
                           }
@@ -2358,6 +2426,33 @@
                               "current_full_ref_name",
                               "new_name",
                               "repository_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "git.revert_all"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
                             ],
                             "type" : "object"
                           }
@@ -5769,12 +5864,20 @@
                           "description" : "Refresh Diff"
                         },
                         {
+                          "const" : "git.diff_pane.revert_all",
+                          "description" : "Revert All in Diff"
+                        },
+                        {
                           "const" : "git.diff_pane.scope_uncommitted",
                           "description" : "Show Uncommitted Changes"
                         },
                         {
                           "const" : "git.diff_pane.select_file",
                           "description" : "Select Changed File"
+                        },
+                        {
+                          "const" : "git.diff_pane.stage_all",
+                          "description" : "Stage All in Diff"
                         },
                         {
                           "const" : "git.diff_pane.stage_selected_file",
@@ -5785,12 +5888,12 @@
                           "description" : "Toggle Changed Files"
                         },
                         {
-                          "const" : "git.diff_pane.unstage_selected_file",
-                          "description" : "Unstage Selected File"
+                          "const" : "git.diff_pane.unstage_all",
+                          "description" : "Unstage All in Diff"
                         },
                         {
-                          "const" : "git.discard_selected",
-                          "description" : "Discard Selected Changes"
+                          "const" : "git.diff_pane.unstage_selected_file",
+                          "description" : "Unstage Selected File"
                         },
                         {
                           "const" : "git.drop_stash",
@@ -5843,6 +5946,10 @@
                         {
                           "const" : "git.rename_current_branch",
                           "description" : "Rename Current Branch"
+                        },
+                        {
+                          "const" : "git.revert_all",
+                          "description" : "Revert All"
                         },
                         {
                           "const" : "git.stage_all",

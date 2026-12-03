@@ -133,6 +133,12 @@ extension GitActionHandlers {
           context: context,
           confirmation: confirmation
         )
+      },
+      revertAll: { _, context, confirmation in
+        guard let runtime = store() else {
+          return .unavailable(GitActionHandlers.unavailableRuntime())
+        }
+        return runtime.revertAll(context: context, confirmation: confirmation)
       }
     )
   }

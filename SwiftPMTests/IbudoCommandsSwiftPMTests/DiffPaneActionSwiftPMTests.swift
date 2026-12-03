@@ -70,6 +70,8 @@ struct DiffPaneActionSwiftPMTests {
       (ActionRequest(id: "git.diff_pane.toggle_file_rail"), handlers.toggleFileRail),
       (ActionRequest(id: "git.diff_pane.stage_selected_file"), handlers.stageSelectedFile),
       (ActionRequest(id: "git.diff_pane.unstage_selected_file"), handlers.unstageSelectedFile),
+      (ActionRequest(id: "git.diff_pane.stage_all"), handlers.stageAll),
+      (ActionRequest(id: "git.diff_pane.unstage_all"), handlers.unstageAll),
       (ActionRequest(id: "git.diff_pane.previous_file"), handlers.previousFile),
       (ActionRequest(id: "git.diff_pane.next_file"), handlers.nextFile),
       (ActionRequest(id: "git.diff_pane.previous_hunk"), handlers.previousHunk),
@@ -79,9 +81,32 @@ struct DiffPaneActionSwiftPMTests {
 
     #expect(recorder.actions.map(\.action) == [
       .showUncommitted, .toggleFileRail, .stageSelectedFile, .unstageSelectedFile,
+      .stageAll, .unstageAll,
       .navigate(.previousFile), .navigate(.nextFile), .navigate(.previousHunk),
       .navigate(.nextHunk),
     ])
+  }
+
+  @Test
+  func revertAllReturnsTheConfirmationPromptBeforeReverting() async throws {
+    let recorder = DiffPaneActionRecorder()
+    let prompt = ActionConfirmationPrompt(
+      id: "revert", title: "Revert", message: "Sure?", destructive: true)
+    let handlers = DiffPaneActionHandlers { paneID, action in
+      recorder.record(paneID: paneID, action: action)
+      if case .revertAll(confirmed: false) = action { return .requiresConfirmation(prompt) }
+      return .succeeded
+    }
+    let request = ActionRequest(id: "git.diff_pane.revert_all")
+    let context = diffContext(paneID: "changes")
+
+    let first = try await handlers.revertAll(request, context, .none) { $0() }
+    let second = try await handlers.revertAll(request, context, .confirmed("revert")) { $0() }
+
+    #expect(first == .requiresConfirmation(prompt))
+    #expect(second == .succeeded(ActionDispatchReceipt(actionID: "git.diff_pane.revert_all")))
+    #expect(
+      recorder.actions.map(\.action) == [.revertAll(confirmed: false), .revertAll(confirmed: true)])
   }
 
   private func diffContext(

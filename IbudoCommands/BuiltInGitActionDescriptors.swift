@@ -175,21 +175,16 @@ extension BuiltInActions {
         title: "Drop Stash",
         actions: actions
       ),
+      // The handler builds the confirmation prompt, so it can name the files at risk.
       descriptor(
-        id: "git.discard_selected",
-        title: "Discard Selected Changes",
+        id: "git.revert_all",
+        title: "Revert All",
         category: .git,
         context: .gitPanel,
-        payloadSchema: ActionPayloadSchema(fields: ["target": ActionPayloadField(.string)]),
         sideEffects: [.mutatesExternalState],
-        requiresConfirmation: true,
-        confirmationPrompt: ActionConfirmationPrompt(
-          title: "Discard Changes",
-          message: "Discard selected changes?",
-          destructive: true
-        ),
         recordsActivity: true,
-        availability: gitDiscardAvailability
+        availability: actions.revertAllAvailability,
+        asyncHandler: actions.revertAll
       ),
     ] + gitBranchDescriptors(actions: branchActions)
   }
@@ -317,13 +312,5 @@ extension BuiltInActions {
       availability: actions.stashMutationAvailability,
       asyncHandler: actions.stashAction
     )
-  }
-
-  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, _ in
-    return .unavailable(
-      ActionUnavailable(
-        reason: "Discarding Git changes is outside the current Git sidebar contract.",
-        diagnosticCode: "git_discard_unavailable"
-      ))
   }
 }

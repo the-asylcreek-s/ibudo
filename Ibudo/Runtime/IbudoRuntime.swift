@@ -887,6 +887,25 @@ extension IbudoRuntime {
     }
   }
 
+  /// Runs a Diff pane toolbar button's action through the same dispatch as the Git sidebar,
+  /// so an action that asks for confirmation shows its prompt.
+  func dispatchDiffPaneToolbarAction(_ request: ActionRequest) -> ActionDispatchResult {
+    let context = currentActionContext()
+    let tracing = appActionTraceContext(runtime: self, recorder: AppLifecycleLogger.shared)
+    if let result = dispatchGitPanelActionIfAsync(
+      request, context: context, runtime: self, tracing: tracing)
+    {
+      return result
+    }
+    let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        request, context: context, runtime: commandRoutingRuntime, source: "diff_pane",
+        tracing: tracing)
+    }
+    if workspaceServices.isLocal { postDispatchObserver?(request, result) }
+    return result
+  }
+
   func refreshSnippets() {
     if let serverSnippets {
       serverSnippets.didChange = { [weak self, weak serverSnippets] in

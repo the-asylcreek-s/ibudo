@@ -35,6 +35,22 @@ extension BuiltInActions {
         availability: actions.availability(for: .unstageSelectedFile),
         handler: { request, context, _ in actions.unstageSelectedFile(request, context) }),
       descriptor(
+        id: "git.diff_pane.stage_all", title: "Stage All in Diff", category: .git,
+        context: .diffPane, sideEffects: [.mutatesExternalState], recordsActivity: true,
+        availability: actions.availability(for: .stageAll),
+        handler: { request, context, _ in actions.stageAll(request, context) }),
+      descriptor(
+        id: "git.diff_pane.unstage_all", title: "Unstage All in Diff", category: .git,
+        context: .diffPane, sideEffects: [.mutatesExternalState], recordsActivity: true,
+        availability: actions.availability(for: .unstageAll),
+        handler: { request, context, _ in actions.unstageAll(request, context) }),
+      // The handler builds the confirmation prompt, so it can name the files at risk.
+      descriptor(
+        id: "git.diff_pane.revert_all", title: "Revert All in Diff", category: .git,
+        context: .diffPane, sideEffects: [.mutatesExternalState], recordsActivity: true,
+        availability: actions.availability(for: .revertAll),
+        asyncHandler: actions.revertAll),
+      descriptor(
         id: "git.diff_pane.previous_file", title: "Previous Changed File", category: .git,
         context: .diffPane, availability: actions.availability(for: .previousFile),
         handler: { request, context, _ in actions.previousFile(request, context) }),

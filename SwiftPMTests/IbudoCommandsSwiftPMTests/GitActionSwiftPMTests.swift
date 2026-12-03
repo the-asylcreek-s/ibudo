@@ -479,16 +479,38 @@ struct GitActionSwiftPMTests {
       expectEqual(failure.diagnostic.diagnosticCode, "unknown_action")
     }
 
-    expectEqual(
-      dispatcher.dispatch(
-        ActionRequest(id: "git.discard_selected", payload: ["target": .string("README.md")]),
-        context: context
-      ),
-      .unavailable(
-        ActionUnavailable(
-          reason: "Discarding Git changes is outside the current Git sidebar contract.",
-          diagnosticCode: "git_discard_unavailable"
-        ))
-    )
+    expectTrue(try ActionRegistry.builtIns().descriptor(for: "git.discard_selected") == nil)
+  }
+
+  @Test
+  func revertAllAsksTheHandlerForConfirmationThenReverts() async throws {
+    var confirmations: [ActionDispatchConfirmation] = []
+    let actions = GitActionHandlers(
+      openDiffPane: { _, _, _ in .succeeded },
+      revertAll: { _, _, confirmation in
+        confirmations.append(confirmation)
+        guard case .confirmed = confirmation else {
+          return .requiresConfirmation(
+            ActionConfirmationPrompt(id: "revert", title: "Revert", message: "Sure?", destructive: true))
+        }
+        return .succeeded(ActionDispatchReceipt(actionID: "git.revert_all"))
+      })
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns(gitActions: actions))
+    let request = ActionRequest(id: "git.revert_all")
+    let clean = ActionContextSnapshot(repo: RepoActionContext(root: "/repo"))
+    let dirty = ActionContextSnapshot(repo: RepoActionContext(root: "/repo", hasUnstagedChanges: true))
+
+    #expect(dispatcher.requiresAsyncDispatch(request))
+    guard case .unavailable = try await dispatcher.dispatchAsync(request, context: clean) else {
+      Issue.record("Revert All needs unstaged changes")
+      return
+    }
+    #expect(confirmations.isEmpty)
+    let prompt = try await dispatcher.dispatchAsync(request, context: dirty)
+    #expect(prompt == .requiresConfirmation(
+      ActionConfirmationPrompt(id: "revert", title: "Revert", message: "Sure?", destructive: true)))
+    let confirmed = try await dispatcher.dispatchAsync(
+      request, context: dirty, confirmation: .confirmed("revert"))
+    #expect(confirmed == .succeeded(ActionDispatchReceipt(actionID: "git.revert_all")))
   }
 }

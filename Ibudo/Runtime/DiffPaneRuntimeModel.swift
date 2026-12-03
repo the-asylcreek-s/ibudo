@@ -326,6 +326,10 @@ final class DiffPaneRuntimeModel: ObservableObject {
       return selectedFileAction(.stage) != nil
     case .unstageSelectedFile:
       return selectedFileAction(.unstage) != nil
+    case .stageAll, .revertAll:
+      return nativeBulkActionAvailable { $0.hasUnstagedChanges }
+    case .unstageAll:
+      return nativeBulkActionAvailable { $0.hasStagedChanges }
     case .previousFile, .nextFile:
       return currentSnapshot?.document.fileRail?.rows.isEmpty == false
     case .previousHunk, .nextHunk:

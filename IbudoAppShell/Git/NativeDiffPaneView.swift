@@ -8,7 +8,6 @@ struct NativeDiffPaneView: View {
     let perform: () -> String?
     var title: String { selection.title }
     var message: String { selection.message }
-    var isAll: Bool { selection.isAll }
   }
   @State private var revertSelection: RevertConfirmation?
   @State private var actionFailure: String?
@@ -19,7 +18,9 @@ struct NativeDiffPaneView: View {
         toolbar(document)
         if state.orderedPaths.count > GitSidebarDiffState.multiFileLimit {
           GitSidebarLargeDiffToolbar(files: state.rows, selectedPath: state.displayedPaths.first,
-            isEnabled: state.isVisible, select: state.selectPath)
+            isEnabled: state.isVisible, select: state.selectPath,
+            previous: { actionFailure = state.perform("git.diff_pane.previous_file") },
+            next: { actionFailure = state.perform("git.diff_pane.next_file") })
         }
         HSplitView {
           GeometryReader { geometry in contents(document, width: geometry.size.width) }
@@ -51,7 +52,7 @@ struct NativeDiffPaneView: View {
     .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
       get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
       titleVisibility: .visible, presenting: revertSelection) { selection in
-      Button(selection.isAll ? "Revert All" : "Revert", role: .destructive) {
+      Button("Revert", role: .destructive) {
         revertSelection = nil
         actionFailure = selection.perform()
       }
@@ -67,13 +68,18 @@ struct NativeDiffPaneView: View {
     GitSidebarDiffToolbar(scope: state.scope,
       showsFileTree: state.railVisible, hasExpandedFiles: !state.expanded.isEmpty,
       isEnabled: state.isVisible, canRefresh: document.diffPane?.capabilities.canRefresh == true,
-      hasFiles: !document.files.isEmpty, refresh: { state.send(.refreshDiffPane) },
-      toggleExpansion: state.toggleAllExpanded, toggleFileTree: state.toggleRail,
-      canRevert: canRevert && hasUnstagedChanges, revertAll: { requestRevert() },
+      hasFiles: !document.files.isEmpty,
+      refresh: { actionFailure = state.perform("git.diff_pane.refresh") },
+      toggleExpansion: state.toggleAllExpanded,
+      toggleFileTree: { actionFailure = state.perform("git.diff_pane.toggle_file_rail") },
+      canRevert: canRevert && hasUnstagedChanges,
+      revertAll: requestRevertAll,
       canToggleViewed: !state.isMarkingAllReviewed && !document.files.isEmpty && state.support != nil,
       hasViewedFiles: !state.reviewedPaths.isEmpty, toggleViewed: state.toggleAllReviewed,
       stagesAll: state.stagesAll, canStageOrUnstageAll: state.canStageOrUnstageAll,
-      stageOrUnstageAll: { actionFailure = state.support?.stageOrUnstageAll() },
+      stageOrUnstageAll: {
+        actionFailure = state.perform(state.stagesAll ? "git.diff_pane.stage_all" : "git.diff_pane.unstage_all")
+      },
       connectionLabel: state.connectionMetadata?.label ?? state.presentationSupport?.connectionLabel,
       connectionTooltip: state.connectionMetadata?.tooltip ?? state.presentationSupport?.connectionTooltip)
   }
@@ -85,19 +91,26 @@ struct NativeDiffPaneView: View {
   }
   private var canRevert: Bool { state.canRevertFiles }
 
-  private func requestRevert(path: String? = nil) {
+  /// Revert All is an action, so its confirmation is the same prompt the palette shows.
+  private func requestRevertAll() {
     guard canRevert, let support = state.support else { return }
-    let files = support.context.snapshot?.workingTree.changedFiles.filter {
-      $0.status != .ignored && $0.bucket != .ignored && $0.hasUnstagedChanges && (path == nil || $0.path == path)
-    } ?? []
-    guard !files.isEmpty, files.allSatisfy(\.canDiscardChanges) else {
-      actionFailure = "Resolve conflicts before reverting. Folders and nested repositories cannot be reverted here."
+    guard GitSidebarRevertSelection.make(context: support.context) != nil else {
+      actionFailure = GitSidebarRevertSelection.refusal
+      return
+    }
+    actionFailure = state.perform("git.diff_pane.revert_all")
+  }
+
+  private func requestRevert(path: String) {
+    guard canRevert, let support = state.support else { return }
+    guard let selection = GitSidebarRevertSelection.make(context: support.context, path: path) else {
+      actionFailure = GitSidebarRevertSelection.refusal
       return
     }
     let capturedRevert = support.provider.revert
     revertSelection = RevertConfirmation(
-      selection: GitSidebarRevertSelection(context: support.context, files: files, isAll: path == nil),
-      perform: { capturedRevert?(support.context, files) })
+      selection: selection,
+      perform: { capturedRevert?(support.context, selection.files) })
   }
 
   private func contents(_ document: DiffDocument, width: CGFloat) -> some View {

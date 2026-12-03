@@ -8,12 +8,17 @@ public enum DiffPaneAction: Sendable, Equatable {
   case toggleFileRail
   case stageSelectedFile
   case unstageSelectedFile
+  case stageAll
+  case unstageAll
+  /// The first dispatch asks for confirmation; the confirmed one reverts.
+  case revertAll(confirmed: Bool)
   case navigate(DiffNavigationTarget)
 }
 
 public enum DiffPaneActionResult: Sendable, Equatable {
   case succeeded
   case unavailable(ActionUnavailable)
+  case requiresConfirmation(ActionConfirmationPrompt)
   case failed(ActionDispatchFailure)
 }
 
@@ -24,6 +29,9 @@ public enum DiffPaneActionKind: Sendable, Equatable {
   case toggleFileRail
   case stageSelectedFile
   case unstageSelectedFile
+  case stageAll
+  case unstageAll
+  case revertAll
   case previousFile
   case nextFile
   case previousHunk
@@ -47,6 +55,9 @@ public struct DiffPaneActionHandlers: Sendable {
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let unstageSelectedFile:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let stageAll: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let unstageAll: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let revertAll: AsyncActionHandler
   public let previousFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let nextFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let previousHunk: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -63,6 +74,15 @@ public struct DiffPaneActionHandlers: Sendable {
     toggleFileRail = Self.makeAction(.toggleFileRail, dispatch: dispatch)
     stageSelectedFile = Self.makeAction(.stageSelectedFile, dispatch: dispatch)
     unstageSelectedFile = Self.makeAction(.unstageSelectedFile, dispatch: dispatch)
+    stageAll = Self.makeAction(.stageAll, dispatch: dispatch)
+    unstageAll = Self.makeAction(.unstageAll, dispatch: dispatch)
+    revertAll = { request, context, confirmation, _ in
+      var confirmed = false
+      if case .confirmed = confirmation { confirmed = true }
+      return Self.execute(
+        request: request, context: context, action: .revertAll(confirmed: confirmed),
+        dispatch: dispatch)
+    }
     previousFile = Self.makeAction(.navigate(.previousFile), dispatch: dispatch)
     nextFile = Self.makeAction(.navigate(.nextFile), dispatch: dispatch)
     previousHunk = Self.makeAction(.navigate(.previousHunk), dispatch: dispatch)
@@ -163,6 +183,8 @@ public struct DiffPaneActionHandlers: Sendable {
       .succeeded(ActionDispatchReceipt(actionID: actionID))
     case .unavailable(let unavailable):
       .unavailable(unavailable)
+    case .requiresConfirmation(let prompt):
+      .requiresConfirmation(prompt)
     case .failed(let failure):
       .failed(failure)
     }

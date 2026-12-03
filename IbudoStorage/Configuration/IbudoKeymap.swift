@@ -134,11 +134,6 @@ extension IbudoKeymap {
     KeymapBinding(
       context: .gitPanel, shortcut: Shortcut("cmd-return"),
       value: .action("git.commit", payload: [:])),
-    KeymapBinding(
-      context: .gitPanel,
-      shortcut: Shortcut("backspace"),
-      value: .action("git.discard_selected", payload: ["target": .string("selection")])
-    ),
   ])
 }
 

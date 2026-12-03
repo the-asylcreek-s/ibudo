@@ -76,6 +76,9 @@ struct BuiltInActionCatalogSwiftPMTests {
       "git.diff_pane.toggle_file_rail",
       "git.diff_pane.stage_selected_file",
       "git.diff_pane.unstage_selected_file",
+      "git.diff_pane.stage_all",
+      "git.diff_pane.unstage_all",
+      "git.diff_pane.revert_all",
       "git.diff_pane.previous_file",
       "git.diff_pane.next_file",
       "git.diff_pane.previous_hunk",
@@ -260,13 +263,13 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func gitDiscardRemainsUnavailableAndDestructiveWorkflowsAreAbsent() throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "git.discard_selected"))
+  func gitRevertAllIsTheOnlyDiscardActionAndDestructiveWorkflowsAreAbsent() throws {
+    let descriptor = try #require(try ActionRegistry.builtIns().descriptor(for: "git.revert_all"))
 
-    expectTrue(descriptor.requiresConfirmation)
     expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
     expectTrue(descriptor.recordsActivity)
+    expectTrue(descriptor.asyncHandler != nil)
+    expectTrue(try ActionRegistry.builtIns().descriptor(for: "git.discard_selected") == nil)
 
     for actionID in [
       "git.stage_line",

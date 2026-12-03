@@ -1,4 +1,5 @@
 import AppKit
+import IbudoCommands
 import IbudoCore
 import IbudoDiffRuntime
 import XCTest
@@ -9,7 +10,7 @@ import XCTest
 final class DiffRendererHostedAppTests: XCTestCase {
   func testNativeFocusAndProjectionUpdatePreserveWrappedTextSelectionAndScroll() async throws {
     _ = NSApplication.shared
-    let session = NativeDiffPaneSession(paneID: "geometry-pane", intentConsumer: DisabledDiffRendererIntentConsumer())
+    let session = NativeDiffPaneSession(paneID: "geometry-pane", intentConsumer: DisabledDiffRendererIntentConsumer(), dispatch: { _ in .unavailable(ActionUnavailable(reason: "Unused here.", diagnosticCode: "unused")) })
     let lines = (1...120).map { (index: Int) in
       DiffLine(lineID: "line-\(index)", kind: .addition, oldLineNumber: nil, newLineNumber: index,
         content: "let value\(index) = " + String(repeating: "someLongFunction(argument) ", count: 5))
