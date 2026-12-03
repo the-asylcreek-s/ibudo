@@ -48,6 +48,11 @@ A scope narrows the command palette to one kind of result. Typing the start of a
 | `palette.scope.stash` | Stash |
 | `palette.scope.history` | Git history |
 | `palette.scope.remotes` | Remotes |
+| `palette.scope.snippets` | Snippets |
+| `palette.scope.ssh` | SSH profiles (Enter connects; ⌘K edits or deletes) |
+| `palette.scope.tmux` | tmux sessions, windows and panes |
+| `palette.scope.workspaces` | Workspaces and servers (Enter switches; ⌘K renames or deletes) |
+| `palette.scope.comments` | Composer comments in the current tab |
 
 New keymap files bind them under a `Find` leader group. Esc closes a palette opened this way. Existing keymap files are not changed; add the lines you want:
 
@@ -59,8 +64,15 @@ New keymap files bind them under a `Find` leader group. Esc closes a palette ope
 "<leader> f r": "palette.scope.pull_requests",
 "<leader> f s": "palette.scope.stash",
 "<leader> f l": "palette.scope.history",
-"<leader> f o": "palette.scope.remotes"
+"<leader> f o": "palette.scope.remotes",
+"<leader> f n": "palette.scope.snippets",
+"<leader> f h": "palette.scope.ssh",
+"<leader> f t": "palette.scope.tmux",
+"<leader> f w": "palette.scope.workspaces",
+"<leader> f m": "palette.scope.comments"
 ```
+
+Commands no longer lists workspace, server or tmux rows; they have their own scopes.
 
 A scope without data has no row, but its binding still opens it and the empty list says why (for example, Branches outside a git repository). Pull requests, Stash and Git history load their data when you enter them, and show "Loading…" until it arrives.
 

@@ -226,12 +226,28 @@
                       "description" : "Search Files"
                     },
                     {
+                      "const" : "palette.scope.history",
+                      "description" : "Search Git history"
+                    },
+                    {
+                      "const" : "palette.scope.pull_requests",
+                      "description" : "Search Pull requests"
+                    },
+                    {
+                      "const" : "palette.scope.remotes",
+                      "description" : "Search Remotes"
+                    },
+                    {
                       "const" : "palette.scope.snippets",
                       "description" : "Search Snippets"
                     },
                     {
                       "const" : "palette.scope.ssh",
                       "description" : "Search SSH"
+                    },
+                    {
+                      "const" : "palette.scope.stash",
+                      "description" : "Search Stash"
                     },
                     {
                       "const" : "palette.scope.tmux",
@@ -3185,6 +3201,87 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "palette.scope.history"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.pull_requests"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.remotes"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "palette.scope.snippets"
                           }
                         ],
@@ -3213,6 +3310,33 @@
                         "items" : [
                           {
                             "const" : "palette.scope.ssh"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+
+                            },
+                            "required" : [
+
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "palette.scope.stash"
                           }
                         ],
                         "minItems" : 1
@@ -6366,12 +6490,28 @@
                           "description" : "Search Files"
                         },
                         {
+                          "const" : "palette.scope.history",
+                          "description" : "Search Git history"
+                        },
+                        {
+                          "const" : "palette.scope.pull_requests",
+                          "description" : "Search Pull requests"
+                        },
+                        {
+                          "const" : "palette.scope.remotes",
+                          "description" : "Search Remotes"
+                        },
+                        {
                           "const" : "palette.scope.snippets",
                           "description" : "Search Snippets"
                         },
                         {
                           "const" : "palette.scope.ssh",
                           "description" : "Search SSH"
+                        },
+                        {
+                          "const" : "palette.scope.stash",
+                          "description" : "Search Stash"
                         },
                         {
                           "const" : "palette.scope.tmux",

@@ -7,10 +7,15 @@ extension IbudoKeymap {
     var entries = keymap.bindingEntries
     let lastWorkspace = entries.lastIndex { $0.context == .workspace } ?? entries.endIndex - 1
     entries.insert(
-      contentsOf: [("f", "palette.scope.files"), ("c", "palette.scope.commands"),
+      contentsOf: [
+        ("f", "palette.scope.files"), ("c", "palette.scope.commands"),
         ("b", "palette.scope.branches"), ("r", "palette.scope.pull_requests"),
         ("s", "palette.scope.stash"), ("l", "palette.scope.history"),
         ("o", "palette.scope.remotes"),
+        // Part A
+        ("n", "palette.scope.snippets"), ("h", "palette.scope.ssh"),
+        ("t", "palette.scope.tmux"), ("w", "palette.scope.workspaces"),
+        ("m", "palette.scope.comments"),
       ].map { key, action in
         .leader(
           LeaderKeymapBinding(

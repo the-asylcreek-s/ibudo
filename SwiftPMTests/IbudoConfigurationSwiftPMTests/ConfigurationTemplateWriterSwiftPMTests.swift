@@ -66,6 +66,9 @@ struct ConfigurationTemplateWriterSwiftPMTests {
         "\"<leader> f b\": \"palette.scope.branches\""))
     #expect(
       try String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
+        "\"<leader> f m\": \"palette.scope.comments\""))
+    #expect(
+      try String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
         "\"<leader> f\": { \"group\": \"Find\" }"))
     #expect(
       try !String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
