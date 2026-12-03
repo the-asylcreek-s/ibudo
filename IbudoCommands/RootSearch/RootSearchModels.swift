@@ -114,7 +114,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let actionID: ActionID?
   public let context: ActionContext
   public let shortcut: ShortcutDisplay?
-  /// Set only by `ActionRootSearchSource`; the row view uses it for the icon and hides the subtitle.
+  /// Set by command sources; the row view uses it for the icon and hides the subtitle.
   public let actionCategory: ActionCategory?
   public let primaryAction: RootSearchAction
   public let secondaryActions: [RootSearchAction]

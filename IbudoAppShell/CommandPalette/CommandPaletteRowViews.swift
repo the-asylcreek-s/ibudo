@@ -15,7 +15,7 @@ struct CommandPaletteRow: View {
           .lineLimit(1)
           .layoutPriority(1)
 
-        // Only `ActionRootSearchSource` rows hide the subtitle; it is just their category.
+        // Command rows hide the subtitle; it only repeats their category.
         if row.actionCategory == nil, let subtitle = row.subtitle {
           Text(subtitle)
             .font(AppChromeStyle.bodyFont(size: 12))

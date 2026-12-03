@@ -69,6 +69,7 @@ public struct GitHubActionRootSearchSource: Sendable {
         title: "Open Command", actionID: actionID, payload: payload, enabled: true),
       secondaryActions: [
         RootSearchAction(title: "Actions", actionID: nil, enabled: false)
-      ])
+      ],
+      actionCategory: .git)
   }
 }

@@ -40,18 +40,6 @@ public enum ShortcutDisplayLabel {
     return labels
   }
 
-  public static func actionLabel(
-    for request: ActionRequest,
-    from map: EffectiveShortcutMap,
-    regularShortcutLabel: (Shortcut) -> String
-  ) -> String? {
-    guard let binding = map.primaryBinding(for: request) else {
-      return nil
-    }
-
-    return label(for: binding, regularShortcutLabel: regularShortcutLabel)
-  }
-
   /// Drawable keys for a shortcut: modifier symbols in ⌃⌥⇧⌘ order, then the key.
   public static func keys(for shortcut: Shortcut, uppercasesKey: Bool = true) -> [String] {
     guard let components = Shortcut.components(from: shortcut.normalized) else {

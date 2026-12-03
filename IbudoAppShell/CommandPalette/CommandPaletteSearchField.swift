@@ -10,10 +10,6 @@ public struct CommandPaletteShortcut: Equatable, Sendable {
     shortcut = Shortcut(rawValue)
   }
 
-  public var displayLabel: String {
-    shortcut.normalized
-  }
-
   public func matches(_ event: NSEvent) -> Bool {
     ShortcutEventAdapter.keyEvent(from: event)?.shortcut == shortcut
   }

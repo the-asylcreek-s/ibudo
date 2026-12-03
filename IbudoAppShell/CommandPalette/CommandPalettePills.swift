@@ -33,7 +33,7 @@ struct CommandPalettePills: View {
     HStack(alignment: .bottom, spacing: 12) {
       leadingPill
       Spacer(minLength: 0)
-      trailingPill
+      trailingPill.layoutPriority(1)
     }
     .padding(.horizontal, CommandPaletteListLayout.pillBottomInset)
     .padding(.bottom, CommandPaletteListLayout.pillBottomInset)
